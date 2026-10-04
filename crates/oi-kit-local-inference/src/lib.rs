@@ -3,6 +3,7 @@ pub mod config_resolver;
 pub use oi_kit_download_manager as download_manager;
 #[cfg(feature = "hf-hub")]
 pub mod huggingface_auth;
+pub mod local_files;
 pub mod paths;
 pub mod provider_utils;
 
