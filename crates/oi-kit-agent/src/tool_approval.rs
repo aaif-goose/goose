@@ -18,6 +18,7 @@ use crate::tool_call_state::{add_error_response, pending_tool_requests, request_
 
 pub const APPROVAL_OPERATION: &str = "tool_approval";
 const SEEN: &str = "seen";
+const CONFIRMATION_METADATA: &str = "confirmation_metadata";
 
 pub const DEFAULT_DECLINED_MESSAGE: &str = "The user declined to run this tool.";
 
@@ -26,6 +27,21 @@ pub enum ApprovalDecision {
     Allow,
     Deny { reason: String },
     Ask { prompt: Option<String> },
+}
+
+pub struct ApprovalCheck {
+    pub decision: ApprovalDecision,
+    /// Metadata persisted with the confirmation request and passed back with the answer.
+    pub confirmation_metadata: Option<serde_json::Value>,
+}
+
+impl From<ApprovalDecision> for ApprovalCheck {
+    fn from(decision: ApprovalDecision) -> Self {
+        Self {
+            decision,
+            confirmation_metadata: None,
+        }
+    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -48,6 +64,23 @@ pub trait ToolApproval<S>: MaybeSend + MaybeSync {
         call.arguments.clone().unwrap_or_default()
     }
 
+    async fn check_with_metadata(
+        &self,
+        session: &S,
+        conversation: &Conversation,
+        requests: &[&ToolRequest],
+    ) -> Result<Vec<ApprovalCheck>>
+    where
+        S: MaybeSync,
+    {
+        Ok(self
+            .check(session, conversation, requests)
+            .await?
+            .into_iter()
+            .map(ApprovalCheck::from)
+            .collect())
+    }
+
     async fn on_confirmation(
         &self,
         _session: &S,
@@ -55,6 +88,19 @@ pub trait ToolApproval<S>: MaybeSend + MaybeSync {
         _permission: &Permission,
     ) -> Result<()> {
         Ok(())
+    }
+
+    async fn on_confirmation_with_metadata(
+        &self,
+        session: &S,
+        request: &ToolRequest,
+        permission: &Permission,
+        _metadata: Option<&serde_json::Value>,
+    ) -> Result<()>
+    where
+        S: MaybeSync,
+    {
+        self.on_confirmation(session, request, permission).await
     }
 }
 
@@ -101,10 +147,14 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
         session: &S,
         request: &ToolRequest,
         permission: &Permission,
+        metadata: Option<&serde_json::Value>,
         emit: &Emitter,
-    ) -> Result<OperationResult<E>> {
+    ) -> Result<OperationResult<E>>
+    where
+        S: MaybeSync,
+    {
         self.approval
-            .on_confirmation(session, request, permission)
+            .on_confirmation_with_metadata(session, request, permission, metadata)
             .await?;
         if matches!(permission, Permission::AllowOnce | Permission::AlwaysAllow) {
             return applied([E::from(seen_message(&[&request.id]))]);
@@ -120,11 +170,14 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
         conversation: &Conversation,
         unchecked: Vec<(&ToolRequest, &CallToolRequestParams)>,
         emit: &Emitter,
-    ) -> Result<OperationResult<E>> {
+    ) -> Result<OperationResult<E>>
+    where
+        S: MaybeSync,
+    {
         let requests: Vec<_> = unchecked.iter().map(|(request, _)| *request).collect();
         let decisions = self
             .approval
-            .check(session, conversation, &requests)
+            .check_with_metadata(session, conversation, &requests)
             .await?;
         ensure!(
             decisions.len() == unchecked.len(),
@@ -137,7 +190,7 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
         let mut tool_responses = Message::user();
         let mut seen = Vec::new();
         for ((request, call), decision) in unchecked.into_iter().zip(decisions) {
-            match decision {
+            match decision.decision {
                 ApprovalDecision::Allow => seen.push(request.id.as_str()),
                 ApprovalDecision::Deny { reason } => {
                     add_error_response(&mut tool_responses, request, &reason)
@@ -146,7 +199,15 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
                     let arguments =
                         self.approval
                             .confirmation_arguments(session, &request.id, call);
-                    effects.push(confirmation_request(request, call, arguments, prompt));
+                    let mut confirmation = confirmation_request(request, call, arguments, prompt);
+                    if let Some(metadata) = decision.confirmation_metadata {
+                        confirmation.metadata.set_operation_note(
+                            APPROVAL_OPERATION,
+                            CONFIRMATION_METADATA,
+                            metadata,
+                        );
+                    }
+                    effects.push(confirmation);
                 }
             }
         }
@@ -198,24 +259,25 @@ where
             .flatten()
             .filter_map(serde_json::Value::as_str)
             .collect();
-        let mut confirmations = HashSet::new();
+        let mut confirmations = HashMap::new();
         let mut answers = HashMap::new();
-        for action in messages
-            .iter()
-            .flat_map(|message| &message.content)
-            .filter_map(|content| match content {
-                MessageContent::ActionRequired(action) => Some(&action.data),
-                _ => None,
-            })
-        {
-            match action {
-                ActionRequiredData::ToolConfirmation { id, .. } => {
-                    confirmations.insert(id.as_str());
+        for message in messages {
+            for content in &message.content {
+                let MessageContent::ActionRequired(action) = content else {
+                    continue;
+                };
+                match &action.data {
+                    ActionRequiredData::ToolConfirmation { id, .. } => {
+                        let metadata = message
+                            .metadata
+                            .operation_note(APPROVAL_OPERATION, CONFIRMATION_METADATA);
+                        confirmations.insert(id.as_str(), metadata);
+                    }
+                    ActionRequiredData::ToolConfirmationResponse { id, permission } => {
+                        answers.insert(id.as_str(), permission);
+                    }
+                    _ => {}
                 }
-                ActionRequiredData::ToolConfirmationResponse { id, permission } => {
-                    answers.insert(id.as_str(), permission);
-                }
-                _ => {}
             }
         }
 
@@ -231,7 +293,7 @@ where
             if seen.contains(id) {
                 continue;
             }
-            if confirmations.contains(id) {
+            if let Some(&metadata) = confirmations.get(id) {
                 if let Some(&permission) = answers.get(id) {
                     if legacy == Some(true)
                         && matches!(permission, Permission::AllowOnce | Permission::AlwaysAllow)
@@ -239,7 +301,7 @@ where
                         continue;
                     }
                     return self
-                        .apply_user_answer(session, request, permission, emit)
+                        .apply_user_answer(session, request, permission, metadata, emit)
                         .await;
                 }
                 waiting = true;

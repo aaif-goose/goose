@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use async_trait::async_trait;
-use oi_kit_agent::tool_approval::{ApprovalDecision, ToolApproval};
+use oi_kit_agent::tool_approval::{ApprovalCheck, ApprovalDecision, ToolApproval};
 use rmcp::model::{CallToolRequestParams, JsonObject};
 
 use crate::agents::tool_execution::DECLINED_RESPONSE;
@@ -17,6 +17,8 @@ use crate::session::Session;
 use crate::tool_inspection::{
     get_security_finding_id_from_results, InspectionAction, ToolInspectionManager,
 };
+
+const SECURITY_FINDING_ID_KEY: &str = "goose.security_finding_id";
 
 pub struct GooseToolApproval<'a> {
     tool_inspection_manager: &'a ToolInspectionManager,
@@ -46,10 +48,24 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
         conversation: &Conversation,
         requests: &[&ToolRequest],
     ) -> Result<Vec<ApprovalDecision>> {
+        Ok(self
+            .check_with_metadata(session, conversation, requests)
+            .await?
+            .into_iter()
+            .map(|check| check.decision)
+            .collect())
+    }
+
+    async fn check_with_metadata(
+        &self,
+        session: &Session,
+        conversation: &Conversation,
+        requests: &[&ToolRequest],
+    ) -> Result<Vec<ApprovalCheck>> {
         let to_inspect: Vec<ToolRequest> =
             requests.iter().map(|request| (*request).clone()).collect();
         if to_inspect.is_empty() {
-            return Ok(requests.iter().map(|_| ApprovalDecision::Allow).collect());
+            return Ok(Vec::new());
         }
 
         let inspection_results = self
@@ -65,7 +81,10 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
             .tool_inspection_manager
             .process_inspection_results_with_permission_inspector(&to_inspect, &inspection_results)
         else {
-            return Ok(requests.iter().map(|_| ApprovalDecision::Allow).collect());
+            return Ok(requests
+                .iter()
+                .map(|_| ApprovalDecision::Allow.into())
+                .collect());
         };
         let denied: HashSet<&str> = check
             .denied
@@ -81,13 +100,16 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
         let mut decisions = Vec::with_capacity(requests.len());
         for request in requests {
             if denied.contains(request.id.as_str()) {
-                decisions.push(ApprovalDecision::Deny {
-                    reason: DECLINED_RESPONSE.to_string(),
-                });
+                decisions.push(
+                    ApprovalDecision::Deny {
+                        reason: DECLINED_RESPONSE.to_string(),
+                    }
+                    .into(),
+                );
                 continue;
             }
             if !needs_approval.contains(request.id.as_str()) {
-                decisions.push(ApprovalDecision::Allow);
+                decisions.push(ApprovalDecision::Allow.into());
                 continue;
             }
             let prompt = inspection_results
@@ -102,27 +124,34 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
                     let tools =
                         ToolSnapshot::for_session(&self.tools, &self.services, &session.id).await?;
                     if let Err(error) = tools.prepare_write_approval(&request.id, call).await {
-                        decisions.push(ApprovalDecision::Deny {
-                            reason: format!(
-                                "Cannot verify the write destination for approval: {error}"
-                            ),
-                        });
+                        decisions.push(
+                            ApprovalDecision::Deny {
+                                reason: format!(
+                                    "Cannot verify the write destination for approval: {error}"
+                                ),
+                            }
+                            .into(),
+                        );
                         continue;
                     }
                 }
             }
-            if let Some(finding_id) =
-                get_security_finding_id_from_results(&request.id, &inspection_results)
-            {
-                tracing::info!(
-                    monotonic_counter.goose.prompt_injection_user_decisions = 1,
-                    security.event_type = "approval_request",
-                    security.finding_id = %finding_id,
-                    tool.request_id = %request.id,
-                    "security finding: approval requested"
+            let confirmation_metadata =
+                get_security_finding_id_from_results(&request.id, &inspection_results).map(
+                    |finding_id| {
+                        tracing::info!(
+                            security.event_type = "approval_request",
+                            security.finding_id = %finding_id,
+                            tool.request_id = %request.id,
+                            "security finding: approval requested"
+                        );
+                        serde_json::json!({ SECURITY_FINDING_ID_KEY: finding_id })
+                    },
                 );
-            }
-            decisions.push(ApprovalDecision::Ask { prompt });
+            decisions.push(ApprovalCheck {
+                decision: ApprovalDecision::Ask { prompt },
+                confirmation_metadata,
+            });
         }
         Ok(decisions)
     }
@@ -147,12 +176,31 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
         arguments
     }
 
-    async fn on_confirmation(
+    async fn on_confirmation_with_metadata(
         &self,
         session: &Session,
         request: &ToolRequest,
         permission: &Permission,
+        metadata: Option<&serde_json::Value>,
     ) -> Result<()> {
+        if let Some(finding_id) = metadata
+            .and_then(|meta| meta.get(SECURITY_FINDING_ID_KEY))
+            .and_then(serde_json::Value::as_str)
+        {
+            let action = match permission {
+                Permission::AllowOnce | Permission::AlwaysAllow => "ALLOW",
+                _ => "BLOCK",
+            };
+            tracing::info!(
+                monotonic_counter.goose.prompt_injection_user_decisions = 1,
+                security.event_type = "user_decision",
+                security.action = action,
+                security.finding_id = %finding_id,
+                tool.request_id = %request.id,
+                user.decision = ?permission,
+                "security finding: user decision"
+            );
+        }
         let level = match permission {
             Permission::AlwaysAllow => PermissionLevel::AlwaysAllow,
             Permission::AlwaysDeny => PermissionLevel::NeverAllow,
