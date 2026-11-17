@@ -376,6 +376,7 @@ pub struct TestAcpServer {
     services: Arc<goose::agents::StateMachineServices>,
     provider_factory: AcpProviderFactory,
     builtins: Vec<String>,
+    no_builtins: bool,
     config_dir: PathBuf,
 }
 
@@ -399,6 +400,7 @@ impl TestAcpServer {
                 explicit: self.builtins.clone(),
                 ..Default::default()
             },
+            no_builtins: self.no_builtins,
             config_dir: self.config_dir.clone(),
             services: Arc::clone(&self.services),
             additional_source_roots: Vec::new(),
@@ -414,9 +416,11 @@ impl TestAcpServer {
 /// Builds a test ACP server without serving anyone yet, so a test can connect
 /// more than one client to it.
 #[allow(dead_code)]
+#[allow(clippy::too_many_arguments)]
 pub async fn start_test_acp_server(
     openai_base_url: &str,
     builtins: &[String],
+    no_builtins: bool,
     data_root: &std::path::Path,
     goose_mode: GooseMode,
     provider_factory: Option<AcpProviderFactory>,
@@ -468,14 +472,17 @@ pub async fn start_test_acp_server(
         services,
         provider_factory,
         builtins: builtins.to_vec(),
+        no_builtins,
         config_dir: data_root.to_path_buf(),
     }
 }
 
 #[allow(dead_code)]
+#[allow(clippy::too_many_arguments)]
 pub async fn spawn_acp_server_in_process(
     openai_base_url: &str,
     builtins: &[String],
+    no_builtins: bool,
     data_root: &std::path::Path,
     goose_mode: GooseMode,
     provider_factory: Option<AcpProviderFactory>,
@@ -485,6 +492,7 @@ pub async fn spawn_acp_server_in_process(
     let server = start_test_acp_server(
         openai_base_url,
         builtins,
+        no_builtins,
         data_root,
         goose_mode,
         provider_factory,
@@ -613,6 +621,7 @@ pub struct SessionData<S> {
 pub struct TestConnectionConfig {
     pub mcp_servers: Vec<McpServer>,
     pub builtins: Vec<String>,
+    pub no_builtins: bool,
     pub goose_mode: GooseMode,
     pub cwd: Option<tempfile::TempDir>,
     pub data_root: PathBuf,
@@ -627,6 +636,7 @@ impl Default for TestConnectionConfig {
         Self {
             mcp_servers: Vec::new(),
             builtins: Vec::new(),
+            no_builtins: false,
             goose_mode: GooseMode::default(),
             cwd: None,
             data_root: PathBuf::new(),

@@ -112,6 +112,7 @@ fn fork_session_response_precedes_available_commands() {
         let (transport, _handle, _permission_manager) = spawn_acp_server_in_process(
             openai.uri(),
             &[],
+            false,
             data_root.path(),
             GooseMode::default(),
             None,
