@@ -11,6 +11,7 @@ use agent_client_protocol::schema::v1::{
 };
 use agent_client_protocol::{Client, ConnectionTo};
 use oi_kit_providers::model::ModelConfig;
+use oi_kit_providers::openai::OpenAiProvider;
 use oi_kit_providers::thinking::{ThinkingEffort, ThinkingEffortCapability, ThinkingEffortSupport};
 use serde::Serialize;
 use strum::{EnumMessage, VariantNames};
@@ -421,10 +422,38 @@ fn capability_thinking_effort_value(
         .unwrap_or_default()
 }
 
+// The catalog row only informs the selector: copying it onto the model config
+// would also switch the OpenAI wire format into its reasoning-model shape.
+fn is_reasoning_model_for_provider(model_config: &ModelConfig, provider_name: &str) -> bool {
+    model_config
+        .reasoning
+        .or_else(|| {
+            crate::config::declarative_providers::load_provider(provider_name)
+                .ok()?
+                .config
+                .catalog_provider_id
+                .and_then(|catalog_provider_id| {
+                    oi_kit_providers::canonical::maybe_get_canonical_model(
+                        &catalog_provider_id,
+                        &model_config.model_name,
+                    )
+                })?
+                .reasoning
+        })
+        .unwrap_or_else(|| model_config.is_reasoning_model())
+}
+
+fn offers_native_effort_levels(provider_name: &str) -> bool {
+    !OpenAiProvider::maps_all_responses_thinking_efforts(provider_name)
+}
+
 fn thinking_effort_values(provider_name: &str, model_config: &ModelConfig) -> Vec<ThinkingEffort> {
-    if !model_config.is_reasoning_model() {
+    if !is_reasoning_model_for_provider(model_config, provider_name) {
         vec![ThinkingEffort::Off]
-    } else if let Some(levels) = model_config.thinking_effort_levels(provider_name) {
+    } else if let Some(levels) = offers_native_effort_levels(provider_name)
+        .then(|| model_config.thinking_effort_levels(provider_name))
+        .flatten()
+    {
         levels
     } else {
         vec![
@@ -438,15 +467,16 @@ fn thinking_effort_values(provider_name: &str, model_config: &ModelConfig) -> Ve
 }
 
 fn current_thinking_effort_value(provider_name: &str, model_config: &ModelConfig) -> String {
-    if !model_config.is_reasoning_model() {
+    if !is_reasoning_model_for_provider(model_config, provider_name) {
         return "off".to_string();
     }
 
     let configured = model_config
         .thinking_effort()
         .or_else(|| Config::global().get_goose_thinking_effort());
-    model_config
-        .closest_thinking_effort(provider_name, configured)
+    offers_native_effort_levels(provider_name)
+        .then(|| model_config.closest_thinking_effort(provider_name, configured))
+        .flatten()
         .or(configured)
         .map(|effort| effort.to_string())
         .unwrap_or_else(|| "off".to_string())
@@ -930,6 +960,78 @@ mod tests {
         };
 
         assert_eq!(select.current_value.0.as_ref(), "high");
+        assert_eq!(
+            select.options,
+            agent_client_protocol::schema::v1::SessionConfigSelectOptions::Ungrouped(
+                ["off", "low", "medium", "high", "max"]
+                    .into_iter()
+                    .map(|effort| SessionConfigSelectOption::new(effort, effort))
+                    .collect()
+            )
+        );
+    }
+
+    #[test]
+    fn test_build_config_options_prefers_explicit_reasoning_over_provider_catalog() {
+        const NEMOTRON: &str = "perplexity/nemotron-3.5-super-120b-a12b";
+        let mut model_config =
+            ModelConfig::new(NEMOTRON).with_thinking_effort(ThinkingEffort::High);
+        model_config.reasoning = Some(false);
+
+        let options = build_config_options(
+            &build_mode_state(GooseMode::Auto).unwrap(),
+            &model_selection(NEMOTRON, &[NEMOTRON]),
+            &model_config,
+            "perplexity",
+            vec![SessionConfigSelectOption::new("perplexity", "perplexity")],
+            &ThinkingEffortSupport::Unspecified,
+        );
+        let option = options
+            .iter()
+            .find(|option| option.id.0.as_ref() == "thinking_effort")
+            .expect("thinking_effort option");
+        let SessionConfigKind::Select(select) = &option.kind else {
+            panic!("thinking_effort should be a select option");
+        };
+
+        assert_eq!(select.current_value.0.as_ref(), "off");
+        assert_eq!(
+            select.options,
+            agent_client_protocol::schema::v1::SessionConfigSelectOptions::Ungrouped(vec![
+                SessionConfigSelectOption::new("off", "off")
+            ])
+        );
+    }
+
+    #[test_case("perplexity/kimi-k3", "off" ; "kimi k3 off")]
+    #[test_case("perplexity/kimi-k3", "medium" ; "kimi k3 medium")]
+    #[test_case("perplexity/glm-5.3", "off" ; "glm 5.3 off")]
+    #[test_case("perplexity/glm-5.3-flash", "medium" ; "glm 5.3 flash medium")]
+    fn test_build_config_options_offers_every_effort_the_provider_maps(
+        model_name: &str,
+        effort: &str,
+    ) {
+        let _guard = env_lock::lock_env([("GOOSE_THINKING_EFFORT", Some(effort))]);
+        let model_config =
+            crate::model_config::model_config_from_user_config("perplexity", model_name).unwrap();
+
+        let options = build_config_options(
+            &build_mode_state(GooseMode::Auto).unwrap(),
+            &model_selection(model_name, &[model_name]),
+            &model_config,
+            "perplexity",
+            vec![SessionConfigSelectOption::new("perplexity", "perplexity")],
+            &ThinkingEffortSupport::Unspecified,
+        );
+        let option = options
+            .iter()
+            .find(|option| option.id.0.as_ref() == "thinking_effort")
+            .expect("thinking_effort option");
+        let SessionConfigKind::Select(select) = &option.kind else {
+            panic!("thinking_effort should be a select option");
+        };
+
+        assert_eq!(select.current_value.0.as_ref(), effort);
         assert_eq!(
             select.options,
             agent_client_protocol::schema::v1::SessionConfigSelectOptions::Ungrouped(
