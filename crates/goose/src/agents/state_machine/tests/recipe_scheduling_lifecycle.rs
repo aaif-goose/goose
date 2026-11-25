@@ -786,6 +786,7 @@ prompt: check
         source: recipe_path.to_string_lossy().into_owned(),
         cron: "0 0 0 1 1 *".to_string(),
         last_run: None,
+        last_run_status: None,
         currently_running: false,
         paused: false,
         current_session_id: None,
@@ -828,6 +829,100 @@ prompt: check
     assert_eq!(sub_recipes[0].name, "check_calendar");
 
     run.await??;
+
+    Ok(())
+}
+
+#[cfg(feature = "scheduler")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_now_finishes_the_run_after_its_caller_is_dropped() -> Result<()> {
+    let api = DummyApi::start(ProviderFeatures::default()).await;
+    let gate = api.on("Hold the dropped run.").hold_reply("done");
+    let host = api.uri();
+    let _guard = env_lock::lock_env([
+        ("GOOSE_PROVIDER", Some("openai")),
+        ("OPENAI_BASE_PATH", Some("chat/completions")),
+        ("GOOSE_MODEL", Some("gpt-4o")),
+        ("OPENAI_API_KEY", Some("fake-openai-no-keyring")),
+        ("OPENAI_HOST", Some(host.as_str())),
+        ("OPENAI_CUSTOM_HEADERS", Some("")),
+    ]);
+
+    let temp_dir = tempfile::tempdir()?;
+    let recipe_path = temp_dir.path().join("dropped.yaml");
+    std::fs::write(
+        &recipe_path,
+        r#"version: 1.0.0
+title: Dropped caller
+description: Scheduled recipe whose caller stops waiting
+prompt: Hold the dropped run.
+extensions: []
+"#,
+    )?;
+
+    let session_manager = std::sync::Arc::new(crate::session::SessionManager::new(
+        temp_dir.path().to_path_buf(),
+    ));
+    let scheduler = crate::scheduler::Scheduler::new(
+        temp_dir.path().join("schedule.json"),
+        session_manager.clone(),
+    )
+    .await?;
+    let _services = crate::agents::StateMachineServices::with_config(
+        crate::agents::StateMachineServicesConfig::new(
+            session_manager.clone(),
+            crate::config::permission::PermissionManager::instance(),
+            Some(scheduler.clone()),
+            true,
+            crate::agents::GoosePlatform::GooseCli,
+        ),
+    );
+    let job = crate::scheduler::ScheduledJob {
+        id: "dropped_caller".to_string(),
+        source: recipe_path.to_string_lossy().into_owned(),
+        cron: "0 0 0 1 1 *".to_string(),
+        last_run: None,
+        last_run_status: None,
+        currently_running: false,
+        paused: false,
+        current_session_id: None,
+        process_start_time: None,
+        parameters: vec![],
+        recipe_base_dir: None,
+    };
+    scheduler.add_scheduled_job(job, true).await?;
+
+    let run = tokio::spawn({
+        let scheduler = scheduler.clone();
+        async move { scheduler.run_now("dropped_caller").await }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(60), gate.entered())
+        .await
+        .expect("inference request never arrived");
+    run.abort();
+    assert!(run.await.is_err_and(|e| e.is_cancelled()));
+    gate.release();
+
+    let job = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let job = scheduler
+                .list_scheduled_jobs()
+                .await
+                .into_iter()
+                .find(|job| job.id == "dropped_caller")
+                .expect("job is still scheduled");
+            if !job.currently_running {
+                break job;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("dropping the run_now caller left the job marked running");
+    assert_eq!(
+        job.last_run_status,
+        Some(crate::scheduler::ScheduleRunStatus::Succeeded)
+    );
 
     Ok(())
 }
