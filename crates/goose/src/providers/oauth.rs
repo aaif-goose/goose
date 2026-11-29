@@ -455,7 +455,7 @@ impl OAuthFlow {
 
         // Open the browser which will redirect with the code to the server
         let authorization_url = self.get_authorization_url_with_redirect(&actual_redirect_url);
-        if webbrowser::open(&authorization_url).is_err() {
+        if crate::browser::open_url(&authorization_url).is_err() {
             println!(
                 "Please open this URL in your browser:\n{}",
                 authorization_url

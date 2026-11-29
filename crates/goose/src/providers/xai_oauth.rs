@@ -571,7 +571,7 @@ async fn perform_loopback_oauth_flow(auth_state: &XaiAuthState) -> Result<TokenD
     let server_handle = spawn_oauth_server(app).await?;
     let mut server_guard = ServerHandleGuard::new(server_handle);
 
-    if webbrowser::open(&auth_url).is_err() {
+    if crate::browser::open_url(&auth_url).is_err() {
         tracing::info!(
             "Please open this URL in your browser to authorize goose with xAI:\n{}",
             auth_url

@@ -686,7 +686,7 @@ async fn perform_oauth_flow(auth_state: &GeminiOAuthAuthState) -> Result<SetupDa
     let redirect_uri = format!("http://127.0.0.1:{}/auth/callback", port);
     let auth_url = build_authorize_url(&redirect_uri, &pkce, &csrf_state)?;
 
-    if webbrowser::open(&auth_url).is_err() {
+    if crate::browser::open_url(&auth_url).is_err() {
         tracing::info!("Please open this URL in your browser:\n{}", auth_url);
     }
 

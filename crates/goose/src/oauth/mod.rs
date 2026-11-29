@@ -457,7 +457,7 @@ pub async fn oauth_flow_with_challenge(
             Ok(callback_url)
         } else {
             announce_authorization_url(name, authorization_url.as_str());
-            if let Err(e) = webbrowser::open(authorization_url.as_str()) {
+            if let Err(e) = crate::browser::open_url(authorization_url.as_str()) {
                 warn!(
                     "[OAuth:{}] Failed to open browser automatically: {}",
                     name, e

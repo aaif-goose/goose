@@ -8,6 +8,7 @@ pub use goose_acp_types::{custom_notifications, custom_requests};
 pub use oi_kit_agent::action_required_manager;
 pub mod agents;
 pub mod builtin_extension;
+pub mod browser;
 pub mod checks;
 pub mod config;
 pub mod context_limit;

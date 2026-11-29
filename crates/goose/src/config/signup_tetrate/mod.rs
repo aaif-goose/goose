@@ -130,7 +130,7 @@ impl PkceAuthFlow {
         println!("Opening browser for Tetrate Agent Router Service authentication...");
         eprintln!("Auth URL: {}", auth_url);
 
-        if let Err(e) = webbrowser::open(&auth_url) {
+        if let Err(e) = crate::browser::open_url(&auth_url) {
             eprintln!("Failed to open browser automatically: {}", e);
             println!("Please open this URL manually: {}", auth_url);
         }

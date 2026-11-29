@@ -11,6 +11,11 @@ export function useProviderDeviceCode(providerId: string) {
       const detail = (event as CustomEvent<ProviderDeviceCodeNotification_unstable>).detail;
       if (detail.providerId === providerId) {
         setDeviceCode(detail);
+        // Electron shell.openExternal is reliable when the agent process is
+        // spawned with windowsHide and cannot raise a browser itself.
+        if (detail.verificationUri) {
+          void window.electron?.openExternal?.(detail.verificationUri);
+        }
       }
     };
     window.addEventListener('goose:device-code', handler);
