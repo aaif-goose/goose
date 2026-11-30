@@ -220,8 +220,23 @@ export default function UpdateSection() {
         throw new Error(result.error);
       }
 
-      if (!result.error && updateInfo.isUpdateAvailable === false) {
-        setUpdateStatus('success');
+      const state = await window.electron.getUpdateState();
+      const isUpdateAvailable = state?.updateAvailable ?? false;
+
+      setUpdateInfo((prev) => ({
+        ...prev,
+        isUpdateAvailable,
+        latestVersion: state?.latestVersion ?? prev.latestVersion,
+      }));
+      setUpdateStatus((prev) => {
+        // An auto-download may have started while we were awaiting the check; don't clobber it.
+        if (prev === 'downloading' || prev === 'ready' || prev === 'installing') {
+          return prev;
+        }
+        return isUpdateAvailable ? 'idle' : 'success';
+      });
+
+      if (!isUpdateAvailable) {
         setTimeout(() => setUpdateStatus('idle'), 3000);
       }
     } catch (error) {
