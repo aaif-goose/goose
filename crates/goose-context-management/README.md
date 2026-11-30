@@ -1,3 +1,5 @@
+> **Renamed:** This crate has moved to [`oi-kit-context-management`](https://crates.io/crates/oi-kit-context-management). This final release retains the existing API; update your dependency and imports to migrate.
+
 # goose-context-management
 
 Conversation compaction: summarizing a message history down to a single message so

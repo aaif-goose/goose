@@ -1,3 +1,5 @@
+> **Renamed:** This crate has moved to [`oi-kit-agent`](https://crates.io/crates/oi-kit-agent). This final release retains the existing API; update your dependency and imports to migrate.
+
 # goose-agent
 
 The GDK's agent loop, unrolled into a state machine you assemble yourself.

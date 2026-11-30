@@ -1,3 +1,5 @@
+> **Renamed:** This crate has moved to [`oi-kit-providers`](https://crates.io/crates/oi-kit-providers). This final release retains the existing API; update your dependency and imports to migrate.
+
 # goose-providers
 
 Provider implementations for goose. The trait they implement and the conversation

@@ -1,3 +1,5 @@
+//! **Renamed:** This crate has moved to [`oi-kit-agent`](https://crates.io/crates/oi-kit-agent). This final release retains the existing API; update your dependency and imports to migrate.
+
 pub mod bang_command;
 pub mod command;
 pub mod empty_response;

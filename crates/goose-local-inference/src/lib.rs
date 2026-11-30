@@ -1,3 +1,5 @@
+//! **Renamed:** This crate has moved to [`oi-kit-local-inference`](https://crates.io/crates/oi-kit-local-inference). This final release retains the existing API; update your dependency and imports to migrate.
+
 pub mod config_resolver;
 #[cfg(feature = "hf-hub")]
 pub use goose_download_manager as download_manager;

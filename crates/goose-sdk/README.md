@@ -1,3 +1,5 @@
+> **Renamed:** This crate has moved to [`oi-kit-bindings`](https://crates.io/crates/oi-kit-bindings). This final release retains the existing API; update your dependency and imports to migrate. For ACP wire types, see [`goose-acp-types`](https://crates.io/crates/goose-acp-types).
+
 # goose-sdk
 
 The bindings layer for goose, published as the goose Development Kit (GDK). It

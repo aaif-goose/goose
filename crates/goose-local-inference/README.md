@@ -1,3 +1,5 @@
+> **Renamed:** This crate has moved to [`oi-kit-local-inference`](https://crates.io/crates/oi-kit-local-inference). This final release retains the existing API; update your dependency and imports to migrate.
+
 # goose-local-inference
 
 On-device model inference for goose. Runs GGUF models through `llama.cpp` (via

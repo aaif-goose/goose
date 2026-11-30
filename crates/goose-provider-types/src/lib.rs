@@ -1,3 +1,5 @@
+//! **Renamed:** This crate has moved to [`oi-kit-provider-types`](https://crates.io/crates/oi-kit-provider-types). This final release retains the existing API; update your dependency and imports to migrate.
+
 pub mod base;
 pub mod cache_semantics;
 pub mod canonical;

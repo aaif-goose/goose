@@ -1,3 +1,5 @@
+> **Renamed:** This crate has moved to [`oi-kit-provider-types`](https://crates.io/crates/oi-kit-provider-types). This final release retains the existing API; update your dependency and imports to migrate.
+
 # goose-provider-types
 
 The provider contract and the conversation types that flow through it. This is the
