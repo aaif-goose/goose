@@ -443,12 +443,13 @@ impl ClientHandler for GooseClient {
         };
 
         self.action_required
-            .request_and_wait(
+            .request_and_wait_with_cancellation(
                 session_id,
                 tool_call_request_id,
                 message,
                 schema_value,
                 Duration::from_secs(300),
+                context.ct,
             )
             .await
             .map(|response| match response {

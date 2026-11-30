@@ -1045,7 +1045,7 @@ impl StateMachineServices {
                     .await
                     .map_err(|e| {
                         error!("Failed to submit elicitation response: {}", e);
-                        anyhow!("Failed to submit elicitation response: {}", e)
+                        e.context("Failed to submit elicitation response")
                     })?;
                     return Ok(Box::pin(futures::stream::empty()));
                 }

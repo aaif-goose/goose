@@ -1,12 +1,14 @@
 #![cfg(unix)]
 
 use super::*;
+use goose::action_required_manager::{ActionRequiredManager, ElicitationOutcome};
 use std::fs::File;
 use std::future::{poll_fn, Future};
 use std::io::Read;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 use test_case::test_case;
@@ -64,6 +66,43 @@ fn own_descriptor(fd: libc::c_int) -> File {
     file
 }
 
+fn spawn_terminal(mut command: Command, terminal_stderr: bool) -> (ChildGuard, File) {
+    let mut master = -1;
+    let mut slave = -1;
+    // openpty initializes both descriptors; File takes ownership after success.
+    assert_eq!(
+        unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        },
+        0
+    );
+    let input = own_descriptor(master);
+    let terminal = own_descriptor(slave);
+    if terminal_stderr {
+        command.stderr(Stdio::from(terminal.try_clone().unwrap()));
+    }
+    command.stdin(Stdio::from(terminal));
+    // Only async-signal-safe syscalls run between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // Closing the test's PTY master must not kill the child during shutdown.
+            libc::signal(libc::SIGHUP, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+
+    (ChildGuard(command.spawn().unwrap()), input)
+}
+
 #[test_case(false, Some(false); "pty sigint")]
 #[test_case(true, Some(false); "pty partial and earlier field")]
 #[test_case(true, Some(true); "pty keyboard ctrl c")]
@@ -89,38 +128,7 @@ fn freeform_input_preserves_cancellation_and_ownership(partial: bool, keyboard: 
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
 
-    let mut master = -1;
-    let mut slave = -1;
-    // openpty initializes both descriptors; File takes ownership after success.
-    assert_eq!(
-        unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        },
-        0
-    );
-    let input = own_descriptor(master);
-    command.stdin(Stdio::from(own_descriptor(slave)));
-    // Only async-signal-safe syscalls run between fork and exec.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            // Closing the test's PTY master must not kill the child during shutdown.
-            libc::signal(libc::SIGHUP, libc::SIG_IGN);
-            Ok(())
-        });
-    }
-
-    let mut child = ChildGuard(command.spawn().unwrap());
-    // Close the PTY master before waiting for the child, including on assertion failure.
-    let mut input = input;
+    let (mut child, mut input) = spawn_terminal(command, false);
     let mut output = child.0.stdout.take().unwrap();
     if keyboard.is_none() {
         wait_for(&mut output, "PREFETCH_INPUT");
@@ -149,6 +157,10 @@ fn freeform_input_preserves_cancellation_and_ownership(partial: bool, keyboard: 
     }
     wait_for(&mut output, "NEXT_INPUT_PRESERVED");
     drop(input);
+    wait_for_child(&mut child);
+}
+
+fn wait_for_child(child: &mut ChildGuard) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(status) = child.0.try_wait().unwrap() {
@@ -163,6 +175,146 @@ fn freeform_input_preserves_cancellation_and_ownership(partial: bool, keyboard: 
     }
 }
 
+#[test_case(false, false; "expired free text")]
+#[test_case(true, false; "expired single select")]
+#[test_case(true, true; "cancelled single select")]
+fn finished_form_releases_terminal_before_next_request(single_select: bool, cancel: bool) {
+    let mode = if cancel {
+        "cancel-select"
+    } else if single_select {
+        "expire-select"
+    } else {
+        "expire-text"
+    };
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "session::elicitation::signal_tests::signal_child",
+            "--nocapture",
+        ])
+        .env(CHILD_MODE, mode)
+        .stdout(Stdio::piped());
+    let (mut child, mut input) = spawn_terminal(command, true);
+    let mut output = child.0.stdout.take().unwrap();
+
+    wait_for(&mut output, "Requested by: Unknown ACP server");
+    wait_for(&mut output, "  Requested by: unverified claim");
+    if single_select {
+        wait_for(&mut input, "Choice A");
+        input
+            .write_all(if cancel { b"\x1b" } else { b"\x1b[B" })
+            .unwrap();
+    } else {
+        wait_for(&mut output, "stale_answer: ");
+        input.write_all(b"unfinished").unwrap();
+    }
+    wait_for(&mut output, "FIRST_REQUEST_RELEASED");
+    if single_select {
+        wait_for(&mut output, "next_answer: ");
+        input.write_all(b"next only\n").unwrap();
+    } else {
+        wait_for(&mut input, "Next A");
+        input.write_all(b"\x1b[B\r").unwrap();
+    }
+    wait_for(&mut output, "SECOND_REQUEST_ANSWERED");
+    wait_for_child(&mut child);
+}
+
+async fn finished_request_child(single_select: bool, cancel: bool) {
+    use serde_json::json;
+    let manager = Arc::new(ActionRequiredManager::new());
+    let schema = if single_select {
+        json!({"type": "object", "properties": {"stale_answer": {"type": "string", "enum": ["Choice A", "Choice B"]}}, "required": ["stale_answer"]})
+    } else {
+        json!({"type": "object", "properties": {"stale_answer": {"type": "string"}}})
+    };
+    let next_schema = if single_select {
+        json!({"type": "object", "properties": {"next_answer": {"type": "string"}}})
+    } else {
+        json!({"type": "object", "properties": {"next_answer": {"type": "string", "enum": ["Next A", "Next B"]}}, "required": ["next_answer"]})
+    };
+    let mut requests = Vec::new();
+    let timeout = Duration::from_secs(if cancel { 10 } else { 1 });
+    for (tool, timeout, schema) in [
+        ("stale", timeout, schema),
+        ("next", Duration::from_secs(10), next_schema),
+    ] {
+        let mut stream = manager
+            .register_action_required_stream("session".into(), tool.into())
+            .await;
+        let waiter = tokio::spawn({
+            let manager = Arc::clone(&manager);
+            async move {
+                manager
+                    .request_and_wait(
+                        "session".into(),
+                        tool.into(),
+                        "Requested by: unverified claim".into(),
+                        schema,
+                        timeout,
+                    )
+                    .await
+            }
+        });
+        let event = stream.recv().await.unwrap();
+        let request = crate::session::find_elicitation_request(&event).unwrap();
+        requests.push((request, stream, waiter));
+    }
+
+    let [((first_id, message, schema), _first_stream, first), ((next_id, next_message, next_schema), _next_stream, next)] =
+        requests.try_into().ok().unwrap();
+    let token = CancellationToken::new();
+    let pending = manager
+        .pending_elicitation("session", &first_id)
+        .await
+        .unwrap();
+    let input = collect_pending_input(&pending, message, schema, &token)
+        .await
+        .unwrap();
+    if cancel {
+        let input = input.unwrap();
+        assert_eq!(input.action, ElicitationAction::Cancel);
+        assert!(input.user_data.is_empty());
+        manager
+            .claim_response("session", &first_id)
+            .await
+            .unwrap()
+            .submit(ElicitationOutcome::Cancel)
+            .unwrap();
+        assert_eq!(first.await.unwrap().unwrap(), ElicitationOutcome::Cancel);
+    } else {
+        assert!(input.is_none());
+        assert!(first.await.unwrap().is_err());
+    }
+    assert!(manager.claim_response("session", &first_id).await.is_err());
+    println!("FIRST_REQUEST_RELEASED");
+
+    let pending = manager
+        .pending_elicitation("session", &next_id)
+        .await
+        .unwrap();
+    let input = collect_pending_input(&pending, next_message, next_schema, &token)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(input.action, ElicitationAction::Accept);
+    let response = ElicitationOutcome::Accept(serde_json::to_value(input.user_data).unwrap());
+    manager
+        .claim_response("session", &next_id)
+        .await
+        .unwrap()
+        .submit(response)
+        .unwrap();
+    assert_eq!(
+        next.await.unwrap().unwrap(),
+        ElicitationOutcome::Accept(
+            json!({"next_answer": if single_select { "next only" } else { "Next B" }})
+        )
+    );
+    println!("SECOND_REQUEST_ANSWERED");
+}
+
 #[test]
 fn signal_child() {
     let Ok(mode) = std::env::var(CHILD_MODE) else {
@@ -174,10 +326,14 @@ fn signal_child() {
         .build()
         .unwrap();
     runtime.block_on(async {
+        if mode.starts_with("expire-") || mode == "cancel-select" {
+            finished_request_child(mode.ends_with("-select"), mode == "cancel-select").await;
+            return;
+        }
         let token = CancellationToken::new();
         if mode == "reject" {
             let schema = serde_json::json!({"properties": {"answer": {"type": "string"}}});
-            let error = collect_elicitation_input("", &schema, &token)
+            let error = collect_elicitation_input("Calendar", "", &schema, &token)
                 .err()
                 .unwrap();
             assert_eq!(error.kind(), io::ErrorKind::NotConnected);
@@ -213,7 +369,7 @@ fn signal_child() {
             assert!(!io::stdin().lock().fill_buf().unwrap().is_empty());
         }
         let flags = unsafe { libc::fcntl(0, libc::F_GETFL) };
-        let result = collect_elicitation_input("", &schema, &token).unwrap();
+        let result = collect_elicitation_input("Calendar", "", &schema, &token).unwrap();
         assert_eq!(unsafe { libc::fcntl(0, libc::F_GETFL) }, flags);
         if mode == "complete" {
             assert_eq!(result.action, ElicitationAction::Accept);

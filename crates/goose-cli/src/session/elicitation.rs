@@ -1,8 +1,14 @@
+mod terminal;
+
+use super::output::sanitize_terminal_line;
 use console::style;
+use goose::action_required_manager::PendingElicitation;
 use rmcp::model::ElicitationAction;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::{self, BufRead, IsTerminal, Write};
+#[cfg(any(not(windows), test))]
+use std::io::BufRead;
+use std::io::{self, IsTerminal, Write};
 use tokio_util::sync::CancellationToken;
 
 #[cfg(all(test, unix))]
@@ -27,7 +33,43 @@ struct SingleSelect<'a> {
     initial_value: Option<SelectChoice>,
 }
 
+pub async fn collect_pending_input(
+    pending: &PendingElicitation,
+    message: String,
+    schema: Value,
+    turn_cancel: &CancellationToken,
+) -> anyhow::Result<Option<ElicitationInput>> {
+    let input_cancel = turn_cancel.child_token();
+    let _cancel_on_drop = input_cancel.clone().drop_guard();
+    let mut task = tokio::task::spawn_blocking({
+        let input_cancel = input_cancel.clone();
+        let pending = pending.clone();
+        move || {
+            if !pending.is_active() {
+                return Ok(None);
+            }
+            let requester = pending.requester.as_deref().unwrap_or("Unknown ACP server");
+            collect_elicitation_input(requester, &message, &schema, &input_cancel).map(Some)
+        }
+    });
+    let input = tokio::select! {
+        result = &mut task => result??,
+        _ = pending.closed() => {
+            input_cancel.cancel();
+            task.await??
+        }
+    };
+    if !pending.is_active() {
+        if input.is_some() {
+            discard_pending_input()?;
+        }
+        return Ok(None);
+    }
+    Ok(input)
+}
+
 pub fn collect_elicitation_input(
+    requester: &str,
     message: &str,
     schema: &Value,
     cancel_token: &CancellationToken,
@@ -44,11 +86,23 @@ pub fn collect_elicitation_input(
             "elicitation requires an interactive terminal",
         ));
     }
+    println!("\nRequested by: {}", display_field(requester));
+    for line in sanitize_terminal_line(message).lines() {
+        println!("  {}", style(line).cyan());
+    }
+    io::stdout().flush()?;
+
     let input = collect_elicitation_input_inner(message, schema, cancel_token)?;
-    if cancel_token.is_cancelled() {
+    if cancel_token.is_cancelled() || input.action == ElicitationAction::Cancel {
+        discard_pending_input()?;
+        println!();
         return Ok(cancelled_input());
     }
     Ok(input)
+}
+
+fn display_field(text: &str) -> String {
+    sanitize_terminal_line(text).replace(['\n', '\t'], " ")
 }
 
 fn cancelled_input() -> ElicitationInput {
@@ -63,15 +117,11 @@ fn collect_elicitation_input_inner(
     schema: &Value,
     cancel_token: &CancellationToken,
 ) -> io::Result<ElicitationInput> {
-    if !message.is_empty() {
-        println!("\n{}", style(message).cyan());
-    }
-
     let properties = schema.get("properties").and_then(|p| p.as_object());
 
     if io::stdin().is_terminal() && io::stderr().is_terminal() {
         if let Some(select) = single_select(schema) {
-            return prompt_single_select(select);
+            return prompt_single_select(select, cancel_token);
         }
     }
 
@@ -83,20 +133,16 @@ fn collect_elicitation_input_inner(
             } else {
                 "Approve?"
             };
-            return match cliclack::confirm(prompt).initial_value(true).interact() {
-                Ok(true) => Ok(ElicitationInput {
+            return match terminal::confirm(prompt, true, cancel_token)? {
+                Some(true) => Ok(ElicitationInput {
                     action: ElicitationAction::Accept,
                     user_data: HashMap::new(),
                 }),
-                Ok(false) => Ok(ElicitationInput {
+                Some(false) => Ok(ElicitationInput {
                     action: ElicitationAction::Decline,
                     user_data: HashMap::new(),
                 }),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(ElicitationInput {
-                    action: ElicitationAction::Cancel,
-                    user_data: HashMap::new(),
-                }),
-                Err(e) => Err(e),
+                None => Ok(cancelled_input()),
             };
         }
     };
@@ -127,56 +173,48 @@ fn collect_elicitation_input_inner(
 
         if field_type == "boolean" {
             let label = match description {
-                Some(desc) => format!("{} ({})", name, desc),
-                None => name.clone(),
+                Some(desc) => format!("{} ({})", display_field(name), display_field(desc)),
+                None => display_field(name),
             };
             let default_bool = default.and_then(|v| v.as_bool()).unwrap_or(false);
 
-            match cliclack::confirm(&label)
-                .initial_value(default_bool)
-                .interact()
-            {
-                Ok(v) => {
+            match terminal::confirm(&label, default_bool, cancel_token)? {
+                Some(v) => {
                     data.insert(name.clone(), Value::Bool(v));
                 }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {
-                    return Ok(ElicitationInput {
-                        action: ElicitationAction::Cancel,
-                        user_data: HashMap::new(),
-                    });
-                }
-                Err(e) => return Err(e),
+                None => return Ok(cancelled_input()),
             }
             continue;
         }
 
         if let Some(options) = enum_values {
-            let opts: Vec<&str> = options.iter().filter_map(|v| v.as_str()).collect();
+            let opts: Vec<String> = options
+                .iter()
+                .filter_map(Value::as_str)
+                .map(display_field)
+                .collect();
             println!("  {}: {}", style("Options").dim(), opts.join(", "));
         }
 
-        print!("{}", style(name).yellow());
+        print!("{}", style(display_field(name)).yellow());
         if let Some(desc) = description {
-            print!(" {}", style(format!("({})", desc)).dim());
+            print!(" {}", style(format!("({})", display_field(desc))).dim());
         }
         if is_required {
             print!("{}", style("*").red());
         }
         if let Some(def) = default {
-            print!(" {}", style(format!("[{}]", format_default(def))).dim());
+            print!(
+                " {}",
+                style(format!("[{}]", display_field(&format_default(def)))).dim()
+            );
         }
         print!(": ");
         io::stdout().flush()?;
 
-        let input = read_line(cancel_token)?;
-
-        if input.is_none() {
-            return Ok(ElicitationInput {
-                action: ElicitationAction::Cancel,
-                user_data: HashMap::new(),
-            });
-        }
-        let input = input.unwrap();
+        let Some(input) = read_line(cancel_token)? else {
+            return Ok(cancelled_input());
+        };
 
         let value = if input.is_empty() {
             default.cloned()
@@ -193,7 +231,11 @@ fn collect_elicitation_input_inner(
         if is_required && !data.contains_key(name) {
             println!(
                 "{}",
-                style(format!("Required field '{}' is missing", name)).red()
+                style(format!(
+                    "Required field '{}' is missing",
+                    display_field(name)
+                ))
+                .red()
             );
             return Ok(ElicitationInput {
                 action: ElicitationAction::Decline,
@@ -272,52 +314,74 @@ fn single_select(schema: &Value) -> Option<SingleSelect<'_>> {
     })
 }
 
-fn prompt_single_select(select: SingleSelect<'_>) -> io::Result<ElicitationInput> {
-    let items: Vec<_> = select
+fn prompt_single_select(
+    select: SingleSelect<'_>,
+    cancel_token: &CancellationToken,
+) -> io::Result<ElicitationInput> {
+    let labels: Vec<_> = select
         .options
         .iter()
-        .map(|(value, label)| (value.clone(), label, ""))
+        .map(|(_, text)| display_field(text))
         .collect();
+    let labels: Vec<_> = labels.iter().map(String::as_str).collect();
     let label = match select.description {
-        Some(desc) => format!("{} ({})", select.field_name, desc),
-        None => select.field_name.to_string(),
+        Some(desc) => format!(
+            "{} ({})",
+            display_field(select.field_name),
+            display_field(desc)
+        ),
+        None => display_field(select.field_name),
     };
-    let mut prompt = cliclack::select(label).items(&items);
-    if let Some(initial_value) = select.initial_value {
-        prompt = prompt.initial_value(initial_value);
-    }
+    let initial_index = select
+        .initial_value
+        .and_then(|initial| {
+            select
+                .options
+                .iter()
+                .position(|(value, _)| *value == initial)
+        })
+        .unwrap_or(0);
 
-    match prompt.interact() {
-        Ok(SelectChoice::Value(value)) => Ok(ElicitationInput {
+    match terminal::choose(&label, &labels, initial_index, &[], cancel_token)?
+        .map(|index| &select.options[index].0)
+    {
+        Some(SelectChoice::Value(value)) => Ok(ElicitationInput {
             action: ElicitationAction::Accept,
-            user_data: HashMap::from([(select.field_name.to_string(), Value::String(value))]),
+            user_data: HashMap::from([(
+                select.field_name.to_string(),
+                Value::String(value.clone()),
+            )]),
         }),
-        Ok(SelectChoice::Skip) => Ok(ElicitationInput {
+        Some(SelectChoice::Skip) => Ok(ElicitationInput {
             action: ElicitationAction::Accept,
             user_data: HashMap::new(),
         }),
-        Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok(ElicitationInput {
-            action: ElicitationAction::Cancel,
-            user_data: HashMap::new(),
-        }),
-        Err(error) => Err(error),
+        None => Ok(cancelled_input()),
     }
 }
 
 #[cfg(unix)]
 fn read_line(cancel_token: &CancellationToken) -> io::Result<Option<String>> {
     let mut reader = cancellable_stdin::Input::new(io::stdin().lock(), cancel_token)?;
-    let result = read_line_from(&mut reader);
-    if cancel_token.is_cancelled() || matches!(result, Ok(None)) {
-        if matches!(result, Ok(None)) {
-            reader.discard_terminal_input()?;
-        }
-        return Ok(None);
-    }
-    result
+    read_line_from(&mut reader)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+use terminal::read_line;
+
+#[cfg(unix)]
+pub fn discard_pending_input() -> io::Result<()> {
+    let cancel_token = CancellationToken::new();
+    let mut input = cancellable_stdin::Input::new(io::stdin().lock(), &cancel_token)?;
+    input.discard_terminal_input()
+}
+
+#[cfg(windows)]
+pub fn discard_pending_input() -> io::Result<()> {
+    terminal::discard_input()
+}
+
+#[cfg(not(any(unix, windows)))]
 fn read_line(cancel_token: &CancellationToken) -> io::Result<Option<String>> {
     if cancel_token.is_cancelled() {
         return Ok(None);
@@ -327,6 +391,11 @@ fn read_line(cancel_token: &CancellationToken) -> io::Result<Option<String>> {
         return Ok(None);
     }
     result
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn discard_pending_input() -> io::Result<()> {
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -366,12 +435,20 @@ mod cancellable_stdin {
             })
         }
 
-        pub(super) fn discard_terminal_input(&self) -> io::Result<()> {
+        pub(super) fn discard_terminal_input(&mut self) -> io::Result<()> {
             // A programmatic SIGINT need not flush the terminal's unfinished line.
             if self.stdin.is_terminal()
                 && unsafe { libc::tcflush(self.stdin.as_raw_fd(), libc::TCIFLUSH) } < 0
             {
                 return Err(io::Error::last_os_error());
+            }
+            match self.stdin.fill_buf() {
+                Ok(buffer) => {
+                    let buffered = buffer.len();
+                    self.stdin.consume(buffered);
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error),
             }
             Ok(())
         }
@@ -424,6 +501,7 @@ mod cancellable_stdin {
     }
 }
 
+#[cfg(any(not(windows), test))]
 fn read_line_from(reader: &mut impl BufRead) -> io::Result<Option<String>> {
     let mut line = Vec::new();
     loop {
@@ -509,7 +587,7 @@ mod tests {
     fn cancelled_token_never_collects_answers(schema: Value) {
         let token = CancellationToken::new();
         token.cancel();
-        let result = collect_elicitation_input("", &schema, &token).unwrap();
+        let result = collect_elicitation_input("Calendar", "", &schema, &token).unwrap();
         assert_eq!(result.action, ElicitationAction::Cancel);
         assert!(result.user_data.is_empty());
     }
