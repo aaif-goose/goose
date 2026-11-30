@@ -113,8 +113,15 @@ export function registerUpdateIpcHandlers() {
       log.info(`=== MANUAL UPDATE CHECK COMPLETED in ${duration}ms ===`);
       log.info('Auto-updater checkForUpdates result:', result);
 
+      if (result === null) {
+        // electron-updater is inactive for this install (no AppImage/snap marker, or an unpackaged
+        // dev run) and resolves null before contacting the feed, emitting no event at all. Throw
+        // so the GitHub fallback below runs instead of leaving the UI waiting forever.
+        throw new Error('No published versions: electron-updater is inactive for this install');
+      }
+
       return {
-        updateInfo: result?.updateInfo,
+        updateInfo: result.updateInfo,
         error: null,
       };
     } catch (error) {
@@ -445,6 +452,11 @@ export function setupAutoUpdater() {
         const duration = Date.now() - checkStartTime;
         log.info(`=== STARTUP UPDATE CHECK COMPLETED in ${duration}ms ===`);
         log.info('Update check result:', result);
+
+        if (result === null) {
+          // Same inactive-updater case as the manual check; the catch below runs the fallback.
+          throw new Error('No published versions: electron-updater is inactive for this install');
+        }
       })
       .catch((err) => {
         clearTimeout(timeoutWarning);
