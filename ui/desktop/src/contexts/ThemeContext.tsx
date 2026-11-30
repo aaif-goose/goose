@@ -4,7 +4,7 @@ import type { ThemeId, ThemeVariant } from '../theme/theme-tokens';
 import { defaultSettings } from '../utils/settings';
 import type { McpUiHostStyles } from '@modelcontextprotocol/ext-apps/app-bridge';
 
-type ThemePreference = ThemeId | 'system';
+type ThemePreference = 'light' | 'dark' | 'aura' | 'system';
 type ResolvedTheme = ThemeVariant;
 
 interface ThemeContextValue {
@@ -19,16 +19,6 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function getSystemTheme(): ResolvedTheme {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-}
-
-function getThemePreference(useSystemTheme: boolean, theme: unknown): ThemePreference {
-  if (useSystemTheme) {
-    return 'system';
-  }
-  if (typeof theme === 'string' && Object.hasOwn(themes, theme)) {
-    return theme as ThemeId;
-  }
-  return defaultSettings.theme;
 }
 
 // Resolve a user preference to a concrete theme id. 'system' picks the light or
@@ -53,10 +43,8 @@ interface ThemeProviderProps {
 
 export function ThemeProvider({ children }: ThemeProviderProps) {
   // Start with light theme to avoid flash, will update once settings load
-  const [userThemePreference, setUserThemePreferenceState] = useState<ThemePreference>(
-    defaultSettings.theme
-  );
-  const [resolvedThemeId, setResolvedThemeId] = useState<ThemeId>(defaultSettings.theme);
+  const [userThemePreference, setUserThemePreferenceState] = useState<ThemePreference>('light');
+  const [resolvedThemeId, setResolvedThemeId] = useState<ThemeId>('light');
   const resolvedTheme = themes[resolvedThemeId].variant;
   const mcpHostStyles = useMemo(() => buildMcpHostStyles(resolvedThemeId), [resolvedThemeId]);
 
@@ -68,7 +56,11 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
           window.electron.getSetting('theme'),
         ]);
 
-        const preference = getThemePreference(useSystemTheme, savedTheme);
+        const theme =
+          typeof savedTheme === 'string' && Object.hasOwn(themes, savedTheme)
+            ? savedTheme
+            : defaultSettings.theme;
+        const preference: ThemePreference = useSystemTheme ? 'system' : theme;
 
         setUserThemePreferenceState(preference);
         setResolvedThemeId(resolveThemeId(preference));
@@ -125,8 +117,8 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     if (!window.electron) return;
 
     const handleThemeChanged = (_event: unknown, ...args: unknown[]) => {
-      const { useSystemTheme, theme } = args[0] as { useSystemTheme: boolean; theme: unknown };
-      const newPreference = getThemePreference(useSystemTheme, theme);
+      const themeData = args[0] as { useSystemTheme: boolean; theme: ThemeId };
+      const newPreference: ThemePreference = themeData.useSystemTheme ? 'system' : themeData.theme;
 
       setUserThemePreferenceState(newPreference);
       setResolvedThemeId(resolveThemeId(newPreference));
