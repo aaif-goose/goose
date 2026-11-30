@@ -963,19 +963,25 @@
     "defaultMessage": "정보 요청이 취소되었습니다."
   },
   "elicitationRequest.defaultMessage": {
-    "defaultMessage": "goose에 사용자의 정보가 필요합니다."
+    "defaultMessage": "추가 정보가 필요합니다."
   },
   "elicitationRequest.expired": {
-    "defaultMessage": "이 요청은 만료되었습니다. 익스텐션이 다시 질문해야 합니다."
+    "defaultMessage": "요청이 만료되었습니다. 요청자가 다시 요청해야 합니다."
+  },
+  "elicitationRequest.requestedBy": {
+    "defaultMessage": "요청자: {requester}"
   },
   "elicitationRequest.submit": {
     "defaultMessage": "제출"
   },
   "elicitationRequest.submitError": {
-    "defaultMessage": "이 요청은 더 이상 활성 상태가 아닙니다. 익스텐션이 다시 요청해야 합니다."
+    "defaultMessage": "이 요청은 더 이상 활성 상태가 아닙니다. 요청자가 다시 요청해야 합니다."
   },
   "elicitationRequest.submitted": {
     "defaultMessage": "정보가 제출되었습니다"
+  },
+  "elicitationRequest.unknownRequester": {
+    "defaultMessage": "알 수 없는 ACP 서버"
   },
   "elicitationRequest.waitingForResponse": {
     "defaultMessage": "답변을 기다리는 중입니다. ({timeRemaining} 남음)"

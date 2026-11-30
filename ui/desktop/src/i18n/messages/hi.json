@@ -963,19 +963,25 @@
     "defaultMessage": "सूचना अनुरोध रद्द कर दिया गया."
   },
   "elicitationRequest.defaultMessage": {
-    "defaultMessage": "Goose को आपसे कुछ जानकारी चाहिए।"
+    "defaultMessage": "और जानकारी चाहिए।"
   },
   "elicitationRequest.expired": {
-    "defaultMessage": "यह अनुरोध समाप्त हो गया है. एक्सटेंशन को फिर से पूछना होगा."
+    "defaultMessage": "इस अनुरोध की समय-सीमा समाप्त हो गई है। अनुरोधकर्ता को दोबारा पूछना होगा।"
+  },
+  "elicitationRequest.requestedBy": {
+    "defaultMessage": "अनुरोधकर्ता: {requester}"
   },
   "elicitationRequest.submit": {
     "defaultMessage": "सबमिट करें"
   },
   "elicitationRequest.submitError": {
-    "defaultMessage": "This request is no longer active. The extension will need to ask again."
+    "defaultMessage": "यह अनुरोध अब सक्रिय नहीं है। अनुरोधकर्ता को दोबारा पूछना होगा।"
   },
   "elicitationRequest.submitted": {
     "defaultMessage": "जानकारी प्रस्तुत की गई"
+  },
+  "elicitationRequest.unknownRequester": {
+    "defaultMessage": "अज्ञात ACP सर्वर"
   },
   "elicitationRequest.waitingForResponse": {
     "defaultMessage": "आपकी प्रतिक्रिया की प्रतीक्षा में ({timeRemaining} शेष)"

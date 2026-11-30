@@ -140,7 +140,9 @@ async function openConnection(generation: number): Promise<AcpConnection> {
 
   // Electron treats an explicitly passed undefined protocol as a subprotocol.
   const stream = createWebSocketStream(wsUrl, { protocols: [] });
-  const client = connectGooseAcpClient(stream, createClientCallbacks());
+  // Requester metadata is only trusted from the backend launched for this window.
+  const isManagedBackend = window.appConfig?.get('GOOSE_EXTERNAL_BACKEND') === false;
+  const client = connectGooseAcpClient(stream, createClientCallbacks(isManagedBackend));
 
   try {
     const initializeResponse = await withTimeout(
@@ -216,10 +218,10 @@ function delay(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
 }
 
-function createClientCallbacks(): GooseAcpCallbacks {
+function createClientCallbacks(isManagedBackend: boolean): GooseAcpCallbacks {
   return {
     requestPermission: requestAcpPermission,
-    createElicitation: requestAcpElicitation,
+    createElicitation: (request) => requestAcpElicitation(request, isManagedBackend),
     unstable_sessionRecipeRequestParams: requestAcpRecipeParams,
     sessionUpdate: handleAcpSessionNotification,
     unstable_sessionUpdate: handleAcpGooseSessionNotification,

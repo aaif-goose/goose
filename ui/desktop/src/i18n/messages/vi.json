@@ -963,19 +963,25 @@
     "defaultMessage": "Yêu cầu thông tin đã bị hủy."
   },
   "elicitationRequest.defaultMessage": {
-    "defaultMessage": "Goose cần một số thông tin từ bạn."
+    "defaultMessage": "Cần thêm thông tin."
   },
   "elicitationRequest.expired": {
-    "defaultMessage": "Yêu cầu này đã hết hạn. Tiện ích mở rộng sẽ cần hỏi lại."
+    "defaultMessage": "Yêu cầu này đã hết hạn. Bên yêu cầu cần gửi lại."
+  },
+  "elicitationRequest.requestedBy": {
+    "defaultMessage": "Bên yêu cầu: {requester}"
   },
   "elicitationRequest.submit": {
     "defaultMessage": "Gửi"
   },
   "elicitationRequest.submitError": {
-    "defaultMessage": "Yêu cầu này không còn hiệu lực. Tiện ích mở rộng sẽ cần hỏi lại."
+    "defaultMessage": "Yêu cầu này không còn hiệu lực. Bên yêu cầu cần gửi lại."
   },
   "elicitationRequest.submitted": {
     "defaultMessage": "Đã gửi thông tin"
+  },
+  "elicitationRequest.unknownRequester": {
+    "defaultMessage": "Máy chủ ACP không xác định"
   },
   "elicitationRequest.waitingForResponse": {
     "defaultMessage": "Đang chờ phản hồi của bạn (còn {timeRemaining})"

@@ -577,7 +577,9 @@ impl<C: ExtensionSpec> ExtensionLease<C> {
             container: _,
         } = request;
         let client = resolved.extension.client.clone();
-        let action_required_stream = self.action_required_stream(tool_call_id.as_deref()).await;
+        let action_required_stream = self
+            .action_required_stream(tool_call_id.as_deref(), &resolved.extension.config)
+            .await;
         let (emitter, notification_stream) = Self::notifications_for_call(
             client.subscribe().await,
             notification_emitter,
@@ -630,6 +632,7 @@ impl<C: ExtensionSpec> ExtensionLease<C> {
     async fn action_required_stream(
         &self,
         tool_call_id: Option<&str>,
+        extension_config: &C,
     ) -> Option<Box<dyn Stream<Item = Message> + Send + Unpin>> {
         let tool_call_id = tool_call_id?;
         if self
@@ -641,7 +644,11 @@ impl<C: ExtensionSpec> ExtensionLease<C> {
         }
         let receiver = self
             .action_required
-            .register_action_required_stream(self.scope_id.clone(), tool_call_id.to_string())
+            .register_action_required_stream_for(
+                self.scope_id.clone(),
+                tool_call_id.to_string(),
+                Some(extension_config.name()),
+            )
             .await;
         Some(Box::new(ActionRequiredStream::new(
             receiver,

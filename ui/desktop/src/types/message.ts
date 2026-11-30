@@ -120,6 +120,7 @@ export type ActionRequiredData =
       id: string;
       message: string;
       requested_schema: unknown;
+      requester?: string;
     }
   | {
       action?: string;

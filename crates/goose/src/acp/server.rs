@@ -1411,9 +1411,12 @@ impl AcpConnection {
                     self.handle_form_elicitation(
                         cx,
                         session_id,
-                        id,
-                        elicitation_message,
-                        requested_schema,
+                        &target.session_id,
+                        elicitation::PendingFormElicitation {
+                            id,
+                            message: elicitation_message,
+                            requested_schema,
+                        },
                         message_meta_without_steer(message),
                     )
                     .await?;
