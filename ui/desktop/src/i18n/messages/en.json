@@ -4775,6 +4775,9 @@
   "updateSection.downloadingUpdate": {
     "defaultMessage": "Downloading update..."
   },
+  "updateSection.getRelease": {
+    "defaultMessage": "Get {version}"
+  },
   "updateSection.installAndRestart": {
     "defaultMessage": "Install & Restart"
   },
@@ -4783,6 +4786,9 @@
   },
   "updateSection.loading": {
     "defaultMessage": "Loading..."
+  },
+  "updateSection.manualUpdateNote": {
+    "defaultMessage": "Goose cannot update itself from this install. Reinstall it the same way you installed it to get version {version}."
   },
   "updateSection.upToDate": {
     "defaultMessage": "(up to date)"

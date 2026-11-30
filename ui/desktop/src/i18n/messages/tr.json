@@ -4580,6 +4580,9 @@
   "updateSection.downloadingUpdate": {
     "defaultMessage": "Güncelleme indiriliyor..."
   },
+  "updateSection.getRelease": {
+    "defaultMessage": "{version} sürümünü edin"
+  },
   "updateSection.installAndRestart": {
     "defaultMessage": "Yükle ve Yeniden Başlat"
   },
@@ -4588,6 +4591,9 @@
   },
   "updateSection.loading": {
     "defaultMessage": "Yükleniyor..."
+  },
+  "updateSection.manualUpdateNote": {
+    "defaultMessage": "Goose bu kurulumdan kendini güncelleyemez. {version} sürümünü edinmek için onu kurduğunuz yöntemle yeniden kurun."
   },
   "updateSection.upToDate": {
     "defaultMessage": "(güncel)"

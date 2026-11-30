@@ -4580,6 +4580,9 @@
   "updateSection.downloadingUpdate": {
     "defaultMessage": "अपडेट डाउनलोड हो रहा है..."
   },
+  "updateSection.getRelease": {
+    "defaultMessage": "संस्करण {version} प्राप्त करें"
+  },
   "updateSection.installAndRestart": {
     "defaultMessage": "स्थापित करें और पुनः प्रारंभ करें"
   },
@@ -4588,6 +4591,9 @@
   },
   "updateSection.loading": {
     "defaultMessage": "लोड हो रहा है..."
+  },
+  "updateSection.manualUpdateNote": {
+    "defaultMessage": "Goose इस इंस्टॉलेशन से स्वयं को अपडेट नहीं कर सकता। संस्करण {version} पाने के लिए इसे उसी तरीके से फिर से इंस्टॉल करें जिस तरीके से आपने इसे इंस्टॉल किया था।"
   },
   "updateSection.upToDate": {
     "defaultMessage": "(अप टू डेट)"

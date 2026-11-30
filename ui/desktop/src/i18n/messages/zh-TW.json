@@ -4580,6 +4580,9 @@
   "updateSection.downloadingUpdate": {
     "defaultMessage": "正在下載更新..."
   },
+  "updateSection.getRelease": {
+    "defaultMessage": "取得版本 {version}"
+  },
   "updateSection.installAndRestart": {
     "defaultMessage": "安裝並重新啟動"
   },
@@ -4588,6 +4591,9 @@
   },
   "updateSection.loading": {
     "defaultMessage": "載入中..."
+  },
+  "updateSection.manualUpdateNote": {
+    "defaultMessage": "Goose 無法從目前安裝方式自行更新。請按照當初的安裝方式重新安裝，以取得版本 {version}。"
   },
   "updateSection.upToDate": {
     "defaultMessage": "（為最新版本）"
