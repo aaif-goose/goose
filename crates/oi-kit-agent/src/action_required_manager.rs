@@ -21,7 +21,14 @@ pub enum ElicitationOutcome {
 
 struct PendingRequest {
     session_id: String,
+    requester: Option<String>,
     response_tx: Option<tokio::sync::oneshot::Sender<ElicitationOutcome>>,
+}
+
+#[derive(Clone)]
+struct ActionRequiredStreamSender {
+    sender: mpsc::Sender<Message>,
+    requester: Option<String>,
 }
 
 pub struct PendingResponseClaim {
@@ -54,7 +61,7 @@ struct ForwardedRequest {
 
 pub struct ActionRequiredManager {
     pending: Arc<RwLock<HashMap<String, Arc<Mutex<PendingRequest>>>>>,
-    action_required_senders: Mutex<HashMap<(String, String), mpsc::Sender<Message>>>,
+    action_required_senders: Mutex<HashMap<(String, String), ActionRequiredStreamSender>>,
     forwarded: std::sync::Mutex<HashMap<String, ForwardedRequest>>,
 }
 
@@ -119,6 +126,20 @@ impl ActionRequiredManager {
             .retain(|_, request| request.subagent_id != subagent_id);
     }
 
+    pub async fn elicitation_requester(
+        &self,
+        session_id: &str,
+        request_id: &str,
+    ) -> Option<String> {
+        let (session_id, request_id) = self.answered_request(session_id, request_id).ok()?;
+        let pending = self.pending_request(&request_id).await.ok()?;
+        let pending = pending.lock().await;
+        if pending.session_id != session_id {
+            return None;
+        }
+        pending.requester.clone()
+    }
+
     pub async fn request_and_wait(
         &self,
         session_id: String,
@@ -134,7 +155,7 @@ impl ActionRequiredManager {
             .get(&(session_id.clone(), tool_call_request_id.clone()))
             .cloned();
 
-        let Some(sender) = sender else {
+        let Some(ActionRequiredStreamSender { sender, requester }) = sender else {
             return Err(anyhow::anyhow!(
                 "Tool call request not found for elicitation: {}",
                 tool_call_request_id
@@ -145,6 +166,7 @@ impl ActionRequiredManager {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let pending_request = PendingRequest {
             session_id: session_id.clone(),
+            requester,
             response_tx: Some(tx),
         };
         let pending_request = Arc::new(Mutex::new(pending_request));
@@ -258,11 +280,24 @@ impl ActionRequiredManager {
         session_id: String,
         tool_call_request_id: String,
     ) -> mpsc::Receiver<Message> {
-        let (tx, rx) = mpsc::channel(ACTION_REQUIRED_STREAM_CAPACITY);
-        self.action_required_senders
-            .lock()
+        self.register_action_required_stream_for(session_id, tool_call_request_id, None)
             .await
-            .insert((session_id, tool_call_request_id), tx);
+    }
+
+    pub(crate) async fn register_action_required_stream_for(
+        &self,
+        session_id: String,
+        tool_call_request_id: String,
+        requester: Option<String>,
+    ) -> mpsc::Receiver<Message> {
+        let (tx, rx) = mpsc::channel(ACTION_REQUIRED_STREAM_CAPACITY);
+        self.action_required_senders.lock().await.insert(
+            (session_id, tool_call_request_id),
+            ActionRequiredStreamSender {
+                sender: tx,
+                requester,
+            },
+        );
         rx
     }
 
@@ -310,6 +345,55 @@ mod tests {
             .await
             .expect("timed out waiting for elicitation message")
             .expect("action-required stream closed")
+    }
+
+    #[tokio::test]
+    async fn requester_follows_the_active_tool_call_and_forwarded_request() {
+        let manager = Arc::new(ActionRequiredManager::new());
+        let mut requests = Vec::new();
+        for (tool_id, name) in [("tool-a", "Calendar"), ("tool-b", "Issue Tracker")] {
+            let receiver = manager
+                .register_action_required_stream_for(
+                    "child".to_string(),
+                    tool_id.to_string(),
+                    Some(name.to_string()),
+                )
+                .await;
+            let manager = manager.clone();
+            let response = tokio::spawn(async move {
+                manager
+                    .request_and_wait(
+                        "child".to_string(),
+                        tool_id.to_string(),
+                        "Requested by: Unrelated extension".to_string(),
+                        json!({ "type": "object" }),
+                        Duration::from_secs(5),
+                    )
+                    .await
+            });
+            requests.push((receiver, response, name));
+        }
+
+        for (mut receiver, response, name) in requests {
+            let id = elicitation_id(&recv_elicitation_message(&mut receiver).await);
+            let forwarded = manager.forward("parent", "child", &id);
+            assert_eq!(manager.elicitation_requester("parent", &id).await, None);
+            assert_eq!(
+                manager.elicitation_requester("parent", &forwarded).await,
+                Some(name.to_string())
+            );
+            manager
+                .claim_response("child", &id)
+                .await
+                .unwrap()
+                .submit(ElicitationOutcome::Cancel)
+                .unwrap();
+            assert_eq!(response.await.unwrap().unwrap(), ElicitationOutcome::Cancel);
+            assert_eq!(
+                manager.elicitation_requester("parent", &forwarded).await,
+                None
+            );
+        }
     }
 
     #[tokio::test]

@@ -963,19 +963,25 @@
     "defaultMessage": "情報リクエストはキャンセルされました。"
   },
   "elicitationRequest.defaultMessage": {
-    "defaultMessage": "Gooseが情報を必要としています。"
+    "defaultMessage": "追加情報が必要です。"
   },
   "elicitationRequest.expired": {
-    "defaultMessage": "このリクエストは期限切れです。拡張機能が再度確認する必要があります。"
+    "defaultMessage": "このリクエストは期限切れです。リクエスト元から再度送信する必要があります。"
+  },
+  "elicitationRequest.requestedBy": {
+    "defaultMessage": "リクエスト元: {requester}"
   },
   "elicitationRequest.submit": {
     "defaultMessage": "送信"
   },
   "elicitationRequest.submitError": {
-    "defaultMessage": "This request is no longer active. The extension will need to ask again."
+    "defaultMessage": "このリクエストは無効になりました。リクエスト元から再度送信する必要があります。"
   },
   "elicitationRequest.submitted": {
     "defaultMessage": "情報を送信しました"
+  },
+  "elicitationRequest.unknownRequester": {
+    "defaultMessage": "不明な ACP サーバー"
   },
   "elicitationRequest.waitingForResponse": {
     "defaultMessage": "あなたの応答を待っています（残り{timeRemaining}）"

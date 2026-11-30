@@ -1,5 +1,13 @@
+import { render, screen } from '@testing-library/react';
+import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GOOSE_SERVE_EXITED_USER_MESSAGE } from '../../gooseServeLeaseRegistry';
+import ElicitationRequest from '../../components/ElicitationRequest';
+import {
+  GOOSE_SERVE_EXITED_USER_MESSAGE,
+  GooseServeLeaseRegistry,
+} from '../../gooseServeLeaseRegistry';
+import { IntlTestWrapper } from '../../i18n/test-utils';
+import type { GooseAcpCallbacks } from '../gooseAcpClient';
 
 const mockClientFactory = vi.hoisted(() => {
   const initialize = vi.fn();
@@ -13,22 +21,24 @@ const mockClientFactory = vi.hoisted(() => {
     goose: Record<string, never>;
   };
   const instances: Array<{ client: MockClient; resolveClosed: () => void }> = [];
-  const connectGooseAcpClient = vi.fn((_stream: MockStream): MockClient => {
-    let resolveClosed: () => void = () => undefined;
-    const closed = new Promise<void>((resolve) => {
-      resolveClosed = resolve;
-    });
-    const client: MockClient = {
-      connection: {
-        agent: { request: initialize },
-        closed,
-        close: vi.fn(),
-      },
-      goose: {},
-    };
-    instances.push({ client, resolveClosed });
-    return client;
-  });
+  const connectGooseAcpClient = vi.fn(
+    (_stream: MockStream, _callbacks: GooseAcpCallbacks): MockClient => {
+      let resolveClosed: () => void = () => undefined;
+      const closed = new Promise<void>((resolve) => {
+        resolveClosed = resolve;
+      });
+      const client: MockClient = {
+        connection: {
+          agent: { request: initialize },
+          closed,
+          close: vi.fn(),
+        },
+        goose: {},
+      };
+      instances.push({ client, resolveClosed });
+      return client;
+    }
+  );
 
   return { connectGooseAcpClient, initialize, instances };
 });
@@ -55,17 +65,22 @@ describe('ACP connection ownership', () => {
     vi.resetModules();
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
     mockClientFactory.initialize.mockReset().mockResolvedValue({});
+    mockClientFactory.connectGooseAcpClient.mockClear();
     mockClientFactory.instances.length = 0;
     transport.createWebSocketStream.mockReset().mockImplementation(() => ({
       readable: {},
       writable: {},
     }));
-    window.electron.getAcpUrl = vi.fn().mockResolvedValue('ws://localhost/acp');
+    window.electron.getAcpConnectionInfo = vi.fn().mockResolvedValue({
+      acpUrl: 'ws://localhost/acp',
+      isManagedBackend: true,
+    });
   });
 
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('shares one initialization between concurrent callers', async () => {
@@ -83,6 +98,55 @@ describe('ACP connection ownership', () => {
     expect(transport.createWebSocketStream).toHaveBeenCalledWith('ws://localhost/acp', {
       protocols: [],
     });
+  });
+
+  it('keeps requester identity unknown for a window that inherits an external lease', async () => {
+    const registry = new GooseServeLeaseRegistry({ info: vi.fn(), error: vi.fn() });
+    const lease = registry.createExternal('ws://localhost/acp', 'external-secret');
+    registry.attachWindow(1, lease);
+    registry.attachWindow(2, lease);
+    window.electron.getAcpConnectionInfo = vi.fn(async () => registry.getAcpConnectionInfo(2));
+    vi.stubGlobal('appConfig', {
+      get: (key: string) => (key === 'GOOSE_EXTERNAL_BACKEND' ? false : undefined),
+    });
+
+    const { getAcpClient } = await import('../acpConnection');
+    const { acpChatSessionStore } = await import('../chatSessionStore');
+    const { cancelAcpElicitationRequestsForSession } = await import('../elicitationRequests');
+    await getAcpClient();
+
+    const sessionId = 'inherited-external-session';
+    const callbacks = mockClientFactory.connectGooseAcpClient.mock.calls[0][1];
+    const response = callbacks.createElicitation({
+      mode: 'form',
+      sessionId,
+      message: 'Choose a project',
+      requestedSchema: { type: 'object', properties: {} },
+      _meta: { goose: { elicitationRequester: 'Calendar' } },
+    });
+
+    try {
+      const content = acpChatSessionStore.getSnapshot(sessionId)?.messages[0]?.content[0];
+      if (content?.type !== 'actionRequired') {
+        throw new Error('Expected a form request');
+      }
+      render(
+        createElement(ElicitationRequest, {
+          actionRequiredContent: content,
+          isCancelledMessage: false,
+          isClicked: false,
+          onSubmit: vi.fn(),
+        }),
+        { wrapper: IntlTestWrapper }
+      );
+
+      expect(screen.getByText('Requested by:')).toHaveTextContent(
+        'Requested by: Unknown ACP server'
+      );
+    } finally {
+      cancelAcpElicitationRequestsForSession(sessionId);
+    }
+    await expect(response).resolves.toEqual({ action: 'cancel' });
   });
 
   it('automatically reconnects after close and shares the result between callers', async () => {
@@ -136,12 +200,14 @@ describe('ACP connection ownership', () => {
     subscribeToAcpRecovery(listener);
     await getAcpClient();
 
-    const getAcpUrl = vi
+    const getAcpConnectionInfo = vi
       .fn()
       .mockRejectedValue(
-        new Error(`Error invoking remote method 'get-acp-url': ${GOOSE_SERVE_EXITED_USER_MESSAGE}`)
+        new Error(
+          `Error invoking remote method 'get-acp-connection-info': ${GOOSE_SERVE_EXITED_USER_MESSAGE}`
+        )
       );
-    window.electron.getAcpUrl = getAcpUrl;
+    window.electron.getAcpConnectionInfo = getAcpConnectionInfo;
     mockClientFactory.instances[0].resolveClosed();
     await Promise.resolve();
 
@@ -151,19 +217,21 @@ describe('ACP connection ownership', () => {
 
     expect(listener.mock.calls).toEqual([[true], [false]]);
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(getAcpUrl).toHaveBeenCalledOnce();
+    expect(getAcpConnectionInfo).toHaveBeenCalledOnce();
   });
 
   it('does not cache terminal recovery failures across caller retries', async () => {
     const { getAcpClient } = await import('../acpConnection');
     await getAcpClient();
 
-    const getAcpUrl = vi
+    const getAcpConnectionInfo = vi
       .fn()
       .mockRejectedValue(
-        new Error(`Error invoking remote method 'get-acp-url': ${GOOSE_SERVE_EXITED_USER_MESSAGE}`)
+        new Error(
+          `Error invoking remote method 'get-acp-connection-info': ${GOOSE_SERVE_EXITED_USER_MESSAGE}`
+        )
       );
-    window.electron.getAcpUrl = getAcpUrl;
+    window.electron.getAcpConnectionInfo = getAcpConnectionInfo;
     mockClientFactory.instances[0].resolveClosed();
     await Promise.resolve();
 
@@ -173,7 +241,7 @@ describe('ACP connection ownership', () => {
 
     await expect(getAcpClient()).rejects.toThrow(GOOSE_SERVE_EXITED_USER_MESSAGE);
 
-    expect(getAcpUrl).toHaveBeenCalledTimes(2);
+    expect(getAcpConnectionInfo).toHaveBeenCalledTimes(2);
     expect(mockClientFactory.instances).toHaveLength(1);
   });
 

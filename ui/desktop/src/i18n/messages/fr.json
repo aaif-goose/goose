@@ -963,19 +963,25 @@
     "defaultMessage": "La demande d'informations a été annulée."
   },
   "elicitationRequest.defaultMessage": {
-    "defaultMessage": "Goose a besoin de certaines informations de votre part."
+    "defaultMessage": "Des informations supplémentaires sont nécessaires."
   },
   "elicitationRequest.expired": {
-    "defaultMessage": "Cette demande a expiré. L'extension devra la formuler à nouveau."
+    "defaultMessage": "Cette demande a expiré. Il faudra la renouveler."
+  },
+  "elicitationRequest.requestedBy": {
+    "defaultMessage": "Demandé par : {requester}"
   },
   "elicitationRequest.submit": {
     "defaultMessage": "Soumettre"
   },
   "elicitationRequest.submitError": {
-    "defaultMessage": "Cette demande n'est plus active. L'extension devra la formuler à nouveau."
+    "defaultMessage": "Cette demande n’est plus active. Il faudra la renouveler."
   },
   "elicitationRequest.submitted": {
     "defaultMessage": "Informations soumises"
+  },
+  "elicitationRequest.unknownRequester": {
+    "defaultMessage": "Serveur ACP inconnu"
   },
   "elicitationRequest.waitingForResponse": {
     "defaultMessage": "En attente de votre réponse ({timeRemaining} restant)"
