@@ -1,0 +1,54 @@
+{
+  "name": "amd_tokenlab",
+  "engine": "openai",
+  "display_name": "AMD Token Lab",
+  "description": "AMD's OpenAI-compatible inference API for open models served on AMD Instinct GPUs. Free beta for AMD AI Developer Program members.",
+  "api_key_env": "AMD_TOKENLAB_API_KEY",
+  "base_url": "https://api.tokenlab.amd.com/v1",
+  "dynamic_models": true,
+  "models": [
+    {
+      "name": "DeepSeek-V4.1-Flash",
+      "context_limit": 1048576,
+      "reasoning": true,
+      "supports_vision": true
+    },
+    {
+      "name": "DeepSeek-V4-Flash",
+      "context_limit": 1048576,
+      "reasoning": true,
+      "supports_vision": false
+    },
+    {
+      "name": "Qwen3.8-27B",
+      "context_limit": 262144,
+      "reasoning": true,
+      "supports_vision": true
+    },
+    {
+      "name": "Gemma-4-31B-IT",
+      "context_limit": 262144,
+      "reasoning": true,
+      "supports_vision": true
+    },
+    {
+      "name": "MiniCPM-V-4.7-35B-A3B",
+      "context_limit": 262144,
+      "reasoning": true,
+      "supports_vision": true
+    },
+    {
+      "name": "MiniCPM5-2B",
+      "context_limit": 131072,
+      "reasoning": true,
+      "supports_vision": false
+    }
+  ],
+  "supports_streaming": true,
+  "model_doc_link": "https://notebooks.amd.com/tokenlab",
+  "setup_steps": [
+    "Join the AMD AI Developer Program and sign in at https://notebooks.amd.com/tokenlab",
+    "Create a Token Lab API key",
+    "Paste the key above as AMD_TOKENLAB_API_KEY"
+  ]
+}
