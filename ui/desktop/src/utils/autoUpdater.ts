@@ -172,7 +172,7 @@ export function registerUpdateIpcHandlers() {
 
             if (!autoDownloadDisabled) {
               log.info('Auto-downloading update via GitHub fallback...');
-              await githubAutoDownload(result.downloadUrl!, result.latestVersion!, 'manual check');
+              await githubAutoDownload(result.downloadUrl, result.latestVersion, 'manual check');
             } else {
               log.info('Auto-download disabled — skipping GitHub fallback download');
             }
@@ -494,11 +494,7 @@ export function setupAutoUpdater() {
 
                 if (!autoDownloadDisabled) {
                   log.info('Auto-downloading update via GitHub fallback on startup...');
-                  await githubAutoDownload(
-                    result.downloadUrl!,
-                    result.latestVersion!,
-                    'on startup'
-                  );
+                  await githubAutoDownload(result.downloadUrl, result.latestVersion, 'on startup');
                 } else {
                   log.info('Auto-download disabled — skipping GitHub fallback download on startup');
                 }
@@ -604,7 +600,7 @@ export function setupAutoUpdater() {
 
           if (!autoDownloadDisabled) {
             log.info('Auto-downloading update via GitHub fallback after error...');
-            await githubAutoDownload(result.downloadUrl!, result.latestVersion!, 'after error');
+            await githubAutoDownload(result.downloadUrl, result.latestVersion, 'after error');
           } else {
             log.info('Auto-download disabled — skipping GitHub fallback download after error');
           }
@@ -679,10 +675,16 @@ function sendStatusToWindow(event: string, data?: unknown) {
 
 // centralize GitHub fallback auto-download logic.
 async function githubAutoDownload(
-  downloadUrl: string,
-  latestVersion: string,
+  downloadUrl: string | undefined,
+  latestVersion: string | undefined,
   contextLabel = ''
 ): Promise<void> {
+  // Nothing installable is published for this platform (Linux .deb/.rpm/flatpak). checkForUpdates
+  // already logged it, and the UI hands the update off to whatever installed the app.
+  if (!downloadUrl || !latestVersion) {
+    return;
+  }
+
   // Reset progress tracking for new download
   lastReportedProgress = 0;
   trackUpdateDownloadStarted(latestVersion, 'github-fallback');
