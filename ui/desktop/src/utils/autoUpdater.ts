@@ -718,9 +718,11 @@ async function githubAutoDownload(
   latestVersion: string | undefined,
   contextLabel = ''
 ): Promise<void> {
-  // Nothing installable is published for this platform (Linux .deb/.rpm/flatpak). checkForUpdates
-  // already logged it, and the UI hands the update off to whatever installed the app.
-  if (!downloadUrl || !latestVersion) {
+  // Linux installs are owned by the package manager, so the UI offers a release-page hand-off
+  // instead of Install & Restart. Staging an update anyway would emit update-downloaded and move
+  // the renderer to ready, where it renders no button at all. A missing URL means the same thing
+  // for this platform: nothing installable is published, and the hand-off covers it.
+  if (process.platform === 'linux' || !downloadUrl || !latestVersion) {
     return;
   }
 
