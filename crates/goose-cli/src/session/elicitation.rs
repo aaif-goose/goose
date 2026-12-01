@@ -6,7 +6,6 @@ use goose::action_required_manager::PendingElicitation;
 use rmcp::model::ElicitationAction;
 use serde_json::Value;
 use std::collections::HashMap;
-#[cfg(any(not(windows), test))]
 use std::io::BufRead;
 use std::io::{self, IsTerminal};
 use tokio_util::sync::CancellationToken;
@@ -14,6 +13,10 @@ use tokio_util::sync::CancellationToken;
 #[cfg(all(test, unix))]
 #[path = "../../tests/support/elicitation_signals.rs"]
 mod signal_tests;
+
+#[cfg(all(test, windows))]
+#[path = "../../tests/support/elicitation_windows.rs"]
+mod windows_tests;
 
 pub struct ElicitationInput {
     pub action: ElicitationAction,
@@ -512,7 +515,6 @@ mod cancellable_stdin {
     }
 }
 
-#[cfg(any(not(windows), test))]
 fn read_line_from(reader: &mut impl BufRead) -> io::Result<Option<String>> {
     let mut line = Vec::new();
     loop {

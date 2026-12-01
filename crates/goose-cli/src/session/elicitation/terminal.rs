@@ -1,12 +1,23 @@
 use console::Term;
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+#[cfg(not(windows))]
+use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+#[cfg(not(windows))]
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use std::io;
+#[cfg(not(windows))]
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(super) use windows::{discard_input, read_line};
+
+#[cfg(not(windows))]
 struct RawMode;
 
+#[cfg(not(windows))]
 impl RawMode {
     fn enter() -> io::Result<Self> {
         enable_raw_mode()?;
@@ -14,12 +25,14 @@ impl RawMode {
     }
 }
 
+#[cfg(not(windows))]
 impl Drop for RawMode {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
     }
 }
 
+#[cfg(not(windows))]
 fn next_key(cancel: &CancellationToken) -> io::Result<Option<KeyEvent>> {
     while !cancel.is_cancelled() && !input_closed()? {
         match event::poll(Duration::from_millis(50)) {
@@ -37,11 +50,7 @@ fn next_key(cancel: &CancellationToken) -> io::Result<Option<KeyEvent>> {
         if key.kind == KeyEventKind::Release {
             continue;
         }
-        if key.code == KeyCode::Esc
-            || (matches!(key.code, KeyCode::Char('c' | 'C'))
-                && key.modifiers.contains(KeyModifiers::CONTROL)
-                && !key.modifiers.contains(KeyModifiers::ALT))
-        {
+        if is_cancel_key(key) {
             return Ok(None);
         }
         if !cancel.is_cancelled() {
@@ -49,6 +58,13 @@ fn next_key(cancel: &CancellationToken) -> io::Result<Option<KeyEvent>> {
         }
     }
     Ok(None)
+}
+
+fn is_cancel_key(key: KeyEvent) -> bool {
+    key.code == KeyCode::Esc
+        || (matches!(key.code, KeyCode::Char('c' | 'C'))
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT))
 }
 
 #[cfg(unix)]
@@ -97,6 +113,16 @@ pub(super) fn choose(
 ) -> io::Result<Option<usize>> {
     let term = Term::stderr();
     term.write_line(&form_text(prompt, term.size().1))?;
+    #[cfg(windows)]
+    let stdin = io::stdin().lock();
+    #[cfg(windows)]
+    let mut input = match windows::Input::new(&stdin)? {
+        windows::Input::Console(handle, mode) => windows::ConsoleInput::enter(handle, mode)?,
+        windows::Input::Pipe(handle) => {
+            return windows::choose_from_pipe(handle, &term, options, selected, shortcuts, cancel);
+        }
+    };
+    #[cfg(not(windows))]
     let _raw_mode = RawMode::enter()?;
     #[cfg(unix)]
     // The use-dev-tty reader honors its poll timeout when stdin is nonblocking.
@@ -117,7 +143,11 @@ pub(super) fn choose(
         }
         previous_rows = rows;
 
-        match next_key(cancel)?.map(|key| key.code) {
+        #[cfg(windows)]
+        let key = input.next_key(cancel)?;
+        #[cfg(not(windows))]
+        let key = next_key(cancel)?;
+        match key.map(|key| key.code) {
             Some(KeyCode::Enter) => break Some(selected),
             Some(KeyCode::Up | KeyCode::Left | KeyCode::Char('k' | 'h')) => {
                 selected = if shortcuts.is_empty() {
@@ -154,7 +184,7 @@ pub(super) fn choose(
         discard_events(Duration::from_millis(1))?;
     }
     #[cfg(windows)]
-    discard_input()?;
+    input.discard()?;
     Ok(choice)
 }
 
@@ -190,58 +220,7 @@ pub(super) fn confirm(
     .map(|choice| choice.map(|index| index == 0))
 }
 
-#[cfg(windows)]
-pub(super) fn read_line(cancel: &CancellationToken) -> io::Result<Option<String>> {
-    let term = output();
-    let _raw_mode = RawMode::enter()?;
-    let mut line = String::new();
-
-    while let Some(key) = next_key(cancel)? {
-        match key.code {
-            KeyCode::Enter => {
-                term.write_str("\r\n")?;
-                return Ok(Some(line.trim().to_string()));
-            }
-            KeyCode::Backspace => {
-                if let Some(ch) = line.pop() {
-                    term.clear_chars(console::measure_text_width(&ch.to_string()))?;
-                }
-            }
-            KeyCode::Char(ch)
-                if !ch.is_control()
-                    && (!key.modifiers.contains(KeyModifiers::CONTROL)
-                        || key.modifiers.contains(KeyModifiers::ALT)) =>
-            {
-                line.push(ch);
-                term.write_str(&ch.to_string())?;
-            }
-            _ => {}
-        }
-    }
-    Ok(None)
-}
-
-#[cfg(windows)]
-pub(super) fn discard_input() -> io::Result<()> {
-    use std::fs::OpenOptions;
-    use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::AsRawHandle;
-    use winapi::um::wincon::FlushConsoleInputBuffer;
-    use winapi::um::winnt::{FILE_SHARE_READ, FILE_SHARE_WRITE};
-
-    // Crossterm opens CONIN$ independently of the standard input handle.
-    let input = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .open("CONIN$")?;
-    // A zero-timeout poll can stop at an ignored native record.
-    if unsafe { FlushConsoleInputBuffer(input.as_raw_handle().cast()) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    discard_events(Duration::ZERO)
-}
-
+#[cfg(unix)]
 fn discard_events(timeout: Duration) -> io::Result<()> {
     while event::poll(timeout)? {
         event::read()?;

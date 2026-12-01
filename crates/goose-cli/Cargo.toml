@@ -84,9 +84,15 @@ oi-kit-agent = { version = "0.1.0-alpha.16", path = "../oi-kit-agent", default-f
 anstream = { version = "1", default-features = false, features = ["wincon"] }
 winapi = { workspace = true, features = [
     "consoleapi",
+    "fileapi",
+    "ioapiset",
+    "namedpipeapi",
     "processenv",
+    "synchapi",
     "winbase",
     "wincon",
+    "winerror",
+    "winuser",
 ] }
 
 [target."cfg(unix)".dependencies]
