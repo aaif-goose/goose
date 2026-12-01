@@ -54,7 +54,7 @@ fn describe_json_value(value: &Value) -> &'static str {
     }
 }
 
-fn output_token_limit_tool_error(function_name: &str, id: &str) -> ErrorData {
+pub(super) fn output_token_limit_tool_error(function_name: &str, id: &str) -> ErrorData {
     ErrorData {
         code: ErrorCode::INVALID_PARAMS,
         message: Cow::from(format!(
@@ -1301,7 +1301,7 @@ fn parse_streaming_chunk(line: &str) -> Result<Option<StreamingChunk>, ProviderE
     })
 }
 
-fn output_token_limit_marker(id: Option<String>) -> Message {
+pub(super) fn output_token_limit_marker(id: Option<String>) -> Message {
     let mut message = Message::assistant();
     if let Some(id) = id {
         message = message.with_id(id);
