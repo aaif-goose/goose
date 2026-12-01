@@ -2186,29 +2186,11 @@
   "modelSettingsButtons.switchModels": {
     "defaultMessage": "Переключить модели"
   },
-  "modelSettingsPanel.batchSize": {
-    "defaultMessage": "Размер пакета"
-  },
-  "modelSettingsPanel.batchSizeDescription": {
-    "defaultMessage": "Пакет обработки промпта"
-  },
-  "modelSettingsPanel.builtinChatTemplate": {
-    "defaultMessage": "Встроенный шаблон"
-  },
-  "modelSettingsPanel.builtinChatTemplateDescription": {
-    "defaultMessage": "Выберите имя встроенного шаблона llama.cpp"
-  },
   "modelSettingsPanel.chatTemplate": {
     "defaultMessage": "Шаблон чата"
   },
-  "modelSettingsPanel.chatTemplateBuiltin": {
-    "defaultMessage": "Встроенный"
-  },
   "modelSettingsPanel.chatTemplateCustomInline": {
     "defaultMessage": "Пользовательский inline"
-  },
-  "modelSettingsPanel.chatTemplateDescription": {
-    "defaultMessage": "Использовать встроенные метаданные GGUF, встроенный шаблон llama.cpp или inline-шаблон Jinja"
   },
   "modelSettingsPanel.chatTemplateEmbedded": {
     "defaultMessage": "Встроенный"
@@ -2231,32 +2213,14 @@
   "modelSettingsPanel.etaLearningRate": {
     "defaultMessage": "Eta (скорость обучения)"
   },
-  "modelSettingsPanel.flashAttention": {
-    "defaultMessage": "Flash attention"
-  },
-  "modelSettingsPanel.flashAttentionDescription": {
-    "defaultMessage": "Включить оптимизацию flash attention"
-  },
   "modelSettingsPanel.frequencyPenalty": {
     "defaultMessage": "Штраф частоты"
   },
   "modelSettingsPanel.frequencyPenaltyDescription": {
     "defaultMessage": "0.0 = выкл."
   },
-  "modelSettingsPanel.gpuLayers": {
-    "defaultMessage": "Слои GPU"
-  },
-  "modelSettingsPanel.gpuLayersDescription": {
-    "defaultMessage": "Слои для выгрузки на GPU"
-  },
   "modelSettingsPanel.loadingSettings": {
     "defaultMessage": "Загрузка настроек..."
-  },
-  "modelSettingsPanel.lockModelInRam": {
-    "defaultMessage": "Закрепить модель в RAM (mlock)"
-  },
-  "modelSettingsPanel.lockModelInRamDescription": {
-    "defaultMessage": "Не допускать выгрузки модели на диск"
   },
   "modelSettingsPanel.maxOutputTokens": {
     "defaultMessage": "Максимум выходных токенов"
@@ -2266,9 +2230,6 @@
   },
   "modelSettingsPanel.minP": {
     "defaultMessage": "Min P"
-  },
-  "modelSettingsPanel.performance": {
-    "defaultMessage": "Производительность"
   },
   "modelSettingsPanel.presencePenalty": {
     "defaultMessage": "Штраф присутствия"
@@ -2311,12 +2272,6 @@
   },
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Температура"
-  },
-  "modelSettingsPanel.threads": {
-    "defaultMessage": "Потоки"
-  },
-  "modelSettingsPanel.threadsDescription": {
-    "defaultMessage": "Потоки CPU для генерации"
   },
   "modelSettingsPanel.toolCalling": {
     "defaultMessage": "Вызов инструментов"

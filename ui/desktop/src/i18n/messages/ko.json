@@ -2186,29 +2186,11 @@
   "modelSettingsButtons.switchModels": {
     "defaultMessage": "모델 전환"
   },
-  "modelSettingsPanel.batchSize": {
-    "defaultMessage": "배치 크기"
-  },
-  "modelSettingsPanel.batchSizeDescription": {
-    "defaultMessage": "프롬프트 처리 배치"
-  },
-  "modelSettingsPanel.builtinChatTemplate": {
-    "defaultMessage": "내장 템플릿"
-  },
-  "modelSettingsPanel.builtinChatTemplateDescription": {
-    "defaultMessage": "llama.cpp 내장 템플릿 이름을 선택하세요."
-  },
   "modelSettingsPanel.chatTemplate": {
     "defaultMessage": "채팅 템플릿"
   },
-  "modelSettingsPanel.chatTemplateBuiltin": {
-    "defaultMessage": "내장"
-  },
   "modelSettingsPanel.chatTemplateCustomInline": {
     "defaultMessage": "사용자 지정 인라인"
-  },
-  "modelSettingsPanel.chatTemplateDescription": {
-    "defaultMessage": "내장된 GGUF 메타데이터, llama.cpp 내장 템플릿 또는 인라인 Jinja를 사용하세요."
   },
   "modelSettingsPanel.chatTemplateEmbedded": {
     "defaultMessage": "임베디드"
@@ -2231,32 +2213,14 @@
   "modelSettingsPanel.etaLearningRate": {
     "defaultMessage": "Eta(학습률)"
   },
-  "modelSettingsPanel.flashAttention": {
-    "defaultMessage": "Flash attention"
-  },
-  "modelSettingsPanel.flashAttentionDescription": {
-    "defaultMessage": "Flash Attention 최적화 켜기"
-  },
   "modelSettingsPanel.frequencyPenalty": {
     "defaultMessage": "Frequency penalty"
   },
   "modelSettingsPanel.frequencyPenaltyDescription": {
     "defaultMessage": "0.0 = 꺼짐"
   },
-  "modelSettingsPanel.gpuLayers": {
-    "defaultMessage": "GPU 레이어"
-  },
-  "modelSettingsPanel.gpuLayersDescription": {
-    "defaultMessage": "GPU로 오프로드할 레이어"
-  },
   "modelSettingsPanel.loadingSettings": {
     "defaultMessage": "설정 로드 중..."
-  },
-  "modelSettingsPanel.lockModelInRam": {
-    "defaultMessage": "모델을 RAM에 고정(mlock)"
-  },
-  "modelSettingsPanel.lockModelInRamDescription": {
-    "defaultMessage": "모델이 디스크로 스왑되는 것을 방지"
   },
   "modelSettingsPanel.maxOutputTokens": {
     "defaultMessage": "최대 출력 토큰"
@@ -2266,9 +2230,6 @@
   },
   "modelSettingsPanel.minP": {
     "defaultMessage": "Min P"
-  },
-  "modelSettingsPanel.performance": {
-    "defaultMessage": "성능"
   },
   "modelSettingsPanel.presencePenalty": {
     "defaultMessage": "Presence penalty"
@@ -2311,12 +2272,6 @@
   },
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Temperature"
-  },
-  "modelSettingsPanel.threads": {
-    "defaultMessage": "스레드"
-  },
-  "modelSettingsPanel.threadsDescription": {
-    "defaultMessage": "생성에 사용할 CPU 스레드"
   },
   "modelSettingsPanel.toolCalling": {
     "defaultMessage": "도구 호출"

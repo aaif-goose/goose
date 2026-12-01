@@ -2186,29 +2186,11 @@
   "modelSettingsButtons.switchModels": {
     "defaultMessage": "Modelleri değiştir"
   },
-  "modelSettingsPanel.batchSize": {
-    "defaultMessage": "Parti boyutu"
-  },
-  "modelSettingsPanel.batchSizeDescription": {
-    "defaultMessage": "Hızlı işlem toplu"
-  },
-  "modelSettingsPanel.builtinChatTemplate": {
-    "defaultMessage": "Yerleşik şablon"
-  },
-  "modelSettingsPanel.builtinChatTemplateDescription": {
-    "defaultMessage": "Bir llama.cpp yerleşik şablon adı seçin"
-  },
   "modelSettingsPanel.chatTemplate": {
     "defaultMessage": "Sohbet şablonu"
   },
-  "modelSettingsPanel.chatTemplateBuiltin": {
-    "defaultMessage": "Yerleşik"
-  },
   "modelSettingsPanel.chatTemplateCustomInline": {
     "defaultMessage": "Özel satır içi"
-  },
-  "modelSettingsPanel.chatTemplateDescription": {
-    "defaultMessage": "Gömülü GGUF meta verilerini, llama.cpp yerleşik şablonunu veya satır içi Jinja şablonunu kullan"
   },
   "modelSettingsPanel.chatTemplateEmbedded": {
     "defaultMessage": "Gömülü"
@@ -2231,32 +2213,14 @@
   "modelSettingsPanel.etaLearningRate": {
     "defaultMessage": "Eta (öğrenme oranı)"
   },
-  "modelSettingsPanel.flashAttention": {
-    "defaultMessage": "Flaş dikkat"
-  },
-  "modelSettingsPanel.flashAttentionDescription": {
-    "defaultMessage": "Flaş dikkati optimizasyonunu etkinleştir"
-  },
   "modelSettingsPanel.frequencyPenalty": {
     "defaultMessage": "Frekans cezası"
   },
   "modelSettingsPanel.frequencyPenaltyDescription": {
     "defaultMessage": "0,0 = kapalı"
   },
-  "modelSettingsPanel.gpuLayers": {
-    "defaultMessage": "GPU katmanları"
-  },
-  "modelSettingsPanel.gpuLayersDescription": {
-    "defaultMessage": "GPU'ya aktarılacak katmanlar"
-  },
   "modelSettingsPanel.loadingSettings": {
     "defaultMessage": "Ayarlar yükleniyor..."
-  },
-  "modelSettingsPanel.lockModelInRam": {
-    "defaultMessage": "Modeli RAM'e kilitle (mlock)"
-  },
-  "modelSettingsPanel.lockModelInRamDescription": {
-    "defaultMessage": "Modelin diske değiştirilmesini önleyin"
   },
   "modelSettingsPanel.maxOutputTokens": {
     "defaultMessage": "Maksimum çıkış jetonları"
@@ -2266,9 +2230,6 @@
   },
   "modelSettingsPanel.minP": {
     "defaultMessage": "Min P"
-  },
-  "modelSettingsPanel.performance": {
-    "defaultMessage": "Performans"
   },
   "modelSettingsPanel.presencePenalty": {
     "defaultMessage": "Varlık cezası"
@@ -2311,12 +2272,6 @@
   },
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Sıcaklık"
-  },
-  "modelSettingsPanel.threads": {
-    "defaultMessage": "Konular"
-  },
-  "modelSettingsPanel.threadsDescription": {
-    "defaultMessage": "Nesil için CPU iş parçacıkları"
   },
   "modelSettingsPanel.toolCalling": {
     "defaultMessage": "Araç çağırma"

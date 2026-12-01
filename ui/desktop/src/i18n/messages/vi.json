@@ -2186,29 +2186,11 @@
   "modelSettingsButtons.switchModels": {
     "defaultMessage": "Chuyển đổi mô hình"
   },
-  "modelSettingsPanel.batchSize": {
-    "defaultMessage": "Kích thước lô"
-  },
-  "modelSettingsPanel.batchSizeDescription": {
-    "defaultMessage": "Lô xử lý lời nhắc"
-  },
-  "modelSettingsPanel.builtinChatTemplate": {
-    "defaultMessage": "Mẫu tích hợp sẵn"
-  },
-  "modelSettingsPanel.builtinChatTemplateDescription": {
-    "defaultMessage": "Chọn tên mẫu tích hợp sẵn của llama.cpp"
-  },
   "modelSettingsPanel.chatTemplate": {
     "defaultMessage": "Mẫu trò chuyện"
   },
-  "modelSettingsPanel.chatTemplateBuiltin": {
-    "defaultMessage": "Tích hợp sẵn"
-  },
   "modelSettingsPanel.chatTemplateCustomInline": {
     "defaultMessage": "Tùy chỉnh nội tuyến"
-  },
-  "modelSettingsPanel.chatTemplateDescription": {
-    "defaultMessage": "Sử dụng siêu dữ liệu GGUF được nhúng, mẫu tích hợp sẵn của llama.cpp, hoặc Jinja nội tuyến"
   },
   "modelSettingsPanel.chatTemplateEmbedded": {
     "defaultMessage": "Được nhúng"
@@ -2231,32 +2213,14 @@
   "modelSettingsPanel.etaLearningRate": {
     "defaultMessage": "Eta (tốc độ học)"
   },
-  "modelSettingsPanel.flashAttention": {
-    "defaultMessage": "Flash attention"
-  },
-  "modelSettingsPanel.flashAttentionDescription": {
-    "defaultMessage": "Bật tối ưu hóa flash attention"
-  },
   "modelSettingsPanel.frequencyPenalty": {
     "defaultMessage": "Phạt tần suất"
   },
   "modelSettingsPanel.frequencyPenaltyDescription": {
     "defaultMessage": "0.0 = tắt"
   },
-  "modelSettingsPanel.gpuLayers": {
-    "defaultMessage": "Lớp GPU"
-  },
-  "modelSettingsPanel.gpuLayersDescription": {
-    "defaultMessage": "Số lớp chuyển sang GPU"
-  },
   "modelSettingsPanel.loadingSettings": {
     "defaultMessage": "Đang tải cài đặt..."
-  },
-  "modelSettingsPanel.lockModelInRam": {
-    "defaultMessage": "Khóa mô hình trong RAM (mlock)"
-  },
-  "modelSettingsPanel.lockModelInRamDescription": {
-    "defaultMessage": "Ngăn mô hình bị hoán đổi sang đĩa"
   },
   "modelSettingsPanel.maxOutputTokens": {
     "defaultMessage": "Số token đầu ra tối đa"
@@ -2266,9 +2230,6 @@
   },
   "modelSettingsPanel.minP": {
     "defaultMessage": "Min P"
-  },
-  "modelSettingsPanel.performance": {
-    "defaultMessage": "Hiệu suất"
   },
   "modelSettingsPanel.presencePenalty": {
     "defaultMessage": "Phạt hiện diện"
@@ -2311,12 +2272,6 @@
   },
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Nhiệt độ"
-  },
-  "modelSettingsPanel.threads": {
-    "defaultMessage": "Luồng"
-  },
-  "modelSettingsPanel.threadsDescription": {
-    "defaultMessage": "Số luồng CPU dùng để sinh nội dung"
   },
   "modelSettingsPanel.toolCalling": {
     "defaultMessage": "Gọi công cụ"

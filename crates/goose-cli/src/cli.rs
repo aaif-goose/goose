@@ -2539,7 +2539,7 @@ fn recommended_variant(
     let mut variant_indexes = Vec::new();
     let mut gguf_variants = Vec::new();
     for (index, variant) in model.variants.iter().enumerate() {
-        if variant.backend_id != "llamacpp" || !variant.supported {
+        if variant.format != "gguf" || !variant.supported {
             continue;
         }
         variant_indexes.push(index);

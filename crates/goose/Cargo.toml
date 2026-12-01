@@ -53,7 +53,6 @@ aws-providers = [
     "dep:smithy-transport-reqwest",
 ]
 cuda = ["local-inference", "candle-core/cuda", "candle-nn/cuda", "oi-kit-providers/cuda"]
-vulkan = ["local-inference", "oi-kit-providers/vulkan"]
 mlx = ["local-inference", "oi-kit-providers/mlx"]
 rustls-tls = [
     "dep:rustls",

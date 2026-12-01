@@ -2276,29 +2276,11 @@
   "modelSettingsButtons.switchModels": {
     "defaultMessage": "Switch models"
   },
-  "modelSettingsPanel.batchSize": {
-    "defaultMessage": "Batch size"
-  },
-  "modelSettingsPanel.batchSizeDescription": {
-    "defaultMessage": "Prompt processing batch"
-  },
-  "modelSettingsPanel.builtinChatTemplate": {
-    "defaultMessage": "Built-in template"
-  },
-  "modelSettingsPanel.builtinChatTemplateDescription": {
-    "defaultMessage": "Select a llama.cpp built-in template name"
-  },
   "modelSettingsPanel.chatTemplate": {
     "defaultMessage": "Chat template"
   },
-  "modelSettingsPanel.chatTemplateBuiltin": {
-    "defaultMessage": "Built-in"
-  },
   "modelSettingsPanel.chatTemplateCustomInline": {
     "defaultMessage": "Custom inline"
-  },
-  "modelSettingsPanel.chatTemplateDescription": {
-    "defaultMessage": "Use embedded GGUF metadata, a llama.cpp built-in template, or inline Jinja"
   },
   "modelSettingsPanel.chatTemplateEmbedded": {
     "defaultMessage": "Embedded"
@@ -2321,32 +2303,14 @@
   "modelSettingsPanel.etaLearningRate": {
     "defaultMessage": "Eta (learning rate)"
   },
-  "modelSettingsPanel.flashAttention": {
-    "defaultMessage": "Flash attention"
-  },
-  "modelSettingsPanel.flashAttentionDescription": {
-    "defaultMessage": "Enable flash attention optimization"
-  },
   "modelSettingsPanel.frequencyPenalty": {
     "defaultMessage": "Frequency penalty"
   },
   "modelSettingsPanel.frequencyPenaltyDescription": {
     "defaultMessage": "0.0 = off"
   },
-  "modelSettingsPanel.gpuLayers": {
-    "defaultMessage": "GPU layers"
-  },
-  "modelSettingsPanel.gpuLayersDescription": {
-    "defaultMessage": "Layers to offload to GPU"
-  },
   "modelSettingsPanel.loadingSettings": {
     "defaultMessage": "Loading settings..."
-  },
-  "modelSettingsPanel.lockModelInRam": {
-    "defaultMessage": "Lock model in RAM (mlock)"
-  },
-  "modelSettingsPanel.lockModelInRamDescription": {
-    "defaultMessage": "Prevent model from being swapped to disk"
   },
   "modelSettingsPanel.maxOutputTokens": {
     "defaultMessage": "Max output tokens"
@@ -2356,9 +2320,6 @@
   },
   "modelSettingsPanel.minP": {
     "defaultMessage": "Min P"
-  },
-  "modelSettingsPanel.performance": {
-    "defaultMessage": "Performance"
   },
   "modelSettingsPanel.presencePenalty": {
     "defaultMessage": "Presence penalty"
@@ -2401,12 +2362,6 @@
   },
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Temperature"
-  },
-  "modelSettingsPanel.threads": {
-    "defaultMessage": "Threads"
-  },
-  "modelSettingsPanel.threadsDescription": {
-    "defaultMessage": "CPU threads for generation"
   },
   "modelSettingsPanel.toolCalling": {
     "defaultMessage": "Tool calling"

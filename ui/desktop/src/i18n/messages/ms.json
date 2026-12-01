@@ -2186,29 +2186,11 @@
   "modelSettingsButtons.switchModels": {
     "defaultMessage": "Tukar model"
   },
-  "modelSettingsPanel.batchSize": {
-    "defaultMessage": "Saiz kelompok"
-  },
-  "modelSettingsPanel.batchSizeDescription": {
-    "defaultMessage": "Kelompok pemprosesan gesaan"
-  },
-  "modelSettingsPanel.builtinChatTemplate": {
-    "defaultMessage": "Templat terbina dalam"
-  },
-  "modelSettingsPanel.builtinChatTemplateDescription": {
-    "defaultMessage": "Pilih nama templat terbina dalam llama.cpp"
-  },
   "modelSettingsPanel.chatTemplate": {
     "defaultMessage": "Templat sembang"
   },
-  "modelSettingsPanel.chatTemplateBuiltin": {
-    "defaultMessage": "Terbina dalam"
-  },
   "modelSettingsPanel.chatTemplateCustomInline": {
     "defaultMessage": "Sebaris tersuai"
-  },
-  "modelSettingsPanel.chatTemplateDescription": {
-    "defaultMessage": "Gunakan metadata GGUF terbenam, templat terbina dalam llama.cpp, atau Jinja sebaris"
   },
   "modelSettingsPanel.chatTemplateEmbedded": {
     "defaultMessage": "Terbenam"
@@ -2231,32 +2213,14 @@
   "modelSettingsPanel.etaLearningRate": {
     "defaultMessage": "Eta (kadar pembelajaran)"
   },
-  "modelSettingsPanel.flashAttention": {
-    "defaultMessage": "Flash attention"
-  },
-  "modelSettingsPanel.flashAttentionDescription": {
-    "defaultMessage": "Dayakan pengoptimuman flash attention"
-  },
   "modelSettingsPanel.frequencyPenalty": {
     "defaultMessage": "Penalti frekuensi"
   },
   "modelSettingsPanel.frequencyPenaltyDescription": {
     "defaultMessage": "0.0 = mati"
   },
-  "modelSettingsPanel.gpuLayers": {
-    "defaultMessage": "Lapisan GPU"
-  },
-  "modelSettingsPanel.gpuLayersDescription": {
-    "defaultMessage": "Lapisan untuk dipunggah ke GPU"
-  },
   "modelSettingsPanel.loadingSettings": {
     "defaultMessage": "Memuatkan tetapan..."
-  },
-  "modelSettingsPanel.lockModelInRam": {
-    "defaultMessage": "Kunci model dalam RAM (mlock)"
-  },
-  "modelSettingsPanel.lockModelInRamDescription": {
-    "defaultMessage": "Halang model daripada ditukar ke cakera"
   },
   "modelSettingsPanel.maxOutputTokens": {
     "defaultMessage": "Token output maksimum"
@@ -2266,9 +2230,6 @@
   },
   "modelSettingsPanel.minP": {
     "defaultMessage": "Min P"
-  },
-  "modelSettingsPanel.performance": {
-    "defaultMessage": "Prestasi"
   },
   "modelSettingsPanel.presencePenalty": {
     "defaultMessage": "Penalti kehadiran"
@@ -2311,12 +2272,6 @@
   },
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Suhu"
-  },
-  "modelSettingsPanel.threads": {
-    "defaultMessage": "Bebenang"
-  },
-  "modelSettingsPanel.threadsDescription": {
-    "defaultMessage": "Bebenang CPU untuk penjanaan"
   },
   "modelSettingsPanel.toolCalling": {
     "defaultMessage": "Pemanggilan alat"
