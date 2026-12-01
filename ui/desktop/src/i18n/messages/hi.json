@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose ने कार्य पूरा किया।"
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "हर संदेश में अधिकतम {limit} छवियाँ"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "इन फ़ाइलों का स्थानीय पथ नहीं मिल सका"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "श्रुतलेख त्रुटि"
   },

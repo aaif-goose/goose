@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Gooseがタスクを完了しました。"
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "メッセージごとに最大 {limit} 枚の画像を添付できます"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "これらのファイルのローカルパスを取得できませんでした"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "音声入力エラー"
   },

@@ -152,6 +152,14 @@ const i18n = defineMessages({
     id: 'chatInput.failedToReadImage',
     defaultMessage: 'Failed to read image file',
   },
+  attachmentImageLimit: {
+    id: 'chatInput.attachmentImageLimit',
+    defaultMessage: 'Maximum {limit} images per message',
+  },
+  attachmentPathUnavailable: {
+    id: 'chatInput.attachmentPathUnavailable',
+    defaultMessage: 'Could not get the local path for these files',
+  },
   viewEditRecipe: {
     id: 'chatInput.viewEditRecipe',
     defaultMessage: 'View/Edit Recipe',
@@ -246,7 +254,6 @@ export default function ChatInput({
   const [displayValue, setDisplayValue] = useState(initialValue); // For immediate visual feedback
   const [isFocused, setIsFocused] = useState(false);
   const [pastedImages, setPastedImages] = useState<PastedImage[]>([]);
-  const [isFilePickerOpen, setIsFilePickerOpen] = useState(false);
 
   // Every path that puts text in the input goes through here, so the draft cannot
   // miss one: typing, dictation, link paste, history, file and mention insertion.
@@ -599,6 +606,9 @@ export default function ChatInput({
     () => [...droppedFiles, ...localDroppedFiles],
     [droppedFiles, localDroppedFiles]
   );
+  const imageCount =
+    pastedImages.filter((image) => !image.error).length +
+    allDroppedFiles.filter((file) => file.isImage && !file.error).length;
 
   const handleRemoveDroppedFile = (idToRemove: string) => {
     // Remove from local dropped files
@@ -896,7 +906,7 @@ export default function ChatInput({
     }
 
     // Check if adding these images would exceed the limit
-    if (pastedImages.length + imageFiles.length > MAX_IMAGES_PER_MESSAGE) {
+    if (imageCount + imageFiles.length > MAX_IMAGES_PER_MESSAGE) {
       // Show error message to user
       setPastedImages((prev) => [
         ...prev,
@@ -904,7 +914,7 @@ export default function ChatInput({
           id: `error-${Date.now()}`,
           dataUrl: '',
           isLoading: false,
-          error: `Cannot paste ${imageFiles.length} image(s). Maximum ${MAX_IMAGES_PER_MESSAGE} images per message allowed. Currently have ${pastedImages.length}.`,
+          error: `Cannot paste ${imageFiles.length} image(s). Maximum ${MAX_IMAGES_PER_MESSAGE} images per message allowed. Currently have ${imageCount}.`,
         },
       ]);
 
@@ -919,47 +929,48 @@ export default function ChatInput({
     }
 
     evt.preventDefault();
+    addImages(imageFiles);
+  };
 
-    // Process each image file
+  const addImages = (imageFiles: File[]) => {
+    if (imageFiles.length === 0) return;
     const newImages: PastedImage[] = [];
 
     for (const file of imageFiles) {
       const imageId = `img-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 
-      // Add the image with loading state
       newImages.push({
         id: imageId,
         dataUrl: '',
         isLoading: true,
       });
 
-      // Process the image asynchronously
       const reader = new FileReader();
-      reader.onload = async (e) => {
-        const dataUrl = e.target?.result as string;
-        if (dataUrl) {
-          const compressedDataUrl = await compressImageDataUrl(dataUrl);
+      const showImageError = () => {
+        const message = intl.formatMessage(i18n.failedToReadImage);
+        setPastedImages((prev) =>
+          prev.map((img) =>
+            img.id === imageId ? { ...img, error: message, isLoading: false } : img
+          )
+        );
+        toastError({ title: message, msg: file.name });
+      };
+      reader.onload = async () => {
+        try {
+          const compressedDataUrl = await compressImageDataUrl(reader.result as string);
           setPastedImages((prev) =>
             prev.map((img) =>
               img.id === imageId ? { ...img, dataUrl: compressedDataUrl, isLoading: false } : img
             )
           );
+        } catch {
+          showImageError();
         }
       };
-      reader.onerror = () => {
-        console.error('Failed to read image file:', file.name);
-        setPastedImages((prev) =>
-          prev.map((img) =>
-            img.id === imageId
-              ? { ...img, error: intl.formatMessage(i18n.failedToReadImage), isLoading: false }
-              : img
-          )
-        );
-      };
+      reader.onerror = showImageError;
       reader.readAsDataURL(file);
     }
 
-    // Add all new images to the existing list
     setPastedImages((prev) => [...prev, ...newImages]);
   };
 
@@ -1242,74 +1253,62 @@ export default function ChatInput({
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const handleFileSelect = () => {
-    if (isFilePickerOpen) return;
     fileInputRef.current?.click();
   };
 
-  const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const files = Array.from(input.files ?? []);
+    if (files.length === 0) return;
+    input.value = '';
 
-    setIsFilePickerOpen(true);
-    const file = files[0];
-    const isImage = file.type.startsWith('image/');
+    const imageSlots = Math.max(0, MAX_IMAGES_PER_MESSAGE - imageCount);
+    const images: File[] = [];
+    const excessImages: string[] = [];
+    const paths: string[] = [];
+    const unavailablePaths: string[] = [];
 
-    if (isImage) {
-      trackFileAttached('file');
-
-      if (pastedImages.length >= MAX_IMAGES_PER_MESSAGE) {
-        console.warn(`Maximum ${MAX_IMAGES_PER_MESSAGE} images per message`);
-        setIsFilePickerOpen(false);
-        return;
+    for (const file of rejectUnsupportedFiles(files)) {
+      if (file.type.startsWith('image/')) {
+        if (images.length < imageSlots) {
+          images.push(file);
+          trackFileAttached('file');
+        } else {
+          excessImages.push(file.name);
+        }
+        continue;
       }
 
-      const uniqueId = `upload-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-
-      setPastedImages((prev) => [
-        ...prev,
-        {
-          id: uniqueId,
-          dataUrl: '',
-          isLoading: true,
-          error: undefined,
-        },
-      ]);
-
-      const reader = new FileReader();
-      reader.onload = async (evt) => {
-        const dataUrl = evt.target?.result as string;
-        if (dataUrl) {
-          const compressedDataUrl = await compressImageDataUrl(dataUrl);
-          setPastedImages((prev) =>
-            prev.map((img) =>
-              img.id === uniqueId
-                ? { ...img, dataUrl: compressedDataUrl, isLoading: false, error: undefined }
-                : img
-            )
-          );
+      try {
+        const path = window.electron.getPathForFile(file);
+        if (path) {
+          paths.push(path);
+          trackFileAttached('file');
+          continue;
         }
-      };
-      reader.onerror = () => {
-        setPastedImages((prev) =>
-          prev.map((img) =>
-            img.id === uniqueId
-              ? { ...img, isLoading: false, error: intl.formatMessage(i18n.failedToReadImage) }
-              : img
-          )
-        );
-      };
-      reader.readAsDataURL(file);
-    } else if (rejectUnsupportedFiles([file]).length > 0) {
-      trackFileAttached('file');
-      const path = window.electron.getPathForFile(file);
-      applyInputValue(displayValue.trim() ? `${displayValue.trim()} ${path}` : path);
+      } catch (error) {
+        console.error('Failed to get attachment path:', file.name, error);
+      }
+      unavailablePaths.push(file.name);
     }
 
-    textAreaRef.current?.focus();
-    setIsFilePickerOpen(false);
-    if (e.target) {
-      e.target.value = '';
+    addImages(images);
+    if (paths.length > 0) {
+      applyInputValue([displayValue.trim(), ...paths].filter(Boolean).join(' '));
     }
+    if (excessImages.length > 0) {
+      toastError({
+        title: intl.formatMessage(i18n.attachmentImageLimit, { limit: MAX_IMAGES_PER_MESSAGE }),
+        msg: excessImages.join(', '),
+      });
+    }
+    if (unavailablePaths.length > 0) {
+      toastError({
+        title: intl.formatMessage(i18n.attachmentPathUnavailable),
+        msg: unavailablePaths.join(', '),
+      });
+    }
+    textAreaRef.current?.focus();
   };
 
   const handleMentionItemSelect = (itemText: string) => {
@@ -1493,9 +1492,9 @@ export default function ChatInput({
       <input
         ref={fileInputRef}
         type="file"
+        multiple
         onChange={handleFileInputChange}
         style={{ display: 'none' }}
-        accept="*/*"
       />
       {/* Message Queue Display */}
       {queuedMessages.length > 0 && (
@@ -1763,14 +1762,10 @@ export default function ChatInput({
                 <Button
                   type="button"
                   onClick={handleFileSelect}
-                  disabled={isFilePickerOpen}
                   variant="ghost"
                   size="sm"
                   shape="round"
-                  className={cn(
-                    'text-text-primary/70 hover:text-text-primary transition-colors',
-                    isFilePickerOpen ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-                  )}
+                  className="text-text-primary/70 hover:text-text-primary cursor-pointer transition-colors"
                 >
                   <Attach className="w-4 h-4" />
                 </Button>
