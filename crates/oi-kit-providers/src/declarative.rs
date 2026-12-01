@@ -61,6 +61,8 @@ pub(crate) mod declarative_providers {
         saladcloud,
         saygm,
         scaleway,
+        sebai,
+        
         tanzu,
         tensorix,
         together,
