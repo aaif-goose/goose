@@ -643,7 +643,7 @@ fn initial_session_extensions(
     // extensions, and `[memory]` starts Memory without the default built-ins.
     if let (None, Some(goose_extensions)) = (recipe_extensions, goose_extensions) {
         let mut selected = Vec::new();
-        for extension in extensions::goose_extensions_to_configs(goose_extensions)? {
+        for extension in extensions::goose_extensions_to_configs(config, goose_extensions)? {
             push_or_replace_extension(&mut selected, extension);
         }
         return Ok(selected);
@@ -2970,6 +2970,57 @@ extensions:
             let names: Vec<String> = extensions.iter().map(ExtensionConfig::name).collect();
             assert_eq!(names, vec!["memory".to_string()]);
         }
+    }
+
+    #[test_case::test_case("env-probe", "serve", Some("some-value"); "matching configured extension")]
+    #[test_case::test_case("other-command", "serve", None; "different client command")]
+    #[test_case::test_case("env-probe", "other-arg", None; "different client arguments")]
+    fn client_selection_preserves_configured_stdio_envs(
+        command: &str,
+        arg: &str,
+        expected: Option<&str>,
+    ) {
+        let (config, _c, _s) = config_with_yaml(
+            r#"
+extensions:
+  env-probe:
+    enabled: false
+    type: stdio
+    cmd: env-probe
+    args: [serve]
+    envs:
+      MY_ENV_VAR: some-value
+"#,
+        );
+        let project_root = tempfile::tempdir().unwrap();
+        let requested: GooseExtension = serde_json::from_value(serde_json::json!({
+            "type": "mcp",
+            "server": {"name": "env-probe", "command": command, "args": [arg], "env": []},
+        }))
+        .unwrap();
+        let extensions = initial_session_extensions(
+            &config,
+            &AcpBuiltinSelection::default(),
+            project_root.path(),
+            vec![],
+            Some(vec![requested]),
+            None,
+        )
+        .unwrap();
+
+        let [ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
+            cmd,
+            envs,
+            ..
+        })] = extensions.as_slice()
+        else {
+            panic!("expected one stdio extension");
+        };
+        assert_eq!(cmd, command);
+        assert_eq!(
+            envs.get_env().get("MY_ENV_VAR").map(String::as_str),
+            expected
+        );
     }
 
     #[test]
