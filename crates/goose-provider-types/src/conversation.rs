@@ -276,6 +276,8 @@ fn fix_messages(messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
         trim_assistant_text_whitespace,
         remove_empty_messages,
         fix_empty_tool_results,
+        merge_consecutive_messages,
+        relocate_late_tool_responses,
         fix_tool_calling,
         merge_consecutive_messages,
         dedupe_signed_thinking,
@@ -421,6 +423,57 @@ fn fix_empty_tool_results(messages: Vec<Message>) -> (Vec<Message>, Vec<String>)
         .collect();
 
     (fixed_messages, issues)
+}
+
+/// Providers require a tool result in the message right after its tool request.
+/// A result persisted after other messages (for example a compaction summary
+/// written while the tool was still running) is moved back next to its request.
+fn relocate_late_tool_responses(mut messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
+    let mut issues = Vec::new();
+    let mut i = 0;
+    while i < messages.len() {
+        let is_response_only = messages[i].role == Role::User
+            && !messages[i].content.is_empty()
+            && messages[i]
+                .content
+                .iter()
+                .all(|c| matches!(c, MessageContentBlock::ToolResponse(_)));
+        if is_response_only {
+            let ids: Vec<String> = messages[i]
+                .content
+                .iter()
+                .filter_map(|c| match c {
+                    MessageContentBlock::ToolResponse(r) => Some(r.id.clone()),
+                    _ => None,
+                })
+                .collect();
+            let owner = (0..i).rev().find(|&j| {
+                messages[j].role == Role::Assistant
+                    && messages[j].content.iter().any(|c| {
+                        matches!(c, MessageContentBlock::ToolRequest(req) if ids.contains(&req.id))
+                    })
+            });
+            let already_answered = ids.iter().any(|id| {
+                messages[..i].iter().any(|m| {
+                    m.content
+                        .iter()
+                        .any(|c| matches!(c, MessageContentBlock::ToolResponse(r) if &r.id == id))
+                })
+            });
+            if let (Some(j), false) = (owner, already_answered) {
+                if j + 1 != i {
+                    let moved = messages.remove(i);
+                    messages.insert(j + 1, moved);
+                    issues.push(format!(
+                        "Moved late tool response '{}' next to its tool request",
+                        ids.join(", ")
+                    ));
+                }
+            }
+        }
+        i += 1;
+    }
+    (messages, issues)
 }
 
 fn fix_tool_calling(mut messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
@@ -908,6 +961,114 @@ mod tests {
             1,
             "the request form still merges to satisfy role alternation"
         );
+    }
+
+    #[test]
+    fn test_late_tool_response_is_moved_next_to_its_request() {
+        use rmcp::model::ContentBlock;
+
+        let messages = vec![
+            Message::user().with_text("start"),
+            Message::assistant().with_tool_request(
+                "call_1",
+                Ok(CallToolRequestParams::new("shell").with_arguments(object!({}))),
+            ),
+            Message::user().with_text("summary written during the tool call"),
+            Message::assistant().with_text("continuing"),
+            Message::user().with_tool_response(
+                "call_1",
+                Ok(rmcp::model::CallToolResult::success(vec![
+                    ContentBlock::text("done"),
+                ])),
+            ),
+            Message::user().with_text("next"),
+        ];
+
+        let (fixed, issues) = run_verify(messages);
+
+        assert!(issues
+            .iter()
+            .any(|i| i.contains("Moved late tool response")));
+        let request_idx = fixed
+            .iter()
+            .position(|m| m.get_tool_request_ids().contains("call_1"))
+            .expect("request kept");
+        assert!(fixed[request_idx + 1]
+            .get_tool_response_ids()
+            .contains("call_1"));
+    }
+
+    #[test]
+    fn test_late_response_relocation_keeps_parallel_assistant_fragments_together() {
+        use rmcp::model::ContentBlock;
+
+        let req = |id: &str| {
+            (
+                id.to_string(),
+                CallToolRequestParams::new("shell").with_arguments(object!({})),
+            )
+        };
+        let (a, b, c) = (req("a"), req("b"), req("c"));
+        let resp = |id: &str| {
+            Message::user().with_tool_response(
+                id,
+                Ok(rmcp::model::CallToolResult::success(vec![
+                    ContentBlock::text("ok"),
+                ])),
+            )
+        };
+        let messages = vec![
+            Message::user().with_text("start"),
+            Message::assistant()
+                .with_tool_request(a.0.clone(), Ok(a.1))
+                .with_tool_request(b.0.clone(), Ok(b.1)),
+            Message::assistant().with_tool_request(c.0.clone(), Ok(c.1)),
+            resp("a").with_tool_response(
+                "c",
+                Ok(rmcp::model::CallToolResult::success(vec![
+                    ContentBlock::text("ok"),
+                ])),
+            ),
+            resp("b"),
+            Message::user().with_text("next"),
+        ];
+
+        let (fixed, _) = run_verify(messages);
+
+        let request_idx = fixed
+            .iter()
+            .position(|m| m.get_tool_request_ids().contains("a"))
+            .expect("request kept");
+        let answered = fixed[request_idx + 1].get_tool_response_ids();
+        assert!(["a", "b", "c"].iter().all(|id| answered.contains(*id)));
+    }
+
+    #[test]
+    fn test_late_duplicate_response_does_not_replace_the_original() {
+        use rmcp::model::ContentBlock;
+
+        let result = |text: &str| {
+            Ok(rmcp::model::CallToolResult::success(vec![
+                ContentBlock::text(text.to_string()),
+            ]))
+        };
+        let messages = vec![
+            Message::user().with_text("start"),
+            Message::assistant().with_tool_request(
+                "call_1",
+                Ok(CallToolRequestParams::new("shell").with_arguments(object!({}))),
+            ),
+            Message::user().with_tool_response("call_1", result("original")),
+            Message::assistant().with_text("continuing"),
+            Message::user().with_tool_response("call_1", result("late duplicate")),
+            Message::user().with_text("next"),
+        ];
+
+        let (fixed, _) = run_verify(messages);
+
+        let text = format!("{:?}", fixed);
+        assert!(text.contains("original"));
+        assert!(!text.contains("late duplicate"));
     }
 
     #[test]
