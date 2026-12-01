@@ -3,6 +3,7 @@ use crate::session::elicitation::read_line_from;
 use console::Term;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::io::{self, BufReader, IsTerminal, Read};
+use std::iter::{repeat_n, RepeatN};
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::ptr::null_mut;
 use std::thread;
@@ -21,8 +22,8 @@ use winapi::um::namedpipeapi::PeekNamedPipe;
 use winapi::um::synchapi::CreateEventW;
 use winapi::um::wincon::{
     FlushConsoleInputBuffer, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT,
-    ENABLE_VIRTUAL_TERMINAL_INPUT, INPUT_RECORD, KEY_EVENT, LEFT_ALT_PRESSED, LEFT_CTRL_PRESSED,
-    RIGHT_ALT_PRESSED, RIGHT_CTRL_PRESSED,
+    ENABLE_VIRTUAL_TERMINAL_INPUT, INPUT_RECORD, KEY_EVENT, KEY_EVENT_RECORD, LEFT_ALT_PRESSED,
+    LEFT_CTRL_PRESSED, RIGHT_ALT_PRESSED, RIGHT_CTRL_PRESSED,
 };
 use winapi::um::winnt::HANDLE;
 use winapi::um::winuser::{
@@ -63,6 +64,7 @@ pub(super) struct ConsoleInput<'a> {
     handle: BorrowedHandle<'a>,
     original_mode: u32,
     high_surrogate: Option<u16>,
+    repeated_keys: Option<RepeatN<KeyEvent>>,
 }
 
 impl<'a> ConsoleInput<'a> {
@@ -79,12 +81,16 @@ impl<'a> ConsoleInput<'a> {
             handle,
             original_mode,
             high_surrogate: None,
+            repeated_keys: None,
         })
     }
 
     pub(super) fn next_key(&mut self, cancel: &CancellationToken) -> io::Result<Option<KeyEvent>> {
         let handle = raw_handle(self.handle);
         while !cancel.is_cancelled() {
+            if let Some(key) = self.repeated_keys.as_mut().and_then(Iterator::next) {
+                return Ok((!cancel.is_cancelled() && !is_cancel_key(key)).then_some(key));
+            }
             let mut count = 0;
             if unsafe { GetNumberOfConsoleInputEvents(handle, &mut count) } == 0 {
                 return Err(io::Error::last_os_error());
@@ -101,61 +107,10 @@ impl<'a> ConsoleInput<'a> {
             if count == 0 || record.EventType != KEY_EVENT {
                 continue;
             }
-            let key = unsafe { record.Event.KeyEvent() };
-            let virtual_key = i32::from(key.wVirtualKeyCode);
-            let unit = unsafe { *key.uChar.UnicodeChar() };
-            // Windows emits an Alt+numpad character when Alt is released.
-            if key.bKeyDown == 0 && (virtual_key != VK_MENU || unit == 0) {
-                continue;
-            }
-
-            let mut modifiers = KeyModifiers::empty();
-            if key.dwControlKeyState & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED) != 0 {
-                modifiers |= KeyModifiers::CONTROL;
-            }
-            if key.dwControlKeyState & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED) != 0 {
-                modifiers |= KeyModifiers::ALT;
-            }
-
-            let code = match virtual_key {
-                VK_BACK => KeyCode::Backspace,
-                VK_RETURN => KeyCode::Enter,
-                VK_ESCAPE => KeyCode::Esc,
-                VK_UP => KeyCode::Up,
-                VK_DOWN => KeyCode::Down,
-                VK_LEFT => KeyCode::Left,
-                VK_RIGHT => KeyCode::Right,
-                VK_HOME => KeyCode::Home,
-                VK_END => KeyCode::End,
-                _ => {
-                    let Some(ch) = self.decode_char(unit) else {
-                        continue;
-                    };
-                    KeyCode::Char(if ch == '\u{3}' { 'c' } else { ch })
-                }
-            };
-
-            let key = KeyEvent::new(code, modifiers);
-            if cancel.is_cancelled() || is_cancel_key(key) {
-                return Ok(None);
-            }
-            return Ok(Some(key));
+            let record = unsafe { record.Event.KeyEvent() };
+            self.repeated_keys = decode_keys(record, &mut self.high_surrogate);
         }
         Ok(None)
-    }
-
-    fn decode_char(&mut self, unit: u16) -> Option<char> {
-        if (0xD800..=0xDBFF).contains(&unit) {
-            self.high_surrogate = Some(unit);
-            return None;
-        }
-
-        let high = self.high_surrogate.take();
-        if (0xDC00..=0xDFFF).contains(&unit) {
-            return char::decode_utf16([high?, unit]).next()?.ok();
-        }
-
-        char::from_u32(u32::from(unit)).filter(|&ch| ch != '\0')
     }
 
     pub(super) fn discard(&self) -> io::Result<()> {
@@ -167,6 +122,59 @@ impl Drop for ConsoleInput<'_> {
     fn drop(&mut self) {
         unsafe { SetConsoleMode(raw_handle(self.handle), self.original_mode) };
     }
+}
+
+fn decode_keys(
+    record: &KEY_EVENT_RECORD,
+    high_surrogate: &mut Option<u16>,
+) -> Option<RepeatN<KeyEvent>> {
+    let virtual_key = i32::from(record.wVirtualKeyCode);
+    let unit = unsafe { *record.uChar.UnicodeChar() };
+    // Windows emits an Alt+numpad character when Alt is released.
+    if record.bKeyDown == 0 && (virtual_key != VK_MENU || unit == 0) {
+        return None;
+    }
+
+    let mut modifiers = KeyModifiers::empty();
+    if record.dwControlKeyState & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED) != 0 {
+        modifiers |= KeyModifiers::CONTROL;
+    }
+    if record.dwControlKeyState & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED) != 0 {
+        modifiers |= KeyModifiers::ALT;
+    }
+
+    let code = match virtual_key {
+        VK_BACK => KeyCode::Backspace,
+        VK_RETURN => KeyCode::Enter,
+        VK_ESCAPE => KeyCode::Esc,
+        VK_UP => KeyCode::Up,
+        VK_DOWN => KeyCode::Down,
+        VK_LEFT => KeyCode::Left,
+        VK_RIGHT => KeyCode::Right,
+        VK_HOME => KeyCode::Home,
+        VK_END => KeyCode::End,
+        _ => {
+            let ch = decode_char(unit, high_surrogate)?;
+            KeyCode::Char(if ch == '\u{3}' { 'c' } else { ch })
+        }
+    };
+
+    let key = KeyEvent::new(code, modifiers);
+    Some(repeat_n(key, usize::from(record.wRepeatCount.max(1))))
+}
+
+fn decode_char(unit: u16, high_surrogate: &mut Option<u16>) -> Option<char> {
+    if (0xD800..=0xDBFF).contains(&unit) {
+        *high_surrogate = Some(unit);
+        return None;
+    }
+
+    let high = high_surrogate.take();
+    if (0xDC00..=0xDFFF).contains(&unit) {
+        return char::decode_utf16([high?, unit]).next()?.ok();
+    }
+
+    char::from_u32(u32::from(unit)).filter(|&ch| ch != '\0')
 }
 
 pub(in crate::session::elicitation) fn read_line(
@@ -385,4 +393,43 @@ fn discard_pipe(handle: BorrowedHandle<'_>) -> io::Result<()> {
         remaining -= count;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn console_records_preserve_repeated_keys() {
+        let mut high_surrogate = None;
+        let records = [
+            (u16::from(b'A'), u16::from(b'a'), 3),
+            (VK_BACK as u16, 0, 2),
+            (VK_RETURN as u16, 0, 1),
+        ];
+        let keys: Vec<_> = records
+            .into_iter()
+            .flat_map(|(virtual_key, unit, count)| {
+                let mut record: KEY_EVENT_RECORD = unsafe { std::mem::zeroed() };
+                record.bKeyDown = 1;
+                record.wVirtualKeyCode = virtual_key;
+                record.wRepeatCount = count;
+                unsafe { *record.uChar.UnicodeChar_mut() = unit };
+                decode_keys(&record, &mut high_surrogate).unwrap()
+            })
+            .map(|key| key.code)
+            .collect();
+
+        assert_eq!(
+            keys,
+            [
+                KeyCode::Char('a'),
+                KeyCode::Char('a'),
+                KeyCode::Char('a'),
+                KeyCode::Backspace,
+                KeyCode::Backspace,
+                KeyCode::Enter,
+            ]
+        );
+    }
 }
