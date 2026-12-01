@@ -262,6 +262,8 @@ mod imp {
             let (ready, loaded) = mpsc::sync_channel(1);
             let worker = std::thread::Builder::new()
                 .name("goose-mlx".into())
+                // MLX model preparation can exhaust the default Rust worker stack in debug builds.
+                .stack_size(32 * 1024 * 1024)
                 .spawn(move || {
                     let mut session = match load_model(&resolved, &settings) {
                         Ok(loaded) => {
