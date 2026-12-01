@@ -905,10 +905,14 @@ mod imp {
     }
     impl InferenceModel {
         pub(crate) fn load(
-            _: &ResolvedModelPaths,
+            resolved: &ResolvedModelPaths,
             _: &ModelSettings,
         ) -> Result<Self, ProviderError> {
-            Err(unavailable())
+            Err(ProviderError::ExecutionError(format!(
+                "Cannot load '{}'. {}",
+                resolved.model_path.display(),
+                unavailable_reason().expect("unavailable MLX build")
+            )))
         }
         pub(crate) fn generate(
             &mut self,
