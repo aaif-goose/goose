@@ -21,12 +21,15 @@ impl Drop for RawMode {
 }
 
 fn next_key(cancel: &CancellationToken) -> io::Result<Option<KeyEvent>> {
-    while !cancel.is_cancelled() {
+    while !cancel.is_cancelled() && !input_closed()? {
         match event::poll(Duration::from_millis(50)) {
             Ok(true) => {}
             Ok(false) => continue,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error),
+        }
+        if input_closed()? {
+            return Ok(None);
         }
         let Event::Key(key) = event::read()? else {
             continue;
@@ -48,6 +51,43 @@ fn next_key(cancel: &CancellationToken) -> io::Result<Option<KeyEvent>> {
     Ok(None)
 }
 
+#[cfg(unix)]
+pub(super) fn input_closed() -> io::Result<bool> {
+    let mut input = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    if unsafe { libc::poll(&mut input, 1, 0) } < 0 {
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+    Ok(input.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0)
+}
+
+#[cfg(not(unix))]
+pub(super) fn input_closed() -> io::Result<bool> {
+    Ok(false)
+}
+
+pub(super) fn form_text(text: &str, width: u16) -> String {
+    let options = textwrap::Options::new(usize::from(width).max(4))
+        .initial_indent("| ")
+        .subsequent_indent("| ");
+    textwrap::fill(text, options)
+}
+
+pub(super) fn output() -> Term {
+    let stderr = Term::stderr();
+    if stderr.is_term() {
+        stderr
+    } else {
+        Term::stdout()
+    }
+}
+
 pub(super) fn choose(
     prompt: &str,
     options: &[&str],
@@ -56,8 +96,11 @@ pub(super) fn choose(
     cancel: &CancellationToken,
 ) -> io::Result<Option<usize>> {
     let term = Term::stderr();
-    term.write_line(prompt)?;
+    term.write_line(&form_text(prompt, term.size().1))?;
     let _raw_mode = RawMode::enter()?;
+    #[cfg(unix)]
+    // The use-dev-tty reader honors its poll timeout when stdin is nonblocking.
+    let mut stdin = super::cancellable_stdin::Input::new(io::stdin().lock(), cancel)?;
     let mut previous_rows = 0;
 
     let choice = loop {
@@ -68,9 +111,9 @@ pub(super) fn choose(
         let rows = usize::from(height.saturating_sub(2)).clamp(1, options.len());
         let start = (selected + 1).saturating_sub(rows);
         for (index, label) in options.iter().enumerate().skip(start).take(rows) {
-            let label = console::truncate_str(label, usize::from(width.saturating_sub(3)), "…");
+            let label = console::truncate_str(label, usize::from(width.saturating_sub(4)), "…");
             let marker = if index == selected { "›" } else { " " };
-            term.write_str(&format!(" {marker} {label}\r\n"))?;
+            term.write_str(&format!("| {marker} {label}\r\n"))?;
         }
         previous_rows = rows;
 
@@ -104,7 +147,14 @@ pub(super) fn choose(
             _ => {}
         }
     };
-    discard_events()?;
+    #[cfg(unix)]
+    if !input_closed()? {
+        stdin.discard_terminal_input()?;
+        // A nonzero timeout lets the use-dev-tty reader visit its parser queue.
+        discard_events(Duration::from_millis(1))?;
+    }
+    #[cfg(windows)]
+    discard_input()?;
     Ok(choice)
 }
 
@@ -117,7 +167,8 @@ pub(super) fn confirm(
         let default = if initial { "Y/n" } else { "y/N" };
         loop {
             let term = Term::stdout();
-            term.write_str(&format!("{prompt} [{default}] "))?;
+            let prompt = form_text(&format!("{prompt} [{default}]"), term.size().1);
+            term.write_str(&format!("{prompt} "))?;
             term.flush()?;
             match super::read_line(cancel)?.as_deref() {
                 Some("") => return Ok(Some(initial)),
@@ -141,7 +192,7 @@ pub(super) fn confirm(
 
 #[cfg(windows)]
 pub(super) fn read_line(cancel: &CancellationToken) -> io::Result<Option<String>> {
-    let term = Term::stdout();
+    let term = output();
     let _raw_mode = RawMode::enter()?;
     let mut line = String::new();
 
@@ -172,13 +223,44 @@ pub(super) fn read_line(cancel: &CancellationToken) -> io::Result<Option<String>
 
 #[cfg(windows)]
 pub(super) fn discard_input() -> io::Result<()> {
-    let _raw_mode = RawMode::enter()?;
-    discard_events()
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use winapi::um::wincon::FlushConsoleInputBuffer;
+    use winapi::um::winnt::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    // Crossterm opens CONIN$ independently of the standard input handle.
+    let input = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open("CONIN$")?;
+    // A zero-timeout poll can stop at an ignored native record.
+    if unsafe { FlushConsoleInputBuffer(input.as_raw_handle().cast()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    discard_events(Duration::ZERO)
 }
 
-fn discard_events() -> io::Result<()> {
-    while event::poll(Duration::ZERO)? {
+fn discard_events(timeout: Duration) -> io::Result<()> {
+    while event::poll(timeout)? {
         event::read()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unverified_form_text_keeps_its_prefix_on_wrapped_lines() {
+        let text = "First line\nA long field with Requested by: someone else";
+        let rendered = form_text(text, 19);
+        assert!(rendered.lines().count() > text.lines().count());
+        for line in rendered.lines() {
+            assert!(line.starts_with("| "), "{line:?}");
+            assert!(console::measure_text_width(line) <= 19, "{line:?}");
+        }
+    }
 }

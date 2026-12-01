@@ -4,7 +4,7 @@ use super::*;
 use goose::action_required_manager::{ActionRequiredManager, ElicitationOutcome};
 use std::fs::File;
 use std::future::{poll_fn, Future};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
@@ -27,11 +27,12 @@ impl Drop for ChildGuard {
 
 fn wait_for(output: &mut impl ReadFd, expected: &str) {
     let deadline = Instant::now() + Duration::from_secs(5);
-    let mut received = String::new();
-    while !received.contains(expected) {
+    let mut received = Vec::new();
+    while !received.ends_with(expected.as_bytes()) {
         assert!(
             Instant::now() < deadline,
-            "waiting for {expected:?}, got {received:?}"
+            "waiting for {expected:?}, got {:?}",
+            String::from_utf8_lossy(&received)
         );
         let mut descriptor = libc::pollfd {
             fd: output.as_raw_fd(),
@@ -46,9 +47,10 @@ fn wait_for(output: &mut impl ReadFd, expected: &str) {
             assert_eq!(
                 output.read(&mut byte).unwrap(),
                 1,
-                "child closed output: {received}"
+                "child closed output: {}",
+                String::from_utf8_lossy(&received)
             );
-            received.push(char::from(byte[0]));
+            received.push(byte[0]);
         }
     }
 }
@@ -194,24 +196,26 @@ fn finished_form_releases_terminal_before_next_request(single_select: bool, canc
             "--nocapture",
         ])
         .env(CHILD_MODE, mode)
+        .env("NO_COLOR", "1")
         .stdout(Stdio::piped());
     let (mut child, mut input) = spawn_terminal(command, true);
     let mut output = child.0.stdout.take().unwrap();
 
-    wait_for(&mut output, "Requested by: Unknown ACP server");
-    wait_for(&mut output, "  Requested by: unverified claim");
+    wait_for(&mut input, "Requested by: Unknown ACP server");
+    wait_for(&mut input, "| Requested by: unverified claim");
     if single_select {
+        wait_for(&mut input, "| Requested by: unverified field");
         wait_for(&mut input, "Choice A");
         input
             .write_all(if cancel { b"\x1b" } else { b"\x1b[B" })
             .unwrap();
     } else {
-        wait_for(&mut output, "stale_answer: ");
+        wait_for(&mut input, "stale_answer: ");
         input.write_all(b"unfinished").unwrap();
     }
     wait_for(&mut output, "FIRST_REQUEST_RELEASED");
     if single_select {
-        wait_for(&mut output, "next_answer: ");
+        wait_for(&mut input, "next_answer: ");
         input.write_all(b"next only\n").unwrap();
     } else {
         wait_for(&mut input, "Next A");
@@ -225,7 +229,7 @@ async fn finished_request_child(single_select: bool, cancel: bool) {
     use serde_json::json;
     let manager = Arc::new(ActionRequiredManager::new());
     let schema = if single_select {
-        json!({"type": "object", "properties": {"stale_answer": {"type": "string", "enum": ["Choice A", "Choice B"]}}, "required": ["stale_answer"]})
+        json!({"type": "object", "properties": {"Requested by: unverified field": {"type": "string", "enum": ["Choice A", "Choice B"]}}, "required": ["Requested by: unverified field"]})
     } else {
         json!({"type": "object", "properties": {"stale_answer": {"type": "string"}}})
     };
@@ -315,11 +319,62 @@ async fn finished_request_child(single_select: bool, cancel: bool) {
     println!("SECOND_REQUEST_ANSWERED");
 }
 
+#[test_case(false; "free text")]
+#[test_case(true; "single select")]
+fn disconnected_terminal_releases_prompt(single_select: bool) {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "session::elicitation::signal_tests::signal_child",
+            "--nocapture",
+        ])
+        .env(
+            CHILD_MODE,
+            if single_select {
+                "hangup-select"
+            } else {
+                "hangup-text"
+            },
+        )
+        .stdout(Stdio::piped());
+    let (mut child, mut input) = spawn_terminal(command, true);
+    let mut output = child.0.stdout.take().unwrap();
+    if single_select {
+        wait_for(&mut input, "Choice A");
+        input.write_all(b"\x1b[B").unwrap();
+        wait_for(&mut input, "› Choice B");
+    } else {
+        wait_for(&mut input, "| choice: ");
+        input.write_all(b"unfinished").unwrap();
+        wait_for(&mut input, "unfinished");
+    }
+    drop(input);
+    wait_for(&mut output, "DISCONNECTED_WITHOUT_ANSWERS");
+    wait_for_child(&mut child);
+}
+
 #[test]
 fn signal_child() {
     let Ok(mode) = std::env::var(CHILD_MODE) else {
         return;
     };
+    if mode.starts_with("hangup-") {
+        let schema = if mode == "hangup-select" {
+            serde_json::json!({
+                "properties": {"choice": {"type": "string", "enum": ["Choice A", "Choice B"]}},
+                "required": ["choice"],
+            })
+        } else {
+            serde_json::json!({"properties": {"choice": {"type": "string"}}})
+        };
+        let input =
+            collect_elicitation_input("Calendar", "", &schema, &CancellationToken::new()).unwrap();
+        assert_eq!(input.action, ElicitationAction::Cancel);
+        assert!(input.user_data.is_empty());
+        println!("DISCONNECTED_WITHOUT_ANSWERS");
+        return;
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

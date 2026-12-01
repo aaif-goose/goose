@@ -1,14 +1,14 @@
 mod terminal;
 
-use super::output::sanitize_terminal_line;
-use console::style;
+use super::output::sanitize_prompt_line;
+use console::{style, Term};
 use goose::action_required_manager::PendingElicitation;
 use rmcp::model::ElicitationAction;
 use serde_json::Value;
 use std::collections::HashMap;
 #[cfg(any(not(windows), test))]
 use std::io::BufRead;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal};
 use tokio_util::sync::CancellationToken;
 
 #[cfg(all(test, unix))]
@@ -86,23 +86,22 @@ pub fn collect_elicitation_input(
             "elicitation requires an interactive terminal",
         ));
     }
-    println!("\nRequested by: {}", display_field(requester));
-    for line in sanitize_terminal_line(message).lines() {
-        println!("  {}", style(line).cyan());
+    let term = terminal::output();
+    let input = collect_elicitation_input_inner(&term, requester, message, schema, cancel_token);
+    if terminal::input_closed()? {
+        return Ok(cancelled_input());
     }
-    io::stdout().flush()?;
-
-    let input = collect_elicitation_input_inner(message, schema, cancel_token)?;
+    let input = input?;
     if cancel_token.is_cancelled() || input.action == ElicitationAction::Cancel {
         discard_pending_input()?;
-        println!();
+        term.write_line("")?;
         return Ok(cancelled_input());
     }
     Ok(input)
 }
 
 fn display_field(text: &str) -> String {
-    sanitize_terminal_line(text).replace(['\n', '\t'], " ")
+    sanitize_prompt_line(text).replace(['\n', '\t'], " ")
 }
 
 fn cancelled_input() -> ElicitationInput {
@@ -113,10 +112,20 @@ fn cancelled_input() -> ElicitationInput {
 }
 
 fn collect_elicitation_input_inner(
+    term: &Term,
+    requester: &str,
     message: &str,
     schema: &Value,
     cancel_token: &CancellationToken,
 ) -> io::Result<ElicitationInput> {
+    term.write_line(&format!("\nRequested by: {}", display_field(requester)))?;
+    if !message.is_empty() {
+        let message = sanitize_prompt_line(message).replace('\t', " ");
+        let message = terminal::form_text(&message, term.size().1);
+        term.write_line(&style(message).cyan().to_string())?;
+    }
+    term.flush()?;
+
     let properties = schema.get("properties").and_then(|p| p.as_object());
 
     if io::stdin().is_terminal() && io::stderr().is_terminal() {
@@ -193,24 +202,25 @@ fn collect_elicitation_input_inner(
                 .filter_map(Value::as_str)
                 .map(display_field)
                 .collect();
-            println!("  {}: {}", style("Options").dim(), opts.join(", "));
+            let options =
+                terminal::form_text(&format!("Options: {}", opts.join(", ")), term.size().1);
+            term.write_line(&style(options).dim().to_string())?;
         }
 
-        print!("{}", style(display_field(name)).yellow());
+        let mut label = display_field(name);
         if let Some(desc) = description {
-            print!(" {}", style(format!("({})", display_field(desc))).dim());
+            label.push_str(&format!(" ({})", display_field(desc)));
         }
         if is_required {
-            print!("{}", style("*").red());
+            label.push('*');
         }
         if let Some(def) = default {
-            print!(
-                " {}",
-                style(format!("[{}]", display_field(&format_default(def)))).dim()
-            );
+            label.push_str(&format!(" [{}]", display_field(&format_default(def))));
         }
-        print!(": ");
-        io::stdout().flush()?;
+        label.push(':');
+        let label = terminal::form_text(&label, term.size().1.saturating_sub(1));
+        term.write_str(&format!("{} ", style(label).yellow()))?;
+        term.flush()?;
 
         let Some(input) = read_line(cancel_token)? else {
             return Ok(cancelled_input());
@@ -229,14 +239,9 @@ fn collect_elicitation_input_inner(
         }
 
         if is_required && !data.contains_key(name) {
-            println!(
-                "{}",
-                style(format!(
-                    "Required field '{}' is missing",
-                    display_field(name)
-                ))
-                .red()
-            );
+            let missing = format!("Required field '{}' is missing", display_field(name));
+            let missing = terminal::form_text(&missing, term.size().1);
+            term.write_line(&style(missing).red().to_string())?;
             return Ok(ElicitationInput {
                 action: ElicitationAction::Decline,
                 user_data: HashMap::new(),
@@ -244,7 +249,7 @@ fn collect_elicitation_input_inner(
         }
     }
 
-    println!();
+    term.write_line("")?;
     Ok(ElicitationInput {
         action: ElicitationAction::Accept,
         user_data: data,
@@ -371,6 +376,9 @@ use terminal::read_line;
 
 #[cfg(unix)]
 pub fn discard_pending_input() -> io::Result<()> {
+    if terminal::input_closed()? {
+        return Ok(());
+    }
     let cancel_token = CancellationToken::new();
     let mut input = cancellable_stdin::Input::new(io::stdin().lock(), &cancel_token)?;
     input.discard_terminal_input()
@@ -484,6 +492,9 @@ mod cancellable_stdin {
                 // StdinLock keeps input exclusively owned until the read returns.
                 if unsafe { libc::poll(&mut descriptor, 1, 50) } < 0 {
                     return Err(io::Error::last_os_error());
+                }
+                if descriptor.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+                    return Ok(&[]);
                 }
             }
         }
