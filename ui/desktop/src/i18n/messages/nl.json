@@ -2276,29 +2276,11 @@
   "modelSettingsButtons.switchModels": {
     "defaultMessage": "Van model wisselen"
   },
-  "modelSettingsPanel.batchSize": {
-    "defaultMessage": "Batchgrootte"
-  },
-  "modelSettingsPanel.batchSizeDescription": {
-    "defaultMessage": "Batch voor het verwerken van prompts"
-  },
-  "modelSettingsPanel.builtinChatTemplate": {
-    "defaultMessage": "Ingebouwd sjabloon"
-  },
-  "modelSettingsPanel.builtinChatTemplateDescription": {
-    "defaultMessage": "Kies de naam van een ingebouwd llama.cpp-sjabloon"
-  },
   "modelSettingsPanel.chatTemplate": {
     "defaultMessage": "Chatsjabloon"
   },
-  "modelSettingsPanel.chatTemplateBuiltin": {
-    "defaultMessage": "Ingebouwd"
-  },
   "modelSettingsPanel.chatTemplateCustomInline": {
     "defaultMessage": "Eigen sjabloon"
-  },
-  "modelSettingsPanel.chatTemplateDescription": {
-    "defaultMessage": "Gebruik de GGUF-metadata, een ingebouwd llama.cpp-sjabloon, of je eigen Jinja"
   },
   "modelSettingsPanel.chatTemplateEmbedded": {
     "defaultMessage": "Meegeleverd"
@@ -2321,32 +2303,14 @@
   "modelSettingsPanel.etaLearningRate": {
     "defaultMessage": "Eta (learning rate)"
   },
-  "modelSettingsPanel.flashAttention": {
-    "defaultMessage": "Flash attention"
-  },
-  "modelSettingsPanel.flashAttentionDescription": {
-    "defaultMessage": "Flash attention aanzetten"
-  },
   "modelSettingsPanel.frequencyPenalty": {
     "defaultMessage": "Frequency penalty"
   },
   "modelSettingsPanel.frequencyPenaltyDescription": {
     "defaultMessage": "0,0 = uit"
   },
-  "modelSettingsPanel.gpuLayers": {
-    "defaultMessage": "GPU-lagen"
-  },
-  "modelSettingsPanel.gpuLayersDescription": {
-    "defaultMessage": "Lagen die naar de GPU gaan"
-  },
   "modelSettingsPanel.loadingSettings": {
     "defaultMessage": "Bezig met laden van de instellingen..."
-  },
-  "modelSettingsPanel.lockModelInRam": {
-    "defaultMessage": "Model vastzetten in RAM (mlock)"
-  },
-  "modelSettingsPanel.lockModelInRamDescription": {
-    "defaultMessage": "Voorkom dat het model naar schijf wordt geswapt"
   },
   "modelSettingsPanel.maxOutputTokens": {
     "defaultMessage": "Max. tokens uit"
@@ -2356,9 +2320,6 @@
   },
   "modelSettingsPanel.minP": {
     "defaultMessage": "Min P"
-  },
-  "modelSettingsPanel.performance": {
-    "defaultMessage": "Prestaties"
   },
   "modelSettingsPanel.presencePenalty": {
     "defaultMessage": "Presence penalty"
@@ -2401,12 +2362,6 @@
   },
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Temperature"
-  },
-  "modelSettingsPanel.threads": {
-    "defaultMessage": "Threads"
-  },
-  "modelSettingsPanel.threadsDescription": {
-    "defaultMessage": "CPU-threads voor het genereren"
   },
   "modelSettingsPanel.toolCalling": {
     "defaultMessage": "Tools aanroepen"

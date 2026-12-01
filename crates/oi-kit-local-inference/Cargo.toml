@@ -13,9 +13,16 @@ workspace = true
 
 [features]
 default = []
-cuda = ["llama-cpp-2/cuda"]
-vulkan = ["llama-cpp-2/vulkan"]
-mlx = ["dep:safemlx", "dep:safemlx-lm", "dep:safemlx-lm-utils"]
+cuda = [
+    "dep:image",
+    "dep:oi-kit-inference",
+    "dep:oi-kit-inference-architectures",
+    "dep:oi-kit-inference-backend-mlx",
+    "dep:oi-kit-inference-core",
+    "dep:oi-kit-inference-text",
+]
+# Compatibility with callers that explicitly enabled Metal on Apple silicon.
+mlx = []
 hf-hub = [
     "dep:futures",
     "dep:oi-kit-download-manager",
@@ -30,18 +37,14 @@ async-trait = { workspace = true }
 base64 = { workspace = true }
 chrono = { workspace = true }
 etcetera = { workspace = true }
-encoding_rs = { version = "0.8.35", default-features = false }
 futures = { workspace = true, optional = true }
 oi-kit-download-manager = { version = "0.1.0-alpha.16", path = "../oi-kit-download-manager", optional = true }
 oi-kit-provider-types = { version = "0.1.0-alpha.16", path = "../oi-kit-provider-types", default-features = false }
 goose-acp-types = { version = "0.1.0-alpha.16", path = "../goose-acp-types", default-features = false, optional = true }
 hf-hub = { version = "1.0.0", default-features = false, optional = true }
 include_dir = { workspace = true }
-llama-cpp-2 = { workspace = true }
-llama-cpp-sys-2 = { workspace = true }
 minijinja = { version = "2.18", default-features = false, features = ["loader", "multi_template", "serde"] }
 pulldown-cmark = { version = "0.13.4", default-features = false }
-regex = { workspace = true }
 rmcp = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -49,11 +52,21 @@ tokio = { workspace = true, features = ["fs", "rt-multi-thread", "sync", "time"]
 tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4", "std"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
-llama-cpp-2 = { workspace = true, features = ["sampler", "metal", "mtmd"] }
-safemlx = { default-features = false, features = ["accelerate", "metal", "safetensors"], optional = true, version = "0.1.2" }
-safemlx-lm = { optional = true, version = "0.4.1" }
-safemlx-lm-utils = { optional = true, version = "0.1.2" }
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+oi-kit-inference = { version = "0.1.0", default-features = false, features = ["mlx", "metal", "onig", "image"] }
+oi-kit-inference-core = { version = "0.1.0", default-features = false }
+oi-kit-inference-backend-mlx = { version = "0.1.0", default-features = false }
+oi-kit-inference-text = { version = "0.1.0", default-features = false }
+image = { version = "0.25", features = ["png", "jpeg", "webp", "gif"], default-features = false }
+oi-kit-inference-architectures = { version = "0.1.0", default-features = false }
+
+[target.'cfg(all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64"))'.dependencies]
+oi-kit-inference = { version = "0.1.0", default-features = false, features = ["mlx", "cuda", "onig", "image"], optional = true }
+oi-kit-inference-core = { version = "0.1.0", default-features = false, optional = true }
+oi-kit-inference-backend-mlx = { version = "0.1.0", default-features = false, optional = true }
+oi-kit-inference-text = { version = "0.1.0", default-features = false, optional = true }
+image = { version = "0.25", features = ["png", "jpeg", "webp", "gif"], default-features = false, optional = true }
+oi-kit-inference-architectures = { version = "0.1.0", default-features = false, optional = true }
 
 [dev-dependencies]
 env-lock.workspace = true

@@ -107,6 +107,23 @@ jobs:
           method: 'local'
           log-file-suffix: 'bundle-windows-cuda.txt'
 
+      - name: Install cuDNN for MLX
+        if: ${{ inputs.windows_variant == 'cuda' }}
+        shell: pwsh
+        run: |
+          $archive = "$env:RUNNER_TEMP/cudnn.zip"
+          $name = "cudnn-windows-x86_64-9.23.2.1_cuda12-archive"
+          curl.exe -fL --retry 3 "https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/windows-x86_64/$name.zip" -o $archive
+          if ((Get-FileHash $archive).Hash -ne "8d03511ad89e4d9eb00433abfd9ce92aed09638697b08ae8eeb295dcdf940456") {
+            throw "cuDNN archive checksum mismatch"
+          }
+          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
+          "CUDNN_INCLUDE_PATH=$env:RUNNER_TEMP/$name/include" >> $env:GITHUB_ENV
+          "CUDNN_LIBRARY_PATH=$env:RUNNER_TEMP/$name/lib/x64" >> $env:GITHUB_ENV
+          "$env:RUNNER_TEMP/$name/bin/x64" >> $env:GITHUB_PATH
+          "SAFEMLX_CUDA_ARCHITECTURES=80" >> $env:GITHUB_ENV
+          "CMAKE_GENERATOR=Ninja" >> $env:GITHUB_ENV
+
       - name: Set up MSVC developer environment
         if: ${{ inputs.windows_variant == 'cuda' }}
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
@@ -150,7 +167,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: internal-goose-x86_64-pc-windows-msvc${{ inputs.windows_variant == 'cuda' && '-cuda' || '' }}
-          path: target/x86_64-pc-windows-msvc/release/goose.exe
+          path: |
+            target/x86_64-pc-windows-msvc/release/goose.exe
+            target/x86_64-pc-windows-msvc/release/*.dll
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -173,7 +192,7 @@ jobs:
           VARIANT_SUFFIX: ${{ inputs.windows_variant == 'cuda' && '-cuda' || '' }}
         run: |
           mkdir -p goose-package
-          cp package/goose.exe goose-package/
+          cp package/* goose-package/
           7z a -tzip "goose-x86_64-pc-windows-msvc${VARIANT_SUFFIX}.zip" goose-package/
 
       - name: Upload CLI artifact
@@ -234,7 +253,7 @@ jobs:
         run: |
           rm -rf ./ui/desktop/src/bin
           mkdir -p ./ui/desktop/src/bin
-          cp -f ./backend/goose.exe ./ui/desktop/src/bin/
+          cp -f ./backend/* ./ui/desktop/src/bin/
 
           if [ -d "./ui/desktop/src/platform/windows/bin" ]; then
             for file in ./ui/desktop/src/platform/windows/bin/*.{exe,dll,cmd}; do

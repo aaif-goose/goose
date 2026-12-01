@@ -2186,29 +2186,11 @@
   "modelSettingsButtons.switchModels": {
     "defaultMessage": "Trocar modelos"
   },
-  "modelSettingsPanel.batchSize": {
-    "defaultMessage": "Tamanho do lote"
-  },
-  "modelSettingsPanel.batchSizeDescription": {
-    "defaultMessage": "Lote de processamento de prompts"
-  },
-  "modelSettingsPanel.builtinChatTemplate": {
-    "defaultMessage": "Modelo integrado"
-  },
-  "modelSettingsPanel.builtinChatTemplateDescription": {
-    "defaultMessage": "Selecione o nome de um modelo integrado do llama.cpp"
-  },
   "modelSettingsPanel.chatTemplate": {
     "defaultMessage": "Modelo de conversa"
   },
-  "modelSettingsPanel.chatTemplateBuiltin": {
-    "defaultMessage": "Integrado"
-  },
   "modelSettingsPanel.chatTemplateCustomInline": {
     "defaultMessage": "Personalizado em linha"
-  },
-  "modelSettingsPanel.chatTemplateDescription": {
-    "defaultMessage": "Use os metadados GGUF incorporados, um modelo integrado do llama.cpp ou Jinja em linha"
   },
   "modelSettingsPanel.chatTemplateEmbedded": {
     "defaultMessage": "Incorporado"
@@ -2231,32 +2213,14 @@
   "modelSettingsPanel.etaLearningRate": {
     "defaultMessage": "Eta (taxa de aprendizado)"
   },
-  "modelSettingsPanel.flashAttention": {
-    "defaultMessage": "Flash attention"
-  },
-  "modelSettingsPanel.flashAttentionDescription": {
-    "defaultMessage": "Ativar a otimização de flash attention"
-  },
   "modelSettingsPanel.frequencyPenalty": {
     "defaultMessage": "Penalidade de frequência"
   },
   "modelSettingsPanel.frequencyPenaltyDescription": {
     "defaultMessage": "0.0 = desativado"
   },
-  "modelSettingsPanel.gpuLayers": {
-    "defaultMessage": "Camadas de GPU"
-  },
-  "modelSettingsPanel.gpuLayersDescription": {
-    "defaultMessage": "Camadas a descarregar na GPU"
-  },
   "modelSettingsPanel.loadingSettings": {
     "defaultMessage": "Carregando configurações..."
-  },
-  "modelSettingsPanel.lockModelInRam": {
-    "defaultMessage": "Bloquear modelo na RAM (mlock)"
-  },
-  "modelSettingsPanel.lockModelInRamDescription": {
-    "defaultMessage": "Impedir que o modelo seja transferido para o disco"
   },
   "modelSettingsPanel.maxOutputTokens": {
     "defaultMessage": "Máximo de tokens de saída"
@@ -2266,9 +2230,6 @@
   },
   "modelSettingsPanel.minP": {
     "defaultMessage": "Min P"
-  },
-  "modelSettingsPanel.performance": {
-    "defaultMessage": "Desempenho"
   },
   "modelSettingsPanel.presencePenalty": {
     "defaultMessage": "Penalidade de presença"
@@ -2311,12 +2272,6 @@
   },
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Temperatura"
-  },
-  "modelSettingsPanel.threads": {
-    "defaultMessage": "Threads"
-  },
-  "modelSettingsPanel.threadsDescription": {
-    "defaultMessage": "Threads de CPU para geração"
   },
   "modelSettingsPanel.toolCalling": {
     "defaultMessage": "Chamada de ferramentas"
