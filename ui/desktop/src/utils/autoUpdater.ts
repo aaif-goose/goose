@@ -68,6 +68,15 @@ function canUseGithubFallback(error: Error): boolean {
   );
 }
 
+// checkForUpdates resolves null in two different situations: the updater is inactive for a real
+// install (no AppImage/snap marker), or it deliberately skips an unpackaged dev run. Only the
+// first is a feed failure worth handing to the GitHub fallback - the second is the
+// ENABLE_DEV_UPDATES opt-in, and falling back would download a production build over the source
+// tree. This mirrors AppUpdater.isUpdaterActive(), so it cannot drift from the library's own gate.
+function isDevUpdateSkipped(): boolean {
+  return !app.isPackaged && !autoUpdater.forceDevUpdateConfig;
+}
+
 // Register IPC handlers (only once)
 export function registerUpdateIpcHandlers() {
   if (ipcUpdateHandlersRegistered) {
@@ -114,9 +123,17 @@ export function registerUpdateIpcHandlers() {
       log.info('Auto-updater checkForUpdates result:', result);
 
       if (result === null) {
-        // electron-updater is inactive for this install (no AppImage/snap marker, or an unpackaged
-        // dev run) and resolves null before contacting the feed, emitting no event at all. Throw
-        // so the GitHub fallback below runs instead of leaving the UI waiting forever.
+        if (isDevUpdateSkipped()) {
+          log.info('Skipping GitHub fallback: dev run without ENABLE_DEV_UPDATES');
+          return {
+            updateInfo: undefined,
+            error: null,
+          };
+        }
+
+        // electron-updater is inactive for this install (no AppImage/snap marker) and resolves null
+        // before contacting the feed, emitting no event at all. Throw so the GitHub fallback below
+        // runs instead of leaving the UI waiting forever.
         throw new Error('No published versions: electron-updater is inactive for this install');
       }
 
@@ -334,7 +351,12 @@ export function registerUpdateIpcHandlers() {
   });
 
   ipcMain.handle('get-update-state', () => {
-    return lastUpdateState;
+    if (!lastUpdateState) {
+      return null;
+    }
+    // The feed is configurable via GITHUB_OWNER/GITHUB_REPO, so a custom distro checks its own
+    // repository. Hand its release URL to the renderer rather than letting it assume upstream.
+    return { ...lastUpdateState, releaseUrl: githubUpdateInfo.releaseUrl };
   });
 
   ipcMain.handle('is-using-github-fallback', () => {
@@ -454,6 +476,11 @@ export function setupAutoUpdater() {
         log.info('Update check result:', result);
 
         if (result === null) {
+          if (isDevUpdateSkipped()) {
+            log.info('Skipping GitHub fallback on startup: dev run without ENABLE_DEV_UPDATES');
+            return;
+          }
+
           // Same inactive-updater case as the manual check; the catch below runs the fallback.
           throw new Error('No published versions: electron-updater is inactive for this install');
         }

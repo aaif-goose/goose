@@ -630,8 +630,14 @@ export class GitHubUpdater {
       }
 
       if (!downloadUrl) {
-        // Nothing installable is published for this platform/arch, so report the newer version and
-        // let the UI hand off to whatever installed the app.
+        // Linux installs are owned by the package manager, so a missing ZIP is normal there: report
+        // the newer version and let the UI hand the update off. macOS and Windows always publish a
+        // ZIP, so a missing one is a real failure and the renderer has no hand-off to offer.
+        if (platform !== 'linux') {
+          throw new Error(
+            `Update Available but no download URL found for platform: ${platform}, arch: ${arch}`
+          );
+        }
         log.warn(
           `GitHubUpdater: no installable ${platform}-${arch} asset published for ${latestVersion}`
         );

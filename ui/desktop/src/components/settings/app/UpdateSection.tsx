@@ -111,6 +111,7 @@ interface UpdateInfo {
   latestVersion?: string;
   isUpdateAvailable?: boolean;
   error?: string;
+  releaseUrl?: string;
 }
 
 interface UpdateEventData {
@@ -140,6 +141,7 @@ export default function UpdateSection() {
           ...prev,
           isUpdateAvailable: state.updateAvailable,
           latestVersion: state.latestVersion,
+          releaseUrl: state.releaseUrl,
         }));
       }
     });
@@ -236,18 +238,23 @@ export default function UpdateSection() {
 
       setUpdateInfo((prev) => ({
         ...prev,
-        isUpdateAvailable,
+        isUpdateAvailable: state ? isUpdateAvailable : prev.isUpdateAvailable,
         latestVersion: state?.latestVersion ?? prev.latestVersion,
+        releaseUrl: state?.releaseUrl ?? prev.releaseUrl,
       }));
       setUpdateStatus((prev) => {
         // An auto-download may have started while we were awaiting the check; don't clobber it.
         if (prev === 'downloading' || prev === 'ready' || prev === 'installing') {
           return prev;
         }
+        // No recorded state means the check was skipped (unpacked dev run), not that we are current.
+        if (!state) {
+          return 'idle';
+        }
         return isUpdateAvailable ? 'idle' : 'success';
       });
 
-      if (!isUpdateAvailable) {
+      if (state && !isUpdateAvailable) {
         setTimeout(() => setUpdateStatus('idle'), 3000);
       }
     } catch (error) {
@@ -262,7 +269,9 @@ export default function UpdateSection() {
   };
 
   const openReleasePage = () => {
-    window.electron.openExternal(RELEASES_URL);
+    // Prefer the release URL from the configured feed: a custom distro points GITHUB_OWNER and
+    // GITHUB_REPO at its own repository, so upstream goose would offer the wrong packages.
+    window.electron.openExternal(updateInfo.releaseUrl ?? RELEASES_URL);
   };
 
   const installUpdate = async () => {
