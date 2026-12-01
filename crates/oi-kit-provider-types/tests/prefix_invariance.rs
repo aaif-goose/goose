@@ -16,7 +16,7 @@ use oi_kit_provider_types::formats::anthropic::{self, AnthropicFormatOptions};
 use oi_kit_provider_types::formats::{databricks, openai, openai_responses};
 use oi_kit_provider_types::images::ImageFormat;
 use oi_kit_provider_types::model::ModelConfig;
-use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, Tool};
+use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorData, Tool};
 use rmcp::object;
 use serde_json::{json, Value};
 
@@ -325,6 +325,34 @@ fn openai_chat_requests_are_append_only() {
             strict_violations(prev, next),
         );
     }
+}
+
+#[test]
+fn failed_tool_result_stays_in_the_same_openai_prefix_after_reload() {
+    let [call, _] = tool_exchange("call_1", "missing.rs");
+    let error =
+        ErrorData::resource_not_found("Tool 'read_file' not found", Some(json!({"retry": false})));
+    let error_text = error.to_string();
+    let messages = [
+        Message::user().with_text("Read missing.rs"),
+        call,
+        Message::user().with_tool_response("call_1", Err(error)),
+        Message::assistant().with_text("I couldn't read the file."),
+    ];
+    let original = openai_chat_messages("gpt-4.1-mini", &messages);
+    assert!(original.iter().any(|message| {
+        message["role"] == "tool"
+            && message["content"]
+                .as_str()
+                .is_some_and(|text| text.contains(&error_text))
+    }));
+
+    let stored = serde_json::to_vec(&messages).unwrap();
+    let mut reopened: Vec<Message> = serde_json::from_slice(&stored).unwrap();
+    reopened.push(Message::user().with_text("Try another way."));
+    let follow_up = openai_chat_messages("gpt-4.1-mini", &reopened);
+    assert!(follow_up.len() > original.len());
+    assert_clean("reopened session", strict_violations(&original, &follow_up));
 }
 
 #[test]
