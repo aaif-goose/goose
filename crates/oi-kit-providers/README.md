@@ -44,7 +44,7 @@ Default is `[]`.
 
 - **TLS (pick one):** `rustls-tls` or `native-tls`.
 - `local-inference` — pulls in [`oi-kit-local-inference`](../oi-kit-local-inference);
-  `cuda`, `vulkan`, `mlx` select an accelerator and imply it.
+  Apple silicon uses MLX with Metal. The `cuda` feature enables MLX with CUDA on supported x86-64 Linux and Windows hosts.
 
 ## Shared plumbing
 

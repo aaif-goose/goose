@@ -129,11 +129,12 @@ There are two ways to use models running on the same machine:
 | Local model server         | An Ollama or OpenAI-compatible HTTP endpoint, such as one exposed by LM Studio. The server owns model loading and inference.                                        |
 | In-process local inference | `LocalInferenceProvider` from `oi-kit-local-inference`, available through the `local-inference` feature on `oi-kit-providers`. Your process loads and runs the model. |
 
-In-process inference uses llama.cpp for GGUF models, with optional MLX support
-on Apple silicon. Models can be selected by a local file path; optional Hugging
-Face support adds discovery, downloads, and a cached-model inventory. CUDA,
-Vulkan, and MLX features select the relevant backends and have native build
-requirements.
+In-process inference uses the MLX backend of oi-kit-inference. Apple silicon
+uses Metal, and supported x86-64 Linux and Windows builds can enable CUDA.
+The provider accepts compatible GGUF files and SafeTensors checkpoints.
+Optional Hugging Face support adds discovery, downloads, and a cached-model
+inventory. To use llama.cpp, run `llama-server` and configure an
+OpenAI-compatible provider with the server’s base URL.
 
 With local inference enabled, the provider still implements the same contract:
 

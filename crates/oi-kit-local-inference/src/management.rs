@@ -27,10 +27,8 @@ static MANAGEMENT_RUNTIME: OnceLock<Arc<InferenceRuntime>> = OnceLock::new();
 static DOWNLOAD_CANCELLATIONS: OnceLock<Mutex<HashMap<String, Arc<watch::Sender<bool>>>>> =
     OnceLock::new();
 
-#[derive(Clone)]
 struct LocalModelSelection {
-    repo_id: String,
-    backend_id: String,
+    model_id: String,
     variant_id: Option<String>,
 }
 
@@ -93,7 +91,7 @@ pub async fn huggingface_repo_variants(
     let available_memory = available_inference_memory_bytes(&runtime);
     let gguf_variants: Vec<_> = variants
         .iter()
-        .filter(|variant| variant.backend_id == "llamacpp")
+        .filter(|variant| variant.format == "gguf")
         .map(|variant| hf_models::HfQuantVariant {
             quantization: variant.variant_id.clone(),
             size_bytes: variant.size_bytes,
@@ -104,7 +102,14 @@ pub async fn huggingface_repo_variants(
             sharded: variant.sharded,
         })
         .collect();
-    let recommended_index = hf_models::recommend_variant(&gguf_variants, available_memory);
+    let recommended_index = hf_models::recommend_variant(&gguf_variants, available_memory)
+        .and_then(|index| {
+            variants.iter().position(|v| {
+                v.format == "gguf"
+                    && v.supported
+                    && v.variant_id == gguf_variants[index].quantization
+            })
+        });
 
     let cached_models = hf_models::cached_local_models().await?;
     let downloaded: Vec<_> = cached_models
@@ -113,7 +118,7 @@ pub async fn huggingface_repo_variants(
         .collect();
     let downloaded_quants = downloaded
         .iter()
-        .filter(|model| model.backend_id == "llamacpp")
+        .filter(|model| model.id != model.repo_id)
         .map(|model| model.quantization.clone())
         .collect();
     let downloaded_variants = downloaded.iter().map(|model| model.id.clone()).collect();
@@ -149,16 +154,15 @@ pub async fn download_model(
     }
 
     let spec = req.spec.clone();
-    let selection_for_task = selection.clone();
     let model_id_for_task = model_id.clone();
     let cancellation = register_download_cancellation(&download_id);
     let mut cancellation_rx = cancellation.subscribe();
     tokio::spawn(async move {
         let resolve = async {
-            if let Some(selection) = selection_for_task {
+            if let Some(selection) = selection {
                 resolve_local_model_selection(
-                    &selection.repo_id,
-                    &selection.backend_id,
+                    &selection.model_id,
+                    crate::mlx::MLX_BACKEND_ID,
                     selection.variant_id.as_deref(),
                 )
                 .await
@@ -301,12 +305,12 @@ fn local_model_to_dto(
 }
 
 fn active_download_to_dto(model_id: String, progress: &DownloadProgress) -> LocalInferenceModelDto {
-    let (repo_id, quantization, backend_id) = match hf_models::parse_model_spec(&model_id) {
-        Ok((repo_id, quantization)) => (repo_id, quantization, "llamacpp".to_string()),
-        Err(_) => (model_id.clone(), "default".to_string(), "mlx".to_string()),
+    let (repo_id, quantization) = match hf_models::parse_model_spec(&model_id) {
+        Ok(parsed) => parsed,
+        Err(_) => (model_id.clone(), "default".to_string()),
     };
     let mut settings = crate::config_resolver::model_settings(&model_id).unwrap_or_default();
-    settings.backend_id = Some(backend_id);
+    settings.backend_id = Some(crate::mlx::MLX_BACKEND_ID.into());
     LocalInferenceModelDto {
         id: model_id,
         repo_id,
@@ -529,28 +533,14 @@ fn chat_template_from_dto(template: LocalInferenceChatTemplate) -> ChatTemplate 
 fn explicit_model_selection(
     req: &LocalInferenceModelDownloadRequest,
 ) -> Result<Option<LocalModelSelection>> {
-    if let Some(backend_id) = req.backend_id.as_deref() {
-        let (repo_id, parsed_variant_id) = hf_models::parse_model_spec(&req.spec)
-            .map(|(repo_id, quantization)| (repo_id, Some(quantization)))
-            .unwrap_or_else(|_| (req.spec.clone(), None));
-        let variant_id = req.variant_id.clone().or(parsed_variant_id);
-        match backend_id {
-            "mlx" => Ok(Some(LocalModelSelection {
-                repo_id,
-                backend_id: backend_id.to_string(),
-                variant_id,
-            })),
-            "llamacpp" => Ok(Some(LocalModelSelection {
-                repo_id,
-                backend_id: backend_id.to_string(),
-                variant_id: variant_id
-                    .map(|variant_id| hf_models::canonicalize_quantization(&variant_id)),
-            })),
-            _ => anyhow::bail!("Unknown local inference backend '{}'", backend_id),
-        }
-    } else {
-        Ok(None)
-    }
+    let Some(backend_id) = req.backend_id.as_deref() else {
+        return Ok(None);
+    };
+    let model_id = hf_models::selected_model_id(&req.spec, backend_id, req.variant_id.as_deref())?;
+    Ok(Some(LocalModelSelection {
+        model_id,
+        variant_id: req.variant_id.clone(),
+    }))
 }
 
 async fn local_model_id_from_request(
@@ -558,22 +548,7 @@ async fn local_model_id_from_request(
     selection: Option<&LocalModelSelection>,
 ) -> Result<String> {
     if let Some(selection) = selection {
-        return match selection.backend_id.as_str() {
-            "mlx" => Ok(selection.repo_id.clone()),
-            "llamacpp" => {
-                let quantization = selection.variant_id.as_deref().ok_or_else(|| {
-                    anyhow!(
-                        "llama.cpp model '{}' is missing a quantization",
-                        selection.repo_id
-                    )
-                })?;
-                Ok(model_id_from_repo(
-                    &selection.repo_id,
-                    &hf_models::canonicalize_quantization(quantization),
-                ))
-            }
-            _ => anyhow::bail!("Unknown local inference backend '{}'", selection.backend_id),
-        };
+        return Ok(selection.model_id.clone());
     }
 
     if let Ok((repo_id, quantization)) = hf_models::parse_model_spec(&req.spec) {
@@ -584,14 +559,12 @@ async fn local_model_id_from_request(
     }
 
     let variants = hf_models::get_repo_local_variants(&req.spec).await?;
-    let has_llamacpp = variants
-        .iter()
-        .any(|variant| variant.backend_id == "llamacpp");
+    let has_gguf = variants.iter().any(|variant| variant.format == "gguf");
     let mlx_variants: Vec<_> = variants
         .iter()
-        .filter(|variant| variant.backend_id == "mlx")
+        .filter(|variant| variant.format == "mlx-safetensors")
         .collect();
-    if mlx_variants.len() == 1 && !has_llamacpp {
+    if mlx_variants.len() == 1 && !has_gguf {
         Ok(req.spec.clone())
     } else {
         anyhow::bail!(
@@ -684,16 +657,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn explicit_llamacpp_selection_derives_quantized_model_id() {
-        let req = LocalInferenceModelDownloadRequest {
-            spec: "test/repo".to_string(),
-            backend_id: Some("llamacpp".to_string()),
-            variant_id: Some("q4_k_m".to_string()),
-        };
-        let selection = explicit_model_selection(&req).unwrap();
-        let model_id = local_model_id_from_request(&req, selection.as_ref())
-            .await
-            .unwrap();
-        assert_eq!(model_id, "test/repo:Q4_K_M");
+    async fn gguf_download_keeps_its_id_across_backend_migration() {
+        for (spec, backend) in [("test/repo", "llamacpp"), ("test/repo:q4_k_m", "mlx")] {
+            let req = LocalInferenceModelDownloadRequest {
+                spec: spec.into(),
+                backend_id: Some(backend.into()),
+                variant_id: Some("q4_k_m".into()),
+            };
+            let selection = explicit_model_selection(&req).unwrap();
+            let model_id = local_model_id_from_request(&req, selection.as_ref())
+                .await
+                .unwrap();
+            assert_eq!(model_id, "test/repo:Q4_K_M");
+        }
     }
 }

@@ -76,7 +76,7 @@ fn parse_toolshim_backend(value: &str) -> Result<ToolshimBackend, ProviderError>
         "" | "ollama" => Ok(ToolshimBackend::Ollama),
         "local" | "llama.cpp" | "llama_cpp" => Ok(ToolshimBackend::Local),
         other => Err(ProviderError::RequestFailed(format!(
-            "Invalid {} value '{}'. Expected one of: ollama, local, llama.cpp",
+            "Invalid {} value '{}'. Expected one of: ollama, local",
             TOOLSHIM_BACKEND_ENV_VAR, other
         ))),
     }
@@ -877,7 +877,7 @@ pub struct OllamaInterpreter {
     base_url: String,
 }
 
-/// Local llama.cpp implementation of the ToolInterpreter trait.
+/// Built-in local inference implementation of the ToolInterpreter trait.
 pub struct LocalInterpreter {
     model: String,
 }

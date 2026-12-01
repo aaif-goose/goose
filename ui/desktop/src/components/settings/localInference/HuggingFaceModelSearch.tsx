@@ -215,10 +215,10 @@ export const HuggingFaceModelSearch = ({
     }
   };
 
-  const startDownload = async (repoId: string, variant: HfModelVariant) => {
+  const startDownload = async (variant: HfModelVariant) => {
     const downloadKey = variant.downloadId;
     const request: DownloadModelRequest = {
-      spec: repoId,
+      spec: variant.downloadId,
       backendId: variant.backendId,
       variantId: variant.variantId,
     };
@@ -380,7 +380,7 @@ export const HuggingFaceModelSearch = ({
                               variant="outline"
                               size="sm"
                               disabled={isStarting || !isSupported}
-                              onClick={() => startDownload(model.repoId, variant)}
+                              onClick={() => startDownload(variant)}
                             >
                               {isStarting ? (
                                 <Loader2 className="w-3 h-3 animate-spin" />
