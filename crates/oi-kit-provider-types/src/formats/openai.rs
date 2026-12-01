@@ -9,7 +9,7 @@ use crate::errors::ProviderError;
 use crate::images::{convert_image, detect_image_path, load_image_file, ImageFormat};
 use crate::json::{parse_tool_arguments, truncation_error_message};
 use crate::maybe_send::MaybeSend;
-use crate::mcp_utils::extract_text_from_resource;
+use crate::mcp_utils::{extract_text_from_resource, format_tool_result_error};
 use crate::model::{is_goose_internal_request_param, ModelConfig};
 use crate::thinking::{
     split_think_blocks, ThinkFilter, ThinkingEffort, GEMINI_THOUGHT_SIGNATURE_KEY,
@@ -452,7 +452,7 @@ pub fn format_messages_with_options(
                                 role: "tool".to_string(),
                                 content: Some(json!(format!(
                                     "The tool call returned the following error:\n{}",
-                                    e
+                                    format_tool_result_error(e)
                                 ))),
                                 tool_call_id: Some(response.id.clone()),
                                 ..Default::default()
