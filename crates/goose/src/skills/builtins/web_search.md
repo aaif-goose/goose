@@ -55,7 +55,7 @@ In a POSIX shell, prefer Tavily when `TAVILY_API_KEY` is set, then SearXNG when 
 Run each command on one line in its own shell call. First create a temporary directory.
 
 ```cmd
-uv run --no-project python -c "from tempfile import mkdtemp; print(mkdtemp(prefix='goose-page-'))"
+set "PYTHONIOENCODING=utf-8" && uv run --no-project python -c "from tempfile import mkdtemp; print(mkdtemp(prefix='goose-page-'))"
 ```
 
 Replace `TEMP_DIR` with the printed path and substitute the page URL. Continue only when the download succeeds.
