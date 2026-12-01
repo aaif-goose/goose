@@ -1104,23 +1104,40 @@ where
         let mut message_stopped = false;
         let mut additional_data: Option<Map<String, Value>> = None;
         let mut first_token_at = None;
+        // An SSE event is complete only when its blank-line delimiter arrives.
+        let mut pending_data: Vec<String> = Vec::new();
+        let mut in_event = false;
 
         while let Some(line_result) = stream.next().await {
             let line = line_result?;
+            let line = line.strip_suffix('\r').unwrap_or(&line);
 
-            // Skip empty lines and non-data lines
-            // Note: SSE spec allows both "data: value" and "data:value" (space is optional)
-            if line.trim().is_empty() || !line.starts_with("data:") {
+            if !line.is_empty() {
+                if line.starts_with(':') {
+                    continue;
+                }
+                in_event = true;
+                // SSE allows both "data: value" and "data:value".
+                if let Some(field) = line.strip_prefix("data:") {
+                    let field = field.strip_prefix(' ').unwrap_or(field);
+                    pending_data.push(field.to_string());
+                }
                 continue;
             }
 
-            let data_part = line.strip_prefix("data: ").or_else(|| line.strip_prefix("data:")).unwrap_or(&line);
+            if !in_event || pending_data.is_empty() {
+                in_event = false;
+                continue;
+            }
+            in_event = false;
+            let data_owned = pending_data.join("\n");
+            pending_data.clear();
+            let data_part = data_owned.as_str();
 
             if data_part.trim().is_empty() {
                 continue;
             }
 
-            // Handle end of stream
             if data_part.trim() == "[DONE]" {
                 break;
             }
@@ -1370,6 +1387,12 @@ where
                     continue;
                 }
             }
+        }
+
+        if in_event {
+            Err(ProviderError::NetworkError(
+                "Anthropic stream ended before the SSE event delimiter".to_string(),
+            ))?;
         }
 
         if !message_stopped {
@@ -2821,9 +2844,12 @@ mod tests {
             r#"data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":12}}"#,
             r#"data: {"type":"message_stop"}"#,
         ]
-        .join("\n");
+        .into_iter()
+        .map(|event| format!("{event}\n\n"))
+        .collect::<String>();
 
-        first_content_window(&events, 1, response_to_streaming_message)
+        // Line 3 is the blank line that dispatches content_block_start.
+        first_content_window(&events, 3, response_to_streaming_message)
             .await
             .assert_reported_at_first_content();
     }
@@ -2833,8 +2859,14 @@ mod tests {
     ) -> Vec<anyhow::Result<(Option<Message>, Option<ProviderUsage>)>> {
         use futures::StreamExt;
 
-        let lines: Vec<Result<String, anyhow::Error>> =
-            events.lines().map(|l| Ok(l.to_string())).collect();
+        let mut lines = Vec::new();
+        for line in events.lines() {
+            let needs_delimiter = !line.trim().is_empty();
+            lines.push(Ok(line.to_string()));
+            if needs_delimiter {
+                lines.push(Ok(String::new()));
+            }
+        }
         let stream = Box::pin(futures::stream::iter(lines));
         response_to_streaming_message(stream).collect().await
     }
