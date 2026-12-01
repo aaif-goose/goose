@@ -2186,29 +2186,11 @@
   "modelSettingsButtons.switchModels": {
     "defaultMessage": "切換模型"
   },
-  "modelSettingsPanel.batchSize": {
-    "defaultMessage": "批次大小"
-  },
-  "modelSettingsPanel.batchSizeDescription": {
-    "defaultMessage": "提示處理批次"
-  },
-  "modelSettingsPanel.builtinChatTemplate": {
-    "defaultMessage": "內建範本"
-  },
-  "modelSettingsPanel.builtinChatTemplateDescription": {
-    "defaultMessage": "選擇 llama.cpp 內建範本名稱"
-  },
   "modelSettingsPanel.chatTemplate": {
     "defaultMessage": "對話範本"
   },
-  "modelSettingsPanel.chatTemplateBuiltin": {
-    "defaultMessage": "內建"
-  },
   "modelSettingsPanel.chatTemplateCustomInline": {
     "defaultMessage": "自訂內嵌"
-  },
-  "modelSettingsPanel.chatTemplateDescription": {
-    "defaultMessage": "使用內嵌的 GGUF 中繼資料、llama.cpp 內建範本或內嵌 Jinja"
   },
   "modelSettingsPanel.chatTemplateEmbedded": {
     "defaultMessage": "內嵌"
@@ -2231,32 +2213,14 @@
   "modelSettingsPanel.etaLearningRate": {
     "defaultMessage": "Eta（學習率）"
   },
-  "modelSettingsPanel.flashAttention": {
-    "defaultMessage": "Flash attention"
-  },
-  "modelSettingsPanel.flashAttentionDescription": {
-    "defaultMessage": "啟用 flash attention 最佳化"
-  },
   "modelSettingsPanel.frequencyPenalty": {
     "defaultMessage": "頻率懲罰"
   },
   "modelSettingsPanel.frequencyPenaltyDescription": {
     "defaultMessage": "0.0 = 關閉"
   },
-  "modelSettingsPanel.gpuLayers": {
-    "defaultMessage": "GPU 層數"
-  },
-  "modelSettingsPanel.gpuLayersDescription": {
-    "defaultMessage": "要卸載至 GPU 的層數"
-  },
   "modelSettingsPanel.loadingSettings": {
     "defaultMessage": "正在載入設定…"
-  },
-  "modelSettingsPanel.lockModelInRam": {
-    "defaultMessage": "將模型鎖定在 RAM 中（mlock）"
-  },
-  "modelSettingsPanel.lockModelInRamDescription": {
-    "defaultMessage": "防止模型被置換到磁碟"
   },
   "modelSettingsPanel.maxOutputTokens": {
     "defaultMessage": "最大輸出詞元數"
@@ -2266,9 +2230,6 @@
   },
   "modelSettingsPanel.minP": {
     "defaultMessage": "Min P"
-  },
-  "modelSettingsPanel.performance": {
-    "defaultMessage": "效能"
   },
   "modelSettingsPanel.presencePenalty": {
     "defaultMessage": "出現懲罰"
@@ -2311,12 +2272,6 @@
   },
   "modelSettingsPanel.temperature": {
     "defaultMessage": "溫度"
-  },
-  "modelSettingsPanel.threads": {
-    "defaultMessage": "執行緒"
-  },
-  "modelSettingsPanel.threadsDescription": {
-    "defaultMessage": "用於生成的 CPU 執行緒"
   },
   "modelSettingsPanel.toolCalling": {
     "defaultMessage": "工具呼叫"

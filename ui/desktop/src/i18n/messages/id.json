@@ -2186,29 +2186,11 @@
   "modelSettingsButtons.switchModels": {
     "defaultMessage": "Ganti model"
   },
-  "modelSettingsPanel.batchSize": {
-    "defaultMessage": "Ukuran batch"
-  },
-  "modelSettingsPanel.batchSizeDescription": {
-    "defaultMessage": "Batch pemrosesan prompt"
-  },
-  "modelSettingsPanel.builtinChatTemplate": {
-    "defaultMessage": "Templat bawaan"
-  },
-  "modelSettingsPanel.builtinChatTemplateDescription": {
-    "defaultMessage": "Pilih nama templat bawaan llama.cpp"
-  },
   "modelSettingsPanel.chatTemplate": {
     "defaultMessage": "Templat obrolan"
   },
-  "modelSettingsPanel.chatTemplateBuiltin": {
-    "defaultMessage": "Bawaan"
-  },
   "modelSettingsPanel.chatTemplateCustomInline": {
     "defaultMessage": "Inline kustom"
-  },
-  "modelSettingsPanel.chatTemplateDescription": {
-    "defaultMessage": "Gunakan metadata GGUF tersemat, templat bawaan llama.cpp, atau Jinja inline"
   },
   "modelSettingsPanel.chatTemplateEmbedded": {
     "defaultMessage": "Tersemat"
@@ -2231,32 +2213,14 @@
   "modelSettingsPanel.etaLearningRate": {
     "defaultMessage": "Eta (laju pembelajaran)"
   },
-  "modelSettingsPanel.flashAttention": {
-    "defaultMessage": "Flash attention"
-  },
-  "modelSettingsPanel.flashAttentionDescription": {
-    "defaultMessage": "Aktifkan optimasi flash attention"
-  },
   "modelSettingsPanel.frequencyPenalty": {
     "defaultMessage": "Penalti frekuensi"
   },
   "modelSettingsPanel.frequencyPenaltyDescription": {
     "defaultMessage": "0.0 = nonaktif"
   },
-  "modelSettingsPanel.gpuLayers": {
-    "defaultMessage": "Lapisan GPU"
-  },
-  "modelSettingsPanel.gpuLayersDescription": {
-    "defaultMessage": "Lapisan untuk dialihkan ke GPU"
-  },
   "modelSettingsPanel.loadingSettings": {
     "defaultMessage": "Memuat pengaturan..."
-  },
-  "modelSettingsPanel.lockModelInRam": {
-    "defaultMessage": "Kunci model di RAM (mlock)"
-  },
-  "modelSettingsPanel.lockModelInRamDescription": {
-    "defaultMessage": "Cegah model ditukar ke disk"
   },
   "modelSettingsPanel.maxOutputTokens": {
     "defaultMessage": "Token output maks"
@@ -2266,9 +2230,6 @@
   },
   "modelSettingsPanel.minP": {
     "defaultMessage": "Min P"
-  },
-  "modelSettingsPanel.performance": {
-    "defaultMessage": "Kinerja"
   },
   "modelSettingsPanel.presencePenalty": {
     "defaultMessage": "Penalti kehadiran"
@@ -2311,12 +2272,6 @@
   },
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Temperatur"
-  },
-  "modelSettingsPanel.threads": {
-    "defaultMessage": "Utas"
-  },
-  "modelSettingsPanel.threadsDescription": {
-    "defaultMessage": "Utas CPU untuk generasi"
   },
   "modelSettingsPanel.toolCalling": {
     "defaultMessage": "Pemanggilan alat"

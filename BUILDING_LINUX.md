@@ -9,22 +9,22 @@ This guide covers building the goose Desktop application from source on various 
 **Debian/Ubuntu:**
 ```bash
 sudo apt update
-sudo apt install -y dpkg fakeroot build-essential clang libxcb1-dev libxcb-util-dev protobuf-compiler libvulkan-dev libvulkan1 glslc
+sudo apt install -y dpkg fakeroot build-essential clang libxcb1-dev libxcb-util-dev protobuf-compiler
 ```
 
 **Arch/Manjaro:**
 ```bash
-sudo pacman -S --needed dpkg fakeroot base-devel vulkan-headers vulkan-icd-loader shaderc
+sudo pacman -S --needed dpkg fakeroot base-devel
 ```
 
 **Fedora/RHEL/CentOS:**
 ```bash
-sudo dnf install dpkg-dev fakeroot gcc gcc-c++ make libxcb-devel vulkan-headers vulkan-loader glslc
+sudo dnf install dpkg-dev fakeroot gcc gcc-c++ make libxcb-devel
 ```
 
 **openSUSE:**
 ```bash
-sudo zypper install dpkg fakeroot gcc gcc-c++ make vulkan-headers vulkan-loader glslc
+sudo zypper install dpkg fakeroot gcc gcc-c++ make
 ```
 
 **Android / Termux:**
@@ -128,7 +128,7 @@ sudo dpkg -i out/make/deb/x64/goose_*.deb
 ### Common Issues
 
 #### Missing System Dependencies
-If you see errors about missing `dpkg`, `fakeroot`, Vulkan headers, or `glslc`:
+If you see errors about missing `dpkg` or `fakeroot`:
 ```bash
 # Install the missing packages for your distribution (see Prerequisites above)
 ```

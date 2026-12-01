@@ -2186,29 +2186,11 @@
   "modelSettingsButtons.switchModels": {
     "defaultMessage": "モデルを切り替え"
   },
-  "modelSettingsPanel.batchSize": {
-    "defaultMessage": "バッチサイズ"
-  },
-  "modelSettingsPanel.batchSizeDescription": {
-    "defaultMessage": "プロンプト処理のバッチサイズ"
-  },
-  "modelSettingsPanel.builtinChatTemplate": {
-    "defaultMessage": "組み込みテンプレート"
-  },
-  "modelSettingsPanel.builtinChatTemplateDescription": {
-    "defaultMessage": "llama.cpp の組み込みテンプレート名を選択"
-  },
   "modelSettingsPanel.chatTemplate": {
     "defaultMessage": "チャットテンプレート"
   },
-  "modelSettingsPanel.chatTemplateBuiltin": {
-    "defaultMessage": "組み込み"
-  },
   "modelSettingsPanel.chatTemplateCustomInline": {
     "defaultMessage": "カスタムインライン"
-  },
-  "modelSettingsPanel.chatTemplateDescription": {
-    "defaultMessage": "埋め込みのGGUFメタデータ、llama.cpp の組み込みテンプレート、またはインラインJinjaを使用"
   },
   "modelSettingsPanel.chatTemplateEmbedded": {
     "defaultMessage": "埋め込み"
@@ -2231,32 +2213,14 @@
   "modelSettingsPanel.etaLearningRate": {
     "defaultMessage": "Eta（学習率）"
   },
-  "modelSettingsPanel.flashAttention": {
-    "defaultMessage": "Flash Attention"
-  },
-  "modelSettingsPanel.flashAttentionDescription": {
-    "defaultMessage": "Flash Attention最適化を有効化"
-  },
   "modelSettingsPanel.frequencyPenalty": {
     "defaultMessage": "頻度ペナルティ"
   },
   "modelSettingsPanel.frequencyPenaltyDescription": {
     "defaultMessage": "0.0 = オフ"
   },
-  "modelSettingsPanel.gpuLayers": {
-    "defaultMessage": "GPUレイヤー"
-  },
-  "modelSettingsPanel.gpuLayersDescription": {
-    "defaultMessage": "GPUにオフロードするレイヤー数"
-  },
   "modelSettingsPanel.loadingSettings": {
     "defaultMessage": "設定を読み込み中..."
-  },
-  "modelSettingsPanel.lockModelInRam": {
-    "defaultMessage": "モデルをRAMにロック（mlock）"
-  },
-  "modelSettingsPanel.lockModelInRamDescription": {
-    "defaultMessage": "モデルがディスクにスワップされないようにします"
   },
   "modelSettingsPanel.maxOutputTokens": {
     "defaultMessage": "最大出力トークン数"
@@ -2266,9 +2230,6 @@
   },
   "modelSettingsPanel.minP": {
     "defaultMessage": "Min P"
-  },
-  "modelSettingsPanel.performance": {
-    "defaultMessage": "パフォーマンス"
   },
   "modelSettingsPanel.presencePenalty": {
     "defaultMessage": "存在ペナルティ"
@@ -2311,12 +2272,6 @@
   },
   "modelSettingsPanel.temperature": {
     "defaultMessage": "温度"
-  },
-  "modelSettingsPanel.threads": {
-    "defaultMessage": "スレッド"
-  },
-  "modelSettingsPanel.threadsDescription": {
-    "defaultMessage": "生成に使用するCPUスレッド数"
   },
   "modelSettingsPanel.toolCalling": {
     "defaultMessage": "ツール呼び出し"

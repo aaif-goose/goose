@@ -10,37 +10,36 @@ pub mod provider_utils;
 mod backend;
 #[cfg(feature = "hf-hub")]
 pub mod hf_models;
-mod llamacpp;
 #[cfg(feature = "hf-hub")]
 pub mod management;
 mod mlx;
 pub mod model;
-pub(crate) mod multimodal;
-#[cfg(feature = "mlx")]
-mod native_tool_parsing;
-pub(crate) mod thinking_output;
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(
+        any(target_os = "linux", target_os = "windows"),
+        target_arch = "x86_64",
+        feature = "cuda"
+    )
+))]
 mod tool_emulation;
-mod tool_parsing;
 
 use anyhow::{bail, Result};
 use async_stream::try_stream;
 use async_trait::async_trait;
-use backend::{BackendLoadedModel, LocalInferenceBackend};
-use llamacpp::{LlamaCppBackend, LLAMACPP_BACKEND_ID};
-use mlx::{MlxBackend, MLX_BACKEND_ID};
+use mlx::{InferenceModel, MLX_BACKEND_ID};
 use model::ChatTemplate;
 use oi_kit_provider_types::base::{MessageStream, Provider, ProviderDescriptor, ProviderMetadata};
 use oi_kit_provider_types::conversation::message::{
     Message, MessageContent, SystemNotificationType,
 };
-use oi_kit_provider_types::conversation::token_usage::{ProviderUsage, Usage};
+use oi_kit_provider_types::conversation::token_usage::ProviderUsage;
 use oi_kit_provider_types::errors::ProviderError;
-use oi_kit_provider_types::images::ImageFormat;
 use oi_kit_provider_types::model::ModelConfig;
-use oi_kit_provider_types::request_log::{start_log, LoggerHandleExt, RequestLogHandle};
+use oi_kit_provider_types::request_log::{start_log, LoggerHandleExt};
 use oi_kit_provider_types::utils::sanitize_unicode_tags;
 use rmcp::model::Tool;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
@@ -58,7 +57,7 @@ enum ModelSlotState {
     Empty,
     Loading,
     Loaded {
-        model: Box<dyn BackendLoadedModel>,
+        model: InferenceModel,
         resolved: Box<ResolvedModelPaths>,
     },
 }
@@ -74,33 +73,18 @@ impl ModelSlot {
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct ModelCacheKey {
-    backend_id: &'static str,
     model_id: String,
     chat_template: ChatTemplate,
-}
-
-impl ModelCacheKey {
-    fn new(
-        backend_id: &'static str,
-        model_id: impl Into<String>,
-        chat_template: ChatTemplate,
-    ) -> Self {
-        Self {
-            backend_id,
-            model_id: model_id.into(),
-            chat_template,
-        }
-    }
+    draft_model: Option<PathBuf>,
 }
 
 pub struct InferenceRuntime {
     models: StdMutex<HashMap<ModelCacheKey, ModelSlotHandle>>,
     cold_load_lock: Mutex<()>,
-    backends: HashMap<&'static str, Arc<dyn LocalInferenceBackend>>,
 }
 
 pub fn builtin_chat_template_names() -> Vec<String> {
-    llamacpp::builtin_chat_template_names()
+    Vec::new()
 }
 
 static RUNTIME: StdMutex<Weak<InferenceRuntime>> = StdMutex::new(Weak::new());
@@ -115,41 +99,12 @@ impl InferenceRuntime {
         if let Some(runtime) = guard.upgrade() {
             return Ok(runtime);
         }
-        let llamacpp_backend: Arc<dyn LocalInferenceBackend> = Arc::new(LlamaCppBackend::new()?);
-        let mlx_backend: Arc<dyn LocalInferenceBackend> = Arc::new(MlxBackend::new());
-        let mut backends = HashMap::new();
-        backends.insert(LLAMACPP_BACKEND_ID, llamacpp_backend);
-        backends.insert(MLX_BACKEND_ID, mlx_backend);
         let runtime = Arc::new(Self {
             models: StdMutex::new(HashMap::new()),
             cold_load_lock: Mutex::new(()),
-            backends,
         });
         *guard = Arc::downgrade(&runtime);
         Ok(runtime)
-    }
-
-    fn default_backend(&self) -> &dyn LocalInferenceBackend {
-        self.backends
-            .get(LLAMACPP_BACKEND_ID)
-            .expect("default local inference backend registered")
-            .as_ref()
-    }
-
-    fn backend_for_model(
-        &self,
-        resolved: &ResolvedModelPaths,
-    ) -> Result<Arc<dyn LocalInferenceBackend>, ProviderError> {
-        let backend_id = resolved
-            .backend_id
-            .as_deref()
-            .unwrap_or(LLAMACPP_BACKEND_ID);
-        self.backends.get(backend_id).cloned().ok_or_else(|| {
-            ProviderError::ExecutionError(format!(
-                "Local inference backend '{}' unavailable",
-                backend_id
-            ))
-        })
     }
 
     fn get_or_create_model_slot(&self, key: ModelCacheKey) -> ModelSlotHandle {
@@ -251,13 +206,7 @@ pub(crate) struct ResolvedModelPaths {
     pub context_limit: usize,
     pub settings: crate::model::ModelSettings,
     pub mmproj_path: Option<PathBuf>,
-    pub backend_id: Option<String>,
     pub draft_model_path: Option<PathBuf>,
-}
-
-struct ExplicitModelPath {
-    model_path: PathBuf,
-    backend_id: &'static str,
 }
 
 fn has_extension(path: &Path, extension: &str) -> bool {
@@ -279,7 +228,7 @@ fn is_mlx_model_directory(path: &Path) -> Result<bool> {
     Ok(false)
 }
 
-fn explicit_model_path(model_id: &str) -> Result<Option<ExplicitModelPath>> {
+fn explicit_model_path(model_id: &str) -> Result<Option<PathBuf>> {
     if model_id.is_empty() {
         return Ok(None);
     }
@@ -290,10 +239,7 @@ fn explicit_model_path(model_id: &str) -> Result<Option<ExplicitModelPath>> {
     }
 
     if path.is_file() && has_extension(&path, "gguf") {
-        return Ok(Some(ExplicitModelPath {
-            model_path: path,
-            backend_id: LLAMACPP_BACKEND_ID,
-        }));
+        return Ok(Some(path));
     }
 
     let mlx_directory = if path.is_dir() {
@@ -307,10 +253,7 @@ fn explicit_model_path(model_id: &str) -> Result<Option<ExplicitModelPath>> {
         if is_mlx_model_directory(directory)? {
             mlx::validate_model_directory(directory)
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-            return Ok(Some(ExplicitModelPath {
-                model_path: directory.to_path_buf(),
-                backend_id: MLX_BACKEND_ID,
-            }));
+            return Ok(Some(directory.to_path_buf()));
         }
     }
 
@@ -322,7 +265,7 @@ fn explicit_model_path(model_id: &str) -> Result<Option<ExplicitModelPath>> {
 
 async fn resolve_draft_model_path(model_id: &str) -> Result<Option<PathBuf>> {
     if let Some(explicit) = explicit_model_path(model_id)? {
-        return Ok(Some(explicit.model_path));
+        return Ok(Some(explicit));
     }
 
     #[cfg(feature = "hf-hub")]
@@ -401,11 +344,10 @@ async fn resolve_model_path(model_id: &str) -> Result<Option<ResolvedModelPaths>
         settings.draft_model = draft_model;
 
         return Ok(Some(ResolvedModelPaths {
-            model_path: explicit.model_path,
+            model_path: explicit,
             context_limit: settings.context_size.unwrap_or(0) as usize,
             settings,
             mmproj_path: None,
-            backend_id: Some(explicit.backend_id.to_string()),
             draft_model_path,
         }));
     }
@@ -426,7 +368,7 @@ async fn resolve_model_path(model_id: &str) -> Result<Option<ResolvedModelPaths>
         let draft_model = configured_draft_model(model_id, &settings);
         let draft_model_path = if let Some(draft_model) = &draft_model {
             if let Some(explicit_draft) = explicit_model_path(draft_model)? {
-                Some(explicit_draft.model_path)
+                Some(explicit_draft)
             } else {
                 cached_models
                     .iter()
@@ -443,7 +385,6 @@ async fn resolve_model_path(model_id: &str) -> Result<Option<ResolvedModelPaths>
             context_limit: settings.context_size.unwrap_or(0) as usize,
             settings,
             mmproj_path: cached.mmproj_path.clone(),
-            backend_id: Some(cached.backend_id.clone()),
             draft_model_path,
         })
     };
@@ -454,8 +395,8 @@ async fn resolve_model_path(model_id: &str) -> Result<Option<ResolvedModelPaths>
     Ok(resolved)
 }
 
-pub fn available_inference_memory_bytes(runtime: &InferenceRuntime) -> u64 {
-    runtime.default_backend().available_memory_bytes()
+pub fn available_inference_memory_bytes(_runtime: &InferenceRuntime) -> u64 {
+    mlx::available_memory_bytes()
 }
 
 #[cfg(feature = "hf-hub")]
@@ -473,134 +414,9 @@ pub fn recommend_local_model(
         .map(|model| model.id.clone())
 }
 
-fn build_openai_messages_json(
-    system: &str,
-    messages: &[Message],
-    media_marker: Option<&str>,
-) -> String {
-    use oi_kit_provider_types::formats::openai::format_messages;
-
-    let mut arr: Vec<Value> = vec![json!({"role": "system", "content": system})];
-    arr.extend(format_messages(messages, &ImageFormat::OpenAi));
-    strip_image_parts_from_messages(&mut arr);
-    if let Some(marker) = media_marker {
-        convert_text_media_markers(&mut arr, marker);
-    }
-    serde_json::to_string(&arr).unwrap_or_else(|_| "[]".to_string())
-}
-
-fn build_openai_text_messages_json(
-    system: &str,
-    messages: &[Message],
-    media_marker: Option<&str>,
-) -> String {
-    let mut arr: Vec<Value> = vec![json!({"role": "system", "content": system})];
-    arr.extend(messages.iter().filter_map(|m| {
-        let content = extract_text_content(m);
-        if content.trim().is_empty() {
-            return None;
-        }
-        let role = match m.role {
-            rmcp::model::Role::User => "user",
-            rmcp::model::Role::Assistant => "assistant",
-        };
-        Some(json!({"role": role, "content": content}))
-    }));
-    if let Some(marker) = media_marker {
-        convert_text_media_markers(&mut arr, marker);
-    }
-    serde_json::to_string(&arr).unwrap_or_else(|_| "[]".to_string())
-}
-
-fn convert_text_media_markers(messages: &mut [Value], marker: &str) {
-    if marker.is_empty() {
-        return;
-    }
-
-    for msg in messages {
-        let Some(content) = msg.get_mut("content") else {
-            continue;
-        };
-
-        if let Some(text) = content.as_str() {
-            if let Some(parts) = split_media_marker_text(text, marker) {
-                *content = json!(parts);
-            }
-            continue;
-        }
-
-        let Some(content_parts) = content.as_array_mut() else {
-            continue;
-        };
-        let mut updated = Vec::new();
-        let mut changed = false;
-        for part in content_parts.iter() {
-            if part.get("type").and_then(|v| v.as_str()) == Some("text") {
-                if let Some(text) = part.get("text").and_then(|v| v.as_str()) {
-                    if let Some(parts) = split_media_marker_text(text, marker) {
-                        updated.extend(parts);
-                        changed = true;
-                        continue;
-                    }
-                }
-            }
-            updated.push(part.clone());
-        }
-        if changed {
-            *content_parts = updated;
-        }
-    }
-}
-
-fn split_media_marker_text(text: &str, marker: &str) -> Option<Vec<Value>> {
-    let mut parts = Vec::new();
-    let mut rest = text;
-    let mut found_marker = false;
-    while let Some((before, after)) = rest.split_once(marker) {
-        found_marker = true;
-        let before = before.strip_suffix('\n').unwrap_or(before);
-        if !before.is_empty() {
-            parts.push(json!({"type": "text", "text": before}));
-        }
-        parts.push(json!({"type": "media_marker", "text": marker}));
-        rest = after;
-        rest = rest.strip_prefix('\n').unwrap_or(rest);
-    }
-    if !found_marker {
-        return None;
-    }
-    if !rest.is_empty() {
-        parts.push(json!({"type": "text", "text": rest}));
-    }
-    Some(parts)
-}
-
-/// Remove `image_url` content parts from OpenAI-format messages JSON, replacing
-/// each with a text note. This prevents an FFI crash in llama.cpp which does not
-/// accept `image_url` content-part types.
-fn strip_image_parts_from_messages(messages: &mut [Value]) {
-    let mut stripped = false;
-    for msg in messages.iter_mut() {
-        if let Some(content) = msg.get_mut("content").and_then(|c| c.as_array_mut()) {
-            for part in content.iter_mut() {
-                if part.get("type").and_then(|t| t.as_str()) == Some("image_url") {
-                    *part = json!({
-                        "type": "text",
-                        "text": "[Image attached — image input is not supported with the currently selected model]"
-                    });
-                    stripped = true;
-                }
-            }
-        }
-    }
-    if stripped {
-        tracing::warn!("Stripped image content parts from messages — vision encoder not available for this model");
-    }
-}
-
 /// Convert a message into plain text for the emulator path's chat history.
 ///
-/// This is the emulator-path counterpart of [`format_messages`] used by the native
+/// This is the emulator-path counterpart of [`oi_kit_provider_types::formats::openai::format_messages`] used by the native
 /// path. It reconstructs the text-based tool syntax that the emulator prompt teaches
 /// the model:
 ///
@@ -678,34 +494,6 @@ fn extract_text_content(msg: &Message) -> String {
     parts.join("\n")
 }
 
-/// Build a `ProviderUsage` and write the request log entry.
-fn finalize_usage(
-    log: &mut Option<Box<dyn RequestLogHandle>>,
-    model_name: String,
-    path_label: &str,
-    prompt_token_count: usize,
-    output_token_count: i32,
-    extra_log_fields: Option<(&str, &str)>,
-) -> ProviderUsage {
-    let input_tokens = prompt_token_count as i64;
-    let output_tokens = i64::from(output_token_count);
-    let usage = Usage::new(
-        Some(input_tokens),
-        Some(output_tokens),
-        Some(input_tokens + output_tokens),
-    );
-    let mut log_json = serde_json::json!({
-        "path": path_label,
-        "prompt_tokens": input_tokens,
-        "output_tokens": output_token_count,
-    });
-    if let Some((key, value)) = extra_log_fields {
-        log_json[key] = serde_json::json!(value);
-    }
-    let _ = log.write(&log_json, Some(&usage));
-    ProviderUsage::new(model_name, usage)
-}
-
 type StreamSender =
     tokio::sync::mpsc::Sender<Result<(Option<Message>, Option<ProviderUsage>), ProviderError>>;
 
@@ -716,6 +504,9 @@ pub struct LocalInferenceProvider {
 
 impl LocalInferenceProvider {
     pub async fn from_env() -> Result<Self> {
+        if let Some(reason) = mlx::unavailable_reason() {
+            bail!(reason);
+        }
         let runtime = InferenceRuntime::get_or_init()?;
         Ok(Self {
             runtime,
@@ -732,10 +523,10 @@ impl ProviderDescriptor for LocalInferenceProvider {
         ProviderMetadata::new(
             PROVIDER_NAME,
             "Local Inference",
-            "Local inference using GGUF (llama.cpp) and MLX models",
+            "On-device inference with oi-kit-inference (MLX)",
             "",
             vec![],
-            "https://github.com/utilityai/llama-cpp-rs",
+            "https://crates.io/crates/oi-kit-inference",
             vec![],
         )
     }
@@ -796,7 +587,7 @@ impl Provider for LocalInferenceProvider {
                 );
                 ProviderError::ExecutionError(message)
             })?;
-        let backend = self.runtime.backend_for_model(&resolved)?;
+
         let model_context_limit = resolved.context_limit;
 
         // Allow request_params to override thinking
@@ -812,17 +603,14 @@ impl Provider for LocalInferenceProvider {
             model_settings.enable_thinking = false;
         }
 
-        let cache_key = ModelCacheKey::new(
-            backend.id(),
-            model_config.model_name.clone(),
-            model_settings.chat_template.clone(),
-        );
+        let cache_key = ModelCacheKey {
+            model_id: model_config.model_name.clone(),
+            chat_template: model_settings.chat_template.clone(),
+            draft_model: resolved.draft_model_path.clone(),
+        };
         let model_slot = self.runtime.get_or_create_model_slot(cache_key.clone());
         let runtime = self.runtime.clone();
 
-        let cache_key = cache_key.clone();
-        let model_arc = model_slot.clone();
-        let backend = backend.clone();
         let model_name = model_config.model_name.clone();
         let temperature = model_config.temperature;
         let max_tokens = model_config.max_tokens;
@@ -906,17 +694,12 @@ impl Provider for LocalInferenceProvider {
                             }
                         }
 
-                        let model_id = model_name.clone();
                         let resolved_for_load = resolved_model.clone();
                         let settings_for_load = settings.clone();
-                        let backend_for_load = backend.clone();
+
                         let load_started = std::time::Instant::now();
                         let loaded = match tokio::task::spawn_blocking(move || {
-                            backend_for_load.load_model(
-                                &model_id,
-                                &resolved_for_load,
-                                &settings_for_load,
-                            )
+                            InferenceModel::load(&resolved_for_load, &settings_for_load)
                         })
                         .await
                         {
@@ -943,7 +726,7 @@ impl Provider for LocalInferenceProvider {
                             u64::try_from(load_started.elapsed().as_millis()).unwrap_or(u64::MAX);
                         model_load_ms = Some(elapsed_ms);
                         tracing::info!(
-                            backend = backend.id(),
+                            backend = MLX_BACKEND_ID,
                             model = %model_name,
                             model_load_ms = elapsed_ms,
                             "Loaded local inference model"
@@ -951,7 +734,7 @@ impl Provider for LocalInferenceProvider {
                         let _ = log.write(
                             &json!({
                                 "path": "model_load",
-                                "backend": backend.id(),
+                                "backend": MLX_BACKEND_ID,
                                 "model": &model_name,
                                 "model_load_ms": elapsed_ms,
                             }),
@@ -986,9 +769,9 @@ impl Provider for LocalInferenceProvider {
                     }};
                 }
 
-                let mut model_guard = model_arc.state.blocking_lock();
+                let mut model_guard = model_slot.state.blocking_lock();
                 let loaded = match &mut *model_guard {
-                    ModelSlotState::Loaded { model, .. } => model.as_mut(),
+                    ModelSlotState::Loaded { model, .. } => model,
                     ModelSlotState::Empty | ModelSlotState::Loading => {
                         send_err!(ProviderError::ExecutionError(
                             "Model not loaded".to_string()
@@ -1008,14 +791,12 @@ impl Provider for LocalInferenceProvider {
                     max_tokens,
                     context_limit,
                     model_load_ms,
-                    resolved_model: &resolved_model,
-                    draft_model_path: resolved_model.draft_model_path.clone(),
                     message_id: &message_id,
                     tx: &tx,
                     log: &mut log,
                 };
 
-                let result = backend.generate(loaded, request);
+                let result = loaded.generate(request);
 
                 if let Err(err) = result {
                     let msg = match &err {
@@ -1042,49 +823,6 @@ impl Provider for LocalInferenceProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn converts_marker_in_string_content_to_media_marker_part() {
-        let mut messages = vec![json!({
-            "role": "user",
-            "content": "look\n<__media__>\nclosely",
-        })];
-
-        convert_text_media_markers(&mut messages, "<__media__>");
-
-        assert_eq!(
-            messages[0]["content"],
-            json!([
-                {"type": "text", "text": "look"},
-                {"type": "media_marker", "text": "<__media__>"},
-                {"type": "text", "text": "closely"},
-            ])
-        );
-    }
-
-    #[test]
-    fn converts_marker_inside_text_content_parts() {
-        let mut messages = vec![json!({
-            "role": "user",
-            "content": [
-                {"type": "text", "text": "<__media__>describe"},
-                {"type": "text", "text": "next"},
-                {"type": "media_marker", "text": "<__media__>"},
-            ],
-        })];
-
-        convert_text_media_markers(&mut messages, "<__media__>");
-
-        assert_eq!(
-            messages[0]["content"],
-            json!([
-                {"type": "media_marker", "text": "<__media__>"},
-                {"type": "text", "text": "describe"},
-                {"type": "text", "text": "next"},
-                {"type": "media_marker", "text": "<__media__>"},
-            ])
-        );
-    }
 
     #[test]
     fn preserves_balanced_info_tags_in_text_content() {
@@ -1137,10 +875,8 @@ mod tests {
         );
 
         for message in [message, restored] {
-            let history = build_openai_text_messages_json("system", &[message], None);
-            let history: Value = serde_json::from_str(&history).unwrap();
             assert_eq!(
-                history[1]["content"],
+                extract_text_content(&message),
                 r#"Command error: -32002: File not found({"details":[{"path":"missing.rs","retry":false}]})"#,
             );
         }
