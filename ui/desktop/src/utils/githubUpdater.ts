@@ -638,9 +638,6 @@ export class GitHubUpdater {
             `Update Available but no download URL found for platform: ${platform}, arch: ${arch}`
           );
         }
-        log.warn(
-          `GitHubUpdater: no installable ${platform}-${arch} asset published for ${latestVersion}`
-        );
         return {
           updateAvailable: true,
           latestVersion,

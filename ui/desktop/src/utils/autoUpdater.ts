@@ -124,7 +124,6 @@ export function registerUpdateIpcHandlers() {
 
       if (result === null) {
         if (isDevUpdateSkipped()) {
-          log.info('Skipping GitHub fallback: dev run without ENABLE_DEV_UPDATES');
           return {
             updateInfo: undefined,
             error: null,
@@ -195,7 +194,6 @@ export function registerUpdateIpcHandlers() {
             sendStatusToWindow('update-available', { version: result.latestVersion });
 
             if (!autoDownloadDisabled) {
-              log.info('Auto-downloading update via GitHub fallback...');
               await githubAutoDownload(result.downloadUrl, result.latestVersion, 'manual check');
             } else {
               log.info('Auto-download disabled — skipping GitHub fallback download');
@@ -477,7 +475,6 @@ export function setupAutoUpdater() {
 
         if (result === null) {
           if (isDevUpdateSkipped()) {
-            log.info('Skipping GitHub fallback on startup: dev run without ENABLE_DEV_UPDATES');
             return;
           }
 
@@ -532,7 +529,6 @@ export function setupAutoUpdater() {
                 sendStatusToWindow('update-available', { version: result.latestVersion });
 
                 if (!autoDownloadDisabled) {
-                  log.info('Auto-downloading update via GitHub fallback on startup...');
                   await githubAutoDownload(result.downloadUrl, result.latestVersion, 'on startup');
                 } else {
                   log.info('Auto-download disabled — skipping GitHub fallback download on startup');
@@ -638,7 +634,6 @@ export function setupAutoUpdater() {
           sendStatusToWindow('update-available', { version: result.latestVersion });
 
           if (!autoDownloadDisabled) {
-            log.info('Auto-downloading update via GitHub fallback after error...');
             await githubAutoDownload(result.downloadUrl, result.latestVersion, 'after error');
           } else {
             log.info('Auto-download disabled — skipping GitHub fallback download after error');
