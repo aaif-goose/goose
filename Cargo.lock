@@ -6591,9 +6591,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1433cf7a5da9dadde00507e2a34890ff67891273e28f03803b3261139ded161f"
+checksum = "4e8852a9e8b6f0ed89a8a173824b873b706460e52c45a6c8ab6418ca613bde12"
 dependencies = [
  "anyhow",
  "jsonschema 0.52.1",
@@ -6618,9 +6618,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-architectures"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54e86b9a284d4ca3ddfbb5ccda9f8dcd60c9d5ccaecf9399632943168306f6c7"
+checksum = "9f5854d2d9118687e104fd415146845c29a9f8a92788ce92f3c6750e5a74f9d3"
 dependencies = [
  "chrono",
  "half",
@@ -6726,9 +6726,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-core"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9653ad31639164546943b9f72fb0f180b196b36d6eef0417e0c0174bf1e9c06"
+checksum = "f7bfe2f9c8bde8a2ce5fe60ce6b193e5d02a7e7fef2b06295606a2dfa5d896bb"
 dependencies = [
  "oi-kit-inference-checkpoint",
  "oi-kit-inference-gguf",
