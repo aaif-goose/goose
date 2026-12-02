@@ -801,10 +801,6 @@ fn split_records(
     dropped_stderr_bytes: usize,
 ) -> (String, String, String) {
     let dropped_bytes = dropped_stdout_bytes + dropped_stderr_bytes;
-    let notice = format!(
-        "[Capture limit reached: {dropped_bytes} bytes dropped. \
-         Showing the beginning and end of the output.]"
-    );
     let mut stdout = JoinedText::default();
     let mut stderr = JoinedText::default();
     let mut interleaved = JoinedText::default();
@@ -814,7 +810,7 @@ fn split_records(
         if interleaved.wrote_any {
             interleaved.text.push('\n');
         }
-        interleaved.text.push_str(&notice);
+        interleaved.text.push_str("[... output omitted ...]");
         interleaved.wrote_any = true;
         interleaved.open_line = false;
         *open_stream = None;
@@ -1357,6 +1353,31 @@ mod tests {
         assert_eq!(buffer.dropped_stdout_bytes, 2 * (lines - retained_stdout));
         assert_eq!(buffer.dropped_stderr_bytes, 2 * (lines - retained_stderr));
         assert!(buffer.dropped_stdout_bytes > 0 && buffer.dropped_stderr_bytes > 0);
+    }
+
+    #[tokio::test]
+    async fn saved_interleaved_output_fits_the_capture_budget() {
+        let limit = 96 * 1024;
+        let mut buffer = CaptureBuffer::new(limit);
+        let mut segments = bounded_segments(
+            std::io::Cursor::new(vec![0xff; 49_116]),
+            max_segment_bytes(limit),
+        );
+        while let Some(segment) = segments.next().await {
+            buffer.push(segment.unwrap().into_record(false));
+        }
+        assert!(buffer.dropped_stdout_bytes > 0);
+        let head_count = buffer.head.len();
+        let mut records = buffer.head;
+        records.extend(buffer.tail);
+        let (_, _, interleaved) =
+            split_records(&records, head_count, buffer.dropped_stdout_bytes, 0);
+        let dir = tempfile::tempdir().unwrap();
+        let result = render_output(&interleaved, "output-0", dir.path(), true).unwrap();
+        let saved = std::fs::read_to_string(result.truncation.unwrap().path).unwrap();
+
+        assert!(saved.len() <= limit, "saved {} bytes", saved.len());
+        assert!(saved.contains("[... output omitted ...]"));
     }
 
     #[tokio::test]
