@@ -73,3 +73,29 @@ fn skips_directory_aliases_into_hidden_subtrees() -> anyhow::Result<()> {
     assert_eq!(skills[0].path, root.join("linked").to_string_lossy());
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn skips_manifest_symlinks_into_hidden_subtrees() -> anyhow::Result<()> {
+    use std::os::unix::fs::symlink;
+
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    write_skill(&root.join(".trash/deleted"), "deleted")?;
+    let templates = root.join("templates");
+    write_skill(&templates, "visible")?;
+    fs::rename(templates.join("SKILL.md"), templates.join("manifest.md"))?;
+
+    let active = root.join("active");
+    fs::create_dir(&active)?;
+    symlink("../.trash/deleted/SKILL.md", active.join("SKILL.md"))?;
+    let linked = root.join("linked");
+    fs::create_dir(&linked)?;
+    symlink("../templates/manifest.md", linked.join("SKILL.md"))?;
+
+    let skills = discover_skills([skill_root(root, false)]);
+    assert_eq!(skills.len(), 1);
+    assert_eq!(skills[0].name, "visible");
+    assert_eq!(skills[0].path, linked.canonicalize()?.to_string_lossy());
+    Ok(())
+}

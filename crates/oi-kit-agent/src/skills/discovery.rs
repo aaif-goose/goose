@@ -107,6 +107,11 @@ fn is_dot_prefixed(name: &OsStr) -> bool {
     name.as_encoded_bytes().starts_with(b".")
 }
 
+fn is_hidden_below_root(path: &Path, root: &Path) -> bool {
+    path.strip_prefix(root)
+        .is_ok_and(|relative| relative.iter().any(is_dot_prefixed))
+}
+
 fn walk_files_recursively<F, G>(
     dir: &Path,
     visited_dirs: &mut HashSet<PathBuf>,
@@ -159,9 +164,7 @@ fn scan_skills_from_dir(
         &mut |path, canonical_path| {
             path == dir
                 || (!path.file_name().is_some_and(is_dot_prefixed)
-                    && !canonical_path
-                        .strip_prefix(&canonical_root)
-                        .is_ok_and(|relative| relative.iter().any(is_dot_prefixed)))
+                    && !is_hidden_below_root(canonical_path, &canonical_root))
         },
         &mut |path| {
             if path.file_name().and_then(|name| name.to_str()) == Some("SKILL.md") {
@@ -172,6 +175,15 @@ fn scan_skills_from_dir(
 
     let mut sources = Vec::new();
     for skill_file in skill_files {
+        let Ok(resolved_skill_file) = skill_file.canonicalize() else {
+            continue;
+        };
+        if resolved_skill_file
+            .parent()
+            .is_some_and(|parent| is_hidden_below_root(parent, &canonical_root))
+        {
+            continue;
+        }
         let Some(skill_dir) = skill_file.parent() else {
             continue;
         };
@@ -183,7 +195,7 @@ fn scan_skills_from_dir(
             };
             canonical_dir
         };
-        let content = match std::fs::read_to_string(&skill_file) {
+        let content = match std::fs::read_to_string(&resolved_skill_file) {
             Ok(c) => c,
             Err(e) => {
                 warn!("Failed to read skill file {}: {}", skill_file.display(), e);
@@ -239,7 +251,7 @@ fn scan_skills_from_dir(
 /// are returned. An empty result does not distinguish no skills from a failed scan.
 ///
 /// The search for `SKILL.md` skips dot-prefixed directories below each root,
-/// including directory symlinks into hidden directories within the resolved root.
+/// including directory and manifest symlinks into hidden directories within the resolved root.
 ///
 /// Traversal follows file and directory symlinks, including targets outside a
 /// root. Canonical directory identities prevent cycles. `preserve_path` only
