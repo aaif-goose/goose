@@ -1890,7 +1890,15 @@
           "$ref": "#/$defs/GooseExtension"
         },
         "extensionKey": {
-          "type": "string"
+          "type": "string",
+          "description": "Runtime key accepted by the session extension removal request."
+        },
+        "configKey": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Storage key when exactly one configured entry matches the session extension."
         }
       },
       "required": [

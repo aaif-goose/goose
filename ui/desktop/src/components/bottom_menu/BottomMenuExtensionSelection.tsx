@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isEqual } from 'lodash';
 import { useConfig, type FixedExtensionEntry } from '../ConfigContext';
 import { toastService } from '../../toasts';
 import { formatExtensionName } from '../settings/extensions/subcomponents/ExtensionList';
@@ -7,6 +8,7 @@ import {
   type SessionExtension,
 } from '../../acp/session-extensions';
 import { addToAgent, removeFromAgent } from '../settings/extensions/agent-api';
+import { extensionConfigToGooseExtension } from '../../acp/extensions';
 import { defineMessages, useIntl } from '../../i18n';
 import { AppEvents } from '../../constants/events';
 import { ExtensionMenu } from './ExtensionMenu';
@@ -69,37 +71,55 @@ function mergeSessionExtensions(
   configuredExtensions: FixedExtensionEntry[],
   sessionExtensions: SessionExtension[]
 ): FixedExtensionEntry[] | null {
-  const sessionExtensionsByKey = new Map<string, SessionExtension>();
-  for (const extension of sessionExtensions) {
-    if (sessionExtensionsByKey.has(extension.extensionKey)) {
+  const configuredByKey = new Map<string, FixedExtensionEntry>();
+  for (const extension of configuredExtensions) {
+    if (extension.configKey === undefined || configuredByKey.has(extension.configKey)) {
       return null;
     }
-    sessionExtensionsByKey.set(extension.extensionKey, extension);
+    configuredByKey.set(extension.configKey, extension);
   }
 
-  const configuredExtensionKeys = new Set<string>();
-  const mergedExtensions: FixedExtensionEntry[] = [];
-  for (const extension of configuredExtensions) {
-    if (extension.configKey === undefined || configuredExtensionKeys.has(extension.configKey)) {
+  const sessionKeys = new Set<string>();
+  const sessionByConfigKey = new Map<string, SessionExtension>();
+  const sessionOnly: FixedExtensionEntry[] = [];
+  for (const extension of sessionExtensions) {
+    if (sessionKeys.has(extension.extensionKey)) {
       return null;
     }
-    configuredExtensionKeys.add(extension.configKey);
+    sessionKeys.add(extension.extensionKey);
 
-    const sessionExtension = sessionExtensionsByKey.get(extension.configKey);
-    mergedExtensions.push({
+    let configKey = extension.configKey;
+    // Older backends omit the association. A matching key alone can name a different config.
+    if (configKey === undefined) {
+      const candidate = configuredByKey.get(extension.extensionKey);
+      if (
+        candidate &&
+        isEqual(
+          extensionConfigToGooseExtension(candidate),
+          extensionConfigToGooseExtension(extension)
+        )
+      ) {
+        configKey = extension.extensionKey;
+      }
+    }
+    if (configKey == null || !configuredByKey.has(configKey)) {
+      const { configKey: _unmatchedKey, ...sessionExtension } = extension;
+      sessionOnly.push({ ...sessionExtension, enabled: true });
+    } else {
+      if (sessionByConfigKey.has(configKey)) return null;
+      sessionByConfigKey.set(configKey, extension);
+    }
+  }
+
+  const merged = Array.from(configuredByKey, ([key, extension]) => {
+    const sessionExtension = sessionByConfigKey.get(key);
+    return {
       ...extension,
       enabled: sessionExtension !== undefined,
       extensionKey: sessionExtension?.extensionKey,
-    });
-  }
-
-  for (const sessionExtension of sessionExtensions) {
-    if (!configuredExtensionKeys.has(sessionExtension.extensionKey)) {
-      mergedExtensions.push({ ...sessionExtension, enabled: true });
-    }
-  }
-
-  return mergedExtensions;
+    };
+  });
+  return [...merged, ...sessionOnly];
 }
 
 function useExtensionMenuTransition() {

@@ -80,7 +80,7 @@ export default function ExtensionList({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2">
             {sortedEnabledExtensions.map((extension) => (
               <ExtensionItem
-                key={extension.name}
+                key={extension.configKey ?? extension.name}
                 extension={extension}
                 onToggle={onToggle}
                 onConfigure={onConfigure}
@@ -102,7 +102,7 @@ export default function ExtensionList({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2">
             {sortedDisabledExtensions.map((extension) => (
               <ExtensionItem
-                key={extension.name}
+                key={extension.configKey ?? extension.name}
                 extension={extension}
                 onToggle={onToggle}
                 onConfigure={onConfigure}

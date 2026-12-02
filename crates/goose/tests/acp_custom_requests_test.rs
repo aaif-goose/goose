@@ -524,13 +524,37 @@ fn test_custom_get_extensions() {
 #[test]
 #[serial]
 fn test_custom_session_extensions_add_list_remove() {
-    let extension_name = "summarize";
+    let extension_name = "Summarize";
     let _guard = env_lock::lock_env([("EXTENSIONS", None::<&str>)]);
-    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    let config_dir = write_acp_global_config(&format!(
+        "{DEFAULT_ACP_TEST_CONFIG}{}",
+        r#"
+extensions:
+  summarize:
+    enabled: false
+    type: platform
+    name: summarize
+  summarize-installed:
+    enabled: false
+    type: platform
+    name: Summarize
+"#
+    ));
 
     run_test(async move {
+        let data_root = tempfile::tempdir().unwrap();
+        let config_file = goose::config::base::CONFIG_YAML_NAME;
+        std::fs::copy(
+            config_dir.join(config_file),
+            data_root.path().join(config_file),
+        )
+        .unwrap();
         let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
-        let mut conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
+        let config = TestConnectionConfig {
+            data_root: data_root.path().to_path_buf(),
+            ..Default::default()
+        };
+        let mut conn = AcpServerConnection::new(config, openai).await;
 
         let SessionData { session, .. } = conn.new_session().await.unwrap();
         let session_id = session.session_id().0.clone();
@@ -580,7 +604,8 @@ fn test_custom_session_extensions_add_list_remove() {
         let entry = list_extension()
             .await
             .unwrap_or_else(|| panic!("missing added session extension"));
-        assert_eq!(entry["extensionKey"], extension_name);
+        assert_eq!(entry["extensionKey"], "summarize");
+        assert_eq!(entry["configKey"], "summarize-installed");
         let extension = &entry["extension"];
         assert_eq!(extension["type"], "platform");
         assert_eq!(extension["name"], extension_name);
@@ -609,7 +634,7 @@ fn test_custom_session_extensions_add_list_remove() {
             "_goose/unstable/session/extensions/remove",
             serde_json::json!({
                 "sessionId": session_id.clone(),
-                "extensionKey": extension_name,
+                "extensionKey": entry["extensionKey"],
             }),
         )
         .await;

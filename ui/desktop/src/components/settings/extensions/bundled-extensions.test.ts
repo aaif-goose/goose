@@ -62,6 +62,7 @@ describe('pruneDeprecatedBundledExtensions', () => {
     const existingExtensions = [
       {
         name: 'old-bundled-extension',
+        configKey: 'legacy-storage-key',
         type: 'builtin',
         description: 'Old bundled extension',
         enabled: true,
@@ -74,7 +75,7 @@ describe('pruneDeprecatedBundledExtensions', () => {
       removeExtensionFn
     );
 
-    expect(removeExtensionFn).toHaveBeenCalledWith('old-bundled-extension');
+    expect(removeExtensionFn).toHaveBeenCalledWith('legacy-storage-key');
     expect(remainingExtensions).toEqual([]);
   });
 

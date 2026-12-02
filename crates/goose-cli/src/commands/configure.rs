@@ -10,7 +10,7 @@ use goose::config::declarative_providers::{
 };
 use goose::config::extensions::{
     get_all_extension_names, get_all_extensions, get_enabled_extensions, get_extension_by_name,
-    remove_extension, set_extension, set_extension_enabled,
+    get_extensions_map, name_to_key, remove_extension, set_extension, set_extension_enabled,
 };
 use goose::config::paths::Paths;
 use goose::config::permission::PermissionLevel;
@@ -314,11 +314,14 @@ async fn handle_manual_provider_setup(config: &Config) {
                 style("Tip").green().italic(),
                 style("goose configure").cyan()
             );
-            set_extension(ExtensionEntry {
-                enabled: true,
-                config: ExtensionConfig::default(),
-                storage_key: None,
-            });
+            let extension = ExtensionConfig::default();
+            set_extension(
+                &extension.key(),
+                ExtensionEntry {
+                    enabled: true,
+                    config: extension,
+                },
+            );
         }
         Ok(false) => {
             let _ = config.clear();
@@ -1039,7 +1042,7 @@ pub fn toggle_extensions_dialog() -> anyhow::Result<()> {
         eprintln!("{}", style(format!("Warning: {}", warning)).yellow());
     }
 
-    let extensions = get_all_extensions();
+    let extensions = get_extensions_map();
 
     if extensions.is_empty() {
         cliclack::outro(
@@ -1048,26 +1051,14 @@ pub fn toggle_extensions_dialog() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    // Create a list of (display_name, config_key, enabled)
-    let mut extension_status: Vec<(String, String, bool)> = extensions
-        .iter()
-        .map(|entry| {
-            let config_key = entry
-                .storage_key
-                .clone()
-                .unwrap_or_else(|| entry.config.key());
-            (entry.config.name().to_string(), config_key, entry.enabled)
-        })
-        .collect();
-
-    // Sort extensions alphabetically by name
-    extension_status.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut extension_status: Vec<_> = extensions.iter().collect();
+    extension_status.sort_by_key(|(_, entry)| entry.config.name());
 
     // Get currently enabled extensions for the selection
-    let enabled_extensions: Vec<&String> = extension_status
+    let enabled_extensions: Vec<_> = extension_status
         .iter()
-        .filter(|(_, _, enabled)| *enabled)
-        .map(|(name, _, _)| name)
+        .filter(|(_, entry)| entry.enabled)
+        .map(|(key, _)| key.as_str())
         .collect();
 
     // Let user toggle extensions
@@ -1078,16 +1069,24 @@ pub fn toggle_extensions_dialog() -> anyhow::Result<()> {
     .items(
         &extension_status
             .iter()
-            .map(|(name, _, _)| (name, name.as_str(), MULTISELECT_VISIBILITY_HINT))
+            .map(|(key, entry)| {
+                (
+                    key.as_str(),
+                    entry.config.name(),
+                    MULTISELECT_VISIBILITY_HINT,
+                )
+            })
             .collect::<Vec<_>>(),
     )
     .initial_values(enabled_extensions)
     .filter_mode()
     .interact()?;
 
-    // Update enabled status for each extension
-    for (name, config_key, _) in &extension_status {
-        set_extension_enabled(config_key, selected.iter().any(|s| s.as_str() == name));
+    for (config_key, entry) in extension_status {
+        let enabled = selected.contains(&config_key.as_str());
+        if enabled != entry.enabled {
+            set_extension_enabled(config_key, enabled);
+        }
     }
 
     let config = Config::global();
@@ -1258,11 +1257,13 @@ fn configure_builtin_extension() -> anyhow::Result<()> {
         }
     };
 
-    set_extension(ExtensionEntry {
-        enabled: true,
-        config,
-        storage_key: None,
-    });
+    set_extension(
+        &config.key(),
+        ExtensionEntry {
+            enabled: true,
+            config,
+        },
+    );
 
     cliclack::outro(format!("Enabled {} extension", style(extension).green()))?;
     Ok(())
@@ -1295,22 +1296,24 @@ fn configure_stdio_extension() -> anyhow::Result<()> {
     let description = prompt_extension_description()?;
     let (envs, env_keys) = collect_env_vars()?;
 
-    set_extension(ExtensionEntry {
-        enabled: true,
-        config: ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
-            name: name.clone(),
-            cmd,
-            args,
-            envs: Envs::new(envs),
-            env_keys,
-            description,
-            timeout: Some(timeout),
-            cwd: None,
-            bundled: None,
-            available_tools: Vec::new(),
-        }),
-        storage_key: None,
-    });
+    set_extension(
+        &name_to_key(&name),
+        ExtensionEntry {
+            enabled: true,
+            config: ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
+                name: name.clone(),
+                cmd,
+                args,
+                envs: Envs::new(envs),
+                env_keys,
+                description,
+                timeout: Some(timeout),
+                cwd: None,
+                bundled: None,
+                available_tools: Vec::new(),
+            }),
+        },
+    );
 
     cliclack::outro(format!("Added {} extension", style(name).green()))?;
     Ok(())
@@ -1340,27 +1343,29 @@ fn configure_streamable_http_extension() -> anyhow::Result<()> {
     let envs = HashMap::new();
     let env_keys = Vec::new();
 
-    set_extension(ExtensionEntry {
-        enabled: true,
-        config: ExtensionConfig::External(
-            oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
-                name: name.clone(),
-                uri,
-                envs: Envs::new(envs),
-                env_keys,
-                headers,
-                description,
-                timeout: Some(timeout),
-                socket: None,
-                client_id: None,
-                client_secret_key: None,
-                scopes: vec![],
-                bundled: None,
-                available_tools: Vec::new(),
-            },
-        ),
-        storage_key: None,
-    });
+    set_extension(
+        &name_to_key(&name),
+        ExtensionEntry {
+            enabled: true,
+            config: ExtensionConfig::External(
+                oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+                    name: name.clone(),
+                    uri,
+                    envs: Envs::new(envs),
+                    env_keys,
+                    headers,
+                    description,
+                    timeout: Some(timeout),
+                    socket: None,
+                    client_id: None,
+                    client_secret_key: None,
+                    scopes: vec![],
+                    bundled: None,
+                    available_tools: Vec::new(),
+                },
+            ),
+        },
+    );
 
     cliclack::outro(format!("Added {} extension", style(name).green()))?;
     Ok(())
@@ -1401,22 +1406,7 @@ pub fn remove_extension_dialog() -> anyhow::Result<()> {
         eprintln!("{}", style(format!("Warning: {}", warning)).yellow());
     }
 
-    let extensions = get_all_extensions();
-
-    // Create a list of (display_name, config_key, enabled)
-    let mut extension_status: Vec<(String, String, bool)> = extensions
-        .iter()
-        .map(|entry| {
-            let config_key = entry
-                .storage_key
-                .clone()
-                .unwrap_or_else(|| entry.config.key());
-            (entry.config.name().to_string(), config_key, entry.enabled)
-        })
-        .collect();
-
-    // Sort extensions alphabetically by name
-    extension_status.sort_by(|a, b| a.0.cmp(&b.0));
+    let extensions = get_extensions_map();
 
     if extensions.is_empty() {
         cliclack::outro(
@@ -1425,40 +1415,38 @@ pub fn remove_extension_dialog() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    // Check if all extensions are enabled
-    if extension_status.iter().all(|(_, _, enabled)| *enabled) {
+    let mut disabled_extensions: Vec<_> = extensions
+        .iter()
+        .filter(|(_, entry)| !entry.enabled)
+        .collect();
+    if disabled_extensions.is_empty() {
         cliclack::outro(
             "All extensions are currently enabled. You must first disable extensions before removing them.",
         )?;
         return Ok(());
     }
 
-    // Filter out only disabled extensions
-    let disabled_extensions: Vec<_> = extension_status
-        .iter()
-        .filter(|(_, _, enabled)| !enabled)
-        .collect();
+    disabled_extensions.sort_by_key(|(_, entry)| entry.config.name());
 
     let selected = cliclack::multiselect("Select extensions to remove (note: you can only remove disabled extensions - use \"space\" to toggle and \"enter\" to submit)")
         .required(false)
         .items(
             &disabled_extensions
                 .iter()
-                .map(|(name, _, _)| (name, name.as_str(), MULTISELECT_VISIBILITY_HINT))
+                .map(|(key, entry)| (key.as_str(), entry.config.name(), MULTISELECT_VISIBILITY_HINT))
                 .collect::<Vec<_>>(),
         )
         .filter_mode()
         .interact()?;
 
-    for name in selected {
-        let config_key = extension_status
-            .iter()
-            .find(|(n, _, _)| n == name)
-            .map(|(_, k, _)| k.as_str())
-            .unwrap_or_else(|| name.as_str());
+    for config_key in selected {
+        let extension = &extensions[config_key].config;
         remove_extension(config_key);
-        PermissionManager::instance().remove_extension(config_key);
-        cliclack::outro(format!("Removed {} extension", style(name).green()))?;
+        PermissionManager::instance().remove_extension(&extension.key());
+        cliclack::outro(format!(
+            "Removed {} extension",
+            style(extension.name()).green()
+        ))?;
     }
 
     print_config_file_saved()?;
@@ -2046,17 +2034,21 @@ pub async fn handle_openrouter_auth() -> anyhow::Result<()> {
                         .any(|e| e.config.name() == "developer" && e.enabled);
 
                     if !has_developer {
-                        set_extension(ExtensionEntry {
-                            enabled: true,
-                            config: ExtensionConfig::Platform {
-                                name: "developer".to_string(),
-                                description: "Developer extension".to_string(),
-                                display_name: Some(goose::config::DEFAULT_DISPLAY_NAME.to_string()),
-                                bundled: Some(true),
-                                available_tools: Vec::new(),
+                        set_extension(
+                            "developer",
+                            ExtensionEntry {
+                                enabled: true,
+                                config: ExtensionConfig::Platform {
+                                    name: "developer".to_string(),
+                                    description: "Developer extension".to_string(),
+                                    display_name: Some(
+                                        goose::config::DEFAULT_DISPLAY_NAME.to_string(),
+                                    ),
+                                    bundled: Some(true),
+                                    available_tools: Vec::new(),
+                                },
                             },
-                            storage_key: None,
-                        });
+                        );
                         println!("✓ Developer extension enabled");
                     }
 
@@ -2116,17 +2108,21 @@ pub async fn handle_tetrate_auth() -> anyhow::Result<()> {
                         .any(|e| e.config.name() == "developer" && e.enabled);
 
                     if !has_developer {
-                        set_extension(ExtensionEntry {
-                            enabled: true,
-                            config: ExtensionConfig::Platform {
-                                name: "developer".to_string(),
-                                description: "Developer extension".to_string(),
-                                display_name: Some(goose::config::DEFAULT_DISPLAY_NAME.to_string()),
-                                bundled: Some(true),
-                                available_tools: Vec::new(),
+                        set_extension(
+                            "developer",
+                            ExtensionEntry {
+                                enabled: true,
+                                config: ExtensionConfig::Platform {
+                                    name: "developer".to_string(),
+                                    description: "Developer extension".to_string(),
+                                    display_name: Some(
+                                        goose::config::DEFAULT_DISPLAY_NAME.to_string(),
+                                    ),
+                                    bundled: Some(true),
+                                    available_tools: Vec::new(),
+                                },
                             },
-                            storage_key: None,
-                        });
+                        );
                         println!("✓ Developer extension enabled");
                     }
 

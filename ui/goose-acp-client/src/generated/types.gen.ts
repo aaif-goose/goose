@@ -914,7 +914,14 @@ export type GetSessionExtensionsResponse_unstable = {
 
 export type SessionExtensionEntry = {
     extension: GooseExtension;
+    /**
+     * Runtime key accepted by the session extension removal request.
+     */
     extensionKey: string;
+    /**
+     * Storage key when exactly one configured entry matches the session extension.
+     */
+    configKey?: string | null;
 };
 
 /**

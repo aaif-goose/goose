@@ -2,7 +2,10 @@ import type { ExtensionConfig } from '../types/extensions';
 import { getAcpClient } from './acpConnection';
 import { extensionConfigToGooseExtension, gooseExtensionToExtensionConfig } from './extensions';
 
-export type SessionExtension = ExtensionConfig & { extensionKey: string };
+export type SessionExtension = ExtensionConfig & {
+  extensionKey: string;
+  configKey?: string | null;
+};
 
 export async function getSessionExtensions(sessionId: string): Promise<SessionExtension[]> {
   const client = await getAcpClient();
@@ -18,7 +21,7 @@ export async function getSessionExtensions(sessionId: string): Promise<SessionEx
 
     const config = gooseExtensionToExtensionConfig(entry.extension);
     if (config) {
-      extensions.push({ ...config, extensionKey: entry.extensionKey });
+      extensions.push({ ...config, extensionKey: entry.extensionKey, configKey: entry.configKey });
     }
   }
 

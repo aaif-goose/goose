@@ -627,7 +627,8 @@ export const zGetSessionExtensionsRequest_unstable = z.object({
 
 export const zSessionExtensionEntry = z.object({
     extension: zGooseExtension,
-    extensionKey: z.string()
+    extensionKey: z.string(),
+    configKey: z.string().nullish()
 });
 
 export const zGetSessionExtensionsResponse_unstable = z.object({

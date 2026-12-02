@@ -476,7 +476,7 @@ pub struct PromptOperationResponse {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum GooseExtension {
     Builtin {
@@ -562,7 +562,10 @@ pub struct GooseExtensionEntry {
 #[serde(rename_all = "camelCase")]
 pub struct SessionExtensionEntry {
     pub extension: GooseExtension,
+    /// Runtime key accepted by the session extension removal request.
     pub extension_key: String,
+    /// Storage key when exactly one configured entry matches the session extension.
+    pub config_key: Option<String>,
 }
 
 /// List configured extensions and any warnings.

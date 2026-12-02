@@ -8,7 +8,6 @@ import {
   setConfigExtensionEnabled,
 } from '../acp/extensions';
 import { pruneDeprecatedBundledExtensions, syncBundledExtensions } from './settings/extensions';
-import { nameToKey } from './settings/extensions/utils';
 import type { ExtensionConfig } from '../types/extensions';
 import type { ProviderDetails } from '../types/providers';
 
@@ -31,9 +30,14 @@ interface ConfigContextType {
   upsert: (key: string, value: unknown, is_secret: boolean) => Promise<void>;
   read: (key: string, is_secret: boolean, options?: { throwOnError?: boolean }) => Promise<unknown>;
   remove: (key: string, is_secret: boolean) => Promise<void>;
-  addExtension: (name: string, config: ExtensionConfig, enabled: boolean, configKey?: string) => Promise<void>;
+  addExtension: (
+    name: string,
+    config: ExtensionConfig,
+    enabled: boolean,
+    configKey?: string
+  ) => Promise<void>;
   setExtensionEnabled: (configKey: string, enabled: boolean) => Promise<void>;
-  removeExtension: (name: string) => Promise<void>;
+  removeExtension: (configKey: string) => Promise<void>;
   getProviders: (b: boolean) => Promise<ProviderDetails[]>;
   getExtensions: (b: boolean) => Promise<FixedExtensionEntry[]>;
 }
@@ -107,14 +111,13 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
   );
 
   const removeExtension = useCallback(
-    async (name: string) => {
-      const entry = extensionsList.find((ext) => ext.name === name);
-      await removeConfigExtension(entry?.configKey ?? nameToKey(name));
+    async (configKey: string) => {
+      await removeConfigExtension(configKey);
       await reloadConfig();
       // Refresh extensions list after successful removal
       await refreshExtensions();
     },
-    [extensionsList, reloadConfig, refreshExtensions]
+    [reloadConfig, refreshExtensions]
   );
 
   const getExtensions = useCallback(

@@ -17,8 +17,6 @@ pub struct ExtensionEntry {
     pub enabled: bool,
     #[serde(flatten)]
     pub config: ExtensionConfig,
-    #[serde(skip, default)]
-    pub storage_key: Option<String>,
 }
 
 pub use oi_kit_agent::extension::name_to_key;
@@ -54,11 +52,10 @@ fn parse_extensions_map(raw: &Mapping) -> IndexMap<String, ExtensionEntry> {
 
         let v = inject_name_if_missing(key, v.clone());
         match serde_yaml::from_value::<ExtensionEntry>(v) {
-            Ok(mut entry) => {
+            Ok(entry) => {
                 if !is_extension_available(&entry.config) {
                     continue;
                 }
-                entry.storage_key = Some(key.to_string());
                 extensions_map.insert(key.to_string(), entry);
             }
             Err(err) => {
@@ -88,7 +85,7 @@ pub fn get_extensions_map_with_config(config: &Config) -> IndexMap<String, Exten
     parse_extensions_map(&raw)
 }
 
-fn get_extensions_map() -> IndexMap<String, ExtensionEntry> {
+pub fn get_extensions_map() -> IndexMap<String, ExtensionEntry> {
     get_extensions_map_with_config(Config::global())
 }
 
@@ -152,16 +149,14 @@ fn get_extension_by_name_with_config(config: &Config, name: &str) -> Option<Exte
         .find(|config| config.name() == name || config.key() == key)
 }
 
-pub fn set_extension(entry: ExtensionEntry) {
-    set_extension_with_config(Config::global(), entry);
+pub fn set_extension(key: &str, entry: ExtensionEntry) {
+    set_extension_with_config(Config::global(), key, entry);
 }
 
-fn set_extension_with_config(config: &Config, entry: ExtensionEntry) {
-    let key = entry
-        .storage_key
-        .clone()
-        .unwrap_or_else(|| entry.config.key());
-    with_raw_extensions_mapping(config, |_| ExtensionMutation::Upsert(key, Box::new(entry)));
+fn set_extension_with_config(config: &Config, key: &str, entry: ExtensionEntry) {
+    with_raw_extensions_mapping(config, |_| {
+        ExtensionMutation::Upsert(key.to_string(), Box::new(entry))
+    });
 }
 
 pub(crate) fn add_extensions(config: &Config, entries: &[ExtensionEntry]) -> anyhow::Result<()> {
@@ -430,7 +425,6 @@ mod tests {
                 bundled: None,
                 available_tools: Vec::new(),
             },
-            storage_key: None,
         }
     }
 
@@ -553,7 +547,11 @@ extensions:
         let before = read_extensions(&config);
         let broken_before = before.get("broken").unwrap().clone();
 
-        set_extension_with_config(&config, builtin_entry("new extension", true));
+        set_extension_with_config(
+            &config,
+            "newextension",
+            builtin_entry("new extension", true),
+        );
 
         let extensions = read_extensions(&config);
         assert_eq!(extensions.get("broken").unwrap(), &broken_before);
@@ -589,13 +587,12 @@ extensions:
                 bundled: None,
                 available_tools: vec!["run".to_string()],
             }),
-            storage_key: None,
         };
         let key = saved.config.key();
         assert_ne!(key, saved.config.name());
 
         let (config, _config_file, _secrets_file) = test_config("");
-        set_extension_with_config(&config, saved);
+        set_extension_with_config(&config, &saved.config.key(), saved);
 
         let resolved = get_extension_by_name_with_config(&config, &key).unwrap();
 
@@ -880,7 +877,7 @@ extensions:
     #[test]
     fn test_configured_enabled_state_tracks_changes() {
         let (config, _config_file, _secrets_file) = test_config("");
-        set_extension_with_config(&config, builtin_entry("developer", false));
+        set_extension_with_config(&config, "developer", builtin_entry("developer", false));
 
         assert_eq!(configured_enabled_state(&config, "developer"), Some(false));
 
@@ -915,54 +912,51 @@ extensions:
     cmd: other-tool
     args: []
 "#;
-        let (config, _config_file, _secrets_file) = test_config(yaml);
+        let (config, config_file, secrets_file) = test_config(yaml);
+        let reopen =
+            || Config::new_with_file_secrets(config_file.path(), secrets_file.path()).unwrap();
+        let assert_stdio = |entry: &ExtensionEntry, name: &str, command: &str, enabled: bool| {
+            let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
+                name: actual_name,
+                cmd,
+                ..
+            }) = &entry.config
+            else {
+                panic!("expected a stdio extension");
+            };
+            assert_eq!(actual_name, name);
+            assert_eq!(cmd, command);
+            assert_eq!(entry.enabled, enabled);
+        };
 
         let entries = get_extensions_map_with_config(&config);
-        let mismatched = entries.get("my-tool").expect("my-tool must be present");
-        assert_eq!(mismatched.storage_key.as_deref(), Some("my-tool"));
-        assert_eq!(mismatched.config.name(), "My Tool");
+        let mut edited = entries["my-tool"].clone();
+        let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
+            cmd, ..
+        }) = &mut edited.config
+        else {
+            panic!("expected a stdio extension");
+        };
+        *cmd = "edited-tool".to_string();
+        set_extension_with_config(&config, "my-tool", edited);
+        drop(config);
 
-        set_extension_enabled_with_config(&config, "my-tool", false);
+        let config = reopen();
+        let after_edit = get_extensions_map_with_config(&config);
+        assert_stdio(&after_edit["my-tool"], "My Tool", "edited-tool", true);
+        assert_stdio(&after_edit["mytool"], "mytool", "other-tool", true);
+        assert!(set_extension_enabled_with_config(&config, "my-tool", false));
+        drop(config);
+
+        let config = reopen();
         let after_disable = get_extensions_map_with_config(&config);
-        assert!(
-            !after_disable.get("my-tool").unwrap().enabled,
-            "my-tool should be disabled"
-        );
-        assert!(
-            after_disable.get("mytool").unwrap().enabled,
-            "mytool must remain enabled"
-        );
-
-        set_extension_with_config(&config, after_disable.get("my-tool").unwrap().clone());
-        let after_update = get_extensions_map_with_config(&config);
-        assert!(
-            after_update.contains_key("my-tool"),
-            "storage key must be preserved after update"
-        );
-        assert!(
-            after_update.contains_key("mytool"),
-            "mytool must still exist after update"
-        );
-        if let crate::agents::extension::ExtensionConfig::Stdio { cmd, .. } =
-            &after_update.get("mytool").unwrap().config
-        {
-            assert_eq!(
-                cmd, "other-tool",
-                "mytool must keep its own cmd after update"
-            );
-        } else {
-            panic!("mytool must remain a stdio extension");
-        }
-
+        assert_stdio(&after_disable["my-tool"], "My Tool", "edited-tool", false);
+        assert_stdio(&after_disable["mytool"], "mytool", "other-tool", true);
         remove_extension_with_config(&config, "my-tool");
-        let after_remove = get_extensions_map_with_config(&config);
-        assert!(
-            !after_remove.contains_key("my-tool"),
-            "my-tool must be removed"
-        );
-        assert!(
-            after_remove.contains_key("mytool"),
-            "mytool must survive removal of my-tool"
-        );
+        drop(config);
+
+        let after_remove = get_extensions_map_with_config(&reopen());
+        assert!(!after_remove.contains_key("my-tool"));
+        assert_stdio(&after_remove["mytool"], "mytool", "other-tool", true);
     }
 }

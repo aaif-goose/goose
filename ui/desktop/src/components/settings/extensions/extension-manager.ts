@@ -14,7 +14,7 @@ function isBuiltinExtension(config: ExtensionConfig): boolean {
 
 interface DeleteExtensionProps {
   name: string;
-  removeFromConfig: (name: string) => Promise<void>;
+  removeFromConfig: () => Promise<void>;
   extensionConfig?: ExtensionConfig;
 }
 
@@ -29,7 +29,7 @@ export async function deleteExtension({
   const isBuiltin = extensionConfig ? isBuiltinExtension(extensionConfig) : false;
 
   try {
-    await removeFromConfig(name);
+    await removeFromConfig();
     trackExtensionDeleted(name, true, undefined, isBuiltin);
   } catch (error) {
     console.error('Failed to remove extension from config:', error);

@@ -11,7 +11,6 @@ import {
   ExtensionFormData,
   extensionToFormData,
   getDefaultFormData,
-  nameToKey,
 } from './utils';
 
 import { activateExtensionDefault, deleteExtension, toggleExtensionDefault } from './index';
@@ -108,7 +107,8 @@ export default function ExtensionsSection({
 
   const handleExtensionToggle = async (extensionConfig: FixedExtensionEntry) => {
     const toggleDirection = extensionConfig.enabled ? 'toggleOff' : 'toggleOn';
-    const configKey = extensionConfig.configKey ?? nameToKey(extensionConfig.name);
+    const { configKey } = extensionConfig;
+    if (configKey === undefined) return false;
 
     await toggleExtensionDefault({
       toggle: toggleDirection,
@@ -146,26 +146,15 @@ export default function ExtensionsSection({
   };
 
   const handleUpdateExtension = async (formData: ExtensionFormData) => {
-    if (!selectedExtension) {
-      console.error('No selected extension for update');
-      return;
-    }
+    const configKey = selectedExtension?.configKey;
+    if (configKey === undefined) return;
 
     // Close the modal immediately
     handleModalClose();
 
     const extensionConfig = createExtensionConfig(formData);
-    const configKey = selectedExtension.configKey;
-
     try {
-      if (configKey) {
-        await addExtension(extensionConfig.name, extensionConfig, formData.enabled, configKey);
-      } else {
-        if (selectedExtension.name !== extensionConfig.name) {
-          await removeExtension(selectedExtension.name);
-        }
-        await addExtension(extensionConfig.name, extensionConfig, formData.enabled);
-      }
+      await addExtension(extensionConfig.name, extensionConfig, formData.enabled, configKey);
     } catch (error) {
       console.error('Failed to update extension:', error);
     } finally {
@@ -173,13 +162,16 @@ export default function ExtensionsSection({
     }
   };
 
-  const handleDeleteExtension = async (name: string) => {
+  const handleDeleteExtension = async () => {
+    if (selectedExtension?.configKey === undefined) return;
+    const { name, configKey } = selectedExtension;
     handleModalClose();
 
     try {
       await deleteExtension({
         name,
-        removeFromConfig: removeExtension,
+        removeFromConfig: () => removeExtension(configKey),
+        extensionConfig: selectedExtension,
       });
     } catch (error) {
       console.error('Failed to delete extension:', error);

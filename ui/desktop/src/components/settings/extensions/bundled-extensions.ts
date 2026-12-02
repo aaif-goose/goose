@@ -51,7 +51,7 @@ export async function pruneDeprecatedBundledExtensions(
       continue;
     }
 
-    await removeExtensionFn(nameToKey(existingExt.name));
+    await removeExtensionFn(existingExt.configKey ?? nameToKey(existingExt.name));
   }
 
   return remainingExtensions;

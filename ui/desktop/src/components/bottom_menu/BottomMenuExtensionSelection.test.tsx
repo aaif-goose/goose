@@ -105,9 +105,16 @@ describe('BottomMenuExtensionSelection session identities', () => {
     );
   });
 
-  it('merges a legitimate configured and session entry by authoritative key', async () => {
+  it('merges a matching entry from a backend that omits the config association', async () => {
     mocks.configuredExtensions = [configuredExtension('developer', 'developer')];
-    mocks.getSessionExtensions.mockResolvedValue([sessionExtension('developer', 'developer')]);
+    mocks.getSessionExtensions.mockResolvedValue([
+      {
+        type: 'builtin',
+        name: 'developer',
+        description: 'developer configured extension',
+        extensionKey: 'developer',
+      },
+    ]);
 
     render(<BottomMenuExtensionSelection sessionId="session" />, {
       wrapper: IntlTestWrapper,
@@ -120,9 +127,11 @@ describe('BottomMenuExtensionSelection session identities', () => {
     );
   });
 
-  it('keeps an empty authoritative key visible and removes by that exact key', async () => {
+  it('keeps an empty config key visible and still removes by runtime key', async () => {
     mocks.configuredExtensions = [configuredExtension('empty-key', '')];
-    mocks.getSessionExtensions.mockResolvedValue([sessionExtension('empty-key', '')]);
+    mocks.getSessionExtensions.mockResolvedValue([
+      { ...sessionExtension('empty-key', 'empty-key'), configKey: '' },
+    ]);
 
     render(<BottomMenuExtensionSelection sessionId="session" />, {
       wrapper: IntlTestWrapper,
@@ -130,13 +139,37 @@ describe('BottomMenuExtensionSelection session identities', () => {
 
     await waitFor(() => expect(screen.getByTestId('hidden')).toHaveTextContent('false'));
     expect(screen.getByTestId('extension-identities')).toHaveTextContent(
-      JSON.stringify([{ name: 'empty-key', enabled: true, extensionKey: '' }])
+      JSON.stringify([{ name: 'empty-key', enabled: true, extensionKey: 'empty-key' }])
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'empty-key' }));
 
     await waitFor(() =>
-      expect(mocks.removeFromAgent).toHaveBeenCalledWith('', 'empty-key', 'session', true)
+      expect(mocks.removeFromAgent).toHaveBeenCalledWith('empty-key', 'empty-key', 'session', true)
+    );
+  });
+
+  it('joins by storage key and disables by runtime key when the keys collide', async () => {
+    mocks.configuredExtensions = [
+      configuredExtension('My Tool', 'my-tool'),
+      configuredExtension('mytool', 'mytool'),
+    ];
+    mocks.getSessionExtensions.mockResolvedValue([
+      { ...sessionExtension('My Tool', 'mytool'), configKey: 'my-tool' },
+    ]);
+    render(<BottomMenuExtensionSelection sessionId="session" />, { wrapper: IntlTestWrapper });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('extension-identities')).toHaveTextContent(
+        JSON.stringify([
+          { name: 'My Tool', enabled: true, extensionKey: 'mytool' },
+          { name: 'mytool', enabled: false },
+        ])
+      )
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'My Tool' }));
+    await waitFor(() =>
+      expect(mocks.removeFromAgent).toHaveBeenCalledWith('mytool', 'My Tool', 'session', true)
     );
   });
 

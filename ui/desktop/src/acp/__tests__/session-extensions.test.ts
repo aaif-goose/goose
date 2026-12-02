@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { zGetSessionExtensionsResponse_unstable } from '@aaif/goose-acp-client';
 import { getAcpClient } from '../acpConnection';
 import { getSessionExtensions, removeSessionExtension } from '../session-extensions';
 
@@ -29,10 +30,20 @@ describe('ACP session extensions', () => {
   });
 
   it('preserves the backend identity on mapped session entries', async () => {
-    list.mockResolvedValue({ extensions: [extension('i\u0307', 'i_')] });
+    list.mockResolvedValue(
+      zGetSessionExtensionsResponse_unstable.parse({
+        extensions: [
+          { ...extension('i\u0307', 'i_'), configKey: '' },
+          { ...extension('session-only', 'session-only'), configKey: null },
+          extension('legacy', 'legacy'),
+        ],
+      })
+    );
 
     await expect(getSessionExtensions('session')).resolves.toEqual([
-      expect.objectContaining({ name: 'i\u0307', extensionKey: 'i_' }),
+      expect.objectContaining({ name: 'i\u0307', extensionKey: 'i_', configKey: '' }),
+      expect.objectContaining({ extensionKey: 'session-only', configKey: null }),
+      expect.objectContaining({ extensionKey: 'legacy', configKey: undefined }),
     ]);
   });
 

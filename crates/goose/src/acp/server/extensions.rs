@@ -1,8 +1,8 @@
 use super::*;
 use crate::agents::extension::Envs;
-use crate::config::extensions::ExtensionEntry;
+use crate::config::extensions::{get_extensions_map, ExtensionEntry};
 use agent_client_protocol::schema::v1::{HttpHeader, McpServer, McpServerHttp, McpServerStdio};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 impl AcpConnection {
     pub(super) async fn on_add_session_extension(
@@ -41,16 +41,16 @@ impl AcpConnection {
     pub(super) async fn on_get_config_extensions(
         &self,
     ) -> Result<GetConfigExtensionsResponse, agent_client_protocol::Error> {
-        let extensions = crate::config::extensions::get_all_extensions()
+        let extensions = get_extensions_map()
             .into_iter()
-            .filter(|ext| {
+            .filter(|(_, ext)| {
                 !crate::agents::platform_extensions::is_hidden_extension(&ext.config.name())
             })
             .collect::<Vec<_>>();
         let warnings = crate::config::extensions::get_warnings();
         let extensions = extensions
             .into_iter()
-            .map(config_entry_to_goose_entry)
+            .map(|(key, entry)| config_entry_to_goose_entry(key, entry))
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
             .flatten()
@@ -71,11 +71,14 @@ impl AcpConnection {
             .set_secret_values(&conversion.secret_updates)
             .internal_err_ctx("Failed to save extension env secrets")?;
 
-        crate::config::extensions::set_extension(ExtensionEntry {
-            enabled: req.enabled,
-            config: conversion.config,
-            storage_key: req.config_key,
-        });
+        let key = req.config_key.unwrap_or_else(|| conversion.config.key());
+        crate::config::extensions::set_extension(
+            &key,
+            ExtensionEntry {
+                enabled: req.enabled,
+                config: conversion.config,
+            },
+        );
         Ok(EmptyResponse {})
     }
 
@@ -116,38 +119,59 @@ impl AcpConnection {
         let config = crate::config::Config::global();
         let extensions =
             EnabledExtensionsState::extensions_or_default(Some(&session.extension_data), config);
-        let config_key_by_name: HashMap<String, String> =
-            crate::config::extensions::get_extensions_map_with_config(config)
-                .into_iter()
-                .map(|(storage_key, entry)| (entry.config.key(), storage_key))
-                .collect();
+        let configured = get_extensions_map()
+            .into_iter()
+            .map(|(key, entry)| config_entry_to_goose_entry(key, entry))
+            .collect::<Result<Vec<_>, _>>()?;
+        let configured: Vec<_> = configured.into_iter().flatten().collect();
 
         Ok(GetSessionExtensionsResponse {
-            extensions: session_configs_to_entries(extensions, &config_key_by_name)?,
+            extensions: session_configs_to_entries(extensions, &configured)?,
         })
     }
 }
 
 fn session_configs_to_entries(
     configs: Vec<ExtensionConfig>,
-    config_key_by_name: &HashMap<String, String>,
+    configured: &[GooseExtensionEntry],
 ) -> Result<Vec<SessionExtensionEntry>, agent_client_protocol::Error> {
     let mut extension_keys = HashSet::with_capacity(configs.len());
     let mut entries = Vec::with_capacity(configs.len());
     for config in configs {
-        let name_key = config.key();
-        let extension_key = config_key_by_name
-            .get(&name_key)
-            .cloned()
-            .unwrap_or(name_key);
+        let extension_key = config.key();
         if !extension_keys.insert(extension_key.clone()) {
             return Err(agent_client_protocol::Error::internal_error()
                 .data(format!("Duplicate session extension key '{extension_key}'")));
         }
         if let Some(extension) = config_to_goose_extension(&config)? {
+            let mut matches =
+                configured
+                    .iter()
+                    .filter(|entry| match (&extension, &entry.extension) {
+                        (
+                            GooseExtension::Builtin { name, .. },
+                            GooseExtension::Builtin {
+                                name: configured_name,
+                                ..
+                            },
+                        )
+                        | (
+                            GooseExtension::Platform { name, .. },
+                            GooseExtension::Platform {
+                                name: configured_name,
+                                ..
+                            },
+                        ) => name == configured_name,
+                        _ => extension == entry.extension,
+                    });
+            let config_key = matches
+                .next()
+                .filter(|_| matches.next().is_none())
+                .and_then(|entry| entry.config_key.clone());
             entries.push(SessionExtensionEntry {
                 extension,
                 extension_key,
+                config_key,
             });
         }
     }
@@ -225,10 +249,11 @@ fn config_to_goose_extension(
             available_tools,
             ..
         }) => {
-            let headers = headers
+            let mut headers: Vec<_> = headers
                 .iter()
                 .map(|(key, value)| HttpHeader::new(key, value))
                 .collect();
+            headers.sort_unstable_by(|a, b| a.name.cmp(&b.name));
             GooseExtension::Mcp {
                 server: Box::new(McpServer::Http(
                     McpServerHttp::new(name, uri).headers(headers),
@@ -388,12 +413,9 @@ pub(super) fn goose_extensions_to_configs(
 }
 
 fn config_entry_to_goose_entry(
+    config_key: String,
     entry: ExtensionEntry,
 ) -> Result<Option<GooseExtensionEntry>, agent_client_protocol::Error> {
-    let config_key = entry
-        .storage_key
-        .clone()
-        .unwrap_or_else(|| entry.config.key());
     let Some(extension) = config_to_goose_extension(&entry.config)? else {
         return Ok(None);
     };
@@ -442,7 +464,7 @@ mod tests {
     fn session_entries_preserve_backend_distinct_unicode_keys() {
         let entries = session_configs_to_entries(
             vec![builtin_config("\u{130}"), builtin_config("i\u{307}")],
-            &HashMap::new(),
+            &[],
         )
         .expect("backend-distinct keys should be listed");
 
@@ -452,12 +474,45 @@ mod tests {
 
     #[test]
     fn session_entries_reject_duplicate_authoritative_keys() {
-        let result = session_configs_to_entries(
-            vec![builtin_config("a.b"), builtin_config("a/b")],
-            &HashMap::new(),
-        );
+        let result =
+            session_configs_to_entries(vec![builtin_config("a.b"), builtin_config("a/b")], &[]);
 
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn session_entries_associate_only_the_matching_configured_command() {
+        let stdio = |command: &str| {
+            serde_json::from_value::<ExtensionEntry>(serde_json::json!({
+                "enabled": true,
+                "type": "stdio",
+                "name": "My Tool",
+                "cmd": command,
+                "args": [],
+            }))
+            .unwrap()
+        };
+        let active = stdio("selected-tool");
+        let mut configured = vec![
+            config_entry_to_goose_entry("my-tool".into(), active.clone())
+                .unwrap()
+                .unwrap(),
+            config_entry_to_goose_entry("mytool".into(), stdio("other-tool"))
+                .unwrap()
+                .unwrap(),
+        ];
+
+        let entries = session_configs_to_entries(vec![active.config.clone()], &configured).unwrap();
+        assert_eq!(entries[0].extension_key, "mytool");
+        assert_eq!(entries[0].config_key.as_deref(), Some("my-tool"));
+
+        configured.push(
+            config_entry_to_goose_entry("alias".into(), active.clone())
+                .unwrap()
+                .unwrap(),
+        );
+        let entries = session_configs_to_entries(vec![active.config], &configured).unwrap();
+        assert_eq!(entries[0].config_key, None);
     }
 
     #[test]

@@ -64,7 +64,7 @@ interface ExtensionModalProps {
   initialData: ExtensionFormData;
   onClose: () => void;
   onSubmit: (formData: ExtensionFormData) => void;
-  onDelete?: (name: string) => void;
+  onDelete?: () => void;
   submitLabel: string;
   modalType: 'add' | 'edit';
 }
@@ -373,7 +373,7 @@ export default function ExtensionModal({
 
   // Update title based on current state
   const modalTitle = showDeleteConfirmation
-    ? intl.formatMessage(i18n.deleteExtensionTitle, { name: formData.name })
+    ? intl.formatMessage(i18n.deleteExtensionTitle, { name: initialData.name })
     : title;
 
   return (
@@ -483,15 +483,7 @@ export default function ExtensionModal({
                 <Button variant="outline" onClick={() => setShowDeleteConfirmation(false)}>
                   {intl.formatMessage(i18n.cancel)}
                 </Button>
-                <Button
-                  onClick={() => {
-                    if (onDelete) {
-                      onDelete(formData.name);
-                      onClose();
-                    }
-                  }}
-                  variant="destructive"
-                >
+                <Button onClick={onDelete} variant="destructive">
                   <Trash2 className="h-4 w-4 mr-2" />
                   {intl.formatMessage(i18n.confirmRemoval)}
                 </Button>

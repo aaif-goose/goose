@@ -899,9 +899,8 @@ mod tests {
                     bundled: Some(true),
                     available_tools: vec![],
                 },
-                storage_key: None,
             };
-            set_extension(todo_extension_entry);
+            set_extension("todo", todo_extension_entry);
 
             // Create agent with session_id from the start
             let temp_dir = tempfile::tempdir().unwrap();

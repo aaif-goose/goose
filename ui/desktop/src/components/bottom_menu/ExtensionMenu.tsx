@@ -112,7 +112,11 @@ export function ExtensionMenu({
               const isToggling = togglingExtensionName === extension.name;
               return (
                 <div
-                  key={extension.name}
+                  key={
+                    extension.configKey === undefined
+                      ? `session:${extension.extensionKey ?? extension.name}`
+                      : `config:${extension.configKey}`
+                  }
                   className={`flex items-center justify-between px-2 py-2 transition-all duration-300 ${
                     isToggling ? 'cursor-wait opacity-70' : 'cursor-pointer'
                   }`}
