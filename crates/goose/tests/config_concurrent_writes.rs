@@ -95,3 +95,33 @@ fn initialize_and_clear_require_config_lock() -> Result<()> {
     assert_eq!(fs::read_to_string(config_path)?, original);
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn clear_unlinks_config_symlink_into_read_only_directory() -> Result<()> {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let directory = tempfile::tempdir()?;
+    let read_only = directory.path().join("read-only");
+    fs::create_dir(&read_only)?;
+    let target = read_only.join("target.yaml");
+    let original = "saved_setting: true\n";
+    fs::write(&target, original)?;
+    // A directory at the target lock path also prevents opening it when run as root.
+    fs::create_dir(read_only.join("target.yaml.lock"))?;
+    let link = directory.path().join("config.yaml");
+    symlink(&target, &link)?;
+    let config = Config::new_with_file_secrets(&link, directory.path().join("secrets.yaml"))?;
+
+    fs::set_permissions(&read_only, fs::Permissions::from_mode(0o555))?;
+    let cleared = config.clear();
+    fs::set_permissions(&read_only, fs::Permissions::from_mode(0o755))?;
+    cleared?;
+
+    assert_eq!(
+        fs::symlink_metadata(&link).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert_eq!(fs::read_to_string(target)?, original);
+    Ok(())
+}

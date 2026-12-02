@@ -495,7 +495,7 @@ impl Config {
 
     pub fn clear(&self) -> Result<(), ConfigError> {
         let _guard = self.guard.lock().unwrap();
-        let _config_lock = self.lock_config_for_mutation()?;
+        let _config_lock = Self::lock_config_path(self.write_path())?;
         Ok(std::fs::remove_file(self.write_path())?)
     }
 
@@ -638,34 +638,37 @@ impl Config {
         }
     }
 
-    fn config_mutation_lock_path(&self) -> Result<PathBuf, ConfigError> {
-        let target = self.config_write_target_path()?;
-        let mut lock_path = target.as_os_str().to_os_string();
+    fn lock_config_path(path: &Path) -> Result<std::fs::File, ConfigError> {
+        let mut lock_path = path.as_os_str().to_os_string();
         lock_path.push(".lock");
-        Ok(PathBuf::from(lock_path))
+        let lock_path = PathBuf::from(lock_path);
+        if let Some(parent) = lock_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| ConfigError::DirectoryError(e.to_string()))?;
+        }
+        let lock_file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path)?;
+        lock_file
+            .lock_exclusive()
+            .map_err(|e| ConfigError::LockError(e.to_string()))?;
+        Ok(lock_file)
     }
 
-    fn lock_config_for_mutation(&self) -> Result<std::fs::File, ConfigError> {
-        loop {
-            let lock_path = self.config_mutation_lock_path()?;
-            if let Some(parent) = lock_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| ConfigError::DirectoryError(e.to_string()))?;
-            }
-            let lock_file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(&lock_path)?;
-            lock_file
-                .lock_exclusive()
-                .map_err(|e| ConfigError::LockError(e.to_string()))?;
-            // A clear can remove a symlink while a writer waits on its target's lock.
-            if self.config_mutation_lock_path()? == lock_path {
-                return Ok(lock_file);
-            }
-        }
+    fn lock_config_for_mutation(
+        &self,
+    ) -> Result<(std::fs::File, Option<std::fs::File>), ConfigError> {
+        // The path lock coordinates with clear(), which unlinks the configured path.
+        // Writers through a symlink also take the target lock used by direct writers.
+        let path_lock = Self::lock_config_path(self.write_path())?;
+        let target = self.config_write_target_path()?;
+        let target_lock = (target != *self.write_path())
+            .then(|| Self::lock_config_path(&target))
+            .transpose()?;
+        Ok((path_lock, target_lock))
     }
 
     fn save_values(&self, values: &Mapping) -> Result<(), ConfigError> {
@@ -882,10 +885,10 @@ impl Config {
         self.save_values(&values)
     }
 
-    pub(crate) fn update_write_config(
+    pub(crate) fn update_write_config<T>(
         &self,
-        update: impl FnOnce(&mut Mapping) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
+        update: impl FnOnce(&mut Mapping) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
         let _guard = self.guard.lock().unwrap();
         let _config_lock = self.lock_config_for_mutation()?;
         let mut values = match std::fs::read_to_string(self.write_path()) {
@@ -893,9 +896,25 @@ impl Config {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Mapping::new(),
             Err(error) => return Err(error.into()),
         };
-        update(&mut values)?;
-        self.save_values(&values)?;
-        Ok(())
+        let previous = values.clone();
+        let result = update(&mut values)?;
+        if values != previous {
+            self.save_values(&values)?;
+        }
+        Ok(result)
+    }
+
+    // Prefer the writable snapshot so overlays cannot mask another writer's changes.
+    pub(crate) fn param_for_update<T: for<'de> Deserialize<'de> + Default>(
+        &self,
+        values: &Mapping,
+        key: &str,
+    ) -> T {
+        values
+            .get(key)
+            .and_then(|value| serde_yaml::from_value(value.clone()).ok())
+            .or_else(|| self.get_param(key).ok())
+            .unwrap_or_default()
     }
 
     /// Set a configuration value in the config file (non-secret).
@@ -1967,7 +1986,19 @@ mod tests {
         let secrets_file = NamedTempFile::new().unwrap();
         let config = Config::new_with_file_secrets(&symlink_path, secrets_file.path())?;
 
-        config.set_param("key1", "value1")?;
+        config.update_param::<String, _, _>("key1", |_| {
+            for name in ["config.yaml.lock", "real_config.yaml.lock"] {
+                let lock = OpenOptions::new()
+                    .write(true)
+                    .open(dir.path().join(name))
+                    .unwrap();
+                assert_eq!(
+                    FileExt::try_lock_exclusive(&lock).unwrap_err().kind(),
+                    std::io::ErrorKind::WouldBlock
+                );
+            }
+            "value1"
+        })?;
 
         let meta = std::fs::symlink_metadata(&symlink_path)?;
         assert!(
