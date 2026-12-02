@@ -447,15 +447,12 @@ struct CaptureRecord {
     is_stderr: bool,
     text: String,
     ends_line: bool,
+    raw_bytes: u32,
 }
 
 impl CaptureRecord {
-    fn output_bytes(&self) -> usize {
-        self.text.len() + usize::from(self.ends_line)
-    }
-
     fn budget_cost(&self) -> usize {
-        self.output_bytes() + RECORD_OVERHEAD_BYTES
+        self.text.len() + usize::from(self.ends_line) + RECORD_OVERHEAD_BYTES
     }
 }
 
@@ -512,7 +509,7 @@ impl CaptureBuffer {
             } else {
                 &mut self.dropped_stdout_bytes
             };
-            *dropped += evicted.output_bytes();
+            *dropped += evicted.raw_bytes as usize;
         }
         self.tail_cost += cost;
         self.tail.push_back(record);
@@ -854,6 +851,31 @@ fn split_records(
 struct RawSegment {
     bytes: Vec<u8>,
     ends_line: bool,
+    raw_bytes: u32,
+}
+
+impl RawSegment {
+    fn new(mut bytes: Vec<u8>, ends_line: bool) -> Self {
+        let raw_bytes = u32::try_from(bytes.len() + usize::from(ends_line))
+            .expect("bounded segment length fits in u32");
+        if ends_line && bytes.last() == Some(&b'\r') {
+            bytes.pop();
+        }
+        Self {
+            bytes,
+            ends_line,
+            raw_bytes,
+        }
+    }
+
+    fn into_record(self, is_stderr: bool) -> CaptureRecord {
+        CaptureRecord {
+            is_stderr,
+            text: String::from_utf8_lossy(&self.bytes).into_owned(),
+            ends_line: self.ends_line,
+            raw_bytes: self.raw_bytes,
+        }
+    }
 }
 
 fn incomplete_utf8_suffix_len(bytes: &[u8]) -> usize {
@@ -898,22 +920,19 @@ fn bounded_segments<R: AsyncRead + Unpin + Send + 'static>(
                 Err(e) => { yield Err(e); break; }
                 Ok(0) => {
                     if !pending.is_empty() {
-                        yield Ok(RawSegment { bytes: std::mem::take(&mut pending), ends_line: false });
+                        yield Ok(RawSegment::new(std::mem::take(&mut pending), false));
                     }
                     break;
                 }
                 Ok(n) => {
                     for &byte in &buf[..n] {
                         if byte == b'\n' {
-                            if pending.last() == Some(&b'\r') {
-                                pending.pop();
-                            }
-                            yield Ok(RawSegment { bytes: std::mem::take(&mut pending), ends_line: true });
+                            yield Ok(RawSegment::new(std::mem::take(&mut pending), true));
                         } else {
                             pending.push(byte);
                             if pending.len() >= max_segment {
                                 if let Some(bytes) = take_splittable_prefix(&mut pending) {
-                                    yield Ok(RawSegment { bytes, ends_line: false });
+                                    yield Ok(RawSegment::new(bytes, false));
                                 }
                             }
                         }
@@ -956,11 +975,7 @@ async fn collect_tagged_lines(
                         return Err(error);
                     }
                 };
-                let record = CaptureRecord {
-                    is_stderr,
-                    text: String::from_utf8_lossy(&segment.bytes).into_owned(),
-                    ends_line: segment.ends_line,
-                };
+                let record = segment.into_record(is_stderr);
 
                 if let Some(output_batcher) = output_batcher.as_mut() {
                     if output_batcher.push_segment(is_stderr, &record.text, record.ends_line) {
@@ -1293,12 +1308,7 @@ mod tests {
             max_segment_bytes(capture_limit),
         );
         while let Some(segment) = segments.next().await {
-            let segment = segment.unwrap();
-            buffer.push(CaptureRecord {
-                is_stderr: false,
-                text: String::from_utf8_lossy(&segment.bytes).into_owned(),
-                ends_line: segment.ends_line,
-            });
+            buffer.push(segment.unwrap().into_record(false));
         }
         let dropped = buffer.dropped_stdout_bytes;
         let head_count = buffer.head.len();
@@ -1317,6 +1327,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn eviction_counts_input_bytes_when_utf8_replacement_expands_output() {
+        let (_, dropped) = capture_stdout(vec![0xFF; 10_000], MIN_CAPTURE_LIMIT_BYTES).await;
+
+        assert_eq!(dropped, 9796);
+    }
+
+    #[tokio::test]
+    async fn eviction_counts_original_line_endings_per_stream() {
+        let mut buffer = CaptureBuffer::new(MIN_CAPTURE_LIMIT_BYTES);
+        let lines = 100;
+        for (is_stderr, line) in [(false, b"\xff\n"), (true, b"\r\n")] {
+            let mut segments = bounded_segments(
+                std::io::Cursor::new(line.repeat(lines)),
+                max_segment_bytes(MIN_CAPTURE_LIMIT_BYTES),
+            );
+            while let Some(segment) = segments.next().await {
+                buffer.push(segment.unwrap().into_record(is_stderr));
+            }
+        }
+
+        let retained_stdout = buffer
+            .head
+            .iter()
+            .chain(&buffer.tail)
+            .filter(|record| !record.is_stderr)
+            .count();
+        let retained_stderr = buffer.head.len() + buffer.tail.len() - retained_stdout;
+        assert_eq!(buffer.dropped_stdout_bytes, 2 * (lines - retained_stdout));
+        assert_eq!(buffer.dropped_stderr_bytes, 2 * (lines - retained_stderr));
+        assert!(buffer.dropped_stdout_bytes > 0 && buffer.dropped_stderr_bytes > 0);
+    }
+
+    #[tokio::test]
     async fn segments_of_invalid_utf8_decode_within_half_the_capture_limit() {
         for capture_limit in [MIN_CAPTURE_LIMIT_BYTES, 1500, 4096] {
             let segments: Vec<_> = bounded_segments(
@@ -1329,11 +1372,7 @@ mod tests {
 
             assert!(segments.len() > 1);
             for segment in segments {
-                let record = CaptureRecord {
-                    is_stderr: false,
-                    text: String::from_utf8_lossy(&segment.bytes).into_owned(),
-                    ends_line: segment.ends_line,
-                };
+                let record = segment.into_record(false);
                 assert!(record.budget_cost() <= capture_limit / 2);
             }
         }
@@ -1344,6 +1383,7 @@ mod tests {
             is_stderr,
             text: text.to_string(),
             ends_line,
+            raw_bytes: u32::try_from(text.len() + usize::from(ends_line)).unwrap(),
         }
     }
 
@@ -1405,6 +1445,7 @@ mod tests {
     async fn crlf_split_across_segment_boundary_is_not_left_as_trailing_cr() {
         let mut input = vec![b'x'; MAX_SEGMENT_BYTES - 1];
         input.extend_from_slice(b"\r\nafter\n");
+        let input_bytes = input.len();
         let segments: Vec<_> = bounded_segments(std::io::Cursor::new(input), MAX_SEGMENT_BYTES)
             .map(|s| s.unwrap())
             .collect()
@@ -1428,10 +1469,18 @@ mod tests {
             })
             .collect();
         assert!(all_text.contains("after\n"));
+        assert_eq!(
+            segments
+                .iter()
+                .map(|segment| segment.raw_bytes as usize)
+                .sum::<usize>(),
+            input_bytes
+        );
     }
 
     #[test]
     fn buffer_charges_per_record_overhead_and_tracks_dropped_per_stream() {
+        assert!(std::mem::size_of::<CaptureRecord>() <= RECORD_OVERHEAD_BYTES);
         let mut buffer = CaptureBuffer::new(2 * 10 * (RECORD_OVERHEAD_BYTES + 1));
         for index in 0..100 {
             buffer.push(record(index % 2 == 0, "", true));
