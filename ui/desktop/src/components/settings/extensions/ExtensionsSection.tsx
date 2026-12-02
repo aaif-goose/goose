@@ -15,6 +15,8 @@ import {
 
 import { activateExtensionDefault, deleteExtension, toggleExtensionDefault } from './index';
 import type { ExtensionConfig } from '../../../types/extensions';
+import { normalizeAcpError } from '../../../acp/errors';
+import { toastService } from '../../../toasts';
 
 const i18n = defineMessages({
   addCustomExtension: {
@@ -157,6 +159,10 @@ export default function ExtensionsSection({
       await addExtension(extensionConfig.name, extensionConfig, formData.enabled, configKey);
     } catch (error) {
       console.error('Failed to update extension:', error);
+      toastService.error({
+        title: extensionConfig.name,
+        msg: normalizeAcpError(error, 'Failed to update extension').message,
+      });
     } finally {
       await fetchExtensions();
     }

@@ -1,4 +1,4 @@
-use super::base::Config;
+use super::base::{Config, ConfigError};
 use crate::agents::extension::PLATFORM_EXTENSIONS;
 use crate::agents::ExtensionConfig;
 use indexmap::IndexMap;
@@ -159,6 +159,63 @@ fn set_extension_with_config(config: &Config, key: &str, entry: ExtensionEntry) 
     });
 }
 
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ExtensionConflict {
+    #[error("Extension storage key '{0}' is already in use. Choose a different name.")]
+    StorageKey(String),
+    #[error("Enabled extension '{0}' already uses that runtime key. Choose a different name.")]
+    RuntimeKey(String),
+}
+
+pub(crate) fn save_config_extension(
+    config: &Config,
+    config_key: Option<String>,
+    entry: ExtensionEntry,
+    secrets: &[(String, serde_json::Value)],
+) -> anyhow::Result<()> {
+    let runtime_key = entry.config.key();
+    let creating = config_key.is_none();
+    let config_key = config_key.unwrap_or_else(|| runtime_key.clone());
+
+    config.update_write_config_with_secrets(secrets, |values| {
+        let effective = match config.get_param_strict::<Mapping>(EXTENSIONS_CONFIG_KEY) {
+            Ok(extensions) => extensions,
+            Err(ConfigError::NotFound(_)) => Mapping::new(),
+            Err(error) => return Err(error.into()),
+        };
+        let raw = extensions_mapping_mut(values)?;
+        if creating
+            && (raw.contains_key(config_key.as_str())
+                || effective.contains_key(config_key.as_str()))
+        {
+            return Err(ExtensionConflict::StorageKey(config_key).into());
+        }
+
+        let extensions = parse_extensions_map(&effective);
+        let unchanged_name = extensions.get(&config_key).is_some_and(|previous| {
+            previous.enabled && previous.config.name() == entry.config.name()
+        });
+        if entry.enabled && !unchanged_name {
+            if let Some((_, other)) = extensions.iter().find(|(key, other)| {
+                *key != &config_key && other.enabled && other.config.key() == runtime_key
+            }) {
+                return Err(ExtensionConflict::RuntimeKey(other.config.name()).into());
+            }
+        }
+
+        raw.insert(config_key.into(), serde_yaml::to_value(entry)?);
+        Ok(())
+    })
+}
+
+fn extensions_mapping_mut(values: &mut Mapping) -> anyhow::Result<&mut Mapping> {
+    values
+        .entry(EXTENSIONS_CONFIG_KEY.into())
+        .or_insert_with(|| Mapping::new().into())
+        .as_mapping_mut()
+        .ok_or_else(|| anyhow::anyhow!("invalid extensions mapping"))
+}
+
 pub(crate) fn add_extensions(config: &Config, entries: &[ExtensionEntry]) -> anyhow::Result<()> {
     anyhow::ensure!(
         std::env::var_os("EXTENSIONS").is_none(),
@@ -181,13 +238,7 @@ pub(crate) fn add_extensions(config: &Config, entries: &[ExtensionEntry]) -> any
                 );
             }
         }
-        let extension_key = serde_yaml::Value::String(EXTENSIONS_CONFIG_KEY.into());
-        let extensions = values
-            .entry(extension_key)
-            .or_insert_with(|| serde_yaml::Value::Mapping(Mapping::new()));
-        let extensions = extensions
-            .as_mapping_mut()
-            .ok_or_else(|| anyhow::anyhow!("invalid extensions mapping"))?;
+        let extensions = extensions_mapping_mut(values)?;
         for entry in entries {
             let key = entry.config.key();
             anyhow::ensure!(

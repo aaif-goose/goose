@@ -523,6 +523,78 @@ fn test_custom_get_extensions() {
 
 #[test]
 #[serial]
+fn test_config_extension_save_rejects_identity_collisions() {
+    let _guard = env_lock::lock_env([("EXTENSIONS", None::<&str>)]);
+    let config_dir = write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+
+    run_test(async move {
+        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
+        let conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
+        let save = |key: Option<&str>, name: &str, command: &str, token: &str| {
+            let mut request = serde_json::json!({
+                "enabled": true,
+                "extension": {
+                    "type": "mcp",
+                    "server": {
+                        "type": "stdio",
+                        "name": name,
+                        "command": command,
+                        "args": [],
+                        "env": [{ "name": "EXTENSION_COLLISION_TEST_TOKEN", "value": token }]
+                    }
+                }
+            });
+            if let Some(key) = key {
+                request["configKey"] = serde_json::json!(key);
+            }
+            send_custom(conn.cx(), "_goose/unstable/config/extensions/add", request)
+        };
+
+        save(None, "alpha", "original-alpha", "original")
+            .await
+            .unwrap();
+        save(Some("alpha"), "beta", "renamed-beta", "original")
+            .await
+            .unwrap();
+        save(None, "gamma", "original-gamma", "original")
+            .await
+            .unwrap();
+
+        let path = config_dir.join(goose::config::base::CONFIG_YAML_NAME);
+        let saved = std::fs::read_to_string(&path).unwrap();
+        let config: serde_yaml::Value = serde_yaml::from_str(&saved).unwrap();
+        assert_eq!(config["extensions"]["alpha"]["name"], "beta");
+        assert_eq!(config["extensions"]["alpha"]["cmd"], "renamed-beta");
+
+        for (key, name, message) in [
+            (None, "alpha", "storage key 'alpha'"),
+            (Some("gamma"), "BETA", "Enabled extension 'beta'"),
+        ] {
+            let error = save(key, name, "replacement", "rejected")
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, agent_client_protocol::ErrorCode::InvalidParams);
+            assert!(
+                error
+                    .data
+                    .as_ref()
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|data| data.contains(message)),
+                "{error:?}"
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+            assert_eq!(
+                goose::config::Config::global()
+                    .get_secret::<String>("EXTENSION_COLLISION_TEST_TOKEN")
+                    .unwrap(),
+                "original"
+            );
+        }
+    });
+}
+
+#[test]
+#[serial]
 fn test_custom_session_extensions_add_list_remove() {
     let extension_name = "Summarize";
     let _guard = env_lock::lock_env([("EXTENSIONS", None::<&str>)]);

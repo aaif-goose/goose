@@ -1,5 +1,6 @@
 import type { ExtensionConfig } from '../../../types/extensions';
 import { toastService } from '../../../toasts';
+import { normalizeAcpError } from '../../../acp/errors';
 import {
   trackExtensionAdded,
   trackExtensionEnabled,
@@ -101,7 +102,7 @@ export async function activateExtensionDefault({
     trackExtensionAdded(extensionConfig.name, false, getErrorType(error), isBuiltin);
     toastService.error({
       title: extensionConfig.name,
-      msg: 'Failed to add extension',
+      msg: normalizeAcpError(error, 'Failed to add extension').message,
     });
     throw error;
   }

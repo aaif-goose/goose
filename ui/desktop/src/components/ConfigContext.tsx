@@ -185,9 +185,10 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
         const addExtensionForSync = async (
           _name: string,
           config: ExtensionConfig,
-          enabled: boolean
+          enabled: boolean,
+          configKey?: string
         ) => {
-          await addConfigExtension(config, enabled);
+          await addConfigExtension(config, enabled, configKey);
         };
         const removeExtensionForSync = async (configKey: string) => {
           await removeConfigExtension(configKey);

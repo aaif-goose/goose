@@ -48,10 +48,30 @@ describe('syncBundledExtensions', () => {
 
     await syncBundledExtensions(existingExtensions, addExtensionFn);
 
-    expect(addExtensionFn).not.toHaveBeenCalledWith(
+    expect(addExtensionFn.mock.calls.map(([name]) => name)).not.toContain('developer');
+  });
+
+  it('uses the stored key when updating an existing bundled extension', async () => {
+    const addExtensionFn = vi.fn().mockResolvedValue(undefined);
+    await syncBundledExtensions(
+      [
+        {
+          name: 'developer',
+          configKey: 'legacy-developer',
+          type: 'builtin',
+          description: 'Developer tools',
+          enabled: false,
+          bundled: false,
+        },
+      ],
+      addExtensionFn
+    );
+
+    expect(addExtensionFn).toHaveBeenCalledWith(
       'developer',
-      expect.anything(),
-      expect.anything()
+      expect.objectContaining({ name: 'developer', bundled: true }),
+      false,
+      'legacy-developer'
     );
   });
 });
@@ -131,7 +151,8 @@ describe('pruneDeprecatedBundledExtensions', () => {
         name: 'googledrive',
         bundled: true,
       }),
-      true
+      true,
+      undefined
     );
   });
 });

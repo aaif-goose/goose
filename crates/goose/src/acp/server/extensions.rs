@@ -1,6 +1,8 @@
 use super::*;
 use crate::agents::extension::Envs;
-use crate::config::extensions::{get_extensions_map, ExtensionEntry};
+use crate::config::extensions::{
+    get_extensions_map, save_config_extension, ExtensionConflict, ExtensionEntry,
+};
 use agent_client_protocol::schema::v1::{HttpHeader, McpServer, McpServerHttp, McpServerStdio};
 use std::collections::HashSet;
 
@@ -67,18 +69,23 @@ impl AcpConnection {
     ) -> Result<EmptyResponse, agent_client_protocol::Error> {
         let conversion = goose_extension_to_config(req.extension)?;
 
-        Config::global()
-            .set_secret_values(&conversion.secret_updates)
-            .internal_err_ctx("Failed to save extension env secrets")?;
-
-        let key = req.config_key.unwrap_or_else(|| conversion.config.key());
-        crate::config::extensions::set_extension(
-            &key,
+        save_config_extension(
+            Config::global(),
+            req.config_key,
             ExtensionEntry {
                 enabled: req.enabled,
                 config: conversion.config,
             },
-        );
+            &conversion.secret_updates,
+        )
+        .map_err(|error| {
+            let response = if error.is::<ExtensionConflict>() {
+                agent_client_protocol::Error::invalid_params()
+            } else {
+                agent_client_protocol::Error::internal_error()
+            };
+            response.data(error.to_string())
+        })?;
         Ok(EmptyResponse {})
     }
 

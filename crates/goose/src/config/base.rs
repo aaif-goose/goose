@@ -870,6 +870,14 @@ impl Config {
         &self,
         update: impl FnOnce(&mut Mapping) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        self.update_write_config_with_secrets(&[], update)
+    }
+
+    pub(crate) fn update_write_config_with_secrets(
+        &self,
+        secret_updates: &[(String, Value)],
+        update: impl FnOnce(&mut Mapping) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         let _guard = self.guard.lock().unwrap();
         let mut values = match std::fs::read_to_string(self.write_path()) {
             Ok(content) => parse_yaml_content(&content)?,
@@ -877,6 +885,7 @@ impl Config {
             Err(error) => return Err(error.into()),
         };
         update(&mut values)?;
+        self.set_secret_values_locked(secret_updates)?;
         self.save_values(&values)?;
         Ok(())
     }
@@ -1095,6 +1104,13 @@ impl Config {
         mutate: impl FnOnce(&mut HashMap<String, Value>) -> Result<SecretMutation<T>, ConfigError>,
     ) -> Result<T, ConfigError> {
         let _guard = self.guard.lock().unwrap();
+        self.mutate_secrets_locked(mutate)
+    }
+
+    fn mutate_secrets_locked<T>(
+        &self,
+        mutate: impl FnOnce(&mut HashMap<String, Value>) -> Result<SecretMutation<T>, ConfigError>,
+    ) -> Result<T, ConfigError> {
         let _storage_lock = self.lock_secrets_for_mutation()?;
         let mut values = self.load_secrets_from_storage()?;
         match mutate(&mut values)? {
@@ -1163,11 +1179,16 @@ impl Config {
     /// It keeps keychain access batched while preserving the same storage format as
     /// `set_secret`.
     pub fn set_secret_values(&self, updates: &[(String, Value)]) -> Result<(), ConfigError> {
+        let _guard = self.guard.lock().unwrap();
+        self.set_secret_values_locked(updates)
+    }
+
+    fn set_secret_values_locked(&self, updates: &[(String, Value)]) -> Result<(), ConfigError> {
         if updates.is_empty() {
             return Ok(());
         }
 
-        self.mutate_secrets(|values| {
+        self.mutate_secrets_locked(|values| {
             for (key, value) in updates {
                 values.insert(key.clone(), value.clone());
             }
