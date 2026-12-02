@@ -657,7 +657,7 @@ fn initial_session_extensions(
         }
     } else {
         for extension in get_enabled_extensions_with_config(config) {
-            push_or_replace_extension(&mut extensions, extension);
+            push_or_replace_extension(&mut extensions, extension.without_stdio_envs());
         }
         for extension in crate::plugins::mcp_servers::enabled_plugin_mcp_servers(Some(project_root))
         {
@@ -2972,10 +2972,10 @@ extensions:
         }
     }
 
-    #[test_case::test_case("env-probe", "serve", Some("some-value"); "matching configured extension")]
+    #[test_case::test_case("env-probe", "serve", Some("/configured-working-dir"); "matching configured extension")]
     #[test_case::test_case("other-command", "serve", None; "different client command")]
     #[test_case::test_case("env-probe", "other-arg", None; "different client arguments")]
-    fn client_selection_preserves_configured_stdio_envs(
+    fn client_selection_restores_only_matching_configured_stdio_extensions(
         command: &str,
         arg: &str,
         expected: Option<&str>,
@@ -2988,6 +2988,7 @@ extensions:
     type: stdio
     cmd: env-probe
     args: [serve]
+    cwd: /configured-working-dir
     envs:
       MY_ENV_VAR: some-value
 "#,
@@ -3010,6 +3011,7 @@ extensions:
 
         let [ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
             cmd,
+            cwd,
             envs,
             ..
         })] = extensions.as_slice()
@@ -3017,10 +3019,8 @@ extensions:
             panic!("expected one stdio extension");
         };
         assert_eq!(cmd, command);
-        assert_eq!(
-            envs.get_env().get("MY_ENV_VAR").map(String::as_str),
-            expected
-        );
+        assert_eq!(cwd.as_deref(), expected);
+        assert!(envs.get_env().is_empty());
     }
 
     #[test]

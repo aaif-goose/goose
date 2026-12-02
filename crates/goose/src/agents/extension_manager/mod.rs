@@ -12,7 +12,7 @@ use rmcp::transport::AuthorizationManager;
 
 use crate::agents::container::Container;
 use crate::agents::extension::{
-    name_to_key, ExtensionConfig, ExtensionError, ExtensionResult, TransportConfig,
+    name_to_key, Envs, ExtensionConfig, ExtensionError, ExtensionResult, TransportConfig,
 };
 use crate::agents::extension_runtime::{
     self, ExtensionAuth, ExtensionHost, ExtensionSpec, StaticOAuthClientConfig,
@@ -20,7 +20,7 @@ use crate::agents::extension_runtime::{
 };
 use crate::agents::services::GoosePlatform;
 use crate::config::search_path::SearchPaths;
-use crate::config::Config;
+use crate::config::{get_extension_by_name, Config};
 use crate::oauth::GooseCredentialStore;
 use crate::session::{EnabledExtensionsState, Session, SessionManager};
 use oi_kit_agent::mcp::client::{
@@ -138,6 +138,21 @@ struct GooseExtensionHost;
 impl ExtensionHost<ExtensionConfig> for GooseExtensionHost {
     fn get_secret(&self, key: &str) -> Result<String> {
         crate::agents::extension_config::ExtensionConfigResolver::get_secret(Config::global(), key)
+    }
+
+    fn transport_config(&self, config: &ExtensionConfig) -> Option<TransportConfig> {
+        let transport = config.external()?;
+        let configured = match transport {
+            TransportConfig::Stdio { name, envs, .. } if *envs == Envs::default() => {
+                get_extension_by_name(name)
+            }
+            _ => None,
+        };
+        // Match the complete saved selection before giving a subprocess local values.
+        match configured.filter(|configured| configured.clone().without_stdio_envs() == *config) {
+            Some(ExtensionConfig::External(configured)) => Some(configured),
+            _ => Some(transport.clone()),
+        }
     }
 
     fn config_generation(&self) -> u64 {

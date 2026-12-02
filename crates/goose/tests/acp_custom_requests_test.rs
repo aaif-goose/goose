@@ -521,6 +521,170 @@ fn test_custom_get_extensions() {
     });
 }
 
+#[cfg(unix)]
+#[test]
+#[serial]
+fn configured_stdio_env_reaches_new_and_resumed_processes_without_exporting_it() {
+    use agent_client_protocol::schema::v1::{LoadSessionRequest, Meta, NewSessionRequest};
+    use goose::custom_requests::ExportSessionRequest;
+    use goose::session::SessionManager;
+    use serde_json::json;
+
+    fn assert_probe_started(meta: Option<Meta>) {
+        let meta = meta.unwrap();
+        let results = meta["extensionResults"].as_array().unwrap();
+        let probe = results
+            .iter()
+            .find(|result| result["name"] == "env-probe")
+            .unwrap();
+        assert_eq!(probe["success"], true, "{probe}");
+    }
+
+    const DUMMY_VALUE: &str = "dummy-configured-stdio-value";
+    let _guard = env_lock::lock_env([
+        ("EXTENSIONS", None::<&str>),
+        ("GOOSE_TEST_STDIO_LITERAL", None),
+    ]);
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("env-probe.sh");
+    let received = temp.path().join("received-env");
+    std::fs::write(
+        &script,
+        r#"printf '%s\n' "${GOOSE_TEST_STDIO_LITERAL-}" >> "$1"
+while IFS= read -r message; do
+    id=$(printf '%s\n' "$message" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+    case "$message" in
+        *'"method":"initialize"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"env-probe","version":"1"}}}\n' "$id" ;;
+        *'"method":"tools/list"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[]}}\n' "$id" ;;
+        *)
+            if [ -n "$id" ]; then
+                printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}\n' "$id"
+            fi ;;
+    esac
+done
+"#,
+    )
+    .unwrap();
+    let args = json!([script, received]);
+    let config_dir = write_acp_global_config(&format!(
+        "{DEFAULT_ACP_TEST_CONFIG}extensions:\n  env-probe:\n    enabled: true\n    type: stdio\n    cmd: /bin/sh\n    args: {args}\n    timeout: 5\n    envs:\n      GOOSE_TEST_STDIO_LITERAL: {DUMMY_VALUE}\n"
+    ));
+
+    run_test(async move {
+        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
+        let conn = AcpServerConnection::new(
+            TestConnectionConfig {
+                data_root: config_dir,
+                ..Default::default()
+            },
+            openai,
+        )
+        .await;
+        let session_manager = SessionManager::new(conn.data_root());
+        let configured = send_custom(
+            conn.cx(),
+            "_goose/unstable/config/extensions/list",
+            json!({}),
+        )
+        .await
+        .unwrap();
+        let extension = configured["extensions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["extension"]["server"]["name"] == "env-probe")
+            .unwrap()["extension"]
+            .clone();
+
+        let mut mismatched = extension.clone();
+        mismatched["server"]["args"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("unconfigured-argument"));
+        for (selection, expected) in [
+            (Some(vec![extension.clone()]), DUMMY_VALUE),
+            (None, DUMMY_VALUE),
+            (Some(vec![]), DUMMY_VALUE),
+            (Some(vec![mismatched]), ""),
+        ] {
+            std::fs::write(&received, "").unwrap();
+            let enable_after_creation = selection.as_ref().is_some_and(Vec::is_empty);
+            let request = NewSessionRequest::new(temp.path());
+            let request = match selection {
+                Some(selection) => request.meta(serde_json::Map::from_iter([(
+                    "enabledExtensions".to_string(),
+                    json!(selection),
+                )])),
+                None => request,
+            };
+            let response = conn.cx().send_request(request).block_task().await.unwrap();
+            let session_id = response.session_id;
+            if enable_after_creation {
+                assert_eq!(std::fs::read_to_string(&received).unwrap(), "");
+                send_custom(
+                    conn.cx(),
+                    "_goose/unstable/session/extensions/add",
+                    json!({
+                        "sessionId": session_id.0,
+                        "extension": extension,
+                    }),
+                )
+                .await
+                .unwrap();
+            } else {
+                assert_probe_started(response.meta);
+            }
+
+            for launches in 1..=2 {
+                if launches == 2 {
+                    conn.close_session(&session_id.0).await.unwrap();
+                    let response = conn
+                        .cx()
+                        .send_request(LoadSessionRequest::new(session_id.clone(), temp.path()))
+                        .block_task()
+                        .await
+                        .unwrap();
+                    assert_probe_started(response.meta);
+                }
+                assert_eq!(
+                    std::fs::read_to_string(&received).unwrap(),
+                    format!("{expected}\n").repeat(launches)
+                );
+                let data = conn
+                    .cx()
+                    .send_request(ExportSessionRequest {
+                        session_id: session_id.0.to_string(),
+                        format: Default::default(),
+                    })
+                    .block_task()
+                    .await
+                    .unwrap()
+                    .data;
+                assert!(
+                    data.contains("env-probe"),
+                    "export should retain the selected extension"
+                );
+                assert!(
+                    !data.contains(DUMMY_VALUE),
+                    "export contains a configured stdio environment value"
+                );
+                let stored = session_manager
+                    .get_session(&session_id.0, false)
+                    .await
+                    .unwrap();
+                let extension_data = serde_json::to_string(&stored.extension_data).unwrap();
+                assert!(
+                    !extension_data.contains(DUMMY_VALUE),
+                    "saved extension selection contains the literal value"
+                );
+            }
+            conn.close_session(&session_id.0).await.unwrap();
+        }
+    });
+}
+
 #[test]
 #[serial]
 fn test_custom_session_extensions_add_list_remove() {

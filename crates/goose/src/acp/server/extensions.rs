@@ -388,7 +388,7 @@ fn resolve_session_extension(
     // A same-name client request may specify a different executable or arguments.
     // Only an exact match of the public config can recover the omitted server fields.
     if goose_extension_to_config_without_secrets(wire_config)? == requested {
-        Ok(configured)
+        Ok(configured.without_stdio_envs())
     } else {
         Ok(requested)
     }
