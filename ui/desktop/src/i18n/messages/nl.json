@@ -1881,7 +1881,7 @@
     "defaultMessage": "Dit model verwijderen? Je kunt het later opnieuw downloaden."
   },
   "localInferenceSettings.description": {
-    "defaultMessage": "Download en beheer lokale LLM-modellen, zodat je geen API-sleutels nodig hebt. Zoek op Hugging Face naar GGUF- of MLX-modellen."
+    "defaultMessage": "Download en beheer lokale LLM-modellen, zodat je geen API-sleutels nodig hebt. Zoek op Hugging Face naar GGUF- of SafeTensors-modellen."
   },
   "localInferenceSettings.dismiss": {
     "defaultMessage": "Sluiten"

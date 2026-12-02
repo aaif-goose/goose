@@ -25,6 +25,7 @@ uniffi = [
     "dep:thiserror",
     "dep:anyhow",
     "dep:oi-kit-providers",
+    "oi-kit-providers/local-inference-hf-hub",
     "dep:futures",
     "dep:serde_json",
     "dep:tokio",
