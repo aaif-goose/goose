@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { Button } from '../../../ui/button';
 import {
   Dialog,
@@ -12,6 +12,7 @@ import { ExtensionFormData } from '../utils';
 import EnvVarsSection from './EnvVarsSection';
 import HeadersSection from './HeadersSection';
 import ExtensionConfigFields from './ExtensionConfigFields';
+import ExtensionConnectionTest from './ExtensionConnectionTest';
 import { PlusIcon, Edit, Trash2, AlertTriangle, Info } from 'lucide-react';
 import ExtensionInfoFields from './ExtensionInfoFields';
 import ExtensionTimeoutField from './ExtensionTimeoutField';
@@ -236,7 +237,7 @@ export default function ExtensionModal({
   const handlePendingEnvVarChange = useCallback(
     (hasPending: boolean, envVar: { key: string; value: string } | null) => {
       setHasPendingEnvVars(hasPending);
-      setPendingEnvVar(envVar);
+      setPendingEnvVar(envVar?.key.includes(' ') ? null : envVar);
     },
     []
   );
@@ -283,45 +284,30 @@ export default function ExtensionModal({
     );
   };
 
-  const getFinalHeaders = () => {
-    const finalHeaders = [...formData.headers];
-    if (pendingHeader && pendingHeader.key.trim() !== '' && pendingHeader.value.trim() !== '') {
-      finalHeaders.push({ ...pendingHeader, isEdited: true });
-    }
-    return finalHeaders;
-  };
-
-  const getFinalEnvVars = () => {
-    const finalEnvVars = [...formData.envVars];
-    if (
-      pendingEnvVar &&
-      pendingEnvVar.key.trim() !== '' &&
-      pendingEnvVar.value.trim() !== '' &&
-      !pendingEnvVar.key.includes(' ')
-    ) {
-      finalEnvVars.push({ ...pendingEnvVar, isEdited: true });
-    }
-    return finalEnvVars;
-  };
+  const draft = useMemo(
+    () => ({
+      ...formData,
+      timeout: formData.timeout == null ? undefined : Number(formData.timeout),
+      envVars: pendingEnvVar
+        ? [...formData.envVars, { ...pendingEnvVar, isEdited: true }]
+        : formData.envVars,
+      headers: pendingHeader
+        ? [...formData.headers, { ...pendingHeader, isEdited: true }]
+        : formData.headers,
+    }),
+    [formData, pendingEnvVar, pendingHeader]
+  );
 
   const isHeadersValid = () => {
-    return getFinalHeaders().every(
+    return draft.headers.every(
       ({ key, value }) => (key === '' && value === '') || (key !== '' && value !== '')
     );
   };
 
   const isTimeoutValid = () => {
-    // Check if timeout is not undefined, null, or empty string
-    if (formData.timeout === undefined || formData.timeout === null) {
-      return false;
-    }
-
-    // Convert to number if it's a string
-    const timeoutValue =
-      typeof formData.timeout === 'string' ? Number(formData.timeout) : formData.timeout;
-
-    // Check if it's a valid number (not NaN) and is a positive number
-    return !isNaN(timeoutValue) && timeoutValue > 0;
+    return (
+      draft.timeout === undefined || (Number.isSafeInteger(draft.timeout) && draft.timeout > 0)
+    );
   };
 
   // Form validation
@@ -336,14 +322,8 @@ export default function ExtensionModal({
     setSubmitAttempted(true);
 
     if (isFormValid()) {
-      const finalFormData = {
-        ...formData,
-        envVars: getFinalEnvVars(),
-        headers: getFinalHeaders(),
-      };
-
       // Only store env vars that have been edited (which includes new)
-      const secretPromises = finalFormData.envVars
+      const secretPromises = draft.envVars
         .filter((envVar) => envVar.isEdited)
         .map(({ key, value }) => storeSecret(key, value));
 
@@ -352,15 +332,7 @@ export default function ExtensionModal({
         const results = await Promise.all(secretPromises);
 
         if (results.every((success) => success)) {
-          // Convert timeout to number if needed
-          const dataToSubmit = {
-            ...finalFormData,
-            timeout:
-              typeof finalFormData.timeout === 'string'
-                ? Number(finalFormData.timeout)
-                : finalFormData.timeout,
-          };
-          onSubmit(dataToSubmit);
+          onSubmit(draft);
           onClose();
         } else {
           console.error('Failed to store one or more secrets');
@@ -434,7 +406,7 @@ export default function ExtensionModal({
                 />
                 <div className="mb-4" />
                 <ExtensionTimeoutField
-                  timeout={formData.timeout || 300}
+                  timeout={formData.timeout ?? 300}
                   onChange={(key, value) => setFormData({ ...formData, [key]: value })}
                   submitAttempted={submitAttempted}
                 />
@@ -473,6 +445,16 @@ export default function ExtensionModal({
                     />
                   </div>
                 </>
+              )}
+              {formData.type !== 'builtin' && (
+                <ExtensionConnectionTest
+                  draft={draft}
+                  disabled={
+                    !isFormValid() ||
+                    (hasPendingEnvVars && !pendingEnvVar) ||
+                    (formData.type === 'streamable_http' && hasPendingHeaders && !pendingHeader)
+                  }
+                />
               )}
             </div>
           )}

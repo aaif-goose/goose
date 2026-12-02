@@ -1040,6 +1040,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "Bắt buộc nhập URL điểm cuối"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Kết nối thành công (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Sao chép lỗi"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Kết nối thất bại"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose không thể hoàn tất việc kiểm tra kết nối."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Cần đăng nhập"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Kiểm tra kết nối"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Đang kiểm tra kết nối…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Mô tả"
   },

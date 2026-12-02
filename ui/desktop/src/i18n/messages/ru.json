@@ -1040,6 +1040,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "Требуется URL эндпоинта"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Соединение установлено (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Скопировать ошибку"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Не удалось подключиться"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose не удалось завершить проверку подключения."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Требуется вход"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Проверить подключение"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Проверка подключения…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Описание"
   },

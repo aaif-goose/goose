@@ -595,11 +595,36 @@ export const zGetConfigExtensionsResponse_unstable = z.object({
 });
 
 /**
- * Persist a new extension to the user's global goose config.
+ * Test an MCP connection without saving the configuration or starting OAuth.
+ */
+export const zTestConfigExtensionRequest_unstable = z.object({
+    extension: zGooseExtension,
+    configKey: z.string().nullish(),
+    envOverrides: z.record(z.string(), z.string()).optional()
+});
+
+export const zTestConfigExtensionResponse_unstable = z.union([
+    z.object({
+        status: z.literal('connected'),
+        protocolVersion: z.string()
+    }),
+    z.object({
+        status: z.literal('signInRequired')
+    }),
+    z.object({
+        status: z.literal('failed'),
+        message: z.string()
+    })
+]);
+
+/**
+ * Persist an extension to the user's global goose config.
  */
 export const zAddConfigExtensionRequest_unstable = z.object({
     extension: zGooseExtension,
-    enabled: z.boolean().optional().default(false)
+    enabled: z.boolean().optional().default(false),
+    configKey: z.string().nullish(),
+    updatedEnvKeys: z.array(z.string()).optional()
 });
 
 /**
@@ -2382,6 +2407,7 @@ export const zExtRequest = z.object({
             zSavePromptRequest_unstable,
             zResetPromptRequest_unstable,
             zGetConfigExtensionsRequest_unstable,
+            zTestConfigExtensionRequest_unstable,
             zAddConfigExtensionRequest_unstable,
             zRemoveConfigExtensionRequest_unstable,
             zSetConfigExtensionEnabledRequest_unstable,
@@ -2498,6 +2524,7 @@ export const zExtResponse = z.union([
                 zGetPromptResponse_unstable,
                 zPromptOperationResponse_unstable,
                 zGetConfigExtensionsResponse_unstable,
+                zTestConfigExtensionResponse_unstable,
                 zGetSessionExtensionsResponse_unstable,
                 zListProvidersResponse_unstable,
                 zProviderSupportedModelsListResponse_unstable,

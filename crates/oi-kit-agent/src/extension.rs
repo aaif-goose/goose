@@ -33,9 +33,9 @@ pub fn name_to_key(name: &str) -> String {
 #[derive(Error, Debug)]
 #[error("process quit before initialization: stderr = {stderr}")]
 pub struct ProcessExit {
-    stderr: String,
+    pub(crate) stderr: String,
     #[source]
-    source: Box<ClientInitializeError>,
+    pub(crate) source: Box<ClientInitializeError>,
 }
 
 impl ProcessExit {
