@@ -4,6 +4,7 @@ use goose_acp_types::custom_requests::{SourceEntry, SourceType};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use tracing::warn;
 
@@ -102,21 +103,25 @@ fn should_skip_dir(path: &Path) -> bool {
     )
 }
 
+fn is_dot_prefixed(name: &OsStr) -> bool {
+    name.as_encoded_bytes().starts_with(b".")
+}
+
 fn walk_files_recursively<F, G>(
     dir: &Path,
     visited_dirs: &mut HashSet<PathBuf>,
-    should_descend: &mut G,
+    should_visit_dir: &mut G,
     visit_file: &mut F,
 ) where
     F: FnMut(&Path),
-    G: FnMut(&Path) -> bool,
+    G: FnMut(&Path, &Path) -> bool,
 {
     let canonical_dir = match std::fs::canonicalize(dir) {
         Ok(path) => path,
         Err(_) => return,
     };
 
-    if !visited_dirs.insert(canonical_dir) {
+    if !should_visit_dir(dir, &canonical_dir) || !visited_dirs.insert(canonical_dir) {
         return;
     }
 
@@ -128,9 +133,7 @@ fn walk_files_recursively<F, G>(
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            if should_descend(&path) {
-                walk_files_recursively(&path, visited_dirs, should_descend, visit_file);
-            }
+            walk_files_recursively(&path, visited_dirs, should_visit_dir, visit_file);
         } else if path.is_file() {
             visit_file(&path);
         }
@@ -144,13 +147,22 @@ fn scan_skills_from_dir(
     preserve_path: bool,
     seen: &mut HashSet<String>,
 ) -> Vec<SourceEntry> {
+    let Ok(canonical_root) = dir.canonicalize() else {
+        return Vec::new();
+    };
     let mut skill_files = Vec::new();
     let mut visited_dirs = HashSet::new();
 
     walk_files_recursively(
         dir,
         &mut visited_dirs,
-        &mut |path| !should_skip_dir(path),
+        &mut |path, canonical_path| {
+            path == dir
+                || (!path.file_name().is_some_and(is_dot_prefixed)
+                    && !canonical_path
+                        .strip_prefix(&canonical_root)
+                        .is_ok_and(|relative| relative.iter().any(is_dot_prefixed)))
+        },
         &mut |path| {
             if path.file_name().and_then(|name| name.to_str()) == Some("SKILL.md") {
                 skill_files.push(path.to_path_buf());
@@ -188,7 +200,10 @@ fn scan_skills_from_dir(
                 walk_files_recursively(
                     skill_dir,
                     &mut visited_support_dirs,
-                    &mut |path| !should_skip_dir(path) && !path.join("SKILL.md").is_file(),
+                    &mut |path, _| {
+                        path == skill_dir
+                            || (!should_skip_dir(path) && !path.join("SKILL.md").is_file())
+                    },
                     &mut |path| {
                         if path.file_name().and_then(|n| n.to_str()) != Some("SKILL.md") {
                             if let Ok(relative) = path.strip_prefix(skill_dir) {
@@ -222,6 +237,9 @@ fn scan_skills_from_dir(
 /// Discovery is best-effort: missing or unreadable directories and invalid or
 /// unreadable skills are skipped. Some failures emit tracing warnings; no errors
 /// are returned. An empty result does not distinguish no skills from a failed scan.
+///
+/// The search for `SKILL.md` skips dot-prefixed directories below each root,
+/// including directory symlinks into hidden directories within the resolved root.
 ///
 /// Traversal follows file and directory symlinks, including targets outside a
 /// root. Canonical directory identities prevent cycles. `preserve_path` only
