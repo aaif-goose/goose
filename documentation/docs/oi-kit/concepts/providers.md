@@ -164,7 +164,7 @@ and provider instances. Selecting another decision checkpoint replaces it. Rust
 applications can release it explicitly with `oi_kit_local_inference::evict_model`.
 Chat model residency is managed separately.
 
-In Goose, download the checkpoint with `goose local-models download LiquidAI/d1-2B`.
+In goose, download the checkpoint with `goose local-models download LiquidAI/d1-2B`.
 Set `GOOSE_LOCAL_DECISION_MODEL=LiquidAI/d1-2B` to use it for enabled decision features. This setting is independent of the
 chat provider and model. Enable auto-effort with `GOOSE_AUTO_EFFORT_ENABLED=true`
 or context-relevance observations with `GOOSE_CONTEXT_RELEVANCE_SHADOW=true`.
