@@ -933,6 +933,8 @@ async fn opt_in_reports_setup_failures_and_skips_context_owning_providers() -> R
     assert!(context_relevance_provider(&config, compacting.provider()).is_none());
 
     config.set_param("GOOSE_CONTEXT_RELEVANCE_SHADOW", true)?;
+    #[cfg(not(feature = "local-inference"))]
+    config.set_param("GOOSE_LOCAL_DECISION_MODEL", "LiquidAI/d1-2B")?;
     let unavailable = context_relevance_provider(&config, compacting.provider()).unwrap();
     let request = ContextRelevanceOperation::request(
         "test-model",
@@ -940,6 +942,10 @@ async fn opt_in_reports_setup_failures_and_skips_context_owning_providers() -> R
         0,
         "goal".into(),
         false,
+    );
+    assert_eq!(
+        unavailable.name,
+        oi_kit_providers::typesafe::TYPESAFE_DEFAULT_MODEL
     );
     let error = unavailable
         .provider
@@ -961,7 +967,14 @@ async fn opt_in_reports_setup_failures_and_skips_context_owning_providers() -> R
         config.delete("GOOSE_LOCAL_DECISION_MODEL")?;
     }
     config.set_secret("TYPESAFE_API_KEY", &"test-key")?;
-    assert!(context_relevance_provider(&config, compacting.provider()).is_some());
+    let configured = crate::agents::services::ConfiguredDecisionModel::from_config(
+        &config,
+        ContextRelevanceOperation::timeout(),
+    )?;
+    assert_eq!(
+        configured.name,
+        oi_kit_providers::typesafe::TYPESAFE_DEFAULT_MODEL
+    );
     assert!(context_relevance_provider(&config, context_owning.provider()).is_none());
     Ok(())
 }
