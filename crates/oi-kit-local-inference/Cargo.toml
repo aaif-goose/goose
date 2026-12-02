@@ -78,3 +78,4 @@ rustls = { workspace = true, optional = true }
 
 [dev-dependencies]
 env-lock.workspace = true
+tempfile.workspace = true

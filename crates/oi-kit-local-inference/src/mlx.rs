@@ -146,19 +146,106 @@ mod imp {
         DevicePlan::new(factory.backend_id().as_str(), gpu(factory)?.id).map_err(error)
     }
 
-    pub(crate) fn evaluate_decision(
-        path: &Path,
-        request: oi_kit_provider_types::decision::DecisionRequest,
-    ) -> Result<oi_kit_provider_types::decision::DecisionResponse, ProviderError> {
-        let factory = MlxBackendFactory::default();
-        let plan = ExecutionPlan::fully_resident(device_plan(&factory)?);
-        let model = request.model.clone();
-        let input = crate::decision::input(request);
-        let result = oi_kit_inference::api::decision::evaluate_decisions(
-            &factory, path, None, &input, &plan, None,
-        )
-        .map_err(|err| error(format!("Decision model {model}: {err:#}")))?;
-        crate::decision::response(model, result)
+    pub(crate) enum DecisionModel {
+        Native(Box<dyn oi_kit_inference_architectures::decision_task::BoundDecisionModel>),
+        Refinement(Box<Session>),
+    }
+
+    impl DecisionModel {
+        pub(crate) fn load(path: &Path) -> Result<Self, ProviderError> {
+            use oi_kit_inference_architectures::decision_task::{
+                DecisionBackendFactory, DecisionMedia, PreparedDecisionModel,
+            };
+            let factory = MlxBackendFactory::default();
+            let plan = ExecutionPlan::fully_resident(device_plan(&factory)?);
+            let prepared = PreparedDecisionModel::discover(
+                path,
+                plan.media_companions(),
+                None,
+                DecisionMedia::default(),
+                plan.max_cached_shards(),
+                plan.prepared_checkpoint_cache(),
+            )
+            .map_err(error)?;
+            if let Some(prepared) = prepared {
+                let bound = factory
+                    .bind_decision(prepared, plan.device(), Default::default(), false)
+                    .map_err(error)?;
+                Ok(Self::Native(bound))
+            } else {
+                let loaded = oi_kit_inference::api::LoadedModel::load_execution_plan(
+                    &factory,
+                    path,
+                    &plan,
+                    Default::default(),
+                )
+                .map_err(error)?;
+                Ok(Self::Refinement(Box::new(loaded)))
+            }
+        }
+
+        pub(crate) fn evaluate(
+            &mut self,
+            request: oi_kit_provider_types::decision::DecisionRequest,
+        ) -> Result<oi_kit_provider_types::decision::DecisionResponse, ProviderError> {
+            use oi_kit_inference::api::decision as native;
+            use oi_kit_inference_architectures::decision_task::DecisionInput;
+            let model = request.model.clone();
+            let request = crate::decision::input(request);
+            if request.questions.is_empty()
+                || request.questions.iter().any(|q| q.id.trim().is_empty())
+            {
+                return Err(error(
+                    "Decision requests require questions with nonempty identifiers",
+                ));
+            }
+            let result = match self {
+                Self::Native(bound) => {
+                    let questions: Vec<_> = request
+                        .questions
+                        .iter()
+                        .map(|q| q.question.clone())
+                        .collect();
+                    let mut progress = bound
+                        .start(DecisionInput {
+                            state: request.state.as_deref(),
+                            media: &[],
+                            questions: &questions,
+                            spoken: &[],
+                        })
+                        .map_err(error)?;
+                    let evaluation = loop {
+                        if let Some(result) = progress.advance().map_err(error)? {
+                            break result;
+                        }
+                        if progress.is_finished() {
+                            return Err(error("Decision finished without a result"));
+                        }
+                    };
+                    native::DecisionResponse {
+                        answers: request
+                            .questions
+                            .into_iter()
+                            .zip(evaluation.answers)
+                            .map(|(q, answer)| native::DecisionResult {
+                                id: q.id,
+                                answer,
+                                label_mass: None,
+                            })
+                            .collect(),
+                        input_tokens: evaluation.input_tokens,
+                        generated_tokens: evaluation.generated_tokens,
+                        calibration_sha256: None,
+                    }
+                }
+                Self::Refinement(loaded) => {
+                    let target = loaded.model_mut();
+                    target.reset().map_err(error)?;
+                    native::evaluate_refinement(target, &request).map_err(error)?
+                }
+            };
+            crate::decision::response(model, result)
+        }
     }
 
     fn text_options(settings: &ModelSettings) -> Result<TextModelOptions, ProviderError> {
@@ -779,16 +866,19 @@ mod imp {
         }
     }
 
+    fn error(error: impl std::fmt::Display) -> ProviderError {
+        ProviderError::ExecutionError(format!("oi-kit-inference: {error}"))
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
 
-        fn request() -> (
-            GenerationRequest,
-            tokio::sync::mpsc::Receiver<
-                Result<(Option<Message>, Option<ProviderUsage>), ProviderError>,
-            >,
-        ) {
+        type StreamReceiver = tokio::sync::mpsc::Receiver<
+            Result<(Option<Message>, Option<ProviderUsage>), ProviderError>,
+        >;
+
+        fn request() -> (GenerationRequest, StreamReceiver) {
             let (tx, rx) = tokio::sync::mpsc::channel(16);
             let (reply, _) = mpsc::sync_channel(1);
             (
@@ -887,10 +977,6 @@ mod imp {
             ));
         }
     }
-
-    fn error(error: impl std::fmt::Display) -> ProviderError {
-        ProviderError::ExecutionError(format!("oi-kit-inference: {error}"))
-    }
 }
 
 #[cfg(not(any(
@@ -909,13 +995,18 @@ mod imp {
     use oi_kit_provider_types::errors::ProviderError;
     use std::path::Path;
 
-    pub(crate) fn evaluate_decision(
-        _: &Path,
-        _: oi_kit_provider_types::decision::DecisionRequest,
-    ) -> Result<oi_kit_provider_types::decision::DecisionResponse, ProviderError> {
-        Err(unavailable())
+    pub(crate) struct DecisionModel;
+    impl DecisionModel {
+        pub(crate) fn load(_: &Path) -> Result<Self, ProviderError> {
+            Err(unavailable())
+        }
+        pub(crate) fn evaluate(
+            &mut self,
+            _: oi_kit_provider_types::decision::DecisionRequest,
+        ) -> Result<oi_kit_provider_types::decision::DecisionResponse, ProviderError> {
+            Err(unavailable())
+        }
     }
-
     pub(crate) struct InferenceModel;
 
     fn unavailable() -> ProviderError {
@@ -958,7 +1049,7 @@ mod imp {
 }
 
 pub(crate) use imp::{
-    available_memory_bytes, evaluate_decision, validate_model_directory, InferenceModel,
+    available_memory_bytes, validate_model_directory, DecisionModel, InferenceModel,
 };
 
 #[cfg(feature = "hf-hub")]
