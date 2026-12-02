@@ -1799,6 +1799,9 @@
   "loadingGoose.waiting": {
     "defaultMessage": "gooseが待機中です…"
   },
+  "localInferenceSettings.addLocalFile": {
+    "defaultMessage": "ローカルのGGUFファイルを追加…"
+  },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "このモデルを削除しますか？後で再ダウンロードできます。"
   },
@@ -1832,6 +1835,12 @@
   "localInferenceSettings.loadedInMemory": {
     "defaultMessage": "Loaded in memory"
   },
+  "localInferenceSettings.localFiles": {
+    "defaultMessage": "ローカルファイル"
+  },
+  "localInferenceSettings.locateFile": {
+    "defaultMessage": "ファイルを探す…"
+  },
   "localInferenceSettings.modelSettings": {
     "defaultMessage": "モデル設定"
   },
@@ -1847,11 +1856,23 @@
   "localInferenceSettings.remaining": {
     "defaultMessage": "残り{time}"
   },
+  "localInferenceSettings.removeLocalConfirm": {
+    "defaultMessage": "このファイルをリストから削除しますか？ファイル自体は削除されません。"
+  },
+  "localInferenceSettings.removeLocalFile": {
+    "defaultMessage": "リストから削除"
+  },
   "localInferenceSettings.retry": {
     "defaultMessage": "再試行"
   },
   "localInferenceSettings.title": {
     "defaultMessage": "ローカル推論モデル"
+  },
+  "localInferenceSettings.unavailableModels": {
+    "defaultMessage": "利用不可"
+  },
+  "localInferenceSettings.unavailableNote": {
+    "defaultMessage": "元のパスにファイルが見つかりません。"
   },
   "localInferenceSettings.vision": {
     "defaultMessage": "ビジョン"

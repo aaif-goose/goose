@@ -1799,6 +1799,9 @@
   "loadingGoose.waiting": {
     "defaultMessage": "goose sedang menunggu…"
   },
+  "localInferenceSettings.addLocalFile": {
+    "defaultMessage": "Tambahkan file GGUF lokal…"
+  },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "Hapus model ini? Anda dapat mengunduhnya kembali nanti."
   },
@@ -1832,6 +1835,12 @@
   "localInferenceSettings.loadedInMemory": {
     "defaultMessage": "Loaded in memory"
   },
+  "localInferenceSettings.localFiles": {
+    "defaultMessage": "File lokal"
+  },
+  "localInferenceSettings.locateFile": {
+    "defaultMessage": "Cari lokasi…"
+  },
   "localInferenceSettings.modelSettings": {
     "defaultMessage": "Pengaturan Model"
   },
@@ -1847,11 +1856,23 @@
   "localInferenceSettings.remaining": {
     "defaultMessage": "{time} tersisa"
   },
+  "localInferenceSettings.removeLocalConfirm": {
+    "defaultMessage": "Hapus file ini dari daftar? File tidak akan dihapus dari disk."
+  },
+  "localInferenceSettings.removeLocalFile": {
+    "defaultMessage": "Hapus dari daftar"
+  },
   "localInferenceSettings.retry": {
     "defaultMessage": "Coba Lagi"
   },
   "localInferenceSettings.title": {
     "defaultMessage": "Model Inferensi Lokal"
+  },
+  "localInferenceSettings.unavailableModels": {
+    "defaultMessage": "Tidak tersedia"
+  },
+  "localInferenceSettings.unavailableNote": {
+    "defaultMessage": "File tidak ditemukan di jalur asal."
   },
   "localInferenceSettings.vision": {
     "defaultMessage": "Visi"

@@ -45,6 +45,7 @@ hf-hub = { version = "1.0.0", default-features = false, optional = true }
 rmcp = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tempfile.workspace = true
 tokio = { workspace = true, features = ["fs", "rt-multi-thread", "sync", "time"] }
 tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4", "std"] }
@@ -67,4 +68,3 @@ oi-kit-inference-architectures = { version = "0.1.1", default-features = false, 
 
 [dev-dependencies]
 env-lock.workspace = true
-tempfile.workspace = true

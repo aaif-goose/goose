@@ -1799,6 +1799,9 @@
   "loadingGoose.waiting": {
     "defaultMessage": "goose đang chờ…"
   },
+  "localInferenceSettings.addLocalFile": {
+    "defaultMessage": "Thêm tệp GGUF cục bộ…"
+  },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "Xóa mô hình này? Bạn có thể tải lại sau."
   },
@@ -1832,6 +1835,12 @@
   "localInferenceSettings.loadedInMemory": {
     "defaultMessage": "Loaded in memory"
   },
+  "localInferenceSettings.localFiles": {
+    "defaultMessage": "Tệp cục bộ"
+  },
+  "localInferenceSettings.locateFile": {
+    "defaultMessage": "Tìm tệp…"
+  },
   "localInferenceSettings.modelSettings": {
     "defaultMessage": "Cài đặt mô hình"
   },
@@ -1847,11 +1856,23 @@
   "localInferenceSettings.remaining": {
     "defaultMessage": "Còn lại {time}"
   },
+  "localInferenceSettings.removeLocalConfirm": {
+    "defaultMessage": "Gỡ tệp này khỏi danh sách? Tệp sẽ không bị xóa."
+  },
+  "localInferenceSettings.removeLocalFile": {
+    "defaultMessage": "Gỡ khỏi danh sách"
+  },
   "localInferenceSettings.retry": {
     "defaultMessage": "Thử lại"
   },
   "localInferenceSettings.title": {
     "defaultMessage": "Mô hình suy luận cục bộ"
+  },
+  "localInferenceSettings.unavailableModels": {
+    "defaultMessage": "Không khả dụng"
+  },
+  "localInferenceSettings.unavailableNote": {
+    "defaultMessage": "Không tìm thấy tệp ở đường dẫn ban đầu."
   },
   "localInferenceSettings.vision": {
     "defaultMessage": "Thị giác"
