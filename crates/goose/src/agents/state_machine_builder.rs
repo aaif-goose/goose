@@ -83,9 +83,12 @@ pub(crate) fn context_relevance_provider(
         tracing::error!("Context relevance decision provider setup failed: {error}");
         ConfiguredDecisionModel {
             provider: Arc::new(UnavailableDecisions(error.to_string())),
+            #[cfg(feature = "local-inference")]
             name: config
                 .get_param("GOOSE_LOCAL_DECISION_MODEL")
                 .unwrap_or_else(|_| TYPESAFE_DEFAULT_MODEL.into()),
+            #[cfg(not(feature = "local-inference"))]
+            name: TYPESAFE_DEFAULT_MODEL.into(),
             timeout,
         }
     });

@@ -126,13 +126,13 @@ pub struct ConfiguredDecisionModel {
 
 impl ConfiguredDecisionModel {
     pub(super) fn from_config(config: &Config, timeout: Duration) -> anyhow::Result<Self> {
+        #[cfg(feature = "local-inference")]
         match config.get_param_strict::<String>("GOOSE_LOCAL_DECISION_MODEL") {
             Ok(model) => {
                 anyhow::ensure!(
                     !model.trim().is_empty(),
                     "GOOSE_LOCAL_DECISION_MODEL is empty"
                 );
-                #[cfg(feature = "local-inference")]
                 return Ok(Self {
                     provider: Arc::new(
                         oi_kit_providers::local_inference::LocalInferenceProvider::new()?,
@@ -140,8 +140,6 @@ impl ConfiguredDecisionModel {
                     name: model,
                     timeout: Duration::from_secs(60),
                 });
-                #[cfg(not(feature = "local-inference"))]
-                anyhow::bail!("This build does not include local inference");
             }
             Err(crate::config::ConfigError::NotFound(_)) => {}
             Err(err) => return Err(err.into()),

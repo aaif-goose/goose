@@ -168,7 +168,8 @@ Chat model residency is managed separately.
 
 In goose, download the checkpoint with `goose local-models download LiquidAI/d1-2B`.
 Set `GOOSE_LOCAL_DECISION_MODEL=LiquidAI/d1-2B` to use it for enabled decision features. This setting is independent of the
-chat provider and model. Enable auto-effort with `GOOSE_AUTO_EFFORT_ENABLED=true`
+chat provider and model. Builds without local inference ignore this setting and use
+Typesafe when `TYPESAFE_API_KEY` is configured. Enable auto-effort with `GOOSE_AUTO_EFFORT_ENABLED=true`
 or context-relevance observations with `GOOSE_CONTEXT_RELEVANCE_SHADOW=true`.
 
 See the [local-inference reference](/docs/oi-kit/reference#oi-kit-local-inference)
