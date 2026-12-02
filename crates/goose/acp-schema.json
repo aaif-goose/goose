@@ -6184,10 +6184,6 @@
             "null"
           ]
         },
-        "toolCalling": {
-          "$ref": "#/$defs/LocalInferenceToolCallingMode",
-          "default": "auto"
-        },
         "chatTemplate": {
           "$ref": "#/$defs/LocalInferenceChatTemplate",
           "default": {
@@ -6302,14 +6298,6 @@
             "eta"
           ]
         }
-      ]
-    },
-    "LocalInferenceToolCallingMode": {
-      "type": "string",
-      "enum": [
-        "auto",
-        "force_native",
-        "force_emulated"
       ]
     },
     "LocalInferenceChatTemplate": {

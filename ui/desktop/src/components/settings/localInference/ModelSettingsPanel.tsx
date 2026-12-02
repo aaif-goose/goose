@@ -7,7 +7,6 @@ import {
   type ChatTemplate,
   type ModelSettings,
   type SamplingConfig,
-  type ToolCallingMode,
 } from '../../../acp/local-inference';
 import { defineMessages, useIntl } from '../../../i18n';
 
@@ -116,26 +115,6 @@ const i18n = defineMessages({
     id: 'modelSettingsPanel.presencePenaltyDescription',
     defaultMessage: '0.0 = off',
   },
-  toolCalling: {
-    id: 'modelSettingsPanel.toolCalling',
-    defaultMessage: 'Tool calling',
-  },
-  toolCallingDescription: {
-    id: 'modelSettingsPanel.toolCallingDescription',
-    defaultMessage: 'Choose how local models select native or emulated tool calling',
-  },
-  toolCallingAuto: {
-    id: 'modelSettingsPanel.toolCallingAuto',
-    defaultMessage: 'Auto',
-  },
-  toolCallingForceNative: {
-    id: 'modelSettingsPanel.toolCallingForceNative',
-    defaultMessage: 'Force native',
-  },
-  toolCallingForceEmulated: {
-    id: 'modelSettingsPanel.toolCallingForceEmulated',
-    defaultMessage: 'Force emulated',
-  },
   chatTemplate: {
     id: 'modelSettingsPanel.chatTemplate',
     defaultMessage: 'Chat template',
@@ -180,7 +159,6 @@ const DEFAULT_SETTINGS: ModelSettings = {
   useMlock: false,
   flashAttention: null,
   nThreads: null,
-  toolCalling: 'auto',
   chatTemplate: { type: 'embedded' },
   enableThinking: true,
   visionCapable: false,
@@ -312,7 +290,6 @@ export const ModelSettingsPanel = ({ modelId }: { modelId: string }) => {
       const current = await getModelSettings(modelId);
       setSettings({
         ...current,
-        toolCalling: current.toolCalling ?? 'auto',
         chatTemplate: current.chatTemplate ?? { type: 'embedded' },
       });
     } catch {
@@ -566,17 +543,6 @@ export const ModelSettingsPanel = ({ modelId }: { modelId: string }) => {
       </div>
 
       <div className="space-y-2">
-        <SelectField<ToolCallingMode>
-          label={intl.formatMessage(i18n.toolCalling)}
-          description={intl.formatMessage(i18n.toolCallingDescription)}
-          value={settings.toolCalling ?? 'auto'}
-          options={[
-            { value: 'auto', label: intl.formatMessage(i18n.toolCallingAuto) },
-            { value: 'force_native', label: intl.formatMessage(i18n.toolCallingForceNative) },
-            { value: 'force_emulated', label: intl.formatMessage(i18n.toolCallingForceEmulated) },
-          ]}
-          onChange={(v) => updateField('toolCalling', v)}
-        />
         <SelectField<ChatTemplateMode>
           label={intl.formatMessage(i18n.chatTemplate)}
           value={chatTemplateMode}

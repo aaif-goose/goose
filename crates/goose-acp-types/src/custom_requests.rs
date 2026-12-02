@@ -1926,15 +1926,6 @@ pub struct ProviderInventoryEntryDto {
     pub stale: bool,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum LocalInferenceToolCallingMode {
-    #[default]
-    Auto,
-    ForceNative,
-    ForceEmulated,
-}
-
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LocalInferenceChatTemplate {
@@ -2006,8 +1997,6 @@ pub struct LocalInferenceModelSettingsDto {
     pub flash_attention: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub n_threads: Option<i32>,
-    #[serde(default)]
-    pub tool_calling: LocalInferenceToolCallingMode,
     #[serde(default)]
     pub chat_template: LocalInferenceChatTemplate,
     pub enable_thinking: bool,

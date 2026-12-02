@@ -2273,21 +2273,6 @@
   "modelSettingsPanel.temperature": {
     "defaultMessage": "तापमान"
   },
-  "modelSettingsPanel.toolCalling": {
-    "defaultMessage": "टूल कॉलिंग"
-  },
-  "modelSettingsPanel.toolCallingAuto": {
-    "defaultMessage": "ऑटो"
-  },
-  "modelSettingsPanel.toolCallingDescription": {
-    "defaultMessage": "चुनें कि स्थानीय मॉडल देशी या अनुकरणीय टूल कॉलिंग का चयन कैसे करते हैं"
-  },
-  "modelSettingsPanel.toolCallingForceEmulated": {
-    "defaultMessage": "बल का अनुकरण किया गया"
-  },
-  "modelSettingsPanel.toolCallingForceNative": {
-    "defaultMessage": "बल मूलनिवासी"
-  },
   "modelSettingsPanel.topK": {
     "defaultMessage": "शीर्ष के"
   },

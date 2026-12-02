@@ -2273,21 +2273,6 @@
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Temperatura"
   },
-  "modelSettingsPanel.toolCalling": {
-    "defaultMessage": "Chiamata strumenti"
-  },
-  "modelSettingsPanel.toolCallingAuto": {
-    "defaultMessage": "Automatica"
-  },
-  "modelSettingsPanel.toolCallingDescription": {
-    "defaultMessage": "Scegli come i modelli locali selezionano la chiamata strumenti nativa o emulata"
-  },
-  "modelSettingsPanel.toolCallingForceEmulated": {
-    "defaultMessage": "Forza emulata"
-  },
-  "modelSettingsPanel.toolCallingForceNative": {
-    "defaultMessage": "Forza nativa"
-  },
   "modelSettingsPanel.topK": {
     "defaultMessage": "Top K"
   },

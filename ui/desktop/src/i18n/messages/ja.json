@@ -2273,21 +2273,6 @@
   "modelSettingsPanel.temperature": {
     "defaultMessage": "温度"
   },
-  "modelSettingsPanel.toolCalling": {
-    "defaultMessage": "ツール呼び出し"
-  },
-  "modelSettingsPanel.toolCallingAuto": {
-    "defaultMessage": "自動"
-  },
-  "modelSettingsPanel.toolCallingDescription": {
-    "defaultMessage": "ローカルモデルがネイティブまたはエミュレートされたツール呼び出しを選択する方法を指定"
-  },
-  "modelSettingsPanel.toolCallingForceEmulated": {
-    "defaultMessage": "エミュレートを強制"
-  },
-  "modelSettingsPanel.toolCallingForceNative": {
-    "defaultMessage": "ネイティブを強制"
-  },
   "modelSettingsPanel.topK": {
     "defaultMessage": "Top K"
   },

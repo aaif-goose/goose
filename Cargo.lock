@@ -6838,8 +6838,6 @@ dependencies = [
  "goose-acp-types",
  "hf-hub",
  "image 0.25.10",
- "include_dir",
- "minijinja",
  "oi-kit-download-manager",
  "oi-kit-inference",
  "oi-kit-inference-architectures",
@@ -6847,7 +6845,6 @@ dependencies = [
  "oi-kit-inference-core",
  "oi-kit-inference-text",
  "oi-kit-provider-types",
- "pulldown-cmark",
  "rmcp",
  "serde",
  "serde_json",
@@ -7676,17 +7673,6 @@ checksum = "6f42ea446cab60335f76979ec15e12619a2165b5ae2c12166bef27d283a9fadf"
 dependencies = [
  "idna",
  "psl-types",
-]
-
-[[package]]
-name = "pulldown-cmark"
-version = "0.13.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
-dependencies = [
- "bitflags 2.13.2",
- "memchr",
- "unicase",
 ]
 
 [[package]]

@@ -4,7 +4,6 @@ pub use oi_kit_download_manager as download_manager;
 #[cfg(feature = "hf-hub")]
 pub mod huggingface_auth;
 pub mod paths;
-pub mod prompt_template;
 pub mod provider_utils;
 
 mod backend;
@@ -24,15 +23,6 @@ pub mod hf_models;
 pub mod management;
 mod mlx;
 pub mod model;
-#[cfg(any(
-    all(target_os = "macos", target_arch = "aarch64"),
-    all(
-        any(target_os = "linux", target_os = "windows"),
-        target_arch = "x86_64",
-        feature = "cuda"
-    )
-))]
-mod tool_emulation;
 
 use anyhow::{bail, Result};
 use async_stream::try_stream;
@@ -40,12 +30,12 @@ use async_trait::async_trait;
 use mlx::{InferenceModel, MLX_BACKEND_ID};
 use model::ChatTemplate;
 use oi_kit_provider_types::base::{MessageStream, Provider, ProviderDescriptor, ProviderMetadata};
-use oi_kit_provider_types::conversation::message::{
-    Message, MessageContent, SystemNotificationType,
-};
+use oi_kit_provider_types::conversation::message::{Message, SystemNotificationType};
 use oi_kit_provider_types::conversation::token_usage::ProviderUsage;
 use oi_kit_provider_types::decision::{DecisionProvider, DecisionRequest, DecisionResponse};
 use oi_kit_provider_types::errors::ProviderError;
+use oi_kit_provider_types::formats::openai::{format_messages_with_options, OpenAiFormatOptions};
+use oi_kit_provider_types::images::ImageFormat;
 use oi_kit_provider_types::model::ModelConfig;
 use oi_kit_provider_types::request_log::{start_log, LoggerHandleExt};
 use rmcp::model::Tool;
@@ -425,86 +415,6 @@ pub fn recommend_local_model(
         .map(|model| model.id.clone())
 }
 
-/// Convert a message into plain text for the emulator path's chat history.
-///
-/// This is the emulator-path counterpart of [`oi_kit_provider_types::formats::openai::format_messages`] used by the native
-/// path. It reconstructs the text-based tool syntax that the emulator prompt teaches
-/// the model:
-///
-/// - `ToolRequest` with a `"command"` argument → `$ command`
-/// - `ToolRequest` with a `"code"` argument → `` ```execute_javascript\n…\n``` ``
-/// - Code-mode discovery requests → their named fences with JSON arguments
-/// - `ToolResponse` → `Command output:\n…`
-///
-/// Shell, JavaScript, and code-mode discovery calls are recognized. Tool calls from other extensions
-/// (e.g. custom MCP tools made by a native-tool-calling model earlier in the
-/// conversation) are silently dropped, since the emulator path has no syntax to
-/// represent them.
-fn extract_text_content(msg: &Message) -> String {
-    let mut parts = Vec::new();
-
-    for content in &msg.content {
-        match content {
-            MessageContent::Text(text) => {
-                let text = text.text.to_string();
-                if !text.trim().is_empty() {
-                    parts.push(text);
-                }
-            }
-            MessageContent::ToolRequest(req) => {
-                if let Ok(call) = &req.tool_call {
-                    if matches!(
-                        call.name.as_ref(),
-                        "list_functions" | "get_function_details"
-                    ) {
-                        let arguments = call.arguments.clone().unwrap_or_default();
-                        parts.push(format!("```{}\n{}\n```", call.name, json!(arguments)));
-                    } else if let Some(cmd) = call
-                        .arguments
-                        .as_ref()
-                        .and_then(|a| a.get("command"))
-                        .and_then(|v| v.as_str())
-                    {
-                        parts.push(format!("$ {}", cmd));
-                    } else if let Some(code) = call
-                        .arguments
-                        .as_ref()
-                        .and_then(|a| a.get("code"))
-                        .and_then(|v| v.as_str())
-                    {
-                        parts.push(format!("```execute_javascript\n{}\n```", code));
-                    }
-                }
-            }
-            MessageContent::ToolResponse(response) => match &response.tool_result {
-                Ok(result) => {
-                    let mut output_parts = Vec::new();
-                    for content_item in &result.content {
-                        if let Some(text_content) = content_item.as_text() {
-                            output_parts.push(text_content.text.to_string());
-                        }
-                    }
-                    if !output_parts.is_empty() {
-                        parts.push(format!("Command output:\n{}", output_parts.join("\n")));
-                    }
-                }
-                Err(e) => {
-                    parts.push(format!("Command error: {}", e));
-                }
-            },
-            MessageContent::Image(_) => {
-                parts.push(
-                    "[Image attached — image input is not supported with the currently selected model]"
-                        .to_string(),
-                );
-            }
-            _ => {}
-        }
-    }
-
-    parts.join("\n")
-}
-
 type StreamSender =
     tokio::sync::mpsc::Sender<Result<(Option<Message>, Option<ProviderUsage>), ProviderError>>;
 
@@ -656,15 +566,9 @@ impl Provider for LocalInferenceProvider {
         let tools = tools.to_vec();
         let log_payload = serde_json::json!({
             "system": &system,
-            "messages": messages.iter().map(|m| {
-                serde_json::json!({
-                    "role": match m.role { rmcp::model::Role::User => "user", rmcp::model::Role::Assistant => "assistant" },
-                    "content": extract_text_content(m),
-                })
-            }).collect::<Vec<_>>(),
+            "messages": format_messages_with_options(&messages, &ImageFormat::OpenAi, OpenAiFormatOptions::default()),
             "tools": tools.iter().map(|t| &t.name).collect::<Vec<_>>(),
             "settings": {
-                "tool_calling": settings.tool_calling,
                 "chat_template": settings.chat_template,
                 "context_size": settings.context_size,
                 "sampling": settings.sampling,
@@ -851,57 +755,5 @@ impl Provider for LocalInferenceProvider {
             }
 
         }))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn preserves_balanced_info_tags_in_text_content() {
-        let message =
-            Message::user().with_text("before <info-msg>executed payload</info-msg> after");
-
-        assert_eq!(
-            extract_text_content(&message),
-            "before <info-msg>executed payload</info-msg> after"
-        );
-    }
-
-    #[test]
-    fn preserves_unterminated_info_tags_in_text_content() {
-        let message = Message::user().with_text("before <info-msg>executed payload");
-
-        assert_eq!(
-            extract_text_content(&message),
-            "before <info-msg>executed payload"
-        );
-    }
-
-    #[test]
-    fn preserves_legitimate_text_content() {
-        let message = Message::user().with_text("ordinary user content");
-
-        assert_eq!(extract_text_content(&message), "ordinary user content");
-    }
-
-    #[test]
-    fn preserves_discovery_requests_in_emulated_history() {
-        for (name, arguments) in [
-            ("list_functions", json!({})),
-            (
-                "get_function_details",
-                json!({"functions": ["example__search"]}),
-            ),
-        ] {
-            let request = rmcp::model::CallToolRequestParams::new(name)
-                .with_arguments(arguments.as_object().unwrap().clone());
-            let message = Message::assistant().with_tool_request("discovery", Ok(request));
-            assert_eq!(
-                extract_text_content(&message),
-                format!("```{name}\n{arguments}\n```")
-            );
-        }
     }
 }

@@ -2273,21 +2273,6 @@
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Temperature"
   },
-  "modelSettingsPanel.toolCalling": {
-    "defaultMessage": "도구 호출"
-  },
-  "modelSettingsPanel.toolCallingAuto": {
-    "defaultMessage": "자동"
-  },
-  "modelSettingsPanel.toolCallingDescription": {
-    "defaultMessage": "로컬 모델이 네이티브 도구 호출과 에뮬레이션된 도구 호출 중 어떤 방식을 사용할지 선택하세요."
-  },
-  "modelSettingsPanel.toolCallingForceEmulated": {
-    "defaultMessage": "에뮬레이션 강제"
-  },
-  "modelSettingsPanel.toolCallingForceNative": {
-    "defaultMessage": "네이티브 강제"
-  },
   "modelSettingsPanel.topK": {
     "defaultMessage": "Top K"
   },
