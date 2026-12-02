@@ -70,3 +70,4 @@ oi-kit-inference-architectures = { version = "0.1.1", default-features = false, 
 
 [dev-dependencies]
 env-lock.workspace = true
+tempfile.workspace = true
