@@ -29,6 +29,7 @@ use crate::databricks_auth::{
 use crate::errors::ProviderError;
 use crate::formats::anthropic;
 use crate::formats::openai_responses;
+use crate::gemini_tool_schema;
 use crate::model::ModelConfig;
 use crate::openai_compatible::{handle_status, stream_openai_compat, stream_responses_compat};
 use crate::request_log::{start_log, LoggerHandleExt};
@@ -421,6 +422,7 @@ impl DatabricksV2Provider {
         // `reasoning_effort` for every Gemini model, but it does pass `thinking_config` through.
         // Gemini 1.x and 2.x keep `reasoning_effort` because they don't accept a thinking level.
         if Self::is_gemini_model(&model_config.model_name) {
+            gemini_tool_schema::sanitize_chat_tools(&mut payload);
             let use_thinking_level = !Self::is_budget_thinking_gemini(&model_config.model_name);
             if let Some(object) = payload.as_object_mut() {
                 object.remove("stream_options");
@@ -1508,6 +1510,70 @@ mod tests {
                 .complete(&ModelConfig::new(model), "system", &[], &[])
                 .await
                 .expect("non-Gemini model service should keep stream_options");
+        }
+
+        #[test_case::test_case("system.ai.gemini-4-neon", true ; "gemini")]
+        #[test_case::test_case("system.ai.glm-5-3", false ; "not gemini")]
+        #[tokio::test]
+        async fn gemini_tool_schemas_drop_keys_gemini_rejects(model: &str, cleaned: bool) {
+            let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/ai-gateway/mlflow/v1/chat/completions"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_string(body)
+                        .append_header("content-type", "text/event-stream"),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            let schema = json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                    "types": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+                    "limit": {"type": ["integer", "null"]}
+                }
+            });
+            provider(server.uri())
+                .complete(
+                    &ModelConfig::new(model),
+                    "system",
+                    &[],
+                    &[Tool::new(
+                        "channel_list",
+                        "list channels",
+                        std::sync::Arc::new(schema.as_object().unwrap().clone()),
+                    )],
+                )
+                .await
+                .expect("request should succeed");
+
+            let requests = server.received_requests().await.unwrap();
+            let request: Value = serde_json::from_slice(&requests[0].body).unwrap();
+            let parameters = &request["tools"][0]["function"]["parameters"];
+            if cleaned {
+                assert_eq!(
+                    parameters,
+                    &json!({
+                        "type": "object",
+                        "properties": {
+                            "types": {"type": "array", "items": {"type": "string"}},
+                            "limit": {"type": "integer"}
+                        },
+                        "required": []
+                    })
+                );
+            } else {
+                assert_eq!(parameters["$schema"], schema["$schema"]);
+                assert_eq!(
+                    parameters["properties"]["types"]["uniqueItems"],
+                    json!(true)
+                );
+            }
         }
 
         #[tokio::test]
