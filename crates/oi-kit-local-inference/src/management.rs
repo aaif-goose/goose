@@ -350,8 +350,8 @@ fn local_file_to_dto(path: &str, loaded_model_ids: &HashSet<String>) -> LocalInf
         .unwrap_or_default();
     let quantization = crate::hf_models::parse_quantization_from_filename(&filename);
     let (size_bytes, state) = match p.metadata() {
-        Ok(m) => (m.len(), LocalInferenceDownloadState::Downloaded),
-        Err(_) => (0, LocalInferenceDownloadState::Unavailable),
+        Ok(m) if m.is_file() => (m.len(), LocalInferenceDownloadState::Downloaded),
+        _ => (0, LocalInferenceDownloadState::Unavailable),
     };
     let settings = crate::config_resolver::model_settings(path).unwrap_or_default();
     LocalInferenceModelDto {

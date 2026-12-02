@@ -1799,6 +1799,9 @@
   "loadingGoose.waiting": {
     "defaultMessage": "goose bekliyor…"
   },
+  "localInferenceSettings.addLocalFile": {
+    "defaultMessage": "Yerel GGUF dosyası ekle…"
+  },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "Bu model silinsin mi? Daha sonra tekrar indirebilirsiniz."
   },
@@ -1832,6 +1835,12 @@
   "localInferenceSettings.loadedInMemory": {
     "defaultMessage": "Loaded in memory"
   },
+  "localInferenceSettings.localFiles": {
+    "defaultMessage": "Yerel dosyalar"
+  },
+  "localInferenceSettings.locateFile": {
+    "defaultMessage": "Dosyayı bul…"
+  },
   "localInferenceSettings.modelSettings": {
     "defaultMessage": "Modeli Ayarları"
   },
@@ -1847,11 +1856,23 @@
   "localInferenceSettings.remaining": {
     "defaultMessage": "{time} kaldı"
   },
+  "localInferenceSettings.removeLocalConfirm": {
+    "defaultMessage": "Bu dosya listeden kaldırılsın mı? Dosyanın kendisi silinmez."
+  },
+  "localInferenceSettings.removeLocalFile": {
+    "defaultMessage": "Kaldır"
+  },
   "localInferenceSettings.retry": {
     "defaultMessage": "Yeniden dene"
   },
   "localInferenceSettings.title": {
     "defaultMessage": "Yerel Çıkarım Modelleri"
+  },
+  "localInferenceSettings.unavailableModels": {
+    "defaultMessage": "Kullanılamıyor"
+  },
+  "localInferenceSettings.unavailableNote": {
+    "defaultMessage": "Dosya özgün yolunda bulunamadı."
   },
   "localInferenceSettings.vision": {
     "defaultMessage": "Vizyon"

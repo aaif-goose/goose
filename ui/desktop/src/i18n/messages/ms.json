@@ -1799,6 +1799,9 @@
   "loadingGoose.waiting": {
     "defaultMessage": "goose sedang menunggu…"
   },
+  "localInferenceSettings.addLocalFile": {
+    "defaultMessage": "Tambah fail GGUF setempat…"
+  },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "Padam model ini? Anda boleh memuat turunnya semula kemudian."
   },
@@ -1832,6 +1835,12 @@
   "localInferenceSettings.loadedInMemory": {
     "defaultMessage": "Loaded in memory"
   },
+  "localInferenceSettings.localFiles": {
+    "defaultMessage": "Fail setempat"
+  },
+  "localInferenceSettings.locateFile": {
+    "defaultMessage": "Cari fail…"
+  },
   "localInferenceSettings.modelSettings": {
     "defaultMessage": "Tetapan Model"
   },
@@ -1847,11 +1856,23 @@
   "localInferenceSettings.remaining": {
     "defaultMessage": "{time} berbaki"
   },
+  "localInferenceSettings.removeLocalConfirm": {
+    "defaultMessage": "Alih keluar fail ini daripada senarai? Fail ini tidak akan dipadam."
+  },
+  "localInferenceSettings.removeLocalFile": {
+    "defaultMessage": "Alih keluar"
+  },
   "localInferenceSettings.retry": {
     "defaultMessage": "Cuba semula"
   },
   "localInferenceSettings.title": {
     "defaultMessage": "Model Inferens Tempatan"
+  },
+  "localInferenceSettings.unavailableModels": {
+    "defaultMessage": "Tidak tersedia"
+  },
+  "localInferenceSettings.unavailableNote": {
+    "defaultMessage": "Fail tidak ditemui pada laluan asal."
   },
   "localInferenceSettings.vision": {
     "defaultMessage": "Penglihatan"

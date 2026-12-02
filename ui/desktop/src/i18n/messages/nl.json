@@ -1877,6 +1877,9 @@
   "loadingGoose.waiting": {
     "defaultMessage": "goose wacht…"
   },
+  "localInferenceSettings.addLocalFile": {
+    "defaultMessage": "Lokaal GGUF-bestand toevoegen…"
+  },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "Dit model verwijderen? Je kunt het later opnieuw downloaden."
   },
@@ -1910,6 +1913,12 @@
   "localInferenceSettings.loadedInMemory": {
     "defaultMessage": "In het geheugen geladen"
   },
+  "localInferenceSettings.localFiles": {
+    "defaultMessage": "Lokale bestanden"
+  },
+  "localInferenceSettings.locateFile": {
+    "defaultMessage": "Bestand zoeken…"
+  },
   "localInferenceSettings.modelSettings": {
     "defaultMessage": "Modelinstellingen"
   },
@@ -1925,11 +1934,23 @@
   "localInferenceSettings.remaining": {
     "defaultMessage": "nog {time}"
   },
+  "localInferenceSettings.removeLocalConfirm": {
+    "defaultMessage": "Dit bestand uit de lijst verwijderen? Het bestand zelf blijft behouden."
+  },
+  "localInferenceSettings.removeLocalFile": {
+    "defaultMessage": "Verwijderen"
+  },
   "localInferenceSettings.retry": {
     "defaultMessage": "Opnieuw proberen"
   },
   "localInferenceSettings.title": {
     "defaultMessage": "Lokale modellen"
+  },
+  "localInferenceSettings.unavailableModels": {
+    "defaultMessage": "Niet beschikbaar"
+  },
+  "localInferenceSettings.unavailableNote": {
+    "defaultMessage": "Bestand niet gevonden op het oorspronkelijke pad."
   },
   "localInferenceSettings.vision": {
     "defaultMessage": "Beeld"

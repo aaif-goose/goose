@@ -1877,6 +1877,9 @@
   "loadingGoose.waiting": {
     "defaultMessage": "goose is waiting…"
   },
+  "localInferenceSettings.addLocalFile": {
+    "defaultMessage": "Add local GGUF file..."
+  },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "Delete this model? You can re-download it later."
   },
@@ -1910,6 +1913,12 @@
   "localInferenceSettings.loadedInMemory": {
     "defaultMessage": "Loaded in memory"
   },
+  "localInferenceSettings.localFiles": {
+    "defaultMessage": "Local Files"
+  },
+  "localInferenceSettings.locateFile": {
+    "defaultMessage": "Locate..."
+  },
   "localInferenceSettings.modelSettings": {
     "defaultMessage": "Model Settings"
   },
@@ -1925,11 +1934,23 @@
   "localInferenceSettings.remaining": {
     "defaultMessage": "{time} remaining"
   },
+  "localInferenceSettings.removeLocalConfirm": {
+    "defaultMessage": "Remove this file from the list? The file will not be deleted."
+  },
+  "localInferenceSettings.removeLocalFile": {
+    "defaultMessage": "Remove"
+  },
   "localInferenceSettings.retry": {
     "defaultMessage": "Retry"
   },
   "localInferenceSettings.title": {
     "defaultMessage": "Local Inference Models"
+  },
+  "localInferenceSettings.unavailableModels": {
+    "defaultMessage": "Unavailable"
+  },
+  "localInferenceSettings.unavailableNote": {
+    "defaultMessage": "File not found at original path."
   },
   "localInferenceSettings.vision": {
     "defaultMessage": "Vision"

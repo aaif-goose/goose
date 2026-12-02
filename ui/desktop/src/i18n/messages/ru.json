@@ -1799,6 +1799,9 @@
   "loadingGoose.waiting": {
     "defaultMessage": "goose ждет…"
   },
+  "localInferenceSettings.addLocalFile": {
+    "defaultMessage": "Добавить локальный файл GGUF…"
+  },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "Удалить эту модель? Позже ее можно скачать снова."
   },
@@ -1832,6 +1835,12 @@
   "localInferenceSettings.loadedInMemory": {
     "defaultMessage": "Loaded in memory"
   },
+  "localInferenceSettings.localFiles": {
+    "defaultMessage": "Локальные файлы"
+  },
+  "localInferenceSettings.locateFile": {
+    "defaultMessage": "Найти файл…"
+  },
   "localInferenceSettings.modelSettings": {
     "defaultMessage": "Настройки модели"
   },
@@ -1847,11 +1856,23 @@
   "localInferenceSettings.remaining": {
     "defaultMessage": "осталось {time}"
   },
+  "localInferenceSettings.removeLocalConfirm": {
+    "defaultMessage": "Убрать этот файл из списка? Сам файл не будет удалён."
+  },
+  "localInferenceSettings.removeLocalFile": {
+    "defaultMessage": "Убрать"
+  },
   "localInferenceSettings.retry": {
     "defaultMessage": "Повторить"
   },
   "localInferenceSettings.title": {
     "defaultMessage": "Локальные модели инференса"
+  },
+  "localInferenceSettings.unavailableModels": {
+    "defaultMessage": "Недоступно"
+  },
+  "localInferenceSettings.unavailableNote": {
+    "defaultMessage": "Файл не найден по исходному пути."
   },
   "localInferenceSettings.vision": {
     "defaultMessage": "Зрение"

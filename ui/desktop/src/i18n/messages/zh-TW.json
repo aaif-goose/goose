@@ -1799,6 +1799,9 @@
   "loadingGoose.waiting": {
     "defaultMessage": "goose 正在等待…"
   },
+  "localInferenceSettings.addLocalFile": {
+    "defaultMessage": "新增本機 GGUF 檔案…"
+  },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "要刪除此模型嗎？您之後可以重新下載。"
   },
@@ -1832,6 +1835,12 @@
   "localInferenceSettings.loadedInMemory": {
     "defaultMessage": "Loaded in memory"
   },
+  "localInferenceSettings.localFiles": {
+    "defaultMessage": "本機檔案"
+  },
+  "localInferenceSettings.locateFile": {
+    "defaultMessage": "尋找檔案…"
+  },
   "localInferenceSettings.modelSettings": {
     "defaultMessage": "模型設定"
   },
@@ -1847,11 +1856,23 @@
   "localInferenceSettings.remaining": {
     "defaultMessage": "剩餘 {time}"
   },
+  "localInferenceSettings.removeLocalConfirm": {
+    "defaultMessage": "要從清單中移除此檔案嗎？檔案本身不會被刪除。"
+  },
+  "localInferenceSettings.removeLocalFile": {
+    "defaultMessage": "移除"
+  },
   "localInferenceSettings.retry": {
     "defaultMessage": "重試"
   },
   "localInferenceSettings.title": {
     "defaultMessage": "本機推論模型"
+  },
+  "localInferenceSettings.unavailableModels": {
+    "defaultMessage": "無法使用"
+  },
+  "localInferenceSettings.unavailableNote": {
+    "defaultMessage": "在原始路徑找不到檔案。"
   },
   "localInferenceSettings.vision": {
     "defaultMessage": "視覺"

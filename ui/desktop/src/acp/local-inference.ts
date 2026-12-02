@@ -8,9 +8,7 @@ import type {
 } from '@aaif/goose-acp-client';
 import { getAcpClient } from './acpConnection';
 
-export type LocalModelResponse = LocalInferenceModelDto & {
-  localFilePath?: string | null;
-};
+export type LocalModelResponse = LocalInferenceModelDto;
 export type DownloadProgress = LocalInferenceDownloadProgressDto;
 export type DownloadModelRequest = LocalInferenceModelDownloadRequest_unstable;
 export type HfModelInfo = LocalInferenceHfModelInfoDto;
@@ -104,21 +102,13 @@ export async function listBuiltinChatTemplates(): Promise<string[]> {
   return response.templates;
 }
 
-type RawConn = { conn: { request(method: string, params: unknown): Promise<Record<string, unknown>> } };
-
 export async function registerLocalModel(path: string): Promise<string> {
   const client = await getAcpClient();
-  const response = await (client.goose as unknown as RawConn).conn.request(
-    '_goose/unstable/local-inference/models/register-local',
-    { path }
-  );
-  return response.modelId as string;
+  const response = await client.goose.localInferenceModelsRegisterLocal_unstable({ path });
+  return response.modelId;
 }
 
 export async function unregisterLocalModel(modelId: string): Promise<void> {
   const client = await getAcpClient();
-  await (client.goose as unknown as RawConn).conn.request(
-    '_goose/unstable/local-inference/models/unregister-local',
-    { modelId }
-  );
+  await client.goose.localInferenceModelsUnregisterLocal_unstable({ modelId });
 }

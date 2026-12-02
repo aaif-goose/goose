@@ -1799,6 +1799,9 @@
   "loadingGoose.waiting": {
     "defaultMessage": "goose가 기다리고 있어요…"
   },
+  "localInferenceSettings.addLocalFile": {
+    "defaultMessage": "로컬 GGUF 파일 추가…"
+  },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "이 모델을 삭제하시겠습니까? 나중에 다시 다운로드할 수 있습니다."
   },
@@ -1832,6 +1835,12 @@
   "localInferenceSettings.loadedInMemory": {
     "defaultMessage": "메모리에 로드됨"
   },
+  "localInferenceSettings.localFiles": {
+    "defaultMessage": "로컬 파일"
+  },
+  "localInferenceSettings.locateFile": {
+    "defaultMessage": "파일 찾기…"
+  },
   "localInferenceSettings.modelSettings": {
     "defaultMessage": "모델 설정"
   },
@@ -1847,11 +1856,23 @@
   "localInferenceSettings.remaining": {
     "defaultMessage": "{time} 남음"
   },
+  "localInferenceSettings.removeLocalConfirm": {
+    "defaultMessage": "이 파일을 목록에서 제거하시겠습니까? 파일은 삭제되지 않습니다."
+  },
+  "localInferenceSettings.removeLocalFile": {
+    "defaultMessage": "제거"
+  },
   "localInferenceSettings.retry": {
     "defaultMessage": "다시 시도"
   },
   "localInferenceSettings.title": {
     "defaultMessage": "로컬 추론 모델"
+  },
+  "localInferenceSettings.unavailableModels": {
+    "defaultMessage": "사용할 수 없음"
+  },
+  "localInferenceSettings.unavailableNote": {
+    "defaultMessage": "원래 경로에서 파일을 찾을 수 없습니다."
   },
   "localInferenceSettings.vision": {
     "defaultMessage": "비전"

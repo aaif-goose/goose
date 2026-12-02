@@ -1799,6 +1799,9 @@
   "loadingGoose.waiting": {
     "defaultMessage": "goose इंतज़ार कर रहा है..."
   },
+  "localInferenceSettings.addLocalFile": {
+    "defaultMessage": "स्थानीय GGUF फ़ाइल जोड़ें…"
+  },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "यह मॉडल हटाएं? आप इसे बाद में पुनः डाउनलोड कर सकते हैं."
   },
@@ -1832,6 +1835,12 @@
   "localInferenceSettings.loadedInMemory": {
     "defaultMessage": "Loaded in memory"
   },
+  "localInferenceSettings.localFiles": {
+    "defaultMessage": "स्थानीय फ़ाइलें"
+  },
+  "localInferenceSettings.locateFile": {
+    "defaultMessage": "ढूँढें…"
+  },
   "localInferenceSettings.modelSettings": {
     "defaultMessage": "मॉडल Settings"
   },
@@ -1847,11 +1856,23 @@
   "localInferenceSettings.remaining": {
     "defaultMessage": "{time} शेष"
   },
+  "localInferenceSettings.removeLocalConfirm": {
+    "defaultMessage": "क्या इस फ़ाइल को सूची से हटाएँ? फ़ाइल डिलीट नहीं होगी।"
+  },
+  "localInferenceSettings.removeLocalFile": {
+    "defaultMessage": "हटाएँ"
+  },
   "localInferenceSettings.retry": {
     "defaultMessage": "पुनः प्रयास करें"
   },
   "localInferenceSettings.title": {
     "defaultMessage": "स्थानीय अनुमान मॉडल"
+  },
+  "localInferenceSettings.unavailableModels": {
+    "defaultMessage": "अनुपलब्ध"
+  },
+  "localInferenceSettings.unavailableNote": {
+    "defaultMessage": "फ़ाइल अपने मूल पथ पर नहीं मिली।"
   },
   "localInferenceSettings.vision": {
     "defaultMessage": "दृष्टि"

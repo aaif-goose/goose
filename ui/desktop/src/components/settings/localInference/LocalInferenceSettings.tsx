@@ -1,5 +1,15 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Trash2, X, Settings2, Eye, RefreshCw, Cpu, PowerOff, Plus, FolderOpen } from 'lucide-react';
+import {
+  Trash2,
+  X,
+  Settings2,
+  Eye,
+  RefreshCw,
+  Cpu,
+  PowerOff,
+  Plus,
+  FolderOpen,
+} from 'lucide-react';
 import { Button } from '../../ui/button';
 import { useModelAndProvider } from '../../ModelAndProviderContext';
 import { defineMessages, useIntl } from '../../../i18n';
@@ -12,6 +22,8 @@ import {
   evictLocalModel,
   registerLocalModel,
   unregisterLocalModel,
+  getModelSettings,
+  updateModelSettings,
   type DownloadProgress,
   type DownloadModelRequest,
   type LocalModelResponse,
@@ -20,7 +32,7 @@ import { HuggingFaceModelSearch } from './HuggingFaceModelSearch';
 import { ModelSettingsPanel } from './ModelSettingsPanel';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../ui/dialog';
 import HuggingFaceSignInPrompt from '../auth/HuggingFaceSignInPrompt';
-import { acpSaveDefaults } from '../../../acp/providers';
+import { acpReadDefaults, acpSaveDefaults } from '../../../acp/providers';
 
 const i18n = defineMessages({
   title: {
@@ -418,11 +430,24 @@ export const LocalInferenceSettings = () => {
   };
 
   const handleLocateFile = async (oldModelId: string) => {
-    const filePath = await window.electron.ggufFilePicker();
-    if (!filePath) return;
     try {
-      await registerLocalModel(filePath);
-      await unregisterLocalModel(oldModelId);
+      const filePath = await window.electron.ggufFilePicker();
+      if (!filePath) return;
+
+      const newModelId = await registerLocalModel(filePath);
+      if (newModelId !== oldModelId) {
+        const settings = await getModelSettings(oldModelId);
+        await updateModelSettings(newModelId, settings);
+
+        const { providerId, modelId } = await acpReadDefaults();
+        if (providerId === 'local' && modelId === oldModelId) {
+          await acpSaveDefaults('local', newModelId);
+          await refreshCurrentModelAndProvider();
+        }
+
+        // Keep the old entry available to retry until its settings and selection are saved.
+        await unregisterLocalModel(oldModelId);
+      }
       await loadModels();
     } catch (error) {
       console.error('Failed to locate model:', error);
@@ -432,12 +457,8 @@ export const LocalInferenceSettings = () => {
   const isDownloaded = (model: LocalModelResponse) => model.status.state === 'Downloaded';
 
   const localFileModels = models.filter((m) => m.localFilePath != null);
-  const unavailableModels = localFileModels.filter(
-    (m) => (m.status.state as string) === 'Unavailable'
-  );
-  const downloadedModels = models.filter(
-    (m) => isDownloaded(m) && m.localFilePath == null
-  );
+  const unavailableModels = localFileModels.filter((m) => m.status.state === 'Unavailable');
+  const downloadedModels = models.filter((m) => isDownloaded(m) && m.localFilePath == null);
   const localFileDownloadedModels = localFileModels.filter(isDownloaded);
   const activeDownloadIds = new Set(
     Array.from(downloads.entries())
