@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use rmcp::model::{CallToolResult, JsonObject};
 
 use crate::skills::supporting_files::{
-    open_absolute_directory, open_child_file_for_write, open_or_create_child_directory,
+    open_absolute_directory, open_child_file_for_write, open_child_file_identity,
+    open_or_create_child_directory,
 };
 
 use super::edit::{resolve_path, FileWriteParams};
@@ -23,14 +24,14 @@ pub(crate) struct ApprovedWrite {
 
 impl ApprovedWrite {
     pub(crate) fn capture(path: &str, working_dir: Option<&Path>) -> io::Result<Self> {
-        let destination = resolve_destination(&resolve_path(path, working_dir))?;
+        let destination = resolve_destination(path, working_dir)?;
         let directory = open_absolute_directory(&destination.ancestor)?;
         let existing_file = if destination.exists {
             let name = destination
                 .path
                 .file_name()
                 .ok_or_else(invalid_destination)?;
-            let file = open_child_file_for_write(&directory, name, false)?;
+            let file = open_child_file_identity(&directory, name)?;
             if !file.metadata()?.is_file() {
                 return Err(invalid_destination());
             }
@@ -76,8 +77,7 @@ impl ApprovedWrite {
 
     fn write(&self, path: &str, working_dir: Option<&Path>, content: &[u8]) -> io::Result<bool> {
         let changed = || io::Error::other(EXPIRED_WRITE_APPROVAL);
-        let destination =
-            resolve_destination(&resolve_path(path, working_dir)).map_err(|_| changed())?;
+        let destination = resolve_destination(path, working_dir).map_err(|_| changed())?;
         if destination.path != self.path || destination.exists != self.existing_file.is_some() {
             return Err(changed());
         }
@@ -128,8 +128,18 @@ struct Destination {
     exists: bool,
 }
 
-fn resolve_destination(path: &Path) -> io::Result<Destination> {
-    let mut prefix = path;
+fn resolve_destination(path: &str, working_dir: Option<&Path>) -> io::Result<Destination> {
+    let final_component = path
+        .as_bytes()
+        .rsplit(|byte| std::path::is_separator(char::from(*byte)))
+        .next()
+        .unwrap_or_default();
+    if matches!(final_component, b"" | b"." | b"..") {
+        return Err(invalid_destination());
+    }
+
+    let path = resolve_path(path, working_dir);
+    let mut prefix = path.as_path();
     let mut missing = Vec::new();
     loop {
         match fs::canonicalize(prefix) {
@@ -216,6 +226,39 @@ fn same_file(left: &fs::File, right: &fs::File) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approved_write_rejects_a_missing_directory_path() {
+        let dir = tempfile::tempdir().unwrap();
+        for path in ["reports/", "reports/."] {
+            assert!(matches!(
+                ApprovedWrite::capture(path, Some(dir.path())),
+                Err(error) if error.kind() == io::ErrorKind::InvalidInput
+            ));
+            assert!(!dir.path().join("reports").exists());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn approved_write_keeps_pending_scripts_executable() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("script");
+        let content = "#!/bin/sh\nexit 0\n";
+        fs::write(&path, content)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+
+        let approval = ApprovedWrite::capture("script", Some(dir.path()))?;
+        assert!(approval.existing_file.as_ref().unwrap().set_len(0).is_err());
+        assert!(Command::new(&path).status()?.success());
+        assert_eq!(fs::read_to_string(&path)?, content);
+        assert!(!approval.write("script", Some(dir.path()), b"approved")?);
+        assert_eq!(fs::read(&path)?, b"approved");
+        Ok(())
+    }
 
     #[test]
     fn approved_write_creates_missing_parents() {

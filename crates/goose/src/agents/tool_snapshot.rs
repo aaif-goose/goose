@@ -197,18 +197,39 @@ impl ToolSnapshot {
         }
     }
 
+    fn take_write_approval(&self, request_id: &str) -> Option<WriteApproval> {
+        self.write_approvals
+            .lock()
+            .expect("write approvals unavailable")
+            .remove(request_id)
+    }
+
+    pub(super) fn discard_write_approval(&self, request_id: &str) {
+        drop(self.take_write_approval(request_id));
+    }
+
+    pub(super) fn clear_write_approvals(&self) {
+        self.write_approvals
+            .lock()
+            .expect("write approvals unavailable")
+            .clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_write_approval(&self, request_id: &str) -> bool {
+        self.write_approvals
+            .lock()
+            .expect("write approvals unavailable")
+            .contains_key(request_id)
+    }
+
     fn call_approved_write(
         &self,
         request_id: &str,
         call: &CallToolRequestParams,
         services: &Arc<StateMachineServices>,
     ) -> ToolCallResult {
-        let approval = self
-            .write_approvals
-            .lock()
-            .expect("write approvals unavailable")
-            .remove(request_id);
-        let Some(approval) = approval else {
+        let Some(approval) = self.take_write_approval(request_id) else {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
                 EXPIRED_WRITE_APPROVAL,
             )]))

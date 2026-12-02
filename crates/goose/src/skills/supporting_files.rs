@@ -63,6 +63,42 @@ pub(crate) fn open_or_create_child_directory(
 }
 
 #[cfg(unix)]
+pub(crate) fn open_child_file_identity(
+    directory: &fs::File,
+    name: &std::ffi::OsStr,
+) -> io::Result<fs::File> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let access = libc::O_PATH;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let access = libc::O_RDONLY | libc::O_NONBLOCK;
+
+    open_at(directory, name, access | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+}
+
+#[cfg(windows)]
+pub(crate) fn open_child_file_identity(
+    directory: &fs::File,
+    name: &std::ffi::OsStr,
+) -> io::Result<fs::File> {
+    use ntapi::ntioapi::{
+        FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT,
+    };
+    use winapi::um::winnt::{FILE_READ_ATTRIBUTES, SYNCHRONIZE};
+
+    let file = windows_open_at_with_options(
+        directory,
+        name,
+        FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+        FILE_OPEN,
+        FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+    )?;
+    if windows_metadata_is_reparse_point(&file.metadata()?) {
+        return Err(io::Error::other("write destination is a reparse point"));
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
 pub(crate) fn open_child_file_for_write(
     directory: &fs::File,
     name: &std::ffi::OsStr,
