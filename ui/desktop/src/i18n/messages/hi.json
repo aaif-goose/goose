@@ -1004,6 +1004,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "समापन बिंदु URL आवश्यक है"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "कनेक्शन सफल (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "त्रुटि कॉपी करें"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "कनेक्शन विफल"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose कनेक्शन की जाँच पूरी नहीं कर सका।"
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "साइन इन करना ज़रूरी है"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "कनेक्शन की जाँच करें"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "कनेक्शन की जाँच हो रही है…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "विवरण"
   },

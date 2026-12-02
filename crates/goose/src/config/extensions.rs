@@ -1,5 +1,5 @@
 use super::base::Config;
-use crate::agents::extension::PLATFORM_EXTENSIONS;
+use crate::agents::extension::{Envs, TransportConfig, PLATFORM_EXTENSIONS};
 use crate::agents::ExtensionConfig;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -151,6 +151,108 @@ fn get_extension_by_name_with_config(config: &Config, name: &str) -> Option<Exte
 
 pub fn set_extension(entry: ExtensionEntry) {
     set_extension_with_config(Config::global(), entry);
+}
+
+pub(crate) fn set_extension_preserving_transport_settings(
+    config: &Config,
+    mut entry: ExtensionEntry,
+    config_key: Option<&str>,
+    updated_env_keys: &[&str],
+) {
+    let key = entry.config.key();
+    with_raw_extensions_mapping(config, |_| {
+        if let (Some(config_key), ExtensionConfig::External(transport)) =
+            (config_key, &mut entry.config)
+        {
+            let _ = apply_saved_settings_for_edit(config, transport, config_key, updated_env_keys);
+        }
+        ExtensionMutation::Upsert(key, Box::new(entry))
+    });
+}
+
+pub(crate) fn apply_saved_settings_for_edit(
+    config: &Config,
+    draft: &mut TransportConfig,
+    config_key: &str,
+    updated_env_keys: &[&str],
+) -> Option<TransportConfig> {
+    let name = draft.name();
+    if name_to_key(&name) != config_key {
+        return None;
+    }
+    let mut extensions = get_extensions_map_with_config(config);
+    let entry = extensions.shift_remove(config_key).or_else(|| {
+        extensions
+            .into_values()
+            .find(|entry| entry.config.name() == name)
+    })?;
+    match entry.config {
+        ExtensionConfig::External(saved) if saved.name() == name => {
+            apply_saved_transport_settings(draft, &saved, updated_env_keys);
+            Some(saved)
+        }
+        _ => None,
+    }
+}
+
+fn apply_saved_transport_settings(
+    draft: &mut TransportConfig,
+    saved: &TransportConfig,
+    updated_env_keys: &[&str],
+) {
+    // ACP omits the working directory and legacy inline values. Carry the
+    // latter only when the same target will receive them.
+    let (envs, env_keys, saved_envs, saved_env_keys) = match (draft, saved) {
+        (
+            TransportConfig::Stdio {
+                cmd,
+                args,
+                cwd,
+                envs,
+                env_keys,
+                ..
+            },
+            TransportConfig::Stdio {
+                cmd: saved_cmd,
+                args: saved_args,
+                cwd: saved_cwd,
+                envs: saved_envs,
+                env_keys: saved_env_keys,
+                ..
+            },
+        ) => {
+            cwd.clone_from(saved_cwd);
+            if cmd != saved_cmd || args != saved_args {
+                return;
+            }
+            (envs, env_keys, saved_envs, saved_env_keys)
+        }
+        (
+            TransportConfig::StreamableHttp {
+                uri,
+                socket,
+                envs,
+                env_keys,
+                ..
+            },
+            TransportConfig::StreamableHttp {
+                uri: saved_uri,
+                socket: saved_socket,
+                envs: saved_envs,
+                env_keys: saved_env_keys,
+                ..
+            },
+        ) if uri == saved_uri && socket == saved_socket => {
+            (envs, env_keys, saved_envs, saved_env_keys)
+        }
+        _ => return,
+    };
+    let mut values = saved_envs.get_env();
+    values.retain(|key, _| {
+        let same_reference = env_keys.contains(key) == saved_env_keys.contains(key);
+        same_reference && !updated_env_keys.contains(&key.as_str())
+    });
+    *envs = Envs::new(values);
 }
 
 fn set_extension_with_config(config: &Config, entry: ExtensionEntry) {
@@ -411,6 +513,42 @@ mod tests {
             .as_mapping()
             .unwrap()
             .clone()
+    }
+
+    #[test]
+    fn saving_an_edit_preserves_inherited_transport_settings() {
+        let _env = env_lock::lock_env([("EXTENSIONS", None::<&str>)]);
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("base.yaml");
+        let user = dir.path().join("config.yaml");
+        std::fs::write(
+            &base,
+            "extensions:\n  fixture:\n    cwd: inherited-dir\n    envs: {FIXTURE_VALUE: inherited-value}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &user,
+            "extensions:\n  fixture: {type: stdio, enabled: false, cmd: sh, args: [server.sh]}\n",
+        )
+        .unwrap();
+        let config =
+            Config::new_with_config_paths(vec![base, user], dir.path().join("secrets.yaml"))
+                .unwrap();
+        let before = get_extension_by_name_with_config(&config, "fixture").unwrap();
+        let before = serde_yaml::to_value(before).unwrap();
+        assert_eq!(before["cwd"].as_str(), Some("inherited-dir"));
+        assert_eq!(
+            before["envs"]["FIXTURE_VALUE"].as_str(),
+            Some("inherited-value")
+        );
+
+        let draft = parse_extensions_map(&read_extensions(&config))
+            .shift_remove("fixture")
+            .unwrap();
+        set_extension_preserving_transport_settings(&config, draft, Some("fixture"), &[]);
+
+        let saved = get_extension_by_name_with_config(&config, "fixture").unwrap();
+        assert_eq!(serde_yaml::to_value(saved).unwrap(), before);
     }
 
     fn builtin_entry(name: &str, enabled: bool) -> ExtensionEntry {

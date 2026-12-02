@@ -1,8 +1,16 @@
 import type { ExtensionConfig, ExtensionEntry } from '../types/extensions';
-import type { GooseExtension, GooseExtensionEntry } from '@aaif/goose-acp-client';
+import type {
+  AddConfigExtensionRequest_unstable,
+  GooseExtension,
+  GooseExtensionEntry,
+} from '@aaif/goose-acp-client';
 import { getAcpClient } from './acpConnection';
 
 export type ConfiguredExtensionEntry = ExtensionEntry & { configKey?: string };
+export type AddConfigExtensionOptions = Pick<
+  AddConfigExtensionRequest_unstable,
+  'configKey' | 'updatedEnvKeys'
+>;
 
 export interface ConfiguredExtensionsResponse {
   extensions: ConfiguredExtensionEntry[];
@@ -147,13 +155,30 @@ export function extensionConfigToGooseExtension(config: ExtensionConfig): GooseE
   }
 }
 
-export async function addConfigExtension(config: ExtensionConfig, enabled: boolean): Promise<void> {
+export async function addConfigExtension(
+  config: ExtensionConfig,
+  enabled: boolean,
+  options?: AddConfigExtensionOptions
+): Promise<void> {
   const extension = extensionConfigToGooseExtension(config);
   if (!extension) {
     throw new Error(`Unsupported extension type for ACP: ${config.type}`);
   }
   const client = await getAcpClient();
-  await client.goose.configExtensionsAdd_unstable({ extension, enabled });
+  await client.goose.configExtensionsAdd_unstable({ extension, enabled, ...options });
+}
+
+export async function testConfigExtension(
+  config: ExtensionConfig,
+  envOverrides: Record<string, string>,
+  configKey?: string
+) {
+  const extension = extensionConfigToGooseExtension(config);
+  if (extension?.type !== 'mcp') {
+    throw new Error('Only MCP extensions can be tested');
+  }
+  const client = await getAcpClient();
+  return client.goose.configExtensionsTest_unstable({ extension, envOverrides, configKey });
 }
 
 export async function removeConfigExtension(configKey: string): Promise<void> {

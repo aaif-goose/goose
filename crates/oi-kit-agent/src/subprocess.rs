@@ -80,6 +80,15 @@ pub fn configure_subprocess(command: &mut Command) {
     configure_parent_death_signal(command);
 }
 
+pub(crate) fn spawn_mcp_subprocess(
+    mut command: Command,
+) -> io::Result<(TokioChildProcess, Option<ChildStderr>)> {
+    configure_subprocess(&mut command);
+    TokioChildProcess::builder(command)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+}
+
 #[cfg(target_os = "linux")]
 struct LongLivedSpawnRequest {
     command: Command,
@@ -96,12 +105,9 @@ fn long_lived_spawn_sender() -> io::Result<mpsc::Sender<LongLivedSpawnRequest>> 
         std::thread::Builder::new()
             .name("goose-extension-spawner".to_owned())
             .spawn(move || {
-                while let Ok(mut request) = receiver.recv() {
+                while let Ok(request) = receiver.recv() {
                     let _runtime_guard = request.runtime.enter();
-                    configure_subprocess(&mut request.command);
-                    let result = TokioChildProcess::builder(request.command)
-                        .stderr(std::process::Stdio::piped())
-                        .spawn();
+                    let result = spawn_mcp_subprocess(request.command);
                     let _ = request.response.send(result);
                 }
             })
@@ -134,11 +140,5 @@ pub async fn spawn_long_lived_mcp_subprocess(
     }
 
     #[cfg(not(target_os = "linux"))]
-    {
-        let mut command = command;
-        configure_subprocess(&mut command);
-        TokioChildProcess::builder(command)
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-    }
+    spawn_mcp_subprocess(command)
 }

@@ -1004,6 +1004,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "Uç nokta URL'si gerekli"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Bağlantı başarılı (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Hatayı kopyala"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Bağlantı başarısız"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose bağlantı testini tamamlayamadı."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Oturum açmanız gerekiyor"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Bağlantıyı test et"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Bağlantı test ediliyor…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Açıklama"
   },

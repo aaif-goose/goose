@@ -1,11 +1,18 @@
 use std::collections::HashMap;
+#[cfg(unix)]
+use std::future::Future;
 use std::io::{self, ErrorKind};
 
 use rmcp::model::ProtocolVersion;
 use rmcp::service::ClientInitializeError;
-use rmcp::transport::ConfigureCommandExt;
+#[cfg(unix)]
+use rmcp::service::{RxJsonRpcMessage, TxJsonRpcMessage};
+#[cfg(unix)]
+use rmcp::transport::TokioChildProcess;
+use rmcp::transport::{ConfigureCommandExt, Transport};
+use rmcp::RoleClient;
 use tokio::io::AsyncReadExt;
-use tokio::process::Command;
+use tokio::process::{ChildStderr, Command};
 
 use super::ExtensionHost;
 use crate::extension::{ExtensionError, ExtensionResult, ProcessExit};
@@ -13,6 +20,8 @@ use crate::mcp::client::{ConnectContext, McpClient};
 use crate::mcp::container::Container;
 use crate::mcp::malware_check;
 use crate::subprocess::spawn_long_lived_mcp_subprocess;
+#[cfg(unix)]
+use crate::subprocess::spawn_mcp_subprocess;
 
 pub(super) async fn connect<C: super::ExtensionSpec>(
     host: &dyn ExtensionHost<C>,
@@ -20,6 +29,7 @@ pub(super) async fn connect<C: super::ExtensionSpec>(
     args: &[String],
     envs: HashMap<String, String>,
     container: Option<&Container>,
+    probe: bool,
     mut ctx: ConnectContext,
 ) -> ExtensionResult<McpClient> {
     malware_check::deny_if_malicious_cmd_args(cmd, args).await?;
@@ -47,7 +57,7 @@ pub(super) async fn connect<C: super::ExtensionSpec>(
         command
     };
 
-    let result = spawn(make_command(), ctx.clone()).await;
+    let result = spawn_command(make_command(), ctx.clone(), probe).await;
     let Err(ExtensionError::ProcessExit(error)) = &result else {
         return result;
     };
@@ -59,7 +69,12 @@ pub(super) async fn connect<C: super::ExtensionSpec>(
 
     tracing::debug!(%cmd, "MCP stdio closed during discovery, restarting with legacy initialize");
     ctx.capabilities.protocol_version = Some(ProtocolVersion::V_2025_11_25);
-    spawn(make_command(), ctx).await.map_err(|retry| {
+    let retry = spawn_command(make_command(), ctx, probe).await;
+    if probe {
+        // Keep the structured error so the connection test can redact the diagnostic.
+        return retry;
+    }
+    retry.map_err(|retry| {
         ExtensionError::StartFailed(format!(
             "MCP stdio discovery failed ({error}). Restart with legacy initialize failed ({retry})"
         ))
@@ -109,7 +124,15 @@ pub fn docker_exec(
     })
 }
 
-pub async fn spawn(mut command: Command, ctx: ConnectContext) -> ExtensionResult<McpClient> {
+pub async fn spawn(command: Command, ctx: ConnectContext) -> ExtensionResult<McpClient> {
+    spawn_command(command, ctx, false).await
+}
+
+async fn spawn_command(
+    mut command: Command,
+    ctx: ConnectContext,
+    probe: bool,
+) -> ExtensionResult<McpClient> {
     if ctx.working_dir.is_dir() {
         tracing::info!(
             "Setting MCP process working directory: {:?}",
@@ -123,8 +146,27 @@ pub async fn spawn(mut command: Command, ctx: ConnectContext) -> ExtensionResult
         );
     }
 
-    let (transport, mut stderr) = spawn_long_lived_mcp_subprocess(command).await?;
-    let mut stderr = stderr.take().ok_or_else(|| {
+    if probe {
+        // The probe runtime can exit before rmcp's asynchronous reap runs.
+        command.kill_on_drop(true);
+    }
+    #[cfg(unix)]
+    if probe {
+        // The probe owns its runtime thread, so spawn and attach cleanup there
+        // before a timeout can drop the connection future.
+        let (child, stderr) = spawn_mcp_subprocess(command)?;
+        return connect_transport(ProbeTransport(child), stderr, ctx).await;
+    }
+    let (transport, stderr) = spawn_long_lived_mcp_subprocess(command).await?;
+    connect_transport(transport, stderr, ctx).await
+}
+
+async fn connect_transport(
+    transport: impl Transport<RoleClient, Error = io::Error> + 'static,
+    stderr: Option<ChildStderr>,
+    ctx: ConnectContext,
+) -> ExtensionResult<McpClient> {
+    let mut stderr = stderr.ok_or_else(|| {
         ExtensionError::SetupError("failed to attach child process stderr".to_owned())
     })?;
 
@@ -140,5 +182,47 @@ pub async fn spawn(mut command: Command, ctx: ConnectContext) -> ExtensionResult
             Ok(stderr_content) => ProcessExit::new(stderr_content, error).into(),
             Err(e) => e.into(),
         }),
+    }
+}
+
+#[cfg(unix)]
+struct ProbeTransport(TokioChildProcess);
+
+#[cfg(unix)]
+impl ProbeTransport {
+    fn terminate_group(&self) {
+        if let Some(pid) = self.0.id() {
+            // SAFETY: the unreaped child owns the group created by configure_subprocess.
+            unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ProbeTransport {
+    fn drop(&mut self) {
+        self.terminate_group();
+    }
+}
+
+#[cfg(unix)]
+impl Transport<RoleClient> for ProbeTransport {
+    type Error = io::Error;
+
+    fn send(
+        &mut self,
+        item: TxJsonRpcMessage<RoleClient>,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send + 'static {
+        self.0.send(item)
+    }
+
+    fn receive(&mut self) -> impl Future<Output = Option<RxJsonRpcMessage<RoleClient>>> + Send {
+        self.0.receive()
+    }
+
+    fn close(&mut self) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        // The probe's shutdown deadline leaves Drop to kill a stalled group
+        // before rmcp falls back to terminating the launcher.
+        self.0.close()
     }
 }

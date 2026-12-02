@@ -1004,6 +1004,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "エンドポイントURLは必須です"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "接続に成功しました（MCP {version}）"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "エラーをコピー"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "接続に失敗しました"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose は接続テストを完了できませんでした。"
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "サインインが必要です"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "接続をテスト"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "接続をテスト中…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "説明"
   },

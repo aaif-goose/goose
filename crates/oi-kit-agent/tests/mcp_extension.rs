@@ -392,6 +392,36 @@ async fn checks_stdio_handshake(mode: &str, expected: &[&str], restarts: bool) -
     Ok(())
 }
 
+async fn retries_legacy_stdio_handshake_in_probe() -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let trace_path = scratch.path().join("requests.txt");
+    let config = ExtensionConfig::stdio(
+        "fixture".to_owned(),
+        std::env::current_exe()?.to_string_lossy().into_owned(),
+        String::new(),
+        15u64,
+    )
+    .with_args([HANDSHAKE_SERVER_FLAG, "exit", trace_path.to_str().unwrap()]);
+    let client = ClientContext::new("oi-kit-agent-test", "1.0.0");
+    let manager = Arc::new(ExtensionManager::new(
+        Arc::new(Host),
+        Arc::new(ActionRequiredManager::new()),
+        client.clone(),
+    ));
+
+    let version = manager.test_connection(&config, &client, false).await?;
+    assert_eq!(version, ProtocolVersion::V_2025_11_25);
+
+    let trace = fs::read_to_string(trace_path)?;
+    let (pids, methods): (Vec<_>, Vec<_>) = trace
+        .lines()
+        .map(|line| line.split_once(' ').unwrap())
+        .unzip();
+    assert_eq!(methods, ["server/discover", "initialize"]);
+    assert_ne!(pids[0], pids[1]);
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -418,6 +448,8 @@ async fn main() -> Result<()> {
         println!("test stdio_handshake_modern ... ok");
         checks_stdio_handshake("failed-restart", &["server/discover", "initialize"], true).await?;
         println!("test stdio_handshake_failed-restart ... ok");
+        retries_legacy_stdio_handshake_in_probe().await?;
+        println!("test retries_legacy_stdio_handshake_in_probe ... ok");
         Ok::<(), anyhow::Error>(())
     })
     .await??;
