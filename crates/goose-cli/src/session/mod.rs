@@ -1395,6 +1395,7 @@ impl CliSession {
         let cancel_token_clone = cancel_token.clone();
         let mut markdown_buffer = streaming_buffer::MarkdownBuffer::new();
         let mut prompted_credits_urls: HashSet<String> = HashSet::new();
+        let mut has_prompted_elicitation = false;
         let mut thinking_header_shown = false;
         let mut output_limit = OutputTokenLimitTracker::default();
         let run_started = Instant::now();
@@ -1476,7 +1477,7 @@ impl CliSession {
                                     }
                                     break;
                                 }
-                            } else if let Some((elicitation_id, elicitation_message, schema)) = find_elicitation_request(&message) {
+                            } else if let Some(request) = find_elicitation_request(&message) {
                                 if !interactive {
                                     // Non-interactive/headless mode: cannot collect user input
                                     tracing::warn!(
@@ -1497,9 +1498,8 @@ impl CliSession {
                                     &mut self.messages,
                                     &session_config,
                                     &cancel_token_clone,
-                                    elicitation_id,
-                                    elicitation_message,
-                                    schema,
+                                    request,
+                                    &mut has_prompted_elicitation,
                                 ).await {
                                     Ok(false) => {}
                                     Ok(true) => {
@@ -2386,10 +2386,10 @@ async fn prompt_elicitation(
     messages: &mut Conversation,
     session: &SessionConfig,
     cancel_token: &CancellationToken,
-    request_id: String,
-    message: String,
-    schema: Value,
+    request: (String, String, Value),
+    has_prompted_elicitation: &mut bool,
 ) -> Result<bool> {
+    let (request_id, message, schema) = request;
     let Some(pending) = goose::elicitation::pending_elicitation(
         &services.session_manager,
         &session.id,
@@ -2404,7 +2404,14 @@ async fn prompt_elicitation(
         ProgramStatus::Blocked(BlockedKind::Question),
         Some(&message),
     );
-    let input = elicitation::collect_pending_input(&pending, message, schema, cancel_token).await;
+    let input = elicitation::collect_pending_input(
+        &pending,
+        message,
+        schema,
+        cancel_token,
+        has_prompted_elicitation,
+    )
+    .await;
     program_status::report(ProgramStatus::Working, None);
     let Some(input) = input? else {
         output::render_text(

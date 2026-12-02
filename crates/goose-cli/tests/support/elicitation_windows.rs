@@ -81,7 +81,7 @@ fn pipe_terminal_child() {
         "required": ["answer"]
     });
     let collect = |cancel: &CancellationToken| {
-        collect_elicitation_input("Calendar", "", &schema, cancel).unwrap()
+        collect_elicitation_input("Calendar", "", &schema, cancel, false).unwrap()
     };
     let first = collect(&CancellationToken::new());
     assert_eq!(first.action, ElicitationAction::Accept);

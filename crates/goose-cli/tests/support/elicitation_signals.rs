@@ -269,13 +269,20 @@ async fn finished_request_child(single_select: bool, cancel: bool) {
     let [((first_id, message, schema), _first_stream, first), ((next_id, next_message, next_schema), _next_stream, next)] =
         requests.try_into().ok().unwrap();
     let token = CancellationToken::new();
+    let mut has_prompted_elicitation = false;
     let pending = manager
         .pending_elicitation("session", &first_id)
         .await
         .unwrap();
-    let input = collect_pending_input(&pending, message, schema, &token)
-        .await
-        .unwrap();
+    let input = collect_pending_input(
+        &pending,
+        message,
+        schema,
+        &token,
+        &mut has_prompted_elicitation,
+    )
+    .await
+    .unwrap();
     if cancel {
         let input = input.unwrap();
         assert_eq!(input.action, ElicitationAction::Cancel);
@@ -298,10 +305,16 @@ async fn finished_request_child(single_select: bool, cancel: bool) {
         .pending_elicitation("session", &next_id)
         .await
         .unwrap();
-    let input = collect_pending_input(&pending, next_message, next_schema, &token)
-        .await
-        .unwrap()
-        .unwrap();
+    let input = collect_pending_input(
+        &pending,
+        next_message,
+        next_schema,
+        &token,
+        &mut has_prompted_elicitation,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(input.action, ElicitationAction::Accept);
     let response = ElicitationOutcome::Accept(serde_json::to_value(input.user_data).unwrap());
     manager
@@ -317,6 +330,100 @@ async fn finished_request_child(single_select: bool, cancel: bool) {
         )
     );
     println!("SECOND_REQUEST_ANSWERED");
+}
+
+#[test]
+fn successful_forms_wait_for_fresh_input_and_preserve_next_chat() {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "session::elicitation::signal_tests::signal_child",
+            "--nocapture",
+        ])
+        .env(CHILD_MODE, "accepted-handoff")
+        .env("NO_COLOR", "1")
+        .stdout(Stdio::piped());
+    let (mut child, mut input) = spawn_terminal(command, true);
+    let mut output = child.0.stdout.take().unwrap();
+
+    wait_for(&mut input, "Requested by: Calendar");
+    wait_for(&mut input, "answer: ");
+    input
+        .write_all(b"calendar answer\nstale pasted line\n")
+        .unwrap();
+
+    wait_for(&mut input, "Requested by: Notes");
+    wait_for(&mut input, "answer: ");
+    input.write_all(b"notes answer\nnext chat\n").unwrap();
+
+    wait_for(&mut output, "NEXT_INPUT_PRESERVED");
+    wait_for_child(&mut child);
+}
+
+async fn accepted_handoff_child() {
+    use serde_json::json;
+
+    let manager = Arc::new(ActionRequiredManager::new());
+    let schema = json!({"type": "object", "properties": {"answer": {"type": "string"}}});
+    let mut requests = Vec::new();
+    for (requester, expected) in [("Calendar", "calendar answer"), ("Notes", "notes answer")] {
+        let mut stream = manager
+            .register_action_required_stream("session".into(), requester.into())
+            .await;
+        let waiter = tokio::spawn({
+            let manager = Arc::clone(&manager);
+            let schema = schema.clone();
+            async move {
+                manager
+                    .request_and_wait(
+                        "session".into(),
+                        requester.into(),
+                        String::new(),
+                        schema,
+                        Duration::from_secs(10),
+                    )
+                    .await
+            }
+        });
+        let event = stream.recv().await.unwrap();
+        let (id, message, schema) = crate::session::find_elicitation_request(&event).unwrap();
+        let mut pending = manager.pending_elicitation("session", &id).await.unwrap();
+        pending.requester = Some(requester.into());
+        requests.push((id, message, schema, pending, stream, waiter, expected));
+    }
+
+    let token = CancellationToken::new();
+    let mut has_prompted_elicitation = false;
+    for (id, message, schema, pending, _stream, waiter, expected) in requests {
+        let input = collect_pending_input(
+            &pending,
+            message,
+            schema,
+            &token,
+            &mut has_prompted_elicitation,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(input.action, ElicitationAction::Accept);
+        let response = ElicitationOutcome::Accept(serde_json::to_value(input.user_data).unwrap());
+        manager
+            .claim_response("session", &id)
+            .await
+            .unwrap()
+            .submit(response)
+            .unwrap();
+        assert_eq!(
+            waiter.await.unwrap().unwrap(),
+            ElicitationOutcome::Accept(json!({"answer": expected})),
+        );
+    }
+    assert_eq!(
+        read_line_from(&mut io::stdin().lock()).unwrap().as_deref(),
+        Some("next chat"),
+    );
+    println!("NEXT_INPUT_PRESERVED");
 }
 
 #[test_case(false; "free text")]
@@ -369,7 +476,8 @@ fn signal_child() {
             serde_json::json!({"properties": {"choice": {"type": "string"}}})
         };
         let input =
-            collect_elicitation_input("Calendar", "", &schema, &CancellationToken::new()).unwrap();
+            collect_elicitation_input("Calendar", "", &schema, &CancellationToken::new(), false)
+                .unwrap();
         assert_eq!(input.action, ElicitationAction::Cancel);
         assert!(input.user_data.is_empty());
         println!("DISCONNECTED_WITHOUT_ANSWERS");
@@ -381,6 +489,10 @@ fn signal_child() {
         .build()
         .unwrap();
     runtime.block_on(async {
+        if mode == "accepted-handoff" {
+            accepted_handoff_child().await;
+            return;
+        }
         if mode.starts_with("expire-") || mode == "cancel-select" {
             finished_request_child(mode.ends_with("-select"), mode == "cancel-select").await;
             return;
@@ -388,7 +500,7 @@ fn signal_child() {
         let token = CancellationToken::new();
         if mode == "reject" {
             let schema = serde_json::json!({"properties": {"answer": {"type": "string"}}});
-            let error = collect_elicitation_input("Calendar", "", &schema, &token)
+            let error = collect_elicitation_input("Calendar", "", &schema, &token, false)
                 .err()
                 .unwrap();
             assert_eq!(error.kind(), io::ErrorKind::NotConnected);
@@ -424,7 +536,7 @@ fn signal_child() {
             assert!(!io::stdin().lock().fill_buf().unwrap().is_empty());
         }
         let flags = unsafe { libc::fcntl(0, libc::F_GETFL) };
-        let result = collect_elicitation_input("Calendar", "", &schema, &token).unwrap();
+        let result = collect_elicitation_input("Calendar", "", &schema, &token, false).unwrap();
         assert_eq!(unsafe { libc::fcntl(0, libc::F_GETFL) }, flags);
         if mode == "complete" {
             assert_eq!(result.action, ElicitationAction::Accept);

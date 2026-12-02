@@ -41,7 +41,9 @@ pub async fn collect_pending_input(
     message: String,
     schema: Value,
     turn_cancel: &CancellationToken,
+    has_prompted_elicitation: &mut bool,
 ) -> anyhow::Result<Option<ElicitationInput>> {
+    let require_fresh_input = *has_prompted_elicitation;
     let input_cancel = turn_cancel.child_token();
     let _cancel_on_drop = input_cancel.clone().drop_guard();
     let mut task = tokio::task::spawn_blocking({
@@ -52,7 +54,14 @@ pub async fn collect_pending_input(
                 return Ok(None);
             }
             let requester = pending.requester.as_deref().unwrap_or("Unknown ACP server");
-            collect_elicitation_input(requester, &message, &schema, &input_cancel).map(Some)
+            collect_elicitation_input(
+                requester,
+                &message,
+                &schema,
+                &input_cancel,
+                require_fresh_input,
+            )
+            .map(Some)
         }
     });
     let input = tokio::select! {
@@ -62,6 +71,7 @@ pub async fn collect_pending_input(
             task.await??
         }
     };
+    *has_prompted_elicitation |= input.is_some();
     if !pending.is_active() {
         if input.is_some() {
             discard_pending_input()?;
@@ -76,6 +86,7 @@ pub fn collect_elicitation_input(
     message: &str,
     schema: &Value,
     cancel_token: &CancellationToken,
+    require_fresh_input: bool,
 ) -> io::Result<ElicitationInput> {
     if cancel_token.is_cancelled() {
         return Ok(cancelled_input());
@@ -90,7 +101,14 @@ pub fn collect_elicitation_input(
         ));
     }
     let term = terminal::output();
-    let input = collect_elicitation_input_inner(&term, requester, message, schema, cancel_token);
+    let input = collect_elicitation_input_inner(
+        &term,
+        requester,
+        message,
+        schema,
+        cancel_token,
+        require_fresh_input,
+    );
     if terminal::input_closed()? {
         return Ok(cancelled_input());
     }
@@ -120,6 +138,7 @@ fn collect_elicitation_input_inner(
     message: &str,
     schema: &Value,
     cancel_token: &CancellationToken,
+    require_fresh_input: bool,
 ) -> io::Result<ElicitationInput> {
     term.write_line(&format!("\nRequested by: {}", display_field(requester)))?;
     if !message.is_empty() {
@@ -128,6 +147,10 @@ fn collect_elicitation_input_inner(
         term.write_line(&style(message).cyan().to_string())?;
     }
     term.flush()?;
+    if require_fresh_input {
+        // Wait until another form takes ownership so a completed form can leave typeahead for chat.
+        discard_pending_input()?;
+    }
 
     let properties = schema.get("properties").and_then(|p| p.as_object());
 
@@ -600,7 +623,7 @@ mod tests {
     fn cancelled_token_never_collects_answers(schema: Value) {
         let token = CancellationToken::new();
         token.cancel();
-        let result = collect_elicitation_input("Calendar", "", &schema, &token).unwrap();
+        let result = collect_elicitation_input("Calendar", "", &schema, &token, false).unwrap();
         assert_eq!(result.action, ElicitationAction::Cancel);
         assert!(result.user_data.is_empty());
     }
