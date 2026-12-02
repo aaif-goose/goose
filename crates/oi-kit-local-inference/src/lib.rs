@@ -8,6 +8,15 @@ pub mod prompt_template;
 pub mod provider_utils;
 
 mod backend;
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(
+        any(target_os = "linux", target_os = "windows"),
+        target_arch = "x86_64",
+        feature = "cuda"
+    )
+))]
+mod decision;
 #[cfg(feature = "hf-hub")]
 pub mod hf_models;
 #[cfg(feature = "hf-hub")]
@@ -34,6 +43,7 @@ use oi_kit_provider_types::conversation::message::{
     Message, MessageContent, SystemNotificationType,
 };
 use oi_kit_provider_types::conversation::token_usage::ProviderUsage;
+use oi_kit_provider_types::decision::{DecisionProvider, DecisionRequest, DecisionResponse};
 use oi_kit_provider_types::errors::ProviderError;
 use oi_kit_provider_types::model::ModelConfig;
 use oi_kit_provider_types::request_log::{start_log, LoggerHandleExt};
@@ -214,7 +224,7 @@ fn has_extension(path: &Path, extension: &str) -> bool {
         .is_some_and(|value| value.eq_ignore_ascii_case(extension))
 }
 
-fn is_mlx_model_directory(path: &Path) -> Result<bool> {
+fn is_safetensors_model_directory(path: &Path) -> Result<bool> {
     if !path.join("config.json").is_file() || !path.join("tokenizer.json").is_file() {
         return Ok(false);
     }
@@ -241,28 +251,26 @@ fn explicit_model_path(model_id: &str) -> Result<Option<PathBuf>> {
         return Ok(Some(path));
     }
 
-    let mlx_directory = if path.is_dir() {
+    let model_directory = if path.is_dir() {
         Some(path.as_path())
     } else if path.is_file() && has_extension(&path, "safetensors") {
         path.parent()
     } else {
         None
     };
-    if let Some(directory) = mlx_directory {
-        if is_mlx_model_directory(directory)? {
-            mlx::validate_model_directory(directory)
-                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    if let Some(directory) = model_directory {
+        if is_safetensors_model_directory(directory)? {
             return Ok(Some(directory.to_path_buf()));
         }
     }
 
     bail!(
-        "Unsupported local model path '{}': expected a GGUF file or an MLX directory containing config.json, tokenizer.json, and SafeTensors weights",
+        "Unsupported local model path '{}': expected a GGUF file or a model directory containing config.json, tokenizer.json, and SafeTensors weights",
         path.display()
     )
 }
 
-async fn resolve_draft_model_path(model_id: &str) -> Result<Option<PathBuf>> {
+async fn resolve_local_artifact(model_id: &str) -> Result<Option<PathBuf>> {
     if let Some(explicit) = explicit_model_path(model_id)? {
         return Ok(Some(explicit));
     }
@@ -316,7 +324,7 @@ async fn resolve_loaded_model_path(model_id: &str) -> Result<Option<ResolvedMode
     let draft_model = configured_draft_model(model_id, &settings);
     if draft_model != resolved.settings.draft_model {
         resolved.draft_model_path = if let Some(draft_model) = &draft_model {
-            resolve_draft_model_path(draft_model).await?
+            resolve_local_artifact(draft_model).await?
         } else {
             None
         };
@@ -331,12 +339,15 @@ async fn resolve_loaded_model_path(model_id: &str) -> Result<Option<ResolvedMode
 
 async fn resolve_model_path(model_id: &str) -> Result<Option<ResolvedModelPaths>> {
     if let Some(explicit) = explicit_model_path(model_id)? {
+        if explicit.is_dir() {
+            mlx::validate_model_directory(&explicit).map_err(anyhow::Error::msg)?;
+        }
         let mut settings = config_resolver::model_settings(model_id)?;
         settings.vision_capable = false;
         settings.mmproj_size_bytes = 0;
         let draft_model = configured_draft_model(model_id, &settings);
         let draft_model_path = if let Some(draft_model) = &draft_model {
-            resolve_draft_model_path(draft_model).await?
+            resolve_local_artifact(draft_model).await?
         } else {
             None
         };
@@ -503,6 +514,10 @@ pub struct LocalInferenceProvider {
 
 impl LocalInferenceProvider {
     pub async fn from_env() -> Result<Self> {
+        Self::new()
+    }
+
+    pub fn new() -> Result<Self> {
         if let Some(reason) = mlx::unavailable_reason() {
             bail!(reason);
         }
@@ -514,6 +529,33 @@ impl LocalInferenceProvider {
     }
 }
 
+#[async_trait]
+impl DecisionProvider for LocalInferenceProvider {
+    async fn create_decision(
+        &self,
+        request: &DecisionRequest,
+    ) -> Result<DecisionResponse, ProviderError> {
+        let path = resolve_local_artifact(&request.model)
+            .await
+            .map_err(|err| ProviderError::ExecutionError(err.to_string()))?
+            .ok_or_else(|| {
+                ProviderError::ExecutionError(format!(
+                    "Local decision model not found: {}",
+                    request.model
+                ))
+            })?;
+        static DECISION_LOCK: Mutex<()> = Mutex::const_new(());
+        let guard = DECISION_LOCK.lock().await;
+        let request = request.clone();
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            mlx::evaluate_decision(&path, request)
+        })
+        .await
+        .map_err(|err| ProviderError::ExecutionError(err.to_string()))?
+    }
+}
+
 impl ProviderDescriptor for LocalInferenceProvider {
     fn metadata() -> ProviderMetadata
     where
@@ -522,7 +564,7 @@ impl ProviderDescriptor for LocalInferenceProvider {
         ProviderMetadata::new(
             PROVIDER_NAME,
             "Local Inference",
-            "On-device inference with oi-kit-inference (MLX)",
+            "Built-in local inference with oi-kit-inference",
             "",
             vec![],
             "https://crates.io/crates/oi-kit-inference",

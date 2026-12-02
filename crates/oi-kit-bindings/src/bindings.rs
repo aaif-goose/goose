@@ -1298,6 +1298,15 @@ fn decision_provider(provider: impl GooseDecisionProvider + 'static) -> Arc<Deci
     })
 }
 
+/// Runs typed decisions on a local checkpoint selected by the request model.
+#[uniffi::export]
+pub fn local_decision_provider() -> Result<Arc<DecisionProvider>, OiKitError> {
+    Ok(decision_provider(
+        oi_kit_providers::local_inference::LocalInferenceProvider::new()
+            .map_err(OiKitError::generic)?,
+    ))
+}
+
 #[uniffi::export]
 pub fn openrouter_decision_provider(
     api_key: String,

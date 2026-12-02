@@ -1,7 +1,7 @@
 # oi-kit-local-inference
 
-Goose and oi-kit use the MLX backend of oi-kit-inference for in-process model
-inference. Apple silicon builds use Metal. On supported x86-64 Linux and
+This crate provides built-in local inference for Goose and oi-kit through
+`oi-kit-inference`. The current backend is MLX. Apple silicon builds use Metal. On supported x86-64 Linux and
 Windows machines, build with the `cuda` feature. CUDA builds need the CUDA
 toolkit and cuDNN 9, including the headers required for runtime kernel compilation.
 Apple silicon builds target macOS 14 or newer and require Xcode 26.2 or newer
@@ -17,6 +17,11 @@ The runtime applies the checkpoint's chat template or a custom inline Jinja
 template. It streams text, reasoning, and native tool calls, and supports image
 input on compatible models. Goose can emulate tool calls for models without a
 native tool protocol.
+
+The provider also implements `DecisionProvider`. Pass a decision checkpoint such
+as `LiquidAI/d1-2B` in the request's `model` field to evaluate binary, choice,
+and ordinal score questions. The model can be a cached repository ID or a
+local checkpoint path with its calibration and tokenizer files.
 
 To continue using llama.cpp, run `llama-server -m /path/to/model.gguf` and
 configure an OpenAI-compatible provider in Goose with the server's base URL
