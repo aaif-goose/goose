@@ -2273,21 +2273,6 @@
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Nhiệt độ"
   },
-  "modelSettingsPanel.toolCalling": {
-    "defaultMessage": "Gọi công cụ"
-  },
-  "modelSettingsPanel.toolCallingAuto": {
-    "defaultMessage": "Tự động"
-  },
-  "modelSettingsPanel.toolCallingDescription": {
-    "defaultMessage": "Chọn cách các mô hình cục bộ chọn gọi công cụ gốc hay mô phỏng"
-  },
-  "modelSettingsPanel.toolCallingForceEmulated": {
-    "defaultMessage": "Buộc mô phỏng"
-  },
-  "modelSettingsPanel.toolCallingForceNative": {
-    "defaultMessage": "Buộc dùng gốc"
-  },
   "modelSettingsPanel.topK": {
     "defaultMessage": "Top K"
   },

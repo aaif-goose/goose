@@ -42,9 +42,6 @@ oi-kit-download-manager = { version = "0.1.0-alpha.16", path = "../oi-kit-downlo
 oi-kit-provider-types = { version = "0.1.0-alpha.16", path = "../oi-kit-provider-types", default-features = false }
 goose-acp-types = { version = "0.1.0-alpha.16", path = "../goose-acp-types", default-features = false, optional = true }
 hf-hub = { version = "1.0.0", default-features = false, optional = true }
-include_dir = { workspace = true }
-minijinja = { version = "2.18", default-features = false, features = ["loader", "multi_template", "serde"] }
-pulldown-cmark = { version = "0.13.4", default-features = false }
 rmcp = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -2273,21 +2273,6 @@
   "modelSettingsPanel.temperature": {
     "defaultMessage": "溫度"
   },
-  "modelSettingsPanel.toolCalling": {
-    "defaultMessage": "工具呼叫"
-  },
-  "modelSettingsPanel.toolCallingAuto": {
-    "defaultMessage": "自動"
-  },
-  "modelSettingsPanel.toolCallingDescription": {
-    "defaultMessage": "選擇本機模型如何使用原生或模擬的工具呼叫"
-  },
-  "modelSettingsPanel.toolCallingForceEmulated": {
-    "defaultMessage": "強制模擬"
-  },
-  "modelSettingsPanel.toolCallingForceNative": {
-    "defaultMessage": "強制原生"
-  },
   "modelSettingsPanel.topK": {
     "defaultMessage": "Top K"
   },
