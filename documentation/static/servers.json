@@ -648,6 +648,28 @@
     "environmentVariables": []
   },
   {
+    "id": "semurg-memory",
+    "name": "Semurg memory",
+    "description": "Memory your AI agents keep: answers cite sources, or say nothing is stored.",
+    "command": "uvx semurg mcp",
+    "link": "https://github.com/One-Semurg/semurg-mcp",
+    "installation_notes": "Run a Semurg node first (one-line install: https://one.semurg.io/install/coding-agents), then set SEMURG_API_TOKEN to an agent token from your node.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [
+      {
+        "name": "SEMURG_API_TOKEN",
+        "description": "An agent token from your Semurg node",
+        "required": true
+      },
+      {
+        "name": "SEMURG_URL",
+        "description": "Your Semurg node (default http://127.0.0.1:4000)",
+        "required": false
+      }
+    ]
+  },
+  {
     "id": "square-mcp",
     "name": "Square",
     "description": "Square API for payments and business management",
