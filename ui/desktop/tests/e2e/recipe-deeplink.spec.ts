@@ -367,6 +367,43 @@ test('opens a parameterized link in the focused chat while its existing run cont
   }
 });
 
+test('opens a blank chat in the same window when recipe parameters are cancelled', async ({}, testInfo) => {
+  const { electron, peer, close } = await launchDesktop(testInfo);
+  try {
+    const page = await electron.firstWindow();
+    const input = page.getByTestId('chat-input').filter({ visible: true });
+    await input.fill('Original chat message');
+    await input.press('Enter');
+    await expect
+      .poll(() => peer.prompts)
+      .toEqual([{ sessionId: 'original', text: 'Original chat message' }]);
+    peer.finishOriginalRun();
+    await expect(page).toHaveURL(/#\/pair\?resumeSessionId=original$/);
+    await expect(page.getByText('Original run finished')).toBeVisible();
+
+    await electron.evaluate(({ app }) => {
+      const link = 'goose://recipe?config=cancelled';
+      if (process.platform === 'darwin') app.emit('open-url', {}, link);
+      else app.emit('second-instance', {}, [link]);
+    });
+    await page.getByRole('button', { name: 'Trust and Execute' }).click();
+    await expect(page.getByText('Recipe Parameters', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.getByRole('button', { name: 'Start New Chat (No Recipe)' }).click();
+
+    await expect(page).toHaveURL(/#\/$/);
+    await expect(page.getByText('Recipe Parameters', { exact: true })).toBeHidden();
+    await expect(page.getByText('Original run finished')).toBeHidden();
+    await expect(input).toBeVisible();
+    await expect(input).toHaveValue('');
+    expect(peer.decodedLinks).toEqual(['cancelled']);
+    expect(peer.prompts).toEqual([{ sessionId: 'original', text: 'Original chat message' }]);
+    expect(electron.windows()).toHaveLength(1);
+  } finally {
+    await close();
+  }
+});
+
 test('preserves cold launch metadata and keeps later parameterless links empty', async ({}, testInfo) => {
   const { electron, peer, close } = await launchDesktop(
     testInfo,

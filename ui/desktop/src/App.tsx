@@ -621,7 +621,11 @@ export function AppInner() {
         );
         navigate(`/pair?${new URLSearchParams({ resumeSessionId: newSession.id })}`);
       } catch (error) {
-        if (isRecipeDeclined(error) || isRecipeParamsCancelled(error)) return;
+        if (isRecipeParamsCancelled(error)) {
+          navigate('/');
+          return;
+        }
+        if (isRecipeDeclined(error)) return;
         if (isRecipeParameterScopesUnsupported(error)) {
           toast.error(errorMessage(error));
           return;
