@@ -2,9 +2,9 @@
 //!
 //! The operation records bounded DecisionProvider judgments about older tool
 //! outputs. It does not change the conversation or the main inference request.
+use crate::agents::services::ConfiguredDecisionModel;
 use std::{
     collections::HashMap,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -16,7 +16,6 @@ use oi_kit_providers::{
         NoulCriteria,
     },
     errors::ProviderError,
-    typesafe::TYPESAFE_DEFAULT_MODEL,
 };
 use rmcp::model::{Annotations, ContentBlock, Role};
 use serde::Serialize;
@@ -192,23 +191,21 @@ impl DecisionProvider for UnavailableDecisions {
 }
 
 pub struct ContextRelevanceOperation {
-    provider: Arc<dyn DecisionProvider>,
+    model: ConfiguredDecisionModel,
     context_limit: usize,
     compaction_threshold: f64,
-    timeout: Duration,
 }
 
 impl ContextRelevanceOperation {
     pub fn new(
-        provider: Arc<dyn DecisionProvider>,
+        model: ConfiguredDecisionModel,
         context_limit: usize,
         compaction_threshold: f64,
     ) -> Self {
         Self {
-            provider,
+            model,
             context_limit,
             compaction_threshold,
-            timeout: TIMEOUT,
         }
     }
 
@@ -266,6 +263,7 @@ impl ContextRelevanceOperation {
     }
 
     pub(super) fn request(
+        model: &str,
         conversation: &Conversation,
         cutoff: usize,
         goal: String,
@@ -378,7 +376,7 @@ impl ContextRelevanceOperation {
         let recent_evidence_omitted = recent_evidence.len().saturating_sub(MAX_RECENT_EVIDENCE);
         recent_evidence.drain(..recent_evidence_omitted);
         DecisionRequest {
-            model: TYPESAFE_DEFAULT_MODEL.into(),
+            model: model.into(),
             state: json!({
                 "goal": goal,
                 "goal_truncated": goal_truncated,
@@ -439,7 +437,7 @@ impl Operation<Session, GooseEffect> for ContextRelevanceOperation {
         if goal.trim().is_empty() {
             return not_applicable();
         }
-        let request = Self::request(conversation, cutoff, goal, goal_truncated);
+        let request = Self::request(&self.model.name, conversation, cutoff, goal, goal_truncated);
         if request.questions.is_empty() {
             return not_applicable();
         }
@@ -460,7 +458,7 @@ impl Operation<Session, GooseEffect> for ContextRelevanceOperation {
             let result = tokio::select! {
                 biased;
                 _ = emit.cancelled() => return not_applicable(),
-                result = tokio::time::timeout(self.timeout, self.provider.create_decision(&request)) => result,
+                result = tokio::time::timeout(self.model.timeout, self.model.provider.create_decision(&request)) => result,
             };
             match result {
                 Ok(Ok(response)) => {

@@ -2,6 +2,7 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
+use super::services::ConfiguredDecisionModel;
 use oi_kit_agent::mcp::ExtensionOperation;
 use oi_kit_agent::{
     bang_command::BangCommandOperation,
@@ -10,10 +11,8 @@ use oi_kit_agent::{
     max_turns::MaxTurnsOperation,
     steer::{SteerOperation, SteerQueue},
 };
-use oi_kit_providers::api_client::{ApiClient, AuthMethod};
-use oi_kit_providers::decision::DecisionProvider;
 use oi_kit_providers::model::ModelConfig;
-use oi_kit_providers::typesafe::{TypeSafeProvider, TYPESAFE_DEFAULT_HOST};
+use oi_kit_providers::typesafe::TYPESAFE_DEFAULT_MODEL;
 use tokio_util::sync::CancellationToken;
 
 use crate::agents::state_machine::{
@@ -61,7 +60,7 @@ pub(crate) struct StateMachineConfig<'a> {
     pub(crate) max_turns: u32,
     pub(crate) extra_operations: Vec<Arc<dyn Operation<Session, GooseEffect>>>,
     pub(crate) cancel: CancellationToken,
-    pub(crate) context_relevance: Option<Arc<dyn DecisionProvider>>,
+    pub(crate) context_relevance: Option<ConfiguredDecisionModel>,
 }
 
 /// Providers that manage their own context never run the operation, so they
@@ -71,7 +70,7 @@ pub(crate) struct StateMachineConfig<'a> {
 pub(crate) fn context_relevance_provider(
     config: &Config,
     provider: &dyn Provider,
-) -> Option<Arc<dyn DecisionProvider>> {
+) -> Option<ConfiguredDecisionModel> {
     if provider.manages_own_context()
         || !config
             .get_param::<bool>("GOOSE_CONTEXT_RELEVANCE_SHADOW")
@@ -79,26 +78,18 @@ pub(crate) fn context_relevance_provider(
     {
         return None;
     }
-    Some(typesafe_provider(config).unwrap_or_else(|error| {
-        tracing::error!("context relevance shadow is enabled but TypeSafe setup failed: {error}");
-        Arc::new(UnavailableDecisions(error.to_string()))
-    }))
-}
-
-fn typesafe_provider(config: &Config) -> anyhow::Result<Arc<dyn DecisionProvider>> {
-    let key = config
-        .get_secret::<String>("TYPESAFE_API_KEY")?
-        .trim()
-        .to_string();
-    anyhow::ensure!(!key.is_empty(), "TYPESAFE_API_KEY is empty");
-    let tls = crate::config::tls::provider_tls_config_from_config(config)?;
-    let client = ApiClient::with_timeout_and_tls(
-        TYPESAFE_DEFAULT_HOST.to_string(),
-        AuthMethod::BearerToken(key),
-        ContextRelevanceOperation::timeout(),
-        tls,
-    )?;
-    Ok(Arc::new(TypeSafeProvider::new(client)))
+    let timeout = ContextRelevanceOperation::timeout();
+    let decisions = ConfiguredDecisionModel::from_config(config, timeout).unwrap_or_else(|error| {
+        tracing::error!("Context relevance decision provider setup failed: {error}");
+        ConfiguredDecisionModel {
+            provider: Arc::new(UnavailableDecisions(error.to_string())),
+            name: config
+                .get_param("GOOSE_LOCAL_DECISION_MODEL")
+                .unwrap_or_else(|_| TYPESAFE_DEFAULT_MODEL.into()),
+            timeout,
+        }
+    });
+    Some(decisions)
 }
 
 pub(crate) fn build_state_machine(

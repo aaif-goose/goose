@@ -142,6 +142,25 @@ mod imp {
             .ok_or_else(|| error("No supported MLX GPU was found"))
     }
 
+    fn device_plan(factory: &MlxBackendFactory) -> Result<DevicePlan, ProviderError> {
+        DevicePlan::new(factory.backend_id().as_str(), gpu(factory)?.id).map_err(error)
+    }
+
+    pub(crate) fn evaluate_decision(
+        path: &Path,
+        request: oi_kit_provider_types::decision::DecisionRequest,
+    ) -> Result<oi_kit_provider_types::decision::DecisionResponse, ProviderError> {
+        let factory = MlxBackendFactory::default();
+        let plan = ExecutionPlan::fully_resident(device_plan(&factory)?);
+        let model = request.model.clone();
+        let input = crate::decision::input(request);
+        let result = oi_kit_inference::api::decision::evaluate_decisions(
+            &factory, path, None, &input, &plan, None,
+        )
+        .map_err(|err| error(format!("Decision model {model}: {err:#}")))?;
+        crate::decision::response(model, result)
+    }
+
     fn text_options(settings: &ModelSettings) -> Result<TextModelOptions, ProviderError> {
         let chat_template = match &settings.chat_template {
             ChatTemplate::Embedded => None,
@@ -150,7 +169,7 @@ mod imp {
             }
             ChatTemplate::CustomInline { .. } => return Err(error("Custom chat template is empty")),
             ChatTemplate::Builtin { .. } => return Err(error(
-                "llama.cpp built-in template names are not supported by MLX. Select the embedded template or supply a custom Jinja template."
+                "llama.cpp built-in template names are not supported by built-in local inference. Select the embedded template or supply a custom Jinja template."
             )),
         };
         Ok(TextModelOptions { chat_template })
@@ -176,7 +195,7 @@ mod imp {
             return Err(error("The selected draft model is not available locally. Download it before enabling speculative decoding."));
         }
         let factory = MlxBackendFactory::default();
-        let device = DevicePlan::new("mlx", gpu(&factory)?.id).map_err(error)?;
+        let device = device_plan(&factory)?;
         let mut plan = ExecutionPlan::fully_resident(device.clone());
         if let Some(draft) = &resolved.draft_model_path {
             plan = plan.with_drafting(DraftingPlan::External {
@@ -261,7 +280,7 @@ mod imp {
             let (sender, requests) = mpsc::channel::<GenerationRequest>();
             let (ready, loaded) = mpsc::sync_channel(1);
             let worker = std::thread::Builder::new()
-                .name("goose-mlx".into())
+                .name("goose-local-inference".into())
                 .spawn(move || {
                     let mut session = match load_model(&resolved, &settings) {
                         Ok(loaded) => {
@@ -304,7 +323,7 @@ mod imp {
             let sent = self
                 .sender
                 .as_ref()
-                .expect("live MLX worker")
+                .expect("live local inference worker")
                 .send(GenerationRequest {
                     system: request.system.to_owned(),
                     messages: request.messages.to_vec(),
@@ -517,7 +536,7 @@ mod imp {
                             prefix.starts_with("data:") && prefix.ends_with(";base64")
                         })
                         .ok_or_else(|| {
-                            error("Attach images directly; MLX does not fetch remote image URLs")
+                            error("Attach images directly; local inference does not fetch remote image URLs")
                         })?;
                     let bytes = BASE64_STANDARD.decode(data).map_err(error)?;
                     let image = image::load_from_memory(&bytes).map_err(error)?.into_rgb8();
@@ -890,10 +909,21 @@ mod imp {
     use oi_kit_provider_types::errors::ProviderError;
     use std::path::Path;
 
+    pub(crate) fn evaluate_decision(
+        _: &Path,
+        _: oi_kit_provider_types::decision::DecisionRequest,
+    ) -> Result<oi_kit_provider_types::decision::DecisionResponse, ProviderError> {
+        Err(unavailable())
+    }
+
     pub(crate) struct InferenceModel;
 
     fn unavailable() -> ProviderError {
-        ProviderError::ExecutionError(unavailable_reason().expect("unavailable MLX build").into())
+        ProviderError::ExecutionError(
+            unavailable_reason()
+                .expect("unavailable local inference build")
+                .into(),
+        )
     }
     #[cfg(feature = "hf-hub")]
     pub(crate) fn model_type_unsupported_reason(_: Option<&str>) -> Option<String> {
@@ -911,7 +941,7 @@ mod imp {
             Err(ProviderError::ExecutionError(format!(
                 "Cannot load '{}'. {}",
                 resolved.model_path.display(),
-                unavailable_reason().expect("unavailable MLX build")
+                unavailable_reason().expect("unavailable local inference build")
             )))
         }
         pub(crate) fn generate(
@@ -927,7 +957,9 @@ mod imp {
     }
 }
 
-pub(crate) use imp::{available_memory_bytes, validate_model_directory, InferenceModel};
+pub(crate) use imp::{
+    available_memory_bytes, evaluate_decision, validate_model_directory, InferenceModel,
+};
 
 #[cfg(feature = "hf-hub")]
 pub(crate) use imp::model_type_unsupported_reason;

@@ -151,6 +151,19 @@ tool calling. The local-inference crate handles chat templates, parsing, model
 residency, and eviction; your application still chooses the model and when to
 use it. [lifewiki](/docs/oi-kit/demos/lifewiki) is an example with an offline path.
 
+The same provider implements `oi_kit_providers::decision::DecisionProvider`.
+Call `create_decision` with a decision checkpoint such as `LiquidAI/d1-2B` in
+`DecisionRequest.model` and supply named binary (`Noul`), choice, or ordinal
+score questions. Use a downloaded model directory or, with Hugging Face support,
+a cached model ID. Keep the model's `calibration.json` alongside its weights.
+The Python and Kotlin bindings expose this provider through
+`local_decision_provider()` and `localDecisionProvider()`.
+
+In Goose, download the checkpoint with `goose local-models download LiquidAI/d1-2B`.
+Set `GOOSE_LOCAL_DECISION_MODEL=LiquidAI/d1-2B` to use it for enabled decision features. This setting is independent of the
+chat provider and model. Enable auto-effort with `GOOSE_AUTO_EFFORT_ENABLED=true`
+or context-relevance observations with `GOOSE_CONTEXT_RELEVANCE_SHADOW=true`.
+
 See the [local-inference reference](/docs/oi-kit/reference#oi-kit-local-inference)
 for the engine, features, and model-management APIs.
 

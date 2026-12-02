@@ -7,6 +7,8 @@ use anyhow::{anyhow, Context, Result};
 use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt, TryStreamExt};
 use oi_kit_agent::steer::SteerQueue;
+use oi_kit_providers::api_client::{ApiClient, AuthMethod};
+use oi_kit_providers::typesafe::{TypeSafeProvider, TYPESAFE_DEFAULT_HOST, TYPESAFE_DEFAULT_MODEL};
 use tracing_futures::Instrument;
 
 use super::gen_ai_telemetry;
@@ -46,10 +48,8 @@ use crate::security::security_inspector::SecurityInspector;
 use crate::session::{Session, SessionManager};
 use crate::tool_inspection::ToolInspectionManager;
 use crate::tool_monitor::RepetitionInspector;
-use oi_kit_providers::api_client::{ApiClient, AuthMethod};
 use oi_kit_providers::errors::ProviderError;
 use oi_kit_providers::thinking::{ThinkingEffort, ThinkingEffortSupport};
-use oi_kit_providers::typesafe::{TypeSafeProvider, TYPESAFE_DEFAULT_HOST, TYPESAFE_DEFAULT_MODEL};
 use rmcp::model::{ElicitationAction, Tool};
 use rmcp::model::{ErrorCode, ErrorData};
 use serde_json::Value;
@@ -117,6 +117,55 @@ pub(super) fn available_auto_efforts(
     }
 }
 
+#[derive(Clone)]
+pub struct ConfiguredDecisionModel {
+    pub provider: Arc<dyn oi_kit_providers::decision::DecisionProvider>,
+    pub name: String,
+    pub timeout: Duration,
+}
+
+impl ConfiguredDecisionModel {
+    pub(super) fn from_config(config: &Config, timeout: Duration) -> anyhow::Result<Self> {
+        match config.get_param_strict::<String>("GOOSE_LOCAL_DECISION_MODEL") {
+            Ok(model) => {
+                anyhow::ensure!(
+                    !model.trim().is_empty(),
+                    "GOOSE_LOCAL_DECISION_MODEL is empty"
+                );
+                #[cfg(feature = "local-inference")]
+                return Ok(Self {
+                    provider: Arc::new(
+                        oi_kit_providers::local_inference::LocalInferenceProvider::new()?,
+                    ),
+                    name: model,
+                    timeout: Duration::from_secs(60),
+                });
+                #[cfg(not(feature = "local-inference"))]
+                anyhow::bail!("This build does not include local inference");
+            }
+            Err(crate::config::ConfigError::NotFound(_)) => {}
+            Err(err) => return Err(err.into()),
+        }
+        let key = config
+            .get_secret::<String>("TYPESAFE_API_KEY")?
+            .trim()
+            .to_string();
+        anyhow::ensure!(!key.is_empty(), "TYPESAFE_API_KEY is empty");
+        let tls = crate::config::tls::provider_tls_config_from_config(config)?;
+        let client = ApiClient::with_timeout_and_tls(
+            TYPESAFE_DEFAULT_HOST.to_string(),
+            AuthMethod::BearerToken(key),
+            timeout,
+            tls,
+        )?;
+        Ok(Self {
+            provider: Arc::new(TypeSafeProvider::new(client)),
+            name: TYPESAFE_DEFAULT_MODEL.into(),
+            timeout,
+        })
+    }
+}
+
 /// The knobs a turn runs with.
 #[derive(Clone)]
 pub struct TurnSettings {
@@ -133,7 +182,7 @@ pub struct TurnSettings {
     /// `None` derives it from the context limit.
     pub tool_call_cutoff: Option<usize>,
     pub auto_effort: Option<Arc<dyn Operation<Session, GooseEffect>>>,
-    pub context_relevance: Option<Arc<dyn oi_kit_providers::decision::DecisionProvider>>,
+    pub context_relevance: Option<ConfiguredDecisionModel>,
 }
 
 impl TurnSettings {
@@ -208,26 +257,10 @@ fn auto_effort_from_config(
         return None;
     }
 
-    let api_key = config
-        .get_secret::<String>("TYPESAFE_API_KEY")
-        .ok()?
-        .trim()
-        .to_string();
-    if api_key.is_empty() {
-        return None;
-    }
-
-    let tls_config = crate::config::tls::provider_tls_config_from_config(config).ok()?;
-    let api_client = ApiClient::with_timeout_and_tls(
-        TYPESAFE_DEFAULT_HOST.to_string(),
-        AuthMethod::BearerToken(api_key),
-        Duration::from_secs(2),
-        tls_config,
-    )
-    .ok()?;
+    let decisions = ConfiguredDecisionModel::from_config(config, Duration::from_secs(2)).ok()?;
     Some(Arc::new(AutoEffortOperation::new(
-        Arc::new(TypeSafeProvider::new(api_client)),
-        TYPESAFE_DEFAULT_MODEL.to_string(),
+        decisions.provider,
+        decisions.name,
         efforts,
     )))
 }
