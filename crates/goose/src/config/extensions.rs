@@ -945,6 +945,16 @@ extensions:
         let after_edit = get_extensions_map_with_config(&config);
         assert_stdio(&after_edit["my-tool"], "My Tool", "edited-tool", true);
         assert_stdio(&after_edit["mytool"], "mytool", "other-tool", true);
+        for (lookup, storage_key) in [
+            ("My Tool", "my-tool"),
+            ("my-tool", "my-tool"),
+            ("mytool", "mytool"),
+        ] {
+            assert_eq!(
+                get_extension_by_name_with_config(&config, lookup).unwrap(),
+                after_edit[storage_key].config,
+            );
+        }
         assert!(set_extension_enabled_with_config(&config, "my-tool", false));
         drop(config);
 

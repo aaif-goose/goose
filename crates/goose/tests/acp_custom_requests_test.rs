@@ -615,18 +615,18 @@ extensions:
             "_goose/unstable/session/extensions/remove",
             serde_json::json!({
                 "sessionId": session_id.clone(),
-                "extensionKey": "missing-extension",
+                "extensionKey": "summarize-installed",
             }),
         )
         .await;
         assert_eq!(
             unknown_remove_result.unwrap_err(),
             agent_client_protocol::Error::invalid_params()
-                .data("Extension 'missing-extension' not found")
+                .data("Extension 'summarize-installed' not found")
         );
         assert!(
             list_extension().await.is_some(),
-            "unknown key must not remove another extension"
+            "the storage key must not remove the active extension"
         );
 
         let remove_result = send_custom(
@@ -648,6 +648,31 @@ extensions:
             list_extension().await.is_none(),
             "removed session extension should not be listed"
         );
+
+        send_custom(
+            conn.cx(),
+            "_goose/unstable/config/extensions/set-enabled",
+            serde_json::json!({ "configKey": "summarize-installed", "enabled": true }),
+        )
+        .await
+        .unwrap();
+        let SessionData { session, .. } = conn.new_session().await.unwrap();
+        let response = send_custom(
+            conn.cx(),
+            "_goose/unstable/session/extensions/list",
+            serde_json::json!({ "sessionId": session.session_id().0 }),
+        )
+        .await
+        .unwrap();
+        let active: Vec<_> = response["extensions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["extensionKey"] == "summarize")
+            .collect();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0]["configKey"], "summarize-installed");
+        assert_eq!(active[0]["extension"]["name"], extension_name);
     });
 }
 
