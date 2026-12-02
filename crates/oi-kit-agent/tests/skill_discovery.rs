@@ -12,12 +12,13 @@ fn skill_root(path: &Path, preserve_path: bool) -> SkillRoot {
     }
 }
 
-fn write_skill(dir: &Path, name: &str) -> std::io::Result<()> {
+fn write_skill(dir: &Path, name: &str) -> anyhow::Result<()> {
     fs::create_dir_all(dir)?;
     fs::write(
         dir.join("SKILL.md"),
         format!("---\nname: {name}\ndescription: A test skill\n---\nSkill body"),
-    )
+    )?;
+    Ok(())
 }
 
 #[test]
