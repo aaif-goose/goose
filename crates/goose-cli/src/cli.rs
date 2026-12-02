@@ -1145,8 +1145,8 @@ enum Command {
 #[cfg(feature = "local-inference")]
 #[derive(Subcommand)]
 enum LocalModelsCommand {
-    /// Search HuggingFace for local models
-    #[command(about = "Search HuggingFace for local GGUF and MLX models")]
+    /// Search Hugging Face for local models
+    #[command(about = "Search Hugging Face for local GGUF and SafeTensors models")]
     Search {
         /// Search query
         query: Option<String>,

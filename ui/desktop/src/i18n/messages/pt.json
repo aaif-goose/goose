@@ -1803,7 +1803,7 @@
     "defaultMessage": "Excluir este modelo? Você poderá baixá-lo novamente mais tarde."
   },
   "localInferenceSettings.description": {
-    "defaultMessage": "Baixe e gerencie modelos de LLM locais para inferência sem chaves de API. Pesquise modelos GGUF ou MLX no Hugging Face."
+    "defaultMessage": "Baixe e gerencie modelos de LLM locais para inferência sem chaves de API. Pesquise modelos GGUF ou SafeTensors no Hugging Face."
   },
   "localInferenceSettings.dismiss": {
     "defaultMessage": "Dispensar"

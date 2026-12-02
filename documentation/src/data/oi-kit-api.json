@@ -166,6 +166,14 @@
           "isAsync": false
         },
         {
+          "name": "local_decision_provider",
+          "docs": "Runs typed decisions on a local checkpoint selected by the request model.",
+          "params": [],
+          "returns": "DecisionProvider",
+          "throws": "OiKitError",
+          "isAsync": false
+        },
+        {
           "name": "openai_default_model",
           "docs": "",
           "params": [],

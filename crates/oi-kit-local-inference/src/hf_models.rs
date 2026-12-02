@@ -790,7 +790,7 @@ fn append_optional_mlx_results(
         Err(error) => tracing::warn!(
             query,
             error = %error,
-            "Failed to search MLX models; returning non-MLX results"
+            "Failed to search SafeTensors models"
         ),
     }
 }
@@ -1151,7 +1151,7 @@ mod tests {
             size_bytes: 8,
             filename: None,
             download_url: None,
-            description: "MLX".to_string(),
+            description: "SafeTensors".to_string(),
             quality_rank: 91,
             sharded: true,
             supported: true,
@@ -1273,7 +1273,7 @@ mod tests {
     }
 
     #[test]
-    fn mlx_download_filenames_include_fp8_snapshot_metadata() {
+    fn download_filenames_include_checkpoint_and_decision_metadata() {
         let siblings = [
             "config.json",
             "configuration.json",
@@ -1285,6 +1285,8 @@ mod tests {
             "tokenizer_config.json",
             "chat_template.jinja",
             "preprocessor_config.json",
+            "processor_config.json",
+            "calibration.json",
             "video_preprocessor_config.json",
             "README.md",
         ]
@@ -1300,6 +1302,8 @@ mod tests {
             "configuration.json",
             "chat_template.jinja",
             "preprocessor_config.json",
+            "processor_config.json",
+            "calibration.json",
             "video_preprocessor_config.json",
         ] {
             assert!(filenames.contains(filename), "{filename}");
@@ -2114,7 +2118,7 @@ fn mlx_variants_from_model_info(repo_id: &str, info: &ModelInfo) -> Vec<HfModelV
         size_bytes,
         filename: None,
         download_url: None,
-        description: "MLX SafeTensors snapshot".into(),
+        description: "SafeTensors snapshot".into(),
         quality_rank: 91,
         sharded: siblings
             .iter()
@@ -2276,6 +2280,8 @@ fn should_download_for_mlx(filename: &str) -> bool {
         || filename == "generation_config.json"
         || filename == "configuration.json"
         || filename == "chat_template.jinja"
+        || filename == "calibration.json"
+        || filename == "processor_config.json"
         || filename == "preprocessor_config.json"
         || filename == "video_preprocessor_config.json"
         || filename == "special_tokens_map.json"
@@ -2302,9 +2308,9 @@ fn mlx_variant_id(repo_id: &str, config: &Option<serde_json::Value>) -> String {
 
 fn mlx_variant_label(variant_id: &str) -> String {
     if variant_id == MLX_VARIANT_ID {
-        "MLX".to_string()
+        "SafeTensors".to_string()
     } else {
-        format!("MLX {}", variant_id.to_uppercase())
+        format!("SafeTensors {}", variant_id.to_uppercase())
     }
 }
 
@@ -2468,11 +2474,15 @@ async fn resolve_mlx_model(repo_id: &str, variant_id: &str) -> Result<ResolvedLo
         .iter()
         .find(|variant| variant.variant_id == variant_id)
     else {
-        bail!("No MLX variant '{}' found in {}", variant_id, repo_id);
+        bail!(
+            "No SafeTensors variant '{}' found in {}",
+            variant_id,
+            repo_id
+        );
     };
     if !variant.supported {
         bail!(
-            "MLX variant '{}' in {} is not supported: {}",
+            "SafeTensors variant '{}' in {} is not supported: {}",
             variant_id,
             repo_id,
             variant
@@ -2521,8 +2531,9 @@ async fn resolve_mlx_model(repo_id: &str, variant_id: &str) -> Result<ResolvedLo
         progress.finish_file(file_size);
     }
     progress.complete();
-    let snapshot_path = snapshot_path
-        .ok_or_else(|| anyhow::anyhow!("MLX model {} has no downloadable files", repo_id))?;
+    let snapshot_path = snapshot_path.ok_or_else(|| {
+        anyhow::anyhow!("SafeTensors model {} has no downloadable files", repo_id)
+    })?;
     let total_size = if total_size > 0 {
         total_size
     } else {
