@@ -7,7 +7,9 @@ use anyhow::Result;
 use async_trait::async_trait;
 use futures::StreamExt;
 use oi_kit_provider_types::base::Provider;
-use oi_kit_provider_types::conversation::message::{InferenceMetadata, Message, MessageContent};
+use oi_kit_provider_types::conversation::message::{
+    InferenceMetadata, Message, MessageContent, SystemNotificationType,
+};
 use oi_kit_provider_types::conversation::token_usage::ProviderUsage;
 use oi_kit_provider_types::conversation::{
     effective_role, fix_conversation, merge_consecutive_messages_for_request, Conversation,
@@ -19,9 +21,10 @@ use tracing_futures::Instrument;
 
 use crate::machine::MachineSession;
 use crate::operation::{
-    applied, messages_since_kickoff, not_applicable, trailing_error, Emitter, Inference,
-    InferenceInput, Operation, OperationResult, CLIENT_LOG,
+    applied, messages_since_kickoff, not_applicable, trailing_error, yielded_with, Emitter,
+    Inference, InferenceInput, Operation, OperationResult, CLIENT_LOG,
 };
+use crate::repetition::{RepetitionGuard, REPETITION_STOP_MESSAGE};
 use crate::tool_call_state::add_error_response;
 use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
 
@@ -455,6 +458,22 @@ impl<'a, S: MaybeSync, E: InferenceEffect> InferenceRunner<'a, S, E> {
         }
         applied(self.take_output())
     }
+
+    /// Ends a response that was stopped for repeating itself. The output already
+    /// produced is kept and the turn yields, so no other step resumes inference.
+    fn repetition_outcome(
+        &self,
+        operation_logs: &mut Vec<String>,
+        emit: &Emitter,
+    ) -> Result<OperationResult<E>> {
+        let mut notice = Message::assistant().with_system_notification(
+            SystemNotificationType::InlineMessage,
+            REPETITION_STOP_MESSAGE,
+        );
+        attach_operation_logs(&mut notice, operation_logs);
+        self.emit_message(notice, emit);
+        yielded_with(self.take_output())
+    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -591,6 +610,8 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
             });
 
             let mut tool_request_ids = HashSet::new();
+            let mut repetition_guard = RepetitionGuard::default();
+            let mut repetition_stopped = false;
             while let Some(result) = stream.next().await {
                 let (msg_opt, usage_opt) = match result {
                     Ok(chunk) => chunk,
@@ -621,6 +642,9 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                         _ => true,
                     });
                     drop_repeated_tool_call_thinking(&self.output().accumulator, &mut chunk);
+                    // Hidden requests are in-band compaction, which falls back to a
+                    // standalone summary when its reply hits the output limit.
+                    repetition_stopped = !hide_response && repetition_guard.observe(&chunk);
                     if chunk.content.is_empty() && !chunk.metadata.output_token_limit_reached {
                         self.output().accumulator.push(chunk);
                     } else if hide_response {
@@ -633,6 +657,15 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                         self.emit_message(chunk, emit);
                     }
                 }
+                if repetition_stopped {
+                    break;
+                }
+            }
+
+            if repetition_stopped {
+                // Stop reading; for streaming HTTP providers this also closes the request.
+                drop(stream);
+                return self.repetition_outcome(&mut operation_logs, emit);
             }
 
             let empty_output = self.output().accumulator.iter().all(is_empty_response);
