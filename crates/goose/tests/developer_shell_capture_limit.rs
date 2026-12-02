@@ -31,11 +31,12 @@ fn text(result: &CallToolResult) -> &str {
 
 #[tokio::test]
 async fn capture_limit_preserves_head_and_tail_of_mixed_streams() {
-    let (_, result, output) = run_with_capture_limit(
-        2000,
-        "for i in $(seq 1 100); do \
-            echo \"stdout-line-$i\"; \
-            printf 'stderr-line-%d\\n' $i >&2; \
+    let limit = 96 * 1024;
+    let (_tool, result, output) = run_with_capture_limit(
+        limit,
+        "payload=$(printf '%01000d' 0); for i in $(seq 1 100); do \
+            printf 'stdout-line-%03d %s\\n' \"$i\" \"$payload\"; \
+            printf 'stderr-line-%03d %s\\n' \"$i\" \"$payload\" >&2; \
         done",
     )
     .await;
@@ -43,13 +44,30 @@ async fn capture_limit_preserves_head_and_tail_of_mixed_streams() {
     assert_eq!(result.is_error, Some(false));
     assert_eq!(output.exit_code, Some(0));
     assert!(text(&result).contains("[Capture limit"));
-    assert!(output.capture_dropped_bytes > 0);
-    assert!(output.stdout.starts_with("stdout-line-1\n"));
-    assert!(output.stdout.ends_with("stdout-line-100"));
-    assert!(output.stderr.starts_with("stderr-line-1\n"));
-    assert!(output.stderr.ends_with("stderr-line-100"));
     assert!(!output.stdout.contains("[Capture limit"));
-    assert!(output.stdout.len() + output.stderr.len() <= 2000);
+    assert!(output.stdout.len() + output.stderr.len() <= limit);
+
+    let saved = read_saved_output_within_limit(&result, limit);
+    let (head, tail) = saved.split_once("\n[... output omitted ...]\n").unwrap();
+    let first = head.split_whitespace().next().unwrap();
+    let last = tail
+        .lines()
+        .last()
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+    assert!(matches!(first, "stdout-line-001" | "stderr-line-001"));
+    assert!(matches!(last, "stdout-line-100" | "stderr-line-100"));
+
+    let retained_bytes: usize = head
+        .lines()
+        .chain(tail.lines())
+        .map(|line| line.len() + 1)
+        .sum();
+    let emitted_bytes = 200 * ("stdout-line-001 ".len() + 1000 + 1);
+    assert!(output.capture_dropped_bytes > 0);
+    assert_eq!(output.capture_dropped_bytes, emitted_bytes - retained_bytes);
 }
 
 #[tokio::test]
@@ -92,8 +110,10 @@ fn read_saved_output_within_limit(result: &CallToolResult, limit: usize) -> Stri
             _ => None,
         })
         .find_map(|text| {
-            let (_, notice) = text.split_once("Full output saved to ")?;
-            let (path, _) = notice.split_once(". Read it with ")?;
+            let (_, notice) = text.split_once(" saved to ")?;
+            let (path, _) = notice
+                .split_once("; output beyond the capture limit")
+                .or_else(|| notice.split_once(". Read it with "))?;
             Some(Path::new(path))
         })
         .expect("expected a saved output path");
