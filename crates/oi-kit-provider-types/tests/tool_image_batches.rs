@@ -86,6 +86,36 @@ fn assert_complete_batches(messages: &[Value]) {
     assert!(pending.is_empty(), "missing results: {pending:?}");
 }
 
+#[test_case("inkling-2-small:cloud", true; "vision model retains the image")]
+#[test_case("gpt-oss:120b:cloud", false; "text-only model omits the image")]
+fn ollama_cloud_tool_images_follow_catalog_vision(model_name: &str, retains_image: bool) {
+    let model = ModelConfig::new(model_name).with_canonical_vision_support("ollama_cloud");
+    let messages = [calls(&["a"]), response("a", &["YQ=="])];
+    let payload = openai::create_request_with_options(
+        &model,
+        "system",
+        &messages,
+        &[],
+        &ImageFormat::OpenAi,
+        true,
+        openai::OpenAiFormatOptions {
+            supports_vision: model.supports_vision.unwrap_or_default(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    assert_eq!(payload["model"], model_name);
+    let output = payload["messages"].as_array().unwrap();
+    assert_complete_batches(output);
+    let expected: &[&str] = if retains_image {
+        &["data:image/png;base64,YQ=="]
+    } else {
+        &[]
+    };
+    assert_eq!(images(output), expected);
+}
+
 #[test_case("openai"; "openai")]
 #[test_case("databricks"; "databricks")]
 fn persisted_parallel_results_keep_images_after_the_batch(provider: &str) {
