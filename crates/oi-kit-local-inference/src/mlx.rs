@@ -530,6 +530,7 @@ mod imp {
     fn prepare(
         request: &GenerationRequest,
         emulated: bool,
+        supports_vision: bool,
     ) -> Result<ChatInputRequest, ProviderError> {
         let messages = if emulated {
             let system = format!(
@@ -559,9 +560,14 @@ mod imp {
             values
         } else {
             let mut values = vec![json!({"role": "system", "content": request.system})];
-            values.extend(openai::format_messages(
+            values.extend(openai::format_messages_with_options(
                 &request.messages,
                 &ImageFormat::OpenAi,
+                openai::OpenAiFormatOptions {
+                    supports_vision,
+                    preserve_thinking_context: true,
+                    ..Default::default()
+                },
             ));
             values
         };
@@ -683,11 +689,18 @@ mod imp {
             });
         }
         session.model_mut().reset().map_err(error)?;
+        let supports_vision = session
+            .model_mut()
+            .capabilities()
+            .map_err(error)?
+            .modalities
+            .image;
         let mut emulated = !request.tools.is_empty()
             && request.settings.tool_calling == ToolCallingMode::ForceEmulated;
-        let prepared = session
-            .model_mut()
-            .prepare_typed_chat(prepare(request, emulated)?);
+        let prepared =
+            session
+                .model_mut()
+                .prepare_typed_chat(prepare(request, emulated, supports_vision)?);
         let prepared = match prepared {
             Ok(prepared)
                 if emulated
@@ -703,7 +716,7 @@ mod imp {
                 emulated = true;
                 session
                     .model_mut()
-                    .prepare_typed_chat(prepare(request, true)?)
+                    .prepare_typed_chat(prepare(request, true, supports_vision)?)
                     .map_err(error)?
             }
             Err(ChatInputPreparationError::Text(TextModelError::UnsupportedCapability(
@@ -712,7 +725,7 @@ mod imp {
                 emulated = true;
                 session
                     .model_mut()
-                    .prepare_typed_chat(prepare(request, true)?)
+                    .prepare_typed_chat(prepare(request, true, supports_vision)?)
                     .map_err(error)?
             }
             Ok(prepared) => {
@@ -897,6 +910,35 @@ mod imp {
                 },
                 rx,
             )
+        }
+
+        #[test]
+        fn native_chat_forwards_user_and_tool_images_when_vision_is_available() {
+            const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+            let (mut request, _) = request();
+            request.messages = vec![
+                Message::user().with_image(PNG, "image/png"),
+                Message::user().with_tool_response(
+                    "capture",
+                    Ok(rmcp::model::CallToolResult::success(vec![
+                        rmcp::model::ContentBlock::image(PNG, "image/png"),
+                    ])),
+                ),
+            ];
+            for (supports_vision, expected_images) in [(true, 2), (false, 0)] {
+                let input = prepare(&request, false, supports_vision).unwrap();
+                let images = input
+                    .messages
+                    .iter()
+                    .filter_map(|m| match m {
+                        ChatMessage::User(parts) => Some(parts),
+                        _ => None,
+                    })
+                    .flatten()
+                    .filter(|part| matches!(part, ChatPart::Image(_)))
+                    .count();
+                assert_eq!(images, expected_images);
+            }
         }
 
         #[test]
