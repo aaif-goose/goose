@@ -98,7 +98,6 @@ export const PairRouteWrapper = ({
     sessions: Array<{ sessionId: string; initialMessage?: UserInput; noAutoSubmit?: boolean }>
   ) => void;
 }) => {
-  const { extensionsList } = useConfig();
   const location = useLocation();
   const routeState =
     (location.state as PairRouteState) || (window.history.state as PairRouteState) || {};
@@ -126,7 +125,6 @@ export const PairRouteWrapper = ({
           const newSession = await createSession(getInitialWorkingDir(), {
             recipeDeeplink: recipeDeeplinkFromConfig,
             recipeId: recipeIdFromConfig,
-            allExtensions: extensionsList,
           });
           const sessionInitialMessage = resolveSessionInitialMessage(newSession, initialMessage);
 
@@ -166,14 +164,7 @@ export const PairRouteWrapper = ({
       })();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    initialMessage,
-    recipeDeeplinkFromConfig,
-    recipeIdFromConfig,
-    resumeSessionId,
-    setSearchParams,
-    extensionsList,
-  ]);
+  }, [initialMessage, recipeDeeplinkFromConfig, recipeIdFromConfig, resumeSessionId, setSearchParams]);
 
   // Add resumed session to active sessions if not already there
   useEffect(() => {

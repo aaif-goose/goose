@@ -503,7 +503,8 @@ impl StateMachineServices {
                 let config = get_extension_by_name(&name).ok_or_else(|| {
                     ExtensionError::ConfigError(format!("Extension '{}' not found", name))
                 })?;
-                self.enable_extension(session_id, config).await
+                self.enable_extension(session_id, config.without_stdio_envs())
+                    .await
             }
             ExtensionMutation::Disable { name } => {
                 self.extension_manager

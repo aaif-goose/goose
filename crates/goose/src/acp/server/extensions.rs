@@ -1,6 +1,6 @@
 use super::*;
 use crate::agents::extension::Envs;
-use crate::config::extensions::ExtensionEntry;
+use crate::config::extensions::{get_extension_by_name_with_config, ExtensionEntry};
 use agent_client_protocol::schema::v1::{HttpHeader, McpServer, McpServerHttp, McpServerStdio};
 use std::collections::HashSet;
 
@@ -10,7 +10,7 @@ impl AcpConnection {
         req: AddSessionExtensionRequest,
     ) -> Result<EmptyResponse, agent_client_protocol::Error> {
         let session_id = &req.session_id;
-        let config = goose_extension_to_config_without_secrets(req.extension)?;
+        let config = resolve_session_extension(Config::global(), req.extension)?;
         self.open_session(&req.session_id).await?;
         self.services
             .enable_extension(session_id, config)
@@ -368,12 +368,39 @@ fn goose_extension_to_config_without_secrets(
     Ok(conversion.config)
 }
 
+fn resolve_session_extension(
+    config: &Config,
+    extension: GooseExtension,
+) -> Result<ExtensionConfig, agent_client_protocol::Error> {
+    let requested = goose_extension_to_config_without_secrets(extension)?;
+    let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio { name, .. }) =
+        &requested
+    else {
+        return Ok(requested);
+    };
+
+    let Some(configured) = get_extension_by_name_with_config(config, name) else {
+        return Ok(requested);
+    };
+    let Some(wire_config) = config_to_goose_extension(&configured)? else {
+        return Ok(requested);
+    };
+    // A same-name client request may specify a different executable or arguments.
+    // Only an exact match of the public config can recover the omitted server fields.
+    if goose_extension_to_config_without_secrets(wire_config)? == requested {
+        Ok(configured.without_stdio_envs())
+    } else {
+        Ok(requested)
+    }
+}
+
 pub(super) fn goose_extensions_to_configs(
+    config: &Config,
     extensions: Vec<GooseExtension>,
 ) -> Result<Vec<ExtensionConfig>, agent_client_protocol::Error> {
     extensions
         .into_iter()
-        .map(goose_extension_to_config_without_secrets)
+        .map(|extension| resolve_session_extension(config, extension))
         .collect()
 }
 

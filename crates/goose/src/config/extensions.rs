@@ -132,7 +132,10 @@ pub fn get_extension_by_name(name: &str) -> Option<ExtensionConfig> {
     get_extension_by_name_with_config(Config::global(), name)
 }
 
-fn get_extension_by_name_with_config(config: &Config, name: &str) -> Option<ExtensionConfig> {
+pub(crate) fn get_extension_by_name_with_config(
+    config: &Config,
+    name: &str,
+) -> Option<ExtensionConfig> {
     let extensions = get_extensions_map_with_config(config);
     let key = name_to_key(name);
 

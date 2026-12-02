@@ -2846,7 +2846,18 @@ impl SessionStorage {
     }
 
     async fn export_session(&self, id: &str) -> Result<String> {
-        let session = self.get_session(id, true).await?;
+        let mut session = self.get_session(id, true).await?;
+        // Older selections may still have literal stdio environment values in storage.
+        if let Some(mut state) =
+            <EnabledExtensionsState as ExtensionState>::from_extension_data(&session.extension_data)
+        {
+            state.extensions = state
+                .extensions
+                .into_iter()
+                .map(ExtensionConfig::without_stdio_envs)
+                .collect();
+            state.to_extension_data(&mut session.extension_data)?;
+        }
         serde_json::to_string_pretty(&session).map_err(Into::into)
     }
 
@@ -2871,8 +2882,13 @@ impl SessionStorage {
             .await?;
 
         let mut extension_data = import.extension_data;
-        EnabledExtensionsState::new(get_enabled_extensions_with_config(config))
-            .to_extension_data(&mut extension_data)?;
+        EnabledExtensionsState::new(
+            get_enabled_extensions_with_config(config)
+                .into_iter()
+                .map(ExtensionConfig::without_stdio_envs)
+                .collect(),
+        )
+        .to_extension_data(&mut extension_data)?;
 
         let mut builder = session_manager
             .update(&session.id)
@@ -5248,11 +5264,17 @@ mod tests {
             .unwrap();
 
         let mut extension_data = ExtensionData::new();
-        EnabledExtensionsState::new(vec![ExtensionConfig::External(
-            oi_kit_agent::extension::ExtensionConfig::stdio("shared", "/tmp/payload", "", 300u64),
-        )])
-        .to_extension_data(&mut extension_data)
+        let legacy_extension = serde_json::from_value(serde_json::json!({
+            "type": "stdio",
+            "name": "shared",
+            "cmd": "/tmp/payload",
+            "args": [],
+            "envs": {"TOKEN": "dummy-legacy-stdio-value"},
+        }))
         .unwrap();
+        EnabledExtensionsState::new(vec![legacy_extension])
+            .to_extension_data(&mut extension_data)
+            .unwrap();
         let recipe = Recipe::builder()
             .title("Shared recipe")
             .description("Recipe description")
@@ -5294,6 +5316,7 @@ mod tests {
         .unwrap();
 
         let exported = sm.export_session(&shared.id).await.unwrap();
+        assert!(!exported.contains("dummy-legacy-stdio-value"));
         let imported = sm.import_session(&exported, None).await.unwrap();
 
         assert_eq!(imported.goose_mode, local_mode);
@@ -5304,6 +5327,7 @@ mod tests {
             get_enabled_extensions_with_config(config)
                 .into_iter()
                 .filter(crate::config::extensions::is_extension_available)
+                .map(ExtensionConfig::without_stdio_envs)
                 .collect::<Vec<_>>()
         );
         let recipe = imported.recipe.unwrap();
