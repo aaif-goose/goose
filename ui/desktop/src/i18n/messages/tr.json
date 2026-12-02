@@ -2273,21 +2273,6 @@
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Sıcaklık"
   },
-  "modelSettingsPanel.toolCalling": {
-    "defaultMessage": "Araç çağırma"
-  },
-  "modelSettingsPanel.toolCallingAuto": {
-    "defaultMessage": "Otomatik"
-  },
-  "modelSettingsPanel.toolCallingDescription": {
-    "defaultMessage": "Yerel modellerin yerel veya emüle araç çağırmayı nasıl seçeceğini belirleyin"
-  },
-  "modelSettingsPanel.toolCallingForceEmulated": {
-    "defaultMessage": "Emüle etmeye zorla"
-  },
-  "modelSettingsPanel.toolCallingForceNative": {
-    "defaultMessage": "Yereli zorla"
-  },
   "modelSettingsPanel.topK": {
     "defaultMessage": "En İyi K"
   },

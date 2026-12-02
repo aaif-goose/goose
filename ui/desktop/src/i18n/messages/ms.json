@@ -2273,21 +2273,6 @@
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Suhu"
   },
-  "modelSettingsPanel.toolCalling": {
-    "defaultMessage": "Pemanggilan alat"
-  },
-  "modelSettingsPanel.toolCallingAuto": {
-    "defaultMessage": "Auto"
-  },
-  "modelSettingsPanel.toolCallingDescription": {
-    "defaultMessage": "Pilih cara model tempatan memilih pemanggilan alat asli atau ditiru"
-  },
-  "modelSettingsPanel.toolCallingForceEmulated": {
-    "defaultMessage": "Paksa ditiru"
-  },
-  "modelSettingsPanel.toolCallingForceNative": {
-    "defaultMessage": "Paksa asli"
-  },
   "modelSettingsPanel.topK": {
     "defaultMessage": "Top K"
   },

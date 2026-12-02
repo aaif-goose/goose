@@ -2363,21 +2363,6 @@
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Temperature"
   },
-  "modelSettingsPanel.toolCalling": {
-    "defaultMessage": "Tool calling"
-  },
-  "modelSettingsPanel.toolCallingAuto": {
-    "defaultMessage": "Auto"
-  },
-  "modelSettingsPanel.toolCallingDescription": {
-    "defaultMessage": "Choose how local models select native or emulated tool calling"
-  },
-  "modelSettingsPanel.toolCallingForceEmulated": {
-    "defaultMessage": "Force emulated"
-  },
-  "modelSettingsPanel.toolCallingForceNative": {
-    "defaultMessage": "Force native"
-  },
   "modelSettingsPanel.topK": {
     "defaultMessage": "Top K"
   },

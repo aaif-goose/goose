@@ -2273,21 +2273,6 @@
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Температура"
   },
-  "modelSettingsPanel.toolCalling": {
-    "defaultMessage": "Вызов инструментов"
-  },
-  "modelSettingsPanel.toolCallingAuto": {
-    "defaultMessage": "Авто"
-  },
-  "modelSettingsPanel.toolCallingDescription": {
-    "defaultMessage": "Выберите, как локальные модели используют нативный или эмулируемый вызов инструментов"
-  },
-  "modelSettingsPanel.toolCallingForceEmulated": {
-    "defaultMessage": "Принудительно эмулируемый"
-  },
-  "modelSettingsPanel.toolCallingForceNative": {
-    "defaultMessage": "Принудительно нативный"
-  },
   "modelSettingsPanel.topK": {
     "defaultMessage": "Top K"
   },

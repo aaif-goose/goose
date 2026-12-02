@@ -2363,21 +2363,6 @@
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Temperature"
   },
-  "modelSettingsPanel.toolCalling": {
-    "defaultMessage": "Tools aanroepen"
-  },
-  "modelSettingsPanel.toolCallingAuto": {
-    "defaultMessage": "Automatisch"
-  },
-  "modelSettingsPanel.toolCallingDescription": {
-    "defaultMessage": "Kies hoe lokale modellen tools aanroepen: via de eigen manier of nagebootst"
-  },
-  "modelSettingsPanel.toolCallingForceEmulated": {
-    "defaultMessage": "Altijd nagebootst"
-  },
-  "modelSettingsPanel.toolCallingForceNative": {
-    "defaultMessage": "Altijd eigen manier"
-  },
   "modelSettingsPanel.topK": {
     "defaultMessage": "Top K"
   },
