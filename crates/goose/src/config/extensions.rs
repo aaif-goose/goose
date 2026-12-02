@@ -1,5 +1,5 @@
 use super::base::Config;
-use crate::agents::extension::PLATFORM_EXTENSIONS;
+use crate::agents::extension::{Envs, TransportConfig, PLATFORM_EXTENSIONS};
 use crate::agents::ExtensionConfig;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -150,6 +150,27 @@ pub(crate) fn get_extension_by_name_with_config(
     get_available_extensions()
         .into_iter()
         .find(|config| config.name() == name || config.key() == key)
+}
+
+pub(crate) fn configured_stdio_transport(
+    config: &Config,
+    selection: &ExtensionConfig,
+) -> Option<TransportConfig> {
+    let TransportConfig::Stdio { name, envs, .. } = selection.external()? else {
+        return None;
+    };
+    if *envs != Envs::default() {
+        return None;
+    }
+    let configured = get_extension_by_name_with_config(config, name)?;
+    // Only the matching executable, arguments and other saved settings may use local values.
+    if configured.clone().without_stdio_envs() != *selection {
+        return None;
+    }
+    match configured {
+        ExtensionConfig::External(transport) => Some(transport),
+        _ => None,
+    }
 }
 
 pub fn set_extension(entry: ExtensionEntry) {

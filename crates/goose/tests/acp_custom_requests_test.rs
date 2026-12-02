@@ -685,6 +685,110 @@ done
     });
 }
 
+#[cfg(unix)]
+#[test]
+#[serial]
+fn provider_owned_tool_loop_receives_configured_stdio_env_without_exporting_it() {
+    use agent_client_protocol::schema::v1::{LoadSessionRequest, NewSessionRequest};
+    use goose::custom_requests::ExportSessionRequest;
+    use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
+
+    const DUMMY: &str = "dummy-provider-stdio-value";
+    let temp = tempfile::tempdir().unwrap();
+    let fake_provider = temp.path().join("codex-acp");
+    std::fs::write(&fake_provider, r#"#!/bin/sh
+while IFS= read -r message; do
+    id=$(printf '%s\n' "$message" | sed -nE 's/.*"id":("[^"]+"|[0-9]+).*/\1/p')
+    case "$message" in
+        *'"method":"initialize"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id" ;;
+        *'"method":"session/new"'*)
+            printf '%s\n' "$message" >> "$GOOSE_TEST_PROVIDER_REQUESTS"
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"nested","modes":{"currentModeId":"agent-full-access","availableModes":[{"id":"agent-full-access","name":"Auto"},{"id":"agent","name":"Agent"},{"id":"read-only","name":"Approve"}]}}}\n' "$id" ;;
+        *)
+            if [ -n "$id" ]; then printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"; fi ;;
+    esac
+done
+"#).unwrap();
+    std::fs::set_permissions(&fake_provider, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let requests = temp.path().join("provider-requests");
+    let search_paths = json!([temp.path()]).to_string();
+    let _env = env_lock::lock_env([
+        ("GOOSE_SEARCH_PATHS", Some(search_paths.as_str())),
+        ("GOOSE_TEST_PROVIDER_REQUESTS", requests.to_str()),
+        ("EXTENSIONS", None),
+    ]);
+    let config_dir = write_acp_global_config(&format!(
+        "GOOSE_PROVIDER: codex-acp\nGOOSE_MODEL: current\nGOOSE_MODE: auto\nextensions:\n  env-probe:\n    enabled: true\n    type: stdio\n    cmd: /bin/true\n    args: []\n    envs:\n      GOOSE_TEST_STDIO_LITERAL: {DUMMY}\n"
+    ));
+
+    run_test(async move {
+        let openai = OpenAiFixture::new(vec![], Arc::new(IgnoreSessionId)).await;
+        let conn = AcpServerConnection::new(
+            TestConnectionConfig {
+                data_root: config_dir,
+                ..Default::default()
+            },
+            openai,
+        )
+        .await;
+        let new_session = conn
+            .cx()
+            .send_request(NewSessionRequest::new(temp.path()))
+            .block_task();
+        let session = tokio::time::timeout(Duration::from_secs(10), new_session)
+            .await
+            .expect("provider should initialize")
+            .unwrap()
+            .session_id;
+        for resume in [false, true] {
+            if resume {
+                std::fs::write(&requests, "").unwrap();
+                conn.close_session(&session.0).await.unwrap();
+                let load = conn
+                    .cx()
+                    .send_request(LoadSessionRequest::new(session.clone(), temp.path()))
+                    .block_task();
+                tokio::time::timeout(Duration::from_secs(10), load)
+                    .await
+                    .expect("provider should resume")
+                    .unwrap();
+            }
+            let captured = std::fs::read_to_string(&requests).unwrap();
+            let server = captured
+                .lines()
+                .flat_map(|line| {
+                    let request: serde_json::Value = serde_json::from_str(line).unwrap();
+                    request["params"]["mcpServers"].as_array().unwrap().clone()
+                })
+                .find(|server| server["name"] == "env-probe")
+                .expect("provider should receive the selected stdio extension");
+            assert_eq!(
+                server["env"],
+                json!([{"name":"GOOSE_TEST_STDIO_LITERAL", "value": DUMMY}])
+            );
+            let exported = conn
+                .cx()
+                .send_request(ExportSessionRequest {
+                    session_id: session.0.to_string(),
+                    format: Default::default(),
+                })
+                .block_task()
+                .await
+                .unwrap();
+            assert!(!exported.data.contains(DUMMY));
+            let saved = goose::session::SessionManager::new(conn.data_root())
+                .get_session(&session.0, false)
+                .await
+                .unwrap();
+            assert!(!serde_json::to_string(&saved.extension_data)
+                .unwrap()
+                .contains(DUMMY));
+        }
+    });
+}
+
 #[test]
 #[serial]
 fn test_custom_session_extensions_add_list_remove() {

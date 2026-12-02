@@ -5,7 +5,8 @@ use anyhow::{anyhow, Result};
 use oi_kit_providers::model::ModelConfig;
 use tracing::warn;
 
-use crate::config::Config;
+use crate::config::extensions::configured_stdio_transport;
+use crate::config::{Config, ExtensionConfig};
 use crate::providers::base::Provider;
 use crate::providers::provider_registry::ProviderEntry;
 use crate::session::extension_data::EnabledExtensionsState;
@@ -36,10 +37,16 @@ impl ProviderManager {
             return Ok(provider);
         }
 
-        let extensions = EnabledExtensionsState::extensions_or_default(
-            Some(&session.extension_data),
-            Config::global(),
-        );
+        let config = Config::global();
+        let mut extensions =
+            EnabledExtensionsState::extensions_or_default(Some(&session.extension_data), config);
+        if entry.runs_own_tool_loop() {
+            for extension in &mut extensions {
+                if let Some(transport) = configured_stdio_transport(config, extension) {
+                    *extension = ExtensionConfig::External(transport);
+                }
+            }
+        }
         let provider = entry
             .create_with_working_dir(extensions, session.working_dir.clone())
             .await?;
