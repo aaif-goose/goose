@@ -150,7 +150,7 @@ impl GatewayManager {
         gateway: Arc<dyn Gateway>,
     ) -> anyhow::Result<()> {
         self.start_gateway_internal(config.clone(), gateway).await?;
-        Self::save_config(&config)?;
+        Self::save_config(Config::global(), &config)?;
         Ok(())
     }
 
@@ -188,7 +188,7 @@ impl GatewayManager {
             tracing::warn!(gateway = %gateway_type, error = %e, "failed to clear pairings on remove");
         }
 
-        Self::remove_saved_config(gateway_type);
+        Self::remove_saved_config(Config::global(), gateway_type);
         tracing::info!(gateway = %gateway_type, "gateway removed");
         Ok(())
     }
@@ -392,9 +392,7 @@ impl GatewayManager {
         Ok(configs)
     }
 
-    fn save_config(gw_config: &GatewayConfig) -> anyhow::Result<()> {
-        let config = Config::global();
-
+    fn save_config(config: &Config, gw_config: &GatewayConfig) -> anyhow::Result<()> {
         // Save platform_config (contains secrets like bot tokens) to the secret store.
         config
             .set_secret(
@@ -403,37 +401,91 @@ impl GatewayManager {
             )
             .map_err(|e| anyhow::anyhow!("failed to save gateway secret: {}", e))?;
 
-        // Load existing entries, add/replace this one, save back.
-        let mut entries: Vec<SavedGatewayEntry> =
-            config.get_param(GATEWAY_CONFIGS_KEY).unwrap_or_default();
-        entries.retain(|e| e.gateway_type != gw_config.gateway_type);
-        entries.push(SavedGatewayEntry {
-            gateway_type: gw_config.gateway_type.clone(),
-            max_sessions: gw_config.max_sessions,
-            allowed_user_ids: allowed_user_ids_from_platform_config(&gw_config.platform_config),
-        });
-
-        config
-            .set_param(GATEWAY_CONFIGS_KEY, &entries)
-            .map_err(|e| anyhow::anyhow!("failed to save gateway config: {}", e))?;
-
-        Ok(())
+        Self::update_saved_configs(config, |entries| {
+            entries.retain(|entry| entry.gateway_type != gw_config.gateway_type);
+            entries.push(SavedGatewayEntry {
+                gateway_type: gw_config.gateway_type.clone(),
+                max_sessions: gw_config.max_sessions,
+                allowed_user_ids: allowed_user_ids_from_platform_config(&gw_config.platform_config),
+            });
+        })
+        .map_err(|e| anyhow::anyhow!("failed to save gateway config: {}", e))
     }
 
-    fn remove_saved_config(gateway_type: &str) {
-        let config = Config::global();
-
+    fn remove_saved_config(config: &Config, gateway_type: &str) {
         // Remove the secret.
         if let Err(e) = config.delete_secret(&secret_key_for(gateway_type)) {
             tracing::warn!(error = %e, "failed to remove gateway secret");
         }
 
-        // Remove from the config entries list.
-        let mut entries: Vec<SavedGatewayEntry> =
-            config.get_param(GATEWAY_CONFIGS_KEY).unwrap_or_default();
-        entries.retain(|e| e.gateway_type != gateway_type);
-        if let Err(e) = config.set_param(GATEWAY_CONFIGS_KEY, &entries) {
+        if let Err(e) = Self::update_saved_configs(config, |entries| {
+            entries.retain(|entry| entry.gateway_type != gateway_type);
+        }) {
             tracing::warn!(error = %e, "failed to update gateway config list");
         }
+    }
+
+    fn update_saved_configs(
+        config: &Config,
+        update: impl FnOnce(&mut Vec<SavedGatewayEntry>),
+    ) -> anyhow::Result<()> {
+        config.update_write_config(|values| {
+            let mut entries = config.param_for_update(values, GATEWAY_CONFIGS_KEY);
+            update(&mut entries);
+            values.insert(GATEWAY_CONFIGS_KEY.into(), serde_yaml::to_value(entries)?);
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Barrier;
+
+    #[test]
+    fn independent_gateway_saves_preserve_both_types() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let open_config = || {
+            Config::new_with_file_secrets(
+                directory.path().join("config.yaml"),
+                directory.path().join("secrets.yaml"),
+            )
+        };
+        let first_config = open_config()?;
+        let second_config = open_config()?;
+        let gateway = |gateway_type: &str, max_sessions| GatewayConfig {
+            gateway_type: gateway_type.to_string(),
+            platform_config: serde_json::json!({"token": format!("test-{gateway_type}")}),
+            max_sessions,
+        };
+        let start = Barrier::new(2);
+        std::thread::scope(|scope| -> anyhow::Result<()> {
+            let second = scope.spawn(|| {
+                start.wait();
+                GatewayManager::save_config(&second_config, &gateway("matrix", 2))
+            });
+            start.wait();
+            let first = GatewayManager::save_config(&first_config, &gateway("telegram", 1));
+            second.join().unwrap()?;
+            first
+        })?;
+
+        let reopened = open_config()?;
+        let mut saved: Vec<SavedGatewayEntry> = reopened.get_param(GATEWAY_CONFIGS_KEY)?;
+        saved.sort_by(|left, right| left.gateway_type.cmp(&right.gateway_type));
+        assert_eq!(
+            saved
+                .iter()
+                .map(|entry| (entry.gateway_type.as_str(), entry.max_sessions))
+                .collect::<Vec<_>>(),
+            [("matrix", 2), ("telegram", 1)]
+        );
+
+        GatewayManager::remove_saved_config(&first_config, "telegram");
+        let remaining: Vec<SavedGatewayEntry> = reopened.get_param(GATEWAY_CONFIGS_KEY)?;
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].gateway_type, "matrix");
+        Ok(())
     }
 }

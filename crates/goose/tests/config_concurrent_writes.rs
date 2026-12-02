@@ -125,3 +125,30 @@ fn clear_unlinks_config_symlink_into_read_only_directory() -> Result<()> {
     assert_eq!(fs::read_to_string(target)?, original);
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn save_follows_config_symlink_in_read_only_directory() -> Result<()> {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let directory = tempfile::tempdir()?;
+    let read_only = directory.path().join("read-only");
+    fs::create_dir(&read_only)?;
+    let target = directory.path().join("target.yaml");
+    fs::write(&target, "existing: true\n")?;
+    let link = read_only.join("config.yaml");
+    symlink(&target, &link)?;
+    let config = Config::new_with_file_secrets(&link, directory.path().join("secrets.yaml"))?;
+
+    fs::set_permissions(&read_only, fs::Permissions::from_mode(0o555))?;
+    let saved = config.set_param("added", "value");
+    fs::set_permissions(&read_only, fs::Permissions::from_mode(0o755))?;
+    saved?;
+
+    assert_eq!(fs::read_link(&link)?, target);
+    let values: Mapping = serde_yaml::from_str(&fs::read_to_string(target)?)?;
+    assert_eq!(values["existing"].as_bool(), Some(true));
+    assert_eq!(values["added"].as_str(), Some("value"));
+    assert!(directory.path().join("target.yaml.lock").is_file());
+    Ok(())
+}

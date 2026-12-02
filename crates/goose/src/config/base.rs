@@ -143,6 +143,12 @@ enum SecretMutation<T> {
     Unchanged(T),
 }
 
+struct ConfigWriteLock {
+    target: PathBuf,
+    _target_lock: std::fs::File,
+    _alias_lock: Option<std::fs::File>,
+}
+
 pub(crate) enum SecretUpdate<V, R> {
     Write(V, R),
     Unchanged(R),
@@ -505,11 +511,11 @@ impl Config {
 
     /// Load only the writable config file for read-modify-write operations.
     /// Returns an empty mapping if the file doesn't exist or can't be parsed.
-    fn load_write_config(&self) -> Result<Mapping, ConfigError> {
-        if !self.write_path().exists() {
+    fn load_write_config(&self, target: &Path) -> Result<Mapping, ConfigError> {
+        if !target.exists() {
             return Ok(Mapping::new());
         }
-        let content = std::fs::read_to_string(self.write_path())?;
+        let content = std::fs::read_to_string(target)?;
         let mut values = parse_yaml_content(&content).unwrap_or_else(|e| {
             tracing::warn!(
                 "Config file {:?} is corrupt: {}. Starting fresh.",
@@ -520,7 +526,7 @@ impl Config {
         });
 
         if crate::config::migrations::run_migrations(&mut values) {
-            if let Err(e) = self.save_values(&values) {
+            if let Err(e) = self.save_values(target, &values) {
                 tracing::warn!("Failed to save migrated config: {}", e);
             }
         }
@@ -658,22 +664,37 @@ impl Config {
         Ok(lock_file)
     }
 
-    fn lock_config_for_mutation(
-        &self,
-    ) -> Result<(std::fs::File, Option<std::fs::File>), ConfigError> {
-        // The path lock coordinates with clear(), which unlinks the configured path.
-        // Writers through a symlink also take the target lock used by direct writers.
-        let path_lock = Self::lock_config_path(self.write_path())?;
+    fn lock_config_for_mutation(&self) -> Result<ConfigWriteLock, ConfigError> {
+        let path_lock = Self::lock_config_path(self.write_path());
         let target = self.config_write_target_path()?;
-        let target_lock = (target != *self.write_path())
-            .then(|| Self::lock_config_path(&target))
-            .transpose()?;
-        Ok((path_lock, target_lock))
+        let (target_lock, alias_lock) = if target == *self.write_path() {
+            (path_lock?, None)
+        } else {
+            // clear() also requires the alias lock. A read-only alias can still be
+            // used to write to its target, which is locked for the whole update.
+            let alias_lock = match path_lock {
+                Ok(lock) => Some(lock),
+                Err(ConfigError::FileError(error))
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::PermissionDenied
+                            | std::io::ErrorKind::ReadOnlyFilesystem
+                    ) =>
+                {
+                    None
+                }
+                Err(error) => return Err(error),
+            };
+            (Self::lock_config_path(&target)?, alias_lock)
+        };
+        Ok(ConfigWriteLock {
+            target,
+            _target_lock: target_lock,
+            _alias_lock: alias_lock,
+        })
     }
 
-    fn save_values(&self, values: &Mapping) -> Result<(), ConfigError> {
-        let target_path = self.config_write_target_path()?;
-
+    fn save_values(&self, target_path: &Path, values: &Mapping) -> Result<(), ConfigError> {
         let yaml_value = serde_yaml::to_string(values)?;
 
         let parent = target_path
@@ -685,7 +706,7 @@ impl Config {
         let mut temp = tempfile::NamedTempFile::new_in(parent)?;
         temp.write_all(yaml_value.as_bytes())?;
         temp.as_file().sync_all()?;
-        temp.persist(&target_path).map_err(|e| e.error)?;
+        temp.persist(target_path).map_err(|e| e.error)?;
 
         self.generation.fetch_add(1, Ordering::Relaxed);
 
@@ -694,9 +715,16 @@ impl Config {
 
     pub fn initialize_if_empty(&self, values: Mapping) -> Result<(), ConfigError> {
         let _guard = self.guard.lock().unwrap();
-        let _config_lock = self.lock_config_for_mutation()?;
-        if !self.exists() {
-            self.save_values(&values)
+        let lock = self.lock_config_for_mutation()?;
+        if !lock.target.exists()
+            && !self
+                .config_paths
+                .iter()
+                .rev()
+                .skip(1)
+                .any(|path| path.exists())
+        {
+            self.save_values(&lock.target, &values)
         } else {
             Ok(())
         }
@@ -874,15 +902,15 @@ impl Config {
         F: FnOnce(T) -> V,
     {
         let _guard = self.guard.lock().unwrap();
-        let _config_lock = self.lock_config_for_mutation()?;
-        let mut values = self.load_write_config()?;
+        let lock = self.lock_config_for_mutation()?;
+        let mut values = self.load_write_config(&lock.target)?;
         let current: T = values
             .get(key)
             .and_then(|v| serde_yaml::from_value(v.clone()).ok())
             .unwrap_or_default();
         let updated = f(current);
         values.insert(serde_yaml::to_value(key)?, serde_yaml::to_value(updated)?);
-        self.save_values(&values)
+        self.save_values(&lock.target, &values)
     }
 
     pub(crate) fn update_write_config<T>(
@@ -890,8 +918,8 @@ impl Config {
         update: impl FnOnce(&mut Mapping) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
         let _guard = self.guard.lock().unwrap();
-        let _config_lock = self.lock_config_for_mutation()?;
-        let mut values = match std::fs::read_to_string(self.write_path()) {
+        let lock = self.lock_config_for_mutation()?;
+        let mut values = match std::fs::read_to_string(&lock.target) {
             Ok(content) => parse_yaml_content(&content)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Mapping::new(),
             Err(error) => return Err(error.into()),
@@ -899,7 +927,7 @@ impl Config {
         let previous = values.clone();
         let result = update(&mut values)?;
         if values != previous {
-            self.save_values(&values)?;
+            self.save_values(&lock.target, &values)?;
         }
         Ok(result)
     }
@@ -932,10 +960,10 @@ impl Config {
     /// - There is an error serializing the value
     pub fn set_param<V: Serialize>(&self, key: &str, value: V) -> Result<(), ConfigError> {
         let _guard = self.guard.lock().unwrap();
-        let _config_lock = self.lock_config_for_mutation()?;
-        let mut values = self.load_write_config()?;
+        let lock = self.lock_config_for_mutation()?;
+        let mut values = self.load_write_config(&lock.target)?;
         values.insert(serde_yaml::to_value(key)?, serde_yaml::to_value(value)?);
-        self.save_values(&values)
+        self.save_values(&lock.target, &values)
     }
 
     /// Set multiple configuration values in the config file with one read and one write.
@@ -945,12 +973,12 @@ impl Config {
         }
 
         let _guard = self.guard.lock().unwrap();
-        let _config_lock = self.lock_config_for_mutation()?;
-        let mut values = self.load_write_config()?;
+        let lock = self.lock_config_for_mutation()?;
+        let mut values = self.load_write_config(&lock.target)?;
         for (key, value) in updates {
             values.insert(serde_yaml::to_value(key)?, serde_yaml::to_value(value)?);
         }
-        self.save_values(&values)
+        self.save_values(&lock.target, &values)
     }
 
     /// Delete a configuration value in the config file.
@@ -968,10 +996,10 @@ impl Config {
     /// - There is an error serializing the value
     pub fn delete(&self, key: &str) -> Result<(), ConfigError> {
         let _guard = self.guard.lock().unwrap();
-        let _config_lock = self.lock_config_for_mutation()?;
-        let mut values = self.load_write_config()?;
+        let lock = self.lock_config_for_mutation()?;
+        let mut values = self.load_write_config(&lock.target)?;
         values.shift_remove(key);
-        self.save_values(&values)
+        self.save_values(&lock.target, &values)
     }
 
     /// Get a secret value.
@@ -1915,7 +1943,7 @@ mod tests {
         let mut handles = vec![];
 
         // Initialize with empty values
-        config.save_values(&Default::default())?;
+        config.save_values(config.write_path(), &Default::default())?;
 
         // Spawn 3 threads that will try to write simultaneously
         for i in 0..3 {
@@ -1934,7 +1962,7 @@ mod tests {
                 );
 
                 // Write all values
-                config.save_values(&values)?;
+                config.save_values(config.write_path(), &values)?;
                 Ok(())
             });
             handles.push(handle);
