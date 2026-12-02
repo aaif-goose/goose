@@ -1,13 +1,14 @@
-use super::{collect_elicitation_input, discard_pending_input};
+use super::{collect_elicitation_input, collect_pending_input, discard_pending_input};
+use goose::action_required_manager::{ActionRequiredManager, ElicitationOutcome};
 use rmcp::model::ElicitationAction;
 use serde_json::json;
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufRead, BufReader, IsTerminal, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::os::windows::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::ptr::null_mut;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 use test_case::test_case;
@@ -15,11 +16,17 @@ use tokio_util::sync::CancellationToken;
 use winapi::um::consoleapi::GetConsoleMode;
 use winapi::um::handleapi::INVALID_HANDLE_VALUE;
 use winapi::um::namedpipeapi::CreateNamedPipeW;
+use winapi::um::processenv::{GetStdHandle, SetStdHandle};
 use winapi::um::winbase::{
-    DETACHED_PROCESS, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_INBOUND, PIPE_TYPE_BYTE,
+    CREATE_NEW_CONSOLE, DETACHED_PROCESS, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_INBOUND,
+    PIPE_TYPE_BYTE, STD_INPUT_HANDLE,
 };
+use winapi::um::wincon::{WriteConsoleInputW, INPUT_RECORD, KEY_EVENT};
+use winapi::um::winuser::{VK_PACKET, VK_RETURN};
 
 const CHILD_MODE: &str = "GOOSE_ELICITATION_WINDOWS_PIPE_TEST";
+const REDIRECTED_CONSOLE_CHILD: &str = "GOOSE_ELICITATION_REDIRECTED_CONSOLE_TEST";
+const DUMMY_ANSWER: &str = "dummy-redirected-form-answer";
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 struct ChildGuard(Child);
@@ -29,6 +36,13 @@ impl Drop for ChildGuard {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+fn child_test_command(test: &str) -> Command {
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", &format!("{module}::{test}"), "--nocapture"]);
+    command
 }
 
 fn terminal_pipe(overlapped: bool) -> (File, File) {
@@ -115,12 +129,7 @@ fn pipe_terminal_preserves_free_text_and_clears_cancelled_input(overlapped: bool
         .write_all("café\r\nstale response\r\n".as_bytes())
         .unwrap();
     let mut child = ChildGuard(
-        Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                concat!(module_path!(), "::pipe_terminal_child"),
-                "--nocapture",
-            ])
+        child_test_command("pipe_terminal_child")
             .env(CHILD_MODE, "1")
             .creation_flags(DETACHED_PROCESS)
             .stdin(reader)
@@ -141,17 +150,169 @@ fn pipe_terminal_preserves_free_text_and_clears_cancelled_input(overlapped: bool
     wait_for_ready.recv_timeout(TIMEOUT).unwrap();
     writer.write_all(b"fresh\r\n").unwrap();
 
+    assert!(wait_for_child(&mut child).success());
+    read_output.join().unwrap();
+}
+
+fn wait_for_child(child: &mut ChildGuard) -> ExitStatus {
     let deadline = Instant::now() + TIMEOUT;
     loop {
         if let Some(status) = child.0.try_wait().unwrap() {
-            assert!(status.success());
-            break;
+            return status;
         }
-        assert!(
-            Instant::now() < deadline,
-            "child did not accept fresh input"
-        );
+        assert!(Instant::now() < deadline, "form test child did not exit");
         thread::sleep(Duration::from_millis(10));
     }
-    read_output.join().unwrap();
+}
+
+#[test]
+fn native_console_form_delivers_answer_without_echoing_to_redirected_output() {
+    let mut child = ChildGuard(
+        child_test_command("redirected_console_child")
+            .env(REDIRECTED_CONSOLE_CHILD, "1")
+            .creation_flags(CREATE_NEW_CONSOLE)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let status = wait_for_child(&mut child);
+
+    let mut stdout = String::new();
+    child
+        .0
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut stdout)
+        .unwrap();
+    let mut stderr = String::new();
+    child
+        .0
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert!(status.success(), "{status}\n{stdout}\n{stderr}");
+    assert!(stdout.contains("Requested by: Calendar"), "{stdout}");
+    assert!(stdout.contains("FORM_RESPONSE_DELIVERED"), "{stdout}");
+    assert!(!stdout.contains(DUMMY_ANSWER), "answer leaked to stdout");
+    assert!(!stderr.contains(DUMMY_ANSWER), "answer leaked to stderr");
+}
+
+#[test]
+fn redirected_console_child() {
+    if std::env::var_os(REDIRECTED_CONSOLE_CHILD).is_none() {
+        return;
+    }
+
+    let console = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("CONIN$")
+        .unwrap();
+    let handle = console.as_raw_handle().cast();
+    let original_stdin = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+    assert_ne!(
+        unsafe { SetStdHandle(STD_INPUT_HANDLE, handle) },
+        0,
+        "{}",
+        io::Error::last_os_error()
+    );
+    let mut mode = 0;
+    assert_ne!(
+        unsafe { GetConsoleMode(io::stdin().as_raw_handle().cast(), &mut mode) },
+        0
+    );
+    assert!(io::stdin().is_terminal());
+    assert!(!io::stdout().is_terminal());
+    assert!(!io::stderr().is_terminal());
+
+    let keys: Vec<INPUT_RECORD> = DUMMY_ANSWER
+        .encode_utf16()
+        .chain([u16::from(b'\r')])
+        .map(|unit| {
+            let mut record: INPUT_RECORD = unsafe { std::mem::zeroed() };
+            record.EventType = KEY_EVENT;
+            let key = unsafe { record.Event.KeyEvent_mut() };
+            key.bKeyDown = 1;
+            key.wRepeatCount = 1;
+            key.wVirtualKeyCode = if unit == u16::from(b'\r') {
+                VK_RETURN
+            } else {
+                VK_PACKET
+            } as u16;
+            unsafe { *key.uChar.UnicodeChar_mut() = unit };
+            record
+        })
+        .collect();
+    let mut written = 0;
+    assert_ne!(
+        unsafe { WriteConsoleInputW(handle, keys.as_ptr(), keys.len() as u32, &mut written) },
+        0,
+        "{}",
+        io::Error::last_os_error()
+    );
+    assert_eq!(written as usize, keys.len());
+
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(assert_redirected_console_response());
+    assert_ne!(unsafe { SetStdHandle(STD_INPUT_HANDLE, original_stdin) }, 0);
+    println!("FORM_RESPONSE_DELIVERED");
+}
+
+async fn assert_redirected_console_response() {
+    let manager = Arc::new(ActionRequiredManager::new());
+    let mut stream = manager
+        .register_action_required_stream("session".into(), "tool".into())
+        .await;
+    let requester = tokio::spawn({
+        let manager = Arc::clone(&manager);
+        async move {
+            manager
+                .request_and_wait(
+                    "session".into(),
+                    "tool".into(),
+                    String::new(),
+                    json!({"type": "object", "properties": {"answer": {"type": "string"}}}),
+                    TIMEOUT,
+                )
+                .await
+        }
+    });
+    let event = stream.recv().await.unwrap();
+    let (request_id, message, schema) = crate::session::find_elicitation_request(&event).unwrap();
+    let mut pending = manager
+        .pending_elicitation("session", &request_id)
+        .await
+        .unwrap();
+    pending.requester = Some("Calendar".into());
+    let mut has_prompted_elicitation = false;
+    let answer = collect_pending_input(
+        &pending,
+        message,
+        schema,
+        &CancellationToken::new(),
+        &mut has_prompted_elicitation,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(answer.action, ElicitationAction::Accept);
+    let response = ElicitationOutcome::Accept(serde_json::to_value(answer.user_data).unwrap());
+    manager
+        .claim_response("session", &request_id)
+        .await
+        .unwrap()
+        .submit(response)
+        .unwrap();
+    assert_eq!(
+        requester.await.unwrap().unwrap(),
+        ElicitationOutcome::Accept(json!({"answer": DUMMY_ANSWER}))
+    );
 }

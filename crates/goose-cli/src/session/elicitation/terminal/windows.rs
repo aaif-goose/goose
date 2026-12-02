@@ -207,8 +207,8 @@ fn read_console_line(
             let answer = line.into_text();
             if term.is_term() {
                 term.clear_line()?;
+                term.write_str(&format!("{answer}\r\n"))?;
             }
-            term.write_str(&format!("{answer}\r\n"))?;
             return Ok(Some(answer.trim().to_string()));
         }
         if line.edit(key) && term.is_term() {
