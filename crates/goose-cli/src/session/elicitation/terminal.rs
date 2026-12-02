@@ -9,6 +9,8 @@ use std::io;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+#[cfg(any(windows, test))]
+mod console_line;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

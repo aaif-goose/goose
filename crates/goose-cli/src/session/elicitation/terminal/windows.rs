@@ -1,3 +1,4 @@
+use super::console_line::ConsoleLine;
 use super::{form_text, is_cancel_key, output};
 use crate::session::elicitation::read_line_from;
 use console::Term;
@@ -27,7 +28,8 @@ use winapi::um::wincon::{
 };
 use winapi::um::winnt::HANDLE;
 use winapi::um::winuser::{
-    VK_BACK, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_MENU, VK_RETURN, VK_RIGHT, VK_UP,
+    VK_BACK, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_MENU, VK_RETURN, VK_RIGHT,
+    VK_UP,
 };
 
 const INPUT_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -145,6 +147,7 @@ fn decode_keys(
 
     let code = match virtual_key {
         VK_BACK => KeyCode::Backspace,
+        VK_DELETE => KeyCode::Delete,
         VK_RETURN => KeyCode::Enter,
         VK_ESCAPE => KeyCode::Esc,
         VK_UP => KeyCode::Up,
@@ -194,27 +197,27 @@ fn read_console_line(
 ) -> io::Result<Option<String>> {
     let term = output();
     let mut input = ConsoleInput::enter(handle, mode)?;
-    let mut line = String::new();
+    let mut line = ConsoleLine::default();
+    if term.is_term() {
+        // A dedicated row keeps wrapped answers from overwriting the field label during edits.
+        term.write_str("\r\n")?;
+    }
     while let Some(key) = input.next_key(cancel)? {
-        match key.code {
-            KeyCode::Enter => {
-                term.write_str("\r\n")?;
-                return Ok(Some(line.trim().to_string()));
+        if key.code == KeyCode::Enter {
+            let answer = line.into_text();
+            if term.is_term() {
+                term.clear_line()?;
             }
-            KeyCode::Backspace => {
-                if let Some(ch) = line.pop() {
-                    term.clear_chars(console::measure_text_width(&ch.to_string()))?;
-                }
-            }
-            KeyCode::Char(ch)
-                if !ch.is_control()
-                    && (!key.modifiers.contains(KeyModifiers::CONTROL)
-                        || key.modifiers.contains(KeyModifiers::ALT)) =>
-            {
-                line.push(ch);
-                term.write_str(&ch.to_string())?;
-            }
-            _ => {}
+            term.write_str(&format!("{answer}\r\n"))?;
+            return Ok(Some(answer.trim().to_string()));
+        }
+        if line.edit(key) && term.is_term() {
+            let width = usize::from(term.size().1.saturating_sub(1));
+            let (visible, column) = line.visible_text(width);
+            term.clear_line()?;
+            term.write_str(visible)?;
+            term.write_str("\r")?;
+            term.move_cursor_right(column)?;
         }
     }
     Ok(None)
