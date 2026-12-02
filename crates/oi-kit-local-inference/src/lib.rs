@@ -17,6 +17,7 @@ mod backend;
     )
 ))]
 mod decision;
+mod decision_worker;
 #[cfg(feature = "hf-hub")]
 pub mod hf_models;
 #[cfg(feature = "hf-hub")]
@@ -158,8 +159,9 @@ pub async fn is_model_loaded(model_name: &str) -> Result<bool, ProviderError> {
 }
 
 pub async fn loaded_model_ids() -> Result<HashSet<String>, ProviderError> {
+    let mut loaded: HashSet<_> = decision_worker::loaded().await?.into_iter().collect();
     let Some(runtime) = current_runtime() else {
-        return Ok(HashSet::new());
+        return Ok(loaded);
     };
     let slots = {
         let map = runtime.models.lock().expect("model cache lock poisoned");
@@ -168,7 +170,6 @@ pub async fn loaded_model_ids() -> Result<HashSet<String>, ProviderError> {
             .collect::<Vec<_>>()
     };
 
-    let mut loaded = HashSet::new();
     for (model_id, slot) in slots {
         if let Ok(state) = slot.state.try_lock() {
             if matches!(*state, ModelSlotState::Loaded { .. }) {
@@ -182,8 +183,9 @@ pub async fn loaded_model_ids() -> Result<HashSet<String>, ProviderError> {
 }
 
 pub async fn evict_model(model_name: &str) -> Result<bool, ProviderError> {
+    let mut evicted = decision_worker::evict(model_name).await?;
     let Some(runtime) = current_runtime() else {
-        return Ok(false);
+        return Ok(evicted);
     };
     let slots = {
         let map = runtime.models.lock().expect("model cache lock poisoned");
@@ -193,7 +195,6 @@ pub async fn evict_model(model_name: &str) -> Result<bool, ProviderError> {
             .collect::<Vec<_>>()
     };
 
-    let mut evicted = false;
     for slot in slots {
         let mut state = slot.state.lock().await;
         if matches!(*state, ModelSlotState::Loaded { .. }) {
@@ -544,15 +545,7 @@ impl DecisionProvider for LocalInferenceProvider {
                     request.model
                 ))
             })?;
-        static DECISION_LOCK: Mutex<()> = Mutex::const_new(());
-        let guard = DECISION_LOCK.lock().await;
-        let request = request.clone();
-        tokio::task::spawn_blocking(move || {
-            let _guard = guard;
-            mlx::evaluate_decision(&path, request)
-        })
-        .await
-        .map_err(|err| ProviderError::ExecutionError(err.to_string()))?
+        decision_worker::evaluate(path, request.clone()).await
     }
 }
 
