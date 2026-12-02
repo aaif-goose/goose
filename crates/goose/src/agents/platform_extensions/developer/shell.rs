@@ -172,6 +172,7 @@ const DEFAULT_CAPTURE_LIMIT_BYTES: usize = 10 * 1024 * 1024;
 const MIN_CAPTURE_LIMIT_BYTES: usize = 1024;
 const MAX_SEGMENT_BYTES: usize = 64 * 1024;
 /// Counted against the capture limit so output made of many tiny lines is bounded too.
+/// This allowance also covers separators and the omission marker in the interleaved log.
 const RECORD_OVERHEAD_BYTES: usize = 32;
 const REPLACEMENT_CHAR_LEN_UTF8: usize = '\u{FFFD}'.len_utf8();
 
@@ -179,7 +180,7 @@ const REPLACEMENT_CHAR_LEN_UTF8: usize = '\u{FFFD}'.len_utf8();
 struct TruncateResult {
     /// The (possibly truncated) text to display.
     text: String,
-    /// When output was truncated, the path where the full output was saved
+    /// When output was truncated, the path where the captured output was saved
     /// and a human-readable reason for the truncation.
     truncation: Option<TruncationInfo>,
 }
@@ -308,44 +309,12 @@ impl ShellTool {
             execution.dropped_stderr_bytes,
         );
 
-        let output_dir = self.output_dir.path();
-        let slot = self.call_index.fetch_add(1, Ordering::Relaxed) % OUTPUT_SLOTS;
-        let stdout_result = if raw_stdout.is_empty() {
-            TruncateResult {
-                text: String::new(),
-                truncation: None,
-            }
-        } else {
-            match truncate_output(
-                &raw_stdout,
-                &format!("stdout-{slot}"),
-                output_dir,
-                execution.dropped_stdout_bytes > 0,
-            ) {
-                Ok(r) => r,
-                Err(error) => return Self::error_result(&error, None),
-            }
-        };
-        let stderr_result = if raw_stderr.is_empty() {
-            TruncateResult {
-                text: String::new(),
-                truncation: None,
-            }
-        } else {
-            match truncate_output(
-                &raw_stderr,
-                &format!("stderr-{slot}"),
-                output_dir,
-                execution.dropped_stderr_bytes > 0,
-            ) {
-                Ok(r) => r,
-                Err(error) => return Self::error_result(&error, None),
-            }
-        };
+        let (stdout, _) = preview_output(&raw_stdout);
+        let (stderr, _) = preview_output(&raw_stderr);
 
         let shell_output = ShellOutput {
-            stdout: stdout_result.text,
-            stderr: stderr_result.text,
+            stdout,
+            stderr,
             exit_code: execution.exit_code,
             timed_out: execution.timed_out,
             output_truncated: execution.output_truncated,
@@ -353,25 +322,18 @@ impl ShellTool {
             capture_dropped_bytes,
         };
         let structured_content = serde_json::to_value(&shell_output).ok();
+        // Saving a single copy keeps this call's disk usage within the capture budget.
+        let slot = self.call_index.fetch_add(1, Ordering::Relaxed) % OUTPUT_SLOTS;
         let render_result = match render_output(
             &interleaved,
             &format!("output-{slot}"),
-            output_dir,
+            self.output_dir.path(),
             capture_dropped_bytes > 0,
         ) {
             Ok(r) => r,
             Err(error) => return Self::error_result(&error, None),
         };
         let mut rendered = render_result.text;
-
-        let truncation_notices: Vec<String> = [
-            &stdout_result.truncation,
-            &stderr_result.truncation,
-            &render_result.truncation,
-        ]
-        .iter()
-        .filter_map(|t| t.as_ref().map(truncation_notice))
-        .collect();
 
         let is_error = if execution.timed_out {
             rendered.push_str(&format!(
@@ -402,24 +364,19 @@ impl ShellTool {
 
         let is_error = is_error || execution.output_collection_error.is_some();
 
-        if is_error {
-            if let Some(code) = execution.exit_code.filter(|c| *c != 0) {
-                rendered.push_str(&format!("\n\nCommand exited with code {code}"));
-            }
-            let mut error_blocks = vec![Self::visible_text(rendered)];
-            if !truncation_notices.is_empty() {
-                error_blocks.push(Self::visible_text(truncation_notices.join("\n")));
-            }
-            let mut result = CallToolResult::error(error_blocks);
-            result.structured_content = structured_content;
-            return result;
+        if let Some(code) = execution.exit_code.filter(|c| *c != 0) {
+            rendered.push_str(&format!("\n\nCommand exited with code {code}"));
         }
 
         let mut content_blocks = vec![Self::visible_text(rendered)];
-        if !truncation_notices.is_empty() {
-            content_blocks.push(Self::visible_text(truncation_notices.join("\n")));
+        if let Some(info) = render_result.truncation {
+            content_blocks.push(Self::visible_text(truncation_notice(&info)));
         }
-        let mut result = CallToolResult::success(content_blocks);
+        let mut result = if is_error {
+            CallToolResult::error(content_blocks)
+        } else {
+            CallToolResult::success(content_blocks)
+        };
         result.structured_content = structured_content;
         result
     }
@@ -1031,15 +988,20 @@ fn render_output(
             truncation: None,
         });
     }
-    truncate_output(full_output, label, output_dir, is_fragment)
+    let (text, reason) = preview_output(full_output);
+    let truncation = if let Some(reason) = reason {
+        Some(TruncationInfo {
+            path: save_full_output(full_output, label, output_dir)?,
+            reason,
+            is_fragment,
+        })
+    } else {
+        None
+    };
+    Ok(TruncateResult { text, truncation })
 }
 
-fn truncate_output(
-    full_output: &str,
-    label: &str,
-    output_dir: &std::path::Path,
-    is_fragment: bool,
-) -> Result<TruncateResult, String> {
+fn preview_output(full_output: &str) -> (String, Option<String>) {
     let lines: Vec<&str> = full_output.split('\n').collect();
     let total_lines = lines.len();
     let total_bytes = full_output.len();
@@ -1048,13 +1010,8 @@ fn truncate_output(
     let exceeded_bytes = total_bytes > OUTPUT_LIMIT_BYTES;
 
     if !exceeded_lines && !exceeded_bytes {
-        return Ok(TruncateResult {
-            text: full_output.to_string(),
-            truncation: None,
-        });
+        return (full_output.to_string(), None);
     }
-
-    let output_path = save_full_output(full_output, label, output_dir)?;
 
     let preview_start = total_lines.saturating_sub(OUTPUT_PREVIEW_LINES);
     let preview = truncate_preview_bytes(lines[preview_start..].join("\n"));
@@ -1068,14 +1025,7 @@ fn truncate_output(
         )
     };
 
-    Ok(TruncateResult {
-        text: preview,
-        truncation: Some(TruncationInfo {
-            path: output_path,
-            reason,
-            is_fragment,
-        }),
-    })
+    (preview, Some(reason))
 }
 
 /// Keep the preview's tail within OUTPUT_PREVIEW_BYTES so lines without
