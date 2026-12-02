@@ -800,6 +800,69 @@ async fn extension_protocol_traffic_through_a_lease() {
     assert_eq!(text_of(&first_result.await.unwrap().unwrap()), "Linus");
 }
 
+#[tokio::test]
+async fn overlapping_elicitations_keep_configured_requesters_and_answers() {
+    let protocol = ProtocolVersion::V_2025_11_25;
+    let fx = fixture(false, Some(protocol.clone())).await;
+    let user = fx.session(SessionType::User).await;
+    let configs = ["calendar", "issues"]
+        .map(|name| stdio_fixture(name, Some(protocol.as_str()), &["elicit"]));
+    for config in &configs {
+        fx.add(&user, config).await;
+    }
+    let lease = fx.resolve(&user, &configs).await;
+
+    let mut requests = Vec::new();
+    for (name, answer) in [("calendar", "Ada"), ("issues", "Grace")] {
+        let call = lease
+            .mcp
+            .call(
+                request(
+                    &format!("{name}__elicit"),
+                    Some(object!({"echo_meta": true})),
+                ),
+                CallRequest::new(format!("elicit-{name}")),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let mut events = call.action_required_stream.unwrap();
+        let result = tokio::spawn(call.result);
+        let message = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+            .await
+            .unwrap()
+            .unwrap();
+        let request_id = message
+            .content
+            .iter()
+            .find_map(
+                |content| match content.as_action_required().map(|action| &action.data) {
+                    Some(ActionRequiredData::Elicitation { id, .. }) => Some(id.clone()),
+                    _ => None,
+                },
+            )
+            .unwrap();
+        let pending =
+            goose::elicitation::pending_elicitation(&fx.session_manager, &user.id, &request_id)
+                .await
+                .unwrap();
+        assert_eq!(pending.requester.as_deref(), Some(name));
+        requests.push((request_id, answer, events, result));
+    }
+
+    for (request_id, answer, _events, result) in requests {
+        goose::elicitation::complete_elicitation_with_generated_message(
+            &fx.session_manager,
+            &user.id,
+            &request_id,
+            ElicitationOutcome::Accept(serde_json::json!({ "name": answer })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(text_of(&result.await.unwrap().unwrap()), answer);
+    }
+}
+
 enum TestMode {
     Record,
     Playback,

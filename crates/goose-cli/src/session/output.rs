@@ -685,7 +685,7 @@ pub(super) fn sanitize_terminal_line(line: &str) -> String {
     sanitize_terminal_output(line)
 }
 
-fn sanitize_tool_confirmation_line(line: &str) -> String {
+pub(super) fn sanitize_prompt_line(line: &str) -> String {
     let mut sanitized = String::with_capacity(line.len());
     for character in sanitize_terminal_line(line).chars() {
         if matches!(
@@ -706,7 +706,7 @@ fn sanitize_tool_confirmation_line(line: &str) -> String {
 
 fn sanitize_tool_confirmation_text(text: &str) -> String {
     text.split('\n')
-        .map(sanitize_tool_confirmation_line)
+        .map(sanitize_prompt_line)
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -722,7 +722,7 @@ pub(super) fn format_tool_confirmation(tool_name: &str, arguments: &JsonObject) 
     serde_json::to_string_pretty(&Value::Object(request))
         .expect("tool confirmation request must serialize")
         .lines()
-        .map(sanitize_tool_confirmation_line)
+        .map(sanitize_prompt_line)
         .collect::<Vec<_>>()
         .join("\n")
 }
