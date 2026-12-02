@@ -1,20 +1,29 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use futures::FutureExt;
-use rmcp::model::{CallToolRequestParams, ErrorCode, ErrorData, MetaObject, Tool};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResult, ContentBlock, ErrorCode, ErrorData, MetaObject, Tool,
+};
 use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 
 use crate::agents::extension::{ExtensionConfig, ExtensionInfo};
 use crate::agents::extension_manager::{get_tool_owner, recover_mangled_tool_name};
 use crate::agents::extension_manager::{CallRequest, ExtensionLoadResult};
+use crate::agents::platform_extensions::developer;
+use crate::agents::platform_extensions::developer::approved_write::{
+    ApprovedWrite, EXPIRED_WRITE_APPROVAL,
+};
 use crate::agents::platform_extensions::PlatformExtension;
 #[cfg(test)]
 use crate::agents::platform_extensions::PLATFORM_EXTENSIONS;
 use crate::agents::tool_execution::{ToolCallContext, ToolCallNotificationEmitter, ToolCallResult};
 use crate::agents::StateMachineServices;
 use crate::config::extensions::name_to_key;
+use crate::config::permission::PermissionLevel;
+use crate::conversation::message::ToolRequest;
 
 #[derive(Clone)]
 pub(crate) struct PlatformEntry {
@@ -38,11 +47,17 @@ pub(crate) struct PlatformTools {
     pub(crate) working_dir: Option<std::path::PathBuf>,
 }
 
+struct WriteApproval {
+    destination: ApprovedWrite,
+    always_allow: bool,
+}
+
 /// The platform instances and MCP lease advertised to an inference request.
 #[derive(Clone)]
 pub struct ToolSnapshot {
     pub mcp: crate::agents::extension_manager::McpLease,
     pub(crate) platform: Arc<PlatformTools>,
+    write_approvals: Arc<Mutex<HashMap<String, WriteApproval>>>,
 }
 
 impl ToolSnapshot {
@@ -64,7 +79,11 @@ impl ToolSnapshot {
         mcp: crate::agents::extension_manager::McpLease,
         platform: Arc<PlatformTools>,
     ) -> Self {
-        Self { mcp, platform }
+        Self {
+            mcp,
+            platform,
+            write_approvals: Arc::default(),
+        }
     }
 
     pub fn scope_id(&self) -> &str {
@@ -126,6 +145,94 @@ impl ToolSnapshot {
             .iter()
             .map(|item| item.tool.clone())
             .collect()
+    }
+
+    pub(crate) async fn prepare_write_approval(
+        &self,
+        request_id: &str,
+        call: &CallToolRequestParams,
+    ) -> anyhow::Result<Option<String>> {
+        if !self.is_builtin_write(call).await {
+            return Ok(None);
+        }
+        let path = call
+            .arguments
+            .as_ref()
+            .and_then(|arguments| arguments.get("path"))
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("Write requires a file path"))?;
+        let destination = ApprovedWrite::capture(path, self.platform.working_dir.as_deref())?;
+        let prompt = format!(
+            "Resolved write destination: {:?}",
+            destination.path().as_os_str()
+        );
+        self.write_approvals
+            .lock()
+            .expect("write approvals unavailable")
+            .insert(
+                request_id.to_string(),
+                WriteApproval {
+                    destination,
+                    always_allow: false,
+                },
+            );
+        Ok(Some(prompt))
+    }
+
+    pub(crate) async fn is_builtin_write(&self, call: &CallToolRequestParams) -> bool {
+        self.platform_catalog()
+            .await
+            .iter()
+            .any(|item| item.tool.name == call.name && self.platform.is_builtin_write(item))
+    }
+
+    pub(crate) fn always_allow_approved_write(&self, request_id: &str) {
+        if let Some(approval) = self
+            .write_approvals
+            .lock()
+            .expect("write approvals unavailable")
+            .get_mut(request_id)
+        {
+            approval.always_allow = true;
+        }
+    }
+
+    fn call_approved_write(
+        &self,
+        request_id: &str,
+        call: &CallToolRequestParams,
+        services: &Arc<StateMachineServices>,
+    ) -> ToolCallResult {
+        let approval = self
+            .write_approvals
+            .lock()
+            .expect("write approvals unavailable")
+            .remove(request_id);
+        let Some(approval) = approval else {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                EXPIRED_WRITE_APPROVAL,
+            )]))
+            .into();
+        };
+        let arguments = call.arguments.clone();
+        let directory = self.platform.working_dir.clone();
+        let services = Arc::clone(services);
+        ToolCallResult {
+            result: Box::new(
+                async move {
+                    let result = approval.destination.call(arguments, directory.as_deref());
+                    if approval.always_allow && result.is_error != Some(true) {
+                        services
+                            .permission_manager
+                            .update_user_permission("write", PermissionLevel::AlwaysAllow);
+                    }
+                    Ok(result)
+                }
+                .boxed(),
+            ),
+            notification_stream: None,
+            action_required_stream: None,
+        }
     }
 
     pub async fn tools(&self) -> Vec<Tool> {
@@ -426,6 +533,10 @@ impl ToolSnapshot {
 }
 
 impl PlatformTools {
+    fn is_builtin_write(&self, item: &PlatformTool) -> bool {
+        self.entries[item.entry].key == developer::EXTENSION_NAME && item.server_name == "write"
+    }
+
     async fn build_catalog(&self, has_resources: bool) -> Vec<PlatformTool> {
         let mut catalog = Vec::new();
         let mut names = std::collections::HashSet::new();
@@ -550,25 +661,30 @@ impl PlatformTools {
     pub(crate) async fn prepare(
         &self,
         snapshot: &Arc<ToolSnapshot>,
-        requests: Vec<crate::conversation::message::ToolRequest>,
+        requests: Vec<(ToolRequest, bool)>,
         session: &crate::session::Session,
         cancellation: CancellationToken,
         services: &Arc<StateMachineServices>,
-    ) -> Vec<(crate::conversation::message::ToolRequest, ToolCallResult)> {
+    ) -> Vec<(ToolRequest, ToolCallResult)> {
         let catalog = snapshot.platform_catalog().await;
         requests
             .into_iter()
-            .filter_map(|request| {
+            .filter_map(|(request, was_prompted)| {
                 let call = request.tool_call.as_ref().ok()?;
                 let item = catalog.iter().find(|item| item.tool.name == call.name)?;
-                let result = self.call(
-                    item,
-                    call.clone(),
-                    CallRequest::new(request.id.clone()).with_container(session.container.clone()),
-                    cancellation.clone(),
-                    snapshot.clone(),
-                    Arc::clone(services),
-                );
+                let result = if was_prompted && self.is_builtin_write(item) {
+                    snapshot.call_approved_write(&request.id, call, services)
+                } else {
+                    self.call(
+                        item,
+                        call.clone(),
+                        CallRequest::new(request.id.clone())
+                            .with_container(session.container.clone()),
+                        cancellation.clone(),
+                        snapshot.clone(),
+                        Arc::clone(services),
+                    )
+                };
                 Some((request, services.applying_mutation(result, &session.id)))
             })
             .collect()

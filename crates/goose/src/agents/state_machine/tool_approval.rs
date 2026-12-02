@@ -1,10 +1,13 @@
 use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use async_trait::async_trait;
 use oi_kit_agent::tool_approval::{ApprovalDecision, ToolApproval};
 
 use crate::agents::tool_execution::DECLINED_RESPONSE;
+use crate::agents::tool_snapshot::ToolSnapshot;
+use crate::agents::StateMachineServices;
 use crate::config::permission::PermissionLevel;
 use crate::conversation::message::ToolRequest;
 use crate::conversation::Conversation;
@@ -16,12 +19,20 @@ use crate::tool_inspection::{
 
 pub struct GooseToolApproval<'a> {
     tool_inspection_manager: &'a ToolInspectionManager,
+    tools: Arc<Mutex<Option<Arc<ToolSnapshot>>>>,
+    services: Arc<StateMachineServices>,
 }
 
 impl<'a> GooseToolApproval<'a> {
-    pub fn new(tool_inspection_manager: &'a ToolInspectionManager) -> Self {
+    pub fn new(
+        tool_inspection_manager: &'a ToolInspectionManager,
+        tools: Arc<Mutex<Option<Arc<ToolSnapshot>>>>,
+        services: Arc<StateMachineServices>,
+    ) -> Self {
         Self {
             tool_inspection_manager,
+            tools,
+            services,
         }
     }
 }
@@ -66,43 +77,67 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
             .map(|request| request.id.as_str())
             .collect();
 
-        Ok(requests
-            .iter()
-            .map(|request| {
-                if denied.contains(request.id.as_str()) {
-                    return ApprovalDecision::Deny {
-                        reason: DECLINED_RESPONSE.to_string(),
-                    };
+        let mut decisions = Vec::with_capacity(requests.len());
+        for request in requests {
+            if denied.contains(request.id.as_str()) {
+                decisions.push(ApprovalDecision::Deny {
+                    reason: DECLINED_RESPONSE.to_string(),
+                });
+                continue;
+            }
+            if !needs_approval.contains(request.id.as_str()) {
+                decisions.push(ApprovalDecision::Allow);
+                continue;
+            }
+            let mut prompt = inspection_results
+                .iter()
+                .find(|result| result.tool_request_id == request.id)
+                .and_then(|result| match &result.action {
+                    InspectionAction::RequireApproval(Some(message)) => Some(message.clone()),
+                    _ => None,
+                });
+            if let Ok(call) = &request.tool_call {
+                if call.name == "write" {
+                    let tools =
+                        ToolSnapshot::for_session(&self.tools, &self.services, &session.id).await?;
+                    match tools.prepare_write_approval(&request.id, call).await {
+                        Ok(Some(destination)) => {
+                            prompt = Some(match prompt {
+                                Some(prompt) => format!("{destination}\n\n{prompt}"),
+                                None => destination,
+                            });
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            decisions.push(ApprovalDecision::Deny {
+                                reason: format!(
+                                    "Cannot verify the write destination for approval: {error}"
+                                ),
+                            });
+                            continue;
+                        }
+                    }
                 }
-                if !needs_approval.contains(request.id.as_str()) {
-                    return ApprovalDecision::Allow;
-                }
-                let prompt = inspection_results
-                    .iter()
-                    .find(|result| result.tool_request_id == request.id)
-                    .and_then(|result| match &result.action {
-                        InspectionAction::RequireApproval(Some(message)) => Some(message.clone()),
-                        _ => None,
-                    });
-                if let Some(finding_id) =
-                    get_security_finding_id_from_results(&request.id, &inspection_results)
-                {
-                    tracing::info!(
-                        monotonic_counter.goose.prompt_injection_user_decisions = 1,
-                        security.event_type = "approval_request",
-                        security.finding_id = %finding_id,
-                        tool.request_id = %request.id,
-                        "security finding: approval requested"
-                    );
-                }
-                ApprovalDecision::Ask { prompt }
-            })
-            .collect())
+            }
+            if let Some(finding_id) =
+                get_security_finding_id_from_results(&request.id, &inspection_results)
+            {
+                tracing::info!(
+                    monotonic_counter.goose.prompt_injection_user_decisions = 1,
+                    security.event_type = "approval_request",
+                    security.finding_id = %finding_id,
+                    tool.request_id = %request.id,
+                    "security finding: approval requested"
+                );
+            }
+            decisions.push(ApprovalDecision::Ask { prompt });
+        }
+        Ok(decisions)
     }
 
     async fn on_confirmation(
         &self,
-        _session: &Session,
+        session: &Session,
         request: &ToolRequest,
         permission: &Permission,
     ) -> Result<()> {
@@ -114,6 +149,21 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
         let Ok(tool_call) = &request.tool_call else {
             return Ok(());
         };
+        if level == PermissionLevel::AlwaysAllow && tool_call.name == "write" {
+            let tools = self
+                .tools
+                .lock()
+                .expect("tool snapshot unavailable")
+                .clone();
+            let Some(tools) = tools.filter(|tools| tools.scope_id() == session.id) else {
+                return Ok(());
+            };
+            if tools.is_builtin_write(tool_call).await {
+                // A write whose destination changed must still ask before a new attempt.
+                tools.always_allow_approved_write(&request.id);
+                return Ok(());
+            }
+        }
         self.tool_inspection_manager
             .update_permission_manager(&tool_call.name, level)
             .await;

@@ -3,7 +3,7 @@
 //! `crate::sources`, which generalizes across source types.
 
 mod builtin;
-mod supporting_files;
+pub(crate) mod supporting_files;
 
 pub(crate) use supporting_files::{
     create_source_file, load_supporting_file, read_source_file, write_source_file,

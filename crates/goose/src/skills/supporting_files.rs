@@ -13,6 +13,94 @@ enum ReadLimit {
     Bytes(usize),
 }
 
+#[cfg(any(unix, windows))]
+pub(crate) fn open_absolute_directory(path: &Path) -> io::Result<fs::File> {
+    open_skill_root(path, &mut |_| {})
+}
+
+#[cfg(unix)]
+pub(crate) fn open_or_create_child_directory(
+    directory: &fs::File,
+    name: &std::ffi::OsStr,
+) -> io::Result<fs::File> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+
+    let name_c = std::ffi::CString::new(name.as_bytes())?;
+    // SAFETY: directory and name_c remain valid for the call.
+    if unsafe { libc::mkdirat(directory.as_raw_fd(), name_c.as_ptr(), 0o777) } != 0 {
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::AlreadyExists {
+            return Err(error);
+        }
+    }
+    open_at(directory, name, directory_traversal_flags())
+}
+
+#[cfg(windows)]
+pub(crate) fn open_or_create_child_directory(
+    directory: &fs::File,
+    name: &std::ffi::OsStr,
+) -> io::Result<fs::File> {
+    use ntapi::ntioapi::{
+        FILE_DIRECTORY_FILE, FILE_OPEN_IF, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT,
+    };
+    use winapi::um::winnt::{FILE_READ_ATTRIBUTES, FILE_TRAVERSE, SYNCHRONIZE};
+
+    let child = windows_open_at_with_options(
+        directory,
+        name,
+        FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+        FILE_OPEN_IF,
+        FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+    )?;
+    if windows_metadata_is_reparse_point(&child.metadata()?) {
+        return Err(io::Error::other(
+            "write destination contains a reparse point",
+        ));
+    }
+    Ok(child)
+}
+
+#[cfg(unix)]
+pub(crate) fn open_child_file_for_write(
+    directory: &fs::File,
+    name: &std::ffi::OsStr,
+    create: bool,
+) -> io::Result<fs::File> {
+    let flags = libc::O_WRONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    if create {
+        open_at_with_mode(directory, name, flags | libc::O_CREAT | libc::O_EXCL, 0o666)
+    } else {
+        open_at(directory, name, flags)
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn open_child_file_for_write(
+    directory: &fs::File,
+    name: &std::ffi::OsStr,
+    create: bool,
+) -> io::Result<fs::File> {
+    use ntapi::ntioapi::{
+        FILE_CREATE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
+        FILE_SYNCHRONOUS_IO_NONALERT,
+    };
+    use winapi::um::winnt::{FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES, SYNCHRONIZE};
+
+    let file = windows_open_at_with_options(
+        directory,
+        name,
+        FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+        if create { FILE_CREATE } else { FILE_OPEN },
+        FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+    )?;
+    if windows_metadata_is_reparse_point(&file.metadata()?) {
+        return Err(io::Error::other("write destination is a reparse point"));
+    }
+    Ok(file)
+}
+
 pub(crate) fn load_supporting_file(
     skill_dir: &Path,
     relative: &Path,

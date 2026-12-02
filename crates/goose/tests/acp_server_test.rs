@@ -794,6 +794,146 @@ fn test_write_file() {
     run_test(async { run_write_file::<AcpServerConnection>().await });
 }
 
+#[cfg(unix)]
+#[test_case::test_case(false, false; "create")]
+#[test_case::test_case(true, false; "overwrite")]
+#[test_case::test_case(true, true; "changed destination")]
+fn test_write_approval_destination(overwrite: bool, retarget: bool) {
+    use agent_client_protocol::schema::v1::{
+        InitializeRequest, RequestPermissionRequest, SessionNotification, ToolCallContent,
+    };
+    use agent_client_protocol::schema::ProtocolVersion;
+    use agent_client_protocol::{Agent, ByteStreams, Client, ConnectionTo};
+    use common_tests::fixtures::map_permission_response;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::time::Duration;
+
+    run_test(async move {
+        let data_root = tempfile::tempdir().unwrap();
+        let work_dir = tempfile::tempdir().unwrap();
+        let work_path = work_dir.path().canonicalize().unwrap();
+        let approved_dir = work_path.join("approved");
+        let other_dir = work_path.join("other");
+        fs::create_dir(&approved_dir).unwrap();
+        fs::create_dir(&other_dir).unwrap();
+        let alias = work_path.join("alias");
+        symlink(&approved_dir, &alias).unwrap();
+        let approved_file = approved_dir.join("note.txt");
+        let other_file = other_dir.join("note.txt");
+        if overwrite {
+            fs::write(&approved_file, "original").unwrap();
+        }
+        fs::write(&other_file, "untouched").unwrap();
+
+        let action = if overwrite { "Wrote" } else { "Created" };
+        let expected_result = if retarget {
+            "Request fresh approval".to_string()
+        } else {
+            format!("{action} {}", approved_file.display())
+        };
+        const PROMPT: &str = "Write the approval fixture";
+        let openai = OpenAiFixture::new(
+            vec![
+                (
+                    PROMPT.to_string(),
+                    concat!(
+                        r#"data: {"id":"write","model":"gpt-4.1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-write","type":"function","function":{"name":"write","arguments":"{\"path\":\"alias/note.txt\",\"content\":\"approved content\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+                        "\n\ndata: [DONE]\n\n"
+                    ),
+                ),
+                (
+                    expected_result,
+                    include_str!("acp_test_data/openai_tool_result.txt"),
+                ),
+            ],
+            AcpServerConnection::expected_session_id(),
+        )
+        .await;
+        let (transport, _server, permission_manager) = spawn_acp_server_in_process(
+            openai.uri(),
+            &["developer".to_string()],
+            data_root.path(),
+            GooseMode::Approve,
+            None,
+            goose_test_support::TEST_MODEL,
+            true,
+        )
+        .await;
+        let destination = format!(
+            "Resolved write destination: {:?}",
+            approved_file.as_os_str()
+        );
+        let (outgoing, incoming) = transport.into_parts();
+        tokio::time::timeout(
+            Duration::from_secs(15),
+            Client
+                .builder()
+                .on_receive_notification(
+                    |_: SessionNotification, _| async { Ok(()) },
+                    agent_client_protocol::on_receive_notification!(),
+                )
+                .on_receive_request(
+                    async move |request: RequestPermissionRequest, responder, _| {
+                        let [ToolCallContent::Content(content)] =
+                            request.tool_call.fields.content.as_deref().unwrap()
+                        else {
+                            panic!("expected resolved destination in permission request");
+                        };
+                        let ContentBlock::Text(text) = &content.content else {
+                            panic!("expected a text permission prompt");
+                        };
+                        assert_eq!(text.text, destination);
+                        let decision = if retarget {
+                            fs::remove_file(&alias).unwrap();
+                            symlink(&other_dir, &alias).unwrap();
+                            PermissionDecision::AllowAlways
+                        } else {
+                            PermissionDecision::AllowOnce
+                        };
+                        responder.respond(map_permission_response(&request, decision))
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .connect_with(
+                    ByteStreams::new(outgoing, incoming),
+                    async move |cx: ConnectionTo<Agent>| {
+                        cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                            .block_task()
+                            .await?;
+                        let session = cx
+                            .send_request(NewSessionRequest::new(work_path))
+                            .block_task()
+                            .await?;
+                        let response = cx
+                            .send_request(PromptRequest::new(
+                                session.session_id,
+                                vec![ContentBlock::Text(TextContent::new(PROMPT))],
+                            ))
+                            .block_task()
+                            .await?;
+                        assert_eq!(response.stop_reason, StopReason::EndTurn);
+                        Ok(())
+                    },
+                ),
+        )
+        .await
+        .expect("approved write timed out")
+        .unwrap();
+
+        assert_eq!(fs::read_to_string(other_file).unwrap(), "untouched");
+        if retarget {
+            assert_eq!(fs::read_to_string(approved_file).unwrap(), "original");
+            assert_eq!(permission_manager.get_user_permission("write"), None);
+        } else {
+            assert_eq!(
+                fs::read_to_string(approved_file).unwrap(),
+                "approved content"
+            );
+        }
+    });
+}
+
 #[test]
 fn test_initialize_doesnt_hit_provider() {
     run_test(async { run_initialize_doesnt_hit_provider::<AcpServerConnection>().await });
