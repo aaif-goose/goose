@@ -101,7 +101,9 @@ type ElectronAPI = {
   setSetting: <K extends SettingKey>(key: K, value: Settings[K]) => Promise<void>;
   getRendererStorage: (key: RendererStorageKey) => string | null;
   setRendererStorage: (key: RendererStorageKey, value: string | null) => void;
+  subscribeMessageHistory: (callback: (history: string | null) => void) => void;
   appendMessageHistory: (content: string) => void;
+  clearMessageHistory: () => void;
   getSecretKey: () => Promise<string | null>;
   getAcpUrl: () => Promise<string | null>;
   setWakelock: (enable: boolean) => Promise<boolean>;
@@ -212,7 +214,12 @@ const electronAPI: ElectronAPI = {
   setSetting: (key, value) => ipcRenderer.invoke('set-setting', key, value),
   getRendererStorage: (key) => ipcRenderer.sendSync('renderer-storage:get', key),
   setRendererStorage: (key, value) => ipcRenderer.sendSync('renderer-storage:set', key, value),
-  appendMessageHistory: (content) => ipcRenderer.sendSync('renderer-storage:append-message', content),
+  subscribeMessageHistory: (callback) => {
+    ipcRenderer.on('message-history:changed', (_event, history) => callback(history));
+    ipcRenderer.send('message-history:subscribe');
+  },
+  appendMessageHistory: (content) => ipcRenderer.send('message-history:append', content),
+  clearMessageHistory: () => ipcRenderer.send('message-history:clear'),
   getSecretKey: () => ipcRenderer.invoke('get-secret-key'),
   getAcpUrl: () => ipcRenderer.invoke('get-acp-url'),
   setWakelock: (enable: boolean) => ipcRenderer.invoke('set-wakelock', enable),

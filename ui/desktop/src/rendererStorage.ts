@@ -68,5 +68,7 @@ export const RENDERER_STORAGE_KEYS = [
   'sessions_include_acp',
 ] as const;
 
-export type RendererStorageKey = (typeof RENDERER_STORAGE_KEYS)[number] | typeof CHAT_HISTORY_KEY;
-export type RendererStorage = Partial<Record<RendererStorageKey, string | null>>;
+export type RendererStorageKey = (typeof RENDERER_STORAGE_KEYS)[number];
+export type RendererStorage = Partial<
+  Record<RendererStorageKey | typeof CHAT_HISTORY_KEY, string | null>
+>;

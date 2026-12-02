@@ -545,6 +545,10 @@ export default function ChatInput({
   const timeoutRefsRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   useEffect(() => {
+    LocalMessageStorage.initialize();
+  }, []);
+
+  useEffect(() => {
     // The draft is restored here rather than through `initialValue`, because this
     // effect also runs on mount and would overwrite a value seeded into `useState`.
     // It stays a ref for the same reason: a prop that changed on every keystroke
@@ -996,8 +1000,7 @@ export default function ChatInput({
 
     evt.preventDefault();
 
-    // Get global history once to avoid multiple calls
-    const globalHistory = LocalMessageStorage.getRecentMessages() || [];
+    const globalHistory = LocalMessageStorage.getRecentMessages();
 
     // Save current input if we're just starting to navigate history
     if (historyIndex === -1) {

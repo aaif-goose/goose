@@ -1086,9 +1086,7 @@ const createChat = async (
   let workingDir = resolveWorkingDir(externalBackend?.workingDir, dir, os.homedir());
   let gooseServeLease: GooseServeLease | null = null;
 
-  const partitionKey = ++backendPartitionCounter;
-  const windowPartition = `persist:goose-${partitionKey}`;
-  const windowSession = session.fromPartition(windowPartition);
+  const windowSession = session.fromPartition(`goose-backend-${++backendPartitionCounter}`);
   await configureProxy(windowSession, windowSession);
   let windowCertTrust: ScopedCertificateTrust | null;
 
@@ -1950,7 +1948,7 @@ ipcMain.handle('get-setting', (_event, key: SettingKey) => {
   return validSettingKeys.has(key) ? getSettings()[key] : undefined;
 });
 
-const rendererStorageKeys = new Set<string>([...RENDERER_STORAGE_KEYS, CHAT_HISTORY_KEY]);
+const rendererStorageKeys = new Set<string>(RENDERER_STORAGE_KEYS);
 
 function isAppStorageRequest(event: IpcMainEvent): boolean {
   const frame = event.senderFrame;
@@ -1967,20 +1965,34 @@ function updateRendererStorage(modifier: (storage: RendererStorage) => void): vo
   }
 }
 
-function updateChatHistory(update: (stored: string | null) => string | null): string | null {
-  let next: string | null = null;
+function updateChatHistory(
+  update: (stored: string | null) => string | null,
+  onChanged?: (history: string) => void
+): string | null {
   try {
     const current = fsSync.existsSync(CHAT_HISTORY_FILE)
       ? fsSync.readFileSync(CHAT_HISTORY_FILE, 'utf8')
       : null;
-    next = update(current);
+    const next = update(current);
     if (next !== null && next !== current) {
       writePrivateFile(CHAT_HISTORY_FILE, next);
+      onChanged?.(next);
     }
+    return next;
   } catch (error) {
     log.error('Failed to access chat input history', error);
+    return null;
   }
-  return next;
+}
+
+function publishChatHistory(history: string): void {
+  const appUrl = getAppUrl();
+  for (const window of BrowserWindow.getAllWindows()) {
+    const frame = window.webContents.mainFrame;
+    if (!frame.detached && isAppRendererUrl(frame.url, appUrl)) {
+      frame.send('message-history:changed', history);
+    }
+  }
 }
 
 ipcMain.on('renderer-storage:get', (event, key: RendererStorageKey) => {
@@ -1988,30 +2000,38 @@ ipcMain.on('renderer-storage:get', (event, key: RendererStorageKey) => {
     event.returnValue = null;
     return;
   }
-  event.returnValue =
-    key === CHAT_HISTORY_KEY
-      ? updateChatHistory(pruneStoredMessageHistory)
-      : (getSettings().rendererStorage?.[key] ?? null);
+  event.returnValue = getSettings().rendererStorage?.[key] ?? null;
 });
 
 ipcMain.on('renderer-storage:set', (event, key: RendererStorageKey, value: string | null) => {
-  if (isAppStorageRequest(event) && rendererStorageKeys.has(key)) {
-    if (key === CHAT_HISTORY_KEY) {
-      if (value === null) updateChatHistory(() => '[]');
-    } else if (value === null || typeof value === 'string') {
-      updateRendererStorage((storage) => {
-        storage[key] = value;
-      });
-    }
+  if (
+    isAppStorageRequest(event) &&
+    rendererStorageKeys.has(key) &&
+    (value === null || typeof value === 'string')
+  ) {
+    updateRendererStorage((storage) => {
+      storage[key] = value;
+    });
   }
   event.returnValue = null;
 });
 
-ipcMain.on('renderer-storage:append-message', (event, content: string) => {
-  if (isAppStorageRequest(event) && typeof content === 'string') {
-    updateChatHistory((current) => appendStoredMessage(current, content));
+ipcMain.on('message-history:subscribe', (event) => {
+  if (isAppStorageRequest(event)) {
+    event.reply('message-history:changed', updateChatHistory(pruneStoredMessageHistory));
   }
-  event.returnValue = null;
+});
+
+ipcMain.on('message-history:append', (event, content: string) => {
+  if (isAppStorageRequest(event) && typeof content === 'string') {
+    updateChatHistory((current) => appendStoredMessage(current, content), publishChatHistory);
+  }
+});
+
+ipcMain.on('message-history:clear', (event) => {
+  if (isAppStorageRequest(event)) {
+    updateChatHistory(() => '[]', publishChatHistory);
+  }
 });
 
 // Valid setting keys for runtime validation

@@ -168,6 +168,18 @@ async function firstChatWindow(electron: ElectronApplication): Promise<Page> {
   return findChat()!;
 }
 
+async function observeMessageHistory(page: Page) {
+  await page.evaluate(() => {
+    window.electron.subscribeMessageHistory((history) => {
+      document.documentElement.dataset.inputHistory = history ?? '[]';
+    });
+  });
+  return async () => {
+    const raw = await page.locator('html').getAttribute('data-input-history');
+    return JSON.parse(raw ?? '[]');
+  };
+}
+
 test('two backend windows keep distinct pins and CSP while sharing migrated preferences', async ({}, testInfo) => {
   const appDir = testInfo.outputPath('app');
   const profileDir = testInfo.outputPath('profile');
@@ -212,6 +224,9 @@ test('two backend windows keep distinct pins and CSP while sharing migrated pref
         if (new Set(windows.map((win) => win.webContents.session)).size !== 2) {
           throw new Error('Each backend window must have its own Electron session');
         }
+        if (windows.some((win) => win.webContents.session.isPersistent())) {
+          throw new Error('Backend window sessions must be in memory');
+        }
         return Promise.all(
           windows.map(async ({ webContents }) => {
             const ownUrl: string = await webContents.executeJavaScript(
@@ -234,9 +249,11 @@ test('two backend windows keep distinct pins and CSP while sharing migrated pref
     expect(crossPinRequestsSucceeded).toEqual([false, false]);
     expect([first.statusRequests, second.statusRequests]).toEqual([1, 1]);
 
-    for (const [page, backend, other] of [
-      [firstPage, first, second],
-      [secondPage, second, first],
+    const firstHistory = await observeMessageHistory(firstPage);
+    const secondHistory = await observeMessageHistory(secondPage);
+    for (const [page, backend, other, history] of [
+      [firstPage, first, second, firstHistory],
+      [secondPage, second, first, secondHistory],
     ] as const) {
       const policy = await rendererPolicy(page);
       const connectSources = policy
@@ -256,7 +273,6 @@ test('two backend windows keep distinct pins and CSP while sharing migrated pref
           expanded: window.electron.getRendererStorage('navigation_expanded'),
           width: window.electron.getRendererStorage('navigation_width'),
           includeAcp: window.electron.getRendererStorage('sessions_include_acp'),
-          history: JSON.parse(window.electron.getRendererStorage('goose-chat-history') ?? '[]'),
         }))
       ).toEqual({
         theme: 'dark',
@@ -267,24 +283,24 @@ test('two backend windows keep distinct pins and CSP while sharing migrated pref
         expanded: 'false',
         width: '264',
         includeAcp: 'true',
-        history: [{ content: 'previous input', timestamp: expect.any(Number) }],
       });
+      await expect
+        .poll(history)
+        .toEqual([{ content: 'previous input', timestamp: expect.any(Number) }]);
     }
 
     await secondPage.evaluate(() => window.electron.appendMessageHistory('new input'));
-    expect(
-      await firstPage.evaluate(() =>
-        JSON.parse(window.electron.getRendererStorage('goose-chat-history') ?? '[]').map(
-          ({ content }: { content: string }) => content
-        )
-      )
-    ).toEqual(['previous input', 'new input']);
-    const settings = JSON.parse(await readFile(join(profileDir, 'settings.json'), 'utf8'));
-    expect(settings.rendererStorage).not.toHaveProperty('goose-chat-history');
-    expect(JSON.parse(await readFile(join(profileDir, 'chat-input-history.json'), 'utf8'))).toEqual([
+    const updatedHistory = [
       { content: 'previous input', timestamp: expect.any(Number) },
       { content: 'new input', timestamp: expect.any(Number) },
-    ]);
+    ];
+    await expect.poll(firstHistory).toEqual(updatedHistory);
+    await expect.poll(secondHistory).toEqual(updatedHistory);
+    const settings = JSON.parse(await readFile(join(profileDir, 'settings.json'), 'utf8'));
+    expect(settings.rendererStorage).not.toHaveProperty('goose-chat-history');
+    expect(JSON.parse(await readFile(join(profileDir, 'chat-input-history.json'), 'utf8'))).toEqual(
+      updatedHistory
+    );
 
     const standaloneWindow = electron.waitForEvent('window');
     await firstPage.evaluate(() =>
@@ -336,13 +352,13 @@ test('moves input history out of settings for profiles that already migrated', a
     });
     const page = await firstChatWindow(electron);
     await expect(page).toHaveTitle('Backend connection test');
-    expect(await page.evaluate(() => window.electron.getRendererStorage('goose-chat-history'))).toBe(
-      JSON.stringify(history)
-    );
+    const observedHistory = await observeMessageHistory(page);
+    await expect.poll(observedHistory).toEqual(history);
     expect(JSON.parse(await readFile(settingsPath, 'utf8')).rendererStorage).toEqual({
       navigation_width: '264',
     });
-    await page.evaluate(() => window.electron.setRendererStorage('goose-chat-history', null));
+    await page.evaluate(() => window.electron.clearMessageHistory());
+    await expect.poll(observedHistory).toEqual([]);
     expect(await readFile(join(profileDir, 'chat-input-history.json'), 'utf8')).toBe('[]');
   } finally {
     await electron?.close();

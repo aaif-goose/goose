@@ -7,13 +7,17 @@ export const CHAT_HISTORY_KEY = 'goose-chat-history';
 const MAX_MESSAGES = 500;
 const EXPIRY_DAYS = 30;
 
+function expiryTime(): number {
+  return Date.now() - EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+}
+
 function readStoredMessages(stored: string | null): StoredMessage[] {
   if (!stored) return [];
 
   try {
     const messages = JSON.parse(stored) as StoredMessage[];
-    const expiryTime = Date.now() - EXPIRY_DAYS * 24 * 60 * 60 * 1000;
-    return messages.filter((msg) => msg.timestamp > expiryTime).slice(-MAX_MESSAGES);
+    const cutoff = expiryTime();
+    return messages.filter((msg) => msg.timestamp > cutoff).slice(-MAX_MESSAGES);
   } catch (error) {
     console.error('Error reading message history:', error);
     return [];
@@ -35,17 +39,28 @@ export function pruneStoredMessageHistory(stored: string | null): string | null 
 }
 
 export class LocalMessageStorage {
+  private static initialized = false;
+  private static messages: StoredMessage[] = [];
+
+  static initialize() {
+    if (this.initialized) return;
+
+    window.electron.subscribeMessageHistory((stored) => {
+      this.messages = readStoredMessages(stored).reverse();
+    });
+    this.initialized = true;
+  }
+
   static addMessage(content: string) {
     window.electron.appendMessageHistory(content);
   }
 
   static getRecentMessages(): string[] {
-    return readStoredMessages(window.electron.getRendererStorage(CHAT_HISTORY_KEY))
-      .map((msg) => msg.content)
-      .reverse();
+    const cutoff = expiryTime();
+    return this.messages.filter((msg) => msg.timestamp > cutoff).map((msg) => msg.content);
   }
 
   static clearHistory() {
-    window.electron.setRendererStorage(CHAT_HISTORY_KEY, null);
+    window.electron.clearMessageHistory();
   }
 }
