@@ -136,6 +136,8 @@ Optional Hugging Face support adds discovery, downloads, and a cached-model
 inventory. To use llama.cpp, run `llama-server` and configure an
 OpenAI-compatible provider with the server’s base URL.
 
+Chat models used with built-in local inference must support native tool calling with the selected chat template.
+
 With local inference enabled, the provider still implements the same contract:
 
 ```rust

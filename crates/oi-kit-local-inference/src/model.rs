@@ -30,15 +30,6 @@ impl Default for SamplingConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ToolCallingMode {
-    #[default]
-    Auto,
-    ForceNative,
-    ForceEmulated,
-}
-
 #[derive(Debug, Clone, Default, Hash, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChatTemplate {
@@ -77,8 +68,6 @@ pub struct ModelSettings {
     pub use_mlock: bool,
     pub flash_attention: Option<bool>,
     pub n_threads: Option<i32>,
-    #[serde(default)]
-    pub tool_calling: ToolCallingMode,
     #[serde(default)]
     pub chat_template: ChatTemplate,
     #[serde(default = "default_true")]
@@ -124,7 +113,6 @@ impl Default for ModelSettings {
             use_mlock: false,
             flash_attention: None,
             n_threads: None,
-            tool_calling: ToolCallingMode::Auto,
             chat_template: ChatTemplate::Embedded,
             enable_thinking: true,
             vision_capable: false,

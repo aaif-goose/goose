@@ -15,7 +15,6 @@ export type HfModelInfo = LocalInferenceHfModelInfoDto;
 export type HfModelVariant = LocalInferenceHfModelVariantDto;
 export type ModelSettings = LocalInferenceModelSettingsDto;
 export type SamplingConfig = NonNullable<LocalInferenceModelSettingsDto['sampling']>;
-export type ToolCallingMode = NonNullable<LocalInferenceModelSettingsDto['toolCalling']>;
 export type ChatTemplate = NonNullable<LocalInferenceModelSettingsDto['chatTemplate']>;
 
 export type RepoVariantsResponse = {

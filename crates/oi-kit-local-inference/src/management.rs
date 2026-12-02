@@ -2,7 +2,7 @@ use super::hf_models::{
     self, model_id_from_repo, resolve_local_model_selection, resolve_local_model_spec,
     CachedLocalModel, HfModelInfo, HfModelVariant,
 };
-use super::model::{ChatTemplate, ModelSettings, SamplingConfig, ToolCallingMode};
+use super::model::{ChatTemplate, ModelSettings, SamplingConfig};
 use super::{
     available_inference_memory_bytes, builtin_chat_template_names, recommend_local_model,
     InferenceRuntime,
@@ -17,7 +17,7 @@ use goose_acp_types::custom_requests::{
     LocalInferenceModelDownloadRequest, LocalInferenceModelDownloadResponse,
     LocalInferenceModelDownloadStatusDto, LocalInferenceModelDto, LocalInferenceModelSettingsDto,
     LocalInferenceModelSettingsReadResponse, LocalInferenceModelSettingsUpdateResponse,
-    LocalInferenceModelsListResponse, LocalInferenceSamplingConfig, LocalInferenceToolCallingMode,
+    LocalInferenceModelsListResponse, LocalInferenceSamplingConfig,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -412,7 +412,6 @@ pub fn model_settings_to_dto(settings: &ModelSettings) -> LocalInferenceModelSet
         use_mlock: settings.use_mlock,
         flash_attention: settings.flash_attention,
         n_threads: settings.n_threads,
-        tool_calling: tool_calling_to_dto(settings.tool_calling),
         chat_template: chat_template_to_dto(&settings.chat_template),
         enable_thinking: settings.enable_thinking,
         vision_capable: settings.vision_capable,
@@ -437,7 +436,6 @@ pub fn model_settings_from_dto(settings: LocalInferenceModelSettingsDto) -> Mode
         use_mlock: settings.use_mlock,
         flash_attention: settings.flash_attention,
         n_threads: settings.n_threads,
-        tool_calling: tool_calling_from_dto(settings.tool_calling),
         chat_template: chat_template_from_dto(settings.chat_template),
         enable_thinking: settings.enable_thinking,
         vision_capable: settings.vision_capable,
@@ -489,22 +487,6 @@ fn sampling_from_dto(sampling: LocalInferenceSamplingConfig) -> SamplingConfig {
         LocalInferenceSamplingConfig::MirostatV2 { tau, eta, seed } => {
             SamplingConfig::MirostatV2 { tau, eta, seed }
         }
-    }
-}
-
-fn tool_calling_to_dto(mode: ToolCallingMode) -> LocalInferenceToolCallingMode {
-    match mode {
-        ToolCallingMode::Auto => LocalInferenceToolCallingMode::Auto,
-        ToolCallingMode::ForceNative => LocalInferenceToolCallingMode::ForceNative,
-        ToolCallingMode::ForceEmulated => LocalInferenceToolCallingMode::ForceEmulated,
-    }
-}
-
-fn tool_calling_from_dto(mode: LocalInferenceToolCallingMode) -> ToolCallingMode {
-    match mode {
-        LocalInferenceToolCallingMode::Auto => ToolCallingMode::Auto,
-        LocalInferenceToolCallingMode::ForceNative => ToolCallingMode::ForceNative,
-        LocalInferenceToolCallingMode::ForceEmulated => ToolCallingMode::ForceEmulated,
     }
 }
 

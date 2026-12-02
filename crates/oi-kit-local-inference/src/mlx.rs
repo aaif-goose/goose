@@ -80,22 +80,21 @@ mod imp {
 
     use base64::prelude::*;
     use oi_kit_inference::api::{
-        inspect_artifact, ArtifactSource, ChatCapabilityRejection, ChatContentFormat,
-        ChatInputPreparationError, ChatInputRequest, ChatMessage, ChatPart, ChatPreparationOptions,
-        ChatToolCall, ChatToolDefinition, CompanionSelection, GenerationForecast,
-        GenerationForecastError, GenerationForecastOptions, GenerationRequest as InferenceRequest,
-        OutputMode, PlannedModel, PreparedChatGenerationSettings, PreparedTextModel,
-        TextInspectionOptions, TextModelError, TextModelOptions,
+        inspect_artifact, ArtifactSource, ChatContentFormat, ChatInputRequest, ChatMessage,
+        ChatPart, ChatPreparationOptions, ChatToolCall, ChatToolDefinition, CompanionSelection,
+        GenerationForecast, GenerationForecastError, GenerationForecastOptions,
+        GenerationRequest as InferenceRequest, OutputMode, PlannedModel,
+        PreparedChatGenerationSettings, PreparedTextModel, TextInspectionOptions, TextModelOptions,
     };
     use oi_kit_inference::runtime::chat::{NativeToolSupport, SemanticSupport, ToolChoice};
     use oi_kit_inference_backend_mlx::MlxBackendFactory;
     use oi_kit_inference_core::{
         DraftPlacementPlan, DraftingPlan, ExecutionPlan, GenerationCancellationToken,
-        GenerationConfigOverrides, InspectionSeverity, RealizedDrafting, ResidencyPlan, RgbImage,
-        SemanticEvent, TextSamplingStrategy,
+        GenerationConfigOverrides, InspectionReadiness, InspectionSeverity, RealizedDrafting,
+        ResidencyPlan, RgbImage, SemanticEvent, TextSamplingStrategy,
     };
     use oi_kit_inference_text::tokenizer::ModelChatTemplate;
-    use oi_kit_provider_types::conversation::message::{Message, MessageContent};
+    use oi_kit_provider_types::conversation::message::Message;
     use oi_kit_provider_types::conversation::token_usage::{
         DraftStats, ProviderStats, ProviderUsage, Usage,
     };
@@ -107,12 +106,8 @@ mod imp {
     use serde_json::{json, Value};
 
     use crate::backend::LocalGenerationRequest;
-    use crate::model::{ChatTemplate, ModelSettings, SamplingConfig, ToolCallingMode};
-    use crate::tool_emulation::{
-        build_emulator_tool_description, load_tiny_model_prompt, message_for_emulator_action,
-        StreamingEmulatorParser, CODE_EXECUTION_TOOL,
-    };
-    use crate::{extract_text_content, ResolvedModelPaths, StreamSender};
+    use crate::model::{ChatTemplate, ModelSettings, SamplingConfig};
+    use crate::{ResolvedModelPaths, StreamSender};
 
     use oi_kit_inference_architectures::processor_plan::ArtifactArchitecturePlan;
     use oi_kit_inference_core::{
@@ -317,6 +312,9 @@ mod imp {
                     .collect::<Vec<_>>()
                     .join("; "),
             ));
+        }
+        if report.native_tools != InspectionReadiness::Ready {
+            return Err(error("Built-in local inference requires a chat model and template that support native tool calling"));
         }
         selected.load().map_err(error)
     }
@@ -529,70 +527,36 @@ mod imp {
 
     fn prepare(
         request: &GenerationRequest,
-        emulated: bool,
         supports_vision: bool,
     ) -> Result<ChatInputRequest, ProviderError> {
-        let messages = if emulated {
-            let system = format!(
-                "{}\n{}\n{}",
-                request.system,
-                load_tiny_model_prompt(),
-                build_emulator_tool_description(
-                    &request.tools,
-                    request.tools.iter().any(|t| t.name == CODE_EXECUTION_TOOL)
-                )
-            );
-            let mut values = vec![json!({"role": "system", "content": system})];
-            for message in request.messages.iter().filter(|m| m.is_agent_visible()) {
-                let mut text_message = message.clone();
-                text_message
-                    .content
-                    .retain(|content| !matches!(content, MessageContent::Image(_)));
-                let text = extract_text_content(&text_message);
-                let mut content = vec![json!({"type": "text", "text": text})];
-                for item in &message.content {
-                    if let MessageContent::Image(image) = item {
-                        content.push(json!({"type": "image_url", "image_url": {"url": format!("data:{};base64,{}", image.mime_type, image.data)}}));
-                    }
-                }
-                values.push(json!({"role": if message.role == rmcp::model::Role::User { "user" } else { "assistant" }, "content": content}));
-            }
-            values
-        } else {
-            let mut values = vec![json!({"role": "system", "content": request.system})];
-            values.extend(openai::format_messages_with_options(
-                &request.messages,
-                &ImageFormat::OpenAi,
-                openai::OpenAiFormatOptions {
-                    supports_vision,
-                    preserve_thinking_context: true,
-                    ..Default::default()
-                },
-            ));
-            values
-        };
-        let messages = messages
+        let mut values = vec![json!({"role": "system", "content": request.system})];
+        values.extend(openai::format_messages_with_options(
+            &request.messages,
+            &ImageFormat::OpenAi,
+            openai::OpenAiFormatOptions {
+                supports_vision,
+                preserve_thinking_context: true,
+                ..Default::default()
+            },
+        ));
+        let messages = values
             .into_iter()
             .map(chat_message)
             .collect::<Result<_, _>>()?;
-        let tools = if emulated {
-            Vec::new()
-        } else {
-            request
-                .tools
-                .iter()
-                .map(|tool| ChatToolDefinition {
-                    name: tool.name.to_string(),
-                    description: tool.description.as_ref().map(ToString::to_string),
-                    parameters: json!(tool.input_schema),
-                })
-                .collect()
-        };
+        let tools = request
+            .tools
+            .iter()
+            .map(|tool| ChatToolDefinition {
+                name: tool.name.to_string(),
+                description: tool.description.as_ref().map(ToString::to_string),
+                parameters: json!(tool.input_schema),
+            })
+            .collect();
         Ok(ChatInputRequest {
             messages,
             tools,
             options: ChatPreparationOptions {
-                tool_choice: if emulated || request.tools.is_empty() {
+                tool_choice: if request.tools.is_empty() {
                     ToolChoice::None
                 } else {
                     ToolChoice::Auto
@@ -695,47 +659,17 @@ mod imp {
             .map_err(error)?
             .modalities
             .image;
-        let mut emulated = !request.tools.is_empty()
-            && request.settings.tool_calling == ToolCallingMode::ForceEmulated;
-        let prepared =
-            session
-                .model_mut()
-                .prepare_typed_chat(prepare(request, emulated, supports_vision)?);
-        let prepared = match prepared {
-            Ok(prepared)
-                if emulated
-                    || request.tools.is_empty()
-                    || matches!(
-                        prepared.chat().native_tool_support(),
-                        NativeToolSupport::Supported
-                    ) =>
+        let prepared = session
+            .model_mut()
+            .prepare_typed_chat(prepare(request, supports_vision)?)
+            .map_err(error)?;
+        if !request.tools.is_empty() {
+            if let NativeToolSupport::Unsupported { rejection } =
+                prepared.chat().native_tool_support()
             {
-                prepared
+                return Err(error(rejection));
             }
-            Ok(_) if request.settings.tool_calling == ToolCallingMode::Auto => {
-                emulated = true;
-                session
-                    .model_mut()
-                    .prepare_typed_chat(prepare(request, true, supports_vision)?)
-                    .map_err(error)?
-            }
-            Err(ChatInputPreparationError::Text(TextModelError::UnsupportedCapability(
-                ChatCapabilityRejection::NativeTools(_),
-            ))) if request.settings.tool_calling == ToolCallingMode::Auto => {
-                emulated = true;
-                session
-                    .model_mut()
-                    .prepare_typed_chat(prepare(request, true, supports_vision)?)
-                    .map_err(error)?
-            }
-            Ok(prepared) => {
-                return Err(error(format!(
-                    "Native tools unavailable: {:?}",
-                    prepared.chat().native_tool_support()
-                )))
-            }
-            Err(err) => return Err(error(err)),
-        };
+        }
         let started = Instant::now();
         let prepared = session
             .model()
@@ -749,7 +683,6 @@ mod imp {
         } else {
             OutputMode::Text
         };
-        let mut emitter = Emitter::new(request, emulated);
         let generation = InferenceRequest {
             input: payload.into_input(session.model(), &chat).map_err(error)?,
             output_mode,
@@ -757,7 +690,7 @@ mod imp {
             caller_stop_sequences: &[],
             cancellation: request.cancellation.clone(),
             control_handle: None,
-            on_event: |event| emitter.event(event),
+            on_event: |event| request.event(event),
         };
         let memory_forecast = forecast_diagnostic(
             session.forecast_generation(&generation, &GenerationForecastOptions::default()),
@@ -773,7 +706,6 @@ mod imp {
             rounds: stats.rounds(),
             accept_rate: stats.accept_rate(),
         });
-        emitter.finish();
         Ok(GenerationResult {
             input_tokens,
             output_tokens,
@@ -795,56 +727,19 @@ mod imp {
         }
     }
 
-    struct Emitter<'a> {
-        request: &'a GenerationRequest,
-        emulator: Option<StreamingEmulatorParser>,
-        emulated_tool_emitted: bool,
-    }
-
-    impl<'a> Emitter<'a> {
-        fn new(request: &'a GenerationRequest, emulated: bool) -> Self {
-            Self {
-                request,
-                emulator: emulated.then(|| {
-                    StreamingEmulatorParser::new(
-                        request.tools.iter().any(|t| t.name == CODE_EXECUTION_TOOL),
-                    )
-                }),
-                emulated_tool_emitted: false,
+    impl GenerationRequest {
+        fn send(&self, mut message: Message) {
+            message.id = Some(self.message_id.clone());
+            if self.tx.blocking_send(Ok((Some(message), None))).is_err() {
+                self.cancellation.cancel();
             }
         }
-        fn send(&mut self, mut message: Message) {
-            message.id = Some(self.request.message_id.clone());
-            if self
-                .request
-                .tx
-                .blocking_send(Ok((Some(message), None)))
-                .is_err()
-            {
-                self.request.cancellation.cancel();
-            }
-        }
-        fn content(&mut self, text: &str) {
-            if let Some(parser) = &mut self.emulator {
-                let actions = parser.process_chunk(text);
-                for action in actions {
-                    let (message, is_tool) =
-                        message_for_emulator_action(&action, &self.request.message_id);
-                    self.send(message);
-                    if is_tool {
-                        self.emulated_tool_emitted = true;
-                        self.request.cancellation.cancel();
-                        break;
-                    }
-                }
-            } else if !text.is_empty() {
-                self.send(Message::assistant().with_text(text));
-            }
-        }
-        fn event(&mut self, event: SemanticEvent) {
+        fn event(&self, event: SemanticEvent) {
             match event {
-                SemanticEvent::TextDelta(text) => self.content(&text),
-                SemanticEvent::ReasoningDelta(text) if self.request.settings.enable_thinking => {
+                SemanticEvent::TextDelta(text) if !text.is_empty() => {
+                    self.send(Message::assistant().with_text(text))
+                }
+                SemanticEvent::ReasoningDelta(text) if self.settings.enable_thinking => {
                     self.send(Message::assistant().with_thinking(text, ""))
                 }
                 SemanticEvent::ToolCallCompleted {
@@ -861,22 +756,6 @@ mod imp {
                 _ => {}
             }
         }
-        fn finish(&mut self) {
-            if self.request.tx.is_closed() || self.emulated_tool_emitted {
-                return;
-            }
-            if let Some(parser) = &mut self.emulator {
-                let actions = parser.flush();
-                for action in actions {
-                    let (message, is_tool) =
-                        message_for_emulator_action(&action, &self.request.message_id);
-                    self.send(message);
-                    if is_tool {
-                        break;
-                    }
-                }
-            }
-        }
     }
 
     fn error(error: impl std::fmt::Display) -> ProviderError {
@@ -886,6 +765,7 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use oi_kit_provider_types::conversation::message::MessageContent;
 
         type StreamReceiver = tokio::sync::mpsc::Receiver<
             Result<(Option<Message>, Option<ProviderUsage>), ProviderError>,
@@ -926,7 +806,7 @@ mod imp {
                 ),
             ];
             for (supports_vision, expected_images) in [(true, 2), (false, 0)] {
-                let input = prepare(&request, false, supports_vision).unwrap();
+                let input = prepare(&request, supports_vision).unwrap();
                 let images = input
                     .messages
                     .iter()
@@ -944,18 +824,17 @@ mod imp {
         #[test]
         fn native_calls_are_published_only_when_completed() {
             let (request, mut rx) = request();
-            let mut emitter = Emitter::new(&request, false);
-            emitter.event(SemanticEvent::ToolCallStart {
+            request.event(SemanticEvent::ToolCallStart {
                 index: 0,
                 id: "call".into(),
                 name: "extension.original".into(),
             });
-            emitter.event(SemanticEvent::ToolArgumentsDelta {
+            request.event(SemanticEvent::ToolArgumentsDelta {
                 index: 0,
                 json_fragment: r#"{"command":"pwd"}"#.into(),
             });
             assert!(rx.try_recv().is_err());
-            emitter.event(SemanticEvent::ToolCallCompleted {
+            request.event(SemanticEvent::ToolCallCompleted {
                 index: 0,
                 id: "call".into(),
                 name: "extension.original".into(),
@@ -971,25 +850,22 @@ mod imp {
                 call.tool_call.as_ref().unwrap().arguments.as_ref().unwrap()["command"],
                 "pwd"
             );
-            emitter.finish();
             assert!(rx.try_recv().is_err());
         }
 
         #[test]
         fn cancelled_partial_native_call_is_not_executable() {
             let (request, mut rx) = request();
-            let mut emitter = Emitter::new(&request, false);
-            emitter.event(SemanticEvent::ToolCallStart {
+            request.event(SemanticEvent::ToolCallStart {
                 index: 0,
                 id: "call".into(),
                 name: "shell".into(),
             });
-            emitter.event(SemanticEvent::ToolArgumentsDelta {
+            request.event(SemanticEvent::ToolArgumentsDelta {
                 index: 0,
                 json_fragment: "{\"command\":".into(),
             });
             request.cancellation.cancel();
-            emitter.finish();
             assert!(rx.try_recv().is_err());
         }
 

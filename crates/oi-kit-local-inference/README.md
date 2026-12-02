@@ -15,8 +15,8 @@ Goose leaves models loaded from user-owned paths outside its managed cache.
 
 The runtime applies the checkpoint's chat template or a custom inline Jinja
 template. It streams text, reasoning, and native tool calls, and supports image
-input on compatible models. Goose can emulate tool calls for models without a
-native tool protocol.
+input on compatible models. Chat models must support native tool calling with the selected
+template, including when a request supplies no tools.
 
 The provider also implements `DecisionProvider`. Pass a decision checkpoint such
 as `LiquidAI/d1-2B` in the request's `model` field to evaluate binary, choice,

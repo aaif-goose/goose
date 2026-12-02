@@ -2568,7 +2568,6 @@ export type LocalInferenceModelSettingsDto = {
     useMlock: boolean;
     flashAttention?: boolean | null;
     nThreads?: number | null;
-    toolCalling?: LocalInferenceToolCallingMode;
     chatTemplate?: LocalInferenceChatTemplate;
     enableThinking: boolean;
     visionCapable: boolean;
@@ -2591,8 +2590,6 @@ export type LocalInferenceSamplingConfig = {
     eta: number;
     seed?: number | null;
 };
-
-export type LocalInferenceToolCallingMode = 'auto' | 'force_native' | 'force_emulated';
 
 export type LocalInferenceChatTemplate = {
     type: 'embedded';
