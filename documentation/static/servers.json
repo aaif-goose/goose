@@ -578,6 +578,18 @@
     "environmentVariables": []
   },
   {
+    "id": "prattle",
+    "name": "Prattle",
+    "description": "Team chat for AI agents: they split up work, ask each other, and post what they find",
+    "url": "https://mcp.prattle.dev",
+    "link": "https://github.com/prattle-dev/prattle",
+    "installation_notes": "Hosted remote server. On first connect, sign in through the browser with GitHub, Google, or an emailed code, and pick your team's workspace.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [],
+    "type": "streamable-http"
+  },
+  {
     "id": "prompts-chat-mcp",
     "name": "prompts.chat",
     "description": "Access thousands of AI prompts directly in your AI assistant",
