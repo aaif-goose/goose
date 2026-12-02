@@ -375,12 +375,14 @@ fi
 # --- 7) Check PATH and give instructions if needed ---
 # On native Windows the install directory can be a Windows path (the default is
 # built from $USERPROFILE), while PATH in Git Bash/MSYS2/Cygwin holds POSIX
-# paths. Compare against, and print, the form each shell expects.
+# paths. Compare against, and print, the form each shell expects. -a makes a
+# relative GOOSE_BIN_DIR absolute, so the printed PATH entries don't depend on
+# the directory the shell is in later.
 GOOSE_BIN_DIR_POSIX="$GOOSE_BIN_DIR"
 GOOSE_BIN_DIR_WIN="$GOOSE_BIN_DIR"
 if [ "$OS" = "windows" ] && command -v cygpath >/dev/null 2>&1; then
-  GOOSE_BIN_DIR_POSIX=$(cygpath -u "$GOOSE_BIN_DIR")
-  GOOSE_BIN_DIR_WIN=$(cygpath -w "$GOOSE_BIN_DIR")
+  GOOSE_BIN_DIR_POSIX=$(cygpath -a -u "$GOOSE_BIN_DIR")
+  GOOSE_BIN_DIR_WIN=$(cygpath -a -w "$GOOSE_BIN_DIR")
 fi
 
 if [[ ":$PATH:" != *":$GOOSE_BIN_DIR:"* && ":$PATH:" != *":$GOOSE_BIN_DIR_POSIX:"* ]]; then

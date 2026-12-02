@@ -207,15 +207,9 @@ import { PanelLeft } from 'lucide-react';
         ```
 
         :::info Windows PATH Setup
-        If you see a warning that goose is not in your PATH, add the directory goose was installed to. The installer prints the exact commands for that directory, including a custom `GOOSE_BIN_DIR`.
+        If you see a warning that goose is not in your PATH, add the directory goose was installed to.
 
-        <details>
-          <summary>Installed from Git Bash/MSYS2 (default: `%USERPROFILE%\goose`)</summary>
-          ```bash
-          echo 'export PATH="$(cygpath -u "$USERPROFILE")/goose:$PATH"' >> ~/.bashrc
-          source ~/.bashrc
-          ```
-        </details>
+        If you installed from Git Bash/MSYS2 (default: `%USERPROFILE%\goose`), run the commands the installer prints with that warning. They use the directory goose was actually installed to, including a custom `GOOSE_BIN_DIR`, and also update your login profile (such as `~/.bash_profile`) when it doesn't load `~/.bashrc`.
 
         <details>
           <summary>Installed from PowerShell (default: `%USERPROFILE%\.local\bin`)</summary>
