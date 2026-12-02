@@ -9,7 +9,7 @@ use crate::documents::{
 use crate::errors::ProviderError;
 use crate::images::{convert_image, ImageFormat};
 use crate::maybe_send::MaybeSend;
-use crate::mcp_utils::extract_text_from_resource;
+use crate::mcp_utils::{extract_text_from_resource, format_tool_result_error};
 use crate::model::ModelConfig;
 use crate::thinking::ThinkingEffort;
 use anyhow::{anyhow, Result};
@@ -448,7 +448,7 @@ fn format_messages_with_options(
                             content.push(json!({
                                 TYPE_FIELD: TOOL_RESULT_TYPE,
                                 TOOL_USE_ID_FIELD: tool_response.id,
-                                CONTENT_FIELD: format!("Error: {}", tool_error),
+                                CONTENT_FIELD: format!("Error: {}", format_tool_result_error(tool_error)),
                                 IS_ERROR_FIELD: true
                             }));
                         }
