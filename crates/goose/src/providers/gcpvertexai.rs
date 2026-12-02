@@ -329,16 +329,19 @@ impl GcpVertexAIProvider {
             let auth_header = match self.get_auth_header().await {
                 Ok(header) => header,
                 Err(e) => {
-                    if !retried_auth {
-                        retried_auth = true;
-                        if self.auth.refresh_credentials().await.is_ok() {
-                            tracing::info!(
-                                "gcloud token exchange failed ({e}); reloaded credentials and retrying"
-                            );
-                            continue;
-                        }
+                    if retried_auth {
+                        return Err(ProviderError::Authentication(e.to_string()));
                     }
-                    return Err(ProviderError::Authentication(e.to_string()));
+                    retried_auth = true;
+                    if let Err(reload_error) = self.auth.refresh_credentials().await {
+                        return Err(ProviderError::Authentication(format!(
+                            "{e}; reloading gcloud credentials failed: {reload_error}"
+                        )));
+                    }
+                    tracing::info!(
+                        "gcloud token exchange failed ({e}); reloaded credentials and retrying"
+                    );
+                    continue;
                 }
             };
 
@@ -404,20 +407,21 @@ impl GcpVertexAIProvider {
             } else if status == StatusCode::OK {
                 return Ok(response);
             } else if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-                if !retried_auth {
-                    retried_auth = true;
-                    if let Err(e) = self.auth.refresh_credentials().await {
-                        tracing::warn!("Failed to reload gcloud credentials after {status}: {e}");
-                    } else {
-                        tracing::info!(
-                            "Vertex AI returned {status}; reloaded gcloud credentials and retrying"
-                        );
-                        continue;
-                    }
+                if retried_auth {
+                    return Err(ProviderError::Authentication(format!(
+                        "Authentication failed with status: {status}"
+                    )));
                 }
-                return Err(ProviderError::Authentication(format!(
-                    "Authentication failed with status: {status}"
-                )));
+                retried_auth = true;
+                if let Err(reload_error) = self.auth.refresh_credentials().await {
+                    return Err(ProviderError::Authentication(format!(
+                        "Authentication failed with status: {status}; reloading gcloud credentials failed: {reload_error}"
+                    )));
+                }
+                tracing::info!(
+                    "Vertex AI returned {status}; reloaded gcloud credentials and retrying"
+                );
+                continue;
             } else {
                 let url = sanitize_url(response.url().as_str());
                 let response_text = read_error_body(response).await.unwrap_or_default();
@@ -841,7 +845,11 @@ mod tests {
         if replace {
             assert_eq!(result.unwrap().status(), StatusCode::OK);
         } else {
-            assert!(matches!(result, Err(ProviderError::Authentication(_))));
+            assert!(matches!(
+                result,
+                Err(ProviderError::Authentication(message))
+                    if message.contains("Failed to read credentials from")
+            ));
         }
         let initial_requests = usize::from(matches!(failure, AuthenticationFailure::Http(_)));
         assert_eq!(
