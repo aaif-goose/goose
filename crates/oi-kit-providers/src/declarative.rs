@@ -18,6 +18,7 @@ pub(crate) mod declarative_providers {
         aimlapi,
         alibaba,
         amazeeai,
+        amd_tokenlab,
         atomic_chat,
         celeris,
         cerebras,
