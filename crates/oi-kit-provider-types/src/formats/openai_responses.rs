@@ -952,9 +952,9 @@ pub fn create_responses_request_for_model(
         }
     }
 
-    // Without server-side storage, reasoning can only be replayed from its
-    // encrypted content.
-    if is_reasoning_model && !store {
+    // Reasoning is replayed from its encrypted content, also when store is
+    // enabled, since requests do not reference stored items.
+    if is_reasoning_model {
         const ENCRYPTED_REASONING: &str = "reasoning.encrypted_content";
         let include = payload
             .as_object_mut()
@@ -2750,7 +2750,7 @@ mod tests {
         let result = create_responses_request(&model_config, "", &[], &[]).unwrap();
 
         assert_eq!(result["store"], true);
-        assert!(result.get("include").is_none());
+        assert_eq!(result["include"], json!(["reasoning.encrypted_content"]));
     }
 
     #[test]
