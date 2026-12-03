@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
 use tempfile::NamedTempFile;
 use tracing;
 
@@ -32,11 +32,31 @@ pub struct PermissionConfig {
     pub never_allow: Vec<String>,  // List of tools that are never allowed
 }
 
+impl PermissionConfig {
+    fn level(&self, principal_name: &str) -> Option<PermissionLevel> {
+        if self.never_allow.iter().any(|name| name == principal_name) {
+            Some(PermissionLevel::NeverAllow)
+        } else if self.always_allow.iter().any(|name| name == principal_name) {
+            Some(PermissionLevel::AlwaysAllow)
+        } else if self.ask_before.iter().any(|name| name == principal_name) {
+            Some(PermissionLevel::AskBefore)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct DeferredUserAllow {
+    previous_level: Option<PermissionLevel>,
+}
+
 /// PermissionManager manages permission configurations for various tools.
 #[derive(Debug)]
 pub struct PermissionManager {
     config_path: PathBuf,
     permission_map: RwLock<HashMap<String, PermissionConfig>>,
+    deferred_user_allows: Mutex<HashMap<String, Weak<DeferredUserAllow>>>,
 }
 
 // Constants representing specific permission categories
@@ -56,6 +76,7 @@ impl PermissionManager {
         PermissionManager {
             config_path: permission_path,
             permission_map: RwLock::new(permission_map),
+            deferred_user_allows: Mutex::default(),
         }
     }
 
@@ -133,42 +154,76 @@ impl PermissionManager {
     /// Helper function to retrieve the permission level for a specific permission category and tool.
     fn get_permission(&self, name: &str, principal_name: &str) -> Option<PermissionLevel> {
         let map = self.permission_map.read().unwrap();
-        // Check if the permission category exists in the map
-        if let Some(permission_config) = map.get(name) {
-            // Check the permission levels for the given tool
-            if permission_config
-                .never_allow
-                .contains(&principal_name.to_string())
-            {
-                return Some(PermissionLevel::NeverAllow);
-            } else if permission_config
-                .always_allow
-                .contains(&principal_name.to_string())
-            {
-                return Some(PermissionLevel::AlwaysAllow);
-            } else if permission_config
-                .ask_before
-                .contains(&principal_name.to_string())
-            {
-                return Some(PermissionLevel::AskBefore);
-            }
-        }
-        None // Return None if no matching permission level is found
+        map.get(name)
+            .and_then(|config| config.level(principal_name))
     }
 
     /// Updates the user permission level for a specific tool.
     pub fn update_user_permission(&self, principal_name: &str, level: PermissionLevel) {
-        self.update_permission(USER_PERMISSION, principal_name, level)
+        let mut deferred = self.deferred_user_allows.lock().unwrap();
+        deferred.remove(principal_name);
+        self.update_permission(USER_PERMISSION, principal_name, level, |_| true);
+    }
+
+    pub(crate) fn defer_user_allow(&self, principal_name: &str) -> Arc<DeferredUserAllow> {
+        let mut deferred = self.deferred_user_allows.lock().unwrap();
+        deferred.retain(|_, allow| allow.strong_count() > 0);
+        let mut previous_level = None;
+        self.mutate_permission_map_if(|map| {
+            previous_level = map
+                .get(USER_PERMISSION)
+                .and_then(|config| config.level(principal_name));
+            false
+        });
+        if let Some(allow) = deferred
+            .get(principal_name)
+            .and_then(Weak::upgrade)
+            .filter(|allow| allow.previous_level == previous_level)
+        {
+            return allow;
+        }
+        let allow = Arc::new(DeferredUserAllow { previous_level });
+        deferred.insert(principal_name.to_string(), Arc::downgrade(&allow));
+        allow
+    }
+
+    pub(crate) fn commit_user_allow(&self, principal_name: &str, allow: Arc<DeferredUserAllow>) {
+        let mut deferred = self.deferred_user_allows.lock().unwrap();
+        if !deferred
+            .get(principal_name)
+            .is_some_and(|current| current.ptr_eq(&Arc::downgrade(&allow)))
+        {
+            return;
+        }
+        deferred.remove(principal_name);
+        self.update_permission(
+            USER_PERMISSION,
+            principal_name,
+            PermissionLevel::AlwaysAllow,
+            |current| current == allow.previous_level,
+        );
     }
 
     /// Updates the smart approve permission level for a specific tool.
     pub fn update_smart_approve_permission(&self, principal_name: &str, level: PermissionLevel) {
-        self.update_permission(SMART_APPROVE_PERMISSION, principal_name, level)
+        self.update_permission(SMART_APPROVE_PERMISSION, principal_name, level, |_| true);
     }
 
     /// Helper function to update a permission level for a specific tool in a given permission category.
-    fn update_permission(&self, name: &str, principal_name: &str, level: PermissionLevel) {
-        self.mutate_permission_map(|map| {
+    fn update_permission(
+        &self,
+        name: &str,
+        principal_name: &str,
+        level: PermissionLevel,
+        should_update: impl FnOnce(Option<PermissionLevel>) -> bool,
+    ) {
+        self.mutate_permission_map_if(|map| {
+            let current = map
+                .get(name)
+                .and_then(|config| config.level(principal_name));
+            if !should_update(current) {
+                return false;
+            }
             let permission_config = map.entry(name.to_string()).or_default();
 
             permission_config
@@ -190,6 +245,7 @@ impl PermissionManager {
                     .never_allow
                     .push(principal_name.to_string()),
             }
+            true
         });
     }
 
@@ -197,6 +253,16 @@ impl PermissionManager {
     where
         F: FnOnce(&mut HashMap<String, PermissionConfig>),
     {
+        self.mutate_permission_map_if(|map| {
+            mutation(map);
+            true
+        });
+    }
+
+    fn mutate_permission_map_if(
+        &self,
+        mutation: impl FnOnce(&mut HashMap<String, PermissionConfig>) -> bool,
+    ) {
         let mut in_memory_map = self.permission_map.write().unwrap();
         let storage_path = Self::permission_storage_path(&self.config_path);
         let lock_path = storage_path.with_extension("yaml.lock");
@@ -216,8 +282,9 @@ impl PermissionManager {
         } else {
             HashMap::new()
         };
-        mutation(&mut latest_map);
-        Self::write_permission_map(&storage_path, &latest_map);
+        if mutation(&mut latest_map) {
+            Self::write_permission_map(&storage_path, &latest_map);
+        }
         *in_memory_map = latest_map;
     }
 
@@ -278,6 +345,8 @@ impl PermissionManager {
     }
 
     pub fn remove_extension(&self, extension_name: &str) {
+        let mut deferred = self.deferred_user_allows.lock().unwrap();
+        deferred.retain(|name, _| !Self::belongs_to_extension(name, extension_name));
         self.mutate_permission_map(|map| {
             for permission_config in map.values_mut() {
                 permission_config
@@ -294,6 +363,8 @@ impl PermissionManager {
     }
 
     pub fn clear_permissions(&self) {
+        let mut deferred = self.deferred_user_allows.lock().unwrap();
+        deferred.clear();
         self.mutate_permission_map(HashMap::clear);
     }
 
@@ -311,6 +382,42 @@ mod tests {
     use rmcp::model::ToolAnnotations;
     use rmcp::object;
     use tempfile::TempDir;
+
+    #[test]
+    fn a_later_user_decision_supersedes_a_deferred_allow() {
+        let (manager, _directory) = create_test_permission_manager();
+        let allow = manager.defer_user_allow("write");
+        manager.update_user_permission("write", PermissionLevel::NeverAllow);
+        manager.commit_user_allow("write", allow);
+        assert_eq!(
+            manager.get_user_permission("write"),
+            Some(PermissionLevel::NeverAllow)
+        );
+
+        let allow = manager.defer_user_allow("write");
+        manager.commit_user_allow("write", allow);
+        assert_eq!(
+            manager.get_user_permission("write"),
+            Some(PermissionLevel::AlwaysAllow)
+        );
+    }
+
+    #[test]
+    fn a_deferred_allow_preserves_a_decision_saved_by_another_manager() {
+        let (manager, directory) = create_test_permission_manager();
+        let allow = manager.defer_user_allow("write");
+        let other = PermissionManager::new(directory.path().to_path_buf());
+        other.update_user_permission("write", PermissionLevel::NeverAllow);
+        manager.commit_user_allow("write", allow);
+        assert_eq!(
+            manager.get_user_permission("write"),
+            Some(PermissionLevel::NeverAllow)
+        );
+        assert_eq!(
+            PermissionManager::new(directory.path().to_path_buf()).get_user_permission("write"),
+            Some(PermissionLevel::NeverAllow)
+        );
+    }
 
     // Helper function to create a test instance of PermissionManager with a temp dir
     fn create_test_permission_manager() -> (PermissionManager, TempDir) {

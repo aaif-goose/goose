@@ -12,6 +12,9 @@ use crate::skills::supporting_files::{
 use super::edit::{resolve_path, FileWriteParams};
 use super::{visible_text, DeveloperClient};
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 pub(crate) const EXPIRED_WRITE_APPROVAL: &str =
     "The approved write destination can no longer be verified. No file was written. Request fresh approval.";
 
@@ -19,7 +22,35 @@ pub(crate) struct ApprovedWrite {
     path: PathBuf,
     ancestor: PathBuf,
     directory: fs::File,
-    existing_file: Option<fs::File>,
+    existing_file: Option<ApprovedFile>,
+}
+
+enum ApprovedFile {
+    Open(fs::File),
+    #[cfg(target_os = "macos")]
+    Watched(macos::WatchedFile),
+}
+
+impl ApprovedFile {
+    fn capture(directory: &fs::File, name: &std::ffi::OsStr) -> io::Result<Self> {
+        match open_child_file_identity(directory, name) {
+            Ok(file) if file.metadata()?.is_file() => Ok(Self::Open(file)),
+            Ok(_) => Err(invalid_destination()),
+            #[cfg(target_os = "macos")]
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                macos::WatchedFile::capture(directory, name).map(Self::Watched)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn matches(&self, file: &fs::File) -> io::Result<bool> {
+        match self {
+            Self::Open(approved) => same_file(file, approved),
+            #[cfg(target_os = "macos")]
+            Self::Watched(approved) => approved.matches(file),
+        }
+    }
 }
 
 impl ApprovedWrite {
@@ -31,11 +62,7 @@ impl ApprovedWrite {
                 .path
                 .file_name()
                 .ok_or_else(invalid_destination)?;
-            let file = open_child_file_identity(&directory, name)?;
-            if !file.metadata()?.is_file() {
-                return Err(invalid_destination());
-            }
-            Some(file)
+            Some(ApprovedFile::capture(&directory, name)?)
         } else {
             None
         };
@@ -96,7 +123,7 @@ impl ApprovedWrite {
             let mut file =
                 open_child_file_for_write(&current, name, false).map_err(|_| changed())?;
             if !file.metadata()?.is_file()
-                || !same_file(&file, approved_file).map_err(|_| changed())?
+                || !approved_file.matches(&file).map_err(|_| changed())?
             {
                 return Err(changed());
             }
@@ -252,7 +279,11 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
 
         let approval = ApprovedWrite::capture("script", Some(dir.path()))?;
-        assert!(approval.existing_file.as_ref().unwrap().set_len(0).is_err());
+        match approval.existing_file.as_ref().unwrap() {
+            ApprovedFile::Open(file) => assert!(file.set_len(0).is_err()),
+            #[cfg(target_os = "macos")]
+            ApprovedFile::Watched(_) => panic!("readable file should use a non-writing handle"),
+        }
         assert!(Command::new(&path).status()?.success());
         assert_eq!(fs::read_to_string(&path)?, content);
         assert!(!approval.write("script", Some(dir.path()), b"approved")?);

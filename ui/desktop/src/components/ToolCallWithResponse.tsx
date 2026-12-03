@@ -258,6 +258,11 @@ export default function ToolCallWithResponse({
   const shouldShowMcpContent = !isPendingApproval;
 
   const showInlineApproval = isPendingApproval && confirmationContent && sessionId;
+  const approvedPath = toolCall.name === 'write' ? confirmationContent?.arguments.path : undefined;
+  const displayedToolCall =
+    showInlineApproval && typeof approvedPath === 'string'
+      ? { ...toolCall, arguments: confirmationContent.arguments }
+      : toolCall;
 
   return (
     <>
@@ -270,7 +275,7 @@ export default function ToolCallWithResponse({
         <ToolCallView
           {...{
             isCancelledMessage,
-            toolCall,
+            toolCall: displayedToolCall,
             toolResponse,
             notifications,
             isStreamingMessage,
@@ -279,6 +284,11 @@ export default function ToolCallWithResponse({
         {/* Inline approval UI */}
         {showInlineApproval && (
           <div className="border-t border-amber-500/30">
+            {typeof approvedPath === 'string' && (
+              <div className="px-4 pt-2 break-all font-mono text-xs">
+                {JSON.stringify(approvedPath)}
+              </div>
+            )}
             {confirmationContent.prompt && (
               <div className="px-4 py-2 text-sm text-amber-600 dark:text-amber-400 bg-amber-50/10">
                 {confirmationContent.prompt}

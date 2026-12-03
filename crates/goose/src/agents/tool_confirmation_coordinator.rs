@@ -305,7 +305,8 @@ mod tests {
 
         for id in ["denied", "always-denied", "cancelled", "pending"] {
             state.register_request(id.to_string());
-            assert!(tools.prepare_write_approval(id, &call).await?.is_some());
+            tools.prepare_write_approval(id, &call).await?;
+            assert!(tools.has_write_approval(id));
         }
         for (id, permission) in [
             ("denied", Permission::DenyOnce),

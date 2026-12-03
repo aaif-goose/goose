@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use async_trait::async_trait;
 use oi_kit_agent::tool_approval::{ApprovalDecision, ToolApproval};
+use rmcp::model::{CallToolRequestParams, JsonObject};
 
 use crate::agents::tool_execution::DECLINED_RESPONSE;
 use crate::agents::tool_snapshot::ToolSnapshot;
@@ -89,7 +90,7 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
                 decisions.push(ApprovalDecision::Allow);
                 continue;
             }
-            let mut prompt = inspection_results
+            let prompt = inspection_results
                 .iter()
                 .find(|result| result.tool_request_id == request.id)
                 .and_then(|result| match &result.action {
@@ -100,22 +101,13 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
                 if call.name == "write" {
                     let tools =
                         ToolSnapshot::for_session(&self.tools, &self.services, &session.id).await?;
-                    match tools.prepare_write_approval(&request.id, call).await {
-                        Ok(Some(destination)) => {
-                            prompt = Some(match prompt {
-                                Some(prompt) => format!("{destination}\n\n{prompt}"),
-                                None => destination,
-                            });
-                        }
-                        Ok(None) => {}
-                        Err(error) => {
-                            decisions.push(ApprovalDecision::Deny {
-                                reason: format!(
-                                    "Cannot verify the write destination for approval: {error}"
-                                ),
-                            });
-                            continue;
-                        }
+                    if let Err(error) = tools.prepare_write_approval(&request.id, call).await {
+                        decisions.push(ApprovalDecision::Deny {
+                            reason: format!(
+                                "Cannot verify the write destination for approval: {error}"
+                            ),
+                        });
+                        continue;
                     }
                 }
             }
@@ -133,6 +125,26 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
             decisions.push(ApprovalDecision::Ask { prompt });
         }
         Ok(decisions)
+    }
+
+    fn confirmation_arguments(
+        &self,
+        session: &Session,
+        request_id: &str,
+        call: &CallToolRequestParams,
+    ) -> JsonObject {
+        let mut arguments = call.arguments.clone().unwrap_or_default();
+        if call.name == "write" {
+            let tools = self.tools.lock().expect("tool snapshot unavailable");
+            if let Some(path) = tools
+                .as_ref()
+                .filter(|tools| tools.scope_id() == session.id)
+                .and_then(|tools| tools.approved_write_path(request_id))
+            {
+                arguments.insert("path".into(), path.into());
+            }
+        }
+        arguments
     }
 
     async fn on_confirmation(
@@ -160,7 +172,7 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
             };
             if tools.is_builtin_write(tool_call).await {
                 // A write whose destination changed must still ask before a new attempt.
-                tools.always_allow_approved_write(&request.id);
+                tools.always_allow_approved_write(&request.id, &self.services.permission_manager);
                 return Ok(());
             }
         }

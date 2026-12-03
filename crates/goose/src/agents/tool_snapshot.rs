@@ -22,7 +22,7 @@ use crate::agents::platform_extensions::PLATFORM_EXTENSIONS;
 use crate::agents::tool_execution::{ToolCallContext, ToolCallNotificationEmitter, ToolCallResult};
 use crate::agents::StateMachineServices;
 use crate::config::extensions::name_to_key;
-use crate::config::permission::PermissionLevel;
+use crate::config::permission::{DeferredUserAllow, PermissionManager};
 use crate::conversation::message::ToolRequest;
 
 #[derive(Clone)]
@@ -49,7 +49,7 @@ pub(crate) struct PlatformTools {
 
 struct WriteApproval {
     destination: ApprovedWrite,
-    always_allow: bool,
+    always_allow: Option<Arc<DeferredUserAllow>>,
 }
 
 /// The platform instances and MCP lease advertised to an inference request.
@@ -151,9 +151,9 @@ impl ToolSnapshot {
         &self,
         request_id: &str,
         call: &CallToolRequestParams,
-    ) -> anyhow::Result<Option<String>> {
+    ) -> anyhow::Result<()> {
         if !self.is_builtin_write(call).await {
-            return Ok(None);
+            return Ok(());
         }
         let path = call
             .arguments
@@ -162,10 +162,6 @@ impl ToolSnapshot {
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| anyhow::anyhow!("Write requires a file path"))?;
         let destination = ApprovedWrite::capture(path, self.platform.working_dir.as_deref())?;
-        let prompt = format!(
-            "Resolved write destination: {:?}",
-            destination.path().as_os_str()
-        );
         self.write_approvals
             .lock()
             .expect("write approvals unavailable")
@@ -173,10 +169,23 @@ impl ToolSnapshot {
                 request_id.to_string(),
                 WriteApproval {
                     destination,
-                    always_allow: false,
+                    always_allow: None,
                 },
             );
-        Ok(Some(prompt))
+        Ok(())
+    }
+
+    pub(crate) fn approved_write_path(&self, request_id: &str) -> Option<String> {
+        let approvals = self
+            .write_approvals
+            .lock()
+            .expect("write approvals unavailable");
+        let path = approvals.get(request_id)?.destination.path();
+        Some(
+            path.to_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("{:?}", path.as_os_str())),
+        )
     }
 
     pub(crate) async fn is_builtin_write(&self, call: &CallToolRequestParams) -> bool {
@@ -186,14 +195,18 @@ impl ToolSnapshot {
             .any(|item| item.tool.name == call.name && self.platform.is_builtin_write(item))
     }
 
-    pub(crate) fn always_allow_approved_write(&self, request_id: &str) {
+    pub(crate) fn always_allow_approved_write(
+        &self,
+        request_id: &str,
+        permission_manager: &PermissionManager,
+    ) {
         if let Some(approval) = self
             .write_approvals
             .lock()
             .expect("write approvals unavailable")
             .get_mut(request_id)
         {
-            approval.always_allow = true;
+            approval.always_allow = Some(permission_manager.defer_user_allow("write"));
         }
     }
 
@@ -242,10 +255,12 @@ impl ToolSnapshot {
             result: Box::new(
                 async move {
                     let result = approval.destination.call(arguments, directory.as_deref());
-                    if approval.always_allow && result.is_error != Some(true) {
-                        services
-                            .permission_manager
-                            .update_user_permission("write", PermissionLevel::AlwaysAllow);
+                    if result.is_error != Some(true) {
+                        if let Some(allow) = approval.always_allow {
+                            services
+                                .permission_manager
+                                .commit_user_allow("write", allow);
+                        }
                     }
                     Ok(result)
                 }
