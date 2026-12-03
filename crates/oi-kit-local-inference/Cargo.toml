@@ -50,20 +50,20 @@ tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4", "std"] }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-oi-kit-inference = { version = "0.1.1", default-features = false, features = ["mlx", "metal", "onig", "image"] }
-oi-kit-inference-core = { version = "0.1.1", default-features = false }
-oi-kit-inference-backend-mlx = { version = "0.1.0", default-features = false }
+oi-kit-inference = { version = "0.2.0", default-features = false, features = ["mlx", "metal", "onig", "image"] }
+oi-kit-inference-core = { version = "0.2.0", default-features = false }
+oi-kit-inference-backend-mlx = { version = "0.2.0", default-features = false }
 oi-kit-inference-text = { version = "0.1.0", default-features = false }
 image = { version = "0.25", features = ["png", "jpeg", "webp", "gif"], default-features = false }
-oi-kit-inference-architectures = { version = "0.1.1", default-features = false }
+oi-kit-inference-architectures = { version = "0.2.0", default-features = false }
 
 [target.'cfg(all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64"))'.dependencies]
-oi-kit-inference = { version = "0.1.1", default-features = false, features = ["mlx", "cuda", "onig", "image"], optional = true }
-oi-kit-inference-core = { version = "0.1.1", default-features = false, optional = true }
-oi-kit-inference-backend-mlx = { version = "0.1.0", default-features = false, optional = true }
+oi-kit-inference = { version = "0.2.0", default-features = false, features = ["mlx", "cuda", "onig", "image"], optional = true }
+oi-kit-inference-core = { version = "0.2.0", default-features = false, optional = true }
+oi-kit-inference-backend-mlx = { version = "0.2.0", default-features = false, optional = true }
 oi-kit-inference-text = { version = "0.1.0", default-features = false, optional = true }
 image = { version = "0.25", features = ["png", "jpeg", "webp", "gif"], default-features = false, optional = true }
-oi-kit-inference-architectures = { version = "0.1.1", default-features = false, optional = true }
+oi-kit-inference-architectures = { version = "0.2.0", default-features = false, optional = true }
 
 [dev-dependencies]
 env-lock.workspace = true

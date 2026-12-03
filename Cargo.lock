@@ -6632,9 +6632,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference"
-version = "0.1.1"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e8852a9e8b6f0ed89a8a173824b873b706460e52c45a6c8ab6418ca613bde12"
+checksum = "e7717169a2109d0b8afdda3db2c3be590744bf14a9aeb893feda32f6d39e3939"
 dependencies = [
  "anyhow",
  "jsonschema 0.52.1",
@@ -6659,9 +6659,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-architectures"
-version = "0.1.1"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f5854d2d9118687e104fd415146845c29a9f8a92788ce92f3c6750e5a74f9d3"
+checksum = "eed28b39c6beac9f6da7bf22c111fd0d0b5cb2f319f53d216ff0b370b5c3da90"
 dependencies = [
  "chrono",
  "half",
@@ -6683,9 +6683,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-backend-candle"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67128ba73b002e8ab3a4aa0045237ce4890067b0d47953b172edbda8a1c46a4d"
+checksum = "758f41222e16d666229944335b826418af2d96364764a0cf793e6291981b66c5"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -6701,9 +6701,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-backend-mlx"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93b7d10bfe7f27782722f8e31469f2258736ff72c2e373a168584117d5be3eed"
+checksum = "2994f8cb1ef0c81bc06d1d2db02fbc32306464e620a25c77d8d34961bc4fba24"
 dependencies = [
  "half",
  "oi-kit-inference-backend-mlx-macros",
@@ -6735,9 +6735,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-checkpoint"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f248b93e2a409d590bcc66a5a450beb439262b487a00d4124ff45370bb200b19"
+checksum = "fc2d927ae5bd25a4699e868c6be9d4a57377d26a7967b4a793000972f4318547"
 dependencies = [
  "half",
  "oi-kit-inference-gguf",
@@ -6750,9 +6750,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-codec"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c18ceea47b65771cebeb5f5fb3f6e2ff14c820f46beb32383e1a8781eeeccf3f"
+checksum = "5ad58f69b3f97833c4033f8018705b9ace46fc1731f3e0bc1096bb06f58ea3fb"
 dependencies = [
  "oi-kit-inference-checkpoint",
  "oi-kit-inference-core",
@@ -6767,9 +6767,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-core"
-version = "0.1.1"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7bfe2f9c8bde8a2ce5fe60ce6b193e5d02a7e7fef2b06295606a2dfa5d896bb"
+checksum = "8e43ea5f1390a653efcf1ce392f0b01bdf1cfd84a210b29c3b0b9378b0a9b79a"
 dependencies = [
  "oi-kit-inference-checkpoint",
  "oi-kit-inference-gguf",
@@ -6795,9 +6795,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-media"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a016e4ad72c09bfca42699a4786948570cea882b59b4b15088142f55428bf6a"
+checksum = "be88b11b504a76577899bf52b7422011441f267b31964c27824dd61b474e1fce"
 dependencies = [
  "image 0.25.10",
  "oi-kit-inference-core",
@@ -6831,9 +6831,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-runtime"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4572adff729d513cc434e3cec83f9cf220ae12d8a78dbc555d3f632c62314c19"
+checksum = "f4d9a9f6c6d522c35c25018cf6f94ead96a3c532ed83bcb794602a18e16a50c6"
 dependencies = [
  "oi-kit-inference-checkpoint",
  "oi-kit-inference-core",
