@@ -4273,6 +4273,7 @@ dependencies = [
  "url",
  "urlencoding",
  "webbrowser",
+ "which 8.0.6",
  "winapi",
  "zip 9.8.1",
 ]
