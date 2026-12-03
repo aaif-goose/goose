@@ -55,18 +55,32 @@ pub fn load_local_recipe_file(recipe_name: &str) -> Result<RecipeFile> {
         return read_recipe_file(path);
     }
 
-    if is_file_path(recipe_name) || is_file_name(recipe_name) {
+    // An explicit path is never a name from `recipe list`, so it is not looked up
+    // in the search dirs.
+    if is_file_path(recipe_name) {
         return Err(anyhow!(
             "Recipe file {} is not a json or yaml file",
             recipe_name
         ));
     }
 
+    // The search has to come before the extension check: a recipe name is the
+    // file stem, so `handbook.v2.yaml` is listed - and passed back to us - as
+    // `handbook.v2`, which `Path::extension` reads as the extension `v2`.
     let search_dirs = local_recipe_dirs();
     for dir in &search_dirs {
         if let Ok(result) = load_recipe_file_from_dir(dir, recipe_name) {
             return Ok(result);
         }
+    }
+
+    // Nothing matched. A name that does look like a file the user meant to point
+    // at keeps the specific message; anything else is a name that is not installed.
+    if is_file_name(recipe_name) && Path::new(recipe_name).exists() {
+        return Err(anyhow!(
+            "Recipe file {} is not a json or yaml file",
+            recipe_name
+        ));
     }
 
     let search_dirs_str = search_dirs
@@ -236,6 +250,58 @@ mod tests {
 
     fn write_recipe(path: &Path, title: &str, instructions: &str) {
         fs::write(path, recipe(title, instructions).to_yaml().unwrap()).unwrap();
+    }
+
+    fn recipe_dir_with(name: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        write_recipe(&dir.path().join(format!("{name}.yaml")), name, "body");
+        dir
+    }
+
+    #[test]
+    fn a_dotted_recipe_name_resolves_the_way_recipe_list_prints_it() {
+        // `recipe list` reports a file stem, so `handbook.v2.yaml` is listed as
+        // `handbook.v2`. `Path::extension` reads that as the extension `v2`, which
+        // used to reject the name before the search dirs were consulted.
+        let dir = recipe_dir_with("handbook.v2");
+        let dir_str = dir.path().display().to_string();
+        let _guard = env_lock::lock_env([(GOOSE_RECIPE_PATH_ENV_VAR, Some(dir_str.as_str()))]);
+
+        let loaded = load_local_recipe_file("handbook.v2").unwrap();
+
+        assert_eq!(
+            loaded.file_path.file_name().and_then(|name| name.to_str()),
+            Some("handbook.v2.yaml")
+        );
+    }
+
+    #[test]
+    fn a_dotted_name_still_works_when_the_file_extension_is_the_last_segment() {
+        // The same shape without a second dot is the ordinary case, and it has to
+        // keep working for the difference to be about the search, not the dot.
+        let dir = recipe_dir_with("handbook");
+        let dir_str = dir.path().display().to_string();
+        let _guard = env_lock::lock_env([(GOOSE_RECIPE_PATH_ENV_VAR, Some(dir_str.as_str()))]);
+
+        assert!(load_local_recipe_file("handbook").is_ok());
+    }
+
+    #[test]
+    fn an_unknown_name_reports_the_search_dirs_not_a_file_extension_problem() {
+        let dir = recipe_dir_with("present");
+        let dir_str = dir.path().display().to_string();
+        let _guard = env_lock::lock_env([(GOOSE_RECIPE_PATH_ENV_VAR, Some(dir_str.as_str()))]);
+
+        // `unwrap_err` needs `RecipeFile: Debug`, which it is not.
+        let error = match load_local_recipe_file("absent.v2") {
+            Ok(_) => panic!("absent.v2 should not resolve"),
+            Err(error) => error.to_string(),
+        };
+
+        // The old message claimed the *name* was not a yaml/json file, which sent
+        // the reader looking at the name instead of at what is installed.
+        assert!(error.contains("Failed to retrieve absent.v2"), "{error}");
+        assert!(!error.contains("is not a json or yaml file"), "{error}");
     }
 
     #[cfg(unix)]
