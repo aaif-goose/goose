@@ -175,7 +175,8 @@ describe('ToolCallWithResponse live output', () => {
   it.each([undefined, 'Security warning'])(
     'shows the resolved write path and keeps the ordinary approval choices when the notice is %s',
     (prompt) => {
-      const path = '/workspace/resolved/a very long directory name that must stay visible/note.txt';
+      const directory = '/workspace/resolved/a very long directory name that must stay visible';
+      const path = `${directory}/note\u200e.txt`;
       render(
         <ToolCallWithResponse
           sessionId="session-1"
@@ -199,7 +200,9 @@ describe('ToolCallWithResponse live output', () => {
         { wrapper: IntlTestWrapper }
       );
 
-      expect(screen.getByText(JSON.stringify(path))).toBeVisible();
+      expect(
+        screen.getByText(`"${directory}/note\\u200e.txt"`, { selector: 'code' })
+      ).toBeVisible();
       const alwaysAllow = screen.queryByRole('button', { name: 'Always Allow' });
       if (prompt) {
         expect(screen.getByText(prompt)).toBeVisible();

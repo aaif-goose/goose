@@ -1,5 +1,11 @@
 export type TextDirection = 'rtl' | 'ltr';
 
+export function escapeBidiControls(text: string): string {
+  return text.replace(/\p{Bidi_Control}/gu, (character) => {
+    return `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`;
+  });
+}
+
 type Range = readonly [start: number, end: number];
 
 // Blocks whose characters have strong RTL direction (bidi class R or AL).

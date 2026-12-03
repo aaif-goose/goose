@@ -13,6 +13,7 @@ import {
   ToolConfirmationData,
 } from '../types/message';
 import { cn, snakeToTitleCase } from '../utils';
+import { escapeBidiControls } from '../utils/textDirection';
 import { ChevronRight, ExternalLink } from 'lucide-react';
 import { TooltipWrapper } from './settings/providers/subcomponents/buttons/TooltipWrapper';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -259,9 +260,11 @@ export default function ToolCallWithResponse({
 
   const showInlineApproval = isPendingApproval && confirmationContent && sessionId;
   const approvedPath = toolCall.name === 'write' ? confirmationContent?.arguments.path : undefined;
+  const displayedPath =
+    typeof approvedPath === 'string' ? escapeBidiControls(JSON.stringify(approvedPath)) : undefined;
   const displayedToolCall =
-    showInlineApproval && typeof approvedPath === 'string'
-      ? { ...toolCall, arguments: confirmationContent.arguments }
+    showInlineApproval && displayedPath !== undefined
+      ? { ...toolCall, arguments: { ...confirmationContent.arguments, path: displayedPath } }
       : toolCall;
 
   return (
@@ -284,10 +287,10 @@ export default function ToolCallWithResponse({
         {/* Inline approval UI */}
         {showInlineApproval && (
           <div className="border-t border-amber-500/30">
-            {typeof approvedPath === 'string' && (
-              <div className="px-4 pt-2 break-all font-mono text-xs">
-                {JSON.stringify(approvedPath)}
-              </div>
+            {displayedPath !== undefined && (
+              <code dir="ltr" className="block px-4 pt-2 break-all text-xs">
+                {displayedPath}
+              </code>
             )}
             {confirmationContent.prompt && (
               <div className="px-4 py-2 text-sm text-amber-600 dark:text-amber-400 bg-amber-50/10">
