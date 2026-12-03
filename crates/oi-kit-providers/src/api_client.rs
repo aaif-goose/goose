@@ -12,7 +12,7 @@ use std::fmt;
 #[cfg(any(feature = "rustls-tls", feature = "native-tls"))]
 use std::fs::read_to_string;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use url::Host;
 
@@ -21,6 +21,16 @@ pub const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 30;
 
 pub type RequestBuilderDecorator =
     Arc<dyn Fn(reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder> + Send + Sync>;
+
+static USER_AGENT: OnceLock<HeaderValue> = OnceLock::new();
+
+/// Sets the User-Agent that clients built afterwards send by default.
+/// Headers set by a provider or on a request still take precedence.
+pub fn set_user_agent(user_agent: HeaderValue) -> Result<()> {
+    USER_AGENT
+        .set(user_agent)
+        .map_err(|_| anyhow::anyhow!("provider User-Agent is already set"))
+}
 
 pub struct ApiClient {
     client: Client,
@@ -312,9 +322,13 @@ impl ApiClient {
     }
 
     fn client_builder(timeout: Duration) -> reqwest::ClientBuilder {
-        Client::builder()
+        let builder = Client::builder()
             .connect_timeout(Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS))
-            .read_timeout(timeout)
+            .read_timeout(timeout);
+        match USER_AGENT.get() {
+            Some(user_agent) => builder.user_agent(user_agent.clone()),
+            None => builder,
+        }
     }
 
     /// Build a reqwest client that honors the same custom CA and client

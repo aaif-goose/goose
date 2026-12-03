@@ -50,11 +50,17 @@ use crate::{
     providers::provider_registry::ProviderEntry,
 };
 use anyhow::Result;
+use reqwest::header::HeaderValue;
 use tokio::sync::OnceCell;
 
 static REGISTRY: OnceCell<RwLock<ProviderRegistry>> = OnceCell::const_new();
 
 async fn init_registry() -> RwLock<ProviderRegistry> {
+    super::api_client::set_user_agent(HeaderValue::from_static(concat!(
+        "goose/",
+        env!("CARGO_PKG_VERSION")
+    )))
+    .expect("provider User-Agent is set only by the registry");
     let tls_config =
         crate::config::tls::provider_tls_config_from_config(crate::config::Config::global())
             .expect("failed to load provider TLS config");
@@ -320,6 +326,28 @@ mod tests {
             .config_keys
             .iter()
             .any(|key| key.name == "HF_TOKEN" && key.secret));
+    }
+
+    #[tokio::test]
+    async fn test_provider_requests_send_goose_user_agent() {
+        use crate::providers::api_client::{ApiClient, AuthMethod};
+        use wiremock::matchers::header;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        get_registry().await;
+        let server = MockServer::start().await;
+        Mock::given(header(
+            "user-agent",
+            concat!("goose/", env!("CARGO_PKG_VERSION")),
+        ))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+        let client = ApiClient::new_with_tls(server.uri(), AuthMethod::NoAuth, None).unwrap();
+        let response = client.response_get("models").await.unwrap();
+        assert_eq!(response.status(), 200);
     }
 
     #[tokio::test]
