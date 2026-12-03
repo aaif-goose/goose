@@ -73,6 +73,8 @@ impl ModelSlot {
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct ModelCacheKey {
+    context_limit: usize,
+    max_output_tokens: Option<usize>,
     model_id: String,
     chat_template: ChatTemplate,
     draft_model: Option<PathBuf>,
@@ -548,6 +550,8 @@ impl Provider for LocalInferenceProvider {
         }
 
         let cache_key = ModelCacheKey {
+            context_limit: model_context_limit,
+            max_output_tokens: model_settings.max_output_tokens,
             model_id: model_config.model_name.clone(),
             chat_template: model_settings.chat_template.clone(),
             draft_model: resolved.draft_model_path.clone(),
