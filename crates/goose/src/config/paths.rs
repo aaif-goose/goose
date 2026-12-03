@@ -95,14 +95,20 @@ enum DirType {
     AgentsHome,
 }
 
-/// Points the config, data and state dirs at a private root for the lifetime of
-/// the guard, so a test never reads the developer's own Goose installation.
+/// Points every dir a test could read at a private root for the guard's lifetime,
+/// so the test never depends on the developer's own machine.
 ///
-/// `GOOSE_PATH_ROOT` is the only thing `Paths` consults before falling back to
-/// the home dir, so pinning it is enough -- and `HOME` is deliberately left
-/// alone: `insta` shells out to `cargo metadata` to find its snapshot directory,
-/// and with a temporary `HOME` that call blocks on a cargo that has to bootstrap
-/// from an empty config dir.
+/// Three variables, because one is not enough:
+///
+/// - `GOOSE_PATH_ROOT` covers everything that goes through `Paths`.
+/// - `HOME` covers what does not: the summon extension discovers agents and
+///   recipes under `dirs::home_dir()`, which reads `HOME` directly and never
+///   consults `Paths`. A developer's `~/.claude/agents` would otherwise appear in
+///   the platform-extension snapshot.
+/// - `INSTA_WORKSPACE_ROOT` keeps `insta` from shelling out to `cargo metadata`
+///   to find its snapshot directory. With `HOME` pinned it would run the rustup
+///   shim, which then has no toolchain to find and stalls instead of failing.
+///   The value is the workspace root, which is the parent of this crate.
 ///
 /// The guard holds the process-wide environment lock, so a test that also needs
 /// other variables must list them here instead of calling `env_lock::lock_env`
@@ -121,9 +127,9 @@ impl IsolatedPathRoot {
         Self::with_env(std::iter::empty::<(&'static str, Option<&'static str>)>())
     }
 
-    /// Isolate and pin `extra` alongside `GOOSE_PATH_ROOT`, under one lock.
+    /// Isolate and pin `extra` alongside the isolation variables, under one lock.
     ///
-    /// The values are leaked because `EnvGuard` has to outlive the temporary
+    /// The path values are leaked because `EnvGuard` has to outlive the temporary
     /// strings they come from and the guard itself lives for the whole test.
     /// A handful of small strings per test is not worth threading a lifetime
     /// through every caller.
@@ -132,8 +138,18 @@ impl IsolatedPathRoot {
     ) -> Self {
         let temp = tempfile::tempdir().expect("temp dir for an isolated path root");
         let root: &'static str = Box::leak(temp.path().display().to_string().into_boxed_str());
-        let mut variables: Vec<(&'static str, Option<&'static str>)> =
-            vec![("GOOSE_PATH_ROOT", Some(root))];
+        // `CARGO_MANIFEST_DIR` is `<workspace>/crates/goose` when this is compiled,
+        // so the workspace root is two levels up.
+        let workspace: &'static str = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .and_then(std::path::Path::to_str)
+            .expect("the goose crate sits at <workspace>/crates/goose");
+        let mut variables: Vec<(&'static str, Option<&'static str>)> = vec![
+            ("GOOSE_PATH_ROOT", Some(root)),
+            ("HOME", Some(root)),
+            ("INSTA_WORKSPACE_ROOT", Some(workspace)),
+        ];
         for (name, value) in extra {
             let name: &'static str = Box::leak(name.to_string().into_boxed_str());
             let value: Option<&'static str> =
