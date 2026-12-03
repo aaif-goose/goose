@@ -804,6 +804,17 @@
       "required": false
     }
   ]
-}
-
+},
+  {
+    "id": "algomo",
+    "name": "Algomo",
+    "description": "Configure and run Algomo's AI customer service and sales agent from your assistant",
+    "url": "https://mcp.algomo.com/mcp",
+    "link": "https://www.algomo.com/docs/mcp/connect",
+    "installation_notes": "Remote server. Sign in with your Algomo account (OAuth) on first connect. No API key needed.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [],
+    "type": "streamable-http"
+  }
 ]
