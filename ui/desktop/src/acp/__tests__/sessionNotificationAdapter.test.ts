@@ -346,6 +346,26 @@ describe('createAcpSessionNotificationAdapter', () => {
         expect(firstContent(messages[0])).toMatchObject({ type: 'text', text: 'haha' });
       });
 
+      it('appends a second steer chunk to a steer it did not draw locally', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+        const steerChunk = (text: string) =>
+          acpUpdate({
+            sessionUpdate: 'user_message_chunk',
+            content: { type: 'text', text },
+            _meta: { goose: { messageId: 'steer-1', steer: true } },
+          } as SessionNotification['update']);
+
+        expectOnlyMessagesChange(adapter.apply(steerChunk('hel')));
+        const messages = expectMessagesAndLocalSteerConfirmation(
+          adapter.apply(steerChunk('lo')),
+          'steer-1'
+        );
+
+        expect(messages).toHaveLength(1);
+        expect(firstContent(messages[0])).toMatchObject({ type: 'text', text: 'hello' });
+        expect(adapter.getStreamedSteerMessageIds()).toEqual(new Set(['steer-1']));
+      });
+
       it('maps image and thinking chunks to existing message content shapes', () => {
         const imageAdapter = createAcpSessionNotificationAdapter();
 

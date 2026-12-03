@@ -22,6 +22,12 @@ export type AcpChatStateChange =
 
 export interface AdapterState {
   messages: Message[];
+  /**
+   * The steer text the server has streamed so far, by message id. Only a server chunk may
+   * put an id here: the next steer chunk is appended to this text and replaces whatever the
+   * message shows, so an id seeded with the text the client drew locally would show that
+   * text twice once the server streams it.
+   */
   localSteerTextByMessageId: Map<string, string>;
   toolCallStatesById: Map<string, ToolCallState>;
 }
