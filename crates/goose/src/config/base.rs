@@ -5,7 +5,6 @@ use fs2::FileExt;
 #[cfg(feature = "system-keyring")]
 use keyring::Entry;
 use oi_kit_providers::thinking::ThinkingEffort;
-#[cfg(not(test))]
 use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -150,21 +149,26 @@ pub(crate) enum SecretUpdate<V, R> {
 }
 
 // Global instance
-#[cfg(not(test))]
 static GLOBAL_CONFIG: OnceCell<Config> = OnceCell::new();
 
-/// Test-only global configs, one per `GOOSE_PATH_ROOT` a test has pinned.
+/// Test-only global configs, one per pinned root, for callers inside a guard.
 ///
 /// A single `OnceCell` cannot serve the test suite: the first test to touch
 /// `Config::global()` fixes the config paths for the whole test binary, so a
-/// test that pins `GOOSE_PATH_ROOT` afterwards still reads whatever the first
-/// one resolved -- the developer's own `~/.config/goose/config.yaml` when that
-/// test happened to run first. Keying the cache on the pinned root gives each
-/// root its own config while keeping the production single-instance behaviour,
-/// and the entries are leaked so the `&'static Config` handed out earlier stays
-/// valid for the rest of the run.
+/// test that pins a root afterwards still reads whatever the first one resolved
+/// -- the developer's own `~/.config/goose/config.yaml` when that test happened
+/// to run first.
+///
+/// Only threads holding an `IsolatedPathRoot` use this map. Everyone else keeps
+/// the process-wide instance: a test that resolves the global, awaits, and
+/// resolves it again (session import does exactly that) must see the same config
+/// twice, and handing it a per-root entry because some other thread took a guard
+/// in between would change the answer halfway through the test.
+///
+/// The entries are leaked so a `&'static Config` handed out earlier stays valid
+/// for the rest of the run.
 #[cfg(test)]
-static GLOBAL_CONFIGS: once_cell::sync::Lazy<Mutex<HashMap<Option<PathBuf>, &'static Config>>> =
+static ISOLATED_CONFIGS: once_cell::sync::Lazy<Mutex<HashMap<PathBuf, &'static Config>>> =
     once_cell::sync::Lazy::new(|| Mutex::new(HashMap::new()));
 
 #[cfg(test)]
@@ -446,15 +450,21 @@ impl Config {
         }
         #[cfg(test)]
         {
-            // One config per pinned root, so a test that isolates itself is not
-            // handed a config another test resolved from the developer's home.
-            let key = Paths::path_root();
-            let mut configs = GLOBAL_CONFIGS
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            configs
-                .entry(key)
-                .or_insert_with(|| Box::leak(Box::new(Config::default())))
+            // Inside a guard: this test pinned its own root, so build (once) the
+            // config that root describes instead of returning whatever the binary
+            // resolved earlier. Outside a guard: the process-wide instance, so a
+            // consumer that resolves the global twice sees one config.
+            if crate::config::paths::is_isolated() {
+                if let Some(root) = Paths::path_root() {
+                    let mut configs = ISOLATED_CONFIGS
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    return configs
+                        .entry(root)
+                        .or_insert_with(|| Box::leak(Box::new(Config::default())));
+                }
+            }
+            GLOBAL_CONFIG.get_or_init(Config::default)
         }
     }
 

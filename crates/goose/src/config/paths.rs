@@ -95,6 +95,24 @@ enum DirType {
     AgentsHome,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many `IsolatedPathRoot` guards are alive on this thread.
+    ///
+    /// `Config::global()` uses this to decide whether the caller belongs to an
+    /// isolated test: readers outside a guard must keep seeing the one
+    /// process-wide config, or a test that resolves the global twice around an
+    /// `await` would get two different configs when a guard is taken elsewhere
+    /// in between.
+    static ISOLATED_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether the calling thread is inside an `IsolatedPathRoot` guard.
+#[cfg(test)]
+pub(crate) fn is_isolated() -> bool {
+    ISOLATED_DEPTH.with(|depth| depth.get() > 0)
+}
+
 /// Points every dir a test could read at a private root for the guard's lifetime,
 /// so the test never depends on the developer's own machine.
 ///
@@ -157,10 +175,18 @@ impl IsolatedPathRoot {
             variables.push((name, value));
         }
         let guard = env_lock::lock_env(variables);
+        ISOLATED_DEPTH.with(|depth| depth.set(depth.get() + 1));
         Self {
             _guard: guard,
             _temp: temp,
         }
+    }
+}
+
+#[cfg(test)]
+impl Drop for IsolatedPathRoot {
+    fn drop(&mut self) {
+        ISOLATED_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
     }
 }
 
