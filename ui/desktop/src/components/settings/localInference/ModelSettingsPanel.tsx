@@ -154,11 +154,6 @@ const DEFAULT_SETTINGS: ModelSettings = {
   repeatLastN: 64,
   frequencyPenalty: 0.0,
   presencePenalty: 0.0,
-  nBatch: null,
-  nGpuLayers: null,
-  useMlock: false,
-  flashAttention: null,
-  nThreads: null,
   chatTemplate: { type: 'embedded' },
   enableThinking: true,
   visionCapable: false,
@@ -167,7 +162,7 @@ const DEFAULT_SETTINGS: ModelSettings = {
 };
 
 type SamplingType = SamplingConfig['type'];
-type ChatTemplateMode = 'embedded' | 'builtin' | 'custom_inline';
+type ChatTemplateMode = ChatTemplate['type'];
 
 function NumberField({
   label,
@@ -332,12 +327,7 @@ export const ModelSettingsPanel = ({ modelId }: { modelId: string }) => {
 
   const samplingType: SamplingType = settings.sampling?.type ?? 'Temperature';
   const chatTemplate = settings.chatTemplate ?? { type: 'embedded' };
-  const chatTemplateMode: ChatTemplateMode =
-    chatTemplate.type === 'custom_inline'
-      ? 'custom_inline'
-      : chatTemplate.type === 'builtin'
-        ? 'builtin'
-        : 'embedded';
+  const chatTemplateMode = chatTemplate.type;
 
   const setChatTemplateMode = (mode: ChatTemplateMode) => {
     let next: ChatTemplate;
@@ -548,9 +538,6 @@ export const ModelSettingsPanel = ({ modelId }: { modelId: string }) => {
           value={chatTemplateMode}
           options={[
             { value: 'embedded', label: intl.formatMessage(i18n.chatTemplateEmbedded) },
-            ...(chatTemplate.type === 'builtin'
-              ? [{ value: 'builtin' as const, label: chatTemplate.name }]
-              : []),
             {
               value: 'custom_inline',
               label: intl.formatMessage(i18n.chatTemplateCustomInline),

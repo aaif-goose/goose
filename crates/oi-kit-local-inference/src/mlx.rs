@@ -249,10 +249,9 @@ mod imp {
             ChatTemplate::CustomInline { template } if !template.trim().is_empty() => {
                 Some(ModelChatTemplate::Single(template.clone()))
             }
-            ChatTemplate::CustomInline { .. } => return Err(error("Custom chat template is empty")),
-            ChatTemplate::Builtin { .. } => return Err(error(
-                "llama.cpp built-in template names are not supported by built-in local inference. Select the embedded template or supply a custom Jinja template."
-            )),
+            ChatTemplate::CustomInline { .. } => {
+                return Err(error("Custom chat template is empty"))
+            }
         };
         Ok(TextModelOptions { chat_template })
     }

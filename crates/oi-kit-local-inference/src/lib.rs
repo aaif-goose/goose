@@ -85,10 +85,6 @@ pub struct InferenceRuntime {
     cold_load_lock: Mutex<()>,
 }
 
-pub fn builtin_chat_template_names() -> Vec<String> {
-    Vec::new()
-}
-
 static RUNTIME: StdMutex<Weak<InferenceRuntime>> = StdMutex::new(Weak::new());
 
 fn current_runtime() -> Option<Arc<InferenceRuntime>> {

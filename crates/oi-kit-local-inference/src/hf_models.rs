@@ -1075,6 +1075,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn download_selection_requires_current_backend() {
+        assert_eq!(
+            selected_model_id("test/repo:q4_k_m", MLX_BACKEND_ID).unwrap(),
+            "test/repo:Q4_K_M"
+        );
+        assert!(selected_model_id("test/repo:q4_k_m", "llamacpp").is_err());
+    }
+
+    #[test]
     fn test_parse_quantization() {
         assert_eq!(parse_quantization("Model-Q4_K_M.gguf"), "Q4_K_M");
         assert_eq!(parse_quantization("Model-Q8_0.gguf"), "Q8_0");
@@ -2314,25 +2323,14 @@ fn mlx_variant_label(variant_id: &str) -> String {
     }
 }
 
-pub(super) fn selected_model_id(
-    spec: &str,
-    backend_id: &str,
-    variant: Option<&str>,
-) -> Result<String> {
-    // Older ACP clients identified a GGUF variant by its former backend.
-    match (backend_id, parse_model_spec(spec)) {
-        (MLX_BACKEND_ID | "llamacpp", Ok((repo, quant))) => Ok(model_id_from_repo(
-            &repo,
-            &canonicalize_quantization(&quant),
-        )),
-        ("llamacpp", Err(_)) => {
-            let quant =
-                variant.ok_or_else(|| anyhow::anyhow!("Missing GGUF quantization for '{spec}'"))?;
-            Ok(model_id_from_repo(spec, &canonicalize_quantization(quant)))
-        }
-        (MLX_BACKEND_ID, Err(_)) => Ok(spec.to_owned()),
-        _ => bail!("Unknown local inference backend '{backend_id}'"),
+pub(super) fn selected_model_id(spec: &str, backend_id: &str) -> Result<String> {
+    if backend_id != MLX_BACKEND_ID {
+        bail!("Unknown local inference backend '{backend_id}'");
     }
+    Ok(match parse_model_spec(spec) {
+        Ok((repo, quant)) => model_id_from_repo(&repo, &canonicalize_quantization(&quant)),
+        Err(_) => spec.to_owned(),
+    })
 }
 
 pub async fn resolve_local_model_selection(
@@ -2340,7 +2338,7 @@ pub async fn resolve_local_model_selection(
     backend_id: &str,
     variant_id: Option<&str>,
 ) -> Result<ResolvedLocalModel> {
-    let model_id = selected_model_id(spec, backend_id, variant_id)?;
+    let model_id = selected_model_id(spec, backend_id)?;
     if let Ok((repo, quant)) = parse_model_spec(&model_id) {
         resolve_gguf_model(&repo, &quant).await
     } else {

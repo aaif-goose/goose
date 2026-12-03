@@ -153,7 +153,7 @@ tool calling. The local-inference crate handles chat templates, parsing, model
 residency, and eviction; your application still chooses the model and when to
 use it. [lifewiki](/docs/oi-kit/demos/lifewiki) is an example with an offline path.
 
-The same provider implements `oi_kit_providers::decision::DecisionProvider`.
+The same provider implements `oi_kit_provider_types::decision::DecisionProvider`.
 Call `create_decision` with a decision checkpoint such as `LiquidAI/d1-2B` in
 `DecisionRequest.model` and supply named binary (`Noul`), choice, or ordinal
 score questions. Use a downloaded model directory or, with Hugging Face support,
