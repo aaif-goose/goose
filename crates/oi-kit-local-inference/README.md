@@ -13,6 +13,10 @@ management. Models can also be loaded directly from a compatible GGUF file or
 a SafeTensors checkpoint directory containing its configuration and tokenizer.
 Goose leaves models loaded from user-owned paths outside its managed cache.
 
+When loading a chat or decision model, the runtime selects weight residency based on
+model requirements, backend support, and available memory. It reuses that plan
+while the model is loaded.
+
 The runtime applies the checkpoint's chat template or a custom inline Jinja
 template. It streams text, reasoning, and native tool calls, and supports image
 input on compatible models. Chat models must support native tool calling with the selected

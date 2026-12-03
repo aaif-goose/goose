@@ -89,9 +89,10 @@ mod imp {
     use oi_kit_inference::runtime::chat::{NativeToolSupport, SemanticSupport, ToolChoice};
     use oi_kit_inference_backend_mlx::MlxBackendFactory;
     use oi_kit_inference_core::{
-        DraftPlacementPlan, DraftingPlan, ExecutionPlan, GenerationCancellationToken,
-        GenerationConfigOverrides, InspectionReadiness, InspectionSeverity, RealizedDrafting,
-        ResidencyPlan, RgbImage, SemanticEvent, TextSamplingStrategy,
+        AutomaticMemoryWorkload, AutomaticPlanRequest, AutomaticPlanner, DraftPlacementPlan,
+        DraftingPlan, GenerationCancellationToken, GenerationConfigOverrides, InputTokenCount,
+        InspectionReadiness, InspectionSeverity, RealizedDrafting, ResidencyPlan, RgbImage,
+        SemanticEvent, TextSamplingStrategy, DEFAULT_MAX_CACHED_SHARDS,
     };
     use oi_kit_inference_text::tokenizer::ModelChatTemplate;
     use oi_kit_provider_types::conversation::message::Message;
@@ -149,32 +150,31 @@ mod imp {
     impl DecisionModel {
         pub(crate) fn load(path: &Path) -> Result<Self, ProviderError> {
             use oi_kit_inference_architectures::decision_task::{
-                DecisionBackendFactory, DecisionMedia, PreparedDecisionModel,
+                DecisionMedia, PreparedDecisionModel,
             };
             let factory = MlxBackendFactory::default();
-            let plan = ExecutionPlan::fully_resident(device_plan(&factory)?);
+            let planner = AutomaticPlanner::default();
+            let request = AutomaticPlanRequest::new(path, device_plan(&factory)?);
             let prepared = PreparedDecisionModel::discover(
                 path,
-                plan.media_companions(),
+                &Default::default(),
                 None,
                 DecisionMedia::default(),
-                plan.max_cached_shards(),
-                plan.prepared_checkpoint_cache(),
+                DEFAULT_MAX_CACHED_SHARDS,
+                None,
             )
             .map_err(error)?;
             if let Some(prepared) = prepared {
-                let bound = factory
-                    .bind_decision(prepared, plan.device(), Default::default(), false)
+                let planned = prepared
+                    .plan_retained_with_overrides(&planner, &factory, &request, |candidate, _| {
+                        Ok(candidate.clone())
+                    })
                     .map_err(error)?;
-                Ok(Self::Native(bound))
+                Ok(Self::Native(planned.bind(false).map_err(error)?))
             } else {
-                let loaded = oi_kit_inference::api::LoadedModel::load_execution_plan(
-                    &factory,
-                    path,
-                    &plan,
-                    Default::default(),
-                )
-                .map_err(error)?;
+                let (loaded, _) =
+                    oi_kit_inference::api::LoadedModel::plan_and_load(&factory, &planner, &request)
+                        .map_err(error)?;
                 Ok(Self::Refinement(Box::new(loaded)))
             }
         }
@@ -278,28 +278,52 @@ mod imp {
         }
         let factory = MlxBackendFactory::default();
         let device = device_plan(&factory)?;
-        let mut plan = ExecutionPlan::fully_resident(device.clone());
-        if let Some(draft) = &resolved.draft_model_path {
-            plan = plan.with_drafting(DraftingPlan::External {
-                residency: ResidencyPlan::FullyResident,
-                model: draft.to_string_lossy().into_owned(),
-                placement: DraftPlacementPlan::Device { device },
-                max_draft_tokens: 4,
-                lookahead: false,
-                adaptive_lookahead: false,
-            });
+        let mut workload = AutomaticMemoryWorkload::default();
+        if let Some(limit) = settings.max_output_tokens {
+            workload.output_tokens = limit as u64;
         }
-        let mut source = ArtifactSource::new(&resolved.model_path);
-        if let Some(projector) = &resolved.mmproj_path {
-            source = source.with_projector(CompanionSelection::Explicit(projector.clone()));
+        if resolved.context_limit > 0 {
+            let context = resolved.context_limit as u64;
+            workload.output_tokens = workload.output_tokens.min(context.saturating_sub(1));
+            workload.input = InputTokenCount::text(context - workload.output_tokens);
         }
-        let prepared = PreparedTextModel::from_artifact(
-            inspect_artifact(&source).map_err(error)?,
-            text_options(settings)?,
-        )
-        .map_err(error)?;
+        let request = AutomaticPlanRequest::new(&resolved.model_path, device.clone())
+            .with_memory_workload(workload);
+        let (report, inspection) = AutomaticPlanner::default()
+            .plan_retained_with_overrides::<_, ArtifactArchitecturePlan>(
+                &factory,
+                &request,
+                |candidate, _| {
+                    let mut plan = candidate.clone();
+                    if let Some(draft) = &resolved.draft_model_path {
+                        plan = plan.with_drafting(DraftingPlan::External {
+                            residency: ResidencyPlan::FullyResident,
+                            model: draft.to_string_lossy().into_owned(),
+                            placement: DraftPlacementPlan::Device {
+                                device: device.clone(),
+                            },
+                            max_draft_tokens: 4,
+                            lookahead: false,
+                            adaptive_lookahead: false,
+                        });
+                    }
+                    Ok(plan)
+                },
+            )
+            .map_err(error)?
+            .into_parts();
+        // GGUF projectors are artifact companions, separate from execution-plan media towers.
+        let inspection = if let Some(projector) = &resolved.mmproj_path {
+            let source = ArtifactSource::new(&resolved.model_path)
+                .with_projector(CompanionSelection::Explicit(projector.clone()));
+            inspect_artifact(&source).map_err(error)?
+        } else {
+            inspection
+        };
+        let prepared =
+            PreparedTextModel::from_artifact(inspection, text_options(settings)?).map_err(error)?;
         let mut selected = prepared
-            .select_execution_plan(&factory, &plan, Default::default())
+            .select_execution_plan(&factory, &report.plan, Default::default())
             .map_err(error)?;
         let report = selected.inspect(TextInspectionOptions::default());
         if !report.is_loadable() {
