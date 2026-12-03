@@ -4586,6 +4586,9 @@
   "updateSection.downloadingUpdate": {
     "defaultMessage": "Đang tải bản cập nhật..."
   },
+  "updateSection.getRelease": {
+    "defaultMessage": "Tải phiên bản {version}"
+  },
   "updateSection.installAndRestart": {
     "defaultMessage": "Cài đặt & khởi động lại"
   },
@@ -4594,6 +4597,9 @@
   },
   "updateSection.loading": {
     "defaultMessage": "Đang tải..."
+  },
+  "updateSection.manualUpdateNote": {
+    "defaultMessage": "Goose không thể tự cập nhật từ bản cài đặt này. Hãy cài đặt lại theo đúng cách bạn đã cài đặt để có phiên bản {version}."
   },
   "updateSection.upToDate": {
     "defaultMessage": "(đã cập nhật)"

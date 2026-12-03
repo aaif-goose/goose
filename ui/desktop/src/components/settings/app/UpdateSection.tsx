@@ -4,6 +4,8 @@ import { Loader2, Download, CheckCircle, AlertCircle } from 'lucide-react';
 import { errorMessage } from '../../../utils/conversionUtils';
 import { defineMessages, useIntl } from '../../../i18n';
 
+const RELEASES_URL = 'https://github.com/aaif-goose/goose/releases/latest';
+
 const i18n = defineMessages({
   disableAutoDownload: {
     id: 'updateSection.disableAutoDownload',
@@ -84,6 +86,15 @@ const i18n = defineMessages({
     defaultMessage:
       'Goose will download the update in the background and install it the next time you quit or restart.',
   },
+  manualUpdateNote: {
+    id: 'updateSection.manualUpdateNote',
+    defaultMessage:
+      'Goose cannot update itself from this install. Reinstall it the same way you installed it to get version {version}.',
+  },
+  getRelease: {
+    id: 'updateSection.getRelease',
+    defaultMessage: 'Get {version}',
+  },
 });
 
 type UpdateStatus =
@@ -100,6 +111,7 @@ interface UpdateInfo {
   latestVersion?: string;
   isUpdateAvailable?: boolean;
   error?: string;
+  releaseUrl?: string;
 }
 
 interface UpdateEventData {
@@ -129,6 +141,7 @@ export default function UpdateSection() {
           ...prev,
           isUpdateAvailable: state.updateAvailable,
           latestVersion: state.latestVersion,
+          releaseUrl: state.releaseUrl,
         }));
       }
     });
@@ -220,8 +233,28 @@ export default function UpdateSection() {
         throw new Error(result.error);
       }
 
-      if (!result.error && updateInfo.isUpdateAvailable === false) {
-        setUpdateStatus('success');
+      const state = await window.electron.getUpdateState();
+      const isUpdateAvailable = state?.updateAvailable ?? false;
+
+      setUpdateInfo((prev) => ({
+        ...prev,
+        isUpdateAvailable: state ? isUpdateAvailable : prev.isUpdateAvailable,
+        latestVersion: state?.latestVersion ?? prev.latestVersion,
+        releaseUrl: state?.releaseUrl ?? prev.releaseUrl,
+      }));
+      setUpdateStatus((prev) => {
+        // An auto-download may have started while we were awaiting the check; don't clobber it.
+        if (prev === 'downloading' || prev === 'ready' || prev === 'installing') {
+          return prev;
+        }
+        // No recorded state means the check was skipped (unpacked dev run), not that we are current.
+        if (!state) {
+          return 'idle';
+        }
+        return isUpdateAvailable ? 'idle' : 'success';
+      });
+
+      if (state && !isUpdateAvailable) {
         setTimeout(() => setUpdateStatus('idle'), 3000);
       }
     } catch (error) {
@@ -233,6 +266,12 @@ export default function UpdateSection() {
       setUpdateStatus('error');
       setTimeout(() => setUpdateStatus('idle'), 5000);
     }
+  };
+
+  const openReleasePage = () => {
+    // Prefer the release URL from the configured feed: a custom distro points GITHUB_OWNER and
+    // GITHUB_REPO at its own repository, so upstream goose would offer the wrong packages.
+    window.electron.openExternal(updateInfo.releaseUrl ?? RELEASES_URL);
   };
 
   const installUpdate = async () => {
@@ -318,6 +357,11 @@ export default function UpdateSection() {
 
   const autoDownloadEffectivelyDisabled = disableAutoDownload || autoDownloadForcedByEnv;
 
+  // Linux builds are installed by the package manager into a root-owned directory, so the app
+  // cannot replace itself; the user has to reinstall it the way they installed it.
+  const canAutoUpdate = window.electron.platform !== 'linux';
+  const showManualUpdate = updateInfo.isUpdateAvailable === true && !canAutoUpdate;
+
   return (
     <div>
       <div className="text-sm text-text-secondary mb-4 flex items-center gap-2">
@@ -352,6 +396,7 @@ export default function UpdateSection() {
           </Button>
 
           {updateInfo.isUpdateAvailable &&
+            canAutoUpdate &&
             updateStatus === 'idle' &&
             autoDownloadEffectivelyDisabled && (
               <Button onClick={downloadUpdate} variant="secondary" size="sm">
@@ -359,7 +404,13 @@ export default function UpdateSection() {
               </Button>
             )}
 
-          {(updateStatus === 'ready' || updateStatus === 'installing') && (
+          {showManualUpdate && updateStatus === 'idle' && (
+            <Button onClick={openReleasePage} variant="default" size="sm">
+              {intl.formatMessage(i18n.getRelease, { version: updateInfo.latestVersion })}
+            </Button>
+          )}
+
+          {canAutoUpdate && (updateStatus === 'ready' || updateStatus === 'installing') && (
             <Button
               onClick={installUpdate}
               disabled={updateStatus === 'installing'}
@@ -393,7 +444,15 @@ export default function UpdateSection() {
           </div>
         )}
 
-        {updateInfo.isUpdateAvailable && updateStatus === 'idle' && (
+        {showManualUpdate && updateStatus === 'idle' && (
+          <div className="text-xs text-text-secondary mt-4 space-y-1">
+            <p className="text-xs text-amber-600">
+              {intl.formatMessage(i18n.manualUpdateNote, { version: updateInfo.latestVersion })}
+            </p>
+          </div>
+        )}
+
+        {updateInfo.isUpdateAvailable && canAutoUpdate && updateStatus === 'idle' && (
           <div className="text-xs text-text-secondary mt-4 space-y-1">
             {autoDownloadEffectivelyDisabled ? (
               <p className="text-xs text-amber-600">

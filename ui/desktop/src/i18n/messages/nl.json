@@ -4781,6 +4781,9 @@
   "updateSection.downloadingUpdate": {
     "defaultMessage": "Bezig met downloaden van de update..."
   },
+  "updateSection.getRelease": {
+    "defaultMessage": "Versie {version} ophalen"
+  },
   "updateSection.installAndRestart": {
     "defaultMessage": "Installeren en herstarten"
   },
@@ -4789,6 +4792,9 @@
   },
   "updateSection.loading": {
     "defaultMessage": "Bezig met laden..."
+  },
+  "updateSection.manualUpdateNote": {
+    "defaultMessage": "Goose kan zichzelf niet bijwerken vanuit deze installatie. Installeer het opnieuw op dezelfde manier als waarop je het hebt geïnstalleerd om versie {version} te krijgen."
   },
   "updateSection.upToDate": {
     "defaultMessage": "(up-to-date)"

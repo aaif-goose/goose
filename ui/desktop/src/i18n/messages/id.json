@@ -4586,6 +4586,9 @@
   "updateSection.downloadingUpdate": {
     "defaultMessage": "Mengunduh pembaruan..."
   },
+  "updateSection.getRelease": {
+    "defaultMessage": "Dapatkan versi {version}"
+  },
   "updateSection.installAndRestart": {
     "defaultMessage": "Instal & Mulai Ulang"
   },
@@ -4594,6 +4597,9 @@
   },
   "updateSection.loading": {
     "defaultMessage": "Memuat..."
+  },
+  "updateSection.manualUpdateNote": {
+    "defaultMessage": "Goose tidak dapat memperbarui dirinya sendiri dari pemasangan ini. Pasang ulang dengan cara yang sama seperti saat Anda memasangnya untuk mendapatkan versi {version}."
   },
   "updateSection.upToDate": {
     "defaultMessage": "(terbaru)"

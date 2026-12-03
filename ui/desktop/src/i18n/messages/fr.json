@@ -4586,6 +4586,9 @@
   "updateSection.downloadingUpdate": {
     "defaultMessage": "Téléchargement de la mise à jour..."
   },
+  "updateSection.getRelease": {
+    "defaultMessage": "Obtenir la version {version}"
+  },
   "updateSection.installAndRestart": {
     "defaultMessage": "Installer et redémarrer"
   },
@@ -4594,6 +4597,9 @@
   },
   "updateSection.loading": {
     "defaultMessage": "Chargement..."
+  },
+  "updateSection.manualUpdateNote": {
+    "defaultMessage": "Goose ne peut pas se mettre à jour depuis cette installation. Réinstallez-le de la même manière que vous l'avez installé pour obtenir la version {version}."
   },
   "updateSection.upToDate": {
     "defaultMessage": "(à jour)"
