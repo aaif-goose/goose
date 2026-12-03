@@ -282,7 +282,7 @@ impl TestPipeline {
 
     pub(super) fn with_context_relevance(
         mut self,
-        decisions: Arc<dyn oi_kit_providers::decision::DecisionProvider>,
+        decisions: Arc<dyn oi_kit_provider_types::decision::DecisionProvider>,
     ) -> Self {
         assert!(
             !self.services.initialized(),

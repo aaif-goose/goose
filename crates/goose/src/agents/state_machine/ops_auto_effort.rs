@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use oi_kit_providers::conversation::{effective_role, Conversation, EffectiveRole};
-use oi_kit_providers::decision::{
+use oi_kit_provider_types::decision::{
     DecisionAnswer, DecisionProvider, DecisionQuestion, DecisionRequest,
 };
+use oi_kit_providers::conversation::{effective_role, Conversation, EffectiveRole};
 use oi_kit_providers::thinking::ThinkingEffort;
 use serde::{Deserialize, Serialize};
 

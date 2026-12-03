@@ -95,9 +95,3 @@ export async function getRepoFiles(repoId: string): Promise<RepoVariantsResponse
     downloadedVariants: response.downloadedVariants,
   };
 }
-
-export async function listBuiltinChatTemplates(): Promise<string[]> {
-  const client = await getAcpClient();
-  const response = await client.goose.localInferenceChatTemplatesBuiltinList_unstable({});
-  return response.templates;
-}

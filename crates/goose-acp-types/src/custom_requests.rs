@@ -1931,9 +1931,6 @@ pub struct ProviderInventoryEntryDto {
 pub enum LocalInferenceChatTemplate {
     #[default]
     Embedded,
-    Builtin {
-        name: String,
-    },
     CustomInline {
         template: String,
     },
@@ -1988,15 +1985,6 @@ pub struct LocalInferenceModelSettingsDto {
     pub repeat_last_n: i32,
     pub frequency_penalty: f32,
     pub presence_penalty: f32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub n_batch: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub n_gpu_layers: Option<u32>,
-    pub use_mlock: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub flash_attention: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub n_threads: Option<i32>,
     #[serde(default)]
     pub chat_template: LocalInferenceChatTemplate,
     pub enable_thinking: bool,
@@ -2266,21 +2254,6 @@ pub struct LocalInferenceHuggingFaceRepoVariantsResponse {
     pub available_memory_bytes: u64,
     pub downloaded_quants: Vec<String>,
     pub downloaded_variants: Vec<String>,
-}
-
-/// List built-in chat templates for local inference.
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
-#[request(
-    method = "_goose/unstable/local-inference/chat-templates/builtin/list",
-    response = LocalInferenceBuiltinChatTemplatesListResponse
-)]
-#[serde(rename_all = "camelCase")]
-pub struct LocalInferenceBuiltinChatTemplatesListRequest {}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
-#[serde(rename_all = "camelCase")]
-pub struct LocalInferenceBuiltinChatTemplatesListResponse {
-    pub templates: Vec<String>,
 }
 
 /// Empty success response for operations that return no data.
