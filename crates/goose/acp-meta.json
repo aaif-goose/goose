@@ -549,11 +549,6 @@
       "method": "_goose/unstable/local-inference/huggingface/repo/variants",
       "requestType": "LocalInferenceHuggingFaceRepoVariantsRequest_unstable",
       "responseType": "LocalInferenceHuggingFaceRepoVariantsResponse_unstable"
-    },
-    {
-      "method": "_goose/unstable/local-inference/chat-templates/builtin/list",
-      "requestType": "LocalInferenceBuiltinChatTemplatesListRequest_unstable",
-      "responseType": "LocalInferenceBuiltinChatTemplatesListResponse_unstable"
     }
   ],
   "notifications": [

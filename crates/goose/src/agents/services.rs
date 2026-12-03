@@ -119,7 +119,7 @@ pub(super) fn available_auto_efforts(
 
 #[derive(Clone)]
 pub struct ConfiguredDecisionModel {
-    pub provider: Arc<dyn oi_kit_providers::decision::DecisionProvider>,
+    pub provider: Arc<dyn oi_kit_provider_types::decision::DecisionProvider>,
     pub name: String,
     pub timeout: Duration,
 }

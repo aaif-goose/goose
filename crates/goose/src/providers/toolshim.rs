@@ -74,7 +74,7 @@ enum ToolshimBackend {
 fn parse_toolshim_backend(value: &str) -> Result<ToolshimBackend, ProviderError> {
     match value.trim().to_ascii_lowercase().as_str() {
         "" | "ollama" => Ok(ToolshimBackend::Ollama),
-        "local" | "llama.cpp" | "llama_cpp" => Ok(ToolshimBackend::Local),
+        "local" => Ok(ToolshimBackend::Local),
         other => Err(ProviderError::RequestFailed(format!(
             "Invalid {} value '{}'. Expected one of: ollama, local",
             TOOLSHIM_BACKEND_ENV_VAR, other
@@ -1434,11 +1434,9 @@ mod tests {
             parse_toolshim_backend("local").unwrap(),
             ToolshimBackend::Local
         );
-        assert_eq!(
-            parse_toolshim_backend("llama.cpp").unwrap(),
-            ToolshimBackend::Local
-        );
-        assert!(parse_toolshim_backend("something-else").is_err());
+        for unsupported in ["llama.cpp", "llama_cpp", "something-else"] {
+            assert!(parse_toolshim_backend(unsupported).is_err());
+        }
     }
 
     #[test]

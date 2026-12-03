@@ -104,8 +104,6 @@ import type {
   LiveVoiceStartRequest_unstable,
   LiveVoiceStartResponse_unstable,
   LiveVoiceStopRequest_unstable,
-  LocalInferenceBuiltinChatTemplatesListRequest_unstable,
-  LocalInferenceBuiltinChatTemplatesListResponse_unstable,
   LocalInferenceHuggingFaceRepoVariantsRequest_unstable,
   LocalInferenceHuggingFaceRepoVariantsResponse_unstable,
   LocalInferenceHuggingFaceSearchRequest_unstable,
@@ -235,7 +233,6 @@ import {
   zListSourcesResponse_unstable,
   zLiveVoiceAvailabilityResponse_unstable,
   zLiveVoiceStartResponse_unstable,
-  zLocalInferenceBuiltinChatTemplatesListResponse_unstable,
   zLocalInferenceHuggingFaceRepoVariantsResponse_unstable,
   zLocalInferenceHuggingFaceSearchResponse_unstable,
   zLocalInferenceModelDownloadProgressResponse_unstable,
@@ -1395,17 +1392,5 @@ export class GooseExtClient {
     return zLocalInferenceHuggingFaceRepoVariantsResponse_unstable.parse(
       raw,
     ) as LocalInferenceHuggingFaceRepoVariantsResponse_unstable;
-  }
-
-  async localInferenceChatTemplatesBuiltinList_unstable(
-    params: LocalInferenceBuiltinChatTemplatesListRequest_unstable,
-  ): Promise<LocalInferenceBuiltinChatTemplatesListResponse_unstable> {
-    const raw = await this.conn.request(
-      "_goose/unstable/local-inference/chat-templates/builtin/list",
-      params,
-    );
-    return zLocalInferenceBuiltinChatTemplatesListResponse_unstable.parse(
-      raw,
-    ) as LocalInferenceBuiltinChatTemplatesListResponse_unstable;
   }
 }

@@ -10,13 +10,11 @@ use std::{
 
 use anyhow::Result;
 use async_trait::async_trait;
-use oi_kit_providers::{
-    decision::{
-        DecisionAnswer, DecisionProvider, DecisionQuestion, DecisionRequest, DecisionResponse,
-        NoulCriteria,
-    },
-    errors::ProviderError,
+use oi_kit_provider_types::decision::{
+    DecisionAnswer, DecisionProvider, DecisionQuestion, DecisionRequest, DecisionResponse,
+    NoulCriteria,
 };
+use oi_kit_providers::errors::ProviderError;
 use rmcp::model::{Annotations, ContentBlock, Role};
 use serde::Serialize;
 use serde_json::{json, Value};

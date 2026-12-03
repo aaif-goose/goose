@@ -3,16 +3,12 @@ use super::hf_models::{
     CachedLocalModel, HfModelInfo, HfModelVariant,
 };
 use super::model::{ChatTemplate, ModelSettings, SamplingConfig};
-use super::{
-    available_inference_memory_bytes, builtin_chat_template_names, recommend_local_model,
-    InferenceRuntime,
-};
+use super::{available_inference_memory_bytes, recommend_local_model, InferenceRuntime};
 use crate::download_manager::{get_download_manager, DownloadProgress, DownloadStatus};
 use anyhow::{anyhow, Result};
 use goose_acp_types::custom_requests::{
-    LocalInferenceBuiltinChatTemplatesListResponse, LocalInferenceChatTemplate,
-    LocalInferenceDownloadProgressDto, LocalInferenceDownloadState, LocalInferenceHfGgufFileDto,
-    LocalInferenceHfModelInfoDto, LocalInferenceHfModelVariantDto,
+    LocalInferenceChatTemplate, LocalInferenceDownloadProgressDto, LocalInferenceDownloadState,
+    LocalInferenceHfGgufFileDto, LocalInferenceHfModelInfoDto, LocalInferenceHfModelVariantDto,
     LocalInferenceHuggingFaceRepoVariantsResponse, LocalInferenceHuggingFaceSearchResponse,
     LocalInferenceModelDownloadRequest, LocalInferenceModelDownloadResponse,
     LocalInferenceModelDownloadStatusDto, LocalInferenceModelDto, LocalInferenceModelSettingsDto,
@@ -251,12 +247,6 @@ pub fn update_model_settings(
     })
 }
 
-pub fn list_builtin_chat_templates() -> LocalInferenceBuiltinChatTemplatesListResponse {
-    LocalInferenceBuiltinChatTemplatesListResponse {
-        templates: builtin_chat_template_names(),
-    }
-}
-
 fn management_runtime() -> Result<Arc<InferenceRuntime>> {
     if let Some(runtime) = MANAGEMENT_RUNTIME.get() {
         return Ok(runtime.clone());
@@ -407,11 +397,6 @@ pub fn model_settings_to_dto(settings: &ModelSettings) -> LocalInferenceModelSet
         repeat_last_n: settings.repeat_last_n,
         frequency_penalty: settings.frequency_penalty,
         presence_penalty: settings.presence_penalty,
-        n_batch: settings.n_batch,
-        n_gpu_layers: settings.n_gpu_layers,
-        use_mlock: settings.use_mlock,
-        flash_attention: settings.flash_attention,
-        n_threads: settings.n_threads,
         chat_template: chat_template_to_dto(&settings.chat_template),
         enable_thinking: settings.enable_thinking,
         vision_capable: settings.vision_capable,
@@ -431,11 +416,6 @@ pub fn model_settings_from_dto(settings: LocalInferenceModelSettingsDto) -> Mode
         repeat_last_n: settings.repeat_last_n,
         frequency_penalty: settings.frequency_penalty,
         presence_penalty: settings.presence_penalty,
-        n_batch: settings.n_batch,
-        n_gpu_layers: settings.n_gpu_layers,
-        use_mlock: settings.use_mlock,
-        flash_attention: settings.flash_attention,
-        n_threads: settings.n_threads,
         chat_template: chat_template_from_dto(settings.chat_template),
         enable_thinking: settings.enable_thinking,
         vision_capable: settings.vision_capable,
@@ -493,9 +473,6 @@ fn sampling_from_dto(sampling: LocalInferenceSamplingConfig) -> SamplingConfig {
 fn chat_template_to_dto(template: &ChatTemplate) -> LocalInferenceChatTemplate {
     match template {
         ChatTemplate::Embedded => LocalInferenceChatTemplate::Embedded,
-        ChatTemplate::Builtin { name } => {
-            LocalInferenceChatTemplate::Builtin { name: name.clone() }
-        }
         ChatTemplate::CustomInline { template } => LocalInferenceChatTemplate::CustomInline {
             template: template.clone(),
         },
@@ -505,7 +482,6 @@ fn chat_template_to_dto(template: &ChatTemplate) -> LocalInferenceChatTemplate {
 fn chat_template_from_dto(template: LocalInferenceChatTemplate) -> ChatTemplate {
     match template {
         LocalInferenceChatTemplate::Embedded => ChatTemplate::Embedded,
-        LocalInferenceChatTemplate::Builtin { name } => ChatTemplate::Builtin { name },
         LocalInferenceChatTemplate::CustomInline { template } => {
             ChatTemplate::CustomInline { template }
         }
@@ -518,7 +494,7 @@ fn explicit_model_selection(
     let Some(backend_id) = req.backend_id.as_deref() else {
         return Ok(None);
     };
-    let model_id = hf_models::selected_model_id(&req.spec, backend_id, req.variant_id.as_deref())?;
+    let model_id = hf_models::selected_model_id(&req.spec, backend_id)?;
     Ok(Some(LocalModelSelection {
         model_id,
         variant_id: req.variant_id.clone(),
@@ -636,21 +612,5 @@ mod tests {
             round_trip.image_token_estimate,
             settings.image_token_estimate
         );
-    }
-
-    #[tokio::test]
-    async fn gguf_download_keeps_its_id_across_backend_migration() {
-        for (spec, backend) in [("test/repo", "llamacpp"), ("test/repo:q4_k_m", "mlx")] {
-            let req = LocalInferenceModelDownloadRequest {
-                spec: spec.into(),
-                backend_id: Some(backend.into()),
-                variant_id: Some("q4_k_m".into()),
-            };
-            let selection = explicit_model_selection(&req).unwrap();
-            let model_id = local_model_id_from_request(&req, selection.as_ref())
-                .await
-                .unwrap();
-            assert_eq!(model_id, "test/repo:Q4_K_M");
-        }
     }
 }

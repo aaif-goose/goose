@@ -21,8 +21,6 @@ cuda = [
     "dep:oi-kit-inference-core",
     "dep:oi-kit-inference-text",
 ]
-# Compatibility with callers that explicitly enabled Metal on Apple silicon.
-mlx = []
 hf-hub = [
     "dep:futures",
     "dep:oi-kit-download-manager",

@@ -24,6 +24,7 @@ uniffi = [
     "dep:oi-kit-context-management",
     "dep:thiserror",
     "dep:anyhow",
+    "dep:oi-kit-provider-types",
     "dep:oi-kit-providers",
     "oi-kit-providers/local-inference-hf-hub",
     "dep:futures",
@@ -36,6 +37,7 @@ uniffi = [
 [dependencies]
 uniffi = { version = "0.32", features = ["cli"], optional = true }
 thiserror = { version = "2", optional = true }
+oi-kit-provider-types = { version = "0.1.0-alpha.16", path = "../oi-kit-provider-types", default-features = false, optional = true }
 oi-kit-providers = { version = "0.1.0-alpha.16", path = "../oi-kit-providers", features = ["rustls-tls"], optional = true }
 oi-kit-context-management = { version = "0.1.0-alpha.16", path = "../oi-kit-context-management", optional = true }
 futures = { workspace = true, optional = true }
