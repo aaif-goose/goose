@@ -1147,18 +1147,25 @@ impl AcpConnection {
                         let _ = arboard::Clipboard::new()
                             .ok()
                             .and_then(|mut cb| cb.set_text(&user_code).ok());
-                        if let Err(e) = webbrowser::open(&verification_uri) {
-                            tracing::warn!("Failed to open browser: {}", e);
-                        }
+                        let mut opened_via_client = false;
                         if let Some(ref cx) = client_cx {
                             let notification = ProviderDeviceCodeNotification {
                                 provider_id: provider_id.clone(),
                                 user_code,
-                                verification_uri,
+                                verification_uri: verification_uri.clone(),
                                 expires_in,
                             };
-                            if let Err(e) = cx.send_notification(notification) {
-                                tracing::warn!("Failed to send device code notification: {}", e);
+                            match cx.send_notification(notification) {
+                                Ok(()) => opened_via_client = true,
+                                Err(e) => {
+                                    tracing::warn!("Failed to send device code notification: {}", e)
+                                }
+                            }
+                        }
+                        // Desktop opens via Electron on the notification; CLI/headless still needs us.
+                        if !opened_via_client {
+                            if let Err(e) = crate::browser::open_url(&verification_uri) {
+                                tracing::warn!("Failed to open browser: {}", e);
                             }
                         }
                     });

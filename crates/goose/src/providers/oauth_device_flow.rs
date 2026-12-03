@@ -355,7 +355,7 @@ fn announce_user_action(device: &DeviceCodeResponse) {
         .ok()
         .and_then(|mut cb| cb.set_text(&device.user_code).ok())
         .is_some();
-    if let Err(e) = webbrowser::open(&verify_url) {
+    if let Err(e) = crate::browser::open_url(&verify_url) {
         tracing::warn!("Failed to open browser: {}", e);
     }
     // stderr keeps stdout clean for CLI workflows parsing provider output.
