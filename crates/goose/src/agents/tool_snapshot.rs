@@ -200,13 +200,18 @@ impl ToolSnapshot {
         request_id: &str,
         permission_manager: &PermissionManager,
     ) {
+        if !self.has_write_approval(request_id) {
+            return;
+        }
+        // Cancellation can discard the destination while the permission store lock is held.
+        let allow = permission_manager.defer_user_allow("write");
         if let Some(approval) = self
             .write_approvals
             .lock()
             .expect("write approvals unavailable")
             .get_mut(request_id)
         {
-            approval.always_allow = Some(permission_manager.defer_user_allow("write"));
+            approval.always_allow = Some(allow);
         }
     }
 
@@ -228,7 +233,6 @@ impl ToolSnapshot {
             .clear();
     }
 
-    #[cfg(test)]
     pub(super) fn has_write_approval(&self, request_id: &str) -> bool {
         self.write_approvals
             .lock()

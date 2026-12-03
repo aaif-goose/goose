@@ -115,7 +115,11 @@ impl Operation<Session, GooseEffect> for PlatformExtensionOperation {
                 pending
                     .into_iter()
                     .map(|(request, _)| {
-                        let was_prompted = request_has_approval_history(messages, &request);
+                        let was_prompted = request
+                            .tool_call
+                            .as_ref()
+                            .is_ok_and(|call| call.name == "write")
+                            && request_has_approval_history(messages, &request);
                         (request, was_prompted)
                     })
                     .collect(),

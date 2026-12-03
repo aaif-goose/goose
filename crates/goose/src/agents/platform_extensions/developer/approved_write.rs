@@ -268,7 +268,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn approved_write_keeps_pending_scripts_executable() -> io::Result<()> {
+    fn approved_write_keeps_pending_scripts_executable() -> anyhow::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         use std::process::Command;
 
