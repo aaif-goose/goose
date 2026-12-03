@@ -34,6 +34,8 @@ rmcp = { workspace = true }
 clap = { workspace = true }
 cliclack = { version = "0.5", default-features = false }
 console = { version = "0.16", default-features = false, features = ["std"] }
+crossterm = { version = "0.29", default-features = false, features = ["events", "use-dev-tty", "windows"] }
+textwrap = { version = "0.16", default-features = false, features = ["unicode-width"] }
 unicode-segmentation = { version = "1.12", default-features = false }
 bat = { version = "0.26", default-features = false, features = ["regex-onig"] }
 anyhow = { workspace = true }
@@ -82,9 +84,15 @@ oi-kit-agent = { version = "0.1.0-alpha.16", path = "../oi-kit-agent", default-f
 anstream = { version = "1", default-features = false, features = ["wincon"] }
 winapi = { workspace = true, features = [
     "consoleapi",
+    "fileapi",
+    "ioapiset",
+    "namedpipeapi",
     "processenv",
+    "synchapi",
     "winbase",
     "wincon",
+    "winerror",
+    "winuser",
 ] }
 
 [target."cfg(unix)".dependencies]

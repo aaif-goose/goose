@@ -8,7 +8,7 @@ use crate::formats::openai::{
     sanitize_function_name,
 };
 use crate::maybe_send::MaybeSend;
-use crate::mcp_utils::extract_text_from_resource;
+use crate::mcp_utils::{extract_text_from_resource, format_tool_result_error};
 use crate::model::ModelConfig;
 use crate::thinking::ThinkingEffort;
 use anyhow::Result;
@@ -235,7 +235,7 @@ pub fn format_messages(messages: &[Message], nested_function_response_media: boo
                             let mut part = build_function_response_part(
                                 &response.id,
                                 name,
-                                format!("Error: {}", e),
+                                format!("Error: {}", format_tool_result_error(e)),
                                 Vec::new(),
                             );
                             if include_signature {

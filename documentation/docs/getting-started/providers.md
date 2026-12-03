@@ -76,6 +76,10 @@ goose is compatible with a wide range of LLM providers, allowing you to choose a
 goose automatically enables Anthropic's [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) when using Claude models via Anthropic, Amazon Bedrock, Databricks, OpenRouter, and LiteLLM providers. This adds `cache_control` markers to requests, which can reduce costs for longer conversations by caching frequently-used context. See the [provider implementations](https://github.com/aaif-goose/goose/tree/main/crates/goose/src/providers) for technical details.
 :::
 
+### GCP Vertex AI credential refresh
+
+goose keeps using the Application Default Credentials source selected when the provider starts. File-backed credentials are reloaded from the same path after authentication failures, including 401 and 403 responses. Replacing that file after `gcloud` reauthentication is supported, including an intentional account change. If the file disappears or becomes invalid, authentication fails instead of falling back to a VM service account. Providers that start with metadata credentials continue refreshing from metadata. Restart or reconfigure the provider to select a different credential source.
+
 ### CLI Providers
 
 | Provider                                                                    | Description                                                                                                                                                                                                               | Requirements                                                                                                                                                                          |
@@ -792,10 +796,9 @@ These free options are a great way to get started with goose and explore its cap
 Groq provides free access to open source (open weight) models with high-speed inference. To use Groq with goose, you need an API key from [Groq Console](https://console.groq.com/keys).
 
 Groq offers several open source models that support tool calling, including:
-- **moonshotai/kimi-k2-instruct-0905** - Mixture-of-Experts model with 1 trillion parameters, optimized for agentic intelligence and tool use
-- **qwen/qwen3-32b** - 32.8 billion parameter model with advanced reasoning and multilingual capabilities
-- **llama-3.3-70b-versatile** - Meta's Llama 3.3 model for versatile applications
-- **llama-3.1-8b-instant** - Meta's Llama 3.1 model for fast inference
+- **openai/gpt-oss-120b** - OpenAI's flagship open-weight Mixture-of-Experts model with 120 billion total parameters, designed for agentic use
+- **openai/gpt-oss-20b** - OpenAI's compact open-weight Mixture-of-Experts model with 20 billion total parameters, optimized for cost-efficient agentic workflows
+- **qwen/qwen3.8-27b** (preview) - 27 billion parameter multimodal (text and image) model with thinking and instruct modes and long-horizon tool use
 
 For the complete list of supported Groq models, see [groq.json](https://github.com/aaif-goose/goose/blob/main/crates/oi-kit-providers/src/declarative/definitions/groq.json).
 

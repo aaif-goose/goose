@@ -9,7 +9,7 @@ use crate::errors::ProviderError;
 use crate::images::{convert_image, detect_image_path, load_image_file, ImageFormat};
 use crate::json::{parse_tool_arguments, truncation_error_message};
 use crate::maybe_send::MaybeSend;
-use crate::mcp_utils::extract_text_from_resource;
+use crate::mcp_utils::{extract_text_from_resource, format_tool_result_error};
 use crate::model::{is_goose_internal_request_param, ModelConfig};
 use crate::thinking::{
     split_think_blocks, ThinkFilter, ThinkingEffort, GEMINI_THOUGHT_SIGNATURE_KEY,
@@ -452,7 +452,7 @@ pub fn format_messages_with_options(
                                 role: "tool".to_string(),
                                 content: Some(json!(format!(
                                     "The tool call returned the following error:\n{}",
-                                    e
+                                    format_tool_result_error(e)
                                 ))),
                                 tool_call_id: Some(response.id.clone()),
                                 ..Default::default()
@@ -971,10 +971,42 @@ pub fn get_usage(usage: &Value) -> Usage {
         .and_then(|v| v.as_i64())
         .or_else(|| usage.get("prompt_eval_count").and_then(|v| v.as_i64()));
 
-    let output_tokens = usage
+    let completion_tokens = usage
         .get("completion_tokens")
         .and_then(|v| v.as_i64())
         .or_else(|| usage.get("eval_count").and_then(|v| v.as_i64()));
+
+    let reasoning_tokens = usage
+        .get("reasoning_tokens")
+        .and_then(|v| v.as_i64())
+        .or_else(|| {
+            usage
+                .get("completion_tokens_details")
+                .and_then(|d| d.get("reasoning_tokens"))
+                .and_then(|v| v.as_i64())
+        });
+
+    let reported_total_tokens = usage.get("total_tokens").and_then(|v| v.as_i64());
+
+    // Gateways such as Databricks AI Gateway MLflow for Gemini report reasoning
+    // outside `completion_tokens` with `total_tokens = prompt + completion + reasoning`.
+    let output_tokens = match (
+        input_tokens,
+        completion_tokens,
+        reasoning_tokens,
+        reported_total_tokens,
+    ) {
+        (Some(input), completion, Some(reasoning), Some(total))
+            if reasoning > 0
+                && input
+                    .checked_add(completion.unwrap_or(0))
+                    .and_then(|sum| sum.checked_add(reasoning))
+                    == Some(total) =>
+        {
+            Some(total.saturating_sub(input))
+        }
+        _ => completion_tokens,
+    };
 
     let cache_read_input_tokens = usage
         .get("cache_read_input_tokens")
@@ -996,13 +1028,10 @@ pub fn get_usage(usage: &Value) -> Usage {
                 .and_then(|v| v.as_i64())
         });
 
-    let total_tokens = usage
-        .get("total_tokens")
-        .and_then(|v| v.as_i64())
-        .or_else(|| match (input_tokens, output_tokens) {
-            (Some(input), Some(output)) => Some(input.saturating_add(output)),
-            _ => None,
-        });
+    let total_tokens = reported_total_tokens.or_else(|| match (input_tokens, output_tokens) {
+        (Some(input), Some(output)) => Some(input.saturating_add(output)),
+        _ => None,
+    });
 
     Usage::new(input_tokens, output_tokens, total_tokens)
         .with_cache_tokens(cache_read_input_tokens, cache_write_input_tokens)
@@ -4055,6 +4084,29 @@ data: [DONE]
         assert_eq!(usage.total_tokens, Some(105));
         assert_eq!(usage.cache_read_input_tokens, Some(60));
         assert_eq!(usage.cache_write_input_tokens, Some(10));
+    }
+
+    #[test]
+    fn test_get_usage_reasoning_tokens() {
+        let excluded = get_usage(
+            &json!({"prompt_tokens": 12464, "completion_tokens": 187, "reasoning_tokens": 155, "total_tokens": 12806}),
+        );
+        assert_eq!(excluded.output_tokens, Some(342));
+
+        let details_excluded = get_usage(
+            &json!({"prompt_tokens": 1000, "completion_tokens": 50, "completion_tokens_details": {"reasoning_tokens": 200}, "total_tokens": 1250}),
+        );
+        assert_eq!(details_excluded.output_tokens, Some(250));
+
+        let openai_included = get_usage(
+            &json!({"prompt_tokens": 5254, "completion_tokens": 345, "completion_tokens_details": {"reasoning_tokens": 320}, "total_tokens": 5599}),
+        );
+        assert_eq!(openai_included.output_tokens, Some(345));
+
+        let without_total = get_usage(
+            &json!({"prompt_tokens": 100, "completion_tokens": 50, "reasoning_tokens": 30}),
+        );
+        assert_eq!(without_total.output_tokens, Some(50));
     }
 
     #[tokio::test]
