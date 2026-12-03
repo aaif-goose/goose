@@ -515,6 +515,29 @@ async fn grind_is_bounded_by_max_turns() -> Result<()> {
 }
 
 #[tokio::test]
+async fn grind_does_not_resume_a_response_stopped_for_repetition() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    api.on("go").reply("again ".repeat(400));
+    api.on("never done").reply("grinding");
+    pipeline.set_grind(Some("never done".to_string())).await;
+
+    let result = pipeline.run(["go"]).await?;
+
+    assert_eq!(api.call_count(), 1);
+    assert!(result
+        .conversation()
+        .messages()
+        .last()
+        .unwrap()
+        .content
+        .iter()
+        .filter_map(|content| content.as_system_notification())
+        .any(|notification| notification.msg.contains("kept repeating")));
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn slash_commands_yield_or_fall_through_to_inference() -> Result<()> {
     let (pipeline, api) = test_pipeline().await?;
 
