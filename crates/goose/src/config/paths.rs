@@ -95,6 +95,59 @@ enum DirType {
     AgentsHome,
 }
 
+/// Points the config, data and state dirs at a private root for the lifetime of
+/// the guard, so a test never reads the developer's own Goose installation.
+///
+/// `GOOSE_PATH_ROOT` is the only thing `Paths` consults before falling back to
+/// the home dir, so pinning it is enough -- and `HOME` is deliberately left
+/// alone: `insta` shells out to `cargo metadata` to find its snapshot directory,
+/// and with a temporary `HOME` that call blocks on a cargo that has to bootstrap
+/// from an empty config dir.
+///
+/// The guard holds the process-wide environment lock, so a test that also needs
+/// other variables must list them here instead of calling `env_lock::lock_env`
+/// itself: that lock is not reentrant and a second call in the same thread
+/// deadlocks.
+#[cfg(test)]
+pub(crate) struct IsolatedPathRoot {
+    _guard: env_lock::EnvGuard<'static>,
+    _temp: tempfile::TempDir,
+}
+
+#[cfg(test)]
+impl IsolatedPathRoot {
+    /// Isolate with no other variables pinned.
+    pub(crate) fn new() -> Self {
+        Self::with_env(std::iter::empty::<(&'static str, Option<&'static str>)>())
+    }
+
+    /// Isolate and pin `extra` alongside `GOOSE_PATH_ROOT`, under one lock.
+    ///
+    /// The values are leaked because `EnvGuard` has to outlive the temporary
+    /// strings they come from and the guard itself lives for the whole test.
+    /// A handful of small strings per test is not worth threading a lifetime
+    /// through every caller.
+    pub(crate) fn with_env<'a>(
+        extra: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+    ) -> Self {
+        let temp = tempfile::tempdir().expect("temp dir for an isolated path root");
+        let root: &'static str = Box::leak(temp.path().display().to_string().into_boxed_str());
+        let mut variables: Vec<(&'static str, Option<&'static str>)> =
+            vec![("GOOSE_PATH_ROOT", Some(root))];
+        for (name, value) in extra {
+            let name: &'static str = Box::leak(name.to_string().into_boxed_str());
+            let value: Option<&'static str> =
+                value.map(|value| &*Box::leak(value.to_string().into_boxed_str()));
+            variables.push((name, value));
+        }
+        let guard = env_lock::lock_env(variables);
+        Self {
+            _guard: guard,
+            _temp: temp,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Paths;
