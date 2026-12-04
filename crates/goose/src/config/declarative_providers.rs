@@ -372,9 +372,34 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()> 
 pub fn remove_custom_provider(id: &str) -> Result<()> {
     let config = Config::global();
     let loaded_provider = load_provider(id)?;
-    let api_key_env = loaded_provider.config.api_key_env;
-    if api_key_env == generate_api_key_name(id) {
-        let _ = config.delete_secret(&api_key_env);
+    let stores_generated_key = loaded_provider.config.api_key_env == generate_api_key_name(id);
+    remove_custom_provider_with(id, stores_generated_key, |key| config.delete_secret(key))
+}
+
+/// Remove a custom provider, deleting its stored API key first when goose owns it.
+///
+/// `delete_secret` is injected so the fail-closed path is testable without a
+/// keyring.
+///
+/// The provider definition file is the only record of which secret name belongs
+/// to the provider, so it goes last and only after the secret is gone. If the
+/// delete fails, the definition stays and the error surfaces: the caller can
+/// retry it, whereas removing the definition anyway would leave a secret goose
+/// can no longer reach while the UI has already told the user both were gone.
+///
+/// A definition with a hand-written `api_key_env` is left alone - that variable
+/// is the user's, and goose neither set nor owns it.
+fn remove_custom_provider_with(
+    id: &str,
+    stores_generated_key: bool,
+    delete_secret: impl FnOnce(&str) -> std::result::Result<(), crate::config::ConfigError>,
+) -> Result<()> {
+    if stores_generated_key {
+        delete_secret(&generate_api_key_name(id)).map_err(|error| {
+            anyhow::anyhow!(
+                "Failed to delete the stored API key for {id}, so the provider was kept: {error}"
+            )
+        })?;
     }
 
     let file_path = custom_provider_file_path(id)?;
@@ -1089,6 +1114,92 @@ mod tests {
 
         remove_custom_provider("custom_z.ai").unwrap();
         assert!(!custom_providers_dir().join("custom_z.ai.json").exists());
+    }
+
+    fn write_provider_with_key_env(id: &str, api_key_env: &str) {
+        let custom_dir = custom_providers_dir();
+        std::fs::create_dir_all(&custom_dir).unwrap();
+        let content = format!(
+            r#"{{
+  "name": "{id}",
+  "engine": "openai",
+  "display_name": "{id}",
+  "description": null,
+  "api_key_env": "{api_key_env}",
+  "base_url": "https://example.invalid/v1",
+  "models": [],
+  "requires_auth": true
+}}"#
+        );
+        std::fs::write(custom_dir.join(format!("{id}.json")), content).unwrap();
+    }
+
+    #[test]
+    fn test_remove_custom_provider_keeps_the_definition_when_the_key_delete_fails() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let temp_root = temp_dir.path().display().to_string();
+        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(temp_root.as_str()))]);
+
+        write_provider_with_key_env("custom_keep", &generate_api_key_name("custom_keep"));
+        let path = custom_providers_dir().join("custom_keep.json");
+        assert!(path.exists());
+
+        let error = remove_custom_provider_with("custom_keep", true, |_| {
+            Err(crate::config::ConfigError::KeyringError(
+                "the keyring is locked".to_string(),
+            ))
+        })
+        .unwrap_err();
+
+        // The definition names the secret, so it has to survive a failed delete:
+        // without it there is no way left to remove that key from goose.
+        assert!(
+            path.exists(),
+            "provider definition was removed with its key"
+        );
+        assert!(error.to_string().contains("custom_keep"), "{error}");
+        assert!(error.to_string().contains("keyring is locked"), "{error}");
+    }
+
+    #[test]
+    fn test_remove_custom_provider_reports_a_key_it_deletes() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let temp_root = temp_dir.path().display().to_string();
+        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(temp_root.as_str()))]);
+
+        write_provider_with_key_env("custom_own", &generate_api_key_name("custom_own"));
+        let path = custom_providers_dir().join("custom_own.json");
+
+        let deleted = std::cell::RefCell::new(Vec::new());
+        remove_custom_provider_with("custom_own", true, |key| {
+            deleted.borrow_mut().push(key.to_string());
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(*deleted.borrow(), vec![generate_api_key_name("custom_own")]);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn test_remove_custom_provider_leaves_a_hand_written_api_key_env_alone() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let temp_root = temp_dir.path().display().to_string();
+        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(temp_root.as_str()))]);
+
+        write_provider_with_key_env("custom_byo", "MY_OWN_PROVIDER_KEY");
+        let path = custom_providers_dir().join("custom_byo.json");
+
+        let deleted = std::cell::RefCell::new(Vec::new());
+        remove_custom_provider_with("custom_byo", false, |key| {
+            deleted.borrow_mut().push(key.to_string());
+            Ok(())
+        })
+        .unwrap();
+
+        // The user's own variable: goose neither set it nor owns it.
+        assert!(deleted.borrow().is_empty(), "{:?}", deleted.borrow());
+        assert!(!path.exists());
     }
 
     #[test]
