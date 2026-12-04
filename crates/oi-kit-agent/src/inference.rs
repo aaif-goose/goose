@@ -24,6 +24,8 @@ use crate::operation::{
 };
 use crate::tool_call_state::add_error_response;
 use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
+#[cfg(not(target_arch = "wasm32"))]
+use oi_kit_provider_types::thinking::ThinkingEffort;
 
 pub struct PreparedInferenceRequest {
     pub system_prompt: String,
@@ -361,6 +363,73 @@ fn should_infer(conversation: &Conversation, turn: &[Message]) -> bool {
     ends_with_provider_turn(&messages_for_provider(conversation, turn, false))
 }
 
+/// The output cap applied to an in-band compaction summary. Without it a
+/// reasoning model spends thousands of thinking tokens and minutes of latency
+/// on an internal summarization step (#13912). Unused on wasm32, where the
+/// compaction module is not compiled.
+#[cfg(not(target_arch = "wasm32"))]
+const INBAND_COMPACTION_MAX_TOKENS: i32 = 2048;
+
+/// Request params that carry a native reasoning override. On
+/// Responses-formatted requests these take precedence over the internal
+/// `thinking_effort` key, so the compaction copy must drop them for its
+/// chosen effort to reach the wire.
+#[cfg(not(target_arch = "wasm32"))]
+const NATIVE_REASONING_PARAM_KEYS: [&str; 2] = ["reasoning", "reasoning_effort"];
+
+/// The model config an in-band compaction turn infers with: a bounded output
+/// cap and the least thinking effort the provider accepts, so the summary
+/// cannot balloon into unbounded reasoning while the live prefix keeps its
+/// cache (#13912). Unused on wasm32, where the compaction module is not
+/// compiled.
+///
+/// The effort is provider-aware rather than a blanket `Off`:
+/// - codex models reject `none` outright, so they get `Low` — the minimum
+///   their CLI accepts;
+/// - Anthropic disables thinking-block replay under `Off`, which would drop
+///   the cached message prefix right when the request carries nearly the
+///   whole context — so the session's own effort is kept and only the output
+///   cap applies;
+/// - everything else gets `Off`.
+#[cfg(not(target_arch = "wasm32"))]
+fn compaction_model_config(model_config: &ModelConfig, provider_name: &str) -> ModelConfig {
+    let mut config = model_config.clone();
+
+    // Native reasoning overrides would out-rank the internal thinking_effort
+    // key on Responses-formatted requests; drop them so the effort below is
+    // the effective one.
+    if let Some(params) = config.request_params.as_mut() {
+        for key in NATIVE_REASONING_PARAM_KEYS {
+            params.remove(key);
+        }
+    }
+
+    let effort = if provider_name == "codex" {
+        Some(ThinkingEffort::Low)
+    } else if provider_name == oi_kit_provider_types::formats::anthropic::ANTHROPIC_PROVIDER_NAME {
+        None
+    } else if matches!(
+        provider_name,
+        "google" | "gemini_oauth" | "gcp_vertex_ai" | "gemini-cli"
+    ) {
+        Some(oi_kit_provider_types::formats::google::min_thinking_effort(
+            &config.model_name,
+        ))
+    } else {
+        Some(ThinkingEffort::Off)
+    };
+    if let Some(effort) = effort {
+        config = config.with_thinking_effort(effort);
+    }
+
+    let max_tokens = model_config
+        .max_tokens
+        .map_or(INBAND_COMPACTION_MAX_TOKENS, |limit| {
+            limit.min(INBAND_COMPACTION_MAX_TOKENS)
+        });
+    config.with_max_tokens(Some(max_tokens))
+}
+
 fn inference_span(provider: &dyn Provider, model_config: &ModelConfig) -> tracing::Span {
     let span = tracing::info_span!(
         target: "goose::state_machine",
@@ -512,10 +581,22 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
             .find(|message| message.is_agent_visible())
             .is_some_and(|message| message.metadata.hide_response);
 
-        let model_config = session
+        let session_config = session
             .thinking_effort()
             .map(|effort| self.model_config.clone().with_thinking_effort(effort))
             .unwrap_or_else(|| self.model_config.clone());
+
+        // In-band compaction only exists on non-wasm targets (the compaction
+        // module is not compiled for wasm32); there the turn keeps the
+        // session's model config unchanged.
+        #[cfg(not(target_arch = "wasm32"))]
+        let model_config = if crate::compaction::awaits_compaction_reply(conversation) {
+            compaction_model_config(&session_config, self.provider.get_name())
+        } else {
+            session_config
+        };
+        #[cfg(target_arch = "wasm32")]
+        let model_config = session_config;
         let span = inference_span(self.provider.as_ref(), &model_config);
 
         async {
@@ -695,5 +776,113 @@ mod tests {
     #[test]
     fn whitespace_only_text_is_an_empty_response() {
         assert!(is_empty_response(&Message::assistant().with_text(" \n\t ")));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn compaction_turn_disables_thinking_and_caps_output_tokens() {
+        let session_config = ModelConfig::new("qwen3.8-distill");
+        let compaction_config = compaction_model_config(&session_config, "ollama");
+
+        assert_eq!(
+            compaction_config.thinking_effort(),
+            Some(ThinkingEffort::Off)
+        );
+        assert_eq!(
+            compaction_config.max_tokens,
+            Some(INBAND_COMPACTION_MAX_TOKENS)
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn compaction_turn_keeps_a_lower_user_cap_but_shrinks_a_higher_one() {
+        let lower =
+            compaction_model_config(&ModelConfig::new("m").with_max_tokens(Some(256)), "openai");
+        assert_eq!(lower.max_tokens, Some(256));
+
+        let higher =
+            compaction_model_config(&ModelConfig::new("m").with_max_tokens(Some(6000)), "openai");
+        assert_eq!(higher.max_tokens, Some(INBAND_COMPACTION_MAX_TOKENS));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn compaction_turn_drops_native_reasoning_overrides() {
+        use std::collections::HashMap;
+
+        let params = HashMap::from([
+            (
+                "reasoning".to_string(),
+                serde_json::json!({"effort": "high"}),
+            ),
+            ("reasoning_effort".to_string(), serde_json::json!("high")),
+        ]);
+        let session_config = ModelConfig::new("gpt-5.2").with_merged_request_params(params);
+        let compaction_config = compaction_model_config(&session_config, "openai");
+
+        assert_eq!(
+            compaction_config.request_param::<serde_json::Value>("reasoning"),
+            None
+        );
+        assert_eq!(
+            compaction_config.request_param::<String>("reasoning_effort"),
+            None
+        );
+        assert_eq!(
+            compaction_config.thinking_effort(),
+            Some(ThinkingEffort::Off)
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn compaction_turn_uses_low_effort_for_codex_models() {
+        // Codex models reject `none`; `Low` is the minimum their CLI accepts.
+        let session_config = ModelConfig::new("gpt-5.2-codex");
+        let compaction_config = compaction_model_config(&session_config, "codex");
+
+        assert_eq!(
+            compaction_config.thinking_effort(),
+            Some(ThinkingEffort::Low)
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn compaction_turn_keeps_the_session_effort_for_anthropic() {
+        // Disabling thinking on Anthropic drops replayed thinking blocks and
+        // busts the cached prefix; keep the session's effort and only cap output.
+        let session_config =
+            ModelConfig::new("claude-opus-5-5").with_thinking_effort(ThinkingEffort::High);
+        let compaction_config = compaction_model_config(
+            &session_config,
+            oi_kit_provider_types::formats::anthropic::ANTHROPIC_PROVIDER_NAME,
+        );
+
+        assert_eq!(
+            compaction_config.thinking_effort(),
+            Some(ThinkingEffort::High)
+        );
+        assert_eq!(
+            compaction_config.max_tokens,
+            Some(INBAND_COMPACTION_MAX_TOKENS)
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn compaction_turn_uses_low_effort_for_gemini_pro_models() {
+        let pro_config = ModelConfig::new("gemini-3.1-pro-preview");
+        assert_eq!(
+            compaction_model_config(&pro_config, "google").thinking_effort(),
+            Some(ThinkingEffort::Low)
+        );
+
+        let flash_config = ModelConfig::new("gemini-3.5-flash-lite");
+        assert_eq!(
+            compaction_model_config(&flash_config, "google").thinking_effort(),
+            Some(ThinkingEffort::Off)
+        );
     }
 }
