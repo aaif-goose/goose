@@ -813,10 +813,13 @@ pub fn thinking_effort(model_config: &ModelConfig) -> ThinkingEffort {
 }
 
 fn adaptive_effort_wire(provider_name: &str, model_config: &ModelConfig) -> String {
-    // MiniMax-M4 defaults to max effort when the user has not picked one.
+    // MiniMax-M4 thinking cannot be disabled, so Off is treated like unset and defaults to max.
     if provider_name.starts_with("minimax")
         && model_config.model_name.eq_ignore_ascii_case("MiniMax-M4")
-        && model_config.thinking_effort().is_none()
+        && matches!(
+            model_config.thinking_effort(),
+            None | Some(ThinkingEffort::Off)
+        )
     {
         return ThinkingEffort::Max.to_string();
     }
