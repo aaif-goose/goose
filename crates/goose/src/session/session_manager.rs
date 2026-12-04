@@ -672,7 +672,10 @@ impl SessionManager {
             return Ok(None);
         }
 
-        if session.session_type == SessionType::Scheduled {
+        if matches!(
+            session.session_type,
+            SessionType::Scheduled | SessionType::Hidden | SessionType::SubAgent
+        ) {
             return Ok(None);
         }
 
