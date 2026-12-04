@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::mcp_utils::ToolResult;
+use crate::conversation::message::ToolResult;
 use anyhow::{anyhow, bail, Result};
 use aws_sdk_bedrockruntime::types as bedrock;
 use aws_smithy_types::{Document, Number};
@@ -13,18 +13,18 @@ use rmcp::model::{
 };
 use serde_json::Value;
 
+use super::BEDROCK_PROVIDER_NAME;
+use crate::canonical::maybe_get_canonical_model;
 use crate::conversation::message::{Message, MessageContent};
-use crate::providers::bedrock::BEDROCK_PROVIDER_NAME;
-use crate::providers::canonical::maybe_get_canonical_model;
-use crate::providers::formats::anthropic::{
+use crate::conversation::token_usage::Usage;
+use crate::documents::{unsupported_document_text, UNSUPPORTED_PROVIDER_REASON};
+use crate::formats::anthropic::{
     adaptive_output_effort, model_supports_temperature, requires_explicit_thinking_disable,
     thinking_block_is_stale, thinking_budget_tokens, thinking_type_for_provider, ThinkingType,
     ANTHROPIC_PROVIDER_NAME, MIN_ANSWER_TOKENS,
 };
+use crate::model::ModelConfig;
 use crate::utils::{sanitize_unicode_tags, strip_unicode_tags};
-use oi_kit_providers::conversation::token_usage::Usage;
-use oi_kit_providers::documents::{unsupported_document_text, UNSUPPORTED_PROVIDER_REASON};
-use oi_kit_providers::model::ModelConfig;
 use once_cell::sync::Lazy;
 use regex::Regex;
 
@@ -679,8 +679,9 @@ pub fn from_bedrock_json(document: &Document) -> Result<Value> {
 mod tests {
     use super::*;
     use anyhow::Result;
-    use goose_test_support::TEST_IMAGE_B64;
     use rmcp::model::ImageContent;
+
+    const TEST_IMAGE_B64: &str = include_str!("test_image.b64").trim_ascii_end();
     use serde_json::json;
 
     #[test]
@@ -1560,7 +1561,7 @@ mod tests {
             panic!("expected text error content");
         };
 
-        assert!(!crate::utils::contains_unicode_tags(text.as_str()));
+        assert_eq!(strip_unicode_tags(text.as_str()), text.as_str());
         assert!(text.contains("visible error"));
         Ok(())
     }

@@ -13,6 +13,15 @@ workspace = true
 
 [features]
 default = []
+bedrock = [
+    "dep:aws-config",
+    "dep:aws-sdk-bedrockruntime",
+    "dep:aws-smithy-runtime-api",
+    "dep:aws-smithy-types",
+    "dep:smithy-transport-reqwest",
+    "dep:once_cell",
+    "dep:regex",
+]
 local-inference = ["dep:oi-kit-local-inference"]
 local-inference-hf-hub = ["local-inference", "oi-kit-local-inference/hf-hub"]
 cuda = ["local-inference", "oi-kit-local-inference/cuda"]
@@ -20,6 +29,7 @@ vulkan = ["local-inference", "oi-kit-local-inference/vulkan"]
 mlx = ["local-inference", "oi-kit-local-inference/mlx"]
 rustls-tls = [
     "reqwest/rustls",
+    "smithy-transport-reqwest?/rustls",
     "rmcp/reqwest",
 ]
 live-websocket = ["dep:reqwest-websocket"]
@@ -28,10 +38,18 @@ native-tls = [
     "dep:pkcs8",
     "dep:sec1",
     "reqwest/native-tls",
+    "smithy-transport-reqwest?/native-tls",
     "rmcp/reqwest-native-tls",
 ]
 
 [dependencies]
+aws-config = { version = "=1.12.0", default-features = false, features = ["credentials-process", "rt-tokio", "sso", "behavior-version-latest"], optional = true }
+aws-sdk-bedrockruntime = { version = "=1.143.0", default-features = false, features = ["rt-tokio"], optional = true }
+aws-smithy-runtime-api = { version = "=1.19.0", default-features = false, features = ["client"], optional = true }
+aws-smithy-types = { version = "=1.9.4", default-features = false, features = ["rt-tokio"], optional = true }
+smithy-transport-reqwest = { version = "0.1", default-features = false, features = ["http2", "system-proxy"], optional = true }
+once_cell = { workspace = true, optional = true }
+regex = { workspace = true, optional = true }
 anyhow = { workspace = true }
 async-stream = { workspace = true }
 chrono = { workspace = true }
