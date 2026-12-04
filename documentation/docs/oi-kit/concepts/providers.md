@@ -129,11 +129,14 @@ There are two ways to use models running on the same machine:
 | Local model server         | An Ollama or OpenAI-compatible HTTP endpoint, such as one exposed by LM Studio. The server owns model loading and inference.                                        |
 | In-process local inference | `LocalInferenceProvider` from `oi-kit-local-inference`, available through the `local-inference` feature on `oi-kit-providers`. Your process loads and runs the model. |
 
-In-process inference uses llama.cpp for GGUF models, with optional MLX support
-on Apple silicon. Models can be selected by a local file path; optional Hugging
-Face support adds discovery, downloads, and a cached-model inventory. CUDA,
-Vulkan, and MLX features select the relevant backends and have native build
-requirements.
+In-process inference uses the MLX backend of oi-kit-inference. Apple silicon
+uses Metal, and supported x86-64 Linux and Windows builds can enable CUDA.
+The provider accepts compatible GGUF files and SafeTensors checkpoints.
+Optional Hugging Face support adds discovery, downloads, and a cached-model
+inventory. To use llama.cpp, run `llama-server` and configure an
+OpenAI-compatible provider with the server’s base URL.
+
+Chat models used with built-in local inference must support native tool calling with the selected chat template.
 
 With local inference enabled, the provider still implements the same contract:
 
@@ -149,6 +152,25 @@ Local placement does not guarantee a model fits in memory or supports reliable
 tool calling. The local-inference crate handles chat templates, parsing, model
 residency, and eviction; your application still chooses the model and when to
 use it. [lifewiki](/docs/oi-kit/demos/lifewiki) is an example with an offline path.
+
+The same provider implements `oi_kit_provider_types::decision::DecisionProvider`.
+Call `create_decision` with a decision checkpoint such as `LiquidAI/d1-2B` in
+`DecisionRequest.model` and supply named binary (`Noul`), choice, or ordinal
+score questions. Use a downloaded model directory or, with Hugging Face support,
+a cached model ID. Keep the model's `calibration.json` alongside its weights.
+The Python and Kotlin bindings expose this provider through
+`local_decision_provider()` and `localDecisionProvider()`.
+
+Built-in local inference retains one decision checkpoint per process across requests
+and provider instances. Selecting another decision checkpoint replaces it. Rust
+applications can release it explicitly with `oi_kit_local_inference::evict_model`.
+Chat model residency is managed separately.
+
+In goose, download the checkpoint with `goose local-models download LiquidAI/d1-2B`.
+Set `GOOSE_LOCAL_DECISION_MODEL=LiquidAI/d1-2B` to use it for enabled decision features. This setting is independent of the
+chat provider and model. Builds without local inference ignore this setting and use
+Typesafe when `TYPESAFE_API_KEY` is configured. Enable auto-effort with `GOOSE_AUTO_EFFORT_ENABLED=true`
+or context-relevance observations with `GOOSE_CONTEXT_RELEVANCE_SHADOW=true`.
 
 See the [local-inference reference](/docs/oi-kit/reference#oi-kit-local-inference)
 for the engine, features, and model-management APIs.

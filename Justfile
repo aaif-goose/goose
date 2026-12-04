@@ -379,7 +379,6 @@ release-notes old:
 
 ### s = file separator based on OS
 s := if os() == "windows" { "\\" } else { "/" }
-linux_vulkan_features := if os() == "linux" { "--features vulkan" } else { "" }
 
 ### testing/debugging
 os:

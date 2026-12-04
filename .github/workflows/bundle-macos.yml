@@ -68,7 +68,7 @@ jobs:
     name: Build Goose (macOS)
     runs-on: ${{ inputs.target == 'x86_64-apple-darwin' && 'macos-15-intel' || 'macos-latest' }}
     env:
-      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      MACOSX_DEPLOYMENT_TARGET: ${{ inputs.target == 'aarch64-apple-darwin' && '14.0' || '13.0' }}
     permissions:
       contents: read
     steps:
@@ -131,7 +131,11 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
-          key: ${{ inputs.target == 'x86_64-apple-darwin' && 'intel-macos-deployment-target-13' || 'macos-deployment-target-13' }}
+          key: ${{ inputs.target == 'x86_64-apple-darwin' && 'intel-macos-deployment-target-13' || 'macos-deployment-target-14' }}
+
+      - name: Install the Metal compiler
+        if: inputs.target == 'aarch64-apple-darwin'
+        run: xcodebuild -downloadComponent MetalToolchain
 
       - name: Build goose
         env:
@@ -197,7 +201,7 @@ jobs:
     runs-on: ${{ inputs.target == 'x86_64-apple-darwin' && 'macos-15-intel' || 'macos-latest' }}
     environment: ${{ inputs.environment || '' }}
     env:
-      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      MACOSX_DEPLOYMENT_TARGET: ${{ inputs.target == 'aarch64-apple-darwin' && '14.0' || '13.0' }}
     permissions:
       contents: read
     outputs:

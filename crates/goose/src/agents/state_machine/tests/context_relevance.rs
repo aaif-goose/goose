@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use async_trait::async_trait;
-use oi_kit_providers::decision::{
+use oi_kit_provider_types::decision::{
     DecisionAnswer, DecisionProvider, DecisionRequest, DecisionResponse, DecisionUsage,
 };
 use oi_kit_providers::errors::ProviderError;
@@ -423,8 +423,15 @@ async fn steering_after_an_observation_does_not_repeat_it_after_reconstruction()
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let emit = Emitter::new(tx, cancel.clone());
     let session = pipeline.session().await?;
-    let operation =
-        ContextRelevanceOperation::new(decisions.clone(), pipeline.context_limit(), 0.8);
+    let operation = ContextRelevanceOperation::new(
+        crate::agents::services::ConfiguredDecisionModel {
+            provider: decisions.clone(),
+            name: "test-model".into(),
+            timeout: ContextRelevanceOperation::timeout(),
+        },
+        pipeline.context_limit(),
+        0.8,
+    );
     let OperationResult::Applied(mut observed) = operation
         .run(&session, session.conversation.as_ref().unwrap(), &emit)
         .await?
@@ -527,7 +534,15 @@ async fn failed_or_invalid_decisions_never_propose_omission() -> Result<()> {
 /// that the pipeline depends on.
 #[tokio::test(start_paused = true)]
 async fn a_decision_that_never_answers_times_out() {
-    let operation = ContextRelevanceOperation::new(FakeDecisions::new(Reply::Hang), 10, 0.3);
+    let operation = ContextRelevanceOperation::new(
+        crate::agents::services::ConfiguredDecisionModel {
+            provider: FakeDecisions::new(Reply::Hang),
+            name: "test-model".into(),
+            timeout: ContextRelevanceOperation::timeout(),
+        },
+        10,
+        0.3,
+    );
     let mut messages = vec![Message::user().with_text("old goal")];
     for index in 0..4 {
         messages.extend(tool_pair(&format!("call-{index}"), &old_output()));
@@ -645,6 +660,7 @@ fn judges_only_complete_visible_single_results() {
     messages.push(Message::user().with_text("current goal"));
 
     let request = ContextRelevanceOperation::request(
+        "test-model",
         &Conversation::new_unvalidated(messages),
         cutoff,
         "current goal".into(),
@@ -691,6 +707,7 @@ fn recent_mixed_media_evidence_is_marked_incomplete() {
     messages.push(Message::user().with_text("current goal"));
 
     let request = ContextRelevanceOperation::request(
+        "test-model",
         &Conversation::new_unvalidated(messages),
         cutoff,
         "current goal".into(),
@@ -724,6 +741,7 @@ fn request_preserves_tool_error_status_in_candidates_and_recent_evidence() {
     messages.push(Message::user().with_text("current goal"));
 
     let request = ContextRelevanceOperation::request(
+        "test-model",
         &Conversation::new_unvalidated(messages),
         cutoff,
         "current goal".into(),
@@ -775,6 +793,7 @@ fn recent_protocol_errors_and_media_only_results_stay_visible() {
     messages.push(Message::user().with_text("current goal"));
 
     let request = ContextRelevanceOperation::request(
+        "test-model",
         &Conversation::new_unvalidated(messages),
         cutoff,
         "current goal".into(),
@@ -813,6 +832,7 @@ fn old_protocol_errors_are_judged_as_errors() {
     messages.push(Message::user().with_text("current goal"));
 
     let request = ContextRelevanceOperation::request(
+        "test-model",
         &Conversation::new_unvalidated(messages),
         cutoff,
         "current goal".into(),
@@ -837,6 +857,7 @@ fn request_keeps_the_newest_candidates_within_excerpt_limits() {
     messages.push(Message::user().with_text("current goal"));
 
     let request = ContextRelevanceOperation::request(
+        "test-model",
         &Conversation::new_unvalidated(messages),
         cutoff,
         "current goal".into(),
@@ -896,6 +917,7 @@ async fn opt_in_reports_setup_failures_and_skips_context_owning_providers() -> R
     let _env = env_lock::lock_env([
         ("GOOSE_CONTEXT_RELEVANCE_SHADOW", None::<&str>),
         ("TYPESAFE_API_KEY", None),
+        ("GOOSE_LOCAL_DECISION_MODEL", None),
     ]);
     let (compacting, _api) = test_pipeline().await?;
     let (context_owning, _api) = test_pipeline_with(ProviderFeatures {
@@ -911,18 +933,48 @@ async fn opt_in_reports_setup_failures_and_skips_context_owning_providers() -> R
     assert!(context_relevance_provider(&config, compacting.provider()).is_none());
 
     config.set_param("GOOSE_CONTEXT_RELEVANCE_SHADOW", true)?;
+    #[cfg(not(feature = "local-inference"))]
+    config.set_param("GOOSE_LOCAL_DECISION_MODEL", "LiquidAI/d1-2B")?;
     let unavailable = context_relevance_provider(&config, compacting.provider()).unwrap();
     let request = ContextRelevanceOperation::request(
+        "test-model",
         &Conversation::new_unvalidated([Message::user().with_text("goal")]),
         0,
         "goal".into(),
         false,
     );
-    let error = unavailable.create_decision(&request).await.unwrap_err();
+    assert_eq!(
+        unavailable.name,
+        oi_kit_providers::typesafe::TYPESAFE_DEFAULT_MODEL
+    );
+    let error = unavailable
+        .provider
+        .create_decision(&request)
+        .await
+        .unwrap_err();
     assert!(error.to_string().contains("TYPESAFE_API_KEY"));
 
+    #[cfg(all(
+        feature = "local-inference",
+        target_os = "macos",
+        target_arch = "aarch64"
+    ))]
+    {
+        config.set_param("GOOSE_LOCAL_DECISION_MODEL", "LiquidAI/d1-2B")?;
+        let local = context_relevance_provider(&config, compacting.provider()).unwrap();
+        assert_eq!(local.name, "LiquidAI/d1-2B");
+        assert!(local.timeout > ContextRelevanceOperation::timeout());
+        config.delete("GOOSE_LOCAL_DECISION_MODEL")?;
+    }
     config.set_secret("TYPESAFE_API_KEY", &"test-key")?;
-    assert!(context_relevance_provider(&config, compacting.provider()).is_some());
+    let configured = crate::agents::services::ConfiguredDecisionModel::from_config(
+        &config,
+        ContextRelevanceOperation::timeout(),
+    )?;
+    assert_eq!(
+        configured.name,
+        oi_kit_providers::typesafe::TYPESAFE_DEFAULT_MODEL
+    );
     assert!(context_relevance_provider(&config, context_owning.provider()).is_none());
     Ok(())
 }

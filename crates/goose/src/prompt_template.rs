@@ -40,10 +40,6 @@ static TEMPLATE_REGISTRY: &[(&str, &str)] = &[
         "Prompt for analyzing tool operations for read-only detection",
     ),
     (
-        "tiny_model_system.md",
-        "System prompt for tiny local models using shell command emulation",
-    ),
-    (
         "session_name.md",
         "System prompt for generating short session names from conversation history",
     ),

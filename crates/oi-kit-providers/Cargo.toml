@@ -16,8 +16,6 @@ default = []
 local-inference = ["dep:oi-kit-local-inference"]
 local-inference-hf-hub = ["local-inference", "oi-kit-local-inference/hf-hub"]
 cuda = ["local-inference", "oi-kit-local-inference/cuda"]
-vulkan = ["local-inference", "oi-kit-local-inference/vulkan"]
-mlx = ["local-inference", "oi-kit-local-inference/mlx"]
 rustls-tls = [
     "reqwest/rustls",
     "rmcp/reqwest",
