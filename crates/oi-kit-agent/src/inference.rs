@@ -24,6 +24,7 @@ use crate::operation::{
 };
 use crate::tool_call_state::add_error_response;
 use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
+use oi_kit_provider_types::thinking::ThinkingEffort;
 
 pub struct PreparedInferenceRequest {
     pub system_prompt: String,
@@ -361,6 +362,26 @@ fn should_infer(conversation: &Conversation, turn: &[Message]) -> bool {
     ends_with_provider_turn(&messages_for_provider(conversation, turn, false))
 }
 
+/// The output cap applied to an in-band compaction summary. Without it a
+/// reasoning model spends thousands of thinking tokens and minutes of latency
+/// on an internal summarization step (#13912).
+const INBAND_COMPACTION_MAX_TOKENS: i32 = 2048;
+
+/// The model config an in-band compaction turn infers with: thinking off and a
+/// bounded output cap, so the summary cannot balloon into unbounded reasoning
+/// while the live prefix keeps its cache (#13912).
+fn compaction_model_config(model_config: &ModelConfig) -> ModelConfig {
+    let max_tokens = model_config
+        .max_tokens
+        .map_or(INBAND_COMPACTION_MAX_TOKENS, |limit| {
+            limit.min(INBAND_COMPACTION_MAX_TOKENS)
+        });
+    model_config
+        .clone()
+        .with_thinking_effort(ThinkingEffort::Off)
+        .with_max_tokens(Some(max_tokens))
+}
+
 fn inference_span(provider: &dyn Provider, model_config: &ModelConfig) -> tracing::Span {
     let span = tracing::info_span!(
         target: "goose::state_machine",
@@ -512,10 +533,15 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
             .find(|message| message.is_agent_visible())
             .is_some_and(|message| message.metadata.hide_response);
 
-        let model_config = session
-            .thinking_effort()
-            .map(|effort| self.model_config.clone().with_thinking_effort(effort))
-            .unwrap_or_else(|| self.model_config.clone());
+        let is_inband_compaction = crate::compaction::awaits_compaction_reply(conversation);
+        let model_config = if is_inband_compaction {
+            compaction_model_config(&self.model_config)
+        } else {
+            session
+                .thinking_effort()
+                .map(|effort| self.model_config.clone().with_thinking_effort(effort))
+                .unwrap_or_else(|| self.model_config.clone())
+        };
         let span = inference_span(self.provider.as_ref(), &model_config);
 
         async {
@@ -695,5 +721,29 @@ mod tests {
     #[test]
     fn whitespace_only_text_is_an_empty_response() {
         assert!(is_empty_response(&Message::assistant().with_text(" \n\t ")));
+    }
+
+    #[test]
+    fn compaction_turn_disables_thinking_and_caps_output_tokens() {
+        let session_config = ModelConfig::new("qwen3.8-distill");
+        let compaction_config = compaction_model_config(&session_config);
+
+        assert_eq!(
+            compaction_config.thinking_effort(),
+            Some(ThinkingEffort::Off)
+        );
+        assert_eq!(
+            compaction_config.max_tokens,
+            Some(INBAND_COMPACTION_MAX_TOKENS)
+        );
+    }
+
+    #[test]
+    fn compaction_turn_keeps_a_lower_user_cap_but_shrinks_a_higher_one() {
+        let lower = compaction_model_config(&ModelConfig::new("m").with_max_tokens(Some(256)));
+        assert_eq!(lower.max_tokens, Some(256));
+
+        let higher = compaction_model_config(&ModelConfig::new("m").with_max_tokens(Some(6000)));
+        assert_eq!(higher.max_tokens, Some(INBAND_COMPACTION_MAX_TOKENS));
     }
 }
