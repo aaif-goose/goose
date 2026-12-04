@@ -8,6 +8,10 @@
   "dynamic_models": true,
   "models": [
     {
+      "name": "MiniMax-M4",
+      "context_limit": 1000000
+    },
+    {
       "name": "MiniMax-M3",
       "context_limit": 1000000
     },

@@ -171,6 +171,10 @@ fn provider_thinking_mode(provider_name: &str, model_name: &str) -> Option<Think
     if provider_name == "muse_code" && model_name.starts_with("muse-spark") {
         return Some(ThinkingMode::AlwaysOnAdaptive);
     }
+    // MiniMax-M4 rejects `thinking: {type: disabled}` and requires adaptive thinking.
+    if provider_name.starts_with("minimax") && model_name.eq_ignore_ascii_case("MiniMax-M4") {
+        return Some(ThinkingMode::AlwaysOnAdaptive);
+    }
     None
 }
 
@@ -215,12 +219,12 @@ pub fn thinking_type_for_provider(provider_name: &str, model_config: &ModelConfi
         .reasoning
         .or_else(|| canonical_reasoning(provider_name, model_config));
 
-    if reasoning != Some(true) {
-        return ThinkingType::Disabled;
-    }
-
     if mode == Some(ThinkingMode::AlwaysOnAdaptive) {
         return ThinkingType::Adaptive;
+    }
+
+    if reasoning != Some(true) {
+        return ThinkingType::Disabled;
     }
 
     let effort = model_config.thinking_effort();
@@ -809,6 +813,13 @@ pub fn thinking_effort(model_config: &ModelConfig) -> ThinkingEffort {
 }
 
 fn adaptive_effort_wire(provider_name: &str, model_config: &ModelConfig) -> String {
+    // MiniMax-M4 defaults to max effort when the user has not picked one.
+    if provider_name.starts_with("minimax")
+        && model_config.model_name.eq_ignore_ascii_case("MiniMax-M4")
+        && model_config.thinking_effort().is_none()
+    {
+        return ThinkingEffort::Max.to_string();
+    }
     let effort = adaptive_output_effort(model_config);
     // Meta Messages accepts low, medium, high, and xhigh. goose's max maps to xhigh.
     if provider_name == "muse_code" && effort == ThinkingEffort::Max {
