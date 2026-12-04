@@ -677,7 +677,10 @@ impl<'a> Flattener<'a> {
     fn member(&mut self, member: &'a Value) -> Option<FlatSchema<'a>> {
         match member {
             Value::Object(object) => Some(self.object(object)),
-            Value::Bool(false) => None,
+            Value::Bool(false) => {
+                self.charge(1);
+                None
+            }
             _ => {
                 self.charge(1);
                 Some(FlatSchema::default())
@@ -687,12 +690,12 @@ impl<'a> Flattener<'a> {
 
     fn object(&mut self, object: &'a JsonObject) -> FlatSchema<'a> {
         let mut flat = FlatSchema::default();
+        if !self.charge(own_size(object)) {
+            return flat;
+        }
         if self.depth >= MAX_FLATTEN_DEPTH {
             self.too_deep = true;
             self.incomplete = true;
-            return flat;
-        }
-        if !self.charge(own_size(object)) {
             return flat;
         }
         self.depth += 1;
@@ -772,11 +775,16 @@ struct FlatSchema<'a> {
 }
 
 impl<'a> FlatSchema<'a> {
+    /// Adds the definitions one member has for a property; a member's own list has no repeats.
     fn add_property(&mut self, name: &'a str, definitions: impl IntoIterator<Item = &'a Value>) {
-        let slot = *self.index.entry(name).or_insert_with(|| {
-            self.properties.push((name, Vec::new()));
-            self.properties.len() - 1
-        });
+        let Some(&slot) = self.index.get(name) else {
+            // A new property takes the list as it is, so a long list isn't compared again at
+            // every level it passes through.
+            self.index.insert(name, self.properties.len());
+            self.properties
+                .push((name, definitions.into_iter().collect()));
+            return;
+        };
         let variants = &mut self.properties[slot].1;
         for definition in definitions {
             if !variants
@@ -2318,7 +2326,8 @@ mod tests {
 
     #[test]
     fn test_flattening_depth_is_bounded() {
-        // A chain of 5000 `$ref`s would nest 5000 calls without a depth limit.
+        // Without the depth limit this chain nests about 4096 calls, until the work budget
+        // runs out, and `q` is skipped.
         let mut defs = Map::new();
         for level in 0..5000 {
             defs.insert(
