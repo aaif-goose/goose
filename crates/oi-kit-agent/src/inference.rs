@@ -24,6 +24,7 @@ use crate::operation::{
 };
 use crate::tool_call_state::add_error_response;
 use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
+#[cfg(not(target_arch = "wasm32"))]
 use oi_kit_provider_types::thinking::ThinkingEffort;
 
 pub struct PreparedInferenceRequest {
