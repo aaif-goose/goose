@@ -1040,6 +1040,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "L'URL du point de terminaison est requise"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Connexion réussie (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Copier l’erreur"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Échec de la connexion"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose n’a pas pu terminer le test de connexion."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Authentification requise"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Tester la connexion"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Test de connexion en cours…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Description"
   },

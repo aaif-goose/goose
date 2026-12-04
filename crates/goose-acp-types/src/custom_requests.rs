@@ -584,7 +584,33 @@ pub struct GetConfigExtensionsResponse {
 pub type GetExtensionsRequest = GetConfigExtensionsRequest;
 pub type GetExtensionsResponse = GetConfigExtensionsResponse;
 
-/// Persist a new extension to the user's global goose config.
+/// Test an MCP connection without saving the configuration or starting OAuth.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
+#[request(method = "_goose/unstable/config/extensions/test", response = TestConfigExtensionResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct TestConfigExtensionRequest {
+    pub extension: GooseExtension,
+    /// Original saved configuration when testing edits to an existing extension.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_key: Option<String>,
+    /// Unsaved environment values, used only for this handshake.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub env_overrides: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TestConfigExtensionResponse {
+    Connected { protocol_version: String },
+    SignInRequired,
+    Failed { message: String },
+}
+
+/// Persist an extension to the user's global goose config.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
 #[request(method = "_goose/unstable/config/extensions/add", response = EmptyResponse)]
 #[serde(rename_all = "camelCase")]
@@ -592,6 +618,12 @@ pub struct AddConfigExtensionRequest {
     pub extension: GooseExtension,
     #[serde(default)]
     pub enabled: bool,
+    /// Original saved configuration when updating an existing extension.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_key: Option<String>,
+    /// Environment secret keys updated separately for this edit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub updated_env_keys: Vec<String>,
 }
 
 /// Remove a persisted extension from the user's global goose config.

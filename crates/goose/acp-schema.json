@@ -1797,6 +1797,84 @@
         "enabled"
       ]
     },
+    "TestConfigExtensionRequest_unstable": {
+      "type": "object",
+      "properties": {
+        "extension": {
+          "$ref": "#/$defs/GooseExtension"
+        },
+        "configKey": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Original saved configuration when testing edits to an existing extension."
+        },
+        "envOverrides": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Unsaved environment values, used only for this handshake."
+        }
+      },
+      "required": [
+        "extension"
+      ],
+      "description": "Test an MCP connection without saving the configuration or starting OAuth.",
+      "x-side": "agent",
+      "x-method": "_goose/unstable/config/extensions/test"
+    },
+    "TestConfigExtensionResponse_unstable": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "connected"
+            },
+            "protocolVersion": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "protocolVersion"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "signInRequired"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "failed"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "message"
+          ]
+        }
+      ],
+      "x-side": "agent",
+      "x-method": "_goose/unstable/config/extensions/test"
+    },
     "AddConfigExtensionRequest_unstable": {
       "type": "object",
       "properties": {
@@ -1806,12 +1884,26 @@
         "enabled": {
           "type": "boolean",
           "default": false
+        },
+        "configKey": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Original saved configuration when updating an existing extension."
+        },
+        "updatedEnvKeys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Environment secret keys updated separately for this edit."
         }
       },
       "required": [
         "extension"
       ],
-      "description": "Persist a new extension to the user's global goose config.",
+      "description": "Persist an extension to the user's global goose config.",
       "x-side": "agent",
       "x-method": "_goose/unstable/config/extensions/add"
     },
@@ -7429,6 +7521,15 @@
                 {
                   "allOf": [
                     {
+                      "$ref": "#/$defs/TestConfigExtensionRequest_unstable"
+                    }
+                  ],
+                  "description": "Params for _goose/unstable/config/extensions/test",
+                  "title": "TestConfigExtensionRequest_unstable"
+                },
+                {
+                  "allOf": [
+                    {
                       "$ref": "#/$defs/AddConfigExtensionRequest_unstable"
                     }
                   ],
@@ -8391,6 +8492,14 @@
                         }
                       ],
                       "title": "GetConfigExtensionsResponse_unstable"
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/$defs/TestConfigExtensionResponse_unstable"
+                        }
+                      ],
+                      "title": "TestConfigExtensionResponse_unstable"
                     },
                     {
                       "allOf": [

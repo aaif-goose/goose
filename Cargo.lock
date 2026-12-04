@@ -6619,6 +6619,7 @@ version = "0.1.0-alpha.16"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.23.1",
  "blake3",
  "futures",
  "goose-acp-types",
@@ -6647,6 +6648,7 @@ dependencies = [
  "tracing",
  "tracing-futures",
  "url",
+ "urlencoding",
  "uuid",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",

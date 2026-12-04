@@ -180,6 +180,8 @@ import type {
   SetToolPermissionsResponse_unstable,
   SteerSessionRequest_unstable,
   SteerSessionResponse_unstable,
+  TestConfigExtensionRequest_unstable,
+  TestConfigExtensionResponse_unstable,
   TruncateSessionConversationRequest_unstable,
   UnarchiveSessionRequest_unstable,
   UnpauseScheduleRequest_unstable,
@@ -265,6 +267,7 @@ import {
   zScanRecipeResponse_unstable,
   zSetToolPermissionsResponse_unstable,
   zSteerSessionResponse_unstable,
+  zTestConfigExtensionResponse_unstable,
   zUpdateScheduleResponse_unstable,
   zUpdateSourceResponse_unstable,
 } from './zod.gen.js';
@@ -501,6 +504,18 @@ export class GooseExtClient {
     return zGetConfigExtensionsResponse_unstable.parse(
       raw,
     ) as GetConfigExtensionsResponse_unstable;
+  }
+
+  async configExtensionsTest_unstable(
+    params: TestConfigExtensionRequest_unstable,
+  ): Promise<TestConfigExtensionResponse_unstable> {
+    const raw = await this.conn.request(
+      "_goose/unstable/config/extensions/test",
+      params,
+    );
+    return zTestConfigExtensionResponse_unstable.parse(
+      raw,
+    ) as TestConfigExtensionResponse_unstable;
   }
 
   async configExtensionsAdd_unstable(

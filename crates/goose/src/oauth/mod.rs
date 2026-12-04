@@ -157,7 +157,7 @@ fn client_metadata_url() -> String {
         .unwrap_or_else(|_| CLIENT_METADATA_URL.to_string())
 }
 
-fn scope_set(scopes: &[String]) -> BTreeSet<&str> {
+pub(crate) fn scope_set(scopes: &[String]) -> BTreeSet<&str> {
     scopes.iter().map(String::as_str).collect()
 }
 
@@ -208,6 +208,29 @@ fn access_token_needs_refresh(stored_credentials: &StoredCredentials) -> bool {
         .as_secs()
         .saturating_sub(received_at);
     expires_in.as_secs().saturating_sub(elapsed) < REFRESH_BUFFER_SECS
+}
+
+/// Read a usable grant for a noninteractive connection test without refreshing or saving it.
+pub(crate) fn stored_access_token(
+    name: &str,
+    resource_url: &str,
+    static_client: Option<&StaticOAuthClientConfig>,
+) -> Option<String> {
+    let (stored, requested_scopes) =
+        GooseCredentialStore::for_resource(name.into(), resource_url).bound_credentials()?;
+    let env_client = env_static_oauth_client();
+    let static_client = static_client.or(env_client.as_ref());
+    if configured_client_changed(static_client, &stored.client_id)
+        || configured_scopes_changed(
+            static_client,
+            requested_scopes.as_deref(),
+            &stored.granted_scopes,
+        )
+        || access_token_needs_refresh(&stored)
+    {
+        return None;
+    }
+    Some(stored.token_response?.access_token().secret().to_owned())
 }
 
 fn configure_static_client(
@@ -306,7 +329,7 @@ pub async fn oauth_flow_with_challenge(
 ) -> Result<AuthorizationManager, anyhow::Error> {
     let env_client = env_static_oauth_client();
     let static_client = static_client.or(env_client.as_ref());
-    let credential_store = GooseCredentialStore::new(name.clone());
+    let credential_store = GooseCredentialStore::for_resource(name.clone(), mcp_server_url);
     let mut auth_manager = AuthorizationManager::new(mcp_server_url).await?;
     auth_manager.set_credential_store(credential_store.clone());
 
@@ -485,7 +508,7 @@ pub async fn oauth_flow_with_challenge(
         Some(scopes) => scopes.iter().map(|scope| scope.to_string()).collect(),
         None => auth_manager.get_current_scopes().await,
     };
-    credential_store.save_with_requested_scopes(
+    credential_store.save_authorized_grant(
         StoredCredentials::new(
             client_id,
             token_response,
