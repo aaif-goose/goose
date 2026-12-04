@@ -1103,6 +1103,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_build_config_options_offers_effort_levels_for_minimax_m4() {
+        let _guard = env_lock::lock_env([("GOOSE_THINKING_EFFORT", None::<&str>)]);
+        let model_config =
+            crate::model_config::model_config_from_user_config("minimax", "MiniMax-M4").unwrap();
+
+        let options = build_config_options(
+            &build_mode_state(GooseMode::Auto).unwrap(),
+            &model_selection("MiniMax-M4", &["MiniMax-M4"]),
+            &model_config,
+            "minimax",
+            vec![SessionConfigSelectOption::new("minimax", "minimax")],
+            &ThinkingEffortSupport::Unspecified,
+        );
+        let option = options
+            .iter()
+            .find(|option| option.id.0.as_ref() == "thinking_effort")
+            .expect("thinking_effort option");
+        let SessionConfigKind::Select(select) = &option.kind else {
+            panic!("thinking_effort should be a select option");
+        };
+
+        assert_eq!(
+            select.options,
+            agent_client_protocol::schema::v1::SessionConfigSelectOptions::Ungrouped(
+                ["off", "low", "medium", "high", "max"]
+                    .into_iter()
+                    .map(|effort| SessionConfigSelectOption::new(effort, effort))
+                    .collect()
+            )
+        );
+    }
+
     fn effort_capability(values: &[&str], current: &str) -> ThinkingEffortCapability {
         ThinkingEffortCapability {
             option_id: "effort".to_string(),
