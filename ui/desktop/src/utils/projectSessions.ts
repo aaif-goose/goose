@@ -1,3 +1,4 @@
+import type { SessionCostAggregateGroup } from '@aaif/goose-acp-client';
 import type { SessionListItem } from '../acp/sessions';
 
 export interface ProjectGroup {
@@ -5,6 +6,7 @@ export interface ProjectGroup {
   label: string;
   sessions: SessionListItem[];
   lastActivityAt: string;
+  cost?: SessionCostAggregateGroup;
 }
 
 function getSessionActivityTime(session: SessionListItem): string {
@@ -42,7 +44,7 @@ export function groupSessionsByProject(sessions: SessionListItem[]): ProjectGrou
   const groups = new Map<string, SessionListItem[]>();
 
   for (const session of sessions) {
-    const path = normalizeProjectPath(session.workingDir);
+    const path = session.workingDirectoryGroupKey ?? normalizeProjectPath(session.workingDir);
     const existing = groups.get(path);
     if (existing) {
       existing.push(session);

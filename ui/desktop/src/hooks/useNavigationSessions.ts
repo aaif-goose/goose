@@ -6,9 +6,11 @@ import { AppEvents } from '../constants/events';
 import type { Session } from '../types/session';
 import {
   acpGetSessionListItem,
+  acpGetSessionCostAggregate,
   acpListRecentSessions,
   type SessionListItem,
 } from '../acp/sessions';
+import type { SessionCostAggregateGroup } from '@aaif/goose-acp-client';
 import { groupSessionsByProject } from '../utils/projectSessions';
 
 const MAX_RECENT_SESSIONS = 25;
@@ -41,6 +43,7 @@ export function sessionToListItem(s: Session): SessionListItem {
     id: s.id,
     name: getSessionDisplayName(s),
     workingDir: s.working_dir,
+    workingDirectoryGroupKey: s.working_directory_group_key,
     updatedAt: s.updated_at,
     messageCount: s.message_count,
     lastMessageAt: s.last_message_at ?? undefined,
@@ -54,7 +57,7 @@ export function sessionToListItem(s: Session): SessionListItem {
   };
 }
 
-export function useNavigationSessions() {
+export function useNavigationSessions(showProjectCosts: boolean) {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -63,10 +66,13 @@ export function useNavigationSessions() {
   const [recentSessions, setRecentSessions] = useState<SessionListItem[]>([]);
   const [isLoadingSessions, setIsLoadingSessions] = useState(true);
   const latestFetchIdRef = useRef(0);
-  const recentSessionsByProject = useMemo(
-    () => groupSessionsByProject(recentSessions),
-    [recentSessions]
-  );
+  const latestCostFetchIdRef = useRef(0);
+  const [projectCosts, setProjectCosts] = useState<SessionCostAggregateGroup[]>([]);
+  const recentSessionsByProject = useMemo(() => {
+    const groups = groupSessionsByProject(recentSessions);
+    const costByDir = new Map(projectCosts.map((cost) => [cost.groupKey, cost]));
+    return groups.map((group) => ({ ...group, cost: costByDir.get(group.path) }));
+  }, [recentSessions, projectCosts]);
   const lastSessionIdRef = useRef<string | null>(null);
   // Bumped by each status refresh and by every rename or deletion, so a list
   // response that started earlier cannot undo a newer change.
@@ -98,6 +104,25 @@ export function useNavigationSessions() {
       }
     }
   }, []);
+
+  const refreshProjectCosts = useCallback(async () => {
+    if (!showProjectCosts) return;
+
+    const fetchId = ++latestCostFetchIdRef.current;
+    const costs = await acpGetSessionCostAggregate().catch(() => []);
+    if (fetchId === latestCostFetchIdRef.current) {
+      setProjectCosts(costs);
+    }
+  }, [showProjectCosts]);
+
+  useEffect(() => {
+    if (showProjectCosts) {
+      void refreshProjectCosts();
+    } else {
+      latestCostFetchIdRef.current++;
+      setProjectCosts([]);
+    }
+  }, [showProjectCosts, refreshProjectCosts]);
 
   useEffect(() => {
     if (!activeSessionId) return;
@@ -163,6 +188,7 @@ export function useNavigationSessions() {
     const handleSessionDeleted = (event: Event) => {
       const { sessionId } = (event as CustomEvent<{ sessionId: string }>).detail;
       statusRefreshVersionRef.current++;
+      void refreshProjectCosts();
 
       setRecentSessions((prev) => prev.filter((session) => session.id !== sessionId));
 
@@ -200,7 +226,7 @@ export function useNavigationSessions() {
       window.removeEventListener(AppEvents.SESSION_DELETED, handleSessionDeleted);
       window.removeEventListener(AppEvents.SESSION_RENAMED, handleSessionRenamed);
     };
-  }, []);
+  }, [refreshProjectCosts]);
 
   useEffect(() => {
     const streamStates = new Map<string, string>();
@@ -218,6 +244,7 @@ export function useNavigationSessions() {
         streamState === 'idle' &&
         (previousStreamState === 'streaming' || previousStreamState === 'loading');
       if (!turnOrLoadFinished) return;
+      void refreshProjectCosts();
 
       const version = ++statusRefreshVersionRef.current;
       acpListRecentSessions(MAX_RECENT_SESSIONS)
@@ -230,7 +257,7 @@ export function useNavigationSessions() {
 
     window.addEventListener(AppEvents.SESSION_STATUS_UPDATE, handleStatusUpdate);
     return () => window.removeEventListener(AppEvents.SESSION_STATUS_UPDATE, handleStatusUpdate);
-  }, []);
+  }, [refreshProjectCosts]);
 
   const handleNavClick = useCallback(
     (path: string) => {
