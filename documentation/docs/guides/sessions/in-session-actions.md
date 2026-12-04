@@ -263,7 +263,7 @@ Speak to goose directly instead of typing your prompts.
         1. Click your chat session under `Chat` in the sidebar
         2. Click the microphone button on the right of the chat box and begin speaking
         3. To send your message, do one of the following:
-           - Say "submit" to send the message and continue recording your next one. To stop recording, click the microphone button.
+           - Pause, then say "submit" on its own to send the current draft and continue recording. goose accepts `submit` or `submit.` as the entire transcription, regardless of case. Phrases like "do not submit" stay in the draft for editing. To stop recording, click the microphone button.
            - Click the microphone button to stop recording, then click `Send` or press `Enter`. This option allows you to edit the message before sending.
         
         The first time you use voice dictation, goose will request access to your microphone. While recording, you'll see `Listening` and `Transcribing` status indicators. goose transcribes your speech during natural pauses and adds the text to the chat box. 
