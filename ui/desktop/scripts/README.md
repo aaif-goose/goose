@@ -35,9 +35,20 @@ launch rebuilds. An unreadable or non-object stamp counts as a miss. The stamp l
 that a `src` file compiles to (`.js` or `.d.ts`), also triggers a build.
 
 Builds are serialized with a lock in the same directory, held from the freshness check
-until the stamp is written. The ACP package's own `build` and `build:ts` (and so `prepack` and the Justfile's
-`build-acp-client`) take the same lock and remove the stamp before writing `dist`, so
-building it directly cannot leave an old stamp vouching for new output.
+until the stamp is written. The ACP package's own `build`, `build:ts` and `generate` (and so
+`prepack` and the Justfile's `build-acp-client` and `generate-acp-types`) take the same lock and
+remove the stamp before writing `src/generated` or `dist`, so building or generating directly
+cannot leave an old stamp vouching for new output. Run the generator through `pnpm run generate`,
+not `tsx generate-schema.ts`, so it takes the lock. The package's `format` script leaves
+`src/generated` alone. Writers that cannot take the lock (a `git checkout`, an editor) are caught
+instead: the build hashes `src/generated` before and after `tsc` and fails without a stamp if it
+changed.
+
+The lock records the process group of each command its holder starts (on Windows, the direct
+child). A waiter treats the lock as held while the holder or any process in those groups is alive,
+so a compiler that outlives a killed wrapper keeps the lock until it exits. The holder forwards
+SIGINT, SIGTERM, SIGHUP and SIGQUIT to those groups, and does not stamp while any of them is still
+running. If a child cannot be recorded in the lock, it is stopped and the build fails.
 
 `package`, `make`, and `scripts/build-windows.ps1` always force a rebuild. The input
 list is maintained manually, so packaging must not rely on it to detect every change.

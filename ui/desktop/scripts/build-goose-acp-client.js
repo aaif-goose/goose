@@ -7,7 +7,6 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { spawnSync } = require('child_process');
 
 const desktopRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(desktopRoot, '..', '..');
@@ -15,7 +14,7 @@ const acpClientRoot = path.join(repoRoot, 'ui', 'goose-acp-client');
 const srcDir = path.join(acpClientRoot, 'src');
 const distDir = path.join(acpClientRoot, 'dist');
 // The stamp and the build lock live with the ACP client package, whose own `build` also honours them.
-const { acquireLock, stampPath, HELD_ENV } = require(
+const { acquireLock, runLocked, waitForChildren, stampPath, HELD_ENV } = require(
   path.join(acpClientRoot, 'scripts', 'build-guard.cjs')
 );
 
@@ -122,27 +121,30 @@ function stalenessReason() {
   return stamp?.hash === inputsBefore ? null : 'inputs changed';
 }
 
-function buildAcpClient() {
+// Started in its own process group (see build-guard.cjs), so the lock outlives this script for as
+// long as anything in the build can still write.
+async function buildAcpClient() {
   const args = ['--filter', '@aaif/goose-acp-client', 'run', 'build'];
-  const options = { stdio: 'inherit', cwd: desktopRoot };
+  const options = { cwd: desktopRoot };
   // Invoking pnpm's JS entry point directly preserves paths containing spaces on Windows.
   const execPath = process.env.npm_execpath;
   let result;
-  if (execPath && /\.[cm]?js$/.test(execPath) && fs.existsSync(execPath)) {
-    result = spawnSync(process.execPath, [execPath, ...args], options);
-  } else {
-    // Windows needs a shell for pnpm.cmd; the command and arguments here are fixed.
-    result = spawnSync('pnpm', args, { ...options, shell: process.platform === 'win32' });
-  }
-  if (result.error) {
-    if (result.error.code === 'ENOENT') {
+  try {
+    if (execPath && /\.[cm]?js$/.test(execPath) && fs.existsSync(execPath)) {
+      result = await runLocked(process.execPath, [execPath, ...args], options);
+    } else {
+      // Windows needs a shell for pnpm.cmd; the command and arguments here are fixed.
+      result = await runLocked('pnpm', args, { ...options, shell: process.platform === 'win32' });
+    }
+  } catch (error) {
+    if (error.code === 'ENOENT') {
       console.error(
         'Could not run pnpm. Run this through pnpm (`pnpm run build-goose-acp-client`), ' +
           'or put the toolchain on PATH first.'
       );
       process.exit(1);
     }
-    throw result.error;
+    throw error;
   }
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
@@ -169,33 +171,50 @@ process.on('exit', () => {
   if (!stamped) fs.rmSync(stampPath, { force: true });
 });
 
-buildAcpClient();
+async function finish() {
+  await buildAcpClient();
 
-// An input saved while the build was running was compiled from its older bytes, so dist may not
-// match the tree. The stamp is already gone, which is the whole fix on a launch: nothing describes
-// the newer bytes, so the next one rebuilds instead of skipping over an edit dist never saw.
-//
-// A forced build cannot end there. --force is what `package`, `make` and scripts/build-windows.ps1
-// use precisely because an artifact must be built from the current inputs, and we have just found
-// that it might not be. Exiting 0 would let the `&&` chain package that ACP client anyway, which is the
-// failure the force path exists to prevent. Fail instead of retrying: a rebuild would race the
-// same editor, and a packaging run that starts while the tree is still moving is worth stopping
-// rather than papering over.
-if (hashInputs() !== inputsBefore) {
-  if (force) {
-    console.error(
-      'goose ACP client inputs changed while the build was running, so ui/goose-acp-client/dist may not match them. ' +
-        'Nothing was stamped and no artifact should be built from this. Re-run once the tree ' +
-        'has settled.'
+  // An input saved while the build was running was compiled from its older bytes, so dist may not
+  // match the tree. The stamp is already gone, which is the whole fix on a launch: nothing describes
+  // the newer bytes, so the next one rebuilds instead of skipping over an edit dist never saw.
+  //
+  // A forced build cannot end there. --force is what `package`, `make` and scripts/build-windows.ps1
+  // use precisely because an artifact must be built from the current inputs, and we have just found
+  // that it might not be. Exiting 0 would let the `&&` chain package that ACP client anyway, which is the
+  // failure the force path exists to prevent. Fail instead of retrying: a rebuild would race the
+  // same editor, and a packaging run that starts while the tree is still moving is worth stopping
+  // rather than papering over.
+  if (hashInputs() !== inputsBefore) {
+    if (force) {
+      console.error(
+        'goose ACP client inputs changed while the build was running, so ui/goose-acp-client/dist may not match them. ' +
+          'Nothing was stamped and no artifact should be built from this. Re-run once the tree ' +
+          'has settled.'
+      );
+      process.exit(1);
+    }
+    console.log(
+      'goose ACP client inputs changed during the build — not stamping; next launch rebuilds'
     );
-    process.exit(1);
+    process.exit(0);
   }
-  console.log(
-    'goose ACP client inputs changed during the build — not stamping; next launch rebuilds'
-  );
-  process.exit(0);
+
+  // A process left behind in the build's group (one that outlived its parent) could still write
+  // dist after the stamp; only stamp once none is left.
+  const live = waitForChildren();
+  if (live.length) {
+    console.error(
+      `goose ACP client build left ${live.join(', ')} running — not stamping; next launch rebuilds`
+    );
+    process.exit(force ? 1 : 0);
+  }
+
+  fs.mkdirSync(path.dirname(stampPath), { recursive: true });
+  fs.writeFileSync(stampPath, `${JSON.stringify({ hash: inputsBefore }, null, 2)}\n`);
+  stamped = true;
 }
 
-fs.mkdirSync(path.dirname(stampPath), { recursive: true });
-fs.writeFileSync(stampPath, `${JSON.stringify({ hash: inputsBefore }, null, 2)}\n`);
-stamped = true;
+finish().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
