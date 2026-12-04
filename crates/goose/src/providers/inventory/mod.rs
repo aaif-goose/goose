@@ -1385,6 +1385,24 @@ mod tests {
     }
 
     #[test]
+    fn minimax_inventory_uses_the_minimax_catalog() {
+        let config = crate::config::declarative_providers::load_provider("minimax")
+            .unwrap()
+            .config;
+        let identity = declarative_inventory_identity(&config).unwrap();
+
+        assert_eq!(identity.provider_family, "minimax");
+    }
+
+    #[test]
+    fn minimax_inventory_marks_m4_as_reasoning() {
+        let models = configured_models_to_inventory("minimax", &[ModelInfo::new("MiniMax-M4")]);
+
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].reasoning, Some(true));
+    }
+
+    #[test]
     fn vercel_inventory_enriches_gateway_model_ids() {
         let models =
             enrich_model_ids_with_canonical("vercel", &["moonshotai/kimi-k2.5".to_string()]);
