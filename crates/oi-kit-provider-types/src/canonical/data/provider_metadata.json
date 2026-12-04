@@ -30,7 +30,7 @@
     "env": [
       "ABLITERATEDLLM_API_KEY"
     ],
-    "model_count": 15
+    "model_count": 16
   },
   {
     "id": "abliteration-ai",
@@ -110,17 +110,6 @@
     "model_count": 5
   },
   {
-    "id": "ai21",
-    "display_name": "AI21 Labs",
-    "npm": "@ai-sdk/openai-compatible",
-    "api": "https://api.ai21.com/studio/v1",
-    "doc": "https://docs.ai21.com/docs/jamba-foundation-models",
-    "env": [
-      "AI21_API_KEY"
-    ],
-    "model_count": 2
-  },
-  {
     "id": "aiand",
     "display_name": "ai&",
     "npm": "@ai-sdk/openai-compatible",
@@ -129,7 +118,7 @@
     "env": [
       "AIAND_API_KEY"
     ],
-    "model_count": 12
+    "model_count": 13
   },
   {
     "id": "aigrow",
@@ -151,7 +140,7 @@
     "env": [
       "AIMLAPI_API_KEY"
     ],
-    "model_count": 163
+    "model_count": 156
   },
   {
     "id": "ainetcafe",
@@ -217,7 +206,7 @@
     "env": [
       "DASHSCOPE_API_KEY"
     ],
-    "model_count": 53
+    "model_count": 45
   },
   {
     "id": "alibaba-cn",
@@ -228,7 +217,7 @@
     "env": [
       "DASHSCOPE_API_KEY"
     ],
-    "model_count": 80
+    "model_count": 74
   },
   {
     "id": "alibaba-coding-plan",
@@ -239,7 +228,7 @@
     "env": [
       "ALIBABA_CODING_PLAN_API_KEY"
     ],
-    "model_count": 10
+    "model_count": 6
   },
   {
     "id": "alibaba-coding-plan-cn",
@@ -250,7 +239,7 @@
     "env": [
       "ALIBABA_CODING_PLAN_API_KEY"
     ],
-    "model_count": 10
+    "model_count": 6
   },
   {
     "id": "alibaba-token-plan",
@@ -261,7 +250,7 @@
     "env": [
       "ALIBABA_TOKEN_PLAN_API_KEY"
     ],
-    "model_count": 29
+    "model_count": 27
   },
   {
     "id": "alibaba-token-plan-cn",
@@ -272,7 +261,7 @@
     "env": [
       "ALIBABA_TOKEN_PLAN_API_KEY"
     ],
-    "model_count": 29
+    "model_count": 27
   },
   {
     "id": "ambient",
@@ -283,7 +272,7 @@
     "env": [
       "AMBIENT_API_KEY"
     ],
-    "model_count": 11
+    "model_count": 12
   },
   {
     "id": "amd",
@@ -404,7 +393,7 @@
     "env": [
       "BASETEN_API_KEY"
     ],
-    "model_count": 15
+    "model_count": 18
   },
   {
     "id": "bee",
@@ -426,7 +415,7 @@
     "env": [
       "BERGET_API_KEY"
     ],
-    "model_count": 6
+    "model_count": 7
   },
   {
     "id": "blueclaw",
@@ -536,18 +525,7 @@
     "env": [
       "CHUTES_API_KEY"
     ],
-    "model_count": 20
-  },
-  {
-    "id": "clarifai",
-    "display_name": "Clarifai",
-    "npm": "@ai-sdk/openai-compatible",
-    "api": "https://api.clarifai.com/v2/ext/openai/v1",
-    "doc": "https://docs.clarifai.com/compute/inference/",
-    "env": [
-      "CLARIFAI_PAT"
-    ],
-    "model_count": 12
+    "model_count": 24
   },
   {
     "id": "claudinio",
@@ -558,7 +536,7 @@
     "env": [
       "CLAUDINIO_API_KEY"
     ],
-    "model_count": 2
+    "model_count": 3
   },
   {
     "id": "cline-pass",
@@ -580,7 +558,7 @@
     "env": [
       "CLOUDCODE_API_KEY"
     ],
-    "model_count": 6
+    "model_count": 5
   },
   {
     "id": "cloudferro-sherlock",
@@ -603,7 +581,7 @@
       "CLOUDFLARE_ACCOUNT_ID",
       "CLOUDFLARE_API_KEY"
     ],
-    "model_count": 30
+    "model_count": 18
   },
   {
     "id": "commandcode",
@@ -625,7 +603,7 @@
     "env": [
       "CONCENTRATE_API_KEY"
     ],
-    "model_count": 164
+    "model_count": 158
   },
   {
     "id": "confidential-ai",
@@ -680,7 +658,7 @@
     "env": [
       "CRUSOE_API_KEY"
     ],
-    "model_count": 11
+    "model_count": 14
   },
   {
     "id": "daoxe",
@@ -703,7 +681,7 @@
       "DATABRICKS_HOST",
       "DATABRICKS_TOKEN"
     ],
-    "model_count": 31
+    "model_count": 61
   },
   {
     "id": "deepseek",
@@ -802,7 +780,7 @@
     "env": [
       "EDENAI_API_KEY"
     ],
-    "model_count": 390
+    "model_count": 258
   },
   {
     "id": "empiriolabs",
@@ -813,7 +791,7 @@
     "env": [
       "EMPIRIOLABS_API_KEY"
     ],
-    "model_count": 63
+    "model_count": 62
   },
   {
     "id": "engy",
@@ -890,7 +868,7 @@
     "env": [
       "FIREWORKS_API_KEY"
     ],
-    "model_count": 27
+    "model_count": 42
   },
   {
     "id": "fortytwo",
@@ -901,7 +879,7 @@
     "env": [
       "FORTYTWO_API_KEY"
     ],
-    "model_count": 1
+    "model_count": 2
   },
   {
     "id": "freemodel",
@@ -965,9 +943,9 @@
     "api": "https://api.githubcopilot.com",
     "doc": "https://docs.github.com/en/copilot",
     "env": [
-      "GITHUB_TOKEN"
+      "COPILOT_GITHUB_TOKEN"
     ],
-    "model_count": 44
+    "model_count": 33
   },
   {
     "id": "gmicloud",
@@ -1022,7 +1000,7 @@
     "env": [
       "HETZNER_API_KEY"
     ],
-    "model_count": 2
+    "model_count": 5
   },
   {
     "id": "hopper",
@@ -1044,7 +1022,7 @@
     "env": [
       "HOSTINGER_ROUTER_API_KEY"
     ],
-    "model_count": 8
+    "model_count": 7
   },
   {
     "id": "hpc-ai",
@@ -1088,7 +1066,7 @@
     "env": [
       "HF_TOKEN"
     ],
-    "model_count": 93
+    "model_count": 106
   },
   {
     "id": "humain",
@@ -1110,7 +1088,7 @@
     "env": [
       "HYPER_API_KEY"
     ],
-    "model_count": 20
+    "model_count": 19
   },
   {
     "id": "impossibl",
@@ -1290,17 +1268,6 @@
     "model_count": 27
   },
   {
-    "id": "jad-ai",
-    "display_name": "Jad AI",
-    "npm": "@ai-sdk/openai-compatible",
-    "api": "https://jadai.freesrv.com/v1",
-    "doc": "https://jadai.freesrv.com/docs",
-    "env": [
-      "JAD_API_KEY"
-    ],
-    "model_count": 3
-  },
-  {
     "id": "jalapeno",
     "display_name": "Jalapeno Cloud",
     "npm": "@ai-sdk/openai-compatible",
@@ -1353,7 +1320,7 @@
     "env": [
       "KELN_API_KEY"
     ],
-    "model_count": 13
+    "model_count": 12
   },
   {
     "id": "kenari",
@@ -1364,7 +1331,7 @@
     "env": [
       "KENARI_API_KEY"
     ],
-    "model_count": 83
+    "model_count": 87
   },
   {
     "id": "kilo",
@@ -1375,7 +1342,7 @@
     "env": [
       "KILO_API_KEY"
     ],
-    "model_count": 466
+    "model_count": 457
   },
   {
     "id": "kimi-code-plan-cn",
@@ -1507,7 +1474,7 @@
     "env": [
       "LLMGATEWAY_API_KEY"
     ],
-    "model_count": 218
+    "model_count": 219
   },
   {
     "id": "llmgateway-providers",
@@ -1518,18 +1485,7 @@
     "env": [
       "LLMGATEWAY_API_KEY"
     ],
-    "model_count": 508
-  },
-  {
-    "id": "llmtech",
-    "display_name": "LLM Tech",
-    "npm": "@ai-sdk/openai-compatible",
-    "api": "https://api.llmtech.eu/v1",
-    "doc": "https://llmtech.eu/models/qwen3.8-27b",
-    "env": [
-      "LLMTECH_API_KEY"
-    ],
-    "model_count": 1
+    "model_count": 515
   },
   {
     "id": "llmtr",
@@ -1573,7 +1529,7 @@
     "env": [
       "LONGCAT_API_KEY"
     ],
-    "model_count": 3
+    "model_count": 2
   },
   {
     "id": "lowrouter",
@@ -1606,7 +1562,7 @@
     "env": [
       "LYCEUM_API_KEY"
     ],
-    "model_count": 8
+    "model_count": 9
   },
   {
     "id": "lynkr",
@@ -1793,7 +1749,7 @@
     "env": [
       "MODULAR_API_KEY"
     ],
-    "model_count": 4
+    "model_count": 8
   },
   {
     "id": "moneo",
@@ -1881,7 +1837,7 @@
     "env": [
       "NANO_GPT_API_KEY"
     ],
-    "model_count": 606
+    "model_count": 609
   },
   {
     "id": "nearai",
@@ -1903,7 +1859,7 @@
     "env": [
       "NEBIUS_API_KEY"
     ],
-    "model_count": 24
+    "model_count": 25
   },
   {
     "id": "neon",
@@ -1944,7 +1900,7 @@
     "display_name": "Nodecode",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.nodecode.ai/v1",
-    "doc": "https://nodecode.ai/docs/models",
+    "doc": "https://nodecode.ai/docs/cyber",
     "env": [
       "NODECODE_API_KEY"
     ],
@@ -1992,7 +1948,7 @@
     "env": [
       "NVIDIA_API_KEY"
     ],
-    "model_count": 52
+    "model_count": 43
   },
   {
     "id": "oathbreaker",
@@ -2003,7 +1959,7 @@
     "env": [
       "OATHBREAKER_API_KEY"
     ],
-    "model_count": 2
+    "model_count": 5
   },
   {
     "id": "obscurify",
@@ -2025,7 +1981,7 @@
     "env": [
       "OCI_GENAI_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 10
   },
   {
     "id": "ofox",
@@ -2036,7 +1992,7 @@
     "env": [
       "OFOX_API_KEY"
     ],
-    "model_count": 157
+    "model_count": 101
   },
   {
     "id": "ollama-cloud",
@@ -2058,7 +2014,7 @@
     "env": [
       "OPENCODE_API_KEY"
     ],
-    "model_count": 145
+    "model_count": 147
   },
   {
     "id": "opencode-go",
@@ -2069,7 +2025,7 @@
     "env": [
       "OPENCODE_API_KEY"
     ],
-    "model_count": 43
+    "model_count": 45
   },
   {
     "id": "openreason",
@@ -2102,7 +2058,7 @@
     "env": [
       "ORCAROUTER_API_KEY"
     ],
-    "model_count": 117
+    "model_count": 146
   },
   {
     "id": "outerlabs",
@@ -2124,7 +2080,7 @@
     "env": [
       "OVHCLOUD_API_KEY"
     ],
-    "model_count": 11
+    "model_count": 19
   },
   {
     "id": "paraloncloud",
@@ -2256,7 +2212,7 @@
     "env": [
       "PRIME_API_KEY"
     ],
-    "model_count": 69
+    "model_count": 74
   },
   {
     "id": "privatemode-ai",
@@ -2355,7 +2311,7 @@
     "env": [
       "REQUESTY_API_KEY"
     ],
-    "model_count": 177
+    "model_count": 208
   },
   {
     "id": "routing-run",
@@ -2377,7 +2333,7 @@
     "env": [
       "RUAPI_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 10
   },
   {
     "id": "runcrate",
@@ -2598,7 +2554,7 @@
     "env": [
       "STEPFUN_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 10
   },
   {
     "id": "stepfun-ai",
@@ -2609,7 +2565,7 @@
     "env": [
       "STEPFUN_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 9
   },
   {
     "id": "stepfun-ai-step-plan",
@@ -2620,7 +2576,7 @@
     "env": [
       "STEPFUN_API_KEY"
     ],
-    "model_count": 4
+    "model_count": 5
   },
   {
     "id": "stepfun-step-plan",
@@ -2631,7 +2587,7 @@
     "env": [
       "STEPFUN_API_KEY"
     ],
-    "model_count": 5
+    "model_count": 7
   },
   {
     "id": "stepping-stone",
@@ -2730,7 +2686,7 @@
     "env": [
       "TENCENT_CODING_PLAN_API_KEY"
     ],
-    "model_count": 8
+    "model_count": 1
   },
   {
     "id": "tencent-token-plan",
@@ -2741,7 +2697,18 @@
     "env": [
       "TENCENT_TOKEN_PLAN_API_KEY"
     ],
-    "model_count": 15
+    "model_count": 22
+  },
+  {
+    "id": "tencent-token-plan-intl",
+    "display_name": "Tencent Token Plan (International)",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://tokenhub-intl.tencentcloudmaas.com/plan/v3",
+    "doc": "https://intl.cloud.tencent.com/document/product/1300/81315",
+    "env": [
+      "TENCENT_TOKEN_PLAN_API_KEY"
+    ],
+    "model_count": 13
   },
   {
     "id": "tencent-tokenhub",
@@ -2752,7 +2719,7 @@
     "env": [
       "TENCENT_TOKENHUB_API_KEY"
     ],
-    "model_count": 4
+    "model_count": 26
   },
   {
     "id": "tensorx",
@@ -2807,7 +2774,7 @@
     "env": [
       "TINKER_API_KEY"
     ],
-    "model_count": 38
+    "model_count": 40
   },
   {
     "id": "tinfoil",
@@ -3016,7 +2983,7 @@
     "env": [
       "VERDA_INFERENCE_API_KEY"
     ],
-    "model_count": 1
+    "model_count": 2
   },
   {
     "id": "vispark",
@@ -3038,7 +3005,7 @@
     "env": [
       "VIVGRID_API_KEY"
     ],
-    "model_count": 45
+    "model_count": 46
   },
   {
     "id": "volcengine",
@@ -3049,7 +3016,7 @@
     "env": [
       "ARK_API_KEY"
     ],
-    "model_count": 16
+    "model_count": 18
   },
   {
     "id": "volcengine-coding-plan",
@@ -3060,7 +3027,7 @@
     "env": [
       "ARK_CODING_PLAN_API_KEY"
     ],
-    "model_count": 17
+    "model_count": 14
   },
   {
     "id": "vultr",
@@ -3137,7 +3104,7 @@
     "env": [
       "XIAOMI_API_KEY"
     ],
-    "model_count": 6
+    "model_count": 3
   },
   {
     "id": "xiaomi-token-plan-ams",
@@ -3148,7 +3115,7 @@
     "env": [
       "XIAOMI_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 2
   },
   {
     "id": "xiaomi-token-plan-cn",
@@ -3159,7 +3126,7 @@
     "env": [
       "XIAOMI_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 2
   },
   {
     "id": "xiaomi-token-plan-sgp",
@@ -3170,7 +3137,7 @@
     "env": [
       "XIAOMI_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 2
   },
   {
     "id": "xpersona",
@@ -3203,7 +3170,7 @@
     "env": [
       "ZHIPU_API_KEY"
     ],
-    "model_count": 18
+    "model_count": 20
   },
   {
     "id": "zai-coding-plan",
@@ -3270,7 +3237,7 @@
     "env": [
       "ZHIPU_API_KEY"
     ],
-    "model_count": 17
+    "model_count": 18
   },
   {
     "id": "zhipuai-coding-plan",
