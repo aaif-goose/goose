@@ -408,6 +408,13 @@ fn compaction_model_config(model_config: &ModelConfig, provider_name: &str) -> M
         Some(ThinkingEffort::Low)
     } else if provider_name == oi_kit_provider_types::formats::anthropic::ANTHROPIC_PROVIDER_NAME {
         None
+    } else if matches!(
+        provider_name,
+        "google" | "gemini_oauth" | "gcp_vertex_ai" | "gemini-cli"
+    ) {
+        Some(oi_kit_provider_types::formats::google::min_thinking_effort(
+            &config.model_name,
+        ))
     } else {
         Some(ThinkingEffort::Off)
     };
@@ -574,25 +581,22 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
             .find(|message| message.is_agent_visible())
             .is_some_and(|message| message.metadata.hide_response);
 
+        let session_config = session
+            .thinking_effort()
+            .map(|effort| self.model_config.clone().with_thinking_effort(effort))
+            .unwrap_or_else(|| self.model_config.clone());
+
         // In-band compaction only exists on non-wasm targets (the compaction
         // module is not compiled for wasm32); there the turn keeps the
         // session's model config unchanged.
         #[cfg(not(target_arch = "wasm32"))]
-        let is_inband_compaction = crate::compaction::awaits_compaction_reply(conversation);
-        #[cfg(not(target_arch = "wasm32"))]
-        let model_config = if is_inband_compaction {
-            compaction_model_config(&self.model_config, self.provider.get_name())
+        let model_config = if crate::compaction::awaits_compaction_reply(conversation) {
+            compaction_model_config(&session_config, self.provider.get_name())
         } else {
-            session
-                .thinking_effort()
-                .map(|effort| self.model_config.clone().with_thinking_effort(effort))
-                .unwrap_or_else(|| self.model_config.clone())
+            session_config
         };
         #[cfg(target_arch = "wasm32")]
-        let model_config = session
-            .thinking_effort()
-            .map(|effort| self.model_config.clone().with_thinking_effort(effort))
-            .unwrap_or_else(|| self.model_config.clone());
+        let model_config = session_config;
         let span = inference_span(self.provider.as_ref(), &model_config);
 
         async {
@@ -863,6 +867,22 @@ mod tests {
         assert_eq!(
             compaction_config.max_tokens,
             Some(INBAND_COMPACTION_MAX_TOKENS)
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn compaction_turn_uses_low_effort_for_gemini_pro_models() {
+        let pro_config = ModelConfig::new("gemini-3.1-pro-preview");
+        assert_eq!(
+            compaction_model_config(&pro_config, "google").thinking_effort(),
+            Some(ThinkingEffort::Low)
+        );
+
+        let flash_config = ModelConfig::new("gemini-3.5-flash-lite");
+        assert_eq!(
+            compaction_model_config(&flash_config, "google").thinking_effort(),
+            Some(ThinkingEffort::Off)
         );
     }
 }
