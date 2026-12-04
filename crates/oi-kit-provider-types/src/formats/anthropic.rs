@@ -574,8 +574,11 @@ const SCHEMA_COMBINATORS: [&str; 3] = ["allOf", "anyOf", "oneOf"];
 /// required name read costs one unit, so a wide or heavily shared `$defs` graph from an MCP
 /// server can't make every request expensive.
 const MAX_FLATTEN_WORK: usize = 4096;
-/// The most constraint text put in front of a tool description.
-const MAX_CONSTRAINT_CHARS: usize = 1024;
+/// How deeply members, and the `$ref`s they follow, are read, so a long `$ref` chain can't
+/// exhaust the stack.
+const MAX_FLATTEN_DEPTH: usize = 64;
+/// The most constraint text, in bytes, put in front of a tool description.
+const MAX_CONSTRAINT_BYTES: usize = 1024;
 
 /// Turns the top level `allOf`, `anyOf` and `oneOf` of a tool's input schema into a plain object
 /// schema, and returns it with the description to send in place of the tool's own.
@@ -600,8 +603,11 @@ pub fn flatten_top_level_combinators(tool: &Tool) -> Option<(JsonObject, Option<
         root: schema,
         // The top level's own parameters always count; the budget is for what it refers to.
         work: MAX_FLATTEN_WORK + own_size(schema),
+        depth: 0,
         refs: Vec::new(),
         exhausted: false,
+        too_deep: false,
+        incomplete: false,
     };
     let flat = flattener.object(schema);
 
@@ -621,14 +627,14 @@ pub fn flatten_top_level_combinators(tool: &Tool) -> Option<(JsonObject, Option<
         "properties".to_string(),
         Value::Object(flat.into_properties()),
     );
-    if flattener.exhausted {
-        // Members past the limit were skipped, so don't forbid the parameters they had.
-        if flattened.get("additionalProperties") == Some(&Value::Bool(false)) {
-            flattened.remove("additionalProperties");
-        }
+    // Parameters of members that weren't read mustn't be forbidden.
+    if flattener.incomplete && flattened.get("additionalProperties") == Some(&Value::Bool(false)) {
+        flattened.remove("additionalProperties");
+    }
+    if flattener.exhausted || flattener.too_deep {
         tracing::warn!(
             tool = %tool.name,
-            "tool input schema is too large to flatten fully; some of its alternatives were skipped"
+            "tool input schema is too large or too deeply nested to flatten fully; some of its alternatives were skipped"
         );
     }
 
@@ -640,12 +646,18 @@ pub fn flatten_top_level_combinators(tool: &Tool) -> Option<(JsonObject, Option<
     Some((flattened, description))
 }
 
-/// Walks the members of a schema within the work budget, following local `$ref`s.
+/// Walks the members of a schema within the work and depth limits, following local `$ref`s.
 struct Flattener<'a> {
     root: &'a JsonObject,
     work: usize,
+    depth: usize,
     refs: Vec<&'a str>,
+    /// No work is left, so the members not read yet are skipped.
     exhausted: bool,
+    /// A member was nested too deeply to be read.
+    too_deep: bool,
+    /// Parameters may be missing: a member was skipped or a `$ref` couldn't be followed.
+    incomplete: bool,
 }
 
 impl<'a> Flattener<'a> {
@@ -653,6 +665,7 @@ impl<'a> Flattener<'a> {
         if units > self.work {
             self.work = 0;
             self.exhausted = true;
+            self.incomplete = true;
             return false;
         }
         self.work -= units;
@@ -665,15 +678,24 @@ impl<'a> Flattener<'a> {
         match member {
             Value::Object(object) => Some(self.object(object)),
             Value::Bool(false) => None,
-            _ => self.charge(1).then(FlatSchema::default),
+            _ => {
+                self.charge(1);
+                Some(FlatSchema::default())
+            }
         }
     }
 
     fn object(&mut self, object: &'a JsonObject) -> FlatSchema<'a> {
         let mut flat = FlatSchema::default();
+        if self.depth >= MAX_FLATTEN_DEPTH {
+            self.too_deep = true;
+            self.incomplete = true;
+            return flat;
+        }
         if !self.charge(own_size(object)) {
             return flat;
         }
+        self.depth += 1;
         let properties = object.get("properties").and_then(Value::as_object);
         for (name, property) in properties.into_iter().flatten() {
             flat.add_property(name, [property]);
@@ -682,11 +704,18 @@ impl<'a> Flattener<'a> {
         for name in required.into_iter().flatten().filter_map(Value::as_str) {
             flat.require(name);
         }
-        if let Some((reference, target)) = self.local_ref(object) {
-            self.refs.push(reference);
-            let target = self.object(target);
-            self.refs.pop();
-            flat.add_all(target);
+        // A `$ref` already being read further up is a cycle and adds nothing new.
+        let reference = object.get("$ref").and_then(Value::as_str);
+        if let Some(reference) = reference.filter(|reference| !self.refs.contains(reference)) {
+            match self.local_ref(reference) {
+                Some(target) => {
+                    self.refs.push(reference);
+                    let target = self.object(target);
+                    self.refs.pop();
+                    flat.add_all(target);
+                }
+                None => self.incomplete = true,
+            }
         }
         for key in SCHEMA_COMBINATORS {
             let Some(members) = object.get(key).and_then(Value::as_array) else {
@@ -710,22 +739,18 @@ impl<'a> Flattener<'a> {
                 flat.add_alternatives(key, &flats);
             }
         }
+        self.depth -= 1;
         flat
     }
 
-    /// The `$defs` or `definitions` entry a local `$ref` points at, unless following it would
-    /// loop. Other references are left as they are.
-    fn local_ref(&self, object: &'a JsonObject) -> Option<(&'a str, &'a JsonObject)> {
-        let reference = object.get("$ref")?.as_str()?;
-        if self.refs.contains(&reference) {
-            return None;
-        }
+    /// The `$defs` or `definitions` entry a local `$ref` points at. Other references can't be
+    /// followed.
+    fn local_ref(&self, reference: &str) -> Option<&'a JsonObject> {
         let root = self.root;
-        let target = ["$defs", "definitions"].into_iter().find_map(|section| {
+        ["$defs", "definitions"].into_iter().find_map(|section| {
             let name = reference.strip_prefix(&format!("#/{section}/"))?;
             root.get(section)?.get(name)?.as_object()
-        })?;
-        Some((reference, target))
+        })
     }
 }
 
@@ -835,7 +860,7 @@ impl<'a> FlatSchema<'a> {
         (!names.is_empty()).then(|| format!("({})", names.join(", ")))
     }
 
-    /// The constraint lines that fit in `MAX_CONSTRAINT_CHARS`, without repeats.
+    /// The constraint lines that fit in `MAX_CONSTRAINT_BYTES`, without repeats.
     fn constraint_text(&self) -> Option<String> {
         let mut text = String::new();
         let mut seen = HashSet::new();
@@ -844,7 +869,7 @@ impl<'a> FlatSchema<'a> {
                 continue;
             }
             let line = format!("Input constraint: {constraint}");
-            if text.len() + line.len() + 1 > MAX_CONSTRAINT_CHARS {
+            if text.len() + line.len() + 1 > MAX_CONSTRAINT_BYTES {
                 continue;
             }
             if !text.is_empty() {
@@ -2261,14 +2286,14 @@ mod tests {
 
     #[test]
     fn test_flattening_work_is_bounded() {
-        // Each level refers to the next one twice: 2^40 members without a budget.
+        // Each level refers to the next one twice: 2^25 members without a budget.
         let mut defs = Map::new();
-        for level in 0..40 {
+        for level in 0..25 {
             let next = json!({"$ref": format!("#/$defs/A{}", level + 1)});
             defs.insert(format!("A{level}"), json!({"anyOf": [next.clone(), next]}));
         }
         defs.insert(
-            "A40".to_string(),
+            "A25".to_string(),
             json!({"properties": {"leaf": {"type": "string"}}}),
         );
         let tool = Tool::new(
@@ -2289,6 +2314,69 @@ mod tests {
         assert_eq!(schema["properties"]["leaf"], json!({"type": "string"}));
         assert_eq!(schema["properties"]["q"], json!({"type": "string"}));
         assert!(schema.get("additionalProperties").is_none());
+    }
+
+    #[test]
+    fn test_flattening_depth_is_bounded() {
+        // A chain of 5000 `$ref`s would nest 5000 calls without a depth limit.
+        let mut defs = Map::new();
+        for level in 0..5000 {
+            defs.insert(
+                format!("D{level}"),
+                json!({"$ref": format!("#/$defs/D{}", level + 1)}),
+            );
+        }
+        defs.insert(
+            "D5000".to_string(),
+            json!({"properties": {"leaf": {"type": "string"}}}),
+        );
+        let tool = Tool::new(
+            "chain",
+            "Chain",
+            object!({
+                "type": "object",
+                "additionalProperties": false,
+                "$defs": defs,
+                "anyOf": [
+                    {"$ref": "#/$defs/D0"},
+                    {"properties": {"q": {"type": "string"}}, "required": ["q"]}
+                ]
+            }),
+        );
+
+        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+        let schema = &spec[0]["input_schema"];
+        assert!(schema.get("anyOf").is_none());
+        assert!(schema["properties"].get("leaf").is_none());
+        assert_eq!(schema["properties"]["q"], json!({"type": "string"}));
+        assert!(schema.get("required").is_none());
+        assert!(schema.get("additionalProperties").is_none());
+        assert_eq!(spec[0]["description"], "Chain");
+    }
+
+    #[test]
+    fn test_alternative_behind_a_ref_that_cannot_be_followed_is_not_forbidden() {
+        let tool = Tool::new(
+            "fetch",
+            "Fetch a record",
+            object!({
+                "type": "object",
+                "additionalProperties": false,
+                "anyOf": [
+                    {"$ref": "https://example.com/schemas/by-url.json"},
+                    {"properties": {"id": {"type": "string"}}, "required": ["id"]}
+                ]
+            }),
+        );
+
+        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+        let schema = &spec[0]["input_schema"];
+        assert_eq!(schema["properties"], json!({"id": {"type": "string"}}));
+        assert!(schema.get("required").is_none());
+        assert!(schema.get("additionalProperties").is_none());
+        assert_eq!(spec[0]["description"], "Fetch a record");
     }
 
     #[test]
