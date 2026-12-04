@@ -4,6 +4,7 @@
  * @vitest-environment jsdom
  */
 import React from 'react';
+import { EventEmitter } from 'node:events';
 import { screen, render, waitFor } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { AppInner, PairRouteWrapper, resolveSessionInitialMessage } from './App';
@@ -144,16 +145,17 @@ vi.mock('./components/AnnouncementModal', () => ({
 
 // Create mocks that we can track and configure per test
 const mockNavigate = vi.fn();
+const mockUseNavigate = vi.fn(() => mockNavigate);
 const mockSearchParams = new URLSearchParams();
 const mockSetSearchParams = vi.fn();
-const mockLocation = { state: null, pathname: '/', search: '' };
+let mockLocation = { state: null, pathname: '/', search: '' };
 
 // Mock react-router to avoid HashRouter issues in tests
 vi.mock('react-router', () => ({
   HashRouter: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   Routes: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   Route: ({ element }: { element: React.ReactNode }) => element,
-  useNavigate: () => mockNavigate,
+  useNavigate: () => mockUseNavigate(),
   useLocation: () => mockLocation,
   useSearchParams: () => [mockSearchParams, mockSetSearchParams],
   Outlet: () => null,
@@ -166,8 +168,7 @@ const mockElectron = {
     GOOSE_WORKING_DIR: '/test/dir',
   }),
   logInfo: vi.fn(),
-  on: vi.fn(),
-  off: vi.fn(),
+  on: vi.fn<typeof window.electron.on>(() => () => {}),
   onStartRecipe: vi.fn(() => () => {}),
   reactReady: vi.fn(),
   getAllowedExtensions: vi.fn().mockResolvedValue(null),
@@ -215,7 +216,8 @@ function AppInnerTestWrapper({ children }: { children: React.ReactNode }) {
 describe('App Component - Brand New State', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockNavigate.mockClear();
+    mockElectron.on.mockReset();
+    mockUseNavigate.mockReturnValue(mockNavigate);
     mockSetSearchParams.mockClear();
     mockLocation.pathname = '/';
     mockLocation.search = '';
@@ -344,7 +346,14 @@ describe('App Component - Brand New State', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/', { state: { workingDir: undefined } });
   });
 
-  it('inherits the active session folder without changing other sessions', async () => {
+  it('keeps menu listeners stable across navigation and uses the current session for New Chat', async () => {
+    const ipc = new EventEmitter();
+    mockElectron.on.mockImplementation((channel, listener) => {
+      ipc.on(channel, listener);
+      return () => {
+        ipc.removeListener(channel, listener);
+      };
+    });
     mockLocation.pathname = '/pair';
     mockLocation.search = '?resumeSessionId=website';
     acpChatSessionActions.setSessionMetadata('website', {
@@ -356,29 +365,45 @@ describe('App Component - Brand New State', () => {
       working_dir: '/projects/payments',
     } as Session);
 
-    render(<AppInner />, { wrapper: AppInnerTestWrapper });
+    const { rerender, unmount } = render(<AppInner />, { wrapper: AppInnerTestWrapper });
 
     await waitFor(() => expect(mockElectron.reactReady).toHaveBeenCalled());
 
-    // Read the folder at shortcut time, including a change made since the render.
-    acpChatSessionActions.setSessionMetadata('website', {
-      id: 'website',
-      working_dir: '/projects/website/frontend',
-    } as Session);
-    const newChatHandler = mockElectron.on.mock.calls.find(
-      ([channel]) => channel === 'new-chat'
-    )?.[1];
-    newChatHandler?.({} as any);
+    for (let i = 0; i < 5; i++) {
+      for (const pathname of ['/recipes', '/settings', '/']) {
+        mockLocation = { state: null, pathname, search: '' };
+        mockUseNavigate.mockReturnValue(vi.fn());
+        rerender(<AppInner />);
+      }
+    }
 
-    expect(mockNavigate).toHaveBeenCalledWith('/', {
-      state: { workingDir: '/projects/website/frontend' },
+    const navigate = vi.fn();
+    mockUseNavigate.mockReturnValue(navigate);
+    mockLocation = { state: null, pathname: '/pair', search: '?resumeSessionId=payments' };
+    rerender(<AppInner />);
+    acpChatSessionActions.setSessionMetadata('payments', {
+      id: 'payments',
+      working_dir: '/projects/payments/frontend',
+    } as Session);
+
+    for (const channel of ['new-chat', 'set-view', 'set-initial-message']) {
+      expect(ipc.listenerCount(channel)).toBe(1);
+      expect(mockElectron.on.mock.calls.filter(([name]) => name === channel)).toHaveLength(1);
+    }
+
+    ipc.emit('new-chat', {});
+    expect(navigate).toHaveBeenCalledExactlyOnceWith('/', {
+      state: { workingDir: '/projects/payments/frontend' },
     });
     expect(acpChatSessionStore.getSnapshot('website')?.session?.working_dir).toBe(
-      '/projects/website/frontend'
+      '/projects/website'
     );
-    expect(acpChatSessionStore.getSnapshot('payments')?.session?.working_dir).toBe(
-      '/projects/payments'
-    );
+
+    ipc.emit('set-view', {}, 'settings', 'extensions');
+    expect(navigate).toHaveBeenLastCalledWith('/settings?section=extensions');
+
+    unmount();
+    expect(ipc.eventNames()).toEqual([]);
   });
 
   it('should reconnect ACP when the main process emits system-resume', async () => {

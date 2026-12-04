@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, type RefObject } from 'react';
+import { useEffect, useEffectEvent, useState, useRef, type RefObject } from 'react';
 import { IpcRendererEvent } from 'electron';
 import { HashRouter, Routes, Route, useNavigate, useLocation, useSearchParams } from 'react-router';
 import { ErrorUI } from './components/ErrorBoundary';
@@ -430,8 +430,7 @@ export function AppInner() {
 
   useEffect(() => {
     const handleSystemResume = () => reconnectAcpAfterSystemResume();
-    window.electron.on('system-resume', handleSystemResume);
-    return () => window.electron.off('system-resume', handleSystemResume);
+    return window.electron.on('system-resume', handleSystemResume);
   }, []);
 
   useEffect(() => {
@@ -516,45 +515,32 @@ export function AppInner() {
       console.error('Encountered a fatal error:', errorMessage);
       setFatalError(errorMessage);
     };
-    window.electron.on('fatal-error', handleFatalError);
-    return () => {
-      window.electron.off('fatal-error', handleFatalError);
-    };
+    return window.electron.on('fatal-error', handleFatalError);
   }, []);
 
-  useEffect(() => {
-    const handleSetView = (_event: IpcRendererEvent, ...args: unknown[]) => {
-      const newView = args[0] as View;
-      const section = args[1] as string | undefined;
+  const handleSetView = useEffectEvent((_event: IpcRendererEvent, ...args: unknown[]) => {
+    const newView = args[0] as View;
+    const section = args[1] as string | undefined;
 
-      if (section && newView === 'settings') {
-        navigate(`/settings?section=${section}`);
-      } else {
-        navigate(`/${newView}`);
-      }
-    };
+    if (section && newView === 'settings') {
+      navigate(`/settings?section=${section}`);
+    } else {
+      navigate(`/${newView}`);
+    }
+  });
 
-    window.electron.on('set-view', handleSetView);
-    return () => window.electron.off('set-view', handleSetView);
-  }, [navigate]);
+  const handleNewChat = useEffectEvent(() => {
+    if (location.pathname === '/') return;
 
-  useEffect(() => {
-    const handleNewChat = (_event: IpcRendererEvent, ..._args: unknown[]) => {
-      if (location.pathname === '/') return;
-
-      const sessionId =
-        location.pathname === '/pair'
-          ? new URLSearchParams(location.search).get('resumeSessionId')
-          : null;
-      const workingDir = sessionId
-        ? acpChatSessionStore.getSnapshot(sessionId)?.session?.working_dir
-        : undefined;
-      navigate('/', { state: { workingDir } });
-    };
-
-    window.electron.on('new-chat', handleNewChat);
-    return () => window.electron.off('new-chat', handleNewChat);
-  }, [navigate, location.pathname, location.search]);
+    const sessionId =
+      location.pathname === '/pair'
+        ? new URLSearchParams(location.search).get('resumeSessionId')
+        : null;
+    const workingDir = sessionId
+      ? acpChatSessionStore.getSnapshot(sessionId)?.session?.working_dir
+      : undefined;
+    navigate('/', { state: { workingDir } });
+  });
 
   useEffect(() => {
     const handleFocusInput = (_event: IpcRendererEvent, ..._args: unknown[]) => {
@@ -563,38 +549,42 @@ export function AppInner() {
         inputField.focus();
       }
     };
-    window.electron.on('focus-input', handleFocusInput);
-    return () => {
-      window.electron.off('focus-input', handleFocusInput);
-    };
+    return window.electron.on('focus-input', handleFocusInput);
   }, []);
 
   // Handle initial message from launcher
   const isProcessingRef = useRef(false);
 
-  useEffect(() => {
-    const handleSetInitialMessage = async (_event: IpcRendererEvent, ...args: unknown[]) => {
-      const initialMessage = args[0] as string;
-      const options = (args[1] as { noAutoSubmit?: boolean } | undefined) || {};
+  const handleSetInitialMessage = useEffectEvent((_event: IpcRendererEvent, ...args: unknown[]) => {
+    const initialMessage = args[0] as string;
+    const options = (args[1] as { noAutoSubmit?: boolean } | undefined) || {};
 
-      if (initialMessage && !isProcessingRef.current) {
-        isProcessingRef.current = true;
-        navigate('/pair', {
-          state: {
-            initialMessage: { msg: initialMessage, images: [] },
-            noAutoSubmit: options.noAutoSubmit,
-          },
-        });
-        setTimeout(() => {
-          isProcessingRef.current = false;
-        }, 1000);
-      }
-    };
-    window.electron.on('set-initial-message', handleSetInitialMessage);
+    if (initialMessage && !isProcessingRef.current) {
+      isProcessingRef.current = true;
+      navigate('/pair', {
+        state: {
+          initialMessage: { msg: initialMessage, images: [] },
+          noAutoSubmit: options.noAutoSubmit,
+        },
+      });
+      setTimeout(() => {
+        isProcessingRef.current = false;
+      }, 1000);
+    }
+  });
+
+  useEffect(() => {
+    const unsubscribeSetView = window.electron.on('set-view', (...args) => handleSetView(...args));
+    const unsubscribeNewChat = window.electron.on('new-chat', () => handleNewChat());
+    const unsubscribeInitialMessage = window.electron.on('set-initial-message', (...args) =>
+      handleSetInitialMessage(...args)
+    );
     return () => {
-      window.electron.off('set-initial-message', handleSetInitialMessage);
+      unsubscribeSetView();
+      unsubscribeNewChat();
+      unsubscribeInitialMessage();
     };
-  }, [navigate]);
+  }, []);
 
   useEffect(() => {
     return window.electron.onStartRecipe(async (payload) => {
