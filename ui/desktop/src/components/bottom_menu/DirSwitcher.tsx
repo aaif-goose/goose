@@ -310,10 +310,10 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        {/* Keep the hint off the prompt above the toolbar: open it below, and hide
-            it when there is no room and Radix flips it up. The picker shows the
-            full path. */}
-        <TooltipContent side="bottom" className="data-[side=top]:hidden">
+        {/* Keep the hint off the prompt above the toolbar: always open it below, even
+            without room there (Radix would flip it up over the text). The picker
+            shows the full path. */}
+        <TooltipContent side="bottom" avoidCollisions={false}>
           {workingDir}
         </TooltipContent>
       </Tooltip>
