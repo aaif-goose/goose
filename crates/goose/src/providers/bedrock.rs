@@ -744,9 +744,15 @@ impl BedrockProvider {
     }
 }
 
-/// Accumulation state for in-flight content blocks while consuming a
-/// `ConverseStream` response. Tool inputs and reasoning content arrive as
-/// fragments that only become a complete [`Message`] at `ContentBlockStop`.
+enum HeldStreamContent {
+    Message(Message),
+    UnresolvedToolCall {
+        id: String,
+        name: String,
+        input_json: String,
+    },
+}
+
 #[derive(Default)]
 struct StreamBlockState {
     /// content_block_index -> (tool_use_id, tool_name, accumulated input JSON)
@@ -755,6 +761,8 @@ struct StreamBlockState {
     reasoning_blocks: HashMap<i32, (String, String)>,
     /// content_block_index -> accumulated redacted (encrypted) reasoning bytes
     redacted_blocks: HashMap<i32, Vec<u8>>,
+    /// An unresolved tool block and later content, in stream order.
+    held_content: Vec<HeldStreamContent>,
     /// StopReason carried by the stream's MessageStop event, if seen
     stop_reason: Option<bedrock::StopReason>,
 }
@@ -772,8 +780,7 @@ fn is_model_output(event: &bedrock::ConverseStreamOutput) -> bool {
 ///
 /// Mirrors the delta-yield contract of
 /// `formats::anthropic::response_to_streaming_message`: text deltas yield
-/// immediately (token-level chunks); tool-use inputs and reasoning blocks
-/// accumulate in `state` until their `ContentBlockStop`.
+/// immediately until an empty or malformed tool input needs the final stop reason.
 fn process_stream_event(
     event: bedrock::ConverseStreamOutput,
     state: &mut StreamBlockState,
@@ -855,41 +862,41 @@ fn process_stream_event(
                 }
             }
             if let Some((id, name, input_json)) = state.tool_blocks.remove(&idx) {
-                // Parse the accumulated tool input. On failure, yield an
-                // error tool request (not a stream error) so the agent can
-                // report it back to the model — same behaviour as the
-                // Anthropic provider.
-                let tool_call = if input_json.trim().is_empty() {
-                    Ok(CallToolRequestParams::new(name)
-                        .with_arguments(object(serde_json::json!({}))))
-                } else {
-                    match serde_json::from_str::<Value>(&input_json) {
-                        Ok(parsed) => sanitize_json_unicode_tags(parsed)
+                match serde_json::from_str::<Value>(&input_json) {
+                    Ok(parsed) => {
+                        let tool_call = sanitize_json_unicode_tags(parsed)
                             .map(|arguments| {
                                 CallToolRequestParams::new(name).with_arguments(object(arguments))
                             })
                             .map_err(|error| {
                                 ErrorData::new(ErrorCode::INVALID_PARAMS, error.to_string(), None)
-                            }),
-                        Err(_) => Err(ErrorData::new(
-                            ErrorCode::INVALID_PARAMS,
-                            oi_kit_providers::json::truncation_error_message(&input_json)
-                                .unwrap_or_else(|| {
-                                    format!("Could not parse tool arguments: {}", input_json)
-                                }),
-                            None,
-                        )),
+                            });
+                        messages.push(
+                            Message::assistant()
+                                .with_tool_request(id, tool_call)
+                                .with_id(message_id),
+                        );
                     }
-                };
-                messages.push(
-                    Message::assistant()
-                        .with_tool_request(id, tool_call)
-                        .with_id(message_id),
-                );
+                    // Bedrock can send an empty input for either a valid no-arg call
+                    // or a tool call cut off by MaxTokens.
+                    Err(_) => {
+                        state
+                            .held_content
+                            .extend(messages.drain(..).map(HeldStreamContent::Message));
+                        state
+                            .held_content
+                            .push(HeldStreamContent::UnresolvedToolCall {
+                                id,
+                                name,
+                                input_json,
+                            });
+                    }
+                }
             }
         }
         bedrock::ConverseStreamOutput::MessageStop(ev) => {
             state.stop_reason = Some(ev.stop_reason);
+            messages = flush_held_content(state, message_id);
         }
         bedrock::ConverseStreamOutput::Metadata(ev) => {
             if let Some(u) = ev.usage {
@@ -901,7 +908,71 @@ fn process_stream_event(
         _ => {}
     }
 
+    if !state.held_content.is_empty() {
+        state
+            .held_content
+            .extend(messages.drain(..).map(HeldStreamContent::Message));
+    }
     (messages, usage)
+}
+
+fn flush_held_content(state: &mut StreamBlockState, message_id: &str) -> Vec<Message> {
+    let stop_reason = state.stop_reason.as_ref();
+    std::mem::take(&mut state.held_content)
+        .into_iter()
+        .map(|content| match content {
+            HeldStreamContent::Message(message) => message,
+            HeldStreamContent::UnresolvedToolCall {
+                id,
+                name,
+                input_json,
+            } => {
+                let tool_call = match stop_reason {
+                    Some(bedrock::StopReason::MaxTokens) => {
+                        Err(incomplete_tool_arguments_error(&input_json, true))
+                    }
+                    Some(_) if input_json.trim().is_empty() => Ok(CallToolRequestParams::new(name)
+                        .with_arguments(object(serde_json::json!({})))),
+                    None if input_json.trim().is_empty() => {
+                        Err(incomplete_tool_arguments_error(&input_json, false))
+                    }
+                    _ => Err(ErrorData::new(
+                        ErrorCode::INVALID_PARAMS,
+                        oi_kit_providers::json::truncation_error_message(&input_json)
+                            .unwrap_or_else(|| {
+                                format!("Could not parse tool arguments: {input_json}")
+                            }),
+                        None,
+                    )),
+                };
+                Message::assistant()
+                    .with_tool_request(id, tool_call)
+                    .with_id(message_id)
+            }
+        })
+        .collect()
+}
+
+fn incomplete_tool_arguments_error(input_json: &str, truncated_by_limit: bool) -> ErrorData {
+    let guidance = if truncated_by_limit {
+        "The model's response was truncated because it reached the output token limit while generating this tool call. \
+         Try increasing max_tokens for this provider or breaking the task into smaller steps."
+    } else {
+        "A tool call was not completed before the stream ended. \
+         Try resending your message or breaking the task into smaller steps."
+    };
+    let snippet_len = input_json.chars().count();
+    let tail: String = input_json
+        .chars()
+        .rev()
+        .take(80)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let message_text =
+        format!("{guidance}\nReceived {snippet_len} characters of arguments; cut off at: …{tail}");
+    ErrorData::new(ErrorCode::INVALID_PARAMS, message_text, None)
 }
 
 /// Flush tool blocks left open when the stream ended without their
@@ -918,26 +989,7 @@ fn flush_incomplete_tool_blocks(
     indices.sort_unstable();
     for index in indices {
         if let Some((id, _name, input_json)) = state.tool_blocks.remove(&index) {
-            let guidance = if truncated_by_limit {
-                "The model's response was truncated because it reached the output token limit while generating this tool call. \
-                 Try increasing max_tokens for this provider or breaking the task into smaller steps."
-            } else {
-                "A tool call was not completed before the stream ended. \
-                 Try resending your message or breaking the task into smaller steps."
-            };
-            let snippet_len = input_json.chars().count();
-            let tail: String = input_json
-                .chars()
-                .rev()
-                .take(80)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect();
-            let message_text = format!(
-                "{guidance}\nReceived {snippet_len} characters of arguments; cut off at: …{tail}"
-            );
-            let error = ErrorData::new(ErrorCode::INVALID_PARAMS, message_text, None);
+            let error = incomplete_tool_arguments_error(&input_json, truncated_by_limit);
             messages.push(
                 Message::assistant()
                     .with_tool_request(id, Err(error))
@@ -1181,13 +1233,16 @@ impl Provider for BedrockProvider {
                         )),
                     }
                 })?;
-                let Some(event) = event else { break };
-
-                if is_model_output(&event) {
-                    first_token_at.get_or_insert_with(chrono::Utc::now);
-                }
-
-                let (messages, usage) = process_stream_event(event, &mut state, &message_id);
+                let stream_ended = event.is_none();
+                let (messages, usage) = match event {
+                    Some(event) => {
+                        if is_model_output(&event) {
+                            first_token_at.get_or_insert_with(chrono::Utc::now);
+                        }
+                        process_stream_event(event, &mut state, &message_id)
+                    }
+                    None => (flush_held_content(&mut state, &message_id), None),
+                };
                 if let Some(usage) = usage {
                     final_usage = Some(ProviderUsage::new(model_name.clone(), usage));
                 }
@@ -1196,6 +1251,9 @@ impl Provider for BedrockProvider {
                         full_text.push_str(text);
                     }
                     yield (Some(message), None);
+                }
+                if stream_ended {
+                    break;
                 }
             }
 
@@ -1947,64 +2005,80 @@ mod tests {
     #[test]
     fn test_stream_tool_use_invalid_json_yields_error_request() {
         let mut state = StreamBlockState::default();
-
-        process_stream_event(
-            tool_start_event(0, "tool-2", "shell"),
-            &mut state,
-            TEST_MESSAGE_ID,
-        );
-        process_stream_event(
-            tool_delta_event(0, "this is {{{ not json"),
-            &mut state,
-            TEST_MESSAGE_ID,
-        );
+        stream_tool_call(&mut state, "{\"path\": \"/report.md\"");
 
         let (messages, _) = process_stream_event(stop_event(0), &mut state, TEST_MESSAGE_ID);
-        assert_eq!(messages.len(), 1);
+        assert!(messages.is_empty(), "wait for the stop reason");
+        let (messages, _) = process_stream_event(
+            delta_event(1, bedrock::ContentBlockDelta::Text("After the tool".into())),
+            &mut state,
+            TEST_MESSAGE_ID,
+        );
+        assert!(messages.is_empty(), "preserve content order");
+
+        let (messages, _) = process_stream_event(
+            message_stop(bedrock::StopReason::ToolUse),
+            &mut state,
+            TEST_MESSAGE_ID,
+        );
+        assert_eq!(messages.len(), 2);
         match &messages[0].content[0] {
             MessageContent::ToolRequest(req) => {
-                assert!(
-                    req.tool_call.is_err(),
-                    "unparseable input should yield an error tool request, not a stream failure"
-                );
+                let error = req.tool_call.as_ref().expect_err("input is malformed");
+                assert!(error.message.contains("malformed tool arguments"));
+                assert!(!error.message.contains("output token limit"));
             }
             other => panic!("expected ToolRequest, got {:?}", other),
         }
+        assert_eq!(messages[1].as_concat_text(), "After the tool");
     }
 
     #[test]
     fn test_stream_tool_use_truncated_json_reports_output_token_limit() {
-        // Live max_tokens cut-off on Bedrock: ContentBlockStop still arrives for
-        // the open block, so the truncation guidance has to come from this arm.
-        let mut state = StreamBlockState::default();
+        // Bedrock can close a truncated tool block with partial JSON or an empty delta.
+        for input in ["{\"path\": \"/report.md\"", ""] {
+            let mut state = StreamBlockState::default();
+            stream_tool_call(&mut state, input);
 
-        process_stream_event(
-            tool_start_event(0, "tool-4", "write_file"),
-            &mut state,
-            TEST_MESSAGE_ID,
-        );
-        process_stream_event(
-            tool_delta_event(0, "{\"path\": \"/report.md\""),
-            &mut state,
-            TEST_MESSAGE_ID,
-        );
+            let (messages, _) = process_stream_event(stop_event(0), &mut state, TEST_MESSAGE_ID);
+            assert!(messages.is_empty(), "wait for the stop reason");
+            let (messages, _) = process_stream_event(
+                message_stop(bedrock::StopReason::MaxTokens),
+                &mut state,
+                TEST_MESSAGE_ID,
+            );
+            assert_eq!(messages.len(), 1);
+            let MessageContent::ToolRequest(req) = &messages[0].content[0] else {
+                panic!("expected a tool request");
+            };
+            let error = req.tool_call.as_ref().expect_err("input was truncated");
+            assert!(error.message.contains("output token limit"));
+            assert!(error.message.contains("max_tokens"));
+            assert!(state.tool_blocks.is_empty());
+            assert!(state.held_content.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_stream_tool_use_empty_input_without_stop_reason_yields_error_request() {
+        let mut state = StreamBlockState::default();
+        stream_tool_call(&mut state, "");
 
         let (messages, _) = process_stream_event(stop_event(0), &mut state, TEST_MESSAGE_ID);
+        assert!(messages.is_empty());
+        let messages = flush_held_content(&mut state, TEST_MESSAGE_ID);
         assert_eq!(messages.len(), 1);
-        match &messages[0].content[0] {
-            MessageContent::ToolRequest(req) => {
-                let err = req
-                    .tool_call
-                    .as_ref()
-                    .expect_err("truncated input should yield an error tool request");
-                assert!(
-                    err.message.contains("output token limit"),
-                    "truncated tool arguments should carry the token-limit guidance, got: {}",
-                    err.message
-                );
-            }
-            other => panic!("expected ToolRequest, got {:?}", other),
-        }
+        let MessageContent::ToolRequest(req) = &messages[0].content[0] else {
+            panic!("expected a tool request");
+        };
+        let error = req
+            .tool_call
+            .as_ref()
+            .expect_err("stream ended prematurely");
+        assert!(error
+            .message
+            .contains("not completed before the stream ended"));
+        assert!(!error.message.contains("output token limit"));
     }
 
     #[test]
@@ -2019,6 +2093,12 @@ mod tests {
         // No input deltas at all — some tools take no arguments.
 
         let (messages, _) = process_stream_event(stop_event(0), &mut state, TEST_MESSAGE_ID);
+        assert!(messages.is_empty(), "wait for the stop reason");
+        let (messages, _) = process_stream_event(
+            message_stop(bedrock::StopReason::ToolUse),
+            &mut state,
+            TEST_MESSAGE_ID,
+        );
         assert_eq!(messages.len(), 1);
         match &messages[0].content[0] {
             MessageContent::ToolRequest(req) => {
@@ -2027,6 +2107,7 @@ mod tests {
                     .as_ref()
                     .expect("empty input should parse as {}");
                 assert_eq!(call.name.to_string(), "list_files");
+                assert_eq!(call.arguments, Some(object(serde_json::json!({}))));
             }
             other => panic!("expected ToolRequest, got {:?}", other),
         }
@@ -2203,6 +2284,13 @@ mod tests {
             TEST_MESSAGE_ID,
         );
         let (messages, _) = process_stream_event(stop_event(1), &mut state, TEST_MESSAGE_ID);
+        assert!(messages.is_empty());
+
+        let (messages, _) = process_stream_event(
+            message_stop(bedrock::StopReason::ToolUse),
+            &mut state,
+            TEST_MESSAGE_ID,
+        );
         assert_eq!(
             messages[0].id.as_deref(),
             Some(TEST_MESSAGE_ID),
