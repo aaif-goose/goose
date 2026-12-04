@@ -132,6 +132,8 @@ async function getConnection(): Promise<AcpConnection> {
   return pendingConnection;
 }
 
+export { getConnection as getAcpConnection };
+
 async function openConnection(generation: number): Promise<AcpConnection> {
   const backend = await window.electron.getAcpConnectionInfo();
   if (!backend) {
