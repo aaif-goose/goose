@@ -2769,6 +2769,9 @@ async fn handle_default_session() -> Result<()> {
         configure_telemetry_consent_dialog()?;
     }
 
+    #[cfg(unix)]
+    crate::commands::tui::exec_nori().await?;
+
     let goose_mode = Config::global().get_goose_mode().unwrap_or_default();
     let session_id = get_or_create_session_id(None, false, false, goose_mode).await?;
 
