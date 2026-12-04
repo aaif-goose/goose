@@ -171,6 +171,47 @@ describe('ToolCallWithResponse live output', () => {
       'allow_once'
     );
   });
+
+  it.each([undefined, 'Security warning'])(
+    'shows the resolved write path and keeps the ordinary approval choices when the notice is %s',
+    (prompt) => {
+      const directory = '/workspace/resolved/a very long directory name that must stay visible';
+      const path = `${directory}/note\u200e.txt`;
+      render(
+        <ToolCallWithResponse
+          sessionId="session-1"
+          isCancelledMessage={false}
+          toolRequest={{
+            ...toolRequest,
+            toolCall: {
+              status: 'success',
+              value: { name: 'write', arguments: { path: 'alias/note.txt', content: 'notes' } },
+            },
+          }}
+          isPendingApproval
+          confirmationContent={{
+            id: 'tool-1',
+            generation: 'write-generation',
+            toolName: 'write',
+            arguments: { path, content: 'notes' },
+            prompt,
+          }}
+        />,
+        { wrapper: IntlTestWrapper }
+      );
+
+      expect(
+        screen.getByText(`"${directory}/note\\u200e.txt"`, { selector: 'code' })
+      ).toBeVisible();
+      const alwaysAllow = screen.queryByRole('button', { name: 'Always Allow' });
+      if (prompt) {
+        expect(screen.getByText(prompt)).toBeVisible();
+        expect(alwaysAllow).not.toBeInTheDocument();
+      } else {
+        expect(alwaysAllow).toBeVisible();
+      }
+    }
+  );
 });
 
 describe('Code Mode execution history', () => {

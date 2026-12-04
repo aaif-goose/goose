@@ -1,6 +1,7 @@
 import type { ActionRequired } from '../types/message';
 import { defineMessages, useIntl } from '../i18n';
 import { snakeToTitleCase } from '../utils';
+import { escapeBidiControls } from '../utils/textDirection';
 import ToolApprovalButtons from './ToolApprovalButtons';
 import { ToolCallArguments, type ToolCallArgumentValue } from './ToolCallArguments';
 
@@ -38,6 +39,11 @@ export default function ToolConfirmation({
   const data = actionRequiredContent.data as ToolConfirmationData;
   const { generation, id, toolName, arguments: toolArguments, prompt } = data;
   const displayName = formatToolName(toolName);
+  const { path, ...otherArguments } = toolArguments;
+  const approvedPath =
+    toolName === 'write' && typeof path === 'string'
+      ? escapeBidiControls(JSON.stringify(path))
+      : undefined;
 
   return (
     <div className="goose-message-content bg-background-primary border border-border-primary rounded-2xl overflow-hidden">
@@ -48,7 +54,19 @@ export default function ToolConfirmation({
       </div>
       <div className="px-4 pb-2">
         {prompt && <div className="py-2 text-sm text-amber-600 dark:text-amber-400">{prompt}</div>}
-        <ToolCallArguments args={toolArguments as Record<string, ToolCallArgumentValue>} />
+        {approvedPath !== undefined && (
+          <code dir="ltr" className="block pt-2 break-all text-xs">
+            {approvedPath}
+          </code>
+        )}
+        <ToolCallArguments
+          args={
+            (approvedPath === undefined ? toolArguments : otherArguments) as Record<
+              string,
+              ToolCallArgumentValue
+            >
+          }
+        />
         <ToolApprovalButtons
           data={{ generation, id, toolName, prompt: prompt ?? undefined, sessionId, isClicked }}
         />

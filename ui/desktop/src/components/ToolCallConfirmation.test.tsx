@@ -58,4 +58,27 @@ describe('ToolCallConfirmation', () => {
     expect(screen.getByText(securityPrompt)).toBeInTheDocument();
     expect(screen.getByTestId('approval-buttons')).toBeInTheDocument();
   });
+
+  it('shows the full resolved write path with direction controls escaped', () => {
+    const directory = '/workspace/resolved/a very long directory name that must stay visible';
+    render(
+      <ToolCallConfirmation
+        sessionId="session-1"
+        isClicked={false}
+        actionRequiredContent={{
+          type: 'actionRequired',
+          data: {
+            actionType: 'toolConfirmation',
+            id: 'write-1',
+            toolName: 'write',
+            arguments: { path: `${directory}/note\u200e.txt`, content: 'notes' },
+          },
+        }}
+      />,
+      { wrapper: IntlTestWrapper }
+    );
+
+    expect(screen.getByText(`"${directory}/note\\u200e.txt"`, { selector: 'code' })).toBeVisible();
+    expect(screen.getByText('notes')).toBeVisible();
+  });
 });
