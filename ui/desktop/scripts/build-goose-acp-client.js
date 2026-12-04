@@ -126,11 +126,14 @@ function stalenessReason() {
 async function buildAcpClient() {
   const args = ['--filter', '@aaif/goose-acp-client', 'run', 'build'];
   const options = { cwd: desktopRoot };
-  // Invoking pnpm's JS entry point directly preserves paths containing spaces on Windows.
+  // Invoking pnpm's JS entry point directly preserves paths containing spaces on Windows. Only
+  // reuse npm_execpath when it is pnpm's (bin/pnpm.cjs under corepack or `npm i -g pnpm`): under
+  // `npm run` it is npm-cli.js, which would reject pnpm's arguments. A native pnpm binary
+  // (standalone @pnpm/exe, hermit) is not a script node can run, so it takes the PATH fallback.
   const execPath = process.env.npm_execpath;
   let result;
   try {
-    if (execPath && /\.[cm]?js$/.test(execPath) && fs.existsSync(execPath)) {
+    if (execPath && /^pnpm\.[cm]?js$/.test(path.basename(execPath)) && fs.existsSync(execPath)) {
       result = await runLocked(process.execPath, [execPath, ...args], options);
     } else {
       // Windows needs a shell for pnpm.cmd; the command and arguments here are fixed.

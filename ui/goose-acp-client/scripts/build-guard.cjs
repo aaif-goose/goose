@@ -51,18 +51,51 @@ function signalAlive(target) {
   }
 }
 
+// The fields of a /proc/<pid>/stat line after the command name, from state on: [state, ppid,
+// pgrp, ...]. The name is in parentheses and can itself contain spaces and parentheses.
+function statFields(line) {
+  return line.slice(line.lastIndexOf(")") + 2).split(" ");
+}
+
+const exited = (fields) => fields[0] === "Z" || fields[0] === "X";
+
+// A zombie still answers a signal probe but can no longer write, and under a PID 1 that does not
+// reap orphans (some containers) it never goes away. So on Linux a probed pid or group counts only
+// if it has a member that is not a zombie. Where /proc cannot be read, the probe stands.
+function notZombie(target) {
+  if (process.platform !== "linux") return true;
+  const fieldsOf = (pid) =>
+    statFields(fs.readFileSync(`/proc/${pid}/stat`, "utf8"));
+  try {
+    if (target > 0) return !exited(fieldsOf(target));
+    const pids = fs.readdirSync("/proc").filter((entry) => /^\d+$/.test(entry));
+    if (!pids.length) return true;
+    return pids.some((pid) => {
+      try {
+        const fields = fieldsOf(pid);
+        return Number(fields[2]) === -target && !exited(fields);
+      } catch {
+        return false; // Exited since the listing.
+      }
+    });
+  } catch {
+    return true;
+  }
+}
+
+const alive = (target) => signalAlive(target) && notZombie(target);
+
 // Processes that could still write: the holder, every process in its groups, its direct children.
 function liveMembers(record) {
   const live = [];
-  if (Number.isInteger(record.pid) && signalAlive(record.pid))
+  if (Number.isInteger(record.pid) && alive(record.pid))
     live.push(`pid ${record.pid}`);
   for (const group of record.groups ?? []) {
-    if (Number.isInteger(group) && signalAlive(-group))
+    if (Number.isInteger(group) && alive(-group))
       live.push(`process group ${group}`);
   }
   for (const child of record.children ?? []) {
-    if (Number.isInteger(child) && signalAlive(child))
-      live.push(`pid ${child}`);
+    if (Number.isInteger(child) && alive(child)) live.push(`pid ${child}`);
   }
   return live;
 }
