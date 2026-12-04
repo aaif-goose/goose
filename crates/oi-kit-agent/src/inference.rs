@@ -310,14 +310,20 @@ fn messages_for_provider(
         .collect()
 }
 
-/// Signed reasoning only verifies with the provider account that produced it.
-fn drop_foreign_signed_thinking(messages: &mut [Message], provider: &str) {
+/// A gateway provider can serve several models, so the provider name alone does
+/// not identify who produced a reply.
+fn produced_by(inference: &InferenceMetadata, provider: &str, model: &str) -> bool {
+    inference.provider == provider && inference.requested_model == model
+}
+
+/// Signed reasoning only verifies with the provider account and model that produced it.
+fn drop_foreign_signed_thinking(messages: &mut [Message], provider: &str, model: &str) {
     for message in messages {
         if message
             .metadata
             .inference
             .as_ref()
-            .is_some_and(|inference| inference.provider != provider)
+            .is_some_and(|inference| !produced_by(inference, provider, model))
         {
             message.content.retain(|content| match content {
                 MessageContent::Thinking(thinking) => thinking.signature.is_empty(),
@@ -331,13 +337,14 @@ fn drop_foreign_signed_thinking(messages: &mut [Message], provider: &str) {
 fn latest_provider_session_id<'a>(
     conversation: &'a Conversation,
     provider: &str,
+    model: &str,
 ) -> Option<&'a str> {
     conversation
         .messages()
         .iter()
         .rev()
         .find_map(|message| message.metadata.inference.as_ref())
-        .filter(|inference| inference.provider == provider)
+        .filter(|inference| produced_by(inference, provider, model))
         .and_then(|inference| inference.provider_session_id.as_deref())
 }
 
@@ -534,8 +541,11 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
             self.output().additional_messages = additional_messages;
 
             let provider_name = self.provider.get_name();
-            drop_foreign_signed_thinking(&mut messages_for_provider, provider_name);
-            if let Some(session_id) = latest_provider_session_id(conversation, provider_name) {
+            let model_name = model_config.model_name.as_str();
+            drop_foreign_signed_thinking(&mut messages_for_provider, provider_name, model_name);
+            if let Some(session_id) =
+                latest_provider_session_id(conversation, provider_name, model_name)
+            {
                 if let Err(error) = self.provider.resume(session_id).await {
                     tracing::warn!(
                         provider = provider_name,
@@ -673,13 +683,71 @@ mod tests {
         ]);
 
         assert_eq!(
-            latest_provider_session_id(&conversation, "provider-b"),
+            latest_provider_session_id(&conversation, "provider-b", "model"),
             Some("session-b")
         );
         assert_eq!(
-            latest_provider_session_id(&conversation, "provider-a"),
+            latest_provider_session_id(&conversation, "provider-a", "model"),
             None
         );
+    }
+
+    fn inference(provider: &str, model: &str, session_id: &str) -> InferenceMetadata {
+        InferenceMetadata {
+            provider: provider.to_string(),
+            requested_model: model.to_string(),
+            resolved_model: None,
+            provider_session_id: Some(session_id.to_string()),
+        }
+    }
+
+    #[test]
+    fn provider_session_id_is_not_resumed_for_another_model_on_the_same_provider() {
+        let conversation = Conversation::new_unvalidated([Message::assistant()
+            .with_inference(inference("databricks_v2", "claude-opus", "opus-session"))]);
+
+        assert_eq!(
+            latest_provider_session_id(&conversation, "databricks_v2", "claude-opus"),
+            Some("opus-session")
+        );
+        assert_eq!(
+            latest_provider_session_id(&conversation, "databricks_v2", "kimi-k3"),
+            None
+        );
+    }
+
+    fn thinking_reply(model: &str) -> Message {
+        Message::assistant()
+            .with_content(MessageContent::thinking("opus reasoning", "opus-signature"))
+            .with_content(MessageContent::redacted_thinking("opus-redacted"))
+            .with_content(MessageContent::thinking("unsigned reasoning", ""))
+            .with_text("answer")
+            .with_inference(inference("databricks_v2", model, "session"))
+    }
+
+    #[test]
+    fn signed_thinking_is_dropped_when_switching_models_on_the_same_provider() {
+        let mut messages = vec![thinking_reply("claude-opus")];
+
+        drop_foreign_signed_thinking(&mut messages, "databricks_v2", "kimi-k3");
+
+        assert_eq!(
+            messages[0].content,
+            vec![
+                MessageContent::thinking("unsigned reasoning", ""),
+                MessageContent::text("answer"),
+            ]
+        );
+    }
+
+    #[test]
+    fn signed_thinking_is_kept_for_the_model_that_produced_it() {
+        let mut messages = vec![thinking_reply("claude-opus")];
+        let original = messages[0].content.clone();
+
+        drop_foreign_signed_thinking(&mut messages, "databricks_v2", "claude-opus");
+
+        assert_eq!(messages[0].content, original);
     }
 
     #[test]
