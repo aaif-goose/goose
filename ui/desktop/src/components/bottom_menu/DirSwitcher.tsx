@@ -67,10 +67,7 @@ const splitDirPath = (dir: string): { name: string; parent: string } => {
   return { name, parent };
 };
 
-const DirNameLabel: React.FC<{ dir: string; showFullPath?: boolean }> = ({
-  dir,
-  showFullPath = false,
-}) => {
+const DirNameLabel: React.FC<{ dir: string; showFullPath: boolean }> = ({ dir, showFullPath }) => {
   const { name, parent } = splitDirPath(dir);
   return (
     <div className="flex flex-col min-w-0 flex-1">
@@ -233,7 +230,7 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
               onSelect={() => void window.electron.openDirectoryInExplorer(workingDir)}
             >
               <FolderOpen className="mr-2 h-4 w-4 flex-shrink-0" />
-              <DirNameLabel dir={workingDir} showFullPath />
+              <DirNameLabel dir={workingDir} showFullPath={true} />
               <Check className="ml-auto h-4 w-4 flex-shrink-0" />
             </DropdownMenuItem>
 
@@ -271,7 +268,7 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
                   onSelect={() => void handleSelectDirectory(dir)}
                 >
                   <GitBranch className="mr-2 h-4 w-4 flex-shrink-0" />
-                  <DirNameLabel dir={dir} />
+                  <DirNameLabel dir={dir} showFullPath={false} />
                 </DropdownMenuItem>
               ))
             ) : (
@@ -291,7 +288,7 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
                     onSelect={() => void handleSelectDirectory(dir)}
                   >
                     <FolderDot className="mr-2 h-4 w-4 flex-shrink-0" />
-                    <DirNameLabel dir={dir} />
+                    <DirNameLabel dir={dir} showFullPath={false} />
                   </DropdownMenuItem>
                 ))}
               </>
