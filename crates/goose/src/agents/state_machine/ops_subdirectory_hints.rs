@@ -13,7 +13,8 @@ use async_trait::async_trait;
 use oi_kit_providers::conversation::unanswered_tool_requests;
 
 use crate::agents::state_machine::{
-    applied, not_applicable, Emitter, GooseEffect, Operation, OperationResult,
+    applied, messages_since_kickoff, not_applicable, Emitter, GooseEffect, Operation,
+    OperationResult,
 };
 use crate::conversation::message::{Message, MessageContent, MessageMetadata};
 use crate::conversation::Conversation;
@@ -52,12 +53,15 @@ impl Operation<Session, GooseEffect> for SubdirectoryHintOperation {
         conversation: &Conversation,
         emit: &Emitter,
     ) -> Result<OperationResult<GooseEffect>> {
-        // Wait until all pending tool calls have their responses so a hint
-        // carrier never splits an active tool-call/tool-response pair.
-        if unanswered_tool_requests(conversation.messages())
-            .next()
-            .is_some()
-        {
+        if oi_kit_agent::compaction::awaits_compaction_reply(conversation) {
+            return not_applicable();
+        }
+
+        // Wait until all pending tool calls in the active turn have their
+        // responses so a hint carrier never splits an active tool pair, while
+        // ignoring orphaned requests from earlier kickoffs.
+        let turn_messages = messages_since_kickoff(conversation)?;
+        if unanswered_tool_requests(turn_messages).next().is_some() {
             return not_applicable();
         }
 
@@ -92,6 +96,7 @@ impl Operation<Session, GooseEffect> for SubdirectoryHintOperation {
                 let mut msg = Message::user()
                     .with_text(content)
                     .with_metadata(MessageMetadata::agent_only());
+                msg.metadata.turn_context = true;
                 msg.metadata.set_operation_note(
                     OPERATION_NAME,
                     HINT_KEY_NOTE,
@@ -141,15 +146,17 @@ mod tests {
         let emit = Emitter::new(tx, tokio_util::sync::CancellationToken::new());
         let op = SubdirectoryHintOperation;
 
+        let kickoff = Message::user().with_text("read nested/lib.rs");
         // While tool request is unanswered, do not inject yet.
-        let pending_conv = Conversation::new_unvalidated([tool_req.clone()]);
+        let pending_conv = Conversation::new_unvalidated([kickoff.clone(), tool_req.clone()]);
         assert!(matches!(
             op.run(&session, &pending_conv, &emit).await.unwrap(),
             OperationResult::NotApplicable
         ));
 
         // Once tool response is present, emit exactly one agent-only hint message.
-        let answered_conv = Conversation::new_unvalidated([tool_req.clone(), tool_resp.clone()]);
+        let answered_conv =
+            Conversation::new_unvalidated([kickoff.clone(), tool_req.clone(), tool_resp.clone()]);
         let OperationResult::Applied(step) = op.run(&session, &answered_conv, &emit).await.unwrap()
         else {
             panic!("expected SubdirectoryHintOperation to apply");
@@ -163,12 +170,82 @@ mod tests {
         };
         assert!(carrier.is_agent_visible());
         assert!(!carrier.is_user_visible());
+        assert!(carrier.is_turn_context());
         assert!(carrier.as_concat_text().contains("nested directory rule"));
 
         // Simulating a resumed session with the persisted conversation: must not re-inject.
-        let resumed_conv = Conversation::new_unvalidated([tool_req, tool_resp, carrier.clone()]);
+        let resumed_conv =
+            Conversation::new_unvalidated([kickoff, tool_req, tool_resp, carrier.clone()]);
         assert!(matches!(
             op.run(&session, &resumed_conv, &emit).await.unwrap(),
+            OperationResult::NotApplicable
+        ));
+    }
+
+    #[tokio::test]
+    async fn defers_hints_while_awaiting_compaction_reply_and_ignores_stale_orphans() {
+        let temp_dir = TempDir::new().unwrap();
+        let root = temp_dir.path().to_path_buf();
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join(GOOSE_HINTS_FILENAME), "nested directory rule").unwrap();
+
+        let session = Session {
+            working_dir: root,
+            ..Session::default()
+        };
+        let mut args = serde_json::Map::new();
+        args.insert(
+            "path".to_string(),
+            serde_json::Value::String("nested/lib.rs".to_string()),
+        );
+        let stale_orphan_req = Message::assistant().with_tool_request(
+            "stale-orphan",
+            Ok(CallToolRequestParams::new("view").with_arguments(serde_json::Map::new())),
+        );
+        let kickoff = Message::user().with_text("new turn");
+        let tool_req = Message::assistant().with_tool_request(
+            "call-1",
+            Ok(CallToolRequestParams::new("view").with_arguments(args)),
+        );
+        let tool_resp = Message::user().with_tool_response(
+            "call-1",
+            Ok(CallToolResult::success(vec![ContentBlock::text("ok")])),
+        );
+
+        let op = SubdirectoryHintOperation;
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let emit = Emitter::new(tx, tokio_util::sync::CancellationToken::new());
+
+        // Stale orphan from an earlier kickoff must not block hint delivery in the active turn.
+        let conv_with_stale_orphan = Conversation::new_unvalidated([
+            stale_orphan_req.clone(),
+            kickoff.clone(),
+            tool_req.clone(),
+            tool_resp.clone(),
+        ]);
+        assert!(matches!(
+            op.run(&session, &conv_with_stale_orphan, &emit)
+                .await
+                .unwrap(),
+            OperationResult::Applied(_)
+        ));
+
+        // An in-band compaction request awaiting a reply must defer hint delivery.
+        let mut compaction_req = Message::user()
+            .with_text("summarize")
+            .with_metadata(MessageMetadata::agent_only());
+        compaction_req.metadata.set_operation_note(
+            "compaction",
+            "request",
+            serde_json::Value::Bool(true),
+        );
+        let conv_awaiting_compaction =
+            Conversation::new_unvalidated([kickoff, tool_req, tool_resp, compaction_req]);
+        assert!(matches!(
+            op.run(&session, &conv_awaiting_compaction, &emit)
+                .await
+                .unwrap(),
             OperationResult::NotApplicable
         ));
     }

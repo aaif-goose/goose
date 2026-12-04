@@ -186,7 +186,6 @@ pub(crate) fn build_state_machine(
             Arc::clone(&services),
             Arc::clone(&tool_snapshot),
         )),
-        Arc::new(SubdirectoryHintOperation),
         Arc::new(McpPromptOperation::new(
             Arc::clone(&services),
             Arc::clone(&tool_snapshot),
@@ -211,6 +210,7 @@ pub(crate) fn build_state_machine(
             ),
         ),
         Arc::new(SteerOperation::new(steer_queue)),
+        Arc::new(SubdirectoryHintOperation),
         Arc::new(ToolPairCompactionOperation::new(
             provider.clone(),
             model_config.clone(),
