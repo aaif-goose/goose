@@ -2414,6 +2414,15 @@
   "navigationPanel.noChats": {
     "defaultMessage": "कोई हालिया चैट नहीं"
   },
+  "navigationPanel.projectCostPartial": {
+    "defaultMessage": "कम से कम {cost} — {total, number} में से {known, number} सत्रों की लागत का डेटा उपलब्ध है"
+  },
+  "navigationPanel.projectCostTotal": {
+    "defaultMessage": "{total, number} सत्रों की कुल लागत {cost}"
+  },
+  "navigationPanel.projectCostUnavailable": {
+    "defaultMessage": "लागत उपलब्ध नहीं है"
+  },
   "navigationPanel.statusError": {
     "defaultMessage": "त्रुटि"
   },

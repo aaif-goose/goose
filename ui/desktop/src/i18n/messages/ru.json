@@ -2414,6 +2414,15 @@
   "navigationPanel.noChats": {
     "defaultMessage": "Нет недавних чатов"
   },
+  "navigationPanel.projectCostPartial": {
+    "defaultMessage": "Не менее {cost} — данные о стоимости есть для {known, number} из {total, number} сеансов"
+  },
+  "navigationPanel.projectCostTotal": {
+    "defaultMessage": "Итого {cost} за {total, plural, one {# сеанс} few {# сеанса} many {# сеансов} other {# сеанса}}"
+  },
+  "navigationPanel.projectCostUnavailable": {
+    "defaultMessage": "Данные о стоимости недоступны"
+  },
   "navigationPanel.statusError": {
     "defaultMessage": "Ошибка"
   },
