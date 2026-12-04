@@ -454,6 +454,48 @@ async fn multiple_tool_calls_are_paired_and_executed_once() -> Result<()> {
 }
 
 #[tokio::test]
+async fn tool_call_ids_reused_by_a_later_reply_still_run() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    api.on("add in two batches")
+        .calls([("shell:0", ADD, value(1)), ("shell:1", ADD, value(2))])
+        .times(1);
+    api.on("result: 3")
+        .calls([("shell:0", ADD, value(10)), ("shell:1", ADD, value(20))])
+        .times(1);
+    api.on("result: 33").reply("done");
+
+    let result = pipeline.run(["add in two batches"]).await?;
+
+    result.assert_message(-1, Agent, "done");
+    assert_eq!(pipeline.calculator_total(), 33);
+    assert!(api.calls().last().unwrap().answers_every_tool_call_next());
+
+    let conversation = result.session.conversation.unwrap_or_default();
+    let request_ids = conversation
+        .messages()
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(MessageContent::as_tool_request)
+        .map(|request| request.id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        request_ids,
+        ["shell:0", "shell:1", "shell:0_1", "shell:1_1"]
+    );
+    let mut response_ids = conversation
+        .messages()
+        .iter()
+        .flat_map(Message::get_tool_response_ids)
+        .collect::<Vec<_>>();
+    response_ids.sort();
+    let mut sorted_request_ids = request_ids.clone();
+    sorted_request_ids.sort();
+    assert_eq!(response_ids, sorted_request_ids);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn approvals_and_per_tool_permissions() -> Result<()> {
     let (pipeline, api) = test_pipeline().await?;
     let pipeline = pipeline.with_goose_mode(GooseMode::Approve).await;

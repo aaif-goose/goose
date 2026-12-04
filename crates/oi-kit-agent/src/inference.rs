@@ -261,6 +261,34 @@ fn unadvertised_tool_responses(
     (!tool_responses.content.is_empty()).then_some(tool_responses)
 }
 
+fn session_tool_call_ids(conversation: &Conversation) -> HashSet<String> {
+    conversation
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(|content| match content {
+            MessageContent::ToolRequest(request) => Some(request.id.clone()),
+            MessageContent::ToolResponse(response) => Some(response.id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Some providers number tool calls per reply, so a later reply can reuse an
+/// id from an earlier one. Everything that pairs requests with responses keys
+/// on the id, so a reused id makes the new call look answered already. Rename
+/// only on collision, appending characters every provider accepts in an id.
+/// Externally executed calls keep the provider's id: their responses and
+/// permission requests arrive under it.
+fn unused_tool_call_id(id: &str, used: &HashSet<String>) -> String {
+    if !used.contains(id) {
+        return id.to_string();
+    }
+    (1..)
+        .map(|suffix| format!("{id}_{suffix}"))
+        .find(|candidate| !used.contains(candidate))
+        .expect("an unused suffix exists")
+}
+
 #[derive(Default)]
 struct InferenceOutput {
     accumulator: Conversation,
@@ -591,6 +619,7 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
             });
 
             let mut tool_request_ids = HashSet::new();
+            let mut session_tool_call_ids = session_tool_call_ids(conversation);
             while let Some(result) = stream.next().await {
                 let (msg_opt, usage_opt) = match result {
                     Ok(chunk) => chunk,
@@ -614,9 +643,17 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                     if let Some(inference) = &inference {
                         chunk = chunk.with_inference_if_assistant(inference.clone());
                     }
-                    chunk.content.retain(|content| match content {
+                    chunk.content.retain_mut(|content| match content {
                         MessageContent::ToolRequest(request) => {
-                            tool_request_ids.insert(request.id.clone())
+                            if !tool_request_ids.insert(request.id.clone()) {
+                                return false;
+                            }
+                            if !request.was_executed_externally() {
+                                request.id =
+                                    unused_tool_call_id(&request.id, &session_tool_call_ids);
+                            }
+                            session_tool_call_ids.insert(request.id.clone());
+                            true
                         }
                         _ => true,
                     });
@@ -654,6 +691,13 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colliding_tool_call_id_gets_the_first_unused_suffix() {
+        let used = HashSet::from(["shell:0".to_string(), "shell:0_1".to_string()]);
+        assert_eq!(unused_tool_call_id("shell:1", &used), "shell:1");
+        assert_eq!(unused_tool_call_id("shell:0", &used), "shell:0_2");
+    }
 
     #[test]
     fn provider_session_id_comes_only_from_latest_inference() {
