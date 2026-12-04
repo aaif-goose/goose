@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::RwLock;
 
 use crate::config::base::SecretUpdate;
 use crate::config::Config;
@@ -76,47 +75,54 @@ impl StoredPendingCodesValue {
 }
 
 pub struct PairingStore {
-    pairings: RwLock<HashMap<PlatformUser, PairingState>>,
+    config: &'static Config,
 }
 
 impl PairingStore {
     pub fn new() -> anyhow::Result<Self> {
-        let pairings = Self::load_pairings_from_config();
         Ok(Self {
-            pairings: RwLock::new(pairings),
+            config: Config::global(),
         })
     }
 
-    fn load_pairings_from_config() -> HashMap<PlatformUser, PairingState> {
-        let config = Config::global();
-        let entries: Vec<StoredPairing> = config.get_param(PAIRINGS_CONFIG_KEY).unwrap_or_default();
-        let mut map = HashMap::new();
-        for entry in entries {
-            let user = PlatformUser {
-                platform: entry.platform,
-                user_id: entry.user_id,
-                display_name: entry.display_name,
-            };
-            map.insert(user, entry.state);
-        }
-        map
+    fn load_pairings_from_config(config: &Config) -> HashMap<PlatformUser, PairingState> {
+        Self::pairings_from_entries(config.get_param(PAIRINGS_CONFIG_KEY).unwrap_or_default())
     }
 
-    fn save_pairings_to_config(
-        pairings: &HashMap<PlatformUser, PairingState>,
-    ) -> anyhow::Result<()> {
-        let entries: Vec<StoredPairing> = pairings
-            .iter()
-            .map(|(user, state)| StoredPairing {
-                platform: user.platform.clone(),
-                user_id: user.user_id.clone(),
-                display_name: user.display_name.clone(),
-                state: state.clone(),
+    fn pairings_from_entries(entries: Vec<StoredPairing>) -> HashMap<PlatformUser, PairingState> {
+        entries
+            .into_iter()
+            .map(|entry| {
+                let user = PlatformUser {
+                    platform: entry.platform,
+                    user_id: entry.user_id,
+                    display_name: entry.display_name,
+                };
+                (user, entry.state)
             })
-            .collect();
-        Config::global()
-            .set_param(PAIRINGS_CONFIG_KEY, &entries)
-            .map_err(|e| anyhow::anyhow!("failed to save gateway pairings: {}", e))
+            .collect()
+    }
+
+    fn update_pairings_in<T>(
+        config: &Config,
+        update: impl FnOnce(&mut HashMap<PlatformUser, PairingState>) -> T,
+    ) -> anyhow::Result<T> {
+        config.update_write_config(|values| {
+            let mut pairings =
+                Self::pairings_from_entries(config.param_for_update(values, PAIRINGS_CONFIG_KEY));
+            let result = update(&mut pairings);
+            let entries: Vec<StoredPairing> = pairings
+                .into_iter()
+                .map(|(user, state)| StoredPairing {
+                    platform: user.platform,
+                    user_id: user.user_id,
+                    display_name: user.display_name,
+                    state,
+                })
+                .collect();
+            values.insert(PAIRINGS_CONFIG_KEY.into(), serde_yaml::to_value(entries)?);
+            Ok(result)
+        })
     }
 
     fn migrate_pending_codes(config: &Config) -> anyhow::Result<()> {
@@ -231,23 +237,21 @@ impl PairingStore {
     }
 
     pub async fn get(&self, user: &PlatformUser) -> anyhow::Result<PairingState> {
-        let pairings = self.pairings.read().await;
-        Ok(pairings
-            .get(user)
-            .cloned()
+        Ok(Self::load_pairings_from_config(self.config)
+            .remove(user)
             .unwrap_or(PairingState::Unpaired))
     }
 
     pub async fn set(&self, user: &PlatformUser, state: PairingState) -> anyhow::Result<()> {
-        let mut pairings = self.pairings.write().await;
-        pairings.insert(user.clone(), state);
-        Self::save_pairings_to_config(&pairings)
+        Self::update_pairings_in(self.config, |pairings| {
+            pairings.insert(user.clone(), state);
+        })
     }
 
     pub async fn remove(&self, user: &PlatformUser) -> anyhow::Result<()> {
-        let mut pairings = self.pairings.write().await;
-        pairings.remove(user);
-        Self::save_pairings_to_config(&pairings)
+        Self::update_pairings_in(self.config, |pairings| {
+            pairings.remove(user);
+        })
     }
 
     pub async fn store_pending_code(
@@ -256,12 +260,12 @@ impl PairingStore {
         gateway_type: &str,
         expires_at: i64,
     ) -> anyhow::Result<()> {
-        Self::store_pending_code_in(Config::global(), code, gateway_type, expires_at)
+        Self::store_pending_code_in(self.config, code, gateway_type, expires_at)
     }
 
     pub async fn consume_pending_code(&self, code: &str) -> anyhow::Result<Option<String>> {
         let now = chrono::Utc::now().timestamp();
-        Self::consume_pending_code_in(Config::global(), code, now)
+        Self::consume_pending_code_in(self.config, code, now)
     }
 
     pub fn generate_code() -> String {
@@ -274,28 +278,26 @@ impl PairingStore {
     }
 
     pub async fn remove_all_for_platform(&self, platform: &str) -> anyhow::Result<usize> {
-        let mut pairings = self.pairings.write().await;
-        let before = pairings.len();
-        pairings.retain(|user, _| user.platform != platform);
-        let removed = before - pairings.len();
-        Self::save_pairings_to_config(&pairings)?;
-        Ok(removed)
+        Self::update_pairings_in(self.config, |pairings| {
+            let before = pairings.len();
+            pairings.retain(|user, _| user.platform != platform);
+            before - pairings.len()
+        })
     }
 
     pub async fn list_paired_users(
         &self,
         gateway_type: &str,
     ) -> anyhow::Result<Vec<(PlatformUser, String, i64)>> {
-        let pairings = self.pairings.read().await;
         let mut result = Vec::new();
-        for (user, state) in pairings.iter() {
+        for (user, state) in Self::load_pairings_from_config(self.config) {
             if user.platform == gateway_type {
                 if let PairingState::Paired {
                     session_id,
                     paired_at,
                 } = state
                 {
-                    result.push((user.clone(), session_id.clone(), *paired_at));
+                    result.push((user, session_id, paired_at));
                 }
             }
         }
@@ -324,6 +326,41 @@ mod tests {
         assert!(code
             .chars()
             .all(|c| "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".contains(c)));
+    }
+
+    #[test]
+    fn updating_pairings_does_not_restore_a_removed_user() -> anyhow::Result<()> {
+        let directory = TempDir::new()?;
+        let first_config = test_config(&directory);
+        let second_config = test_config(&directory);
+        let user = |user_id: &str| PlatformUser {
+            platform: "telegram".into(),
+            user_id: user_id.into(),
+            display_name: None,
+        };
+        let state = || PairingState::Paired {
+            session_id: "test-session".into(),
+            paired_at: 1,
+        };
+        let revoked = user("revoked");
+        let existing = user("existing");
+        let added = user("added");
+        PairingStore::update_pairings_in(&first_config, |pairings| {
+            pairings.insert(revoked.clone(), state());
+            pairings.insert(existing.clone(), state());
+        })?;
+        PairingStore::update_pairings_in(&second_config, |pairings| {
+            pairings.remove(&revoked);
+        })?;
+        PairingStore::update_pairings_in(&first_config, |pairings| {
+            pairings.insert(added.clone(), state());
+        })?;
+
+        let pairings = PairingStore::load_pairings_from_config(&test_config(&directory));
+        assert_eq!(pairings.len(), 2);
+        assert!(pairings.contains_key(&existing));
+        assert!(pairings.contains_key(&added));
+        Ok(())
     }
 
     #[test]
