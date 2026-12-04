@@ -533,7 +533,12 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
             .find(|message| message.is_agent_visible())
             .is_some_and(|message| message.metadata.hide_response);
 
+        // In-band compaction only exists on non-wasm targets (the compaction
+        // module is not compiled for wasm32); there the turn keeps the
+        // session's model config unchanged.
+        #[cfg(not(target_arch = "wasm32"))]
         let is_inband_compaction = crate::compaction::awaits_compaction_reply(conversation);
+        #[cfg(not(target_arch = "wasm32"))]
         let model_config = if is_inband_compaction {
             compaction_model_config(&self.model_config)
         } else {
@@ -542,6 +547,11 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                 .map(|effort| self.model_config.clone().with_thinking_effort(effort))
                 .unwrap_or_else(|| self.model_config.clone())
         };
+        #[cfg(target_arch = "wasm32")]
+        let model_config = session
+            .thinking_effort()
+            .map(|effort| self.model_config.clone().with_thinking_effort(effort))
+            .unwrap_or_else(|| self.model_config.clone());
         let span = inference_span(self.provider.as_ref(), &model_config);
 
         async {
