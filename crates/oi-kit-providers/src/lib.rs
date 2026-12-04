@@ -17,6 +17,8 @@ pub use oi_kit_provider_types::{
     goose_mode, images, json, model, permission, request_log, retry, thinking, utils,
 };
 pub mod browser_live_transport;
+#[cfg(all(feature = "chatgpt-codex", not(target_arch = "wasm32")))]
+pub mod chatgpt_codex;
 pub mod declarative;
 pub mod http_status;
 pub mod live;

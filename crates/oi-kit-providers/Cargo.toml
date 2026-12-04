@@ -13,6 +13,15 @@ workspace = true
 
 [features]
 default = []
+chatgpt-codex = [
+    "dep:axum",
+    "dep:image",
+    "dep:nanoid",
+    "dep:serde_urlencoded",
+    "dep:sha2",
+    "dep:v_htmlescape",
+    "dep:webbrowser",
+]
 local-inference = ["dep:oi-kit-local-inference"]
 local-inference-hf-hub = ["local-inference", "oi-kit-local-inference/hf-hub"]
 cuda = ["local-inference", "oi-kit-local-inference/cuda"]
@@ -56,6 +65,15 @@ pkcs8 = { version = "0.11", default-features = false, features = ["alloc", "std"
 sec1 = { version = "0.8", default-features = false, features = ["der", "std"], optional = true }
 include_dir = { workspace = true }
 reqwest-websocket = { version = "0.6", default-features = false, optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+axum = { workspace = true, optional = true }
+image = { version = "0.24.9", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
+nanoid = { version = "0.5", default-features = false, optional = true }
+serde_urlencoded = { version = "0.7.1", default-features = false, optional = true }
+sha2 = { workspace = true, optional = true }
+v_htmlescape = { version = "1.0", default-features = false, features = ["std"], optional = true }
+webbrowser = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }

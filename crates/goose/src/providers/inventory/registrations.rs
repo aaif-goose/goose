@@ -6,7 +6,7 @@ use crate::config::{self, Config};
 use crate::providers::acp_tooling::{acp_adapter_installed, resolved_acp_command};
 use crate::providers::amp_acp::{AMP_ACP_BINARY, AMP_ACP_PROVIDER_NAME};
 use crate::providers::base::ProviderDescriptor;
-use crate::providers::chatgpt_codex::TokenCache as ChatGptCodexTokenCache;
+use crate::providers::chatgpt_codex::token_cache as chatgpt_codex_token_cache;
 use crate::providers::claude_acp::{CLAUDE_ACP_BINARY, CLAUDE_ACP_PROVIDER_NAME};
 use crate::providers::codex_acp::CODEX_ACP_PROVIDER_NAME;
 use crate::providers::copilot_acp::{COPILOT_ACP_BINARY, COPILOT_ACP_PROVIDER_NAME};
@@ -210,7 +210,7 @@ pub fn chatgpt_codex_inventory() -> InventoryRegistration {
         identity: default_inventory_identity_resolver(),
         configured: None,
     }
-    .with_configured(|| ChatGptCodexTokenCache::new().has_token())
+    .with_configured(|| chatgpt_codex_token_cache().has_token())
 }
 
 pub fn gemini_oauth_inventory() -> InventoryRegistration {
