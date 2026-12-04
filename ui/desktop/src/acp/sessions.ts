@@ -6,13 +6,18 @@ import {
   type NewSessionRequest,
   type SessionInfo,
 } from '@agentclientprotocol/sdk/unstable';
-import type { GooseExtension, SessionExportFormat } from '@aaif/goose-acp-client';
+import type {
+  GooseExtension,
+  SessionCostAggregateGroup,
+  SessionExportFormat,
+} from '@aaif/goose-acp-client';
 import { getAcpClient } from './acpConnection';
 import type { ExtensionLoadResult } from '../types/extensions';
 import type { Session } from '../types/session';
 import type { Recipe } from '../recipe';
 
 interface GooseSessionInfoMeta {
+  workingDirectoryGroupKey?: string;
   messageCount?: number;
   createdAt?: string;
   lastMessageAt?: string;
@@ -30,6 +35,7 @@ export interface SessionListItem {
   id: string;
   name: string;
   workingDir: string;
+  workingDirectoryGroupKey?: string;
   updatedAt: string;
   messageCount: number;
   lastMessageAt?: string;
@@ -96,6 +102,7 @@ export function sessionInfoToSession(s: SessionInfo, loadMeta: LoadSessionMeta =
     id: String(s.sessionId),
     name: s.title ?? '',
     working_dir: loadMeta.workingDir ?? s.cwd,
+    working_directory_group_key: meta.workingDirectoryGroupKey,
     created_at: createdAt,
     updated_at: updatedAt,
     last_message_at: meta.lastMessageAt,
@@ -119,6 +126,7 @@ function sessionInfoToListItem(s: SessionInfo): SessionListItem {
     id: String(s.sessionId),
     name: s.title ?? '',
     workingDir: s.cwd,
+    workingDirectoryGroupKey: meta.workingDirectoryGroupKey,
     updatedAt: s.updatedAt ?? '',
     messageCount: meta.messageCount ?? 0,
     lastMessageAt: meta.lastMessageAt,
@@ -329,4 +337,12 @@ export async function acpExportSession(
 export async function acpImportSession(input: string): Promise<void> {
   const client = await getAcpClient();
   await client.goose.sessionImport_unstable({ input });
+}
+
+export async function acpGetSessionCostAggregate(): Promise<SessionCostAggregateGroup[]> {
+  const client = await getAcpClient();
+  const response = await client.goose.sessionCostAggregate_unstable({
+    groupBy: 'workingDirectory',
+  });
+  return response.groups;
 }

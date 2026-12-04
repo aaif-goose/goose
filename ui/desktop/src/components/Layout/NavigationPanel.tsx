@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import { AudioLines, ChevronDown, ChevronRight } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -17,9 +17,11 @@ import { SessionIndicators } from '../SessionIndicators';
 import { acpRenameSession, type SessionListItem } from '../../acp/sessions';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip';
 import { formatMessageTimestamp } from '../../utils/timeUtils';
+import { formatCost } from '../../utils/usageFormatting';
 import { cn } from '../../utils';
 import type { ProjectGroup } from '../../utils/projectSessions';
 import { defineMessages, useIntl } from '../../i18n';
+import { COST_TRACKING_ENABLED } from '../../updates';
 
 type StreamState = 'idle' | 'loading' | 'streaming' | 'error';
 
@@ -40,6 +42,18 @@ const i18n = defineMessages({
   loadingChats: {
     id: 'navigationPanel.loadingChats',
     defaultMessage: 'Loading chats…',
+  },
+  projectCostUnavailable: {
+    id: 'navigationPanel.projectCostUnavailable',
+    defaultMessage: 'Cost unavailable',
+  },
+  projectCostPartial: {
+    id: 'navigationPanel.projectCostPartial',
+    defaultMessage: 'At least {cost} — {known, number} of {total, number} sessions have cost data',
+  },
+  projectCostTotal: {
+    id: 'navigationPanel.projectCostTotal',
+    defaultMessage: '{cost} total across {total, plural, one {# session} other {# sessions}}',
   },
   untitledSession: {
     id: 'navigationPanel.untitledSession',
@@ -238,6 +252,42 @@ const SessionRow: React.FC<SessionRowProps> = ({
   );
 };
 
+function ProjectCostBadge({
+  cost,
+  descriptionId,
+}: Pick<ProjectGroup, 'cost'> & { descriptionId: string }) {
+  const intl = useIntl();
+  const totalCost = cost?.totalCost;
+  let label = '—';
+  let description = intl.formatMessage(i18n.projectCostUnavailable);
+  if (cost && totalCost != null) {
+    const formattedCost = formatCost(totalCost, intl.locale);
+    const partial = cost.sessionsWithCost < cost.sessionCount;
+    label = partial ? `${formattedCost}+` : formattedCost;
+    description = intl.formatMessage(partial ? i18n.projectCostPartial : i18n.projectCostTotal, {
+      cost: formattedCost,
+      total: cost.sessionCount,
+      known: cost.sessionsWithCost,
+    });
+  }
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="ms-auto flex-shrink-0 font-mono">
+          <span aria-hidden="true">{label}</span>
+          <span id={descriptionId} hidden>
+            {description}
+          </span>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="right" className="max-w-52">
+        <p>{description}</p>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 export const Navigation: React.FC<{
   activeLiveVoiceSessionId: string | null;
 }> = ({ activeLiveVoiceSessionId }) => {
@@ -257,6 +307,18 @@ export const Navigation: React.FC<{
 
   const isActive = useCallback((path: string) => location.pathname === path, [location.pathname]);
 
+  const [showPricing, setShowPricing] = useState(false);
+  const showProjectCosts = COST_TRACKING_ENABLED && showPricing;
+  useEffect(() => {
+    const loadPricingSetting = async () => {
+      setShowPricing(await window.electron.getSetting('showPricing'));
+    };
+    void loadPricingSetting();
+    const handlePricingChange = () => void loadPricingSetting();
+    window.addEventListener('showPricingChanged', handlePricingChange);
+    return () => window.removeEventListener('showPricingChanged', handlePricingChange);
+  }, []);
+
   const {
     recentSessions,
     recentSessionsByProject,
@@ -265,7 +327,7 @@ export const Navigation: React.FC<{
     fetchSessions,
     handleNavClick,
     handleSessionClick,
-  } = useNavigationSessions();
+  } = useNavigationSessions(isNavExpanded && showProjectCosts);
 
   const [sessionStatuses, setSessionStatuses] = useState<Map<string, SessionStatus>>(new Map());
 
@@ -311,6 +373,7 @@ export const Navigation: React.FC<{
 
   const [isChatsExpanded, setIsChatsExpanded] = useState(true);
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(new Set());
+  const projectCostId = useId();
 
   const toggleProjectCollapsed = useCallback((path: string) => {
     setCollapsedProjects((prev) => {
@@ -367,14 +430,16 @@ export const Navigation: React.FC<{
               <div className="px-3 py-2 text-xs text-text-secondary">
                 {intl.formatMessage(isLoadingSessions ? i18n.loadingChats : i18n.noChats)}
               </div>
-            ) : recentSessionsByProject.length > 1 ? (
-              recentSessionsByProject.map((group: ProjectGroup) => {
+            ) : recentSessionsByProject.length > 1 || showProjectCosts ? (
+              recentSessionsByProject.map((group, index) => {
                 const isCollapsed = collapsedProjects.has(group.path);
+                const descriptionId = `${projectCostId}-${index}`;
                 return (
                   <React.Fragment key={group.path}>
                     <button
                       onClick={() => toggleProjectCollapsed(group.path)}
                       aria-expanded={!isCollapsed}
+                      aria-describedby={showProjectCosts ? descriptionId : undefined}
                       className="flex items-center gap-1 w-full px-3 pt-2 pb-0.5 text-[10px] uppercase tracking-wider text-text-tertiary hover:text-text-secondary transition-colors"
                       title={group.path}
                     >
@@ -384,6 +449,9 @@ export const Navigation: React.FC<{
                         <ChevronDown className="w-3 h-3 flex-shrink-0" />
                       )}
                       <span className="truncate">{group.label}</span>
+                      {showProjectCosts && (
+                        <ProjectCostBadge cost={group.cost} descriptionId={descriptionId} />
+                      )}
                     </button>
                     {!isCollapsed &&
                       group.sessions.map((session) => (

@@ -19,11 +19,16 @@ export function formatPercent(part: number, total: number): string {
 }
 
 /** Adaptive precision so small per-message costs stay meaningful: `$1.24`, `$0.012`, `$0.0004`. */
-export function formatCost(cost: number): string {
-  if (cost === 0) {
-    return '$0.00';
+export function formatCost(cost: number, locale?: string): string {
+  const decimals = cost === 0 || cost >= 1 ? 2 : cost >= 0.01 ? 3 : 4;
+  if (locale) {
+    return new Intl.NumberFormat(locale, {
+      style: 'currency',
+      currency: 'USD',
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    }).format(cost);
   }
-  const decimals = cost >= 1 ? 2 : cost >= 0.01 ? 3 : 4;
   return `$${cost.toFixed(decimals)}`;
 }
 
