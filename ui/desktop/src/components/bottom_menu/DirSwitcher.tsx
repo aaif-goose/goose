@@ -67,12 +67,19 @@ const splitDirPath = (dir: string): { name: string; parent: string } => {
   return { name, parent };
 };
 
-const DirNameLabel: React.FC<{ dir: string }> = ({ dir }) => {
+const DirNameLabel: React.FC<{ dir: string; showFullPath?: boolean }> = ({
+  dir,
+  showFullPath = false,
+}) => {
   const { name, parent } = splitDirPath(dir);
   return (
     <div className="flex flex-col min-w-0 flex-1">
       <span className="truncate text-sm text-text-primary">{name}</span>
-      {parent && <span className="truncate text-xs text-text-secondary/70">{parent}</span>}
+      {showFullPath ? (
+        <span className="break-all text-xs text-text-secondary/70">{dir}</span>
+      ) : (
+        parent && <span className="truncate text-xs text-text-secondary/70">{parent}</span>
+      )}
     </div>
   );
 };
@@ -226,7 +233,7 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
               onSelect={() => void window.electron.openDirectoryInExplorer(workingDir)}
             >
               <FolderOpen className="mr-2 h-4 w-4 flex-shrink-0" />
-              <DirNameLabel dir={workingDir} />
+              <DirNameLabel dir={workingDir} showFullPath />
               <Check className="ml-auto h-4 w-4 flex-shrink-0" />
             </DropdownMenuItem>
 
@@ -303,7 +310,12 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <TooltipContent side="top">{workingDir}</TooltipContent>
+        {/* Keep the hint off the prompt above the toolbar: open it below, and hide
+            it when there is no room and Radix flips it up. The picker shows the
+            full path. */}
+        <TooltipContent side="bottom" className="data-[side=top]:hidden">
+          {workingDir}
+        </TooltipContent>
       </Tooltip>
     </TooltipProvider>
   );
