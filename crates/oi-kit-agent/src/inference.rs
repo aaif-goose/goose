@@ -364,12 +364,16 @@ fn should_infer(conversation: &Conversation, turn: &[Message]) -> bool {
 
 /// The output cap applied to an in-band compaction summary. Without it a
 /// reasoning model spends thousands of thinking tokens and minutes of latency
-/// on an internal summarization step (#13912).
+/// on an internal summarization step (#13912). Unused on wasm32, where the
+/// compaction module is not compiled.
+#[cfg(not(target_arch = "wasm32"))]
 const INBAND_COMPACTION_MAX_TOKENS: i32 = 2048;
 
 /// The model config an in-band compaction turn infers with: thinking off and a
 /// bounded output cap, so the summary cannot balloon into unbounded reasoning
-/// while the live prefix keeps its cache (#13912).
+/// while the live prefix keeps its cache (#13912). Unused on wasm32, where the
+/// compaction module is not compiled.
+#[cfg(not(target_arch = "wasm32"))]
 fn compaction_model_config(model_config: &ModelConfig) -> ModelConfig {
     let max_tokens = model_config
         .max_tokens
@@ -733,6 +737,7 @@ mod tests {
         assert!(is_empty_response(&Message::assistant().with_text(" \n\t ")));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn compaction_turn_disables_thinking_and_caps_output_tokens() {
         let session_config = ModelConfig::new("qwen3.8-distill");
@@ -748,6 +753,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn compaction_turn_keeps_a_lower_user_cap_but_shrinks_a_higher_one() {
         let lower = compaction_model_config(&ModelConfig::new("m").with_max_tokens(Some(256)));
