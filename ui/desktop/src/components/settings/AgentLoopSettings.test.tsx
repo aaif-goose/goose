@@ -103,22 +103,32 @@ const fields: Field[] = [
   },
 ];
 
+// Saves are queued at module scope, across page instances, so no test may leave one held: it
+// would stall the next test's initial read of that field.
+const heldPromises: (() => void)[] = [];
+
 function deferred() {
   let resolve: () => void = () => {};
   const promise = new Promise<void>((done) => {
     resolve = done;
   });
+  heldPromises.push(resolve);
   return { promise, resolve };
 }
 
-async function renderLoaded() {
-  render(
+function renderPage() {
+  return render(
     <IntlTestWrapper>
       <AgentLoopSettings />
     </IntlTestWrapper>
   );
+}
+
+async function renderLoaded() {
+  const view = renderPage();
   // The load finishes in one batch, so once one setting has arrived they all have.
   await waitFor(() => expect(screen.getByLabelText('Enable Slash commands')).not.toBeChecked());
+  return view;
 }
 
 function input(label: string) {
@@ -144,6 +154,12 @@ beforeEach(() => {
   // Loaded state differs from every default, so renderLoaded can tell when loading is done.
   userConfig.GOOSE_SLASH_COMMANDS_ENABLED = false;
   userConfig.GOOSE_TOOL_PAIR_SUMMARIZATION = true;
+});
+
+afterEach(async () => {
+  for (const release of heldPromises.splice(0)) release();
+  // Let released saves finish before the next test resets the config they write to.
+  await new Promise((resolve) => setTimeout(resolve, 0));
 });
 
 describe.each(fields)('$label', (field) => {
@@ -441,14 +457,6 @@ describe('before the initial read finishes', () => {
     return gate;
   }
 
-  function renderPage() {
-    render(
-      <IntlTestWrapper>
-        <AgentLoopSettings />
-      </IntlTestWrapper>
-    );
-  }
-
   const labels = [
     'Turns',
     'Threshold %',
@@ -721,6 +729,110 @@ describe('rapid edits', () => {
       await user.type(input('Token limit'), '225000');
       await user.tab();
       await waitFor(() => expect(userConfig[key]).toBe(225000));
+    });
+  });
+});
+
+describe('reopening the page while saves are still running', () => {
+  it('waits for saves from the closed page and keeps the edit made after reopening', async () => {
+    const firstSave = deferred();
+    upsert.mockImplementationOnce(async (k: string, value: unknown) => {
+      await firstSave.promise;
+      userConfig[k] = value;
+    });
+    const user = userEvent.setup();
+    const closed = await renderLoaded();
+    await waitFor(() => expect(input('Turns')).toHaveValue(1000));
+
+    await user.clear(input('Turns'));
+    await user.type(input('Turns'), '50');
+    await user.tab();
+    await user.clear(input('Turns'));
+    await user.type(input('Turns'), '60');
+    await user.tab();
+    // 50 is still saving and 60 is queued behind it when the page closes.
+    expect(upsert).toHaveBeenCalledTimes(1);
+    closed.unmount();
+
+    renderPage();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(input('Turns')).toBeDisabled();
+
+    firstSave.resolve();
+    await waitFor(() => expect(input('Turns')).toBeEnabled());
+    expect(input('Turns')).toHaveValue(60);
+    expect(userConfig.GOOSE_MAX_TURNS).toBe(60);
+
+    // The reopened page snapshotted the saved 60, so an unchanged blur writes nothing.
+    await user.click(input('Turns'));
+    await user.tab();
+    expect(upsert).toHaveBeenCalledTimes(2);
+
+    await user.clear(input('Turns'));
+    await user.type(input('Turns'), '70');
+    await user.tab();
+
+    await waitFor(() => expect(userConfig.GOOSE_MAX_TURNS).toBe(70));
+    expect(upsert.mock.calls.map(([, value]) => value)).toEqual([50, 60, 70]);
+    expect(input('Turns')).toHaveValue(70);
+  });
+
+  it('shows the value in effect once a clear from the closed page finishes', async () => {
+    const key = 'GOOSE_AUTO_COMPACT_TOKEN_LIMIT';
+    userConfig[key] = 300000;
+    lowerConfig[key] = 1000000;
+    const pendingRemove = deferred();
+    remove.mockImplementationOnce(async (k: string) => {
+      await pendingRemove.promise;
+      delete userConfig[k];
+    });
+    const user = userEvent.setup();
+    const closed = await renderLoaded();
+    await waitFor(() => expect(input('Token limit')).toHaveValue(300000));
+
+    await user.clear(input('Token limit'));
+    await user.tab();
+    closed.unmount();
+
+    renderPage();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(input('Token limit')).toBeDisabled();
+
+    // The closed page's reset finishes now; React drops its update to the unmounted page.
+    pendingRemove.resolve();
+    await waitFor(() => expect(input('Token limit')).toBeEnabled());
+    expect(input('Token limit')).toHaveValue(1000000);
+    expect(userConfig).not.toHaveProperty(key);
+
+    await user.click(input('Token limit'));
+    await user.tab();
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(upsert).not.toHaveBeenCalled();
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it('loads the stored value when a save from the closed page fails', async () => {
+    userConfig.GOOSE_MAX_TURNS = 50;
+    const failingSave = deferred();
+    upsert.mockImplementationOnce(async () => {
+      await failingSave.promise;
+      throw new Error('offline');
+    });
+    await ignoringUnhandledRejections(async () => {
+      const user = userEvent.setup();
+      const closed = await renderLoaded();
+      await waitFor(() => expect(input('Turns')).toHaveValue(50));
+
+      await user.clear(input('Turns'));
+      await user.type(input('Turns'), '60');
+      await user.tab();
+      closed.unmount();
+
+      renderPage();
+      failingSave.resolve();
+      await waitFor(() => expect(input('Turns')).toBeEnabled());
+      expect(input('Turns')).toHaveValue(50);
+      expect(screen.getByLabelText('Enable Slash commands')).not.toBeChecked();
     });
   });
 });

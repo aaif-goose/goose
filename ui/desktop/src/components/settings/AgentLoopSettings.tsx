@@ -247,6 +247,11 @@ const defaultNumberSettings = Object.fromEntries(
   numberFieldEntries.map(([setting, field]) => [setting, field.display(null)])
 ) as NumberSettings;
 
+// Writes for one field run in order so that the last edit is the one that persists. The queue
+// outlives the page: closing Settings unmounts it while its saves may still be running, and a
+// reopened page must read each field after them and queue its own writes behind them.
+const numberWrites: Partial<Record<NumberSetting, Promise<void>>> = {};
+
 function OperationRow({
   title,
   description,
@@ -345,8 +350,6 @@ export default function AgentLoopSettings() {
   const requestedNumbers = useRef<Record<NumberSetting, string | null>>(defaultNumberSettings);
   // Fields the user has typed in since load or the last write.
   const editedNumbers = useRef<Partial<Record<NumberSetting, boolean>>>({});
-  // Writes for one field run in order so that the last edit is the one that persists.
-  const numberWrites = useRef<Partial<Record<NumberSetting, Promise<void>>>>({});
   // Per field, a counter bumped by every write so a finished write can tell whether it is still
   // the latest one; comparing values cannot, since two writes may request the same value.
   const numberGenerations = useRef<Partial<Record<NumberSetting, number>>>({});
@@ -357,6 +360,8 @@ export default function AgentLoopSettings() {
     Promise.all([
       Promise.all(
         numberFieldEntries.map(async ([setting, field]) => {
+          // Saves from a closed page may still be running; read what they leave, even if they fail.
+          await numberWrites[setting]?.catch(() => {});
           const stored = await read(field.configKey, false);
           return [setting, field.display(stored), stored !== null && stored !== undefined] as const;
         })
@@ -418,7 +423,7 @@ export default function AgentLoopSettings() {
     const isLatest = () => numberGenerations.current[setting] === generation;
     requestedNumbers.current = { ...requestedNumbers.current, [setting]: requested };
     editedNumbers.current[setting] = false;
-    const previous = numberWrites.current[setting] ?? Promise.resolve();
+    const previous = numberWrites[setting] ?? Promise.resolve();
     const next = previous
       .catch(() => {})
       .then(() => write(isLatest))
@@ -428,7 +433,7 @@ export default function AgentLoopSettings() {
         }
         throw error;
       });
-    numberWrites.current[setting] = next;
+    numberWrites[setting] = next;
     return next;
   };
 
