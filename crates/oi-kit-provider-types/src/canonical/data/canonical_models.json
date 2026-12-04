@@ -195158,6 +195158,43 @@
     }
   },
   {
+    "id": "minimax/MiniMax-M4",
+    "name": "MiniMax-M4",
+    "family": "minimax-m",
+    "attachment": true,
+    "reasoning": true,
+    "reasoning_efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "tool_call": true,
+    "temperature": false,
+    "release_date": "2026-12-03",
+    "last_updated": "2026-12-03",
+    "modalities": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    },
+    "open_weights": false,
+    "cost": {
+      "input": 0.8,
+      "output": 3.1,
+      "cache_read": 0.05
+    },
+    "limit": {
+      "context": 1000000,
+      "output": 262144
+    }
+  },
+  {
     "id": "mistralai/codestral",
     "name": "Codestral 25.08",
     "family": "codestral",

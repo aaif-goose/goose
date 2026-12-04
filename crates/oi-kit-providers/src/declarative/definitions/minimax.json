@@ -6,6 +6,7 @@
   "api_key_env": "MINIMAX_API_KEY",
   "base_url": "https://api.minimax.io/anthropic",
   "dynamic_models": true,
+  "catalog_provider_id": "minimax",
   "models": [
     {
       "name": "MiniMax-M4",
