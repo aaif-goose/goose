@@ -189,6 +189,18 @@
     "environmentVariables": []
   },
   {
+    "id": "craftcamp-web-intel",
+    "name": "CraftCamp Web Intelligence",
+    "description": "10 hosted Apify MCP servers for ATS jobs, domain enrichment, Shopify intel, SEO/llms.txt audits, App Store data, news/RSS, Polymarket & Kalshi odds, SEC EDGAR filings, podcasts, and IDE extensions",
+    "url": "https://mcp.apify.com/?tools=salmon_chaparral/ats-career-jobs-mcp,salmon_chaparral/domain-contact-tech-enricher,salmon_chaparral/shopify-store-intel,salmon_chaparral/seo-llms-auditor,salmon_chaparral/mobile-app-store-intel,salmon_chaparral/news-rss-article-mcp,salmon_chaparral/prediction-markets-mcp,salmon_chaparral/sec-edgar-filings-mcp,salmon_chaparral/substack-podcast-intel,salmon_chaparral/extension-plugin-intel",
+    "link": "https://craftcamp1.github.io/apify-mcp-servers/",
+    "installation_notes": "Hosted Streamable HTTP MCP bundle on Apify. Connect via native Apify OAuth 2.1 on first use (free Apify accounts include $5/month credits; $0 Actor start fee) or Bearer APIFY_TOKEN.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [],
+    "type": "streamable-http"
+  },
+  {
     "id": "datahub-mcp",
     "name": "DataHub",
     "description": "Data discovery and metadata platform for exploring datasets, lineage, and queries",
