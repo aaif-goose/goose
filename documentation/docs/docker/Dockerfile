@@ -1,5 +1,5 @@
 # Build stage
-FROM rust:bullseye AS builder
+FROM rust:1.99.0-bookworm AS builder
 
 SHELL ["/bin/bash", "-c"]
 
@@ -8,6 +8,8 @@ RUN curl -fsSL https://deb.nodesource.com/setup_lts.x | bash - && \
     apt-get update && apt-get install -y \
     nodejs \
     libdbus-1-dev \
+    libclang-dev \
+    cmake \
     && rm -rf /var/lib/apt/lists/*
 
 # Create a new directory for the app
@@ -19,10 +21,10 @@ COPY . .
 RUN apt-get update && apt-get install -y protobuf-compiler
 
 # Build the project
-RUN cargo build --release
+RUN cargo build --locked --release --package goose-cli --bin goose
 
 # Runtime stage
-FROM ubuntu:22.04
+FROM ubuntu:24.04
 
 # Configure non-interactive installation
 ENV DEBIAN_FRONTEND=noninteractive
