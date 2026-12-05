@@ -843,10 +843,6 @@ pub fn create_responses_request_for_model(
             .insert("reasoning".to_string(), Value::Object(reasoning));
     }
 
-    if is_reasoning_model {
-        payload["include"] = json!(["reasoning.encrypted_content"]);
-    }
-
     if !tools.is_empty() {
         let tools_spec: Vec<Value> = tools
             .iter()
@@ -953,6 +949,22 @@ pub fn create_responses_request_for_model(
                 continue;
             }
             object.insert(key.clone(), value.clone());
+        }
+    }
+
+    // Reasoning is replayed from its encrypted content, also when store is
+    // enabled, since requests do not reference stored items.
+    if is_reasoning_model {
+        const ENCRYPTED_REASONING: &str = "reasoning.encrypted_content";
+        let include = payload
+            .as_object_mut()
+            .unwrap()
+            .entry("include")
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .ok_or_else(|| anyhow!("include must be an array"))?;
+        if !include.iter().any(|item| item == ENCRYPTED_REASONING) {
+            include.push(json!(ENCRYPTED_REASONING));
         }
     }
 
@@ -2738,6 +2750,28 @@ mod tests {
         let result = create_responses_request(&model_config, "", &[], &[]).unwrap();
 
         assert_eq!(result["store"], true);
+        assert_eq!(result["include"], json!(["reasoning.encrypted_content"]));
+    }
+
+    #[test]
+    fn test_request_params_include_keeps_encrypted_reasoning() {
+        let include_for = |include: Value| {
+            let mut model_config = ModelConfig::new("o3");
+            model_config.request_params = Some(std::collections::HashMap::from([(
+                "include".to_string(),
+                include,
+            )]));
+            create_responses_request(&model_config, "", &[], &[]).unwrap()["include"].clone()
+        };
+
+        assert_eq!(
+            include_for(json!(["file_search_call.results"])),
+            json!(["file_search_call.results", "reasoning.encrypted_content"])
+        );
+        assert_eq!(
+            include_for(json!(["reasoning.encrypted_content"])),
+            json!(["reasoning.encrypted_content"])
+        );
     }
 
     #[test]
