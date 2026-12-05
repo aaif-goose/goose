@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose görevi tamamladı."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "Mesaj başına en fazla {limit} görsel"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "Bu dosyaların yerel yolu alınamadı"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Dikte Hatası"
   },

@@ -188,6 +188,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose is klaar met de taak."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "Maximaal {limit} afbeeldingen per bericht"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "Het lokale pad van deze bestanden kon niet worden opgehaald"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Fout bij dicteren"
   },
