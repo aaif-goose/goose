@@ -43,6 +43,7 @@ pub(crate) mod declarative_providers {
         mistral,
         moonshot,
         nearai,
+        nodecode,
         novita,
         nvidia,
         ollama_cloud,
