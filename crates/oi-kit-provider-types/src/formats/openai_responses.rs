@@ -82,6 +82,18 @@ pub fn reasoning_input_item(
     {
         return None;
     }
+    let id = thinking.id.as_deref().filter(|s| !s.is_empty());
+    // Azure Foundry rejects replayed reasoning items that omit `id` with HTTP 400.
+    // Skip reasoning items from older sessions persisted before `id` was captured.
+    if id.is_none()
+        && message
+            .metadata
+            .inference
+            .as_ref()
+            .is_some_and(|m| m.provider == "azure_foundry")
+    {
+        return None;
+    }
     let summary: Vec<Value> = if thinking.thinking.is_empty() {
         Vec::new()
     } else {
@@ -92,7 +104,7 @@ pub fn reasoning_input_item(
         "summary": summary,
         "encrypted_content": thinking.signature
     });
-    if let Some(id) = thinking.id.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(id) = id {
         item["id"] = json!(id);
     }
     Some(item)
@@ -3708,6 +3720,26 @@ mod tests {
                 "summary": [{"type": "summary_text", "text": "thought"}],
                 "encrypted_content": "enc-legacy"
             }))
+        );
+
+        let legacy_foundry_assistant = Message::assistant()
+            .with_content(MessageContentBlock::thinking("thought", "enc-legacy"))
+            .with_inference(InferenceMetadata {
+                provider: "azure_foundry".to_string(),
+                requested_model: "gpt-5.6".to_string(),
+                resolved_model: None,
+                provider_session_id: None,
+            });
+        let legacy_foundry_thinking = legacy_foundry_assistant.content[0]
+            .as_thinking()
+            .expect("thinking block");
+        assert_eq!(
+            reasoning_input_item(
+                &legacy_foundry_assistant,
+                legacy_foundry_thinking,
+                "gpt-5.6"
+            ),
+            None
         );
         Ok(())
     }
