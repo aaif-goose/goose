@@ -9,6 +9,7 @@ use crate::session::extension_data::{EnabledExtensionsState, ExtensionData, Exte
 use oi_kit_agent::max_turns::MAX_TURNS_MESSAGE;
 
 mod agent_reply;
+mod autonomy_lifecycle;
 mod calculator_extension;
 mod cancellation;
 mod compaction_lifecycle;

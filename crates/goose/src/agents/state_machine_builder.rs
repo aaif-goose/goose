@@ -17,15 +17,16 @@ use oi_kit_providers::typesafe::{TypeSafeProvider, TYPESAFE_DEFAULT_HOST};
 use tokio_util::sync::CancellationToken;
 
 use crate::agents::state_machine::{
-    recipe_unsupported_message, CompactionMode, CompactionOperation, ContextRelevanceOperation,
-    DoctorOperation, ExpiredToolsOperation, FinalOutputOperation, GooseEffect, GooseExtensions,
-    GooseFinalOutputSchemaSource, GooseInferenceProvider, GooseInferenceRequestPreparer,
-    GooseSkillSource, GooseToolApproval, InferenceRunner, McpPromptOperation, Operation,
-    PlatformExtensionOperation, ProjectOperation, RecipeOperation, RetryOperation, SkillOperation,
-    SlashCommandOperation, StateMachine, StatusOperation, Step, StopHookOperation,
-    SubagentOperation, SubdirectoryHintOperation, ThinkingRecoveryOperation, ToolApprovalOperation,
-    ToolDeferral, ToolDeferralOperation, ToolPairCompactionOperation, UnavailableDecisions,
-    UnhandledToolCallsOperation, NO_SKILLS_HELP,
+    recipe_unsupported_message, CompactionMode, CompactionOperation, CompletionCheckOperation,
+    ContextRelevanceOperation, DoctorOperation, ExpiredToolsOperation, FinalOutputOperation,
+    GooseEffect, GooseExtensions, GooseFinalOutputSchemaSource, GooseInferenceProvider,
+    GooseInferenceRequestPreparer, GooseSkillSource, GooseToolApproval, InferenceRunner,
+    LoopGuardOperation, McpPromptOperation, Operation, PlatformExtensionOperation,
+    ProjectOperation, RecipeOperation, RetryOperation, SkillOperation, SlashCommandOperation,
+    StateMachine, StatusOperation, Step, StopHookOperation, SubagentOperation,
+    SubdirectoryHintOperation, ThinkingRecoveryOperation, ToolApprovalOperation, ToolDeferral,
+    ToolDeferralOperation, ToolPairCompactionOperation, UnavailableDecisions,
+    UnhandledToolCallsOperation, DEFAULT_MAX_IDENTICAL_TOOL_CALLS, NO_SKILLS_HELP,
 };
 use crate::agents::subagent_handler::ForegroundSubagentRunner;
 use crate::agents::tool_execution::DECLINED_RESPONSE;
@@ -176,6 +177,11 @@ pub(crate) fn build_state_machine(
             )
             .with_unsupported_message(recipe_unsupported_message(provider.get_name())),
         ) as Arc<dyn Operation<_, _>>,
+        Arc::new(LoopGuardOperation::new(
+            Config::global()
+                .get_param::<u32>("GOOSE_MAX_TOOL_REPETITIONS")
+                .unwrap_or(DEFAULT_MAX_IDENTICAL_TOOL_CALLS),
+        )),
         Arc::new(
             ToolApprovalOperation::new(Arc::new(GooseToolApproval::new(tool_inspection_manager)))
                 .with_declined_message(DECLINED_RESPONSE),
@@ -222,6 +228,11 @@ pub(crate) fn build_state_machine(
         Arc::new(RetryOperation::new(retry_timeout, on_failure_timeout)),
         Arc::new(EmptyResponseOperation),
         Arc::new(ThinkingRecoveryOperation),
+        Arc::new(CompletionCheckOperation::new(
+            Config::global()
+                .get_param::<bool>("GOOSE_COMPLETION_CHECK")
+                .unwrap_or(true),
+        )),
         Arc::new(StopHookOperation::new(hook_manager, stop_hook_block_cap)),
         Arc::new(ExitOnErrorOperation),
         Arc::new(MaxTurnsOperation::new(max_turns)),

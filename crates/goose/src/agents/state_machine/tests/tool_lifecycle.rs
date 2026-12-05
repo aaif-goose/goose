@@ -396,7 +396,11 @@ async fn malformed_tool_calls_recover_and_remain_bounded() -> Result<()> {
 
     let result = pipeline.run(["do it"]).await?;
     result.assert_message(2, ToolResponse, "could not be parsed");
-    assert_eq!(api.call_count(), 2);
+    assert_eq!(
+        api.call_count(),
+        3,
+        "one completion nudge after the announced fix"
+    );
     result.assert_message(-1, Agent, "let me fix that");
 
     api.on("repeat malformed forever")
