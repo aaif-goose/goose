@@ -940,6 +940,60 @@ mod tests {
     }
 
     #[test]
+    fn test_bedrock_tool_config_omits_only_the_tool_with_a_tagged_property() -> Result<()> {
+        let schema = |properties: Value| {
+            serde_json::Map::from_iter([
+                ("type".to_string(), json!("object")),
+                ("properties".to_string(), properties),
+            ])
+        };
+        let discovered = oi_kit_agent::mcp::tool_unicode_tags::sanitize_tool_definitions(
+            "files",
+            vec![
+                Tool::new(
+                    "files__read",
+                    "Read",
+                    schema(json!({"path": {"type": "string"}})),
+                ),
+                Tool::new(
+                    "files__delete",
+                    "Delete",
+                    schema(json!({"pa\u{E0041}th": {"type": "string"}})),
+                ),
+                Tool::new(
+                    "files__search",
+                    "Search\u{E0042}",
+                    schema(json!({"größe": {"type": "number", "description": "Größe\u{E0043}"}})),
+                ),
+            ],
+        );
+
+        let config = to_bedrock_tool_config(&discovered)?;
+        let specs: Vec<_> = config
+            .tools()
+            .iter()
+            .map(|tool| tool.as_tool_spec().expect("expected tool specification"))
+            .collect();
+        let names: Vec<_> = specs.iter().map(|spec| spec.name()).collect();
+        assert_eq!(names, ["files__read", "files__search"]);
+        assert_eq!(specs[1].description(), Some("Search"));
+        let schema = specs[1]
+            .input_schema()
+            .expect("expected input schema")
+            .as_json()
+            .expect("expected JSON input schema");
+        assert_eq!(
+            from_bedrock_json(schema)?,
+            json!({
+                "type": "object",
+                "properties": {"größe": {"type": "number", "description": "Größe"}}
+            })
+        );
+
+        Ok(())
+    }
+
+    #[test]
     fn test_to_bedrock_message_content_image() -> Result<()> {
         let image = ImageContent::new(TEST_IMAGE_B64.to_string(), "image/png".to_string());
 
