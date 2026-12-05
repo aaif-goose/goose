@@ -582,6 +582,18 @@ const MAX_CONSTRAINT_BYTES: usize = 1024;
 /// The `$defs` (or `definitions`) entry that keeps the removed combinators when a `$ref` still
 /// points into them.
 const KEPT_COMBINATORS: &str = "topLevelCombinators";
+/// Keywords through which a member can accept parameters that aren't merged into the root.
+const UNMERGED_APPLICATORS: [&str; 9] = [
+    "patternProperties",
+    "additionalProperties",
+    "unevaluatedProperties",
+    "dependentSchemas",
+    "if",
+    "then",
+    "else",
+    "$dynamicRef",
+    "$recursiveRef",
+];
 
 /// Turns the top level `allOf`, `anyOf` and `oneOf` of a tool's input schema into a plain object
 /// schema, and returns it with the description to send in place of the tool's own.
@@ -612,6 +624,7 @@ pub fn flatten_top_level_combinators(tool: &Tool) -> Option<(JsonObject, Option<
         exhausted: false,
         too_deep: false,
         incomplete: false,
+        ref_siblings_ignored: ref_siblings_ignored(schema),
     };
     let flat = flattener.object(schema);
 
@@ -665,8 +678,11 @@ struct Flattener<'a> {
     exhausted: bool,
     /// A member was nested too deeply to be read.
     too_deep: bool,
-    /// Parameters may be missing: a member was skipped or a `$ref` couldn't be followed.
+    /// Parameters may be missing: a member was skipped, a `$ref` couldn't be followed, or a
+    /// member accepts parameters through a keyword that isn't merged.
     incomplete: bool,
+    /// The schema declares draft 06 or 07, where keywords next to a `$ref` are ignored.
+    ref_siblings_ignored: bool,
 }
 
 impl<'a> Flattener<'a> {
@@ -714,13 +730,26 @@ impl<'a> Flattener<'a> {
             return flat;
         }
         self.depth += 1;
-        let properties = object.get("properties").and_then(Value::as_object);
-        for (name, property) in properties.into_iter().flatten() {
-            flat.add_property(name, [property]);
-        }
-        let required = object.get("required").and_then(Value::as_array);
-        for name in required.into_iter().flatten().filter_map(Value::as_str) {
-            flat.require(name);
+        let siblings =
+            !(self.ref_siblings_ignored && object.get("$ref").is_some_and(Value::is_string));
+        if siblings {
+            let properties = object.get("properties").and_then(Value::as_object);
+            for (name, property) in properties.into_iter().flatten() {
+                flat.add_property(name, [property]);
+            }
+            let required = object.get("required").and_then(Value::as_array);
+            for name in required.into_iter().flatten().filter_map(Value::as_str) {
+                flat.require(name);
+            }
+            // The root keeps its own; a member's would be lost, so its parameters stay allowed.
+            let unmerged = UNMERGED_APPLICATORS.iter().any(|key| {
+                object
+                    .get(*key)
+                    .is_some_and(|value| *value != Value::Bool(false))
+            });
+            if unmerged && !std::ptr::eq(object, self.root) {
+                self.incomplete = true;
+            }
         }
         // A `$ref` already being read further up is a cycle and adds nothing new.
         let reference = object.get("$ref").and_then(Value::as_str);
@@ -735,7 +764,8 @@ impl<'a> Flattener<'a> {
                 None => self.incomplete = true,
             }
         }
-        for key in SCHEMA_COMBINATORS {
+        let combinators: &[&str] = if siblings { &SCHEMA_COMBINATORS } else { &[] };
+        for &key in combinators {
             let Some(members) = object.get(key).and_then(Value::as_array) else {
                 continue;
             };
@@ -871,6 +901,14 @@ fn point_refs_at_kept_combinators(
         }
     });
     rewritten
+}
+
+/// Whether the schema declares draft 06 or 07, where keywords next to a `$ref` are ignored.
+fn ref_siblings_ignored(schema: &JsonObject) -> bool {
+    schema
+        .get("$schema")
+        .and_then(Value::as_str)
+        .is_some_and(|dialect| dialect.contains("draft-06") || dialect.contains("draft-07"))
 }
 
 /// Whether a subschema starts an embedded resource, where `#/...` no longer means the tool's root.
@@ -2647,6 +2685,74 @@ mod tests {
         assert!(spec[0]["input_schema"]
             .get("unevaluatedProperties")
             .is_none());
+        assert_eq!(
+            spec[1]["input_schema"]["unevaluatedProperties"],
+            json!(false)
+        );
+    }
+
+    #[test]
+    fn test_ref_siblings_are_ignored_in_draft_07() {
+        let tool = Tool::new(
+            "get",
+            "Get a record",
+            object!({
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "type": "object",
+                "additionalProperties": false,
+                "definitions": {
+                    "ById": {"properties": {"id": {"type": "string"}}, "required": ["id"]}
+                },
+                // Draft 07 ignores `required` and `properties` next to a `$ref`.
+                "allOf": [{
+                    "$ref": "#/definitions/ById",
+                    "required": ["ghost"],
+                    "properties": {"ghost": {"type": "string"}}
+                }]
+            }),
+        );
+
+        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+        let schema = &spec[0]["input_schema"];
+        assert_eq!(schema["properties"], json!({"id": {"type": "string"}}));
+        assert_eq!(schema["required"], json!(["id"]));
+        assert_eq!(schema["additionalProperties"], json!(false));
+    }
+
+    #[test]
+    fn test_members_with_unmerged_applicators_keep_their_parameters_allowed() {
+        let tools = [
+            Tool::new(
+                "tag",
+                "Tag a record",
+                object!({
+                    "type": "object",
+                    "unevaluatedProperties": false,
+                    "allOf": [
+                        {"properties": {"id": {"type": "string"}}},
+                        {"patternProperties": {"^x-": {"type": "string"}}}
+                    ]
+                }),
+            ),
+            Tool::new(
+                "name",
+                "Name a record",
+                object!({
+                    "type": "object",
+                    "unevaluatedProperties": false,
+                    "allOf": [{"properties": {"name": {"type": "string"}}, "additionalProperties": false}]
+                }),
+            ),
+        ];
+
+        let spec = format_tools(&tools, &AnthropicFormatOptions::default());
+
+        // `x-...` parameters aren't merged into the root, so they mustn't be forbidden there.
+        assert!(spec[0]["input_schema"]
+            .get("unevaluatedProperties")
+            .is_none());
+        // `additionalProperties: false` accepts nothing more, so that member is fully merged.
         assert_eq!(
             spec[1]["input_schema"]["unevaluatedProperties"],
             json!(false)
