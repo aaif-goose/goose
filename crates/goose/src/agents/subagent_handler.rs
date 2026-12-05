@@ -12,6 +12,7 @@ use futures::stream::BoxStream;
 use futures::StreamExt;
 use oi_kit_agent::final_output::FinalOutputTool;
 use oi_kit_agent::subagent::{SubagentOutcome, SubagentUpdate};
+use rmcp::model::Role;
 use serde::Serialize;
 use std::future::Future;
 use std::sync::Arc;
@@ -256,15 +257,33 @@ fn asks_for_a_decision(message: &Message) -> bool {
     })
 }
 
+const PROGRESS_NOTE_CHARS: usize = 4_000;
+
+/// The subagent's last words before it was stopped, so the parent can build on
+/// partial work instead of only learning that the subagent failed.
+fn last_progress_note(messages: &[Message]) -> Option<String> {
+    messages
+        .iter()
+        .rev()
+        .filter(|message| message.role == Role::Assistant && message.error_kind().is_none())
+        .map(|message| message.as_concat_text())
+        .find(|text| !text.trim().is_empty())
+        .map(|text| crate::utils::safe_truncate(text.trim(), PROGRESS_NOTE_CHARS))
+}
+
 fn failure_reason(messages: &[Message]) -> String {
     let Some(last) = messages.last() else {
         return "stopped without final output".to_string();
     };
-    if let Some(error) = last.error() {
-        return error.message.clone();
-    }
-    if let Some(error) = last.error_kind() {
-        return format!("{error:?}");
+    let error = last
+        .error()
+        .map(|error| error.message.clone())
+        .or_else(|| last.error_kind().map(|error| format!("{error:?}")));
+    if let Some(error) = error {
+        return match last_progress_note(&messages[..messages.len() - 1]) {
+            Some(note) => format!("{error}\n\nLast progress note from the subagent:\n{note}"),
+            None => error,
+        };
     }
     let last_text = last.as_concat_text();
     if last_text.is_empty() {
@@ -389,6 +408,16 @@ mod tests {
                 vec![Message::assistant()
                     .with_error(MessageErrorKind::ResourceExhausted, "turn budget exhausted")],
                 "turn budget exhausted".to_string(),
+            ),
+            (
+                vec![
+                    Message::assistant().with_text("Fixed parser.rs; tests not run yet"),
+                    Message::user().with_text("tool output"),
+                    Message::assistant()
+                        .with_error(MessageErrorKind::ResourceExhausted, "turn budget exhausted"),
+                ],
+                "turn budget exhausted\n\nLast progress note from the subagent:\nFixed parser.rs; tests not run yet"
+                    .to_string(),
             ),
         ];
         for (messages, expected) in cases {

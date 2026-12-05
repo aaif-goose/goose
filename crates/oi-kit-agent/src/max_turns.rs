@@ -24,9 +24,27 @@ fn turn_budget_part(turns_taken: u32, max_turns: u32) -> Option<String> {
         return None;
     }
 
-    Some(format!(
-        "<turn-budget>{turns_taken}/{max_turns} used</turn-budget>"
-    ))
+    let budget = format!("<turn-budget>{turns_taken}/{max_turns} used</turn-budget>");
+    let remaining = max_turns.saturating_sub(turns_taken);
+    if remaining > wrap_up_threshold(max_turns) {
+        return Some(budget);
+    }
+    Some(format!("{budget}\n{}", wrap_up_instruction(remaining)))
+}
+
+/// The last turns are reserved for reporting, so the work done so far is not
+/// lost when the budget runs out mid-task.
+fn wrap_up_threshold(max_turns: u32) -> u32 {
+    (max_turns / 10).clamp(2, 5)
+}
+
+pub fn wrap_up_instruction(remaining: u32) -> String {
+    format!(
+        "Only {remaining} turn(s) remain before you must stop. Do not start new work. Finish or \
+         safely abandon the current step, then give your final answer now (if a final output \
+         tool is available, call it) as a status report: what is done, what is verified, what \
+         remains unfinished, and the exact next step to resume from."
+    )
 }
 
 impl MaxTurnsOperation {
@@ -73,5 +91,36 @@ where
             Message::assistant().with_error(MessageErrorKind::ResourceExhausted, MAX_TURNS_MESSAGE);
         let message = emit.message(message);
         yielded_with([message.into()])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budget_is_hidden_during_the_first_half() {
+        assert_eq!(turn_budget_part(4, 10), None);
+        assert_eq!(turn_budget_part(4, 0), None);
+    }
+
+    #[test]
+    fn budget_is_shown_without_wrap_up_mid_run() {
+        assert_eq!(
+            turn_budget_part(50, 100),
+            Some("<turn-budget>50/100 used</turn-budget>".to_string())
+        );
+    }
+
+    #[test]
+    fn last_turns_ask_for_a_status_report() {
+        let part = turn_budget_part(96, 100).unwrap();
+        assert!(part.starts_with("<turn-budget>96/100 used</turn-budget>\n"));
+        assert!(part.contains("Only 4 turn(s) remain"));
+        assert!(part.contains("what remains unfinished"));
+
+        let part = turn_budget_part(8, 10).unwrap();
+        assert!(part.contains("Only 2 turn(s) remain"));
+        assert!(!turn_budget_part(7, 10).unwrap().contains("remain"));
     }
 }

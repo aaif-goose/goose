@@ -1,6 +1,6 @@
 use anyhow::Result;
 use oi_kit_agent::{
-    max_turns::{MaxTurnsOperation, MAX_TURNS_MESSAGE},
+    max_turns::{wrap_up_instruction, MaxTurnsOperation, MAX_TURNS_MESSAGE},
     operation::{Emitter, Operation, OperationResult, RunStatus},
 };
 use oi_kit_provider_types::conversation::{
@@ -99,12 +99,30 @@ async fn reconstructed_exhaustion_does_not_append_another_error() -> Result<()> 
 #[cfg_attr(not(target_arch = "wasm32"), tokio::test)]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 async fn adds_budget_reminder_halfway_through() -> Result<()> {
+    let wrap_up = |budget: &str, remaining| format!("{budget}\n{}", wrap_up_instruction(remaining));
     for (limit, turns, expected) in [
         (4, 1, None),
-        (4, 2, Some("<turn-budget>2/4 used</turn-budget>")),
-        (4, 4, Some("<turn-budget>4/4 used</turn-budget>")),
+        (
+            4,
+            2,
+            Some(wrap_up("<turn-budget>2/4 used</turn-budget>", 2)),
+        ),
+        (
+            4,
+            4,
+            Some(wrap_up("<turn-budget>4/4 used</turn-budget>", 0)),
+        ),
         (3, 1, None),
-        (3, 2, Some("<turn-budget>2/3 used</turn-budget>")),
+        (
+            3,
+            2,
+            Some(wrap_up("<turn-budget>2/3 used</turn-budget>", 1)),
+        ),
+        (
+            20,
+            10,
+            Some("<turn-budget>10/20 used</turn-budget>".to_string()),
+        ),
         (0, 0, None),
     ] {
         let operation: &dyn Operation<(), Message> = &MaxTurnsOperation::new(limit);
