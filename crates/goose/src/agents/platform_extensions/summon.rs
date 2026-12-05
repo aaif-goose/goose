@@ -540,7 +540,10 @@ impl SummonClient {
              - Delegates cannot coordinate. Same-file work = conflicts.\n\
              - You get a delegate's result back once it finishes.\n\n\
              Research (read-only): delegates explore and report back.\n\
-             Work (writes): partition files strictly - no two delegates touch the same file."
+             Work (writes): partition files strictly - no two delegates touch the same file.\n\n\
+             Integrating results: each delegate reports its status, changes, verification, and \
+             remaining work. Check partial or blocked results, and verify the combined changes \
+             yourself before reporting the task complete."
                 .to_string(),
             schema.as_object().unwrap().clone(),
         )
