@@ -453,6 +453,132 @@ describe('acpChatSessionStore', () => {
     expect(cancellationSnapshot?.messages[0].id).toBe('steer-1');
   });
 
+  describe('a steer picked up by the server shows its text once', () => {
+    const steerMessage = (id: string, text: string): Message => ({
+      ...message(id, text),
+      metadata: { userVisible: true, agentVisible: true, steer: true },
+    });
+    const steerText = (snapshot: { messages: Message[] } | undefined, id: string) => {
+      const steer = snapshot?.messages.filter((item) => item.id === id) ?? [];
+      expect(steer).toHaveLength(1);
+      return steer[0].content[0];
+    };
+
+    it('when queuedSteer arrives before the steer response', () => {
+      const currentSessionId = sessionId('session-1');
+
+      acpChatSessionActions.startPromptAttempt(currentSessionId, 'attempt-1');
+      // The server sends queuedSteer before it answers the steer request.
+      acpChatSessionActions.applyAcpSessionNotification(
+        queuedSteerNotification(currentSessionId, 'steer-1')
+      );
+      acpChatSessionActions.addPendingLocalSteerMessage(
+        currentSessionId,
+        steerMessage('steer-1', 'make it isosceles')
+      );
+      const snapshot = acpChatSessionActions.applyAcpSessionNotification(
+        userSteerChunkNotification(currentSessionId, 'steer-1', 'make it isosceles')
+      );
+
+      expect(steerText(snapshot, 'steer-1')).toMatchObject({
+        type: 'text',
+        text: 'make it isosceles',
+      });
+    });
+
+    it('when queuedSteer arrives after the steer response', () => {
+      const currentSessionId = sessionId('session-1');
+
+      acpChatSessionActions.startPromptAttempt(currentSessionId, 'attempt-1');
+      acpChatSessionActions.addPendingLocalSteerMessage(
+        currentSessionId,
+        steerMessage('steer-1', 'make it isosceles')
+      );
+      acpChatSessionActions.applyAcpSessionNotification(
+        queuedSteerNotification(currentSessionId, 'steer-1')
+      );
+      const snapshot = acpChatSessionActions.applyAcpSessionNotification(
+        userSteerChunkNotification(currentSessionId, 'steer-1', 'make it isosceles')
+      );
+
+      expect(steerText(snapshot, 'steer-1')).toMatchObject({
+        type: 'text',
+        text: 'make it isosceles',
+      });
+    });
+
+    it('when the store rebuilds its adapter between queuedSteer and pickup', () => {
+      const currentSessionId = sessionId('session-1');
+
+      acpChatSessionActions.startPromptAttempt(currentSessionId, 'attempt-1');
+      acpChatSessionActions.addPendingLocalSteerMessage(
+        currentSessionId,
+        steerMessage('steer-1', 'first')
+      );
+      acpChatSessionActions.applyAcpSessionNotification(
+        queuedSteerNotification(currentSessionId, 'steer-1')
+      );
+      // Each of these rebuilds the adapter from the store's messages.
+      acpChatSessionActions.addPendingLocalSteerMessage(
+        currentSessionId,
+        steerMessage('steer-2', 'second')
+      );
+      acpChatSessionActions.setMessages(
+        currentSessionId,
+        acpChatSessionStore.getSnapshot(currentSessionId)?.messages ?? []
+      );
+      const snapshot = acpChatSessionActions.applyAcpSessionNotification(
+        userSteerChunkNotification(currentSessionId, 'steer-1', 'first')
+      );
+
+      expect(steerText(snapshot, 'steer-1')).toMatchObject({ type: 'text', text: 'first' });
+    });
+
+    it('when the server streams the steer text in two chunks', () => {
+      const currentSessionId = sessionId('session-1');
+
+      acpChatSessionActions.startPromptAttempt(currentSessionId, 'attempt-1');
+      acpChatSessionActions.applyAcpSessionNotification(
+        queuedSteerNotification(currentSessionId, 'steer-1')
+      );
+      acpChatSessionActions.addPendingLocalSteerMessage(
+        currentSessionId,
+        steerMessage('steer-1', 'hello')
+      );
+      acpChatSessionActions.applyAcpSessionNotification(
+        userSteerChunkNotification(currentSessionId, 'steer-1', 'hel')
+      );
+      // A rebuild between the chunks must keep the streamed part, not the local text.
+      acpChatSessionActions.addPendingLocalSteerMessage(
+        currentSessionId,
+        steerMessage('steer-2', 'second')
+      );
+      const snapshot = acpChatSessionActions.applyAcpSessionNotification(
+        userSteerChunkNotification(currentSessionId, 'steer-1', 'lo')
+      );
+
+      expect(steerText(snapshot, 'steer-1')).toMatchObject({ type: 'text', text: 'hello' });
+    });
+
+    it('when the server streams a steer this window never drew', () => {
+      const currentSessionId = sessionId('session-1');
+
+      acpChatSessionActions.startPromptAttempt(currentSessionId, 'attempt-1');
+      acpChatSessionActions.applyAcpSessionNotification(
+        userSteerChunkNotification(currentSessionId, 'steer-1', 'hel')
+      );
+      acpChatSessionActions.setMessages(
+        currentSessionId,
+        acpChatSessionStore.getSnapshot(currentSessionId)?.messages ?? []
+      );
+      const snapshot = acpChatSessionActions.applyAcpSessionNotification(
+        userSteerChunkNotification(currentSessionId, 'steer-1', 'lo')
+      );
+
+      expect(steerText(snapshot, 'steer-1')).toMatchObject({ type: 'text', text: 'hello' });
+    });
+  });
+
   it('stores active run ids from session info notifications', () => {
     const currentSessionId = sessionId('session-1');
 
