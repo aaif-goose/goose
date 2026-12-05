@@ -632,8 +632,12 @@ pub fn flatten_top_level_combinators(tool: &Tool) -> Option<(JsonObject, Option<
         Value::Object(flat.into_properties()),
     );
     // Parameters of members that weren't read mustn't be forbidden.
-    if flattener.incomplete && flattened.get("additionalProperties") == Some(&Value::Bool(false)) {
-        flattened.remove("additionalProperties");
+    if flattener.incomplete {
+        for key in ["additionalProperties", "unevaluatedProperties"] {
+            if flattened.get(key) == Some(&Value::Bool(false)) {
+                flattened.remove(key);
+            }
+        }
     }
     keep_referenced_combinators(schema, &mut flattened);
     if flattener.exhausted || flattener.too_deep {
@@ -698,6 +702,12 @@ impl<'a> Flattener<'a> {
         if !self.charge(own_size(object)) {
             return flat;
         }
+        // A member with its own `$id` reads its `#/...` references against itself, so its
+        // parameters can't be moved to the root as they are.
+        if !std::ptr::eq(object, self.root) && starts_a_resource(object) {
+            self.incomplete = true;
+            return flat;
+        }
         if self.depth >= MAX_FLATTEN_DEPTH {
             self.too_deep = true;
             self.incomplete = true;
@@ -751,13 +761,25 @@ impl<'a> Flattener<'a> {
         flat
     }
 
-    /// The `$defs` or `definitions` entry a local `$ref` points at. Other references can't be
-    /// followed.
+    /// The schema a local `$ref` into `$defs` or `definitions` points at, read as a JSON Pointer.
+    /// Other references, and pointers into a schema with its own `$id`, can't be followed.
     fn local_ref(&self, reference: &str) -> Option<&'a JsonObject> {
         let root = self.root;
         ["$defs", "definitions"].into_iter().find_map(|section| {
-            let name = reference.strip_prefix(&format!("#/{section}/"))?;
-            root.get(section)?.get(name)?.as_object()
+            let path = reference.strip_prefix(&format!("#/{section}/"))?;
+            let mut target = root.get(section)?;
+            for token in path.split('/') {
+                let token = token.replace("~1", "/").replace("~0", "~");
+                target = match target {
+                    Value::Object(object) => object.get(&token)?,
+                    Value::Array(items) => items.get(token.parse::<usize>().ok()?)?,
+                    _ => return None,
+                };
+                if target.as_object().is_some_and(starts_a_resource) {
+                    return None;
+                }
+            }
+            target.as_object()
         })
     }
 }
@@ -2508,6 +2530,127 @@ mod tests {
         assert!(schema.get("required").is_none());
         assert!(schema.get("additionalProperties").is_none());
         assert_eq!(spec[0]["description"], "Fetch a record");
+    }
+
+    #[test]
+    fn test_members_with_their_own_id_are_not_read() {
+        let tool = Tool::new(
+            "save",
+            "Save a record",
+            object!({
+                "type": "object",
+                "additionalProperties": false,
+                "$defs": {
+                    "Field": {"type": "integer"},
+                    "Remote": {
+                        "$id": "https://example.com/remote",
+                        "$defs": {"Field": {"type": "boolean"}},
+                        "properties": {
+                            "flag": {"$ref": "#/$defs/Field"},
+                            "inner": {
+                                "properties": {"deep": {"$ref": "#/$defs/Field"}},
+                                "required": ["deep"]
+                            }
+                        },
+                        "required": ["flag"]
+                    }
+                },
+                "allOf": [
+                    // `#/$defs/Field` here means this member's own `Field`, not the root's.
+                    {
+                        "$id": "https://example.com/text",
+                        "$defs": {"Field": {"type": "string"}},
+                        "properties": {"text": {"$ref": "#/$defs/Field"}},
+                        "required": ["text"]
+                    },
+                    {"$ref": "#/$defs/Remote"},
+                    {"$ref": "#/$defs/Remote/properties/inner"},
+                    {"properties": {"count": {"$ref": "#/$defs/Field"}}, "required": ["count"]}
+                ]
+            }),
+        );
+
+        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+        let schema = &spec[0]["input_schema"];
+        assert_eq!(
+            schema["properties"],
+            json!({"count": {"$ref": "#/$defs/Field"}})
+        );
+        assert_eq!(schema["required"], json!(["count"]));
+        assert!(schema.get("additionalProperties").is_none());
+        assert_eq!(spec[0]["description"], "Save a record");
+    }
+
+    #[test]
+    fn test_member_refs_are_read_as_json_pointers() {
+        let tool = Tool::new(
+            "move",
+            "Move a file",
+            object!({
+                "type": "object",
+                "$defs": {
+                    "from/to": {"properties": {"from": {"type": "string"}}, "required": ["from"]},
+                    // Only a lookup that doesn't unescape `~1` would pick this one.
+                    "from~1to": {"properties": {"wrong": {"type": "string"}}, "required": ["wrong"]},
+                    "Paths": {
+                        "properties": {
+                            "target": {"properties": {"to": {"type": "string"}}, "required": ["to"]}
+                        }
+                    }
+                },
+                "allOf": [
+                    {"$ref": "#/$defs/from~1to"},
+                    {"$ref": "#/$defs/Paths/properties/target"}
+                ]
+            }),
+        );
+
+        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+        let schema = &spec[0]["input_schema"];
+        assert_eq!(
+            schema["properties"],
+            json!({"from": {"type": "string"}, "to": {"type": "string"}})
+        );
+        assert_eq!(schema["required"], json!(["from", "to"]));
+    }
+
+    #[test]
+    fn test_unevaluated_properties_false_is_dropped_when_a_member_is_not_read() {
+        let tools = [
+            Tool::new(
+                "fetch",
+                "Fetch a record",
+                object!({
+                    "type": "object",
+                    "unevaluatedProperties": false,
+                    "anyOf": [
+                        {"$ref": "https://example.com/schemas/by-url.json"},
+                        {"properties": {"id": {"type": "string"}}, "required": ["id"]}
+                    ]
+                }),
+            ),
+            Tool::new(
+                "get",
+                "Get a record",
+                object!({
+                    "type": "object",
+                    "unevaluatedProperties": false,
+                    "anyOf": [{"properties": {"id": {"type": "string"}}, "required": ["id"]}]
+                }),
+            ),
+        ];
+
+        let spec = format_tools(&tools, &AnthropicFormatOptions::default());
+
+        assert!(spec[0]["input_schema"]
+            .get("unevaluatedProperties")
+            .is_none());
+        assert_eq!(
+            spec[1]["input_schema"]["unevaluatedProperties"],
+            json!(false)
+        );
     }
 
     #[test]
