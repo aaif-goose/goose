@@ -142,6 +142,11 @@ const fuzzyMatch = (pattern: string, text: string): { score: number; matches: nu
     // Less penalty for longer strings to allow nested files to rank well
     score -= text.length * 0.05;
 
+    // Large enough to outrank the depth bonus (up to +50) a shallow partial match can get.
+    if (textLower === patternLower) {
+      score += 100;
+    }
+
     // Bonus for exact substring matches
     if (textLower.includes(patternLower)) {
       score += 20;
