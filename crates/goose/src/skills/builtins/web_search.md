@@ -5,14 +5,20 @@ description: Search the web and extract page content using DuckDuckGo (no API ke
 
 ## Requirements
 
-- `uv` must be installed (`curl -LsSf https://astral.sh/uv/install.sh | sh`)
+- Install [`uv`](https://docs.astral.sh/uv/getting-started/installation/) for your operating system.
 - No API key required for the default DuckDuckGo path
 
 ## Search
 
-**Default — DuckDuckGo (no API key):**
+**DuckDuckGo in a POSIX shell (no API key):**
 ```bash
 uvx ddgs text -q "your query here" -m 5
+```
+
+In the default Windows shell (`cmd.exe`), use UTF-8 so `ddgs` can print results with non-ASCII characters.
+
+```cmd
+set "PYTHONIOENCODING=utf-8" && uvx ddgs text -q "your query here" -m 5
 ```
 
 **Tavily (richer results, requires `TAVILY_API_KEY`):**
@@ -40,9 +46,39 @@ for r in data.get('results', [])[:5]:
 "
 ```
 
-Pick the first available: Tavily if `TAVILY_API_KEY` is set, SearXNG if `SEARXNG_URL` is set, otherwise DuckDuckGo.
+In a POSIX shell, prefer Tavily when `TAVILY_API_KEY` is set, then SearXNG when `SEARXNG_URL` is set, then DuckDuckGo.
 
 ## Extract page content
+
+### Windows (`cmd.exe`)
+
+Run each command on one line in its own shell call. First create a temporary directory.
+
+```cmd
+set "PYTHONIOENCODING=utf-8" && uv run --no-project python -c "from tempfile import mkdtemp; print(mkdtemp(prefix='goose-page-'))"
+```
+
+Replace `TEMP_DIR` with the printed path and substitute the page URL. Continue only when the download succeeds.
+
+```cmd
+curl.exe -fsSL --max-time 15 -A "Mozilla/5.0" --output "TEMP_DIR\page.html" "https://example.com/"
+```
+
+Convert the downloaded HTML to UTF-8 text.
+
+```cmd
+uv run --no-project --with html2text python -X utf8 -m html2text --ignore-links --decode-errors replace "TEMP_DIR\page.html" > "TEMP_DIR\page.txt"
+```
+
+Read the text or preview the beginning and end of a long page.
+
+```cmd
+uv run --no-project python -X utf8 -c "from pathlib import Path; import sys; text = Path(sys.argv[1]).read_text(encoding='utf-8'); print(text if len(text) <= 15000 else text[:7500] + '\n\n[...]\n\n' + text[-7500:])" "TEMP_DIR\page.txt"
+```
+
+If the preview is truncated, include the path to `TEMP_DIR\page.txt` so the user can read the full text.
+
+### POSIX shells
 
 ```bash
 url="https://example.com"
