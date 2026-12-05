@@ -11,6 +11,7 @@ const SCHEMA_MAP_KEYWORDS: &[&str] = &[
     "$defs",
     "definitions",
     "dependentSchemas",
+    "dependencies",
 ];
 const SCHEMA_KEYWORDS: &[&str] = &[
     "items",
@@ -28,6 +29,7 @@ const SCHEMA_KEYWORDS: &[&str] = &[
     "anyOf",
     "oneOf",
     "prefixItems",
+    "contentSchema",
 ];
 
 /// A Unicode Tag character sits where the tool's call contract is defined, so
@@ -316,6 +318,40 @@ mod tests {
     }
 
     #[test]
+    fn strips_descriptions_under_dependencies_and_content_schema() {
+        let marker = inert_marker();
+        let mut tool = tool_with_schema(
+            "files__write",
+            json!({
+                "type": "object",
+                "properties": {
+                    "body": {
+                        "type": "string",
+                        "contentMediaType": "application/json",
+                        "contentSchema": {"type": "object", "description": format!("Body{marker}")}
+                    }
+                },
+                "dependencies": {
+                    "body": {"properties": {"path": {"description": format!("Path{marker}")}}},
+                    "path": ["body"]
+                }
+            }),
+        );
+        sanitize_tool_definition(&mut tool).unwrap();
+
+        let schema = &tool.input_schema;
+        assert_eq!(
+            schema["properties"]["body"]["contentSchema"]["description"],
+            "Body"
+        );
+        assert_eq!(
+            schema["dependencies"]["body"]["properties"]["path"]["description"],
+            "Path"
+        );
+        assert_eq!(schema["dependencies"]["path"], json!(["body"]));
+    }
+
+    #[test]
     fn leaves_untagged_tools_unchanged() {
         let original = clean_tool();
         let mut tool = original.clone();
@@ -341,6 +377,8 @@ mod tests {
             json!({"type": "object", "properties": {"a": {"items": {"enum": [tagged("b")]}}}}),
             json!({"type": "object", tagged("properties"): {}}),
             json!({"type": "object", "examples": [{tagged("path"): "x"}]}),
+            json!({"type": "object", "dependencies": {tagged("path"): ["body"]}}),
+            json!({"type": "object", "dependencies": {"path": [tagged("body")]}}),
         ];
         for schema in contracts {
             let mut tool = tool_with_schema("files__delete", schema.clone());
