@@ -67,12 +67,16 @@ const splitDirPath = (dir: string): { name: string; parent: string } => {
   return { name, parent };
 };
 
-const DirNameLabel: React.FC<{ dir: string }> = ({ dir }) => {
+const DirNameLabel: React.FC<{ dir: string; showFullPath: boolean }> = ({ dir, showFullPath }) => {
   const { name, parent } = splitDirPath(dir);
   return (
     <div className="flex flex-col min-w-0 flex-1">
       <span className="truncate text-sm text-text-primary">{name}</span>
-      {parent && <span className="truncate text-xs text-text-secondary/70">{parent}</span>}
+      {showFullPath ? (
+        <span className="break-all text-xs text-text-secondary/70">{dir}</span>
+      ) : (
+        parent && <span className="truncate text-xs text-text-secondary/70">{parent}</span>
+      )}
     </div>
   );
 };
@@ -226,7 +230,7 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
               onSelect={() => void window.electron.openDirectoryInExplorer(workingDir)}
             >
               <FolderOpen className="mr-2 h-4 w-4 flex-shrink-0" />
-              <DirNameLabel dir={workingDir} />
+              <DirNameLabel dir={workingDir} showFullPath={true} />
               <Check className="ml-auto h-4 w-4 flex-shrink-0" />
             </DropdownMenuItem>
 
@@ -264,7 +268,7 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
                   onSelect={() => void handleSelectDirectory(dir)}
                 >
                   <GitBranch className="mr-2 h-4 w-4 flex-shrink-0" />
-                  <DirNameLabel dir={dir} />
+                  <DirNameLabel dir={dir} showFullPath={false} />
                 </DropdownMenuItem>
               ))
             ) : (
@@ -284,7 +288,7 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
                     onSelect={() => void handleSelectDirectory(dir)}
                   >
                     <FolderDot className="mr-2 h-4 w-4 flex-shrink-0" />
-                    <DirNameLabel dir={dir} />
+                    <DirNameLabel dir={dir} showFullPath={false} />
                   </DropdownMenuItem>
                 ))}
               </>
@@ -303,7 +307,12 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <TooltipContent side="top">{workingDir}</TooltipContent>
+        {/* Keep the hint off the prompt above the toolbar: always open it below, even
+            without room there (Radix would flip it up over the text). The picker
+            shows the full path. */}
+        <TooltipContent side="bottom" avoidCollisions={false}>
+          {workingDir}
+        </TooltipContent>
       </Tooltip>
     </TooltipProvider>
   );
