@@ -1,0 +1,26 @@
+{
+  "name": "nodecode",
+  "engine": "openai",
+  "display_name": "Nodecode",
+  "description": "Zero-data-retention OpenAI-compatible inference API serving Cyber v1 (abliterated DeepSeek V4.1 Flash, 1M context) operated by Foresight Labs in the Netherlands.",
+  "api_key_env": "NODECODE_API_KEY",
+  "base_url": "https://api.nodecode.ai/v1",
+  "catalog_provider_id": "nodecode",
+  "models": [
+    {
+      "name": "nodecode-cyber-v1",
+      "context_limit": 1048576,
+      "reasoning": true,
+      "supports_vision": true
+    }
+  ],
+  "dynamic_models": true,
+  "supports_streaming": true,
+  "preserves_thinking": true,
+  "model_doc_link": "https://nodecode.ai/docs/cyber",
+  "setup_steps": [
+    "Create an account at https://nodecode.ai",
+    "Generate an sk-nc-... API key under Account -> API keys",
+    "Paste the key above as NODECODE_API_KEY"
+  ]
+}
