@@ -579,6 +579,9 @@ const MAX_FLATTEN_WORK: usize = 4096;
 const MAX_FLATTEN_DEPTH: usize = 64;
 /// The most constraint text, in bytes, put in front of a tool description.
 const MAX_CONSTRAINT_BYTES: usize = 1024;
+/// The `$defs` (or `definitions`) entry that keeps the removed combinators when a `$ref` still
+/// points into them.
+const KEPT_COMBINATORS: &str = "topLevelCombinators";
 
 /// Turns the top level `allOf`, `anyOf` and `oneOf` of a tool's input schema into a plain object
 /// schema, and returns it with the description to send in place of the tool's own.
@@ -587,7 +590,8 @@ const MAX_CONSTRAINT_BYTES: usize = 1024;
 /// tool list, so one such tool fails every turn. Branch properties are merged, and a property the
 /// alternatives define differently becomes a nested `anyOf`. `allOf` keeps what its members
 /// require; `anyOf` and `oneOf` keep only the names every alternative requires, and the
-/// alternatives are described in front of the description instead.
+/// alternatives are described in front of the description instead. A local `$ref` into the
+/// removed keywords is pointed at a copy of them kept in `$defs`.
 ///
 /// Returns `None` when the schema has no top level combinator, so it can be sent unchanged.
 pub fn flatten_top_level_combinators(tool: &Tool) -> Option<(JsonObject, Option<String>)> {
@@ -631,6 +635,7 @@ pub fn flatten_top_level_combinators(tool: &Tool) -> Option<(JsonObject, Option<
     if flattener.incomplete && flattened.get("additionalProperties") == Some(&Value::Bool(false)) {
         flattened.remove("additionalProperties");
     }
+    keep_referenced_combinators(schema, &mut flattened);
     if flattener.exhausted || flattener.too_deep {
         tracing::warn!(
             tool = %tool.name,
@@ -754,6 +759,123 @@ impl<'a> Flattener<'a> {
             let name = reference.strip_prefix(&format!("#/{section}/"))?;
             root.get(section)?.get(name)?.as_object()
         })
+    }
+}
+
+/// Points each local `$ref` into the removed combinators at a copy of them kept in `$defs`
+/// (`definitions` if the schema only has that), so it still resolves to the same schema. The copy
+/// is added only when such a `$ref` exists; a `$ref` that pointed at nothing stays as it was.
+fn keep_referenced_combinators(original: &JsonObject, flattened: &mut JsonObject) {
+    let section = if flattened.contains_key("definitions") && !flattened.contains_key("$defs") {
+        "definitions"
+    } else {
+        "$defs"
+    };
+    let defs = flattened.get(section);
+    if defs.is_some_and(|defs| !defs.is_object()) {
+        return;
+    }
+    let mut name = KEPT_COMBINATORS.to_string();
+    let mut number = 1;
+    while defs.and_then(|defs| defs.get(&name)).is_some() {
+        number += 1;
+        name = format!("{KEPT_COMBINATORS}{number}");
+    }
+    let kept = format!("/{section}/{name}");
+    if !point_refs_at_kept_combinators(flattened, original, &kept, false) {
+        return;
+    }
+    let mut combinators: JsonObject = SCHEMA_COMBINATORS
+        .iter()
+        .filter_map(|key| Some((key.to_string(), original.get(*key)?.clone())))
+        .collect();
+    point_refs_at_kept_combinators(&mut combinators, original, &kept, false);
+    if let Value::Object(defs) = flattened
+        .entry(section)
+        .or_insert_with(|| Value::Object(Map::new()))
+    {
+        defs.insert(name, Value::Object(combinators));
+    }
+}
+
+/// Rewrites, in `object` and below, each `$ref` or `$dynamicRef` into the top level combinators
+/// that resolves in `original`, so it points into the copy at `kept`. Inside an embedded resource
+/// (a subschema with its own `$id`), `#/...` means that resource, so there only a reference that
+/// names the root by its `$id` is rewritten. Returns whether any was rewritten.
+fn point_refs_at_kept_combinators(
+    object: &mut JsonObject,
+    original: &JsonObject,
+    kept: &str,
+    in_resource: bool,
+) -> bool {
+    let root_id = original
+        .get("$id")
+        .and_then(Value::as_str)
+        .map(|id| id.trim_end_matches('#'));
+    let mut rewritten = false;
+    for key in ["$ref", "$dynamicRef"] {
+        let Some(Value::String(reference)) = object.get_mut(key) else {
+            continue;
+        };
+        let Some((base, pointer)) = reference.split_once('#') else {
+            continue;
+        };
+        let names_root = if base.is_empty() {
+            !in_resource
+        } else {
+            root_id == Some(base)
+        };
+        if !names_root {
+            continue;
+        }
+        let Some(path) = pointer.strip_prefix('/') else {
+            continue;
+        };
+        let combinator = path.split('/').next().unwrap_or_default();
+        let resolves = SCHEMA_COMBINATORS.contains(&combinator)
+            && path
+                .strip_prefix(combinator)
+                .and_then(|rest| original.get(combinator)?.pointer(rest))
+                .is_some();
+        if resolves {
+            *reference = format!("{base}#{kept}{pointer}");
+            rewritten = true;
+        }
+    }
+    for_each_subschema_mut(object, &mut |child| {
+        if let Value::Object(child) = child {
+            let in_resource = in_resource || starts_a_resource(child);
+            rewritten |= point_refs_at_kept_combinators(child, original, kept, in_resource);
+        }
+    });
+    rewritten
+}
+
+/// Whether a subschema starts an embedded resource, where `#/...` no longer means the tool's root.
+fn starts_a_resource(object: &JsonObject) -> bool {
+    object
+        .get("$id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.starts_with('#'))
+        || object.contains_key("$schema")
+}
+
+/// Calls `f` on every value of `object` except instance data (`const`, `enum`, `default`,
+/// `examples`, and OpenAPI's `example`), which may look like a schema but must be sent as it is.
+/// Unknown keywords are searched too, because a `$ref` missed there would dangle.
+fn for_each_subschema_mut(object: &mut JsonObject, f: &mut dyn FnMut(&mut Value)) {
+    for (key, value) in object.iter_mut() {
+        match (key.as_str(), value) {
+            ("const" | "enum" | "default" | "examples" | "example", _) => {}
+            // Keyed by name, so a property called `default` is still a schema.
+            (
+                "properties" | "patternProperties" | "$defs" | "definitions" | "dependentSchemas"
+                | "dependencies",
+                Value::Object(schemas),
+            ) => schemas.values_mut().for_each(&mut *f),
+            (_, Value::Array(items)) => items.iter_mut().for_each(&mut *f),
+            (_, value) => f(value),
+        }
     }
 }
 
@@ -2451,6 +2573,282 @@ mod tests {
 
         assert_eq!(spec[0]["input_schema"], Value::Object(input_schema));
         assert_eq!(spec[0]["description"], "Echo a value");
+    }
+
+    /// The local `$ref`s in a schema that point at nothing in it, skipping instance data.
+    fn dangling_refs(schema: &Value) -> Vec<String> {
+        fn collect(root: &Value, node: &Value, dangling: &mut Vec<String>) {
+            match node {
+                Value::Object(object) => {
+                    if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
+                        let pointer = reference.strip_prefix('#');
+                        if pointer.is_some_and(|pointer| root.pointer(pointer).is_none()) {
+                            dangling.push(reference.to_string());
+                        }
+                    }
+                    for (key, child) in object {
+                        let data = ["const", "enum", "default", "examples", "example"];
+                        if !data.contains(&key.as_str()) {
+                            collect(root, child, dangling);
+                        }
+                    }
+                }
+                Value::Array(items) => items.iter().for_each(|item| collect(root, item, dangling)),
+                _ => {}
+            }
+        }
+        let mut dangling = Vec::new();
+        collect(schema, schema, &mut dangling);
+        dangling
+    }
+
+    #[test]
+    fn test_refs_into_removed_combinators_point_at_a_kept_copy() {
+        let date = json!({"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"});
+        let begin = "#/anyOf/0/properties/begin";
+        let kept = "#/$defs/topLevelCombinators/anyOf/0/properties/begin";
+        let input_schema = object!({
+            "type": "object",
+            "properties": {
+                "until": {"$ref": begin},
+                "lost": {"$ref": "#/anyOf/9"}
+            },
+            "dependencies": {"until": {"$ref": "#/anyOf/0"}},
+            "$defs": {"Period": {"properties": {"end": {"$ref": begin}}, "required": ["end"]}},
+            "anyOf": [
+                {"properties": {"begin": date.clone()}, "required": ["begin"]},
+                {
+                    "properties": {
+                        "begin": {"$ref": begin},
+                        "days": {"type": "array", "items": {"$ref": begin}},
+                        "skip": {"not": {"$ref": begin}},
+                        "maybe": {"oneOf": [{"$ref": begin}, {"type": "null"}]},
+                        "note": {"$ref": begin, "default": {"$ref": "#/anyOf/0"}}
+                    },
+                    "required": ["begin", "days"]
+                },
+                {"$ref": "#/$defs/Period"}
+            ]
+        });
+        let tool = Tool::new("ledger", "Query the ledger", input_schema.clone());
+
+        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+        let schema = &spec[0]["input_schema"];
+        // Only the `$ref` that pointed at nothing before still does.
+        assert_eq!(dangling_refs(schema), ["#/anyOf/9"]);
+        assert_eq!(dangling_refs(&Value::Object(input_schema)), ["#/anyOf/9"]);
+        assert_eq!(
+            *schema,
+            json!({
+                "type": "object",
+                "properties": {
+                    "until": {"$ref": kept},
+                    "lost": {"$ref": "#/anyOf/9"},
+                    "begin": {"anyOf": [date.clone(), {"$ref": kept}]},
+                    "days": {"type": "array", "items": {"$ref": kept}},
+                    "skip": {"not": {"$ref": kept}},
+                    "maybe": {"oneOf": [{"$ref": kept}, {"type": "null"}]},
+                    "note": {"$ref": kept, "default": {"$ref": "#/anyOf/0"}},
+                    "end": {"$ref": kept}
+                },
+                "dependencies": {"until": {"$ref": "#/$defs/topLevelCombinators/anyOf/0"}},
+                "$defs": {
+                    "Period": {"properties": {"end": {"$ref": kept}}, "required": ["end"]},
+                    "topLevelCombinators": {"anyOf": [
+                        {"properties": {"begin": date}, "required": ["begin"]},
+                        {
+                            "properties": {
+                                "begin": {"$ref": kept},
+                                "days": {"type": "array", "items": {"$ref": kept}},
+                                "skip": {"not": {"$ref": kept}},
+                                "maybe": {"oneOf": [{"$ref": kept}, {"type": "null"}]},
+                                "note": {"$ref": kept, "default": {"$ref": "#/anyOf/0"}}
+                            },
+                            "required": ["begin", "days"]
+                        },
+                        {"$ref": "#/$defs/Period"}
+                    ]}
+                }
+            })
+        );
+        assert_eq!(
+            spec[0]["description"],
+            "Input constraint: Provide parameters for at least one of: (begin) or (begin, days) or (end).\n\n\
+             Query the ledger"
+        );
+    }
+
+    #[test]
+    fn test_refs_between_removed_combinators_keep_their_cycle() {
+        let tool = Tool::new(
+            "tree",
+            "Walk a tree",
+            object!({
+                "type": "object",
+                "additionalProperties": false,
+                "anyOf": [
+                    {"properties": {"next": {"$ref": "#/anyOf/1"}}},
+                    {"properties": {"back": {"$ref": "#/anyOf/0"}}, "required": ["back"]}
+                ]
+            }),
+        );
+
+        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+        let schema = &spec[0]["input_schema"];
+        assert!(dangling_refs(schema).is_empty());
+        assert_eq!(
+            *schema,
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "next": {"$ref": "#/$defs/topLevelCombinators/anyOf/1"},
+                    "back": {"$ref": "#/$defs/topLevelCombinators/anyOf/0"}
+                },
+                "$defs": {"topLevelCombinators": {"anyOf": [
+                    {"properties": {"next": {"$ref": "#/$defs/topLevelCombinators/anyOf/1"}}},
+                    {
+                        "properties": {"back": {"$ref": "#/$defs/topLevelCombinators/anyOf/0"}},
+                        "required": ["back"]
+                    }
+                ]}}
+            })
+        );
+        assert_eq!(
+            spec[0]["description"],
+            "Input constraint: Provide parameters for at least one of: (next) or (back).\n\nWalk a tree"
+        );
+    }
+
+    #[test]
+    fn test_kept_combinators_take_a_free_name_in_definitions() {
+        let tool = Tool::new(
+            "pick",
+            "Pick one",
+            object!({
+                "type": "object",
+                "$ref": "#/oneOf/1",
+                "definitions": {"topLevelCombinators": {"type": "string"}},
+                "properties": {"a": {"$ref": "#/oneOf/0/properties/b"}},
+                "oneOf": [
+                    {"properties": {"b": {"type": "integer"}}},
+                    {"properties": {"c": {"type": "string"}}}
+                ]
+            }),
+        );
+
+        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+        let schema = &spec[0]["input_schema"];
+        assert!(dangling_refs(schema).is_empty());
+        assert_eq!(
+            *schema,
+            json!({
+                "type": "object",
+                "$ref": "#/definitions/topLevelCombinators2/oneOf/1",
+                "definitions": {
+                    "topLevelCombinators": {"type": "string"},
+                    "topLevelCombinators2": {"oneOf": [
+                        {"properties": {"b": {"type": "integer"}}},
+                        {"properties": {"c": {"type": "string"}}}
+                    ]}
+                },
+                "properties": {
+                    "a": {"$ref": "#/definitions/topLevelCombinators2/oneOf/0/properties/b"},
+                    "b": {"type": "integer"},
+                    "c": {"type": "string"}
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn test_refs_in_an_embedded_resource_keep_their_meaning() {
+        let tools = [
+            Tool::new(
+                "grow",
+                "Grow a tree",
+                object!({
+                    "$id": "https://example.com/tool#",
+                    "type": "object",
+                    "properties": {
+                        // `#/anyOf/0` here means the tree's own `anyOf`, not the tool's.
+                        "tree": {
+                            "$id": "https://example.com/tree",
+                            "anyOf": [
+                                {"type": "string"},
+                                {"type": "array", "items": {"$ref": "#/anyOf/0"}}
+                            ],
+                            "properties": {
+                                "leaf": {"$ref": "https://example.com/tool#/anyOf/1/properties/c"}
+                            }
+                        },
+                        "again": {"$dynamicRef": "#/allOf/0"},
+                        "lost": {"$ref": "#/allOf/7"}
+                    },
+                    "allOf": [{"properties": {"a": {"type": "string"}}}],
+                    "anyOf": [
+                        {"properties": {"b": {"type": "integer"}}},
+                        {"properties": {"c": {"type": "integer"}}}
+                    ]
+                }),
+            ),
+            // Its only `$ref` into the alternatives pointed at nothing, so no copy is added.
+            Tool::new(
+                "lost",
+                "Lost",
+                object!({
+                    "type": "object",
+                    "properties": {"b": {"$ref": "#/anyOf/3"}},
+                    "anyOf": [{"properties": {"c": {"type": "string"}}}]
+                }),
+            ),
+        ];
+
+        let spec = format_tools(&tools, &AnthropicFormatOptions::default());
+
+        assert_eq!(
+            spec[0]["input_schema"],
+            json!({
+                "$id": "https://example.com/tool#",
+                "type": "object",
+                "properties": {
+                    "tree": {
+                        "$id": "https://example.com/tree",
+                        "anyOf": [
+                            {"type": "string"},
+                            {"type": "array", "items": {"$ref": "#/anyOf/0"}}
+                        ],
+                        "properties": {
+                            "leaf": {
+                                "$ref": "https://example.com/tool#/$defs/topLevelCombinators/anyOf/1/properties/c"
+                            }
+                        }
+                    },
+                    "again": {"$dynamicRef": "#/$defs/topLevelCombinators/allOf/0"},
+                    "lost": {"$ref": "#/allOf/7"},
+                    "a": {"type": "string"},
+                    "b": {"type": "integer"},
+                    "c": {"type": "integer"}
+                },
+                "$defs": {"topLevelCombinators": {
+                    "allOf": [{"properties": {"a": {"type": "string"}}}],
+                    "anyOf": [
+                        {"properties": {"b": {"type": "integer"}}},
+                        {"properties": {"c": {"type": "integer"}}}
+                    ]
+                }}
+            })
+        );
+        assert_eq!(
+            spec[1]["input_schema"],
+            json!({
+                "type": "object",
+                "properties": {"b": {"$ref": "#/anyOf/3"}, "c": {"type": "string"}}
+            })
+        );
     }
 
     #[test]
