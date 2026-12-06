@@ -17,6 +17,7 @@ use std::time::Duration;
 use url::Host;
 
 pub const DEFAULT_PROVIDER_TIMEOUT_SECS: u64 = 600;
+pub const FLEX_PROVIDER_TIMEOUT_SECS: u64 = 900;
 pub const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 30;
 
 pub type RequestBuilderDecorator =
@@ -426,6 +427,12 @@ impl ApiClient {
             ));
         }
         Ok(client_builder)
+    }
+
+    pub fn with_timeout(mut self, timeout: Duration) -> Result<Self> {
+        self.timeout = timeout;
+        self.rebuild_client()?;
+        Ok(self)
     }
 
     pub fn with_headers(mut self, headers: HeaderMap) -> Result<Self> {
@@ -1105,5 +1112,22 @@ mod tests {
                 .and_then(|value| value.to_str().ok());
             assert_eq!(actual, Some("test-session_id-456"));
         });
+    }
+
+    #[test]
+    fn test_with_timeout_updates_client_timeout() {
+        let client = ApiClient::new_with_tls(
+            "https://googleapis.com".to_string(),
+            AuthMethod::NoAuth,
+            None,
+        )
+        .unwrap()
+        .with_timeout(Duration::from_secs(FLEX_PROVIDER_TIMEOUT_SECS))
+        .unwrap();
+
+        assert_eq!(
+            client.timeout(),
+            Duration::from_secs(FLEX_PROVIDER_TIMEOUT_SECS)
+        );
     }
 }

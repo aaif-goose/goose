@@ -42,6 +42,23 @@ pub fn estimate_model_cost(provider: &str, model: &str, usage: &Usage) -> Option
 /// figure when present, otherwise a public-price estimate for the model, or
 /// nothing when the model cannot be priced. Both agent loops call this so
 /// estimated and provider-reported costs behave identically on either path.
+fn google_service_tier_cost_multiplier(provider: Option<&str>, usage: &ProviderUsage) -> f64 {
+    if provider != Some("google") {
+        return 1.0;
+    }
+    let is_flex = usage
+        .additional_data
+        .as_ref()
+        .and_then(|data| data.get("service_tier"))
+        .and_then(|v| v.as_str())
+        .is_some_and(|tier| tier.eq_ignore_ascii_case("flex"));
+    if is_flex {
+        0.5
+    } else {
+        1.0
+    }
+}
+
 pub(crate) fn resolve_usage_cost(
     provider: Option<&str>,
     usage: &ProviderUsage,
@@ -50,7 +67,10 @@ pub(crate) fn resolve_usage_cost(
         return (Some(cost), Some(CostSource::ProviderReported));
     }
     match provider.and_then(|provider| estimate_model_cost(provider, &usage.model, &usage.usage)) {
-        Some(cost) => (Some(cost), Some(CostSource::Estimated)),
+        Some(cost) => (
+            Some(cost * google_service_tier_cost_multiplier(provider, usage)),
+            Some(CostSource::Estimated),
+        ),
         None => (None, None),
     }
 }
@@ -322,5 +342,33 @@ mod tests {
             &usage(Some(1), Some(1), None),
         )
         .is_none());
+    }
+
+    #[test]
+    fn google_flex_service_tier_applies_half_cost_multiplier() {
+        let base_usage = ProviderUsage::new(
+            "gemini-2.5-pro".to_string(),
+            usage(Some(100_000), Some(10_000), Some(50_000)),
+        );
+        let (std_cost, std_source) = resolve_usage_cost(Some("google"), &base_usage);
+        let std_cost = std_cost.expect("gemini-2.5-pro should have canonical pricing");
+        assert_eq!(std_source, Some(CostSource::Estimated));
+
+        for tier in ["flex", "FLEX"] {
+            let mut flex_usage = base_usage.clone();
+            flex_usage.additional_data = Some(
+                serde_json::json!({ "service_tier": tier })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            );
+            let (flex_cost, flex_source) = resolve_usage_cost(Some("google"), &flex_usage);
+            assert_eq!(flex_source, Some(CostSource::Estimated));
+            assert!(
+                (flex_cost.unwrap() - std_cost * 0.5).abs() < 1e-12,
+                "expected 0.5x of {std_cost}, got {:?}",
+                flex_cost
+            );
+        }
     }
 }

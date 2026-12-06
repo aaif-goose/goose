@@ -1,12 +1,20 @@
-use crate::api_client::{ApiClient, AuthMethod};
+use crate::api_client::{ApiClient, AuthMethod, FLEX_PROVIDER_TIMEOUT_SECS};
+use std::time::Duration;
+
+const FLEX_MAX_RETRIES: usize = 5;
+const FLEX_INITIAL_RETRY_INTERVAL_MS: u64 = 15_000;
+const FLEX_MAX_RETRY_INTERVAL_MS: u64 = 60_000;
 use crate::base::MessageStream;
 use crate::conversation::message::Message;
 use crate::errors::ProviderError;
 use crate::openai_compatible::handle_status;
-use crate::retry::ProviderRetry;
+use crate::retry::{ProviderRetry, RetryConfig};
 
 use crate::base::{known_models_from_registry, ConfigKey, Provider, ProviderMetadata};
-use crate::formats::google::{create_request_with_thinking_budget, response_to_streaming_message};
+use crate::formats::google::{
+    create_request_with_options, normalize_service_tier, response_to_streaming_message,
+    SERVICE_TIER_KEY,
+};
 use crate::model::ModelConfig;
 use crate::request_log::{start_log, LoggerHandleExt};
 use anyhow::Result;
@@ -36,6 +44,8 @@ pub struct GoogleProvider {
     name: String,
     #[serde(skip)]
     thinking_budget: Option<i32>,
+    #[serde(skip)]
+    service_tier: Option<String>,
 }
 
 impl GoogleProvider {
@@ -61,7 +71,32 @@ impl GoogleProvider {
             api_client,
             name: GOOGLE_PROVIDER_NAME.to_string(),
             thinking_budget,
+            service_tier: None,
         })
+    }
+
+    pub fn with_service_tier(mut self, service_tier: Option<String>) -> Result<Self> {
+        let Some(raw) = service_tier.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+            self.service_tier = None;
+            return Ok(self);
+        };
+        let normalized = normalize_service_tier(&raw).ok_or_else(|| {
+            anyhow::anyhow!(
+                "Invalid GOOGLE_SERVICE_TIER '{}': expected 'flex', 'priority', or 'standard'",
+                raw
+            )
+        })?;
+        if normalized == "flex" {
+            self.api_client = self
+                .api_client
+                .with_timeout(Duration::from_secs(FLEX_PROVIDER_TIMEOUT_SECS))?;
+        }
+        self.service_tier = Some(normalized.to_string());
+        Ok(self)
+    }
+
+    pub fn service_tier(&self) -> Option<&str> {
+        self.service_tier.as_deref()
     }
 
     async fn post_stream(
@@ -96,6 +131,7 @@ impl crate::base::ProviderDescriptor for GoogleProvider {
             vec![
                 ConfigKey::new("GOOGLE_API_KEY", true, true, None, true),
                 ConfigKey::new("GOOGLE_HOST", false, false, Some(GOOGLE_API_HOST), false),
+                ConfigKey::new("GOOGLE_SERVICE_TIER", false, false, None, false),
             ],
         )
         .with_setup_steps(vec![
@@ -109,6 +145,20 @@ impl crate::base::ProviderDescriptor for GoogleProvider {
 
 #[async_trait]
 impl Provider for GoogleProvider {
+    fn retry_config(&self) -> RetryConfig {
+        if self.service_tier.as_deref() == Some("flex") {
+            RetryConfig::new(
+                FLEX_MAX_RETRIES,
+                FLEX_INITIAL_RETRY_INTERVAL_MS,
+                2.0,
+                FLEX_MAX_RETRY_INTERVAL_MS,
+            )
+            .transient_only()
+        } else {
+            RetryConfig::default()
+        }
+    }
+
     fn get_name(&self) -> &str {
         &self.name
     }
@@ -160,12 +210,14 @@ impl Provider for GoogleProvider {
         messages: &[Message],
         tools: &[Tool],
     ) -> Result<MessageStream, ProviderError> {
-        let payload = create_request_with_thinking_budget(
+        let configured_tier = self.service_tier.clone();
+        let payload = create_request_with_options(
             model_config,
             system,
             messages,
             tools,
             self.thinking_budget,
+            configured_tier.as_deref(),
         )?;
         let mut log = start_log(model_config, &payload)?;
 
@@ -176,6 +228,13 @@ impl Provider for GoogleProvider {
                 let _ = log.error(e);
             })?;
 
+        let header_tier = response
+            .headers()
+            .get("x-gemini-service-tier")
+            .and_then(|v| v.to_str().ok())
+            .and_then(normalize_service_tier)
+            .map(str::to_string);
+        let fallback_tier = header_tier.or(configured_tier);
         let stream = response.bytes_stream().map_err(io::Error::other);
 
         Ok(Box::pin(try_stream! {
@@ -186,10 +245,15 @@ impl Provider for GoogleProvider {
             let message_stream = response_to_streaming_message(framed);
             pin!(message_stream);
             while let Some(message) = message_stream.next().await {
-                let (message, usage) = message.map_err(|e| {
+                let (message, mut usage) = message.map_err(|e| {
                     e.downcast::<ProviderError>()
                         .unwrap_or_else(ProviderError::stream_decode_error)
                 })?;
+                if let (Some(usage), Some(tier)) = (usage.as_mut(), fallback_tier.as_ref()) {
+                    let map = usage.additional_data.get_or_insert_with(serde_json::Map::new);
+                    map.entry(SERVICE_TIER_KEY.to_string())
+                        .or_insert_with(|| serde_json::Value::String(tier.clone()));
+                }
                 if message.is_some() || usage.is_some() {
                     log.write(&message, usage.as_ref().map(|f| f.usage).as_ref())?;
                 }
@@ -220,5 +284,74 @@ mod tests {
             .find(|model| model.name == "gemini-2.5-pro")
             .unwrap();
         assert_eq!(pro.context_limit, Some(1_048_576));
+    }
+
+    #[test]
+    fn flex_service_tier_extends_timeout_and_backoff() {
+        let metadata = GoogleProvider::metadata();
+        assert!(metadata
+            .config_keys
+            .iter()
+            .any(|key| key.name == "GOOGLE_SERVICE_TIER" && !key.required));
+
+        let default_provider = GoogleProvider::new(
+            GOOGLE_API_HOST.to_string(),
+            "test-key".to_string(),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            default_provider.api_client.timeout(),
+            Duration::from_secs(crate::api_client::DEFAULT_PROVIDER_TIMEOUT_SECS)
+        );
+        assert_eq!(default_provider.service_tier(), None);
+
+        let flex_provider = GoogleProvider::new(
+            GOOGLE_API_HOST.to_string(),
+            "test-key".to_string(),
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+        .with_service_tier(Some("FLEX".to_string()))
+        .unwrap();
+        assert_eq!(flex_provider.service_tier(), Some("flex"));
+        assert_eq!(
+            flex_provider.api_client.timeout(),
+            Duration::from_secs(FLEX_PROVIDER_TIMEOUT_SECS)
+        );
+        let retry = Provider::retry_config(&flex_provider);
+        assert_eq!(retry.max_retries, 5);
+        assert_eq!(retry.initial_interval_ms, 15_000);
+        assert!(retry.transient_only);
+        assert!(crate::retry::should_retry(
+            &ProviderError::ServerError("Server error (503)".to_string()),
+            &retry
+        ));
+        assert!(crate::retry::should_retry(
+            &ProviderError::RateLimitExceeded {
+                details: "429".to_string(),
+                retry_delay: None,
+            },
+            &retry
+        ));
+    }
+
+    #[test]
+    fn invalid_service_tier_is_rejected() {
+        let err = GoogleProvider::new(
+            GOOGLE_API_HOST.to_string(),
+            "test-key".to_string(),
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+        .with_service_tier(Some("turbo".to_string()))
+        .unwrap_err();
+        assert!(err.to_string().contains("GOOGLE_SERVICE_TIER"));
     }
 }

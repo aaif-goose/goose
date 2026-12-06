@@ -39,6 +39,7 @@ pub async fn from_env(tls_config: Option<TlsConfig>) -> Result<GoogleProvider> {
         .unwrap_or_else(|_| GOOGLE_API_HOST.to_string());
 
     let thinking_budget = config.get_param("GEMINI25_THINKING_BUDGET").ok();
+    let service_tier: Option<String> = config.get_param("GOOGLE_SERVICE_TIER").ok();
 
     GoogleProvider::new(
         host,
@@ -46,5 +47,6 @@ pub async fn from_env(tls_config: Option<TlsConfig>) -> Result<GoogleProvider> {
         tls_config,
         Some(crate::session_context::session_id_request_builder()),
         thinking_budget,
-    )
+    )?
+    .with_service_tier(service_tier)
 }

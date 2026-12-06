@@ -24,9 +24,41 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
 pub const THOUGHT_SIGNATURE_KEY: &str = "thoughtSignature";
+pub const SERVICE_TIER_KEY: &str = "service_tier";
 const SYNTHETIC_THOUGHT_SIGNATURE: &str = "skip_thought_signature_validator";
 const DEFAULT_THINKING_BUDGET: i32 = 8192;
 const MAX_TOKENS: &str = "MAX_TOKENS";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GoogleServiceTier {
+    Flex,
+    Priority,
+    Standard,
+}
+
+impl GoogleServiceTier {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "flex" => Some(Self::Flex),
+            "priority" => Some(Self::Priority),
+            "standard" => Some(Self::Standard),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Flex => "flex",
+            Self::Priority => "priority",
+            Self::Standard => "standard",
+        }
+    }
+}
+
+pub fn normalize_service_tier(value: &str) -> Option<&'static str> {
+    GoogleServiceTier::parse(value).map(GoogleServiceTier::as_str)
+}
 
 pub fn metadata_with_signature(signature: &str) -> ProviderMetadata {
     let mut map = ProviderMetadata::new();
@@ -462,6 +494,22 @@ pub fn get_usage(data: &Value) -> Result<Usage> {
     }
 }
 
+/// Extract provider-specific metadata (such as `usageMetadata.serviceTier`) into canonical `additional_data`.
+pub fn get_additional_data(data: &Value) -> Option<Map<String, Value>> {
+    let tier = data
+        .get("usageMetadata")
+        .and_then(|meta| meta.get("serviceTier").or_else(|| meta.get("service_tier")))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let normalized = normalize_service_tier(tier)
+        .map(str::to_string)
+        .unwrap_or_else(|| tier.to_ascii_lowercase());
+    let mut map = Map::new();
+    map.insert(SERVICE_TIER_KEY.to_string(), Value::String(normalized));
+    Some(map)
+}
+
 pub fn response_to_streaming_message<S>(
     mut stream: S,
 ) -> impl futures::Stream<Item = anyhow::Result<(Option<Message>, Option<ProviderUsage>)>> + 'static
@@ -478,6 +526,7 @@ where
         let mut incomplete_data: Option<String> = None;
         let mut last_finish_reason: Option<String> = None;
         let mut last_response_id: Option<String> = None;
+        let mut additional_data: Option<Map<String, Value>> = None;
         let mut output_token_limit_reached = false;
         // The finish reason can arrive after a function call. Hold the call and the
         // following parts until then so a truncated call cannot be emitted as valid.
@@ -552,6 +601,10 @@ where
                 )).into());
             }
 
+            if let Some(chunk_additional) = get_additional_data(&chunk) {
+                additional_data = Some(chunk_additional);
+            }
+
             if let Ok(usage) = get_usage(&chunk) {
                 if usage.input_tokens.is_some() || usage.output_tokens.is_some() {
                     let model = chunk.get("modelVersion")
@@ -616,6 +669,7 @@ where
                 usage.finish_reasons = Some(vec![reason]);
             }
             usage.response_id = last_response_id;
+            usage.additional_data = additional_data;
             yield (None, Some(usage));
         }
     }
@@ -734,6 +788,8 @@ struct GoogleRequest<'a> {
     tools: Option<ToolsWrapper>,
     #[serde(skip_serializing_if = "Option::is_none")]
     generation_config: Option<GenerationConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_tier: Option<GoogleServiceTier>,
 }
 
 fn get_thinking_config(
@@ -820,7 +876,7 @@ pub fn create_request(
     messages: &[Message],
     tools: &[Tool],
 ) -> Result<Value> {
-    create_request_impl(model_config, system, messages, tools, None)
+    create_request_impl(model_config, system, messages, tools, None, None)
 }
 
 pub fn create_request_with_thinking_budget(
@@ -830,7 +886,25 @@ pub fn create_request_with_thinking_budget(
     tools: &[Tool],
     thinking_budget: Option<i32>,
 ) -> Result<Value> {
-    create_request_impl(model_config, system, messages, tools, thinking_budget)
+    create_request_impl(model_config, system, messages, tools, thinking_budget, None)
+}
+
+pub fn create_request_with_options(
+    model_config: &ModelConfig,
+    system: &str,
+    messages: &[Message],
+    tools: &[Tool],
+    thinking_budget: Option<i32>,
+    service_tier: Option<&str>,
+) -> Result<Value> {
+    create_request_impl(
+        model_config,
+        system,
+        messages,
+        tools,
+        thinking_budget,
+        service_tier,
+    )
 }
 
 fn create_request_impl(
@@ -839,6 +913,7 @@ fn create_request_impl(
     messages: &[Message],
     tools: &[Tool],
     thinking_budget: Option<i32>,
+    service_tier: Option<&str>,
 ) -> Result<Value> {
     let tools_wrapper = if tools.is_empty() {
         None
@@ -859,6 +934,13 @@ fn create_request_impl(
         thinking_config,
     });
 
+    let resolved_service_tier = model_config
+        .request_param::<String>("service_tier")
+        .or_else(|| model_config.request_param::<String>("serviceTier"))
+        .as_deref()
+        .and_then(GoogleServiceTier::parse)
+        .or_else(|| service_tier.and_then(GoogleServiceTier::parse));
+
     let request = GoogleRequest {
         system_instruction: SystemInstruction {
             parts: [TextPart { text: system }],
@@ -866,6 +948,7 @@ fn create_request_impl(
         contents: format_messages(messages, uses_thinking_level(&model_config.model_name)),
         tools: tools_wrapper,
         generation_config,
+        service_tier: resolved_service_tier,
     };
 
     Ok(serde_json::to_value(request)?)
@@ -2112,5 +2195,53 @@ data: [DONE]"#;
         let payload = create_request(&config, "system", &[], &[]).unwrap();
 
         assert!(payload["generationConfig"].get("temperature").is_none());
+    }
+
+    #[test]
+    fn test_create_request_serializes_top_level_service_tier() {
+        let config = ModelConfig::new("gemini-4-hydrogen");
+        for (raw, expected) in [
+            ("flex", "flex"),
+            ("FLEX", "flex"),
+            ("Priority", "priority"),
+            ("STANDARD", "standard"),
+        ] {
+            let payload =
+                create_request_with_options(&config, "system", &[], &[], None, Some(raw)).unwrap();
+            assert_eq!(payload["serviceTier"], json!(expected));
+        }
+
+        let unset = create_request_with_options(&config, "system", &[], &[], None, None).unwrap();
+        assert!(unset.get("serviceTier").is_none());
+    }
+
+    #[tokio::test]
+    async fn test_streaming_usage_metadata_parses_service_tier_case_insensitively() {
+        use futures::StreamExt;
+
+        for raw_tier in ["FLEX", "flex"] {
+            let line = format!(
+                r#"data: {{"candidates":[{{"content":{{"role":"model","parts":[{{"text":"ok"}}]}},"finishReason":"STOP"}}],"usageMetadata":{{"promptTokenCount":100,"candidatesTokenCount":20,"thoughtsTokenCount":30,"totalTokenCount":150,"serviceTier":"{raw_tier}"}},"modelVersion":"gemini-4-hydrogen"}}"#
+            );
+            let stream = Box::pin(futures::stream::iter(vec![Ok(line)]));
+            let mut message_stream = std::pin::pin!(response_to_streaming_message(stream));
+            let mut final_usage = None;
+            while let Some(item) = message_stream.next().await {
+                let (_, usage) = item.unwrap();
+                if usage.is_some() {
+                    final_usage = usage;
+                }
+            }
+            let usage = final_usage.expect("expected final usage");
+            assert_eq!(usage.usage.output_tokens, Some(50));
+            assert_eq!(
+                usage
+                    .additional_data
+                    .as_ref()
+                    .and_then(|d| d.get(SERVICE_TIER_KEY))
+                    .and_then(Value::as_str),
+                Some("flex")
+            );
+        }
     }
 }
