@@ -55,6 +55,9 @@ use tokio::sync::OnceCell;
 static REGISTRY: OnceCell<RwLock<ProviderRegistry>> = OnceCell::const_new();
 
 async fn init_registry() -> RwLock<ProviderRegistry> {
+    oi_kit_providers::api_client::set_user_agent(reqwest::header::HeaderValue::from_static(
+        concat!("goose/", env!("CARGO_PKG_VERSION")),
+    ));
     let tls_config =
         crate::config::tls::provider_tls_config_from_config(crate::config::Config::global())
             .expect("failed to load provider TLS config");
