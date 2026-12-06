@@ -68,6 +68,15 @@ function canUseGithubFallback(error: Error): boolean {
   );
 }
 
+// checkForUpdates resolves null in two different situations: the updater is inactive for a real
+// install (no AppImage/snap marker), or it deliberately skips an unpackaged dev run. Only the
+// first is a feed failure worth handing to the GitHub fallback - the second is the
+// ENABLE_DEV_UPDATES opt-in, and falling back would download a production build over the source
+// tree. This mirrors AppUpdater.isUpdaterActive(), so it cannot drift from the library's own gate.
+function isDevUpdateSkipped(): boolean {
+  return !app.isPackaged && !autoUpdater.forceDevUpdateConfig;
+}
+
 // Register IPC handlers (only once)
 export function registerUpdateIpcHandlers() {
   if (ipcUpdateHandlersRegistered) {
@@ -113,8 +122,22 @@ export function registerUpdateIpcHandlers() {
       log.info(`=== MANUAL UPDATE CHECK COMPLETED in ${duration}ms ===`);
       log.info('Auto-updater checkForUpdates result:', result);
 
+      if (result === null) {
+        if (isDevUpdateSkipped()) {
+          return {
+            updateInfo: undefined,
+            error: null,
+          };
+        }
+
+        // electron-updater is inactive for this install (no AppImage/snap marker) and resolves null
+        // before contacting the feed, emitting no event at all. Throw so the GitHub fallback below
+        // runs instead of leaving the UI waiting forever.
+        throw new Error('No published versions: electron-updater is inactive for this install');
+      }
+
       return {
-        updateInfo: result?.updateInfo,
+        updateInfo: result.updateInfo,
         error: null,
       };
     } catch (error) {
@@ -171,8 +194,7 @@ export function registerUpdateIpcHandlers() {
             sendStatusToWindow('update-available', { version: result.latestVersion });
 
             if (!autoDownloadDisabled) {
-              log.info('Auto-downloading update via GitHub fallback...');
-              await githubAutoDownload(result.downloadUrl!, result.latestVersion!, 'manual check');
+              await githubAutoDownload(result.downloadUrl, result.latestVersion, 'manual check');
             } else {
               log.info('Auto-download disabled — skipping GitHub fallback download');
             }
@@ -327,7 +349,12 @@ export function registerUpdateIpcHandlers() {
   });
 
   ipcMain.handle('get-update-state', () => {
-    return lastUpdateState;
+    if (!lastUpdateState) {
+      return null;
+    }
+    // The feed is configurable via GITHUB_OWNER/GITHUB_REPO, so a custom distro checks its own
+    // repository. Hand its release URL to the renderer rather than letting it assume upstream.
+    return { ...lastUpdateState, releaseUrl: githubUpdateInfo.releaseUrl };
   });
 
   ipcMain.handle('is-using-github-fallback', () => {
@@ -445,6 +472,15 @@ export function setupAutoUpdater() {
         const duration = Date.now() - checkStartTime;
         log.info(`=== STARTUP UPDATE CHECK COMPLETED in ${duration}ms ===`);
         log.info('Update check result:', result);
+
+        if (result === null) {
+          if (isDevUpdateSkipped()) {
+            return;
+          }
+
+          // Same inactive-updater case as the manual check; the catch below runs the fallback.
+          throw new Error('No published versions: electron-updater is inactive for this install');
+        }
       })
       .catch((err) => {
         clearTimeout(timeoutWarning);
@@ -493,12 +529,7 @@ export function setupAutoUpdater() {
                 sendStatusToWindow('update-available', { version: result.latestVersion });
 
                 if (!autoDownloadDisabled) {
-                  log.info('Auto-downloading update via GitHub fallback on startup...');
-                  await githubAutoDownload(
-                    result.downloadUrl!,
-                    result.latestVersion!,
-                    'on startup'
-                  );
+                  await githubAutoDownload(result.downloadUrl, result.latestVersion, 'on startup');
                 } else {
                   log.info('Auto-download disabled — skipping GitHub fallback download on startup');
                 }
@@ -603,8 +634,7 @@ export function setupAutoUpdater() {
           sendStatusToWindow('update-available', { version: result.latestVersion });
 
           if (!autoDownloadDisabled) {
-            log.info('Auto-downloading update via GitHub fallback after error...');
-            await githubAutoDownload(result.downloadUrl!, result.latestVersion!, 'after error');
+            await githubAutoDownload(result.downloadUrl, result.latestVersion, 'after error');
           } else {
             log.info('Auto-download disabled — skipping GitHub fallback download after error');
           }
@@ -679,10 +709,18 @@ function sendStatusToWindow(event: string, data?: unknown) {
 
 // centralize GitHub fallback auto-download logic.
 async function githubAutoDownload(
-  downloadUrl: string,
-  latestVersion: string,
+  downloadUrl: string | undefined,
+  latestVersion: string | undefined,
   contextLabel = ''
 ): Promise<void> {
+  // Linux installs are owned by the package manager, so the UI offers a release-page hand-off
+  // instead of Install & Restart. Staging an update anyway would emit update-downloaded and move
+  // the renderer to ready, where it renders no button at all. A missing URL means the same thing
+  // for this platform: nothing installable is published, and the hand-off covers it.
+  if (process.platform === 'linux' || !downloadUrl || !latestVersion) {
+    return;
+  }
+
   // Reset progress tracking for new download
   lastReportedProgress = 0;
   trackUpdateDownloadStarted(latestVersion, 'github-fallback');
