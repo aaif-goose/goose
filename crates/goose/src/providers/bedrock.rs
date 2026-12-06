@@ -20,6 +20,7 @@ use aws_sdk_bedrockruntime::types::error::ConverseStreamOutputError;
 use aws_sdk_bedrockruntime::{types as bedrock, Client};
 use base64::Engine;
 use futures::future::BoxFuture;
+use oi_kit_providers::cache_semantics::CacheSemantics;
 use oi_kit_providers::conversation::token_usage::{ProviderUsage, Usage};
 use oi_kit_providers::errors::ProviderError;
 use oi_kit_providers::formats::openai::extract_reasoning_effort;
@@ -378,8 +379,11 @@ impl BedrockProvider {
 
         let enabled = config
             .get_param::<bool>("BEDROCK_ENABLE_CACHING")
-            .unwrap_or(false);
-        enabled && model.model_name.contains("anthropic.claude") && !model.prompt_cache_disabled()
+            .unwrap_or(true);
+        enabled
+            && CacheSemantics::for_model(BEDROCK_PROVIDER_NAME, &model.model_name)
+                .uses_explicit_breakpoints()
+            && !model.prompt_cache_disabled()
     }
 
     async fn post_mantle_streaming(
@@ -977,7 +981,7 @@ impl oi_kit_providers::base::ProviderDescriptor for BedrockProvider {
         ProviderMetadata::with_models(
             BEDROCK_PROVIDER_NAME,
             "Amazon Bedrock",
-            "Run models through Amazon Bedrock. Supports AWS SSO profiles - run 'aws sso login --profile <profile-name>' before using. Configure with AWS_PROFILE and AWS_REGION, use environment variables/credentials, or use AWS_BEARER_TOKEN_BEDROCK for bearer token authentication. Region is required for bearer token auth (can be set via AWS_REGION, AWS_DEFAULT_REGION, or AWS profile). Prompt caching can be enabled for Anthropic Claude models by setting BEDROCK_ENABLE_CACHING=true. Responses stream via the ConverseStream API; set BEDROCK_DISABLE_STREAMING=true to fall back to blocking Converse calls.",
+            "Run models through Amazon Bedrock. Supports AWS SSO profiles - run 'aws sso login --profile <profile-name>' before using. Configure with AWS_PROFILE and AWS_REGION, use environment variables/credentials, or use AWS_BEARER_TOKEN_BEDROCK for bearer token authentication. Region is required for bearer token auth (can be set via AWS_REGION, AWS_DEFAULT_REGION, or AWS profile). Prompt caching is enabled by default for Anthropic Claude models; set BEDROCK_ENABLE_CACHING=false to disable it. Responses stream via the ConverseStream API; set BEDROCK_DISABLE_STREAMING=true to fall back to blocking Converse calls.",
             BEDROCK_DEFAULT_MODEL,
             models,
             BEDROCK_DOC_LINK,
@@ -985,7 +989,7 @@ impl oi_kit_providers::base::ProviderDescriptor for BedrockProvider {
                 ConfigKey::new("AWS_PROFILE", false, false, Some("default"), true),
                 ConfigKey::new("AWS_REGION", true, false, Some("us-east-1"), true),
                 ConfigKey::new("AWS_BEARER_TOKEN_BEDROCK", false, true, None, true),
-                ConfigKey::new("BEDROCK_ENABLE_CACHING", false, false, Some("false"), false),
+                ConfigKey::new("BEDROCK_ENABLE_CACHING", false, false, Some("true"), false),
                 ConfigKey::new(
                     "BEDROCK_DISABLE_STREAMING",
                     false,
@@ -1619,6 +1623,34 @@ mod tests {
         assert!(
             !provider.should_enable_caching(&one_shot),
             "One-shot requests must not create cache points"
+        );
+
+        std::env::remove_var("BEDROCK_ENABLE_CACHING");
+    }
+
+    #[test]
+    #[serial]
+    fn test_caching_enabled_by_default_for_claude_model() {
+        std::env::remove_var("BEDROCK_ENABLE_CACHING");
+
+        let (provider, model) =
+            create_mock_provider_and_model("us.anthropic.claude-sonnet-4-5-20250929-v1:0");
+        assert!(
+            provider.should_enable_caching(&model),
+            "Caching should be enabled for Claude models by default"
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn test_caching_opt_out_for_claude_model() {
+        std::env::set_var("BEDROCK_ENABLE_CACHING", "false");
+
+        let (provider, model) =
+            create_mock_provider_and_model("us.anthropic.claude-sonnet-4-5-20250929-v1:0");
+        assert!(
+            !provider.should_enable_caching(&model),
+            "BEDROCK_ENABLE_CACHING=false should disable caching for Claude models"
         );
 
         std::env::remove_var("BEDROCK_ENABLE_CACHING");
