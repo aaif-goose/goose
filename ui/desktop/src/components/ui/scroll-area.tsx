@@ -8,6 +8,8 @@ import { cn } from '../../utils';
 export interface ScrollAreaHandle {
   scrollToBottom: () => void;
   scrollToPosition: (options: { top: number; behavior?: ScrollBehavior }) => void;
+  /** Scroll by roughly one viewport. Positive pages move down. */
+  scrollByPage: (pages?: number) => void;
   isAtBottom: () => boolean;
   isFollowing: boolean;
   viewportRef: React.RefObject<HTMLDivElement | null>;
@@ -135,17 +137,40 @@ const ScrollArea = React.forwardRef<ScrollAreaHandle, ScrollAreaProps>(
       []
     );
 
+    const scrollByPage = React.useCallback(
+      (pages = 1) => {
+        const viewport = viewportRef.current;
+        if (!viewport || pages === 0) return;
+
+        const maxTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+        if (maxTop === 0) return;
+
+        // Slightly less than a full viewport so context carries across pages.
+        const pageSize = Math.max(1, Math.floor(viewport.clientHeight * 0.9));
+        const nextTop = Math.max(0, Math.min(maxTop, viewport.scrollTop + pages * pageSize));
+
+        if (pages > 0 && nextTop >= maxTop) {
+          scrollToBottom();
+          return;
+        }
+
+        viewport.scrollTo({ top: nextTop, behavior: 'auto' });
+      },
+      [scrollToBottom]
+    );
+
     // Expose the scroll methods to parent components
     React.useImperativeHandle(
       ref,
       () => ({
         scrollToBottom,
         scrollToPosition,
+        scrollByPage,
         isAtBottom,
         isFollowing,
         viewportRef,
       }),
-      [scrollToBottom, scrollToPosition, isAtBottom, isFollowing]
+      [scrollToBottom, scrollToPosition, scrollByPage, isAtBottom, isFollowing]
     );
 
     const handleScroll = React.useCallback(() => {
