@@ -374,10 +374,8 @@ impl BedrockProvider {
         )
     }
 
-    fn should_enable_caching(model: &ModelConfig, config: &crate::config::Config) -> bool {
-        let enabled = config
-            .get_param::<bool>("BEDROCK_ENABLE_CACHING")
-            .unwrap_or(true);
+    fn should_enable_caching(model: &ModelConfig, configured: Option<bool>) -> bool {
+        let enabled = configured.unwrap_or(true);
         enabled
             && CacheSemantics::for_model(BEDROCK_PROVIDER_NAME, &model.model_name)
                 .uses_explicit_breakpoints()
@@ -442,7 +440,10 @@ impl BedrockProvider {
         messages: &[Message],
         tools: &[Tool],
     ) -> Result<ConverseRequestParts, ProviderError> {
-        let enable_caching = Self::should_enable_caching(model, crate::config::Config::global());
+        let configured_caching = crate::config::Config::global()
+            .get_param::<bool>("BEDROCK_ENABLE_CACHING")
+            .ok();
+        let enable_caching = Self::should_enable_caching(model, configured_caching);
 
         let system_blocks = if enable_caching {
             vec![
@@ -1306,19 +1307,9 @@ mod tests {
         )
     }
 
-    fn caching_enabled_with_config(model_name: &str, config_yaml: &str) -> bool {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let config_path = dir.path().join("config.yaml");
-        if !config_yaml.is_empty() {
-            std::fs::write(&config_path, config_yaml).expect("write config");
-        }
-        let config = crate::config::Config::new_with_file_secrets(
-            &config_path,
-            dir.path().join("secrets.yaml"),
-        )
-        .expect("config");
+    fn caching_enabled(model_name: &str, configured: Option<bool>) -> bool {
         let (_, model) = create_mock_provider_and_model(model_name);
-        BedrockProvider::should_enable_caching(&model, &config)
+        BedrockProvider::should_enable_caching(&model, configured)
     }
 
     async fn converse_via_mock(
@@ -1575,7 +1566,7 @@ mod tests {
     #[test]
     fn test_caching_disabled_for_non_claude_models() {
         assert!(
-            !caching_enabled_with_config("amazon.titan-text-express-v1", ""),
+            !caching_enabled("amazon.titan-text-express-v1", Some(true)),
             "Caching should be disabled for non-Claude models"
         );
     }
@@ -1619,23 +1610,17 @@ mod tests {
     fn test_caching_enabled_for_claude_model() {
         let model_name = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
         assert!(
-            caching_enabled_with_config(model_name, "BEDROCK_ENABLE_CACHING: true\n"),
+            caching_enabled(model_name, Some(true)),
             "Caching should be enabled for Claude models when BEDROCK_ENABLE_CACHING=true"
         );
 
-        let dir = tempfile::tempdir().expect("temp dir");
-        let config = crate::config::Config::new_with_file_secrets(
-            dir.path().join("config.yaml"),
-            dir.path().join("secrets.yaml"),
-        )
-        .expect("config");
         let (_, model) = create_mock_provider_and_model(model_name);
         let one_shot = model.with_merged_request_params(HashMap::from([(
             "disable_prompt_cache".to_string(),
             serde_json::json!(true),
         )]));
         assert!(
-            !BedrockProvider::should_enable_caching(&one_shot, &config),
+            !BedrockProvider::should_enable_caching(&one_shot, Some(true)),
             "One-shot requests must not create cache points"
         );
     }
@@ -1643,7 +1628,7 @@ mod tests {
     #[test]
     fn test_caching_enabled_by_default_for_claude_model() {
         assert!(
-            caching_enabled_with_config("us.anthropic.claude-sonnet-4-5-20250929-v1:0", ""),
+            caching_enabled("us.anthropic.claude-sonnet-4-5-20250929-v1:0", None),
             "Caching should be enabled for Claude models by default"
         );
     }
@@ -1651,10 +1636,7 @@ mod tests {
     #[test]
     fn test_caching_opt_out_for_claude_model() {
         assert!(
-            !caching_enabled_with_config(
-                "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-                "BEDROCK_ENABLE_CACHING: false\n"
-            ),
+            !caching_enabled("us.anthropic.claude-sonnet-4-5-20250929-v1:0", Some(false)),
             "BEDROCK_ENABLE_CACHING=false should disable caching for Claude models"
         );
     }
