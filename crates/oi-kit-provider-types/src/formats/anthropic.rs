@@ -576,11 +576,14 @@ pub fn format_tools(tools: &[Tool], options: &AnthropicFormatOptions) -> Vec<Val
 
     for tool in tools {
         if unique_tools.insert(tool.name.clone()) {
-            tool_specs.push(json!({
+            let mut spec = json!({
                 NAME_FIELD: tool.name,
-                "description": tool.description,
                 "input_schema": anthropic_flavored_input_schema(tool.input_schema.clone())
-            }));
+            });
+            if let Some(description) = &tool.description {
+                spec["description"] = json!(description);
+            }
+            tool_specs.push(spec);
         }
     }
 
@@ -1829,6 +1832,25 @@ mod tests {
 
         // Verify cache control is added to last tool
         assert!(spec[1].get("cache_control").is_some());
+    }
+
+    #[test]
+    fn test_tools_to_anthropic_spec_omits_missing_description() {
+        let mut tool = Tool::new(
+            "no_desc_tool",
+            "",
+            object!({
+                "type": "object",
+                "properties": {}
+            }),
+        );
+        tool.description = None;
+
+        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+        assert_eq!(spec.len(), 1);
+        assert_eq!(spec[0]["name"], "no_desc_tool");
+        assert!(spec[0].get("description").is_none());
     }
 
     #[test]
