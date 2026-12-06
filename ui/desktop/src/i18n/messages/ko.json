@@ -2414,6 +2414,15 @@
   "navigationPanel.noChats": {
     "defaultMessage": "최근 채팅 없음"
   },
+  "navigationPanel.projectCostPartial": {
+    "defaultMessage": "최소 {cost} — 세션 {total, number}개 중 {known, number}개의 비용 데이터가 있습니다"
+  },
+  "navigationPanel.projectCostTotal": {
+    "defaultMessage": "세션 {total, number}개의 총 비용 {cost}"
+  },
+  "navigationPanel.projectCostUnavailable": {
+    "defaultMessage": "비용을 확인할 수 없음"
+  },
   "navigationPanel.statusError": {
     "defaultMessage": "오류"
   },

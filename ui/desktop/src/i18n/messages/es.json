@@ -2414,6 +2414,15 @@
   "navigationPanel.noChats": {
     "defaultMessage": "No hay chats recientes"
   },
+  "navigationPanel.projectCostPartial": {
+    "defaultMessage": "Al menos {cost} — {known, number} de {total, number} sesiones tienen datos de costos"
+  },
+  "navigationPanel.projectCostTotal": {
+    "defaultMessage": "{cost} en total en {total, plural, one {# sesión} other {# sesiones}}"
+  },
+  "navigationPanel.projectCostUnavailable": {
+    "defaultMessage": "Costo no disponible"
+  },
   "navigationPanel.statusError": {
     "defaultMessage": "Error"
   },
