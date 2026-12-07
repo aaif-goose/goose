@@ -27,7 +27,9 @@ pub fn collapse_const_unions(schema: &mut Value) -> bool {
     if dialect_predates_const(schema) {
         return false;
     }
-    let mut changed = collapse_node(schema);
+    let protected_refs = collect_local_ref_paths(schema);
+    let mut path = Vec::new();
+    let mut changed = collapse_node(schema, &mut path, &protected_refs);
     if inline_trivial_defs(schema) {
         changed = true;
     }
@@ -52,7 +54,7 @@ fn ref_siblings_ignored(schema: &Value) -> bool {
         .is_some_and(|dialect| dialect.contains("draft-06") || dialect.contains("draft-07"))
 }
 
-fn collapse_node(node: &mut Value) -> bool {
+fn collapse_node(node: &mut Value, path: &mut Vec<String>, protected_refs: &[Vec<String>]) -> bool {
     // The root or an embedded resource may declare a pre-`const` dialect.
     if dialect_predates_const(node) {
         return false;
@@ -64,7 +66,8 @@ fn collapse_node(node: &mut Value) -> bool {
             // this also limits collapsing to one union per node (the first
             // inserts `enum`, so the second stays as a sibling).
             let compatible = !obj.contains_key("enum")
-                && obj.get("type").is_none_or(|t| t.as_str() == Some("string"));
+                && obj.get("type").is_none_or(|t| t.as_str() == Some("string"))
+                && !is_path_protected(path, key, protected_refs);
             if !compatible {
                 continue;
             }
@@ -82,8 +85,9 @@ fn collapse_node(node: &mut Value) -> bool {
                 changed = true;
             }
         }
-        for_each_subschema_mut(obj, &mut |child| {
-            if collapse_node(child) {
+        let track_path = !protected_refs.is_empty();
+        for_each_subschema_with_path_mut(obj, path, track_path, &mut |child, path| {
+            if collapse_node(child, path, protected_refs) {
                 changed = true;
             }
         });
@@ -95,19 +99,53 @@ fn collapse_node(node: &mut Value) -> bool {
 /// descend into instance data (`default`/`examples`/`const`/`enum` values),
 /// which may look like schemas but must pass through verbatim.
 fn for_each_subschema_mut(obj: &mut Map<String, Value>, f: &mut dyn FnMut(&mut Value)) {
+    let mut unused_path = Vec::new();
+    for_each_subschema_with_path_mut(obj, &mut unused_path, false, &mut |child, _| f(child));
+}
+
+fn for_each_subschema_with_path_mut(
+    obj: &mut Map<String, Value>,
+    path: &mut Vec<String>,
+    track_path: bool,
+    f: &mut dyn FnMut(&mut Value, &mut Vec<String>),
+) {
     for (key, value) in obj.iter_mut() {
         match key.as_str() {
             "properties" | "patternProperties" | "$defs" | "definitions" | "dependentSchemas" => {
                 if let Value::Object(map) = value {
-                    for child in map.values_mut() {
-                        f(child);
+                    if track_path {
+                        path.push(key.clone());
+                    }
+                    for (name, child) in map.iter_mut() {
+                        if track_path {
+                            path.push(name.clone());
+                        }
+                        f(child, path);
+                        if track_path {
+                            path.pop();
+                        }
+                    }
+                    if track_path {
+                        path.pop();
                     }
                 }
             }
             "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
                 if let Value::Array(members) = value {
-                    for child in members {
-                        f(child);
+                    if track_path {
+                        path.push(key.clone());
+                    }
+                    for (idx, child) in members.iter_mut().enumerate() {
+                        if track_path {
+                            path.push(idx.to_string());
+                        }
+                        f(child, path);
+                        if track_path {
+                            path.pop();
+                        }
+                    }
+                    if track_path {
+                        path.pop();
                     }
                 }
             }
@@ -124,15 +162,135 @@ fn for_each_subschema_mut(obj: &mut Map<String, Value>, f: &mut dyn FnMut(&mut V
             | "else" => match value {
                 // draft-07 `items` takes an array of schemas
                 Value::Array(members) => {
-                    for child in members {
-                        f(child);
+                    if track_path {
+                        path.push(key.clone());
+                    }
+                    for (idx, child) in members.iter_mut().enumerate() {
+                        if track_path {
+                            path.push(idx.to_string());
+                        }
+                        f(child, path);
+                        if track_path {
+                            path.pop();
+                        }
+                    }
+                    if track_path {
+                        path.pop();
                     }
                 }
-                child => f(child),
+                child => {
+                    if track_path {
+                        path.push(key.clone());
+                    }
+                    f(child, path);
+                    if track_path {
+                        path.pop();
+                    }
+                }
             },
             _ => {}
         }
     }
+}
+
+fn parse_json_pointer(pointer: &str) -> Option<Vec<String>> {
+    if pointer.is_empty() {
+        return Some(Vec::new());
+    }
+    let rest = pointer.strip_prefix('/')?;
+    Some(
+        rest.split('/')
+            .map(|token| token.replace("~1", "/").replace("~0", "~"))
+            .collect(),
+    )
+}
+
+fn is_path_protected(path: &[String], key: &str, protected_refs: &[Vec<String>]) -> bool {
+    protected_refs.iter().any(|target| {
+        target.len() > path.len() && target[..path.len()] == *path && target[path.len()] == key
+    })
+}
+
+fn collect_local_ref_paths(schema: &Value) -> Vec<Vec<String>> {
+    fn walk(
+        node: &Value,
+        current_path: &mut Vec<String>,
+        resource_root: &[String],
+        is_root: bool,
+        out: &mut Vec<Vec<String>>,
+    ) {
+        match node {
+            Value::Object(obj) => {
+                let next_root: Vec<String>;
+                let active_root = if !is_root && obj.contains_key("$id") {
+                    next_root = current_path.clone();
+                    next_root.as_slice()
+                } else {
+                    resource_root
+                };
+                for (k, v) in obj {
+                    match k.as_str() {
+                        "default" | "examples" | "const" | "enum" => continue,
+                        "$ref" | "$dynamicRef" | "$recursiveRef" => {
+                            if let Some(raw) = v.as_str() {
+                                if let Some((base, fragment)) = raw.split_once('#') {
+                                    let decoded = percent_decode(fragment);
+                                    let forms: &[&str] = if decoded == fragment {
+                                        &[fragment]
+                                    } else {
+                                        &[fragment, decoded.as_str()]
+                                    };
+                                    for form in forms {
+                                        if let Some(tokens) = parse_json_pointer(form) {
+                                            let mut scoped = Vec::with_capacity(
+                                                active_root.len() + tokens.len(),
+                                            );
+                                            scoped.extend_from_slice(active_root);
+                                            scoped.extend(tokens.iter().cloned());
+                                            out.push(scoped);
+                                            if !base.is_empty() && !active_root.is_empty() {
+                                                out.push(tokens);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        "properties" | "patternProperties" | "$defs" | "definitions"
+                        | "dependentSchemas" | "dependencies" => {
+                            if let Value::Object(map) = v {
+                                current_path.push(k.clone());
+                                for (name, child) in map {
+                                    current_path.push(name.clone());
+                                    walk(child, current_path, active_root, false, out);
+                                    current_path.pop();
+                                }
+                                current_path.pop();
+                            }
+                        }
+                        _ => {
+                            current_path.push(k.clone());
+                            walk(v, current_path, active_root, false, out);
+                            current_path.pop();
+                        }
+                    }
+                }
+            }
+            Value::Array(arr) => {
+                for (idx, item) in arr.iter().enumerate() {
+                    current_path.push(idx.to_string());
+                    walk(item, current_path, resource_root, false, out);
+                    current_path.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut path = Vec::new();
+    walk(schema, &mut path, &[], true, &mut out);
+    out
 }
 
 struct CollapsedUnion {
@@ -1052,6 +1210,92 @@ mod tests {
             json!(["fast", "slow"])
         );
         assert_eq!(schema["properties"]["embedded"], embedded_before);
+    }
+
+    #[test]
+    fn skips_collapse_when_local_ref_targets_union_member() {
+        let mut schema = json!({
+            "type": "object",
+            "$defs": {
+                "Mode": {
+                    "oneOf": [
+                        {"type": "string", "const": "fast"},
+                        {"type": "string", "const": "slow"}
+                    ]
+                }
+            },
+            "properties": {
+                "mode": {"$ref": "#/$defs/Mode"},
+                "default_mode": {"$ref": "#/$defs/Mode/oneOf/0"},
+                "inline_enum": {
+                    "anyOf": [
+                        {"type": "string", "const": "a"},
+                        {"type": "string", "const": "b"}
+                    ]
+                },
+                "inline_first": {"$ref": "#/properties/inline_enum/anyOf/0"},
+                "plain": {
+                    "oneOf": [
+                        {"type": "string", "const": "x"},
+                        {"type": "string", "const": "y"}
+                    ]
+                },
+                "default_example": {
+                    "type": "object",
+                    "default": {"$ref": "#/properties/plain/oneOf/0"}
+                },
+                "default": {"$ref": "#/properties/named_default_target/oneOf/0"},
+                "named_default_target": {
+                    "oneOf": [
+                        {"type": "string", "const": "p"},
+                        {"type": "string", "const": "q"}
+                    ]
+                }
+            }
+        });
+        assert!(collapse_const_unions(&mut schema));
+        assert!(schema["$defs"]["Mode"].get("oneOf").is_some());
+        assert!(schema["properties"]["inline_enum"].get("anyOf").is_some());
+        assert_eq!(schema["properties"]["plain"]["enum"], json!(["x", "y"]));
+        assert!(schema["properties"]["named_default_target"]
+            .get("oneOf")
+            .is_some());
+    }
+
+    #[test]
+    fn skips_collapse_for_nested_id_scoped_ref_into_union() {
+        let mut schema = json!({
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "oneOf": [
+                        {"type": "string", "const": "fast"},
+                        {"type": "string", "const": "slow"}
+                    ]
+                },
+                "embedded": {
+                    "$id": "https://example.com/sub",
+                    "type": "object",
+                    "properties": {
+                        "mode": {
+                            "oneOf": [
+                                {"type": "string", "const": "a"},
+                                {"type": "string", "const": "b"}
+                            ]
+                        },
+                        "first": {"$ref": "#/properties/mode/oneOf/0"}
+                    }
+                }
+            }
+        });
+        assert!(collapse_const_unions(&mut schema));
+        assert_eq!(
+            schema["properties"]["mode"]["enum"],
+            json!(["fast", "slow"])
+        );
+        assert!(schema["properties"]["embedded"]["properties"]["mode"]
+            .get("oneOf")
+            .is_some());
     }
 
     #[test]

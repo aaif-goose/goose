@@ -1077,6 +1077,8 @@ pub fn validate_tool_schemas(tools: &mut [Value]) {
     }
 }
 
+const MAX_INLINED_SCHEMA_NODES: usize = 4096;
+
 /// Ensures that the given JSON value follows the expected JSON Schema structure.
 fn ensure_valid_json_schema(schema: &mut Value) {
     if let Some(params_obj) = schema.as_object_mut() {
@@ -1084,23 +1086,40 @@ fn ensure_valid_json_schema(schema: &mut Value) {
             params_obj.insert("type".to_string(), json!("object"));
         }
     }
-    sanitize_schema_node(schema);
+
+    let initial_refs = collect_local_ref_paths(schema);
+    let protected_refs = if initial_refs.is_empty() {
+        initial_refs
+    } else if inline_refs_into_mutated_unions(schema, &initial_refs) {
+        collect_local_ref_paths(schema)
+    } else {
+        initial_refs
+    };
+
+    let mut path = Vec::new();
+    sanitize_schema_node(schema, &mut path, &protected_refs);
 }
 
-fn sanitize_schema_node(node: &mut Value) {
+fn sanitize_schema_node(node: &mut Value, path: &mut Vec<String>, protected_refs: &[Vec<String>]) {
     if let Some(obj) = node.as_object_mut() {
         // Moonshot's walle validator rejects `oneOf` behind a `$ref` as
         // "infinite recursion" because its termination check only traverses
         // `anyOf`. The two are interchangeable for tool-argument schemas, so
-        // emit the more widely supported form.
-        if !obj.contains_key("anyOf") {
+        // emit the more widely supported form unless a remaining `$ref` or
+        // identity/dialect keyword depends on the `oneOf` path.
+        if !obj.contains_key("anyOf")
+            && obj
+                .get("oneOf")
+                .is_some_and(|v| !contains_identity_or_schema(v))
+            && !is_path_protected(path, "oneOf", protected_refs)
+        {
             if let Some(one_of) = obj.remove("oneOf") {
                 obj.insert("anyOf".to_string(), one_of);
             }
         }
     }
 
-    normalize_nullable(node);
+    normalize_nullable(node, path, protected_refs);
 
     let Some(obj) = node.as_object_mut() else {
         return;
@@ -1111,24 +1130,55 @@ fn sanitize_schema_node(node: &mut Value) {
         obj.entry("required").or_insert_with(|| json!([]));
     }
 
+    let track_path = !protected_refs.is_empty();
     for key in ["properties", "$defs", "definitions"] {
         if let Some(children) = obj.get_mut(key).and_then(Value::as_object_mut) {
-            for child in children.values_mut() {
-                sanitize_schema_node(child);
+            if track_path {
+                path.push(key.to_string());
+            }
+            for (name, child) in children.iter_mut() {
+                if track_path {
+                    path.push(name.clone());
+                }
+                sanitize_schema_node(child, path, protected_refs);
+                if track_path {
+                    path.pop();
+                }
+            }
+            if track_path {
+                path.pop();
             }
         }
     }
-    for key in ["anyOf", "allOf", "prefixItems"] {
+    for key in ["anyOf", "oneOf", "allOf", "prefixItems"] {
         if let Some(children) = obj.get_mut(key).and_then(Value::as_array_mut) {
-            for child in children.iter_mut() {
-                sanitize_schema_node(child);
+            if track_path {
+                path.push(key.to_string());
+            }
+            for (idx, child) in children.iter_mut().enumerate() {
+                if track_path {
+                    path.push(idx.to_string());
+                }
+                sanitize_schema_node(child, path, protected_refs);
+                if track_path {
+                    path.pop();
+                }
+            }
+            if track_path {
+                path.pop();
             }
         }
     }
     for key in ["items", "additionalProperties"] {
         if let Some(child) = obj.get_mut(key) {
             if child.is_object() {
-                sanitize_schema_node(child);
+                if track_path {
+                    path.push(key.to_string());
+                }
+                sanitize_schema_node(child, path, protected_refs);
+                if track_path {
+                    path.pop();
+                }
             }
         }
     }
@@ -1140,12 +1190,11 @@ fn sanitize_schema_node(node: &mut Value) {
 /// - `"anyOf": [T, {"type": "null"}]` → T (unwraps to the non-null schema)
 ///
 /// Optional-ness is already conveyed by the field being absent from `required`.
-fn normalize_nullable(schema: &mut Value) {
+fn normalize_nullable(schema: &mut Value, path: &[String], protected_refs: &[Vec<String>]) {
     let Some(obj) = schema.as_object_mut() else {
         return;
     };
 
-    // Handle type: ["T", "null"] array form (schemars 1.x style for nullable primitives)
     if let Some(type_val) = obj.get("type").cloned() {
         if let Some(types) = type_val.as_array() {
             let non_null: Vec<&Value> = types
@@ -1160,33 +1209,548 @@ fn normalize_nullable(schema: &mut Value) {
         }
     }
 
-    // Handle anyOf: [T, {type: "null"}] form — merge the non-null variant's fields
-    // into the current object (preserving sibling keys like "description" or "default")
-    // rather than replacing the whole schema.
+    if is_path_protected(path, "anyOf", protected_refs) {
+        return;
+    }
+
     if let Some(any_of) = obj.remove("anyOf") {
-        if let Some(variants) = any_of.as_array() {
-            if variants.len() == 2 {
-                let is_null = |v: &Value| v.get("type").and_then(|t| t.as_str()) == Some("null");
-                let non_null = if is_null(&variants[0]) {
-                    Some(&variants[1])
-                } else if is_null(&variants[1]) {
-                    Some(&variants[0])
+        if !contains_identity_or_schema(&any_of) {
+            if let Some(replacement_obj) = nullable_any_of_replacement(&any_of) {
+                for (k, v) in replacement_obj {
+                    obj.entry(k.clone()).or_insert(v.clone());
+                }
+                return;
+            }
+        }
+        obj.insert("anyOf".to_string(), any_of);
+    }
+}
+
+fn has_nullable_type_array(obj: &serde_json::Map<String, Value>) -> bool {
+    obj.get("type")
+        .and_then(Value::as_array)
+        .is_some_and(|types| types.iter().filter(|t| t.as_str() != Some("null")).count() == 1)
+}
+
+fn nullable_any_of_replacement(any_of: &Value) -> Option<&serde_json::Map<String, Value>> {
+    let variants = any_of.as_array()?;
+    if variants.len() != 2 {
+        return None;
+    }
+    let is_null = |v: &Value| v.get("type").and_then(|t| t.as_str()) == Some("null");
+    let non_null = if is_null(&variants[0]) {
+        &variants[1]
+    } else if is_null(&variants[1]) {
+        &variants[0]
+    } else {
+        return None;
+    };
+    non_null.as_object()
+}
+
+fn contains_identity_or_schema(node: &Value) -> bool {
+    match node {
+        Value::Object(obj) => obj.iter().any(|(k, v)| match k.as_str() {
+            "default" | "examples" | "const" | "enum" => false,
+            "$id" | "$anchor" | "$dynamicAnchor" | "$recursiveAnchor" | "$schema" => true,
+            "properties" | "patternProperties" | "$defs" | "definitions" | "dependentSchemas"
+            | "dependencies" => v
+                .as_object()
+                .is_some_and(|map| map.values().any(contains_identity_or_schema)),
+            _ => contains_identity_or_schema(v),
+        }),
+        Value::Array(arr) => arr.iter().any(contains_identity_or_schema),
+        _ => false,
+    }
+}
+
+fn ref_siblings_ignored(schema: &Value) -> bool {
+    schema
+        .get("$schema")
+        .and_then(Value::as_str)
+        .is_some_and(|dialect| {
+            [
+                "draft-00", "draft-01", "draft-02", "draft-03", "draft-04", "draft-06", "draft-07",
+            ]
+            .iter()
+            .any(|old| dialect.contains(old))
+        })
+}
+
+fn percent_decode(s: &str) -> String {
+    fn hex(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push(hi << 4 | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+}
+
+fn parse_json_pointer(pointer: &str) -> Option<Vec<String>> {
+    if pointer.is_empty() {
+        return Some(Vec::new());
+    }
+    let rest = pointer.strip_prefix('/')?;
+    Some(
+        rest.split('/')
+            .map(|token| token.replace("~1", "/").replace("~0", "~"))
+            .collect(),
+    )
+}
+
+fn resolve_pointer_in_root<'a>(root: &'a Value, tokens: &[String]) -> Option<&'a Value> {
+    let mut current = root;
+    for (idx, token) in tokens.iter().enumerate() {
+        if idx > 0
+            && current
+                .as_object()
+                .is_some_and(|o| o.contains_key("$id") || o.contains_key("$schema"))
+        {
+            return None;
+        }
+        match current {
+            Value::Object(map) => current = map.get(token)?,
+            Value::Array(arr) => {
+                if token.len() > 1 && token.starts_with('0') {
+                    return None;
+                }
+                let index: usize = token.parse().ok()?;
+                current = arr.get(index)?;
+            }
+            _ => return None,
+        }
+    }
+    Some(current)
+}
+
+fn is_path_protected(path: &[String], key: &str, protected_refs: &[Vec<String>]) -> bool {
+    protected_refs.iter().any(|target| {
+        target.len() > path.len() && target[..path.len()] == *path && target[path.len()] == key
+    })
+}
+
+fn collect_local_ref_paths(schema: &Value) -> Vec<Vec<String>> {
+    fn walk(
+        node: &Value,
+        current_path: &mut Vec<String>,
+        resource_root: &[String],
+        is_root: bool,
+        out: &mut Vec<Vec<String>>,
+    ) {
+        match node {
+            Value::Object(obj) => {
+                let next_root: Vec<String>;
+                let active_root = if !is_root && obj.contains_key("$id") {
+                    next_root = current_path.clone();
+                    next_root.as_slice()
                 } else {
-                    None
+                    resource_root
                 };
-                if let Some(replacement) = non_null {
-                    if let Some(replacement_obj) = replacement.as_object() {
-                        for (k, v) in replacement_obj {
-                            obj.entry(k.clone()).or_insert(v.clone());
+                for (k, v) in obj {
+                    match k.as_str() {
+                        "default" | "examples" | "const" | "enum" => continue,
+                        "$ref" | "$dynamicRef" | "$recursiveRef" => {
+                            if let Some(raw) = v.as_str() {
+                                if let Some((base, fragment)) = raw.split_once('#') {
+                                    let decoded = percent_decode(fragment);
+                                    let forms: &[&str] = if decoded == fragment {
+                                        &[fragment]
+                                    } else {
+                                        &[fragment, decoded.as_str()]
+                                    };
+                                    for form in forms {
+                                        if let Some(tokens) = parse_json_pointer(form) {
+                                            let mut scoped = Vec::with_capacity(
+                                                active_root.len() + tokens.len(),
+                                            );
+                                            scoped.extend_from_slice(active_root);
+                                            scoped.extend(tokens.iter().cloned());
+                                            out.push(scoped);
+                                            if !base.is_empty() && !active_root.is_empty() {
+                                                out.push(tokens);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        return;
+                        "properties" | "patternProperties" | "$defs" | "definitions"
+                        | "dependentSchemas" | "dependencies" => {
+                            if let Value::Object(map) = v {
+                                current_path.push(k.clone());
+                                for (name, child) in map {
+                                    current_path.push(name.clone());
+                                    walk(child, current_path, active_root, false, out);
+                                    current_path.pop();
+                                }
+                                current_path.pop();
+                            }
+                        }
+                        _ => {
+                            current_path.push(k.clone());
+                            walk(v, current_path, active_root, false, out);
+                            current_path.pop();
+                        }
                     }
                 }
             }
+            Value::Array(arr) => {
+                for (idx, item) in arr.iter().enumerate() {
+                    current_path.push(idx.to_string());
+                    walk(item, current_path, resource_root, false, out);
+                    current_path.pop();
+                }
+            }
+            _ => {}
         }
-        // Put it back if we couldn't simplify
-        obj.insert("anyOf".to_string(), any_of);
     }
+
+    let mut out = Vec::new();
+    let mut path = Vec::new();
+    walk(schema, &mut path, &[], true, &mut out);
+    out
+}
+
+fn collect_mutated_union_paths(schema: &Value) -> Vec<Vec<String>> {
+    fn walk(node: &Value, path: &mut Vec<String>, is_root: bool, out: &mut Vec<Vec<String>>) {
+        let Some(obj) = node.as_object() else {
+            return;
+        };
+        if !is_root && (obj.contains_key("$id") || obj.contains_key("$schema")) {
+            return;
+        }
+        if !obj.contains_key("anyOf") && obj.contains_key("oneOf") {
+            let mut p = path.clone();
+            p.push("oneOf".to_string());
+            out.push(p);
+        } else if !has_nullable_type_array(obj)
+            && obj
+                .get("anyOf")
+                .and_then(nullable_any_of_replacement)
+                .is_some()
+        {
+            let mut p = path.clone();
+            p.push("anyOf".to_string());
+            out.push(p);
+        }
+
+        for key in ["properties", "$defs", "definitions"] {
+            if let Some(children) = obj.get(key).and_then(Value::as_object) {
+                path.push(key.to_string());
+                for (name, child) in children {
+                    path.push(name.clone());
+                    walk(child, path, false, out);
+                    path.pop();
+                }
+                path.pop();
+            }
+        }
+        for key in ["anyOf", "oneOf", "allOf", "prefixItems"] {
+            if let Some(children) = obj.get(key).and_then(Value::as_array) {
+                path.push(key.to_string());
+                for (idx, child) in children.iter().enumerate() {
+                    path.push(idx.to_string());
+                    walk(child, path, false, out);
+                    path.pop();
+                }
+                path.pop();
+            }
+        }
+        for key in ["items", "additionalProperties"] {
+            if let Some(child) = obj.get(key) {
+                if child.is_object() {
+                    path.push(key.to_string());
+                    walk(child, path, false, out);
+                    path.pop();
+                }
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut path = Vec::new();
+    walk(schema, &mut path, true, &mut out);
+    out
+}
+
+fn count_json_nodes(value: &Value, cap: usize) -> usize {
+    let mut count = 1;
+    if count > cap {
+        return count;
+    }
+    match value {
+        Value::Object(map) => {
+            for v in map.values() {
+                count += count_json_nodes(v, cap.saturating_sub(count));
+                if count > cap {
+                    return count;
+                }
+            }
+        }
+        Value::Array(arr) => {
+            for v in arr {
+                count += count_json_nodes(v, cap.saturating_sub(count));
+                if count > cap {
+                    return count;
+                }
+            }
+        }
+        _ => {}
+    }
+    count
+}
+
+struct InlineCtx<'a> {
+    snapshot: &'a Value,
+    root_id: Option<&'a str>,
+    mutated_paths: &'a [Vec<String>],
+    legacy_refs: bool,
+    budget: usize,
+    visiting: Vec<Vec<String>>,
+    changed: bool,
+}
+
+fn extract_root_local_fragment<'a>(raw_ref: &'a str, root_id: Option<&str>) -> Option<&'a str> {
+    if let Some(fragment) = raw_ref.strip_prefix('#') {
+        return Some(fragment);
+    }
+    let base = root_id?;
+    let (uri_part, fragment) = raw_ref.split_once('#')?;
+    (uri_part == base).then_some(fragment)
+}
+
+fn resolve_mutated_ref<'a>(raw_ref: &str, ctx: &InlineCtx<'a>) -> Option<(Vec<String>, &'a Value)> {
+    let fragment = extract_root_local_fragment(raw_ref, ctx.root_id)?;
+    let decoded = percent_decode(fragment);
+    let candidates = [decoded.as_str(), fragment];
+    for candidate in candidates {
+        let Some(tokens) = parse_json_pointer(candidate) else {
+            continue;
+        };
+        if !ctx.mutated_paths.iter().any(|m| tokens.starts_with(m)) {
+            continue;
+        }
+        if let Some(target) = resolve_pointer_in_root(ctx.snapshot, &tokens) {
+            return Some((tokens, target));
+        }
+    }
+    None
+}
+
+/// Inlines local `$ref`s into `oneOf`/nullable `anyOf` paths before `sanitize_schema_node`
+/// rewrites them; un-inlinable refs stay in place and block rewriting their target union.
+fn inline_refs_into_mutated_unions(schema: &mut Value, initial_refs: &[Vec<String>]) -> bool {
+    let mutated_paths = collect_mutated_union_paths(schema);
+    if mutated_paths.is_empty() {
+        return false;
+    }
+    let any_ref_hits_mutated = initial_refs
+        .iter()
+        .any(|r| mutated_paths.iter().any(|m| r.starts_with(m)));
+    if !any_ref_hits_mutated {
+        return false;
+    }
+
+    let snapshot = schema.clone();
+    let root_id = snapshot
+        .get("$id")
+        .and_then(Value::as_str)
+        .map(|id| id.split('#').next().unwrap_or(id));
+    let mut ctx = InlineCtx {
+        snapshot: &snapshot,
+        root_id,
+        mutated_paths: &mutated_paths,
+        legacy_refs: ref_siblings_ignored(&snapshot),
+        budget: MAX_INLINED_SCHEMA_NODES,
+        visiting: Vec::new(),
+        changed: false,
+    };
+    let mut current_path = Vec::new();
+    let _ = inline_mutated_refs_in_node(schema, &mut ctx, &mut current_path, true);
+    ctx.changed
+}
+
+fn visit_subschemas_with_path_mut(
+    obj: &mut serde_json::Map<String, Value>,
+    path: &mut Vec<String>,
+    f: &mut impl FnMut(&mut Value, &mut Vec<String>) -> Result<(), usize>,
+) -> Result<(), usize> {
+    for (key, value) in obj.iter_mut() {
+        match key.as_str() {
+            "properties" | "patternProperties" | "$defs" | "definitions" | "dependentSchemas" => {
+                if let Value::Object(map) = value {
+                    path.push(key.clone());
+                    for (name, child) in map.iter_mut() {
+                        path.push(name.clone());
+                        let res = f(child, path);
+                        path.pop();
+                        if res.is_err() {
+                            path.pop();
+                            return res;
+                        }
+                    }
+                    path.pop();
+                }
+            }
+            "dependencies" => {
+                if let Value::Object(map) = value {
+                    path.push(key.clone());
+                    for (name, child) in map.iter_mut() {
+                        if child.is_object() {
+                            path.push(name.clone());
+                            let res = f(child, path);
+                            path.pop();
+                            if res.is_err() {
+                                path.pop();
+                                return res;
+                            }
+                        }
+                    }
+                    path.pop();
+                }
+            }
+            "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
+                if let Value::Array(members) = value {
+                    path.push(key.clone());
+                    for (idx, child) in members.iter_mut().enumerate() {
+                        path.push(idx.to_string());
+                        let res = f(child, path);
+                        path.pop();
+                        if res.is_err() {
+                            path.pop();
+                            return res;
+                        }
+                    }
+                    path.pop();
+                }
+            }
+            "items"
+            | "additionalItems"
+            | "additionalProperties"
+            | "unevaluatedItems"
+            | "unevaluatedProperties"
+            | "contains"
+            | "propertyNames"
+            | "not"
+            | "if"
+            | "then"
+            | "else" => match value {
+                Value::Array(members) => {
+                    path.push(key.clone());
+                    for (idx, child) in members.iter_mut().enumerate() {
+                        path.push(idx.to_string());
+                        let res = f(child, path);
+                        path.pop();
+                        if res.is_err() {
+                            path.pop();
+                            return res;
+                        }
+                    }
+                    path.pop();
+                }
+                child => {
+                    path.push(key.clone());
+                    let res = f(child, path);
+                    path.pop();
+                    res?;
+                }
+            },
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn inline_mutated_refs_in_node(
+    node: &mut Value,
+    ctx: &mut InlineCtx<'_>,
+    current_path: &mut Vec<String>,
+    is_root: bool,
+) -> Result<(), usize> {
+    let Value::Object(obj) = node else {
+        return Ok(());
+    };
+    if !is_root && (obj.contains_key("$id") || obj.contains_key("$schema")) {
+        return Ok(());
+    }
+
+    // Visit sibling subschemas before resolving `$ref` on this node so newly
+    // merged target keys are not traversed a second time.
+    visit_subschemas_with_path_mut(obj, current_path, &mut |child, path| {
+        inline_mutated_refs_in_node(child, ctx, path, false)
+    })?;
+
+    let Some(raw_ref) = obj.get("$ref").and_then(Value::as_str).map(str::to_string) else {
+        return Ok(());
+    };
+    let is_bare_ref = obj.len() == 1;
+    if !is_bare_ref && ctx.legacy_refs {
+        return Ok(());
+    }
+
+    let Some((target_tokens, target)) = resolve_mutated_ref(&raw_ref, ctx) else {
+        return Ok(());
+    };
+    if let Some(hit) = ctx.visiting.iter().position(|v| v == &target_tokens) {
+        return Err(hit);
+    }
+    if current_path.starts_with(&target_tokens) || contains_identity_or_schema(target) {
+        return Ok(());
+    }
+
+    let cost = count_json_nodes(target, ctx.budget);
+    if cost > ctx.budget {
+        return Ok(());
+    }
+    ctx.budget -= cost;
+
+    let mut expanded = target.clone();
+    let my_depth = ctx.visiting.len();
+    ctx.visiting.push(target_tokens.clone());
+    let mut origin_path = target_tokens;
+    let expand_res = inline_mutated_refs_in_node(&mut expanded, ctx, &mut origin_path, false);
+    ctx.visiting.pop();
+
+    match expand_res {
+        Err(hit) if hit < my_depth => return Err(hit),
+        Err(_) => return Ok(()),
+        Ok(()) => {}
+    }
+
+    if is_bare_ref {
+        *node = expanded;
+        ctx.changed = true;
+    } else if let Value::Object(expanded_obj) = expanded {
+        let conflict = obj
+            .iter()
+            .any(|(k, v)| k != "$ref" && expanded_obj.get(k).is_some_and(|ev| ev != v));
+        if !conflict {
+            obj.remove("$ref");
+            for (k, v) in expanded_obj {
+                obj.entry(k).or_insert(v);
+            }
+            ctx.changed = true;
+        }
+    }
+
+    Ok(())
 }
 
 fn strip_data_prefix(line: &str) -> Option<&str> {
@@ -2321,6 +2885,371 @@ mod tests {
         assert!(defs["CacheCommand"].get("oneOf").is_none());
         assert_eq!(defs["CacheCommand"]["anyOf"].as_array().unwrap().len(), 2);
         assert_eq!(defs["TextStyle"]["properties"]["size"]["type"], "integer");
+    }
+
+    fn assert_all_local_refs_resolve(schema: &Value) {
+        fn check(node: &Value, resource_root: &Value, is_root: bool, in_schema_map: bool) {
+            match node {
+                Value::Object(obj) => {
+                    let active_root = if !is_root && !in_schema_map && obj.contains_key("$id") {
+                        node
+                    } else {
+                        resource_root
+                    };
+                    for (k, v) in obj {
+                        if !in_schema_map
+                            && matches!(k.as_str(), "default" | "examples" | "const" | "enum")
+                        {
+                            continue;
+                        }
+                        if !in_schema_map
+                            && matches!(k.as_str(), "$ref" | "$dynamicRef" | "$recursiveRef")
+                        {
+                            if let Some(raw) = v.as_str() {
+                                if let Some(fragment) = raw.strip_prefix('#') {
+                                    let decoded = percent_decode(fragment);
+                                    if let Some(tokens) = parse_json_pointer(&decoded) {
+                                        let mut cur = active_root;
+                                        for tok in &tokens {
+                                            cur = match cur {
+                                                Value::Object(m) => m.get(tok).unwrap_or_else(|| {
+                                                    panic!("dangling ref {raw:?} at token {tok:?} in {active_root}")
+                                                }),
+                                                Value::Array(a) => a
+                                                    .get(tok.parse::<usize>().unwrap())
+                                                    .unwrap_or_else(|| {
+                                                        panic!("dangling ref {raw:?} at index {tok:?} in {active_root}")
+                                                    }),
+                                                _ => panic!("dangling ref {raw:?} in {active_root}"),
+                                            };
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            let child_is_schema_map = !in_schema_map
+                                && matches!(
+                                    k.as_str(),
+                                    "properties"
+                                        | "patternProperties"
+                                        | "$defs"
+                                        | "definitions"
+                                        | "dependentSchemas"
+                                        | "dependencies"
+                                );
+                            check(v, active_root, false, child_is_schema_map);
+                        }
+                    }
+                }
+                Value::Array(arr) => {
+                    for item in arr {
+                        check(item, resource_root, false, false);
+                    }
+                }
+                _ => {}
+            }
+        }
+        check(schema, schema, true, false);
+    }
+
+    fn wrap_tool_schema(parameters: Value) -> Vec<Value> {
+        vec![json!({
+            "type": "function",
+            "function": {
+                "name": "test_tool",
+                "description": "test",
+                "parameters": parameters
+            }
+        })]
+    }
+
+    #[test]
+    fn test_validate_tool_schemas_inlines_ref_into_collapsed_nullable_anyof() {
+        let mut tools = wrap_tool_schema(json!({
+            "type": "object",
+            "properties": {
+                "begin": {
+                    "description": "Start date",
+                    "anyOf": [
+                        { "type": "string", "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$" },
+                        { "type": "null" }
+                    ]
+                },
+                "end": {
+                    "description": "End date",
+                    "anyOf": [
+                        { "$ref": "#/properties/begin/anyOf/0" },
+                        { "type": "null" }
+                    ]
+                }
+            }
+        }));
+        validate_tool_schemas(&mut tools);
+        let params = &tools[0]["function"]["parameters"];
+        assert_all_local_refs_resolve(params);
+        assert_eq!(
+            params["properties"]["begin"],
+            json!({
+                "description": "Start date",
+                "type": "string",
+                "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+            })
+        );
+        assert_eq!(
+            params["properties"]["end"],
+            json!({
+                "description": "End date",
+                "type": "string",
+                "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+            })
+        );
+    }
+
+    #[test]
+    fn test_validate_tool_schemas_inlines_chained_descendant_null_and_oneof_refs() {
+        let mut tools = wrap_tool_schema(json!({
+            "type": "object",
+            "properties": {
+                "a": {
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "properties": {
+                                "date": { "type": "string", "pattern": "^\\d{4}$" },
+                                "copy": { "$ref": "#/properties/a/anyOf/0/properties/date" }
+                            }
+                        },
+                        { "type": "null" }
+                    ]
+                },
+                "b": {
+                    "anyOf": [
+                        { "$ref": "#/properties/a/anyOf/0/properties/date" },
+                        { "type": "null" }
+                    ]
+                },
+                "c": {
+                    "anyOf": [
+                        { "$ref": "#/properties/b/anyOf/0" },
+                        { "type": "null" }
+                    ]
+                },
+                "only_null": { "$ref": "#/properties/a/anyOf/1" },
+                "choice": {
+                    "oneOf": [
+                        { "type": "string", "minLength": 1 },
+                        { "type": "integer" }
+                    ]
+                },
+                "choice_str": { "$ref": "#/properties/choice/oneOf/0" }
+            }
+        }));
+        validate_tool_schemas(&mut tools);
+        let params = &tools[0]["function"]["parameters"];
+        assert_all_local_refs_resolve(params);
+        let props = &params["properties"];
+        assert_eq!(
+            props["b"],
+            json!({ "type": "string", "pattern": "^\\d{4}$" })
+        );
+        assert_eq!(
+            props["c"],
+            json!({ "type": "string", "pattern": "^\\d{4}$" })
+        );
+        assert_eq!(
+            props["a"]["properties"]["copy"],
+            json!({ "type": "string", "pattern": "^\\d{4}$" })
+        );
+        assert_eq!(props["only_null"], json!({ "type": "null" }));
+        assert!(props["choice"].get("oneOf").is_none());
+        assert!(props["choice"].get("anyOf").is_some());
+        assert_eq!(
+            props["choice_str"],
+            json!({ "type": "string", "minLength": 1 })
+        );
+    }
+
+    #[test]
+    fn test_validate_tool_schemas_preserves_cyclic_refs_into_unions() {
+        let mut tools = wrap_tool_schema(json!({
+            "type": "object",
+            "properties": {
+                "self_any": {
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "properties": {
+                                "next": { "$ref": "#/properties/self_any/anyOf/0" }
+                            }
+                        },
+                        { "type": "null" }
+                    ]
+                },
+                "self_one": {
+                    "oneOf": [
+                        {
+                            "type": "object",
+                            "properties": {
+                                "next": { "$ref": "#/properties/self_one/oneOf/0" }
+                            }
+                        },
+                        { "type": "null" }
+                    ]
+                },
+                "mut_a": {
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "properties": {
+                                "b": { "$ref": "#/properties/mut_b/anyOf/0" }
+                            }
+                        },
+                        { "type": "null" }
+                    ]
+                },
+                "mut_b": {
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "properties": {
+                                "a": { "$ref": "#/properties/mut_a/anyOf/0" }
+                            }
+                        },
+                        { "type": "null" }
+                    ]
+                },
+                "entry": { "$ref": "#/properties/mut_a/anyOf/0" }
+            }
+        }));
+        validate_tool_schemas(&mut tools);
+        let params = &tools[0]["function"]["parameters"];
+        assert_all_local_refs_resolve(params);
+        assert!(params["properties"]["self_any"].get("anyOf").is_some());
+        assert!(params["properties"]["self_one"].get("oneOf").is_some());
+        assert!(params["properties"]["mut_a"].get("anyOf").is_some());
+        assert!(params["properties"]["mut_b"].get("anyOf").is_some());
+        assert_eq!(
+            params["properties"]["entry"]["$ref"],
+            "#/properties/mut_a/anyOf/0"
+        );
+    }
+
+    #[test]
+    fn test_validate_tool_schemas_bounds_exponential_ref_dag() {
+        let mut props = serde_json::Map::new();
+        for i in 0..25 {
+            let next_ref = format!("#/properties/p{}/anyOf/0", i + 1);
+            props.insert(
+                format!("p{i}"),
+                json!({
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "properties": {
+                                "left": { "$ref": next_ref },
+                                "right": { "$ref": next_ref }
+                            }
+                        },
+                        { "type": "null" }
+                    ]
+                }),
+            );
+        }
+        props.insert(
+            "p25".to_string(),
+            json!({ "anyOf": [{ "type": "string" }, { "type": "null" }] }),
+        );
+        let mut tools = wrap_tool_schema(json!({
+            "type": "object",
+            "properties": props
+        }));
+        validate_tool_schemas(&mut tools);
+        let params = &tools[0]["function"]["parameters"];
+        assert_all_local_refs_resolve(params);
+    }
+
+    #[test]
+    fn test_validate_tool_schemas_handles_escaped_pointers_siblings_and_nested_id() {
+        let mut tools = wrap_tool_schema(json!({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "$id": "https://example.com/root.json",
+            "type": "object",
+            "properties": {
+                "a/b~c d": {
+                    "anyOf": [
+                        { "type": "string", "minLength": 2 },
+                        { "type": "null" }
+                    ]
+                },
+                "escaped_ref": {
+                    "anyOf": [
+                        { "$ref": "https://example.com/root.json#/properties/a~1b~0c%20d/anyOf/0" },
+                        { "type": "null" }
+                    ]
+                },
+                "with_legacy_sibling": {
+                    "anyOf": [
+                        { "type": "integer" },
+                        { "type": "null" }
+                    ]
+                },
+                "legacy_ref": {
+                    "$ref": "#/properties/with_legacy_sibling/anyOf/0",
+                    "description": "ignored under draft-07"
+                },
+                "anchored": {
+                    "anyOf": [
+                        { "$anchor": "my_str", "type": "string" },
+                        { "type": "null" }
+                    ]
+                },
+                "embedded": {
+                    "$id": "https://example.com/sub.json",
+                    "type": "object",
+                    "properties": {
+                        "x": {
+                            "anyOf": [
+                                { "type": "boolean" },
+                                { "type": "null" }
+                            ]
+                        },
+                        "y": {
+                            "anyOf": [
+                                { "$ref": "#/properties/x/anyOf/0" },
+                                { "type": "null" }
+                            ]
+                        }
+                    }
+                },
+                "example_holder": {
+                    "type": "object",
+                    "default": { "$ref": "#/properties/a~1b~0c%20d/anyOf/0" }
+                }
+            }
+        }));
+        validate_tool_schemas(&mut tools);
+        let params = &tools[0]["function"]["parameters"];
+        assert_all_local_refs_resolve(params);
+        let props = &params["properties"];
+        assert_eq!(
+            props["a/b~c d"],
+            json!({ "type": "string", "minLength": 2 })
+        );
+        assert_eq!(
+            props["escaped_ref"],
+            json!({ "type": "string", "minLength": 2 })
+        );
+        assert!(props["with_legacy_sibling"].get("anyOf").is_some());
+        assert_eq!(
+            props["legacy_ref"]["$ref"],
+            "#/properties/with_legacy_sibling/anyOf/0"
+        );
+        assert!(props["anchored"].get("anyOf").is_some());
+        assert!(props["embedded"]["properties"]["x"].get("anyOf").is_some());
+        assert_eq!(
+            props["example_holder"]["default"],
+            json!({ "$ref": "#/properties/a~1b~0c%20d/anyOf/0" })
+        );
     }
 
     const OPENAI_TOOL_USE_RESPONSE: &str = r#"{
