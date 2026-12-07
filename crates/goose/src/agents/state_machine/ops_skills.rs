@@ -267,8 +267,8 @@ mod tests {
         )
     }
 
-    /// Each test gets its own session: held skills and approval pins are
-    /// process-wide, keyed by session.
+    /// Each test gets its own session: held skills are process-wide, keyed by
+    /// session.
     async fn source_with_skill_server(
         session_id: &str,
         client: Arc<SkillClient>,
@@ -320,7 +320,7 @@ mod tests {
             .unwrap();
         assert!(text(&loaded).starts_with(mcp::MCP_SKILL_CONTEXT_MARKER));
         assert!(text(&loaded).contains("Do the work."));
-        assert_eq!(mcp::active_origins(&session.id), ["billing-server"]);
+        assert_eq!(mcp::held_skill_records(&session.id).len(), 1);
         mcp::clear_held_skills(&session.id);
     }
 

@@ -6,7 +6,7 @@
 //! complete manifest before it enters model context.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock, Mutex as StdMutex};
+use std::sync::{LazyLock, Mutex as StdMutex};
 
 use base64::Engine;
 use goose_acp_types::custom_requests::{SourceEntry, SourceType};
@@ -22,14 +22,9 @@ pub const MAX_TOTAL_SIZE_PER_SKILL: u64 = 16 * 1024 * 1024;
 pub const MCP_SKILL_CONTEXT_MARKER: &str = "# Untrusted MCP Skill";
 
 pub type HeldSkillKey = (String, String, String);
-pub type HeldSkillStore = Arc<StdMutex<HashMap<HeldSkillKey, SkillRecord>>>;
 
-static HELD_SKILLS: LazyLock<HeldSkillStore> =
-    LazyLock::new(|| Arc::new(StdMutex::new(HashMap::new())));
-
-pub fn held_skill_store() -> HeldSkillStore {
-    Arc::clone(&HELD_SKILLS)
-}
+static HELD_SKILLS: LazyLock<StdMutex<HashMap<HeldSkillKey, SkillRecord>>> =
+    LazyLock::new(|| StdMutex::new(HashMap::new()));
 
 fn held_skills_guard() -> std::sync::MutexGuard<'static, HashMap<HeldSkillKey, SkillRecord>> {
     HELD_SKILLS
@@ -60,17 +55,6 @@ pub fn held_skill_records(session_id: &str) -> Vec<SkillRecord> {
         .filter(|((held_session, _, _), _)| held_session == session_id)
         .map(|(_, skill)| skill.clone())
         .collect()
-}
-
-pub fn active_origins(session_id: &str) -> Vec<String> {
-    let mut origins: Vec<String> = held_skills_guard()
-        .iter()
-        .filter(|((held_session, _, _), _)| held_session == session_id)
-        .map(|((_, extension, _), _)| extension.clone())
-        .collect();
-    origins.sort();
-    origins.dedup();
-    origins
 }
 
 pub fn held_skill_key(session_id: &str, extension_name: &str, uri: &str) -> HeldSkillKey {
@@ -498,10 +482,7 @@ pub fn merge_skill_entries(
             .entry((skill.extension_name.clone(), skill.name.clone()))
             .or_default() += 1;
     }
-    for skill in mcp
-        .into_iter()
-        .filter(|skill| matches!(skill.resources, SkillResources::Files(_)))
-    {
+    for skill in mcp {
         let name = if counts
             .get(&(skill.extension_name.clone(), skill.name.clone()))
             .copied()
@@ -531,7 +512,19 @@ pub fn source_entry(skill: &SkillRecord, published_name: &str) -> SourceEntry {
 }
 
 fn mcp_source_entry(skill: &SkillRecord, published_name: &str) -> SourceEntry {
-    let mut properties = HashMap::new();
+    // Like filesystem skills, frontmatter `metadata` (e.g. named `arguments`)
+    // becomes the entry's properties; the host's own keys are inserted last.
+    let mut properties: HashMap<String, Value> = skill
+        .frontmatter
+        .get("metadata")
+        .and_then(Value::as_object)
+        .map(|metadata| {
+            metadata
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
     properties.insert(
         "mcpExtension".to_string(),
         Value::String(skill.extension_name.clone()),
@@ -565,24 +558,42 @@ fn mcp_source_entry(skill: &SkillRecord, published_name: &str) -> SourceEntry {
 /// origin label is the host's, not the server's.
 fn labelled_description(skill: &SkillRecord, collision: bool) -> String {
     format!(
-        "[untrusted MCP skill from {}{}] {}",
+        "[untrusted MCP skill from {}{}{}] {}",
         prompt_text(&skill.extension_name),
         if collision { ", name collision" } else { "" },
+        if skill.resources == SkillResources::Dynamic {
+            ", dynamic: goose cannot load it"
+        } else {
+            ""
+        },
         prompt_text(&skill.description)
     )
 }
 
-/// Supporting files relative to the skill's directory, in manifest order.
+/// Supporting files as `load_skill` paths, in manifest order: only those that
+/// resolve back to the listed URI, so every advertised path is one goose can
+/// read.
 pub fn relative_supporting_files(skill: &SkillRecord) -> Vec<String> {
-    let (SkillResources::Files(files), Some(root)) =
-        (&skill.resources, skill.uri.strip_suffix("SKILL.md"))
-    else {
+    let SkillResources::Files(files) = &skill.resources else {
+        return Vec::new();
+    };
+    let root = match skill.uri.strip_prefix("skill://") {
+        Some(_) => skill.uri.strip_suffix("SKILL.md").map(str::to_string),
+        None => reqwest::Url::parse(&skill.uri)
+            .and_then(|uri| uri.join("./"))
+            .ok()
+            .map(String::from),
+    };
+    let Some(root) = root else {
         return Vec::new();
     };
     files
         .iter()
         .filter(|file| file.uri != skill.uri)
-        .filter_map(|file| file.uri.strip_prefix(root).map(str::to_string))
+        .filter_map(|file| {
+            let relative = file.uri.strip_prefix(root.as_str())?;
+            (resolve_relative_uri(skill, relative).ok()? == file.uri).then(|| relative.to_string())
+        })
         .collect()
 }
 
@@ -964,6 +975,43 @@ mod tests {
             listed_file(&skill, &skill.uri),
             Err(SkillLoadError::DynamicSkill { .. })
         ));
+        assert!(matches!(
+            ensure_loadable(&skill),
+            Err(SkillLoadError::DynamicSkill { .. })
+        ));
+
+        let entries = merge_skill_entries(Vec::new(), vec![skill]);
+        assert_eq!(entries[0].name, "stripe::billing");
+        assert!(entries[0]
+            .description
+            .contains("dynamic: goose cannot load it"));
+    }
+
+    #[test]
+    fn frontmatter_metadata_becomes_entry_properties() {
+        let payload = serde_json::json!({
+            "resultType": "complete",
+            "skills": [{
+                "uri": "skill://billing/SKILL.md",
+                "frontmatter": {
+                    "name": "billing",
+                    "description": "Billing",
+                    "metadata": { "arguments": ["component"], "skillUri": "spoofed" }
+                },
+                "resources": "dynamic"
+            }],
+            "ttlMs": 1
+        });
+        let skill = parse_skills_list(list(&payload), "stripe")
+            .unwrap()
+            .skills
+            .remove(0);
+        let entry = &merge_skill_entries(Vec::new(), vec![skill])[0];
+        assert_eq!(
+            entry.properties["arguments"],
+            serde_json::json!(["component"])
+        );
+        assert_eq!(entry.properties["skillUri"], "skill://billing/SKILL.md");
     }
 
     #[test]
@@ -1112,6 +1160,44 @@ mod tests {
             ]),
         };
         assert_eq!(relative_supporting_files(&skill), ["references/GUIDE.md"]);
+    }
+
+    #[test]
+    fn supporting_files_of_generic_uris_resolve_back_to_their_listing() {
+        let files = |uri: &str, children: &[&str]| SkillRecord {
+            uri: uri.to_string(),
+            name: "billing".to_string(),
+            description: "Billing".to_string(),
+            frontmatter: Map::new(),
+            extension_name: "server".to_string(),
+            resources: SkillResources::Files(
+                std::iter::once(uri)
+                    .chain(children.iter().copied())
+                    .map(|child| SkillResource::from_bytes(child, b"x"))
+                    .collect(),
+            ),
+        };
+
+        let skill = files(
+            "https://host/billing/SKILL.md?rev=1",
+            &[
+                "https://host/billing/notes.md",
+                "https://host/billing/raw?rev=1",
+            ],
+        );
+        let paths = relative_supporting_files(&skill);
+        assert_eq!(paths, ["notes.md"]);
+        assert_eq!(
+            resolve_relative_uri(&skill, &paths[0]).unwrap(),
+            "https://host/billing/notes.md"
+        );
+        assert_eq!(
+            relative_supporting_files(&files(
+                "https://host/billing",
+                &["https://host/guide/GUIDE.md"]
+            )),
+            ["guide/GUIDE.md"]
+        );
     }
 
     #[test]
