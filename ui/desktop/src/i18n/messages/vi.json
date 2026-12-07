@@ -4415,8 +4415,14 @@
   "switchModelModal.thinkingEffort": {
     "defaultMessage": "Nỗ lực suy nghĩ"
   },
+  "switchModelModal.thinkingEffortDefault": {
+    "defaultMessage": "Mặc định của máy chủ"
+  },
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Tắt - Không có suy nghĩ mở rộng"
+  },
+  "switchModelModal.thinkingEffortOn": {
+    "defaultMessage": "Bật - Suy luận mà không đặt mức độ nỗ lực"
   },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Mức độ suy nghĩ"

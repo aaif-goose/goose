@@ -4415,8 +4415,14 @@
   "switchModelModal.thinkingEffort": {
     "defaultMessage": "思考强度"
   },
+  "switchModelModal.thinkingEffortDefault": {
+    "defaultMessage": "服务器默认设置"
+  },
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "关闭 - 不使用扩展思考"
+  },
+  "switchModelModal.thinkingEffortOn": {
+    "defaultMessage": "开启 - 不指定推理强度"
   },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "思考级别"

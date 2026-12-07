@@ -4415,8 +4415,14 @@
   "switchModelModal.thinkingEffort": {
     "defaultMessage": "Denkaufwand"
   },
+  "switchModelModal.thinkingEffortDefault": {
+    "defaultMessage": "Serverstandard"
+  },
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Aus - Kein erweitertes Nachdenken"
+  },
+  "switchModelModal.thinkingEffortOn": {
+    "defaultMessage": "An – Denken ohne festgelegte Intensität"
   },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Denkstufe"

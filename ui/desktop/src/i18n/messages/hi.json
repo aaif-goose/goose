@@ -4415,8 +4415,14 @@
   "switchModelModal.thinkingEffort": {
     "defaultMessage": "चिंतन प्रयास"
   },
+  "switchModelModal.thinkingEffortDefault": {
+    "defaultMessage": "सर्वर का डिफ़ॉल्ट"
+  },
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "बंद - कोई विस्तारित सोच नहीं"
+  },
+  "switchModelModal.thinkingEffortOn": {
+    "defaultMessage": "चालू - प्रयास का स्तर तय किए बिना सोचें"
   },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "सोच का स्तर"

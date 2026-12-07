@@ -4415,8 +4415,14 @@
   "switchModelModal.thinkingEffort": {
     "defaultMessage": "Esforço de Raciocínio"
   },
+  "switchModelModal.thinkingEffortDefault": {
+    "defaultMessage": "Padrão do servidor"
+  },
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Desligado - Sem raciocínio prolongado"
+  },
+  "switchModelModal.thinkingEffortOn": {
+    "defaultMessage": "Ativado - Raciocinar sem definir um nível de esforço"
   },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Nível de Raciocínio"

@@ -4415,8 +4415,14 @@
   "switchModelModal.thinkingEffort": {
     "defaultMessage": "Usaha Pemikiran"
   },
+  "switchModelModal.thinkingEffortDefault": {
+    "defaultMessage": "Lalai pelayan"
+  },
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Mati - Tiada pemikiran lanjutan"
+  },
+  "switchModelModal.thinkingEffortOn": {
+    "defaultMessage": "Hidup - Menaakul tanpa menetapkan tahap usaha"
   },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Tahap Pemikiran"

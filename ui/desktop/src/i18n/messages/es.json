@@ -4415,8 +4415,14 @@
   "switchModelModal.thinkingEffort": {
     "defaultMessage": "Esfuerzo de pensamiento"
   },
+  "switchModelModal.thinkingEffortDefault": {
+    "defaultMessage": "Valor predeterminado del servidor"
+  },
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Desactivado - Sin pensamiento extendido"
+  },
+  "switchModelModal.thinkingEffortOn": {
+    "defaultMessage": "Activado - Razonar sin fijar un nivel de esfuerzo"
   },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Nivel de pensamiento"
