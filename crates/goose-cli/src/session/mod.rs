@@ -1273,9 +1273,13 @@ impl CliSession {
     async fn handle_list_skills(&mut self) -> Result<()> {
         use comfy_table::{presets, Cell, ContentArrangement, Table};
         use goose::custom_requests::SourceType;
-        use goose::skills::list_installed_skills;
+        use goose::skills::{list_installed_skills, mcp};
         let cwd = std::env::current_dir().unwrap_or_default();
-        let skills = list_installed_skills(Some(&cwd));
+        let lease = self.services.current_tools(&self.session_id).await?;
+        let skills = mcp::merge_skill_entries(
+            list_installed_skills(Some(&cwd)),
+            mcp::session_skill_records(&self.session_id, &lease.mcp).await,
+        );
 
         if skills.is_empty() {
             println!("{}", console::style("No skills available.").yellow());
@@ -1291,12 +1295,11 @@ impl CliSession {
         sorted_skills.sort_by(|a, b| a.name.cmp(&b.name));
 
         for skill in &sorted_skills {
-            let location = if skill.source_type == SourceType::BuiltinSkill {
-                "built-in"
-            } else if skill.global {
-                "global"
-            } else {
-                "project"
+            let location = match skill.source_type {
+                SourceType::BuiltinSkill => "built-in",
+                SourceType::McpSkill => "mcp",
+                _ if skill.global => "global",
+                _ => "project",
             };
             table.add_row(vec![
                 Cell::new(&skill.name),

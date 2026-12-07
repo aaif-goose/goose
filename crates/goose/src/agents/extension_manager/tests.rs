@@ -66,12 +66,14 @@ pub(crate) struct SkillClient {
     pub(crate) markdown: String,
     served: Option<String>,
     pages_forever: bool,
+    notes: bool,
     pub(crate) list_calls: AtomicUsize,
     pub(crate) reads: AtomicUsize,
 }
 
 impl SkillClient {
     pub(crate) const URI: &'static str = "skill://acme/billing/SKILL.md";
+    pub(crate) const NOTES: &'static str = "Refunds need a receipt.";
 
     pub(crate) fn new() -> Self {
         Self::with_markdown(
@@ -93,6 +95,7 @@ impl SkillClient {
             markdown: markdown.to_string(),
             served: None,
             pages_forever: false,
+            notes: false,
             list_calls: AtomicUsize::new(0),
             reads: AtomicUsize::new(0),
         }
@@ -111,14 +114,27 @@ impl SkillClient {
         self
     }
 
-    fn manifest(&self) -> rmcp::model::Skill {
+    /// Every skill also ships a `notes.md` beside its `SKILL.md`.
+    pub(crate) fn with_notes(mut self) -> Self {
+        self.notes = true;
+        self
+    }
+
+    fn manifest(&self, uri: &str) -> rmcp::model::Skill {
+        let mut files = vec![rmcp::model::SkillResource::from_bytes(
+            uri,
+            self.markdown.as_bytes(),
+        )];
+        if self.notes {
+            files.push(rmcp::model::SkillResource::from_bytes(
+                uri.replace("SKILL.md", "notes.md"),
+                Self::NOTES.as_bytes(),
+            ));
+        }
         rmcp::model::Skill::new(
-            Self::URI,
+            uri,
             rmcp::model::SkillFrontmatter::new("billing", "Billing workflow"),
-            rmcp::model::SkillResources::Files(vec![rmcp::model::SkillResource::from_bytes(
-                Self::URI,
-                self.markdown.as_bytes(),
-            )]),
+            rmcp::model::SkillResources::Files(files),
         )
     }
 }
@@ -161,7 +177,7 @@ impl McpClientTrait for SkillClient {
             skills: if self.pages_forever {
                 Vec::new()
             } else {
-                vec![self.manifest()]
+                vec![self.manifest(Self::URI)]
             },
             next_cursor: self.pages_forever.then(|| format!("page-{page}")),
             ..Default::default()
@@ -171,10 +187,10 @@ impl McpClientTrait for SkillClient {
     async fn get_skill(
         &self,
         _session_id: &str,
-        _uri: &str,
+        uri: &str,
         _cancellation_token: CancellationToken,
     ) -> Result<rmcp::model::GetSkillResult, Error> {
-        Ok(rmcp::model::GetSkillResult::new(self.manifest()).with_ttl_ms(300_000))
+        Ok(rmcp::model::GetSkillResult::new(self.manifest(uri)).with_ttl_ms(300_000))
     }
 
     async fn read_resource(
@@ -184,7 +200,11 @@ impl McpClientTrait for SkillClient {
         _cancellation_token: CancellationToken,
     ) -> Result<ReadResourceResult, Error> {
         self.reads.fetch_add(1, Ordering::SeqCst);
-        let text = self.served.as_ref().unwrap_or(&self.markdown).clone();
+        let text = if uri.ends_with("/notes.md") {
+            Self::NOTES.to_string()
+        } else {
+            self.served.as_ref().unwrap_or(&self.markdown).clone()
+        };
         Ok(ReadResourceResult::new(vec![
             rmcp::model::ResourceContents::text(text, uri),
         ]))

@@ -53,13 +53,7 @@ impl SkillSource<Session> for GooseSkillSource {
         let Some(tools) = self.tools(session).await else {
             return Ok(local);
         };
-        let lease = &tools.mcp;
-        let mut remote = mcp::listed_skill_records(lease.skills().await);
-        remote.extend(
-            mcp::held_skill_records(&session.id)
-                .into_iter()
-                .filter(|skill| lease.is_enabled(&skill.extension_name)),
-        );
+        let remote = mcp::session_skill_records(&session.id, &tools.mcp).await;
         Ok(mcp::merge_skill_entries(local, remote))
     }
 
@@ -110,7 +104,7 @@ impl SkillSource<Session> for GooseSkillSource {
                 self.load_listed_skill(session_id, skill, args, lease).await
             }
             McpTarget::Uri(extension, uri) => {
-                self.load_skill_by_uri(session_id, extension, uri, args, lease)
+                self.load_skill_by_uri(session_id, skills, extension, uri, args, lease)
                     .await
             }
         })
@@ -148,16 +142,17 @@ impl GooseSkillSource {
     async fn load_skill_by_uri(
         &self,
         session_id: &str,
+        catalog: &[SourceEntry],
         extension: &str,
         uri: &str,
         args: Option<&str>,
         lease: &McpLease,
     ) -> Result<Vec<ContentBlock>> {
-        let manifest = fetch_manifest(lease, extension, uri).await?;
-        let skill = mcp::source_entry(
-            &manifest,
-            &mcp::qualified_skill_name(extension, &manifest.name),
-        );
+        let extension = lease
+            .configured_name(extension)
+            .unwrap_or_else(|| extension.to_string());
+        let manifest = fetch_manifest(lease, &extension, uri).await?;
+        let skill = mcp::source_entry(&manifest, &mcp::published_name(catalog, &manifest));
         self.load_skill(session_id, &skill, args, lease, manifest)
             .await
     }
@@ -321,6 +316,35 @@ mod tests {
         assert!(text(&loaded).starts_with(mcp::MCP_SKILL_CONTEXT_MARKER));
         assert!(text(&loaded).contains("Do the work."));
         assert_eq!(mcp::held_skill_records(&session.id).len(), 1);
+        mcp::clear_held_skills(&session.id);
+    }
+
+    #[tokio::test]
+    async fn a_skill_loaded_by_uri_links_its_files_under_its_published_name() {
+        let client = Arc::new(SkillClient::new().with_notes());
+        let (source, session) = source_with_skill_server("skills-by-uri", client).await;
+        let skills = source.skills(&session).await.unwrap();
+        let uri = "skill://other/billing/SKILL.md";
+
+        let loaded = source
+            .load_external(&session, &skills, &format!("BILLING-SERVER::{uri}"), None)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let published = format!("billing-server::{uri}");
+        let link = format!("{published}/notes.md");
+        assert!(text(&loaded).contains(&format!("load_skill(name: \"{link}\")")));
+        let skills = source.skills(&session).await.unwrap();
+        assert!(skills.iter().any(|skill| skill.name == published));
+        let notes = source
+            .load_external(&session, &skills, &link, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(serde_json::to_string(&notes)
+            .unwrap()
+            .contains(SkillClient::NOTES));
         mcp::clear_held_skills(&session.id);
     }
 

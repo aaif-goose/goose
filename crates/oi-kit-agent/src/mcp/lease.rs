@@ -392,6 +392,16 @@ impl<C: ExtensionSpec> ExtensionLease<C> {
         self.slots.iter().any(|slot| slot.key == key)
     }
 
+    /// The configured name of the extension `extension` refers to, however
+    /// the caller spelled it.
+    pub fn configured_name(&self, extension: &str) -> Option<String> {
+        let key = name_to_key(extension);
+        self.slots
+            .iter()
+            .find(|slot| slot.key == key)
+            .map(|slot| slot.config.name())
+    }
+
     pub fn configs(&self) -> Vec<C> {
         self.slots.iter().map(|slot| slot.config.clone()).collect()
     }

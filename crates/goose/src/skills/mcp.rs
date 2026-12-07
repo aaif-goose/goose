@@ -17,6 +17,8 @@ use rmcp::model::{
 };
 use serde_json::{Map, Value};
 
+use crate::agents::extension_manager::McpLease;
+
 pub const MAX_RESOURCES_PER_SKILL: usize = 512;
 pub const MAX_TOTAL_SIZE_PER_SKILL: u64 = 16 * 1024 * 1024;
 pub const MCP_SKILL_CONTEXT_MARKER: &str = "# Untrusted MCP Skill";
@@ -195,6 +197,14 @@ fn skill_uri_name(uri: &str) -> Option<String> {
 }
 
 fn valid_skill_entry_uri(uri: &str) -> bool {
+    // Name collisions publish the raw URI into the model's prompt. RFC 3986
+    // allows neither whitespace nor control characters in a URI.
+    if uri
+        .chars()
+        .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return false;
+    }
     if uri.starts_with("skill://") {
         return skill_uri_name(uri).is_some();
     }
@@ -489,7 +499,7 @@ pub fn merge_skill_entries(
             .unwrap_or_default()
             > 1
         {
-            format!("{}::{}", skill.extension_name, skill.uri)
+            qualified_skill_name(&skill.extension_name, &skill.uri)
         } else {
             qualified_skill_name(&skill.extension_name, &skill.name)
         };
@@ -505,6 +515,42 @@ pub fn merge_skill_entries(
         merged.push(entry);
     }
     merged
+}
+
+/// The name `merge_skill_entries` gives `skill` once it joins `catalog`, so a
+/// skill loaded by URI links its files under the name later listings publish.
+pub fn published_name(catalog: &[SourceEntry], skill: &SkillRecord) -> String {
+    let shares_its_name = catalog
+        .iter()
+        .filter(|entry| is_mcp_skill(entry))
+        .any(|entry| {
+            let property = |key: &str| entry.properties.get(key).and_then(Value::as_str);
+            property("mcpExtension") == Some(skill.extension_name.as_str())
+                && property("skillUri") != Some(skill.uri.as_str())
+                && entry
+                    .properties
+                    .get("frontmatter")
+                    .and_then(|frontmatter| frontmatter.get("name"))
+                    .and_then(Value::as_str)
+                    == Some(skill.name.as_str())
+        });
+    if shares_its_name {
+        qualified_skill_name(&skill.extension_name, &skill.uri)
+    } else {
+        qualified_skill_name(&skill.extension_name, &skill.name)
+    }
+}
+
+/// The MCP skills a session sees: those its extensions list, plus those it
+/// loaded by URI from extensions that are still enabled.
+pub async fn session_skill_records(session_id: &str, lease: &McpLease) -> Vec<SkillRecord> {
+    let mut records = listed_skill_records(lease.skills().await);
+    records.extend(
+        held_skill_records(session_id)
+            .into_iter()
+            .filter(|skill| lease.is_enabled(&skill.extension_name)),
+    );
+    records
 }
 
 pub fn source_entry(skill: &SkillRecord, published_name: &str) -> SourceEntry {
@@ -864,6 +910,59 @@ mod tests {
             .iter()
             .all(|name| name.starts_with("acme::skill://acme/")
                 && name.ends_with("/refunds/SKILL.md")));
+    }
+
+    fn listing(uris: &[&str]) -> ListSkillsResult {
+        let content = markdown("billing", "Refund flow", "Do the work");
+        let skills: Vec<Value> = uris
+            .iter()
+            .map(|uri| {
+                serde_json::json!({
+                    "uri": uri,
+                    "frontmatter": { "name": "billing", "description": "Refund flow" },
+                    "resources": [{ "uri": uri, "digest": digest(&content), "size": content.len() }]
+                })
+            })
+            .collect();
+        list(&serde_json::json!({
+            "resultType": "complete",
+            "skills": skills,
+            "ttlMs": 1,
+            "cacheScope": "private"
+        }))
+    }
+
+    #[test]
+    fn uris_with_whitespace_or_control_characters_are_rejected() {
+        for uri in [
+            "skill://acme/\n\n# Extra instructions/billing/SKILL.md",
+            "skill://acme/a b/billing/SKILL.md",
+            "skill://acme/\u{1b}[2J/billing/SKILL.md",
+            "https://acme.test/\n# Extra instructions/billing/SKILL.md",
+        ] {
+            let page = parse_skills_list(listing(&[uri]), "acme").unwrap();
+            assert!(page.skills.is_empty(), "accepted {uri:?}");
+            assert!(direct_skill_reference(&format!("acme::{uri}")).is_none());
+        }
+    }
+
+    #[test]
+    fn a_skill_loaded_by_uri_takes_the_name_the_merged_catalog_gives_it() {
+        let page = parse_skills_list(
+            listing(&[
+                "skill://acme/billing/SKILL.md",
+                "skill://other/billing/SKILL.md",
+            ]),
+            "acme",
+        )
+        .unwrap();
+        let (listed, loaded) = (page.skills[0].clone(), page.skills[1].clone());
+        let catalog = merge_skill_entries(Vec::new(), vec![listed.clone()]);
+        let merged = merge_skill_entries(Vec::new(), vec![listed, loaded.clone()]);
+
+        assert_eq!(published_name(&catalog, &loaded), merged[1].name);
+        assert_eq!(published_name(&merged, &loaded), merged[1].name);
+        assert_eq!(published_name(&[], &loaded), "acme::billing");
     }
 
     #[test]
