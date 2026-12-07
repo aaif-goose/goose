@@ -809,20 +809,26 @@ pub(super) async fn connect(
     {
         Ok(manager) => {
             let refused_tokens = RefusedTokens::default();
-            let client =
-                connect_with_auth(manager, uri, headers, ctx.clone(), refused_tokens.clone())
-                    .await?;
-            Ok(Box::new(
-                OAuthStepUpClient::new(client, refused_tokens, params).await,
-            ))
+            match connect_with_auth(manager, uri, headers, ctx.clone(), refused_tokens.clone())
+                .await
+            {
+                Ok(client) => {
+                    return Ok(Box::new(
+                        OAuthStepUpClient::new(client, refused_tokens, params).await,
+                    ));
+                }
+                Err(error) if fallback.is_err() => return Err(error),
+                Err(error) => warn!(
+                    "[OAuth:{}] Connecting with the new authorization failed: {}",
+                    name, error
+                ),
+            }
         }
-        Err(e) => {
-            warn!("[OAuth:{}] Authorization failed: {:#}", name, e);
-            Ok(Box::new(
-                OAuthStepUpClient::new(fallback?, RefusedTokens::default(), params).await,
-            ))
-        }
+        Err(e) => warn!("[OAuth:{}] Authorization failed: {:#}", name, e),
     }
+    Ok(Box::new(
+        OAuthStepUpClient::new(fallback?, RefusedTokens::default(), params).await,
+    ))
 }
 
 #[cfg(unix)]
@@ -1501,6 +1507,22 @@ mod tests {
 
         assert_eq!(auth.calls(), ["stored credentials", "authorization"]);
         assert_eq!(*auth.refused_tokens.lock().unwrap(), ["stored-token"]);
+    }
+
+    #[tokio::test]
+    async fn the_anonymous_connection_is_kept_when_the_new_authorization_is_refused_too() {
+        let fixture = McpFixture::refusing_header("authorization", "Bearer stored-token").await;
+        let auth = Arc::new(ScriptedAuth {
+            store: store_with_grant().await,
+            stored_credentials_error: None,
+            authorization_succeeds: true,
+            calls: Default::default(),
+            refused_tokens: Default::default(),
+        });
+
+        connect_to(&fixture, &auth).await.unwrap();
+
+        assert_eq!(auth.calls(), ["stored credentials", "authorization"]);
     }
 
     #[tokio::test]

@@ -330,18 +330,19 @@ fn stored_access_token(stored: &StoredCredentials) -> Option<&str> {
         .map(|token| token.access_token().secret().as_str())
 }
 
-/// The scopes a challenge demands when it reports `insufficient_scope`.
-fn insufficient_scope_requirement(challenge: &str, mcp_server_url: &str) -> Option<Vec<String>> {
+/// The scopes a challenge says the request needs. An `insufficient_scope`
+/// refusal demands some even when it names none.
+fn challenge_scope_requirement(challenge: &str, mcp_server_url: &str) -> Option<Vec<String>> {
     let base_url = url::Url::parse(mcp_server_url).ok()?;
     let params = WWWAuthenticateParams::parse(challenge, &base_url);
-    params.is_insufficient_scope().then(|| {
-        params
-            .scope
-            .unwrap_or_default()
-            .split_whitespace()
-            .map(str::to_string)
-            .collect()
-    })
+    let scopes: Vec<String> = params
+        .scope
+        .as_deref()
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    (params.is_insufficient_scope() || !scopes.is_empty()).then_some(scopes)
 }
 
 /// Decides, while holding the authorization lock, whether the grant in the
@@ -371,7 +372,7 @@ fn stored_grant_use(
         if let Some(required) = rejected
             .challenge
             .as_deref()
-            .and_then(|challenge| insufficient_scope_requirement(challenge, mcp_server_url))
+            .and_then(|challenge| challenge_scope_requirement(challenge, mcp_server_url))
         {
             let granted = scope_set(&stored.granted_scopes);
             if required.is_empty()
@@ -1129,6 +1130,19 @@ mod tests {
         );
         assert_eq!(
             grant_use(&covering, Some(&unscoped)),
+            StoredGrantUse::Reauthorize
+        );
+    }
+
+    #[test]
+    fn scopes_a_challenge_advertises_without_an_error_code_must_be_covered() {
+        let rejected = refused(Some(r#"Bearer scope="scope.write""#), &[]);
+        let covering = stored_grant("t2", &["scope.read", "scope.write"], now());
+        let narrower = stored_grant("t2", &["scope.read"], now());
+
+        assert_eq!(grant_use(&covering, Some(&rejected)), StoredGrantUse::AsIs);
+        assert_eq!(
+            grant_use(&narrower, Some(&rejected)),
             StoredGrantUse::Reauthorize
         );
     }
