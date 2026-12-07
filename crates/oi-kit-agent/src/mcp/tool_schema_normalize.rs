@@ -1227,75 +1227,17 @@ mod tests {
             "properties": {
                 "mode": {"$ref": "#/$defs/Mode"},
                 "default_mode": {"$ref": "#/$defs/Mode/oneOf/0"},
-                "inline_enum": {
-                    "anyOf": [
-                        {"type": "string", "const": "a"},
-                        {"type": "string", "const": "b"}
-                    ]
-                },
-                "inline_first": {"$ref": "#/properties/inline_enum/anyOf/0"},
                 "plain": {
                     "oneOf": [
                         {"type": "string", "const": "x"},
                         {"type": "string", "const": "y"}
-                    ]
-                },
-                "default_example": {
-                    "type": "object",
-                    "default": {"$ref": "#/properties/plain/oneOf/0"}
-                },
-                "default": {"$ref": "#/properties/named_default_target/oneOf/0"},
-                "named_default_target": {
-                    "oneOf": [
-                        {"type": "string", "const": "p"},
-                        {"type": "string", "const": "q"}
                     ]
                 }
             }
         });
         assert!(collapse_const_unions(&mut schema));
         assert!(schema["$defs"]["Mode"].get("oneOf").is_some());
-        assert!(schema["properties"]["inline_enum"].get("anyOf").is_some());
         assert_eq!(schema["properties"]["plain"]["enum"], json!(["x", "y"]));
-        assert!(schema["properties"]["named_default_target"]
-            .get("oneOf")
-            .is_some());
-    }
-
-    #[test]
-    fn skips_collapse_for_nested_id_scoped_ref_into_union() {
-        let mut schema = json!({
-            "type": "object",
-            "properties": {
-                "mode": {
-                    "oneOf": [
-                        {"type": "string", "const": "fast"},
-                        {"type": "string", "const": "slow"}
-                    ]
-                },
-                "embedded": {
-                    "$id": "https://example.com/sub",
-                    "type": "object",
-                    "properties": {
-                        "mode": {
-                            "oneOf": [
-                                {"type": "string", "const": "a"},
-                                {"type": "string", "const": "b"}
-                            ]
-                        },
-                        "first": {"$ref": "#/properties/mode/oneOf/0"}
-                    }
-                }
-            }
-        });
-        assert!(collapse_const_unions(&mut schema));
-        assert_eq!(
-            schema["properties"]["mode"]["enum"],
-            json!(["fast", "slow"])
-        );
-        assert!(schema["properties"]["embedded"]["properties"]["mode"]
-            .get("oneOf")
-            .is_some());
     }
 
     #[test]

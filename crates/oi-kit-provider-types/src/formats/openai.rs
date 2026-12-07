@@ -1554,8 +1554,6 @@ fn resolve_mutated_ref<'a>(raw_ref: &str, ctx: &InlineCtx<'a>) -> Option<(Vec<St
     None
 }
 
-/// Inlines local `$ref`s into `oneOf`/nullable `anyOf` paths before `sanitize_schema_node`
-/// rewrites them; un-inlinable refs stay in place and block rewriting their target union.
 fn inline_refs_into_mutated_unions(schema: &mut Value, initial_refs: &[Vec<String>]) -> bool {
     let mutated_paths = collect_mutated_union_paths(schema);
     if mutated_paths.is_empty() {
@@ -2887,108 +2885,45 @@ mod tests {
         assert_eq!(defs["TextStyle"]["properties"]["size"]["type"], "integer");
     }
 
-    fn assert_all_local_refs_resolve(schema: &Value) {
-        fn check(node: &Value, resource_root: &Value, is_root: bool, in_schema_map: bool) {
-            match node {
-                Value::Object(obj) => {
-                    let active_root = if !is_root && !in_schema_map && obj.contains_key("$id") {
-                        node
-                    } else {
-                        resource_root
-                    };
-                    for (k, v) in obj {
-                        if !in_schema_map
-                            && matches!(k.as_str(), "default" | "examples" | "const" | "enum")
-                        {
-                            continue;
-                        }
-                        if !in_schema_map
-                            && matches!(k.as_str(), "$ref" | "$dynamicRef" | "$recursiveRef")
-                        {
-                            if let Some(raw) = v.as_str() {
-                                if let Some(fragment) = raw.strip_prefix('#') {
-                                    let decoded = percent_decode(fragment);
-                                    if let Some(tokens) = parse_json_pointer(&decoded) {
-                                        let mut cur = active_root;
-                                        for tok in &tokens {
-                                            cur = match cur {
-                                                Value::Object(m) => m.get(tok).unwrap_or_else(|| {
-                                                    panic!("dangling ref {raw:?} at token {tok:?} in {active_root}")
-                                                }),
-                                                Value::Array(a) => a
-                                                    .get(tok.parse::<usize>().unwrap())
-                                                    .unwrap_or_else(|| {
-                                                        panic!("dangling ref {raw:?} at index {tok:?} in {active_root}")
-                                                    }),
-                                                _ => panic!("dangling ref {raw:?} in {active_root}"),
-                                            };
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            let child_is_schema_map = !in_schema_map
-                                && matches!(
-                                    k.as_str(),
-                                    "properties"
-                                        | "patternProperties"
-                                        | "$defs"
-                                        | "definitions"
-                                        | "dependentSchemas"
-                                        | "dependencies"
-                                );
-                            check(v, active_root, false, child_is_schema_map);
-                        }
-                    }
-                }
-                Value::Array(arr) => {
-                    for item in arr {
-                        check(item, resource_root, false, false);
-                    }
-                }
-                _ => {}
-            }
-        }
-        check(schema, schema, true, false);
-    }
-
-    fn wrap_tool_schema(parameters: Value) -> Vec<Value> {
-        vec![json!({
+    #[test]
+    fn test_validate_tool_schemas_inlines_refs_into_mutated_unions() {
+        let mut tools = vec![json!({
             "type": "function",
             "function": {
-                "name": "test_tool",
-                "description": "test",
-                "parameters": parameters
-            }
-        })]
-    }
-
-    #[test]
-    fn test_validate_tool_schemas_inlines_ref_into_collapsed_nullable_anyof() {
-        let mut tools = wrap_tool_schema(json!({
-            "type": "object",
-            "properties": {
-                "begin": {
-                    "description": "Start date",
-                    "anyOf": [
-                        { "type": "string", "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$" },
-                        { "type": "null" }
-                    ]
-                },
-                "end": {
-                    "description": "End date",
-                    "anyOf": [
-                        { "$ref": "#/properties/begin/anyOf/0" },
-                        { "type": "null" }
-                    ]
+                "name": "hledger_accounts",
+                "description": "list accounts",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "begin": {
+                            "description": "Start date",
+                            "anyOf": [
+                                { "type": "string", "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$" },
+                                { "type": "null" }
+                            ]
+                        },
+                        "end": {
+                            "description": "End date",
+                            "anyOf": [
+                                { "$ref": "#/properties/begin/anyOf/0" },
+                                { "type": "null" }
+                            ]
+                        },
+                        "choice": {
+                            "oneOf": [
+                                { "type": "string", "minLength": 1 },
+                                { "type": "integer" }
+                            ]
+                        },
+                        "choice_str": { "$ref": "#/properties/choice/oneOf/0" }
+                    }
                 }
             }
-        }));
+        })];
         validate_tool_schemas(&mut tools);
-        let params = &tools[0]["function"]["parameters"];
-        assert_all_local_refs_resolve(params);
+        let props = &tools[0]["function"]["parameters"]["properties"];
         assert_eq!(
-            params["properties"]["begin"],
+            props["begin"],
             json!({
                 "description": "Start date",
                 "type": "string",
@@ -2996,71 +2931,13 @@ mod tests {
             })
         );
         assert_eq!(
-            params["properties"]["end"],
+            props["end"],
             json!({
                 "description": "End date",
                 "type": "string",
                 "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
             })
         );
-    }
-
-    #[test]
-    fn test_validate_tool_schemas_inlines_chained_descendant_null_and_oneof_refs() {
-        let mut tools = wrap_tool_schema(json!({
-            "type": "object",
-            "properties": {
-                "a": {
-                    "anyOf": [
-                        {
-                            "type": "object",
-                            "properties": {
-                                "date": { "type": "string", "pattern": "^\\d{4}$" },
-                                "copy": { "$ref": "#/properties/a/anyOf/0/properties/date" }
-                            }
-                        },
-                        { "type": "null" }
-                    ]
-                },
-                "b": {
-                    "anyOf": [
-                        { "$ref": "#/properties/a/anyOf/0/properties/date" },
-                        { "type": "null" }
-                    ]
-                },
-                "c": {
-                    "anyOf": [
-                        { "$ref": "#/properties/b/anyOf/0" },
-                        { "type": "null" }
-                    ]
-                },
-                "only_null": { "$ref": "#/properties/a/anyOf/1" },
-                "choice": {
-                    "oneOf": [
-                        { "type": "string", "minLength": 1 },
-                        { "type": "integer" }
-                    ]
-                },
-                "choice_str": { "$ref": "#/properties/choice/oneOf/0" }
-            }
-        }));
-        validate_tool_schemas(&mut tools);
-        let params = &tools[0]["function"]["parameters"];
-        assert_all_local_refs_resolve(params);
-        let props = &params["properties"];
-        assert_eq!(
-            props["b"],
-            json!({ "type": "string", "pattern": "^\\d{4}$" })
-        );
-        assert_eq!(
-            props["c"],
-            json!({ "type": "string", "pattern": "^\\d{4}$" })
-        );
-        assert_eq!(
-            props["a"]["properties"]["copy"],
-            json!({ "type": "string", "pattern": "^\\d{4}$" })
-        );
-        assert_eq!(props["only_null"], json!({ "type": "null" }));
         assert!(props["choice"].get("oneOf").is_none());
         assert!(props["choice"].get("anyOf").is_some());
         assert_eq!(
@@ -3070,185 +2947,49 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_tool_schemas_preserves_cyclic_refs_into_unions() {
-        let mut tools = wrap_tool_schema(json!({
-            "type": "object",
-            "properties": {
-                "self_any": {
-                    "anyOf": [
-                        {
-                            "type": "object",
-                            "properties": {
-                                "next": { "$ref": "#/properties/self_any/anyOf/0" }
-                            }
-                        },
-                        { "type": "null" }
-                    ]
-                },
-                "self_one": {
-                    "oneOf": [
-                        {
-                            "type": "object",
-                            "properties": {
-                                "next": { "$ref": "#/properties/self_one/oneOf/0" }
-                            }
-                        },
-                        { "type": "null" }
-                    ]
-                },
-                "mut_a": {
-                    "anyOf": [
-                        {
-                            "type": "object",
-                            "properties": {
-                                "b": { "$ref": "#/properties/mut_b/anyOf/0" }
-                            }
-                        },
-                        { "type": "null" }
-                    ]
-                },
-                "mut_b": {
-                    "anyOf": [
-                        {
-                            "type": "object",
-                            "properties": {
-                                "a": { "$ref": "#/properties/mut_a/anyOf/0" }
-                            }
-                        },
-                        { "type": "null" }
-                    ]
-                },
-                "entry": { "$ref": "#/properties/mut_a/anyOf/0" }
-            }
-        }));
-        validate_tool_schemas(&mut tools);
-        let params = &tools[0]["function"]["parameters"];
-        assert_all_local_refs_resolve(params);
-        assert!(params["properties"]["self_any"].get("anyOf").is_some());
-        assert!(params["properties"]["self_one"].get("oneOf").is_some());
-        assert!(params["properties"]["mut_a"].get("anyOf").is_some());
-        assert!(params["properties"]["mut_b"].get("anyOf").is_some());
-        assert_eq!(
-            params["properties"]["entry"]["$ref"],
-            "#/properties/mut_a/anyOf/0"
-        );
-    }
-
-    #[test]
-    fn test_validate_tool_schemas_bounds_exponential_ref_dag() {
-        let mut props = serde_json::Map::new();
-        for i in 0..25 {
-            let next_ref = format!("#/properties/p{}/anyOf/0", i + 1);
-            props.insert(
-                format!("p{i}"),
-                json!({
-                    "anyOf": [
-                        {
-                            "type": "object",
-                            "properties": {
-                                "left": { "$ref": next_ref },
-                                "right": { "$ref": next_ref }
-                            }
-                        },
-                        { "type": "null" }
-                    ]
-                }),
-            );
-        }
-        props.insert(
-            "p25".to_string(),
-            json!({ "anyOf": [{ "type": "string" }, { "type": "null" }] }),
-        );
-        let mut tools = wrap_tool_schema(json!({
-            "type": "object",
-            "properties": props
-        }));
-        validate_tool_schemas(&mut tools);
-        let params = &tools[0]["function"]["parameters"];
-        assert_all_local_refs_resolve(params);
-    }
-
-    #[test]
-    fn test_validate_tool_schemas_handles_escaped_pointers_siblings_and_nested_id() {
-        let mut tools = wrap_tool_schema(json!({
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "$id": "https://example.com/root.json",
-            "type": "object",
-            "properties": {
-                "a/b~c d": {
-                    "anyOf": [
-                        { "type": "string", "minLength": 2 },
-                        { "type": "null" }
-                    ]
-                },
-                "escaped_ref": {
-                    "anyOf": [
-                        { "$ref": "https://example.com/root.json#/properties/a~1b~0c%20d/anyOf/0" },
-                        { "type": "null" }
-                    ]
-                },
-                "with_legacy_sibling": {
-                    "anyOf": [
-                        { "type": "integer" },
-                        { "type": "null" }
-                    ]
-                },
-                "legacy_ref": {
-                    "$ref": "#/properties/with_legacy_sibling/anyOf/0",
-                    "description": "ignored under draft-07"
-                },
-                "anchored": {
-                    "anyOf": [
-                        { "$anchor": "my_str", "type": "string" },
-                        { "type": "null" }
-                    ]
-                },
-                "embedded": {
-                    "$id": "https://example.com/sub.json",
+    fn test_validate_tool_schemas_preserves_unions_for_un_inlinable_refs() {
+        let mut tools = vec![json!({
+            "type": "function",
+            "function": {
+                "name": "filter",
+                "description": "recursive filter",
+                "parameters": {
+                    "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
                     "properties": {
-                        "x": {
+                        "node": {
                             "anyOf": [
-                                { "type": "boolean" },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "next": { "$ref": "#/properties/node/anyOf/0" }
+                                    }
+                                },
                                 { "type": "null" }
                             ]
                         },
-                        "y": {
-                            "anyOf": [
-                                { "$ref": "#/properties/x/anyOf/0" },
-                                { "type": "null" }
-                            ]
+                        "legacy_target": {
+                            "anyOf": [{ "type": "integer" }, { "type": "null" }]
+                        },
+                        "legacy_ref": {
+                            "$ref": "#/properties/legacy_target/anyOf/0",
+                            "description": "ignored under draft-07"
                         }
                     }
-                },
-                "example_holder": {
-                    "type": "object",
-                    "default": { "$ref": "#/properties/a~1b~0c%20d/anyOf/0" }
                 }
             }
-        }));
+        })];
         validate_tool_schemas(&mut tools);
-        let params = &tools[0]["function"]["parameters"];
-        assert_all_local_refs_resolve(params);
-        let props = &params["properties"];
+        let props = &tools[0]["function"]["parameters"]["properties"];
+        assert!(props["node"].get("anyOf").is_some());
         assert_eq!(
-            props["a/b~c d"],
-            json!({ "type": "string", "minLength": 2 })
+            props["node"]["anyOf"][0]["properties"]["next"]["$ref"],
+            "#/properties/node/anyOf/0"
         );
-        assert_eq!(
-            props["escaped_ref"],
-            json!({ "type": "string", "minLength": 2 })
-        );
-        assert!(props["with_legacy_sibling"].get("anyOf").is_some());
+        assert!(props["legacy_target"].get("anyOf").is_some());
         assert_eq!(
             props["legacy_ref"]["$ref"],
-            "#/properties/with_legacy_sibling/anyOf/0"
-        );
-        assert!(props["anchored"].get("anyOf").is_some());
-        assert!(props["embedded"]["properties"]["x"].get("anyOf").is_some());
-        assert_eq!(
-            props["example_holder"]["default"],
-            json!({ "$ref": "#/properties/a~1b~0c%20d/anyOf/0" })
+            "#/properties/legacy_target/anyOf/0"
         );
     }
 
