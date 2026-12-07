@@ -72,9 +72,9 @@ Allowlist entries use prefix matching. Keep each prefix as specific as possible:
 1. **Include expected arguments**: An entry such as `npx` allows every requested command that starts with `npx`. Include the package and arguments needed by the extension.
 2. **Include full paths**: To accept a command only from a specific path, include the full path in the allowlist.
 3. **Audit regularly**: Review your allowlist frequently to ensure it only contains the commands you intend to allow.
-5. **Restrict edit access**: Ensure that only authorized users can edit the allowlist.
-6. **Validate entries**: Carefully review the allowlist to ensure only trusted commands are included.
-7. **Monitor installations**: Watch for rejected commands during extension installation, which might indicate attempted abuse.
+4. **Restrict edit access**: Ensure that only authorized users can edit the allowlist.
+5. **Validate entries**: Carefully review the allowlist to ensure only trusted commands are included.
+6. **Monitor installations**: Watch for rejected commands during extension installation, which might indicate attempted abuse.
 
 
 ## Troubleshooting
