@@ -130,6 +130,27 @@ impl GooseCredentialStore {
             .map_err(|e| AuthError::InternalError(format!("Failed to save credentials: {}", e)))
     }
 
+    /// Records the configured scopes on a grant saved before goose tracked
+    /// them, so removing a scope from the configuration is noticed even when
+    /// the old grant is broader.
+    pub(crate) fn record_missing_requested_scopes(
+        &self,
+        requested_scopes: Vec<String>,
+    ) -> Result<(), AuthError> {
+        self.config
+            .update_secret::<Option<PersistedCredentials>, PersistedCredentials, ()>(
+                &self.secret_key(),
+                |current| match current {
+                    Some(mut persisted) if persisted.requested_scopes.is_none() => {
+                        persisted.requested_scopes = Some(requested_scopes);
+                        SecretUpdate::Write(persisted, ())
+                    }
+                    _ => SecretUpdate::Unchanged(()),
+                },
+            )
+            .map_err(|e| AuthError::InternalError(format!("Failed to save credentials: {}", e)))
+    }
+
     /// Takes the named per-extension lock, then makes sure the next load sees
     /// what other processes saved while we waited.
     async fn lock(&self, purpose: &str, wait: Duration) -> Result<File, AuthError> {
@@ -354,6 +375,27 @@ mod tests {
         assert_eq!(persisted.credentials.client_id, "client-id");
         assert_eq!(persisted.credentials.granted_scopes, vec!["scope.read"]);
         assert_eq!(persisted.requested_scopes, None);
+    }
+
+    #[test]
+    fn missing_requested_scopes_are_recorded_once() {
+        let directory = TempDir::new().unwrap();
+        let store = test_store(&directory, "ext");
+        store
+            .save_with_requested_scopes(credentials(), None)
+            .unwrap();
+
+        store
+            .record_missing_requested_scopes(vec!["scope.read".to_string()])
+            .unwrap();
+        store
+            .record_missing_requested_scopes(vec!["scope.write".to_string()])
+            .unwrap();
+
+        assert_eq!(
+            store.load_requested_scopes().unwrap(),
+            Some(vec!["scope.read".to_string()])
+        );
     }
 
     #[test]

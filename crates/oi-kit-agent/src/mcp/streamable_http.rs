@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
 use std::sync::{Arc, PoisonError};
 
@@ -226,23 +226,20 @@ where
 /// Access tokens the server refused on one connection. Each refusal records
 /// the token its own request sent, so a token another request on the same
 /// connection refreshes in the meantime is never mistaken for the refused one.
+///
+/// Nothing is evicted, since a forgotten refusal would let that token pass as
+/// a successor. The set stays small: it holds only tokens this connection sent
+/// and the server refused, and a step-up replaces the connection with an empty
+/// one.
 #[derive(Clone, Default)]
-struct RefusedTokens(Arc<std::sync::Mutex<VecDeque<String>>>);
+struct RefusedTokens(Arc<std::sync::Mutex<HashSet<String>>>);
 
 impl RefusedTokens {
-    /// A refusal is followed by a refresh or a new authorization, so only the
-    /// most recent refused tokens can still be the stored one.
-    const KEPT: usize = 8;
-
     fn record(&self, token: String) {
-        let mut tokens = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if tokens.contains(&token) {
-            return;
-        }
-        if tokens.len() == Self::KEPT {
-            tokens.pop_front();
-        }
-        tokens.push_back(token);
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(token);
     }
 
     fn snapshot(&self) -> Vec<String> {
@@ -756,12 +753,10 @@ pub(super) async fn connect(
                     }
                     Err(ExtensionError::InitializeError(err)) if is_oauth_auth_failure(&err) => {
                         warn!("[OAuth:{}] Stored token was refused, re-authorizing", name);
-                        let rejected = RejectedRequest {
+                        refused_stored_grant = Some(RejectedRequest {
                             challenge: auth_challenge_from_error(&err),
                             refused_tokens: refused_tokens.snapshot(),
-                        };
-                        refused_stored_grant =
-                            Some((rejected, ExtensionError::InitializeError(err)));
+                        });
                     }
                     Err(error) => return Err(error),
                 }
@@ -779,32 +774,33 @@ pub(super) async fn connect(
         }
     }
 
-    let (rejected, fallback) = match refused_stored_grant {
-        Some((rejected, error)) => (rejected, Err(error)),
-        None => match connect_unauthenticated().await {
-            Err(err) if is_oauth_auth_failure(&err) => (
-                RejectedRequest {
-                    challenge: auth_challenge_from_error(&err),
-                    refused_tokens: Vec::new(),
-                },
-                Err(ExtensionError::InitializeError(err)),
-            ),
-            // A server that also accepts anonymous clients never refuses this
-            // connection, so the unusable grant is replaced now; otherwise the
-            // session would quietly lose what the grant gave it access to.
-            Ok(client) if stored_grant_unusable => (
-                RejectedRequest {
-                    challenge: None,
-                    refused_tokens: Vec::new(),
-                },
-                Ok(client),
-            ),
-            client_res => {
-                return Ok(Box::new(
-                    OAuthStepUpClient::new(client_res?, RefusedTokens::default(), params).await,
-                ));
-            }
-        },
+    // A refused or unusable grant is replaced even when the server also
+    // accepts anonymous clients, since the session would otherwise quietly lose
+    // what the grant gave it access to. The anonymous client is kept in case
+    // the new authorization fails.
+    let (rejected, fallback) = match (refused_stored_grant, connect_unauthenticated().await) {
+        (Some(rejected), anonymous) => {
+            (rejected, anonymous.map_err(ExtensionError::InitializeError))
+        }
+        (None, Err(err)) if is_oauth_auth_failure(&err) => (
+            RejectedRequest {
+                challenge: auth_challenge_from_error(&err),
+                refused_tokens: Vec::new(),
+            },
+            Err(ExtensionError::InitializeError(err)),
+        ),
+        (None, Ok(client)) if stored_grant_unusable => (
+            RejectedRequest {
+                challenge: None,
+                refused_tokens: Vec::new(),
+            },
+            Ok(client),
+        ),
+        (None, client_res) => {
+            return Ok(Box::new(
+                OAuthStepUpClient::new(client_res?, RefusedTokens::default(), params).await,
+            ));
+        }
     };
 
     match auth
@@ -1395,28 +1391,15 @@ mod tests {
         assert_eq!(refused.snapshot(), ["t1"]);
     }
 
-    #[test]
-    fn refused_tokens_keep_the_most_recent_ones_once() {
-        let refused = RefusedTokens::default();
-        for index in 0..=RefusedTokens::KEPT {
-            refused.record(format!("t{index}"));
-        }
-        refused.record(format!("t{}", RefusedTokens::KEPT));
-
-        let tokens = refused.snapshot();
-        assert_eq!(tokens.len(), RefusedTokens::KEPT);
-        assert_eq!(tokens.first().map(String::as_str), Some("t1"));
-        assert_eq!(tokens.last(), Some(&format!("t{}", RefusedTokens::KEPT)));
-    }
-
-    /// Without a refusal, reports why the stored credentials cannot be used.
-    /// After one, authorizes with the stored token or fails like a closed
-    /// browser would.
+    /// Without a refusal, authorizes with the stored token or reports why it
+    /// cannot be used. After one, records the refused tokens, then authorizes
+    /// with the stored token or fails like a closed browser would.
     struct ScriptedAuth {
         store: InMemoryCredentialStore,
-        stored_credentials_error: fn() -> StoredCredentialsError,
+        stored_credentials_error: Option<fn() -> StoredCredentialsError>,
         authorization_succeeds: bool,
         calls: std::sync::Mutex<Vec<&'static str>>,
+        refused_tokens: std::sync::Mutex<Vec<String>>,
     }
 
     impl ScriptedAuth {
@@ -1438,13 +1421,20 @@ mod tests {
             _static_client: Option<&StaticOAuthClientConfig>,
             rejected: Option<RejectedRequest>,
         ) -> anyhow::Result<rmcp::transport::AuthorizationManager> {
-            if rejected.is_none() {
-                self.calls.lock().unwrap().push("stored credentials");
-                return Err((self.stored_credentials_error)().into());
-            }
-            self.calls.lock().unwrap().push("authorization");
-            if !self.authorization_succeeds {
-                anyhow::bail!("the browser was closed");
+            match rejected {
+                None => {
+                    self.calls.lock().unwrap().push("stored credentials");
+                    if let Some(error) = self.stored_credentials_error {
+                        return Err(error().into());
+                    }
+                }
+                Some(rejected) => {
+                    self.calls.lock().unwrap().push("authorization");
+                    *self.refused_tokens.lock().unwrap() = rejected.refused_tokens;
+                    if !self.authorization_succeeds {
+                        anyhow::bail!("the browser was closed");
+                    }
+                }
             }
             let mut manager = rmcp::transport::AuthorizationManager::new(uri).await?;
             manager.set_credential_store(self.store.clone());
@@ -1485,9 +1475,10 @@ mod tests {
         let fixture = McpFixture::new().await;
         let auth = Arc::new(ScriptedAuth {
             store: store_with_grant().await,
-            stored_credentials_error: || StoredCredentialsError::NeedAuthorization,
+            stored_credentials_error: Some(|| StoredCredentialsError::NeedAuthorization),
             authorization_succeeds: true,
             calls: Default::default(),
+            refused_tokens: Default::default(),
         });
 
         connect_to(&fixture, &auth).await.unwrap();
@@ -1496,13 +1487,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refused_stored_token_falls_back_to_anonymous_when_reauthorization_fails() {
+        let fixture = McpFixture::refusing_header("authorization", "Bearer stored-token").await;
+        let auth = Arc::new(ScriptedAuth {
+            store: store_with_grant().await,
+            stored_credentials_error: None,
+            authorization_succeeds: false,
+            calls: Default::default(),
+            refused_tokens: Default::default(),
+        });
+
+        connect_to(&fixture, &auth).await.unwrap();
+
+        assert_eq!(auth.calls(), ["stored credentials", "authorization"]);
+        assert_eq!(*auth.refused_tokens.lock().unwrap(), ["stored-token"]);
+    }
+
+    #[tokio::test]
     async fn the_anonymous_connection_is_kept_when_reauthorization_fails() {
         let fixture = McpFixture::new().await;
         let auth = Arc::new(ScriptedAuth {
             store: store_with_grant().await,
-            stored_credentials_error: || StoredCredentialsError::NeedAuthorization,
+            stored_credentials_error: Some(|| StoredCredentialsError::NeedAuthorization),
             authorization_succeeds: false,
             calls: Default::default(),
+            refused_tokens: Default::default(),
         });
 
         connect_to(&fixture, &auth).await.unwrap();
@@ -1515,13 +1524,14 @@ mod tests {
         let fixture = McpFixture::new().await;
         let auth = Arc::new(ScriptedAuth {
             store: store_with_grant().await,
-            stored_credentials_error: || {
+            stored_credentials_error: Some(|| {
                 StoredCredentialsError::AuthorizationServerFailing(
                     "token endpoint returned 503".into(),
                 )
-            },
+            }),
             authorization_succeeds: true,
             calls: Default::default(),
+            refused_tokens: Default::default(),
         });
 
         let error = connect_to(&fixture, &auth).await.unwrap_err();
@@ -1536,9 +1546,10 @@ mod tests {
         let fixture = McpFixture::new().await;
         let auth = Arc::new(ScriptedAuth {
             store: InMemoryCredentialStore::new(),
-            stored_credentials_error: || StoredCredentialsError::NeedAuthorization,
+            stored_credentials_error: Some(|| StoredCredentialsError::NeedAuthorization),
             authorization_succeeds: true,
             calls: Default::default(),
+            refused_tokens: Default::default(),
         });
 
         connect_to(&fixture, &auth).await.unwrap();

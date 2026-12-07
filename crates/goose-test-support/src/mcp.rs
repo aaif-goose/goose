@@ -308,6 +308,26 @@ impl ServerHandler for McpFixtureServer {
     }
 }
 
+#[derive(Clone)]
+enum HeaderGate {
+    Require(&'static str, String),
+    Refuse(&'static str, String),
+}
+
+impl HeaderGate {
+    fn allows(&self, headers: &axum::http::HeaderMap) -> bool {
+        let carries = |name: &str, value: &str| {
+            headers
+                .get(name)
+                .is_some_and(|sent| sent.as_bytes() == value.as_bytes())
+        };
+        match self {
+            Self::Require(name, value) => carries(name, value),
+            Self::Refuse(name, value) => !carries(name, value),
+        }
+    }
+}
+
 pub struct McpFixture {
     pub url: String,
     /// Stateless 2026 HTTP builds a fresh server per request, so this counts
@@ -335,15 +355,21 @@ impl McpFixture {
     pub async fn requiring_header(name: &'static str, value: &str) -> Self {
         Self::serve(
             ProtocolVersion::V_2026_07_28,
-            Some((name, value.to_string())),
+            Some(HeaderGate::Require(name, value.to_string())),
         )
         .await
     }
 
-    async fn serve(
-        max_protocol_version: ProtocolVersion,
-        required_header: Option<(&'static str, String)>,
-    ) -> Self {
+    /// A fixture that answers 401 to any request carrying this header value.
+    pub async fn refusing_header(name: &'static str, value: &str) -> Self {
+        Self::serve(
+            ProtocolVersion::V_2026_07_28,
+            Some(HeaderGate::Refuse(name, value.to_string())),
+        )
+        .await
+    }
+
+    async fn serve(max_protocol_version: ProtocolVersion, header_gate: Option<HeaderGate>) -> Self {
         let requests = Arc::new(AtomicUsize::new(0));
         let service_factory = {
             let requests = Arc::clone(&requests);
@@ -361,13 +387,10 @@ impl McpFixture {
             StreamableHttpServerConfig::default(),
         );
         let mut router = axum::Router::new().nest_service("/mcp", service);
-        if let Some((name, value)) = required_header {
+        if let Some(gate) = header_gate {
             router = router.layer(axum::middleware::from_fn(
                 move |request: axum::extract::Request, next: axum::middleware::Next| {
-                    let authorized = request
-                        .headers()
-                        .get(name)
-                        .is_some_and(|sent| sent.as_bytes() == value.as_bytes());
+                    let authorized = gate.allows(request.headers());
                     async move {
                         if authorized {
                             next.run(request).await

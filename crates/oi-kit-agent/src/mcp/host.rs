@@ -126,8 +126,7 @@ pub struct RejectedRequest {
     /// The `WWW-Authenticate` challenge from the refusal, if any.
     pub challenge: Option<String>,
     /// Access tokens the server refused on the connection that made the
-    /// request, oldest first; empty when its requests went out
-    /// unauthenticated.
+    /// request; empty when its requests went out unauthenticated.
     pub refused_tokens: Vec<String>,
 }
 

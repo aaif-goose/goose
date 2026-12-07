@@ -187,6 +187,35 @@ fn configured_client_changed(
     static_client.is_some_and(|client| client.client_id != stored_client_id)
 }
 
+/// Whether the stored grant was obtained for a client or scope set the
+/// extension no longer configures.
+fn configuration_changed(
+    stored: &StoredCredentials,
+    static_client: Option<&StaticOAuthClientConfig>,
+    previous_requested_scopes: Option<&[String]>,
+) -> bool {
+    configured_scopes_changed(
+        static_client,
+        previous_requested_scopes,
+        &stored.granted_scopes,
+    ) || configured_client_changed(static_client, &stored.client_id)
+}
+
+/// The scopes a new authorization keeps from the stored grant, so a step-up
+/// does not lose what was already granted. A grant the configuration no longer
+/// matches keeps none: a removed scope would be requested again, and another
+/// client may not accept them.
+fn scopes_to_keep(
+    stored: Option<&StoredCredentials>,
+    static_client: Option<&StaticOAuthClientConfig>,
+    previous_requested_scopes: Option<&[String]>,
+) -> Vec<String> {
+    stored
+        .filter(|stored| !configuration_changed(stored, static_client, previous_requested_scopes))
+        .map(|stored| stored.granted_scopes.clone())
+        .unwrap_or_default()
+}
+
 const REFRESH_BUFFER_SECS: u64 = 30;
 
 fn access_token_needs_refresh(stored_credentials: &StoredCredentials) -> bool {
@@ -325,12 +354,7 @@ fn stored_grant_use(
     rejected: Option<&RejectedRequest>,
     mcp_server_url: &str,
 ) -> StoredGrantUse {
-    if configured_scopes_changed(
-        static_client,
-        previous_requested_scopes,
-        &stored.granted_scopes,
-    ) || configured_client_changed(static_client, &stored.client_id)
-    {
+    if configuration_changed(stored, static_client, previous_requested_scopes) {
         return StoredGrantUse::Reauthorize;
     }
 
@@ -431,6 +455,9 @@ async fn reuse_stored_grant(
             return Ok(None);
         }
     };
+    if let Some(client) = static_client {
+        credentials.record_missing_requested_scopes(client.scopes.clone())?;
+    }
     if !restore_omitted_scopes(&mut token_response, &stored.granted_scopes) {
         return Ok(Some(auth_manager));
     }
@@ -470,10 +497,11 @@ pub async fn oauth_flow(
         .await?;
     let stored_credentials = credential_store.load().await?;
     let previous_requested_scopes = credential_store.load_requested_scopes()?;
-    let previously_granted_scopes = stored_credentials
-        .as_ref()
-        .map(|stored| stored.granted_scopes.clone())
-        .unwrap_or_default();
+    let previously_granted_scopes = scopes_to_keep(
+        stored_credentials.as_ref(),
+        static_client,
+        previous_requested_scopes.as_deref(),
+    );
 
     if let Some(stored) = stored_credentials.as_ref() {
         let stored_use = stored_grant_use(
@@ -766,6 +794,49 @@ mod tests {
             None,
             &["scope.read".to_string(), "scope.write".to_string()],
         ));
+    }
+
+    #[test]
+    fn a_new_authorization_keeps_granted_scopes_only_while_the_configuration_matches() {
+        let static_client = StaticOAuthClientConfig {
+            client_id: "registered-client".to_string(),
+            client_secret: None,
+            scopes: vec!["scope.read".to_string()],
+        };
+        let stored = StoredCredentials::new(
+            "registered-client".to_string(),
+            None,
+            vec!["scope.read".to_string(), "scope.write".to_string()],
+            None,
+        );
+        let requested_before = |scopes: &[&str]| -> Vec<String> {
+            scopes.iter().map(|scope| scope.to_string()).collect()
+        };
+
+        assert_eq!(
+            scopes_to_keep(
+                Some(&stored),
+                Some(&static_client),
+                Some(&requested_before(&["scope.read"])),
+            ),
+            ["scope.read", "scope.write"]
+        );
+        assert!(scopes_to_keep(
+            Some(&stored),
+            Some(&static_client),
+            Some(&requested_before(&["scope.read", "scope.write"])),
+        )
+        .is_empty());
+        let other_client = StaticOAuthClientConfig {
+            client_id: "other-client".to_string(),
+            ..static_client.clone()
+        };
+        assert!(scopes_to_keep(
+            Some(&stored),
+            Some(&other_client),
+            Some(&requested_before(&["scope.read"])),
+        )
+        .is_empty());
     }
 
     #[test]
