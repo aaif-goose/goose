@@ -41,7 +41,10 @@ impl SubdirectoryHintTracker {
         let hints_filenames = get_context_filenames();
         Self {
             loaded_dirs: HashSet::new(),
-            loaded_files: global_hint_paths(&hints_filenames).into_iter().collect(),
+            loaded_files: global_hint_paths(&hints_filenames)
+                .into_iter()
+                .filter_map(|path| path.canonicalize().ok())
+                .collect(),
             pending_dirs: Vec::new(),
             hints_filenames,
         }
@@ -152,7 +155,13 @@ fn load_hints_from_directory(
     for dir in directories {
         for hints_filename in hints_filenames {
             let hints_path = dir.join(hints_filename);
-            if hints_path.is_file() && loaded_files.insert(hints_path.clone()) {
+            if hints_path.is_file() {
+                let Ok(canonical_path) = hints_path.canonicalize() else {
+                    continue;
+                };
+                if !loaded_files.insert(canonical_path) {
+                    continue;
+                }
                 let mut visited = HashSet::new();
                 let expanded = read_referenced_files(
                     &hints_path,
