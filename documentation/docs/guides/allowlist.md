@@ -58,7 +58,7 @@ After creating the allowlist, you must deploy it to a URL.
 
 ### 2. Configure the Desktop Process
 
-Configure your launcher or package so the goose Desktop process starts with `GOOSE_ALLOWLIST` set to the URL of your YAML file. The exact setup is platform- and deployment-specific. goose does not expose this value in Desktop settings or configure the operating system's application launcher to supply it.
+Configure your launcher or package so the goose Desktop process starts with `GOOSE_ALLOWLIST` set to the URL of your YAML file. The URL must use HTTPS; Desktop will not fetch the allowlist over any other scheme. The exact setup is platform- and deployment-specific. goose does not expose this value in Desktop settings or configure the operating system's application launcher to supply it.
 
 :::info
 If this environment variable is not set, Desktop uses its normal extension installation confirmation.
@@ -72,7 +72,6 @@ Allowlist entries use prefix matching. Keep each prefix as specific as possible:
 1. **Include expected arguments**: An entry such as `npx` allows every requested command that starts with `npx`. Include the package and arguments needed by the extension.
 2. **Include full paths**: To accept a command only from a specific path, include the full path in the allowlist.
 3. **Audit regularly**: Review your allowlist frequently to ensure it only contains the commands you intend to allow.
-4. **Use HTTPS**: Use an HTTPS URL for your allowlist to prevent man-in-the-middle attacks.
 5. **Restrict edit access**: Ensure that only authorized users can edit the allowlist.
 6. **Validate entries**: Carefully review the allowlist to ensure only trusted commands are included.
 7. **Monitor installations**: Watch for rejected commands during extension installation, which might indicate attempted abuse.
