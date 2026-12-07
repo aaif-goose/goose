@@ -2,11 +2,13 @@ use crate::config::Config;
 use rmcp::model::{CallToolResult, ContentBlock, ErrorData};
 use std::io::Write;
 
-/// Global spill threshold, in **characters** (`GOOSE_MAX_TOOL_RESPONSE_SIZE`). Text
+/// Global spill threshold, in **bytes** (`GOOSE_MAX_TOOL_RESPONSE_SIZE`). Text
 /// longer than this is written to a temp file and replaced by a pointer message.
 ///
-/// The limit counts characters of the response text, which keeps the
-/// historical behaviour of `GOOSE_MAX_TOOL_RESPONSE_SIZE`.
+/// The unit is bytes rather than characters on purpose: the limit exists to
+/// bound payload size, and the per-extension cap is configured in MB. Callers
+/// that relied on the old character count will spill non-ASCII text (Hindi,
+/// Japanese, emoji) sooner.
 const DEFAULT_LARGE_TEXT_THRESHOLD: usize = 200_000;
 
 pub(crate) fn max_tool_response_size() -> usize {
@@ -15,17 +17,16 @@ pub(crate) fn max_tool_response_size() -> usize {
         .unwrap_or(DEFAULT_LARGE_TEXT_THRESHOLD)
 }
 
-/// Measure tool response text for the spill decision.
+/// Measure tool response text for the spill decision, in bytes.
 pub(crate) fn response_size(text: &str) -> usize {
-    text.chars().count()
+    text.len()
 }
 
-/// Process tool response, spilling text longer than `limit` **characters** to a file.
+/// Process tool response, spilling text longer than `limit` **bytes** to a file.
 ///
-/// `limit` is the owning extension's `max_response_size_mb` converted to a
-/// character count (one megabyte is `1024 * 1024` characters), so it is
-/// directly comparable with `response_size()`. `None` means the extension
-/// configures no cap, so the global threshold applies otherwise.
+/// `limit` is the owning extension's `max_response_size_mb` converted to bytes.
+/// `None` means the extension configures no cap, so the global threshold applies
+/// otherwise.
 pub fn process_tool_response_with_limit(
     response: Result<CallToolResult, ErrorData>,
     limit: Option<usize>,
@@ -45,7 +46,7 @@ pub fn process_tool_response_with_limit(
                                 Ok(file_path) => {
                                     // Create a new text content with reference to the file
                                     let message = format!(
-                                        "The response returned from the tool call was larger ({} characters) and is stored in the file which you can use other tools to examine or search in: {}",
+                                        "The response returned from the tool call was larger ({} bytes) and is stored in the file which you can use other tools to examine or search in: {}",
                                         response_size(&text_content.text),
                                         file_path
                                     );
@@ -137,7 +138,7 @@ mod tests {
             assert!(text_content
                 .text
                 .contains("The response returned from the tool call was larger"));
-            assert!(text_content.text.contains("characters"));
+            assert!(text_content.text.contains("bytes"));
 
             // Extract the file path from the message
             let file_path = text_content
@@ -266,7 +267,7 @@ mod tests {
 
     #[test]
     fn test_configured_limit_overrides_global_threshold() {
-        // 20 characters with a 10-character cap must spill even though the global
+        // 20 bytes with a 10-byte cap must spill even though the global
         // threshold is far larger.
         let response = Ok(CallToolResult::success(vec![ContentBlock::text(
             "a".repeat(20),
@@ -311,6 +312,25 @@ mod tests {
         )]));
 
         let processed = process_tool_response_with_limit(response, None).unwrap();
+
+        let text_content = processed.content[0]
+            .as_text()
+            .expect("expected text content");
+        assert!(text_content.text.contains("larger"));
+        let file_path = text_content.text.rsplit_once(": ").unwrap().1;
+        fs::remove_file(Path::new(file_path.trim())).unwrap();
+    }
+
+    #[test]
+    fn test_multibyte_text_is_measured_in_bytes() {
+        // Ten emoji are ten characters but forty bytes; a byte cap in between
+        // must still spill, proving the limit is not a character count.
+        let text = "🙂".repeat(10);
+        assert_eq!(text.chars().count(), 10);
+        assert_eq!(text.len(), 40);
+
+        let response = Ok(CallToolResult::success(vec![ContentBlock::text(text)]));
+        let processed = process_tool_response_with_limit(response, Some(20)).unwrap();
 
         let text_content = processed.content[0]
             .as_text()

@@ -745,7 +745,7 @@ mod tests {
             .expect("expected text content")
             .text
             .clone();
-        assert!(text.contains("characters"), "got: {text}");
+        assert!(text.contains("bytes"), "got: {text}");
         assert!(text.contains(&expected_len.to_string()), "got: {text}");
         assert!(text.len() < 1000, "payload should be replaced by a pointer");
 
@@ -788,7 +788,7 @@ mod tests {
             .expect("expected text content")
             .text
             .clone();
-        assert!(text.contains("characters"), "got: {text}");
+        assert!(text.contains("bytes"), "got: {text}");
         let path = spilled_path(&text).expect("spill message should contain a file path");
         std::fs::remove_file(path).unwrap();
     }

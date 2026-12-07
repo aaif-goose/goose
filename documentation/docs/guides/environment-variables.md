@@ -263,7 +263,7 @@ These variables control how goose handles [tool execution](/docs/guides/managing
 | `GOOSE_DEBUG` | Enables debug mode to show full tool parameters without truncation. Can also be toggled during a session using the `/r` [slash command](/docs/guides/goose-cli-commands#slash-commands) | "1", "true" (case-insensitive) to enable | false |
 | `GOOSE_SHOW_FULL_OUTPUT` | Shows full tool parameters in CLI output instead of truncating them to the terminal width | true/false | false |
 | `GOOSE_SEARCH_PATHS` | Prepends additional directories to PATH for extension commands | JSON array of paths (for example, `["/usr/local/bin", "~/custom/bin"]`) | Built-in search paths followed by the system PATH |
-| `GOOSE_MAX_TOOL_RESPONSE_SIZE` | Maximum character count for a single tool response before it is written to a temporary file instead of being included inline in the conversation | Positive integer (e.g., 100000, 200000) | 200000 |
+| `GOOSE_MAX_TOOL_RESPONSE_SIZE` | Maximum size in **bytes** for a single tool response before it is written to a temporary file instead of being included inline in the conversation. Counted in bytes since this release; text in scripts such as Devanagari, Japanese, or emoji now reaches the limit with fewer characters than before. Extensions that set `max_response_size_mb` override this value. | Positive integer (e.g., 100000, 200000) | 200000 |
 | `GOOSE_SHELL` | Overrides the shell used for Developer extension shell commands | Shell executable path or name (for example, `/bin/zsh`, `pwsh`, `C:\cygwin64\bin\bash.exe`) | Unix: `bash` if found on PATH, otherwise `sh`. Windows: `cmd` |
 
 **Examples**
