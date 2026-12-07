@@ -55,7 +55,7 @@ reqwest = { version = "0.13.2", default-features = false, features = ["multipart
 rustls = { version = "0.23.31", default-features = false, features = ["aws_lc_rs", "std"] }
 schemars = { version = "1.0.2", default-features = false, features = ["std"] }
 serde = { version = "1.0.228", default-features = false, features = ["derive", "std"] }
-serde_json = { version = "1.0.145", default-features = false, features = ["std"] }
+serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
 serde_yaml = { version = "0.9.32", default-features = false }
 shellexpand = { version = "3", default-features = false, features = ["base-0", "tilde"] }
 strum = { version = "0.28.0", default-features = false, features = ["derive", "std"] }
