@@ -773,7 +773,15 @@ pub(super) async fn connect(
     // what the grant gave it access to. The anonymous client is kept in case
     // the new authorization fails.
     let (rejected, fallback) = match (refused_stored_grant, connect_unauthenticated().await) {
-        (Some(rejected), anonymous) => {
+        (Some(mut rejected), anonymous) => {
+            // A bare 401 says nothing about what the server wants, but the
+            // anonymous retry's challenge may name the scopes it needs.
+            if rejected.challenge.is_none() {
+                rejected.challenge = anonymous
+                    .as_ref()
+                    .err()
+                    .and_then(|err| auth_challenge_from_error(err));
+            }
             (rejected, anonymous.map_err(ExtensionError::InitializeError))
         }
         (None, Err(err)) if is_oauth_auth_failure(&err) => (
@@ -1399,6 +1407,7 @@ mod tests {
         authorization_succeeds: bool,
         calls: std::sync::Mutex<Vec<&'static str>>,
         refused_tokens: std::sync::Mutex<Vec<String>>,
+        challenge: std::sync::Mutex<Option<String>>,
     }
 
     impl ScriptedAuth {
@@ -1430,6 +1439,7 @@ mod tests {
                 Some(rejected) => {
                     self.calls.lock().unwrap().push("authorization");
                     *self.refused_tokens.lock().unwrap() = rejected.refused_tokens;
+                    *self.challenge.lock().unwrap() = rejected.challenge;
                     if !self.authorization_succeeds {
                         anyhow::bail!("the browser was closed");
                     }
@@ -1478,6 +1488,7 @@ mod tests {
             authorization_succeeds: true,
             calls: Default::default(),
             refused_tokens: Default::default(),
+            challenge: Default::default(),
         });
 
         connect_to(&fixture, &auth).await.unwrap();
@@ -1494,6 +1505,7 @@ mod tests {
             authorization_succeeds: false,
             calls: Default::default(),
             refused_tokens: Default::default(),
+            challenge: Default::default(),
         });
 
         connect_to(&fixture, &auth).await.unwrap();
@@ -1508,6 +1520,7 @@ mod tests {
             "authorization",
             "Bearer stored-token",
             "tools/list",
+            "Bearer",
         )
         .await;
         let auth = Arc::new(ScriptedAuth {
@@ -1516,6 +1529,7 @@ mod tests {
             authorization_succeeds: false,
             calls: Default::default(),
             refused_tokens: Default::default(),
+            challenge: Default::default(),
         });
         let temp_dir = tempdir().unwrap();
         let mut params = test_params(&fixture.url, HashMap::new(), temp_dir.path());
@@ -1535,6 +1549,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_bare_refusal_of_the_stored_token_authorizes_with_the_anonymous_challenge() {
+        let fixture = McpFixture::refusing_header_and_challenging(
+            "authorization",
+            "Bearer stored-token",
+            "server/discover",
+            r#"Bearer scope="files:write""#,
+        )
+        .await;
+        let auth = Arc::new(ScriptedAuth {
+            store: store_with_grant().await,
+            stored_credentials_error: None,
+            authorization_succeeds: false,
+            calls: Default::default(),
+            refused_tokens: Default::default(),
+            challenge: Default::default(),
+        });
+
+        connect_to(&fixture, &auth).await.unwrap_err();
+
+        assert_eq!(auth.calls(), ["stored credentials", "authorization"]);
+        assert_eq!(*auth.refused_tokens.lock().unwrap(), ["stored-token"]);
+        assert_eq!(
+            auth.challenge.lock().unwrap().as_deref(),
+            Some(r#"Bearer scope="files:write""#)
+        );
+    }
+
+    #[tokio::test]
     async fn the_anonymous_connection_is_kept_when_the_new_authorization_is_refused_too() {
         let fixture = McpFixture::refusing_header("authorization", "Bearer stored-token").await;
         let auth = Arc::new(ScriptedAuth {
@@ -1543,6 +1585,7 @@ mod tests {
             authorization_succeeds: true,
             calls: Default::default(),
             refused_tokens: Default::default(),
+            challenge: Default::default(),
         });
 
         connect_to(&fixture, &auth).await.unwrap();
@@ -1559,6 +1602,7 @@ mod tests {
             authorization_succeeds: false,
             calls: Default::default(),
             refused_tokens: Default::default(),
+            challenge: Default::default(),
         });
 
         connect_to(&fixture, &auth).await.unwrap();
@@ -1579,6 +1623,7 @@ mod tests {
             authorization_succeeds: true,
             calls: Default::default(),
             refused_tokens: Default::default(),
+            challenge: Default::default(),
         });
 
         let error = connect_to(&fixture, &auth).await.unwrap_err();
@@ -1597,6 +1642,7 @@ mod tests {
             authorization_succeeds: true,
             calls: Default::default(),
             refused_tokens: Default::default(),
+            challenge: Default::default(),
         });
 
         connect_to(&fixture, &auth).await.unwrap();
