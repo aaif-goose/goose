@@ -617,6 +617,11 @@ impl McpClient {
         self.docker_container.as_deref()
     }
 
+    /// Whether the connection is gone for good, e.g. because the server process exited.
+    pub async fn is_closed(&self) -> bool {
+        self.client.lock().await.is_transport_closed()
+    }
+
     async fn send_request_with_context(
         &self,
         session_id: &str,

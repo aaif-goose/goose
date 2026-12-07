@@ -732,6 +732,7 @@ impl<C: ExtensionSpec> ExtensionManager<C> {
                 Box::new(
                     stdio::connect(
                         self.host.as_ref(),
+                        config.key(),
                         cmd,
                         args,
                         envs,

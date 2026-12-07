@@ -863,6 +863,104 @@ async fn overlapping_elicitations_keep_configured_requesters_and_answers() {
     }
 }
 
+const FIXTURE_EXITED: &str = "extension 'restarting' exited; it will be restarted on the next call";
+
+fn kill_server(report: &ContextReport) {
+    let pid = report.instance_id.split('-').next().unwrap();
+    assert!(Command::new("kill")
+        .args(["-9", pid])
+        .status()
+        .unwrap()
+        .success());
+}
+
+/// A call made right after the kill may still reach the dead process and be
+/// told it exited; the one after that restarts it.
+async fn call_until_restarted(fx: &Fixture, lease: &ToolSnapshot) -> ContextReport {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            match call(&fx.manager, lease, "restarting__inspect_context", None).await {
+                Ok(result) => return serde_json::from_str(&text_of(&result)).unwrap(),
+                Err(error) => assert_eq!(error.message, FIXTURE_EXITED),
+            }
+        }
+    })
+    .await
+    .expect("the stdio extension was not restarted")
+}
+
+async fn restarting_fixture(fx: &Fixture) -> ToolSnapshot {
+    let protocol = ProtocolVersion::V_2025_11_25;
+    let user = fx.session(SessionType::User).await;
+    let config = stdio_fixture(
+        "restarting",
+        Some(protocol.as_str()),
+        &["elicit", "inspect_context"],
+    );
+    fx.add(&user, &config).await;
+    fx.resolve(&user, &[config]).await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stdio_extension_that_exits_is_restarted_on_its_next_call() {
+    let fx = fixture(false, Some(ProtocolVersion::V_2025_11_25)).await;
+    let lease = restarting_fixture(&fx).await;
+    let first = inspect_context(&fx.manager, &lease, "restarting__inspect_context").await;
+
+    let in_flight = lease
+        .mcp
+        .call(
+            request("restarting__elicit", Some(object!({"echo_meta": false}))),
+            CallRequest::new("elicit"),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let mut events = in_flight.action_required_stream.unwrap();
+    let result = tokio::spawn(in_flight.result);
+    tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+        .await
+        .unwrap()
+        .unwrap();
+    kill_server(&first);
+    assert_eq!(result.await.unwrap().unwrap_err().message, FIXTURE_EXITED);
+
+    let restarted = call_until_restarted(&fx, &lease).await;
+    assert_ne!(restarted.instance_id, first.instance_id);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stdio_extension_that_keeps_exiting_is_not_restarted_again() {
+    let fx = fixture(false, Some(ProtocolVersion::V_2025_11_25)).await;
+    let lease = restarting_fixture(&fx).await;
+    let mut running = inspect_context(&fx.manager, &lease, "restarting__inspect_context").await;
+    for _ in 0..3 {
+        kill_server(&running);
+        running = call_until_restarted(&fx, &lease).await;
+    }
+
+    kill_server(&running);
+    let error = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let error = call(&fx.manager, &lease, "restarting__inspect_context", None)
+                .await
+                .unwrap_err();
+            if error.message != FIXTURE_EXITED {
+                return error;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        error.message,
+        "extension 'restarting' exited and could not be restarted: \
+         it was already restarted 3 times in the last minute"
+    );
+}
+
 enum TestMode {
     Record,
     Playback,
