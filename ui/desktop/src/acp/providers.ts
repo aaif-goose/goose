@@ -10,7 +10,7 @@ import type {
 import { methods } from '@agentclientprotocol/sdk/unstable';
 import type {
   ProviderDetails,
-  ThinkingEffort,
+  ThinkingSelection,
   UpdateCustomProviderRequest,
 } from '../types/providers';
 import { getAcpClient } from './acpConnection';
@@ -342,14 +342,14 @@ export async function acpClearDefaults(): Promise<void> {
   await client.goose.defaultsClear_unstable({});
 }
 
-export async function acpReadThinkingEffort(): Promise<ThinkingEffort | null> {
+export async function acpReadThinkingEffort(): Promise<ThinkingSelection | null> {
   const client = await getAcpClient();
   const response = await client.goose.preferencesRead_unstable({ keys: ['gooseThinkingEffort'] });
   const value = response.values.find((v) => v.key === 'gooseThinkingEffort')?.value;
-  return typeof value === 'string' ? (value as ThinkingEffort) : null;
+  return typeof value === 'string' ? (value as ThinkingSelection) : null;
 }
 
-export async function acpSaveThinkingEffort(effort: ThinkingEffort): Promise<void> {
+export async function acpSaveThinkingEffort(effort: ThinkingSelection): Promise<void> {
   const client = await getAcpClient();
   await client.goose.preferencesSave_unstable({
     values: [{ key: 'gooseThinkingEffort', value: effort }],
@@ -415,7 +415,7 @@ export async function acpSetSessionProviderModel(
   sessionId: string,
   providerId: string,
   modelId?: string | null,
-  thinkingEffort?: ThinkingEffort | null
+  thinkingEffort?: ThinkingSelection | null
 ): Promise<AppliedSessionProviderModel> {
   const client = await getAcpClient();
   let response = await client.connection.agent.request(methods.agent.session.setConfigOption, {

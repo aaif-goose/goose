@@ -12,7 +12,7 @@ import {
 } from '../../../ui/dropdown-menu';
 import { getProviderMetadata, fetchModelReasoning } from '../modelInterface';
 import { getModelDisplayName } from '../predefinedModelsUtils';
-import { acpReadThinkingEffort } from '../../../../acp/providers';
+import { acpGetModelReasoningEfforts, acpReadThinkingEffort } from '../../../../acp/providers';
 
 import { ModelSettingsPanel } from '../../localInference/ModelSettingsPanel';
 import { ScrollArea } from '../../../ui/scroll-area';
@@ -197,15 +197,20 @@ export default function ModelsBottomBar({
     const previousModel = currentModel;
     const previousProvider = currentProvider;
 
-    const [reasoning, savedEffort] = await Promise.all([
+    const [reasoning, savedEffort, modelEfforts] = await Promise.all([
       fetchModelReasoning(recent.provider, recent.model),
       acpReadThinkingEffort().catch(() => null),
+      acpGetModelReasoningEfforts(recent.provider, recent.model).catch(() => null),
     ]);
-    const modelArg = reasoning
+    let effort = savedEffort && modelEfforts?.includes(savedEffort) ? savedEffort : null;
+    if (modelEfforts === null && reasoning) {
+      effort = savedEffort === 'on' || savedEffort === 'default' ? null : (savedEffort ?? 'off');
+    }
+    const modelArg = effort
       ? {
           name: recent.model,
           provider: recent.provider,
-          request_params: { thinking_effort: savedEffort ?? 'off' },
+          request_params: { thinking_effort: effort },
         }
       : { name: recent.model, provider: recent.provider };
     const success = await changeModel(sessionId, modelArg);

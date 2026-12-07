@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAcpClient } from '../acpConnection';
 import {
   acpEnableProvider,
+  acpGetModelReasoningEfforts,
   acpGetProviderDetails,
   acpListProviderDetails,
   acpListSettingsProviderDetails,
@@ -71,6 +72,29 @@ describe('ACP providers', () => {
     expect(refreshed.provider.metadata.known_models.map((model) => model.name)).toEqual([
       'glm-future',
     ]);
+  });
+
+  it('reads toggle and effort choices and passes On to the session', async () => {
+    const choices = ['default', 'on', 'off', 'high'];
+    const readModel = vi.fn().mockResolvedValue({ reasoningEfforts: choices });
+    const request = vi.fn().mockResolvedValue({ configOptions: [] });
+    vi.mocked(getAcpClient).mockResolvedValue({
+      goose: { providersCanonicalModelInfo_unstable: readModel },
+      connection: { agent: { request } },
+    } as unknown as Awaited<ReturnType<typeof getAcpClient>>);
+
+    expect(await acpGetModelReasoningEfforts('skippy', 'local-model')).toEqual(choices);
+    expect(readModel).toHaveBeenCalledWith({
+      provider: 'skippy',
+      model: 'local-model',
+      includeReasoningEfforts: true,
+    });
+    await acpSetSessionProviderModel('session-1', 'skippy', 'local-model', 'on');
+    expect(request).toHaveBeenLastCalledWith(methods.agent.session.setConfigOption, {
+      sessionId: 'session-1',
+      configId: 'thinking_effort',
+      value: 'on',
+    });
   });
 
   it('sets thinking effort after provider and model, then returns the final config response', async () => {

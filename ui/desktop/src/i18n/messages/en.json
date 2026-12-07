@@ -4610,8 +4610,14 @@
   "switchModelModal.thinkingEffort": {
     "defaultMessage": "Thinking Effort"
   },
+  "switchModelModal.thinkingEffortDefault": {
+    "defaultMessage": "Server default"
+  },
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Off - No extended thinking"
+  },
+  "switchModelModal.thinkingEffortOn": {
+    "defaultMessage": "On - Think without setting an effort level"
   },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Thinking Level"

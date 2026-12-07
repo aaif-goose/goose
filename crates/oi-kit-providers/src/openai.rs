@@ -25,7 +25,9 @@ use crate::openai_compatible::{
     stream_responses_compat,
 };
 use crate::request_log::{start_log, LoggerHandleExt};
-use crate::thinking::{ResponsesReasoningEffort, ThinkingEffort};
+use crate::thinking::{
+    ResponsesReasoningEffort, ResponsesThinkingOptions, ResponsesThinkingSetting, ThinkingEffort,
+};
 use anyhow::Result;
 use async_trait::async_trait;
 use reqwest::StatusCode;
@@ -145,7 +147,7 @@ pub struct OpenAiProvider {
     #[serde(skip)]
     n_ctx_cache: Arc<Mutex<HashMap<String, CachedContextLimit>>>,
     #[serde(skip)]
-    responses_reasoning: tokio::sync::OnceCell<HashMap<String, Vec<ResponsesReasoningEffort>>>,
+    responses_reasoning: tokio::sync::OnceCell<HashMap<String, ResponsesThinkingOptions>>,
 }
 
 impl std::fmt::Debug for OpenAiProvider {
@@ -314,7 +316,7 @@ impl OpenAiProvider {
                 .declared_model(wire_model)
                 .and_then(|model| model.request_params.as_ref())
             {
-                for key in ["reasoning", "include"] {
+                for key in ["reasoning", "include", "chat_template_kwargs"] {
                     if let Some(value) = declared.get(key) {
                         request_config
                             .request_params
@@ -343,8 +345,8 @@ impl OpenAiProvider {
         )?;
         payload["stream"] = serde_json::Value::Bool(self.supports_streaming);
         if custom_responses {
-            let efforts = self.responses_reasoning_efforts(wire_model).await;
-            apply_custom_responses_reasoning(&mut payload, &request_config, efforts.as_deref());
+            let options = self.responses_thinking_options(wire_model).await;
+            apply_custom_responses_reasoning(&mut payload, &request_config, options.as_ref());
         } else {
             self.insert_responses_reasoning_effort(&mut payload, model_config);
         }
@@ -782,7 +784,7 @@ fn parse_model_ids(json: &serde_json::Value) -> Result<Vec<String>, ProviderErro
 
 fn parse_responses_reasoning(
     document: &serde_json::Value,
-) -> HashMap<String, Vec<ResponsesReasoningEffort>> {
+) -> HashMap<String, ResponsesThinkingOptions> {
     document
         .get("data")
         .and_then(serde_json::Value::as_array)
@@ -792,18 +794,24 @@ fn parse_responses_reasoning(
         .filter_map(|model| {
             let id = model.get("id")?.as_str()?;
             let reasoning = &model["reasoning"];
+            let mandatory = reasoning["mandatory"].as_bool() == Some(true);
+            let thinking = &model["thinking"];
+            let toggle = !mandatory && thinking["toggle"].as_str() == Some("observed");
             let efforts = reasoning["supported_efforts"]
                 .as_array()
-                .or_else(|| model.pointer("/thinking/efforts")?.as_array())?;
-            let mandatory = reasoning["mandatory"].as_bool() == Some(true);
+                .or_else(|| thinking["efforts"].as_array());
+            if efforts.is_none() && thinking["toggle"].as_str().is_none() {
+                return None;
+            }
             let mut efforts: Vec<_> = efforts
-                .iter()
+                .into_iter()
+                .flatten()
                 .filter_map(|value| serde_json::from_value(value.clone()).ok())
                 .filter(|effort| !mandatory || *effort != ResponsesReasoningEffort::None)
                 .collect();
             efforts.sort_unstable();
             efforts.dedup();
-            Some((id.to_string(), efforts))
+            Some((id.to_string(), ResponsesThinkingOptions { toggle, efforts }))
         })
         .collect()
 }
@@ -811,7 +819,7 @@ fn parse_responses_reasoning(
 fn apply_custom_responses_reasoning(
     payload: &mut serde_json::Value,
     model: &ModelConfig,
-    efforts: Option<&[ResponsesReasoningEffort]>,
+    options: Option<&ResponsesThinkingOptions>,
 ) {
     let Some(object) = payload.as_object_mut() else {
         return;
@@ -825,15 +833,14 @@ fn apply_custom_responses_reasoning(
     let explicit_summary = explicit_reasoning
         .and_then(|reasoning| reasoning.get("summary"))
         .is_some();
+    let options = options.filter(|_| !explicit_effort);
+    let setting = options
+        .and_then(|options| options.setting(&model.request_param::<String>("thinking_effort")?));
     let reasoning = object.entry("reasoning").or_insert_with(|| json!({}));
     if let Some(reasoning) = reasoning.as_object_mut() {
-        if let Some(efforts) = efforts.filter(|_| !explicit_effort) {
+        if options.is_some() {
             reasoning.remove("effort");
-            if let Some(effort) = model
-                .thinking_effort()
-                .map(ResponsesReasoningEffort::from)
-                .filter(|effort| efforts.contains(effort))
-            {
+            if let Some(ResponsesThinkingSetting::Effort(effort)) = setting {
                 reasoning.insert("effort".into(), json!(effort));
             }
         }
@@ -846,6 +853,15 @@ fn apply_custom_responses_reasoning(
     }
     if !explicit.is_some_and(|params| params.contains_key("include")) {
         object.remove("include");
+    }
+    if let Some(ResponsesThinkingSetting::Toggle(enabled)) = setting {
+        // This template extension expresses the probed boolean without choosing an effort.
+        let kwargs = object
+            .entry("chat_template_kwargs")
+            .or_insert_with(|| json!({}));
+        if let Some(kwargs) = kwargs.as_object_mut() {
+            kwargs.insert("enable_thinking".into(), json!(enabled));
+        }
     }
 }
 
@@ -1008,10 +1024,10 @@ impl Provider for OpenAiProvider {
         ))
     }
 
-    async fn responses_reasoning_efforts(
+    async fn responses_thinking_options(
         &self,
         model_name: &str,
-    ) -> Option<Vec<ResponsesReasoningEffort>> {
+    ) -> Option<ResponsesThinkingOptions> {
         if !self.has_custom_responses_path()
             || !self.should_use_responses_api_for_provider(model_name)
         {
@@ -1024,7 +1040,10 @@ impl Provider for OpenAiProvider {
             let mut efforts = explicit.clone();
             efforts.sort_unstable();
             efforts.dedup();
-            return Some(efforts);
+            return Some(ResponsesThinkingOptions {
+                toggle: false,
+                efforts,
+            });
         }
         if self.dynamic_models == Some(false) {
             return None;
@@ -2213,11 +2232,14 @@ mod tests {
 
         let provider = make_provider_with_custom_models(&server.uri(), "v1/responses", vec![]);
         assert_eq!(
-            provider.responses_reasoning_efforts(model).await,
-            Some(vec![
-                ResponsesReasoningEffort::Low,
-                ResponsesReasoningEffort::High
-            ])
+            provider.responses_thinking_options(model).await,
+            Some(ResponsesThinkingOptions {
+                toggle: false,
+                efforts: vec![
+                    ResponsesReasoningEffort::Low,
+                    ResponsesReasoningEffort::High
+                ]
+            })
         );
         for effort in [ThinkingEffort::High, ThinkingEffort::Off] {
             let _ = provider
@@ -2261,17 +2283,20 @@ mod tests {
             .await;
         let mut provider =
             make_provider_with_custom_models(&server.uri(), "v1/responses", vec![model.into()]);
-        assert_eq!(provider.responses_reasoning_efforts(model).await, None);
+        assert_eq!(provider.responses_thinking_options(model).await, None);
         provider.custom_models.as_mut().unwrap()[0].responses_reasoning_efforts = Some(vec![
             ResponsesReasoningEffort::None,
             ResponsesReasoningEffort::Xhigh,
         ]);
         assert_eq!(
-            provider.responses_reasoning_efforts(model).await,
-            Some(vec![
-                ResponsesReasoningEffort::None,
-                ResponsesReasoningEffort::Xhigh
-            ])
+            provider.responses_thinking_options(model).await,
+            Some(ResponsesThinkingOptions {
+                toggle: false,
+                efforts: vec![
+                    ResponsesReasoningEffort::None,
+                    ResponsesReasoningEffort::Xhigh
+                ]
+            })
         );
         let model_config = ModelConfig::new(model)
             .with_thinking_effort(ThinkingEffort::Max)
@@ -2281,8 +2306,8 @@ mod tests {
             ]));
         let mut payload =
             create_responses_request_for_model(&model_config, model, model, "", &[], &[]).unwrap();
-        let efforts = provider.responses_reasoning_efforts(model).await;
-        apply_custom_responses_reasoning(&mut payload, &model_config, efforts.as_deref());
+        let options = provider.responses_thinking_options(model).await;
+        apply_custom_responses_reasoning(&mut payload, &model_config, options.as_ref());
         assert_eq!(
             payload["reasoning"],
             json!({"effort":"xhigh","summary":"detailed"})
@@ -2291,17 +2316,81 @@ mod tests {
     }
 
     #[test]
-    fn local_responses_model_metadata_uses_explicit_effort_values() {
-        let efforts = parse_responses_reasoning(&json!({"data": [{
-            "id":"test/local-reasoner","thinking":{"toggle":"observed","efforts":["none","high","unsupported"]}
-        }]}));
-        assert_eq!(
-            efforts["test/local-reasoner"],
-            vec![
-                ResponsesReasoningEffort::None,
-                ResponsesReasoningEffort::High
-            ]
-        );
+    fn local_responses_model_metadata_distinguishes_toggle_and_effort_controls() {
+        let options = parse_responses_reasoning(&json!({"data": [
+            {"id":"toggle-only","thinking":{"toggle":"observed","efforts":[]}},
+            {"id":"effort-only","thinking":{"toggle":"not_observed","efforts":["none","high","unsupported"]}},
+            {"id":"both","thinking":{"toggle":"observed","efforts":["none","high","unsupported"]}},
+            {"id":"neither","thinking":{"toggle":"unknown","efforts":[]}},
+        ]}));
+        assert_eq!(options["toggle-only"].values(), ["default", "on", "off"]);
+        assert_eq!(options["effort-only"].values(), ["off", "high"]);
+        assert_eq!(options["both"].values(), ["default", "on", "off", "high"]);
+        assert!(options["neither"].values().is_empty());
+    }
+
+    #[tokio::test]
+    async fn local_responses_sends_the_selected_toggle_or_effort() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let model = "test/local-reasoner";
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [{
+                "id": model, "thinking": {"toggle": "observed", "efforts": ["high"]}
+            }]})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/responses"))
+            .respond_with(ResponseTemplate::new(401))
+            .expect(4)
+            .mount(&server)
+            .await;
+
+        let provider = make_provider_with_custom_models(&server.uri(), "v1/responses", vec![]);
+        for value in ["on", "off", "high", "default"] {
+            let kwargs = if value == "on" {
+                json!({"custom": true, "enable_thinking": false})
+            } else {
+                json!({"custom": true})
+            };
+            let config = ModelConfig::new(model).with_merged_request_params(HashMap::from([
+                ("thinking_effort".to_string(), json!(value)),
+                ("chat_template_kwargs".to_string(), kwargs),
+            ]));
+            let _ = provider
+                .stream(
+                    &config,
+                    "system",
+                    &[Message::user().with_text("hello")],
+                    &[],
+                )
+                .await;
+        }
+        let payloads: Vec<serde_json::Value> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == "/v1/responses")
+            .map(|request| request.body_json().unwrap())
+            .collect();
+        assert_eq!(payloads.len(), 4);
+        for (payload, enabled) in payloads[..2].iter().zip([true, false]) {
+            assert!(payload.get("reasoning").is_none());
+            assert_eq!(
+                payload["chat_template_kwargs"],
+                json!({"custom": true, "enable_thinking": enabled})
+            );
+        }
+        assert_eq!(payloads[2]["reasoning"], json!({"effort": "high"}));
+        assert_eq!(payloads[2]["chat_template_kwargs"], json!({"custom": true}));
+        assert!(payloads[3].get("reasoning").is_none());
+        assert_eq!(payloads[3]["chat_template_kwargs"], json!({"custom": true}));
     }
 
     fn cerebras_config() -> DeclarativeProviderConfig {

@@ -389,6 +389,19 @@ pub fn remove_custom_provider(id: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn is_custom_responses_provider(id: &str) -> bool {
+    load_provider(id).ok().is_some_and(|loaded| {
+        loaded.config.engine == ProviderEngine::OpenAI
+            && oi_kit_providers::openai::OpenAiProvider::is_responses_path(
+                loaded
+                    .config
+                    .base_path
+                    .as_deref()
+                    .unwrap_or(&loaded.config.base_url),
+            )
+    })
+}
+
 pub fn load_provider(id: &str) -> Result<LoadedProvider> {
     let custom_file_path = custom_provider_file_path(id)?;
 

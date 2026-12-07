@@ -13,7 +13,7 @@ use agent_client_protocol::{Client, ConnectionTo};
 use oi_kit_providers::model::ModelConfig;
 use oi_kit_providers::openai::OpenAiProvider;
 use oi_kit_providers::thinking::{
-    ResponsesReasoningEffort, ThinkingEffort, ThinkingEffortCapability, ThinkingEffortOption,
+    ResponsesThinkingOptions, ThinkingEffort, ThinkingEffortCapability, ThinkingEffortOption,
     ThinkingEffortSupport,
 };
 use serde::Serialize;
@@ -294,24 +294,24 @@ pub(super) async fn provider_thinking_effort_support(
     if support != ThinkingEffortSupport::Unspecified {
         return support;
     }
-    let Some(efforts) = provider
-        .responses_reasoning_efforts(&model.model_name)
-        .await
-    else {
+    let Some(options) = provider.responses_thinking_options(&model.model_name).await else {
         return support;
     };
-    responses_effort_support(efforts)
+    responses_effort_support(options)
 }
 
-fn responses_effort_support(efforts: Vec<ResponsesReasoningEffort>) -> ThinkingEffortSupport {
-    let values = efforts
+fn responses_effort_support(options: ResponsesThinkingOptions) -> ThinkingEffortSupport {
+    let values = options
+        .values()
         .into_iter()
-        .map(|effort| {
-            let effort = ThinkingEffort::from(effort).to_string();
-            ThinkingEffortOption {
-                value: effort.clone(),
-                label: effort,
-            }
+        .map(|value| ThinkingEffortOption {
+            label: match value.as_str() {
+                "default" => "Server default".to_string(),
+                "on" => "On".to_string(),
+                "off" => "Off".to_string(),
+                _ => value.clone(),
+            },
+            value,
         })
         .collect::<Vec<_>>();
     if values.is_empty() {
@@ -617,10 +617,11 @@ mod tests {
 
     #[test]
     fn responses_effort_support_advertises_only_the_provider_options() {
-        let support = responses_effort_support(vec![
-            ResponsesReasoningEffort::Low,
-            ResponsesReasoningEffort::High,
-        ]);
+        use oi_kit_providers::thinking::ResponsesReasoningEffort as Effort;
+        let support = responses_effort_support(ResponsesThinkingOptions {
+            toggle: true,
+            efforts: vec![Effort::None, Effort::Low, Effort::High],
+        });
         let ThinkingEffortSupport::Options(capability) = support else {
             panic!("expected reasoning effort options");
         };
@@ -629,7 +630,7 @@ mod tests {
             .iter()
             .map(|option| option.value.as_str())
             .collect();
-        assert_eq!(values, ["low", "high"]);
+        assert_eq!(values, ["default", "on", "off", "low", "high"]);
     }
 
     fn model_selection(current: &str, models: &[&str]) -> ModelSelection {

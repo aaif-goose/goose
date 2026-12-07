@@ -373,6 +373,54 @@ impl From<ThinkingEffort> for ResponsesReasoningEffort {
     }
 }
 
+/// Per-model settings exposed by a custom Responses endpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResponsesThinkingOptions {
+    pub toggle: bool,
+    pub efforts: Vec<ResponsesReasoningEffort>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponsesThinkingSetting {
+    Default,
+    Toggle(bool),
+    Effort(ResponsesReasoningEffort),
+}
+
+impl ResponsesThinkingOptions {
+    pub fn values(&self) -> Vec<String> {
+        let mut values = Vec::new();
+        if self.toggle {
+            values.extend(["default".to_string(), "on".to_string(), "off".to_string()]);
+        }
+        values.extend(
+            self.efforts
+                .iter()
+                .filter(|effort| !self.toggle || **effort != ResponsesReasoningEffort::None)
+                .map(|effort| ThinkingEffort::from(*effort).to_string()),
+        );
+        values
+    }
+
+    pub fn setting(&self, value: &str) -> Option<ResponsesThinkingSetting> {
+        if self.toggle {
+            match value {
+                "default" => return Some(ResponsesThinkingSetting::Default),
+                "on" => return Some(ResponsesThinkingSetting::Toggle(true)),
+                _ => {}
+            }
+        }
+        let effort = value.parse::<ThinkingEffort>().ok()?;
+        if self.toggle && effort == ThinkingEffort::Off {
+            return Some(ResponsesThinkingSetting::Toggle(false));
+        }
+        let effort = effort.into();
+        self.efforts
+            .contains(&effort)
+            .then_some(ResponsesThinkingSetting::Effort(effort))
+    }
+}
+
 /// A single selectable effort value advertised by a provider-managed harness.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThinkingEffortOption {

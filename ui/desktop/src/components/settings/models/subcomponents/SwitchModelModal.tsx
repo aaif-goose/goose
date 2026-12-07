@@ -28,14 +28,22 @@ import Model, {
   getProviderMetadata,
 } from '../modelInterface';
 import { getPredefinedModelsFromEnv, shouldShowPredefinedModels } from '../predefinedModelsUtils';
-import type { ProviderDetails, ProviderType, ThinkingEffort } from '../../../../types/providers';
+import type { ProviderDetails, ProviderType, ThinkingSelection } from '../../../../types/providers';
 import { trackModelChanged } from '../../../../utils/analytics';
 import { addToRecentModels } from '../../../../utils/recentModels';
 
 const i18n = defineMessages({
+  thinkingEffortDefault: {
+    id: 'switchModelModal.thinkingEffortDefault',
+    defaultMessage: 'Server default',
+  },
   thinkingEffortOff: {
     id: 'switchModelModal.thinkingEffortOff',
     defaultMessage: 'Off - No extended thinking',
+  },
+  thinkingEffortOn: {
+    id: 'switchModelModal.thinkingEffortOn',
+    defaultMessage: 'On - Think without setting an effort level',
   },
   thinkingLevelLow: {
     id: 'switchModelModal.thinkingLevelLow',
@@ -262,7 +270,7 @@ export const SwitchModelModal = ({
 }: SwitchModelModalProps) => {
   const intl = useIntl();
 
-  const THINKING_EFFORT_OPTIONS: { value: ThinkingEffort; label: string }[] = [
+  const standardEffortOptions: { value: ThinkingSelection; label: string }[] = [
     { value: 'off', label: intl.formatMessage(i18n.thinkingEffortOff) },
     { value: 'low', label: intl.formatMessage(i18n.claudeEffortLow) },
     { value: 'medium', label: intl.formatMessage(i18n.claudeEffortMedium) },
@@ -310,19 +318,29 @@ export const SwitchModelModal = ({
   const [activeProvidersList, setActiveProvidersList] = useState<ProviderDetails[]>([]);
   const fetchedProviders = useRef<Set<string>>(new Set());
   const reasoningRequestId = useRef(0);
-  const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffort | null>(null);
+  const [thinkingEffort, setThinkingEffort] = useState<ThinkingSelection | null>(null);
   const [selectedModelReasoning, setSelectedModelReasoning] = useState<boolean | null>(null);
   const [modelEfforts, setModelEfforts] = useState<string[] | null>(null);
 
   const modelReasoning = selectedModelReasoning ?? selectedPredefinedModel?.reasoning;
+  const hasThinkingToggle = modelEfforts?.includes('on') ?? false;
+  const availableEffortOptions = hasThinkingToggle
+    ? [
+        { value: 'default' as const, label: intl.formatMessage(i18n.thinkingEffortDefault) },
+        { value: 'on' as const, label: intl.formatMessage(i18n.thinkingEffortOn) },
+        ...standardEffortOptions,
+      ]
+    : standardEffortOptions;
   const effortOptions =
     modelEfforts === null
-      ? THINKING_EFFORT_OPTIONS
-      : THINKING_EFFORT_OPTIONS.filter((option) => modelEfforts.includes(option.value));
+      ? standardEffortOptions
+      : availableEffortOptions.filter((option) => modelEfforts.includes(option.value));
   const showThinkingControl =
     modelEfforts === null ? modelReasoning === true : effortOptions.length > 0;
   const selectedEffort =
-    effortOptions.find((option) => option.value === (thinkingEffort ?? 'off')) ?? effortOptions[0];
+    effortOptions.find(
+      (option) => option.value === (thinkingEffort ?? (hasThinkingToggle ? 'default' : 'off'))
+    ) ?? effortOptions[0];
   const resolveSelectedModelReasoning = useCallback(
     (providerName: string, modelName: string, fallback?: boolean) => {
       const requestId = ++reasoningRequestId.current;
@@ -434,9 +452,10 @@ export const SwitchModelModal = ({
       };
 
       if (showThinkingControl && selectedEffort) {
+        const previousEffort = thinkingEffort ?? modelObj.request_params?.thinking_effort;
         const effort =
-          modelEfforts === null
-            ? (thinkingEffort ?? modelObj.request_params?.thinking_effort ?? 'off')
+          modelEfforts === null && previousEffort !== 'on' && previousEffort !== 'default'
+            ? (previousEffort ?? selectedEffort.value)
             : selectedEffort.value;
         modelObj = {
           ...modelObj,
@@ -758,8 +777,8 @@ export const SwitchModelModal = ({
         options={effortOptions}
         value={selectedEffort}
         onChange={(newValue: unknown) => {
-          const option = newValue as { value: ThinkingEffort; label: string } | null;
-          setThinkingEffort(option?.value || 'off');
+          const option = newValue as { value: ThinkingSelection; label: string } | null;
+          setThinkingEffort(option?.value ?? null);
         }}
         placeholder={intl.formatMessage(i18n.selectEffortLevel)}
       />

@@ -336,6 +336,9 @@ fn prepare_thinking_effort(
         return Err(agent_client_protocol::Error::invalid_params()
             .data("gooseThinkingEffort must be a string"));
     };
+    if matches!(value, "on" | "default") {
+        return Ok(serde_json::Value::String(value.to_string()));
+    }
     let effort = value.parse::<ThinkingEffort>().map_err(|err| {
         agent_client_protocol::Error::invalid_params()
             .data(format!("Invalid gooseThinkingEffort: {err}"))
