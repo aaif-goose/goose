@@ -130,12 +130,21 @@ impl RestartingClient {
     {
         let client = self.client(&cancel_token).await?;
         match op(client, cancel_token).await {
-            Err(Error::TransportClosed) => Err(self.exited().await),
+            // A request written just as the process dies fails on the broken pipe.
+            Err(Error::TransportClosed | Error::TransportSend(_)) => Err(self.exited().await),
             result => result,
         }
     }
 
+    /// Cancelling the request also stops waiting for a restart another request started.
     async fn client(&self, cancel_token: &CancellationToken) -> Result<Arc<McpClient>, Error> {
+        tokio::select! {
+            client = self.running_client() => client,
+            _ = cancel_token.cancelled() => Err(Error::Cancelled { reason: None }),
+        }
+    }
+
+    async fn running_client(&self) -> Result<Arc<McpClient>, Error> {
         let client = Arc::clone(&self.current.read().await.client);
         if !client.is_closed().await {
             return Ok(client);
@@ -148,19 +157,19 @@ impl RestartingClient {
             return Err(self.out_of_restarts());
         }
         current.restarts.push(Instant::now());
-        let start =
-            tokio::time::timeout(self.ctx.timeout, spawn((self.command)(), self.ctx.clone()));
-        let client = tokio::select! {
-            started = start => match started {
+        let client =
+            match tokio::time::timeout(self.ctx.timeout, spawn((self.command)(), self.ctx.clone()))
+                .await
+            {
                 Ok(Ok(client)) => client,
                 Ok(Err(error)) => return Err(self.not_restarted(error.to_string())),
-                Err(_) => return Err(self.not_restarted(format!(
-                    "it did not start within {}s",
-                    self.ctx.timeout.as_secs()
-                ))),
-            },
-            _ = cancel_token.cancelled() => return Err(Error::Cancelled { reason: None }),
-        };
+                Err(_) => {
+                    return Err(self.not_restarted(format!(
+                        "it did not start within {}s",
+                        self.ctx.timeout.as_secs()
+                    )))
+                }
+            };
         tracing::warn!(extension = %self.key, "restarted stdio extension after it exited");
         forward_notifications(&client, Arc::clone(&self.notification_subscribers)).await;
         self.ctx.tools_version.fetch_add(1, Ordering::SeqCst);

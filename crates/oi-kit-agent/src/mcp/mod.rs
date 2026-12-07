@@ -277,10 +277,12 @@ impl<C: ExtensionSpec> Extension<C> {
             }
         }
 
-        let tools = Arc::new(self.fetch_public_tools(scope_id).await);
+        let (tools, complete) = self.fetch_public_tools(scope_id).await;
+        let tools = Arc::new(tools);
 
+        // A failed listing is not cached, so the next lease asks again.
         let mut cache = self.tools.lock().await;
-        if self.tools_version.load(Ordering::SeqCst) == version {
+        if complete && self.tools_version.load(Ordering::SeqCst) == version {
             *cache = Some(CachedTools {
                 scope_id: scope_id.to_string(),
                 version,
@@ -290,7 +292,7 @@ impl<C: ExtensionSpec> Extension<C> {
         tools
     }
 
-    async fn fetch_public_tools(&self, session_id: &str) -> Vec<Tool> {
+    async fn fetch_public_tools(&self, session_id: &str) -> (Vec<Tool>, bool) {
         let cancel_token = CancellationToken::default();
         let mut tools = Vec::new();
         let mut cursor = None;
@@ -303,7 +305,7 @@ impl<C: ExtensionSpec> Extension<C> {
                 Ok(page) => page,
                 Err(e) => {
                     warn!(extension = %self.key, error = %e, "Failed to list tools");
-                    break;
+                    return (tools, false);
                 }
             };
             for mut tool in page.tools {
@@ -325,10 +327,9 @@ impl<C: ExtensionSpec> Extension<C> {
             }
             cursor = page.next_cursor;
             if cursor.is_none() {
-                break;
+                return (tools, true);
             }
         }
-        tools
     }
 }
 

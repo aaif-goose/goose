@@ -1054,6 +1054,69 @@ async fn a_failed_restart_reports_why_and_counts_once_per_call() {
     assert_eq!(error.message, out_of_restarts("respawn_fails"));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_request_waiting_on_another_restart_can_be_cancelled() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = fixture(false, Some(ProtocolVersion::V_2025_11_25)).await;
+    let slow = fx._temp_dir.path().join("slow");
+    let script = fx._temp_dir.path().join("fixture-server.sh");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n[ -f '{}' ] && sleep 5\nexec '{}' \"$@\"\n",
+            slow.display(),
+            FIXTURE_BINARY_PATH.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut config = restartable_fixture("slow_restart");
+    if let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
+        cmd, ..
+    }) = &mut config
+    {
+        *cmd = script.display().to_string();
+    }
+    let lease = restartable(&fx, config).await;
+    let running = inspect_context(&fx.manager, &lease, "slow_restart__inspect_context").await;
+
+    File::create(&slow).unwrap();
+    kill_server(&running);
+    let restarting = {
+        let (manager, lease) = (Arc::clone(&fx.manager), lease.clone());
+        tokio::spawn(async move {
+            loop {
+                if let Ok(result) =
+                    call(&manager, &lease, "slow_restart__inspect_context", None).await
+                {
+                    return result;
+                }
+            }
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+    let cancel = CancellationToken::new();
+    let waiting = lease
+        .mcp
+        .call(
+            request("slow_restart__inspect_context", None),
+            CallRequest::new("cancelled"),
+            cancel.clone(),
+        )
+        .await
+        .unwrap();
+    cancel.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(2), waiting.result)
+        .await
+        .expect("a cancelled request kept waiting for the restart")
+        .unwrap_err();
+    assert!(!restarting.is_finished());
+    restarting.await.unwrap();
+}
+
 enum TestMode {
     Record,
     Playback,
