@@ -388,21 +388,19 @@ impl McpFixture {
     }
 
     /// A fixture that answers 401 to any request carrying this header value,
-    /// and answers every `method` request with a `WWW-Authenticate: Bearer`
-    /// challenge.
+    /// and answers every other `method` request with a 401 carrying this
+    /// `WWW-Authenticate` challenge.
     pub async fn refusing_header_and_challenging(
         name: &'static str,
         value: &str,
         method: &'static str,
+        challenge: &'static str,
     ) -> Self {
         Self::serve(
             ProtocolVersion::V_2026_07_28,
             vec![
                 HeaderGate::Refuse(name, value.to_string()),
-                HeaderGate::Challenge {
-                    method,
-                    challenge: "Bearer",
-                },
+                HeaderGate::Challenge { method, challenge },
             ],
         )
         .await
