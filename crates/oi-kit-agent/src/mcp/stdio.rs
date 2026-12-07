@@ -75,10 +75,8 @@ pub(super) async fn connect<C: super::ExtensionSpec>(
         command: Box::new(command),
         ctx,
         notification_subscribers,
-        current: RwLock::new(Running {
-            client: Arc::new(client),
-            restarts: Vec::new(),
-        }),
+        current: RwLock::new(Arc::new(client)),
+        restarts: std::sync::Mutex::new(Vec::new()),
     })
 }
 
@@ -104,21 +102,16 @@ pub(super) struct RestartingClient {
     command: Box<dyn Fn() -> Command + Send + Sync>,
     ctx: ConnectContext,
     notification_subscribers: Subscribers,
-    current: RwLock<Running>,
+    current: RwLock<Arc<McpClient>>,
+    /// Kept apart from `current`, which a restart holds while the new process
+    /// starts, so a failed request can report the budget without waiting.
+    restarts: std::sync::Mutex<Vec<Instant>>,
 }
 
-struct Running {
-    client: Arc<McpClient>,
-    restarts: Vec<Instant>,
-}
-
-impl Running {
-    fn out_of_restarts(&mut self) -> bool {
-        let now = Instant::now();
-        self.restarts
-            .retain(|restart| now.duration_since(*restart) < RESTART_WINDOW);
-        self.restarts.len() >= MAX_RESTARTS
-    }
+fn restarts_spent(restarts: &mut Vec<Instant>) -> bool {
+    let now = Instant::now();
+    restarts.retain(|restart| now.duration_since(*restart) < RESTART_WINDOW);
+    restarts.len() >= MAX_RESTARTS
 }
 
 impl RestartingClient {
@@ -131,7 +124,7 @@ impl RestartingClient {
         let client = self.client(&cancel_token).await?;
         match op(client, cancel_token).await {
             // A request written just as the process dies fails on the broken pipe.
-            Err(Error::TransportClosed | Error::TransportSend(_)) => Err(self.exited().await),
+            Err(Error::TransportClosed | Error::TransportSend(_)) => Err(self.exited()),
             result => result,
         }
     }
@@ -145,18 +138,21 @@ impl RestartingClient {
     }
 
     async fn running_client(&self) -> Result<Arc<McpClient>, Error> {
-        let client = Arc::clone(&self.current.read().await.client);
+        let client = Arc::clone(&*self.current.read().await);
         if !client.is_closed().await {
             return Ok(client);
         }
         let mut current = self.current.write().await;
-        if !current.client.is_closed().await {
-            return Ok(Arc::clone(&current.client));
+        if !current.is_closed().await {
+            return Ok(Arc::clone(&current));
         }
-        if current.out_of_restarts() {
-            return Err(self.out_of_restarts());
+        {
+            let mut restarts = self.restarts.lock().expect("restarts mutex poisoned");
+            if restarts_spent(&mut restarts) {
+                return Err(self.out_of_restarts());
+            }
+            restarts.push(Instant::now());
         }
-        current.restarts.push(Instant::now());
         let client =
             match tokio::time::timeout(self.ctx.timeout, spawn((self.command)(), self.ctx.clone()))
                 .await
@@ -173,12 +169,12 @@ impl RestartingClient {
         tracing::warn!(extension = %self.key, "restarted stdio extension after it exited");
         forward_notifications(&client, Arc::clone(&self.notification_subscribers)).await;
         self.ctx.tools_version.fetch_add(1, Ordering::SeqCst);
-        current.client = Arc::new(client);
-        Ok(Arc::clone(&current.client))
+        *current = Arc::new(client);
+        Ok(Arc::clone(&current))
     }
 
-    async fn exited(&self) -> Error {
-        if self.current.write().await.out_of_restarts() {
+    fn exited(&self) -> Error {
+        if restarts_spent(&mut self.restarts.lock().expect("restarts mutex poisoned")) {
             return self.out_of_restarts();
         }
         Error::McpError(ErrorData::new(
