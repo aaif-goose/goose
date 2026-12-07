@@ -804,6 +804,18 @@
       "required": false
     }
   ]
-}
+},
+  {
+    "id": "acrium",
+    "name": "Acrium",
+    "description": "Plugs the AI you already use into Google Ads, nine social platforms, Shopify and inventory; phone calls on the Orbit plan.",
+    "url": "https://acriumautomated.com/mcp",
+    "link": "https://acriumautomated.com/connect",
+    "installation_notes": "Hosted remote server. Sign in with your Acrium account via OAuth on first connect.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [],
+    "type": "streamable-http"
+  }
 
 ]
