@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,12 +13,14 @@ use rmcp::transport::ConfigureCommandExt;
 use serde_json::Value;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{mpsc, Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
 
 use super::ExtensionHost;
 use crate::extension::{ExtensionError, ExtensionResult, ProcessExit};
-use crate::mcp::client::{ConnectContext, Error, McpCallContext, McpClient, McpClientTrait};
+use crate::mcp::client::{
+    fan_out_notification, ConnectContext, Error, McpCallContext, McpClient, McpClientTrait,
+};
 use crate::mcp::container::Container;
 use crate::mcp::malware_check;
 use crate::subprocess::spawn_long_lived_mcp_subprocess;
@@ -64,11 +67,14 @@ pub(super) async fn connect<C: super::ExtensionSpec>(
         command
     };
     let client = spawn(command(), ctx.clone()).await?;
+    let notification_subscribers = Arc::new(Mutex::new(Vec::new()));
+    forward_notifications(&client, Arc::clone(&notification_subscribers)).await;
     Ok(RestartingClient {
         key,
         server_info: client.get_info().cloned(),
         command: Box::new(command),
         ctx,
+        notification_subscribers,
         current: RwLock::new(Running {
             client: Arc::new(client),
             restarts: Vec::new(),
@@ -76,13 +82,28 @@ pub(super) async fn connect<C: super::ExtensionSpec>(
     })
 }
 
+/// Subscribers outlive the process, so a restarted server's notifications
+/// reach those who subscribed before it exited.
+async fn forward_notifications(client: &McpClient, subscribers: Subscribers) {
+    let mut receiver = client.subscribe().await;
+    tokio::spawn(async move {
+        while let Some(notification) = receiver.recv().await {
+            fan_out_notification(&mut *subscribers.lock().await, notification);
+        }
+    });
+}
+
+type Subscribers = Arc<Mutex<Vec<mpsc::Sender<ServerNotification>>>>;
+
 /// Restarts the server on the next request after its process exits. The
 /// request that was in flight is not replayed: it may already have run.
+/// The server info, and so the instructions, stay those of the first process.
 pub(super) struct RestartingClient {
     key: String,
     server_info: Option<InitializeResult>,
     command: Box<dyn Fn() -> Command + Send + Sync>,
     ctx: ConnectContext,
+    notification_subscribers: Subscribers,
     current: RwLock<Running>,
 }
 
@@ -91,8 +112,30 @@ struct Running {
     restarts: Vec<Instant>,
 }
 
+impl Running {
+    fn out_of_restarts(&mut self) -> bool {
+        let now = Instant::now();
+        self.restarts
+            .retain(|restart| now.duration_since(*restart) < RESTART_WINDOW);
+        self.restarts.len() >= MAX_RESTARTS
+    }
+}
+
 impl RestartingClient {
-    async fn client(&self) -> Result<Arc<McpClient>, Error> {
+    async fn request<T, F, Fut>(&self, cancel_token: CancellationToken, op: F) -> Result<T, Error>
+    where
+        T: Send,
+        F: FnOnce(Arc<McpClient>, CancellationToken) -> Fut + Send,
+        Fut: Future<Output = Result<T, Error>> + Send,
+    {
+        let client = self.client(&cancel_token).await?;
+        match op(client, cancel_token).await {
+            Err(Error::TransportClosed) => Err(self.exited().await),
+            result => result,
+        }
+    }
+
+    async fn client(&self, cancel_token: &CancellationToken) -> Result<Arc<McpClient>, Error> {
         let client = Arc::clone(&self.current.read().await.client);
         if !client.is_closed().await {
             return Ok(client);
@@ -101,23 +144,49 @@ impl RestartingClient {
         if !current.client.is_closed().await {
             return Ok(Arc::clone(&current.client));
         }
-        let now = Instant::now();
-        current
-            .restarts
-            .retain(|restart| now.duration_since(*restart) < RESTART_WINDOW);
-        if current.restarts.len() >= MAX_RESTARTS {
-            return Err(self.not_restarted(format!(
-                "it was already restarted {MAX_RESTARTS} times in the last minute"
-            )));
+        if current.out_of_restarts() {
+            return Err(self.out_of_restarts());
         }
-        current.restarts.push(now);
-        let client = spawn((self.command)(), self.ctx.clone())
-            .await
-            .map_err(|error| self.not_restarted(error.to_string()))?;
-        tracing::info!(extension = %self.key, "restarted stdio extension after it exited");
+        current.restarts.push(Instant::now());
+        let start =
+            tokio::time::timeout(self.ctx.timeout, spawn((self.command)(), self.ctx.clone()));
+        let client = tokio::select! {
+            started = start => match started {
+                Ok(Ok(client)) => client,
+                Ok(Err(error)) => return Err(self.not_restarted(error.to_string())),
+                Err(_) => return Err(self.not_restarted(format!(
+                    "it did not start within {}s",
+                    self.ctx.timeout.as_secs()
+                ))),
+            },
+            _ = cancel_token.cancelled() => return Err(Error::Cancelled { reason: None }),
+        };
+        tracing::warn!(extension = %self.key, "restarted stdio extension after it exited");
+        forward_notifications(&client, Arc::clone(&self.notification_subscribers)).await;
         self.ctx.tools_version.fetch_add(1, Ordering::SeqCst);
         current.client = Arc::new(client);
         Ok(Arc::clone(&current.client))
+    }
+
+    async fn exited(&self) -> Error {
+        if self.current.write().await.out_of_restarts() {
+            return self.out_of_restarts();
+        }
+        Error::McpError(ErrorData::new(
+            ErrorCode::INTERNAL_ERROR,
+            format!(
+                "extension '{}' exited; it will be restarted on the next call",
+                self.key
+            ),
+            None,
+        ))
+    }
+
+    fn out_of_restarts(&self) -> Error {
+        self.not_restarted(format!(
+            "it was already restarted {MAX_RESTARTS} times in the last {}s",
+            RESTART_WINDOW.as_secs()
+        ))
     }
 
     fn not_restarted(&self, reason: String) -> Error {
@@ -140,10 +209,12 @@ impl McpClientTrait for RestartingClient {
         next_cursor: Option<String>,
         cancel_token: CancellationToken,
     ) -> Result<ListToolsResult, Error> {
-        self.client()
-            .await?
-            .list_tools(session_id, next_cursor, cancel_token)
-            .await
+        self.request(cancel_token, |client, cancel_token| async move {
+            client
+                .list_tools(session_id, next_cursor, cancel_token)
+                .await
+        })
+        .await
     }
 
     async fn call_tool(
@@ -153,21 +224,10 @@ impl McpClientTrait for RestartingClient {
         arguments: Option<JsonObject>,
         cancel_token: CancellationToken,
     ) -> Result<CallToolResult, Error> {
-        self.client()
-            .await?
-            .call_tool(ctx, name, arguments, cancel_token)
-            .await
-            .map_err(|error| match error {
-                Error::TransportClosed => Error::McpError(ErrorData::new(
-                    ErrorCode::INTERNAL_ERROR,
-                    format!(
-                        "extension '{}' exited; it will be restarted on the next call",
-                        self.key
-                    ),
-                    None,
-                )),
-                error => error,
-            })
+        self.request(cancel_token, |client, cancel_token| async move {
+            client.call_tool(ctx, name, arguments, cancel_token).await
+        })
+        .await
     }
 
     fn get_info(&self) -> Option<&InitializeResult> {
@@ -180,10 +240,12 @@ impl McpClientTrait for RestartingClient {
         next_cursor: Option<String>,
         cancel_token: CancellationToken,
     ) -> Result<ListResourcesResult, Error> {
-        self.client()
-            .await?
-            .list_resources(session_id, next_cursor, cancel_token)
-            .await
+        self.request(cancel_token, |client, cancel_token| async move {
+            client
+                .list_resources(session_id, next_cursor, cancel_token)
+                .await
+        })
+        .await
     }
 
     async fn read_resource(
@@ -192,10 +254,10 @@ impl McpClientTrait for RestartingClient {
         uri: &str,
         cancel_token: CancellationToken,
     ) -> Result<ReadResourceResult, Error> {
-        self.client()
-            .await?
-            .read_resource(session_id, uri, cancel_token)
-            .await
+        self.request(cancel_token, |client, cancel_token| async move {
+            client.read_resource(session_id, uri, cancel_token).await
+        })
+        .await
     }
 
     async fn list_prompts(
@@ -204,10 +266,12 @@ impl McpClientTrait for RestartingClient {
         next_cursor: Option<String>,
         cancel_token: CancellationToken,
     ) -> Result<ListPromptsResult, Error> {
-        self.client()
-            .await?
-            .list_prompts(session_id, next_cursor, cancel_token)
-            .await
+        self.request(cancel_token, |client, cancel_token| async move {
+            client
+                .list_prompts(session_id, next_cursor, cancel_token)
+                .await
+        })
+        .await
     }
 
     async fn get_prompt(
@@ -217,17 +281,18 @@ impl McpClientTrait for RestartingClient {
         arguments: Value,
         cancel_token: CancellationToken,
     ) -> Result<GetPromptResult, Error> {
-        self.client()
-            .await?
-            .get_prompt(session_id, name, arguments, cancel_token)
-            .await
+        self.request(cancel_token, |client, cancel_token| async move {
+            client
+                .get_prompt(session_id, name, arguments, cancel_token)
+                .await
+        })
+        .await
     }
 
     async fn subscribe(&self) -> mpsc::Receiver<ServerNotification> {
-        match self.client().await {
-            Ok(client) => client.subscribe().await,
-            Err(_) => mpsc::channel(1).1,
-        }
+        let (sender, receiver) = mpsc::channel(16);
+        self.notification_subscribers.lock().await.push(sender);
+        receiver
     }
 }
 
