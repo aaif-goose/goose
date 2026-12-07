@@ -43,7 +43,14 @@ impl SubdirectoryHintTracker {
             loaded_dirs: HashSet::new(),
             loaded_files: global_hint_paths(&hints_filenames)
                 .into_iter()
-                .filter_map(|path| path.canonicalize().ok())
+                .filter_map(|path| {
+                    if !path.is_file() {
+                        return None;
+                    }
+                    let dir = path.parent()?.canonicalize().ok()?;
+                    let canonical = path.canonicalize().ok()?;
+                    canonical.starts_with(&dir).then_some(canonical)
+                })
                 .collect(),
             pending_dirs: Vec::new(),
             hints_filenames,
