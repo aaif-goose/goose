@@ -1,19 +1,25 @@
 ---
 sidebar_position: 90
-title: Desktop Extension Install Allowlist
-sidebar_label: Extension Allowlist
+title: Desktop Extension Link Allowlist
+sidebar_label: Extension Link Allowlist
 ---
 
-goose Desktop can receive extension installation requests from `goose://` links. By default, Desktop asks you to confirm each request. You can use an allowlist to block requests whose commands do not match an approved command prefix.
+goose Desktop contains a launch-time policy hook for extension installation requests from `goose://` links. When configured, it blocks requests whose commands do not match an approved command prefix.
 
 :::warning Scope
-The allowlist applies only to extension installation links opened in goose Desktop. It does not apply to the CLI, recipes, schedules, extensions in `config.yaml`, `--with-extension`, or extensions that are already installed.
+This is not a general extension allowlist or an in-app setting. It applies only to installation links opened in Desktop. It does not apply to the CLI, recipes, schedules, extensions in `config.yaml`, `--with-extension`, or extensions that are already installed.
+:::
+
+:::warning Deployment limitation
+The packaged Desktop app does not provide a built-in way to set this policy. `GOOSE_ALLOWLIST` must be present in the Desktop process environment when the app starts. Shell startup files such as `.zshrc` and `.bashrc` do not configure apps opened from Finder, the Dock, the Start menu, or a Linux application launcher.
+
+Use this hook only if you control how the Desktop process is launched, such as with a managed launcher or custom packaging. Setting the variable in a terminal does not protect Desktop instances started elsewhere.
 :::
 
 ## How It Works
 
 1. The allowlist is a YAML file that contains allowed extension command prefixes.
-2. goose Desktop fetches it from the URL in the `GOOSE_ALLOWLIST` environment variable when it handles an extension installation link.
+2. If `GOOSE_ALLOWLIST` is present in the Desktop process environment, Desktop fetches the file from that URL when it handles an extension installation link.
 3. Desktop compares the requested command with the listed prefixes.
 4. If the command does not start with a listed value, Desktop blocks the installation request.
 
@@ -50,15 +56,9 @@ extensions:
 After creating the allowlist, you must deploy it to a URL.
 
 
-### 2. Set Environment Variable
+### 2. Configure the Desktop Process
 
-Create an environment variable called `GOOSE_ALLOWLIST` and set the value to the URL of your YAML file:
-
-```bash
-export GOOSE_ALLOWLIST=https://example.com/goose-allowlist.yaml
-```
-
-You can also add this export to your shell configuration file (On a Mac, it's your `~/.bashrc` or `~/.zshrc` file). 
+Configure your launcher or package so the goose Desktop process starts with `GOOSE_ALLOWLIST` set to the URL of your YAML file. The exact setup is platform- and deployment-specific. goose does not expose this value in Desktop settings or configure the operating system's application launcher to supply it.
 
 :::info
 If this environment variable is not set, Desktop uses its normal extension installation confirmation.
@@ -82,7 +82,7 @@ Allowlist entries use prefix matching. Keep each prefix as specific as possible:
 
 If extensions are being rejected unexpectedly:
 
-1. Check if the `GOOSE_ALLOWLIST` environment variable is set correctly.
+1. Confirm that `GOOSE_ALLOWLIST` is present in the environment of the running Desktop process, not only in an interactive shell.
 2. Verify that the allowlist file is accessible from the server.
 3. Ensure the allowlist file is properly formatted YAML.
 4. Check [Desktop logs](/docs/guides/logs) for errors related to fetching or parsing the allowlist.

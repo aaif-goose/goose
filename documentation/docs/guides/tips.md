@@ -43,7 +43,7 @@ Use [permission modes](/docs/guides/managing-tools/goose-permissions) and [tool 
 Commit your code changes early and often. This allows you to rollback any unexpected changes.
 
 ### Review extension installation links
-Desktop users can use an [allowlist](/docs/guides/allowlist) to restrict extension installation requests opened from links. This setting does not control extensions loaded by the CLI, recipes, or configuration files.
+Operators who control the Desktop process environment can configure an [extension link allowlist](/docs/guides/allowlist). goose does not expose this policy in Desktop settings, and it does not control extensions loaded by the CLI, recipes, or configuration files.
 
 ### Set up starter templates
 Create a reusable [recipe](/docs/guides/recipes/session-recipes) for workflows you want to share or run again later.
