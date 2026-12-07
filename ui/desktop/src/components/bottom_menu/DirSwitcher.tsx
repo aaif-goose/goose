@@ -307,10 +307,9 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        {/* Keep the hint off the prompt above the toolbar: always open it below, even
-            without room there (Radix would flip it up over the text). The picker
-            shows the full path. */}
-        <TooltipContent side="bottom" avoidCollisions={false}>
+        {/* A top padding taller than any window leaves no room above: Radix never flips
+            the hint up over the prompt, but still shifts it to stay inside the window. */}
+        <TooltipContent side="bottom" collisionPadding={{ top: 10000 }}>
           {workingDir}
         </TooltipContent>
       </Tooltip>
