@@ -4415,14 +4415,11 @@
   "switchModelModal.thinkingEffort": {
     "defaultMessage": "Düşünme Çabası"
   },
-  "switchModelModal.thinkingEffortDefault": {
-    "defaultMessage": "Sunucu varsayılanı"
-  },
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Kapalı - Uzun süreli düşünme yok"
   },
   "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "Açık - Çaba düzeyi belirlemeden akıl yürüt"
+    "defaultMessage": "Açık"
   },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Düşünme Seviyesi"

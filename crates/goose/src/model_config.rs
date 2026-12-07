@@ -66,10 +66,11 @@ pub fn model_config_from_user_config_with_session_settings(
     request_params: Option<HashMap<String, Value>>,
     _context_limit: Option<usize>,
 ) -> Result<ModelConfig> {
+    let config = Config::global();
     let model = base_model_config_from_user_config(provider_name, model_name.as_ref())?;
     let model = materialize_model_config_inner(model, provider_name, false)?
-        .with_inherited_session_settings_from(previous, request_params);
-    let model = with_default_thinking_selection(model, provider_name);
+        .with_inherited_session_settings_from(previous, request_params)
+        .with_default_thinking_effort(config.get_goose_thinking_effort());
 
     Ok(apply_canonical_limits(provider_name, model))
 }
@@ -118,7 +119,7 @@ fn materialize_model_config_inner(
     model = model.with_default_max_tokens(config.get_goose_max_tokens()?);
 
     if include_default_thinking_effort {
-        model = with_default_thinking_selection(model, provider_name);
+        model = model.with_default_thinking_effort(config.get_goose_thinking_effort());
     }
 
     if model.cache_ttl().is_none() {
@@ -132,26 +133,6 @@ fn materialize_model_config_inner(
     }
 
     Ok(model)
-}
-
-fn with_default_thinking_selection(model: ModelConfig, provider_name: &str) -> ModelConfig {
-    let config = Config::global();
-    if let Some(selection) = config
-        .get_param::<String>("GOOSE_THINKING_EFFORT")
-        .ok()
-        .filter(|selection| matches!(selection.as_str(), "on" | "default"))
-        .filter(|_| model.request_param::<String>("thinking_effort").is_none())
-        .filter(|_| {
-            crate::config::declarative_providers::is_custom_responses_provider(provider_name)
-        })
-    {
-        model.with_merged_request_params(HashMap::from([(
-            "thinking_effort".to_string(),
-            Value::String(selection),
-        )]))
-    } else {
-        model.with_default_thinking_effort(config.get_goose_thinking_effort())
-    }
 }
 
 fn one_shot_model_config(model_config: ModelConfig) -> ModelConfig {

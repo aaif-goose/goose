@@ -599,10 +599,10 @@ pub trait Provider: MaybeSend + MaybeSync {
         Ok(model_info_for_provider_model(self.get_name(), model_name))
     }
 
-    async fn responses_thinking_options(
+    async fn responses_reasoning_efforts(
         &self,
         _model_name: &str,
-    ) -> Option<crate::thinking::ResponsesThinkingOptions> {
+    ) -> Option<Vec<crate::thinking::ResponsesReasoningEffort>> {
         None
     }
 

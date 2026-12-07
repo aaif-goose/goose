@@ -4415,14 +4415,11 @@
   "switchModelModal.thinkingEffort": {
     "defaultMessage": "Усилие размышления"
   },
-  "switchModelModal.thinkingEffortDefault": {
-    "defaultMessage": "По умолчанию на сервере"
-  },
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Выкл. - без расширенного размышления"
   },
   "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "Вкл. - Рассуждать без выбора уровня усилий"
+    "defaultMessage": "Вкл."
   },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Уровень размышления"

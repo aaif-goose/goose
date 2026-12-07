@@ -4415,14 +4415,11 @@
   "switchModelModal.thinkingEffort": {
     "defaultMessage": "思考用力程度"
   },
-  "switchModelModal.thinkingEffortDefault": {
-    "defaultMessage": "伺服器預設值"
-  },
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "關閉 - 不進行延伸思考"
   },
   "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "開啟 - 不指定推理強度"
+    "defaultMessage": "開啟"
   },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "思考層級"

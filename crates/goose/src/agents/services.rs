@@ -1396,23 +1396,10 @@ impl StateMachineServices {
             .await
             .map_err(|error| provider_creation_error(error, "Could not create provider"))?;
 
-        let has_toggle_selection = matches!(
-            model_config
-                .request_param::<String>("thinking_effort")
-                .as_deref(),
-            Some("on" | "default")
-        ) && provider
-            .responses_thinking_options(&model_config.model_name)
-            .await
-            .is_some_and(|options| options.toggle);
-        let model_config = if has_toggle_selection {
-            model_config
-        } else {
-            normalize_legacy_provider_thinking_effort(
-                model_config,
-                &provider.thinking_effort_support(),
-            )
-        };
+        let model_config = normalize_legacy_provider_thinking_effort(
+            model_config,
+            &provider.thinking_effort_support(),
+        );
         let effective_model_config = match registry_entry {
             Some(entry) => entry
                 .normalize_model_config(model_config.clone())
@@ -1486,32 +1473,23 @@ impl StateMachineServices {
                 .context("Failed to persist thinking effort to session");
         }
 
+        let effort = effort.parse::<ThinkingEffort>().map_err(|_| {
+            anyhow::Error::new(ProviderError::InvalidValue(format!(
+                "Invalid thinking effort: {effort}"
+            )))
+        })?;
         if let Some(supported) = current_provider
-            .responses_thinking_options(&model_config.model_name)
+            .responses_reasoning_efforts(&model_config.model_name)
             .await
         {
-            if supported.setting(effort).is_none() {
+            if !supported.contains(&effort.into()) {
                 return Err(ProviderError::InvalidValue(format!(
                     "Thinking effort '{effort}' is unavailable for {}",
                     model_config.model_name
                 ))
                 .into());
             }
-            if matches!(effort, "on" | "default") {
-                let model_config = model_config.with_merged_request_params(HashMap::from([(
-                    "thinking_effort".to_string(),
-                    Value::String(effort.to_string()),
-                )]));
-                return self
-                    .switch_provider(session_id, current_provider.get_name(), model_config)
-                    .await;
-            }
         }
-        let effort = effort.parse::<ThinkingEffort>().map_err(|_| {
-            anyhow::Error::new(ProviderError::InvalidValue(format!(
-                "Invalid thinking effort: {effort}"
-            )))
-        })?;
         let provider_name = current_provider.get_name().to_string();
         self.switch_provider(
             session_id,

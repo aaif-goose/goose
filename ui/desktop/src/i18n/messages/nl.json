@@ -4610,14 +4610,11 @@
   "switchModelModal.thinkingEffort": {
     "defaultMessage": "Hoeveel denkwerk"
   },
-  "switchModelModal.thinkingEffortDefault": {
-    "defaultMessage": "Serverstandaard"
-  },
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Uit - Niet extra nadenken"
   },
   "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "Aan - Redeneren zonder een inspanningsniveau in te stellen"
+    "defaultMessage": "Aan"
   },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Hoe diep nadenken"

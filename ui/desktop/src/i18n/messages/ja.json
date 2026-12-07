@@ -4415,14 +4415,11 @@
   "switchModelModal.thinkingEffort": {
     "defaultMessage": "思考量"
   },
-  "switchModelModal.thinkingEffortDefault": {
-    "defaultMessage": "サーバーのデフォルト"
-  },
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "オフ - 拡張思考なし"
   },
   "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "オン - 推論レベルを指定せずに推論する"
+    "defaultMessage": "オン"
   },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "思考レベル"

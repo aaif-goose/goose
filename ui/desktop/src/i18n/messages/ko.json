@@ -4415,14 +4415,11 @@
   "switchModelModal.thinkingEffort": {
     "defaultMessage": "추론 강도"
   },
-  "switchModelModal.thinkingEffortDefault": {
-    "defaultMessage": "서버 기본값"
-  },
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "끔 — 확장 추론 없음"
   },
   "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "켜짐 - 추론 수준을 지정하지 않고 추론"
+    "defaultMessage": "켜짐"
   },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "추론 수준"

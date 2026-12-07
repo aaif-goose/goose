@@ -570,15 +570,8 @@ Custom providers must use OpenAI, Anthropic, or Ollama compatible API formats. T
 
 Set `"base_path": "v1/responses"` in an OpenAI-compatible custom provider to
 use the Responses API. Goose can read each model's
-`reasoning.supported_efforts` from the provider's models endpoint. For local
-servers that publish `thinking` metadata, Goose reads both `thinking.efforts`
-and `thinking.toggle`. A toggle value of `"observed"` exposes On and Off even
-when the model has no distinct effort levels.
-
-Effort selections use `reasoning.effort`. For a model with an observed
-toggle, On and Off use the server's `chat_template_kwargs.enable_thinking`
-extension to switch the model's template without choosing an effort level.
-Server default leaves the model's configured behavior in place.
+`reasoning.supported_efforts` from the provider's models endpoint. It also
+recognizes `thinking.efforts` when a local server publishes that field.
 
 If the endpoint returns only model IDs, list the supported values on the
 model entry. Explicit values take precedence over discovery.
@@ -591,8 +584,10 @@ model entry. Explicit values take precedence over discovery.
 ```
 
 Use the Open Responses values `none`, `low`, `medium`, `high`, and `xhigh`.
-For an effort-only model, Goose displays `none` as Off when advertised.
-Goose displays `xhigh` as Max. Custom Responses providers can opt
+Goose displays `none` as Off and `xhigh` as Max. Include `none` only if the
+model supports turning reasoning off. If `none` and a single enabled level
+are advertised, the selector displays Off and On and sends those effort
+values. Custom Responses providers can opt
 into summaries and encrypted reasoning through model `request_params`.
 
 ### Custom Model Prices

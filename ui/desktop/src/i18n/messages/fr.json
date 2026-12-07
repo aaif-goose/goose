@@ -4415,14 +4415,11 @@
   "switchModelModal.thinkingEffort": {
     "defaultMessage": "Effort de réflexion"
   },
-  "switchModelModal.thinkingEffortDefault": {
-    "defaultMessage": "Par défaut du serveur"
-  },
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Désactivé - Pas de réflexion approfondie"
   },
   "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "Activé - Raisonner sans fixer de niveau d’effort"
+    "defaultMessage": "Activé"
   },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Niveau de réflexion"
