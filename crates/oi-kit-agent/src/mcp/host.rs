@@ -125,8 +125,8 @@ pub trait ExtensionAuth: Send + Sync {
 pub struct RejectedRequest {
     /// The `WWW-Authenticate` challenge from the refusal, if any.
     pub challenge: Option<String>,
-    /// Access tokens the server refused on the connection that made the
-    /// request; empty when its requests went out unauthenticated.
+    /// Access tokens the server refused on any of the extension's
+    /// connections, including those an anonymous fallback replaced.
     pub refused_tokens: Vec<String>,
 }
 

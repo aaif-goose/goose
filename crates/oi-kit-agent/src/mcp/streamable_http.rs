@@ -223,14 +223,15 @@ where
     McpClient::connect(make_transport(), ctx).await
 }
 
-/// Access tokens the server refused on one connection. Each refusal records
-/// the token its own request sent, so a token another request on the same
-/// connection refreshes in the meantime is never mistaken for the refused one.
+/// Access tokens the server refused on an extension's connections. Each
+/// refusal records the token its own request sent, so a token another request
+/// refreshes in the meantime is never mistaken for the refused one.
 ///
-/// Nothing is evicted, since a forgotten refusal would let that token pass as
-/// a successor. The set stays small: it holds only tokens this connection sent
-/// and the server refused, and a step-up replaces the connection with an empty
-/// one.
+/// One set serves every connection the extension makes, failed ones included,
+/// so a connection kept after a failed authorization still knows which stored
+/// token was refused. Nothing is evicted, since a forgotten refusal would let
+/// that token pass as a successor. The set stays small: it holds only tokens
+/// the server refused.
 #[derive(Clone, Default)]
 struct RefusedTokens(Arc<std::sync::Mutex<HashSet<String>>>);
 
@@ -411,18 +412,13 @@ pub(super) struct ConnectParams {
     pub(super) ctx: ConnectContext,
 }
 
-/// A connected client and the access tokens the server refused on it.
-struct Connection {
-    client: McpClient,
-    refused_tokens: RefusedTokens,
-}
-
 /// Wraps a streamable HTTP `McpClient` and handles step-up authorization:
 /// when a request fails with a 401/403 carrying a `WWW-Authenticate`
 /// challenge after initialization succeeded, re-authorize using the challenge
 /// (requesting the union of scopes), reconnect, and retry the request once.
 struct OAuthStepUpClient {
-    inner: tokio::sync::RwLock<Connection>,
+    inner: tokio::sync::RwLock<McpClient>,
+    refused_tokens: RefusedTokens,
     server_info: Option<ServerConfig>,
     params: tokio::sync::RwLock<ConnectParams>,
     step_up_lock: tokio::sync::Mutex<()>,
@@ -435,10 +431,8 @@ impl OAuthStepUpClient {
         let notification_subscribers = Arc::new(Mutex::new(Vec::new()));
         Self::forward_notifications(&client, notification_subscribers.clone()).await;
         Self {
-            inner: tokio::sync::RwLock::new(Connection {
-                client,
-                refused_tokens,
-            }),
+            inner: tokio::sync::RwLock::new(client),
+            refused_tokens,
             server_info,
             params: tokio::sync::RwLock::new(params),
             step_up_lock: tokio::sync::Mutex::new(()),
@@ -486,13 +480,12 @@ impl OAuthStepUpClient {
                     None,
                 ))
             })?;
-        let refused_tokens = RefusedTokens::default();
         let client = connect_with_auth(
             manager,
             &params.uri,
             &params.headers,
             params.ctx.clone(),
-            refused_tokens.clone(),
+            self.refused_tokens.clone(),
         )
         .await
         .map_err(|e| {
@@ -503,10 +496,7 @@ impl OAuthStepUpClient {
             ))
         })?;
         Self::forward_notifications(&client, self.notification_subscribers.clone()).await;
-        *self.inner.write().await = Connection {
-            client,
-            refused_tokens,
-        };
+        *self.inner.write().await = client;
         Ok(())
     }
 
@@ -521,16 +511,15 @@ impl OAuthStepUpClient {
         >,
     {
         let first = {
-            let connection = self.inner.read().await;
-            op(&connection.client).await
+            let client = self.inner.read().await;
+            op(&client).await
         };
         match first {
             Err(err) if auth_challenge_from_service_error(&err).is_some() => {
                 let _step_up_guard = self.step_up_lock.lock().await;
-                let (retry, refused_tokens) = {
-                    let connection = self.inner.read().await;
-                    let retry = op(&connection.client).await;
-                    (retry, connection.refused_tokens.snapshot())
+                let retry = {
+                    let client = self.inner.read().await;
+                    op(&client).await
                 };
                 let retry_err = match retry {
                     Ok(value) => return Ok(value),
@@ -541,11 +530,11 @@ impl OAuthStepUpClient {
                 };
                 self.step_up_reconnect(RejectedRequest {
                     challenge: Some(challenge),
-                    refused_tokens,
+                    refused_tokens: self.refused_tokens.snapshot(),
                 })
                 .await?;
-                let connection = self.inner.read().await;
-                op(&connection.client).await
+                let client = self.inner.read().await;
+                op(&client).await
             }
             result => result,
         }
@@ -729,6 +718,7 @@ pub(super) async fn connect(
 
     // With stored OAuth credentials, connect with them directly. This avoids
     // an unnecessary 401 → browser re-auth cycle on every new session.
+    let refused_tokens = RefusedTokens::default();
     let mut refused_stored_grant = None;
     let mut stored_grant_unusable = false;
     if auth
@@ -742,7 +732,6 @@ pub(super) async fn connect(
             .await
         {
             Ok(manager) => {
-                let refused_tokens = RefusedTokens::default();
                 match connect_with_auth(manager, uri, headers, ctx.clone(), refused_tokens.clone())
                     .await
                 {
@@ -798,7 +787,7 @@ pub(super) async fn connect(
         ),
         (None, client_res) => {
             return Ok(Box::new(
-                OAuthStepUpClient::new(client_res?, RefusedTokens::default(), params).await,
+                OAuthStepUpClient::new(client_res?, refused_tokens, params).await,
             ));
         }
     };
@@ -808,7 +797,6 @@ pub(super) async fn connect(
         .await
     {
         Ok(manager) => {
-            let refused_tokens = RefusedTokens::default();
             match connect_with_auth(manager, uri, headers, ctx.clone(), refused_tokens.clone())
                 .await
             {
@@ -827,7 +815,7 @@ pub(super) async fn connect(
         Err(e) => warn!("[OAuth:{}] Authorization failed: {:#}", name, e),
     }
     Ok(Box::new(
-        OAuthStepUpClient::new(fallback?, RefusedTokens::default(), params).await,
+        OAuthStepUpClient::new(fallback?, refused_tokens, params).await,
     ))
 }
 
@@ -1506,6 +1494,38 @@ mod tests {
         connect_to(&fixture, &auth).await.unwrap();
 
         assert_eq!(auth.calls(), ["stored credentials", "authorization"]);
+        assert_eq!(*auth.refused_tokens.lock().unwrap(), ["stored-token"]);
+    }
+
+    #[tokio::test]
+    async fn a_challenge_on_the_anonymous_fallback_reports_the_refused_stored_token() {
+        let fixture = McpFixture::refusing_header_and_challenging(
+            "authorization",
+            "Bearer stored-token",
+            "tools/list",
+        )
+        .await;
+        let auth = Arc::new(ScriptedAuth {
+            store: store_with_grant().await,
+            stored_credentials_error: None,
+            authorization_succeeds: false,
+            calls: Default::default(),
+            refused_tokens: Default::default(),
+        });
+        let temp_dir = tempdir().unwrap();
+        let mut params = test_params(&fixture.url, HashMap::new(), temp_dir.path());
+        params.auth = Some(auth.clone());
+        let client = connect(params, None).await.unwrap();
+
+        client
+            .list_tools("session", None, CancellationToken::new())
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            auth.calls(),
+            ["stored credentials", "authorization", "authorization"]
+        );
         assert_eq!(*auth.refused_tokens.lock().unwrap(), ["stored-token"]);
     }
 
