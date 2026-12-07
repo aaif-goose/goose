@@ -1,0 +1,22 @@
+{
+  "name": "lunomi",
+  "engine": "openai",
+  "display_name": "Lunomi",
+  "description": "OpenAI-compatible 1M-context uncensored inference (DeepSeek V4.1 Flash, Qwen4 35B A3B) with automatic prefix caching and Zero Data Retention",
+  "api_key_env": "LUNOMI_API_KEY",
+  "base_url": "https://api.lunomi.io/v1",
+  "dynamic_models": true,
+  "models": [
+    { "name": "deepseek-v4.1-flash-uncensored", "context_limit": 1048576 },
+    { "name": "deepseek-v4.1-flash-uncensored-nothink", "context_limit": 1048576 },
+    { "name": "qwen4-35b-a3b-uncensored", "context_limit": 1048576 },
+    { "name": "qwen4-35b-a3b-uncensored-nothink", "context_limit": 1048576 }
+  ],
+  "supports_streaming": true,
+  "model_doc_link": "https://lunomi.io/docs",
+  "setup_steps": [
+    "Create an account at https://lunomi.io/signup",
+    "Open https://lunomi.io/keys and create an API key",
+    "Paste the key above as LUNOMI_API_KEY"
+  ]
+}

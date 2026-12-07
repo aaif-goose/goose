@@ -37,6 +37,7 @@ pub(crate) mod declarative_providers {
         llama_swap,
         llmman,
         lmstudio,
+        lunomi,
         lynkr,
         meta,
         minimax,
