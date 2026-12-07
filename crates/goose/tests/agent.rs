@@ -898,6 +898,7 @@ mod tests {
                     display_name: Some("Todo".to_string()),
                     bundled: Some(true),
                     available_tools: vec![],
+                    max_response_size_mb: None,
                 },
             };
             set_extension(todo_extension_entry);
@@ -933,6 +934,7 @@ mod tests {
                 display_name: Some("Extension Manager".to_string()),
                 bundled: Some(true),
                 available_tools: vec![],
+                max_response_size_mb: None,
             };
 
             services

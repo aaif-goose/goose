@@ -45,12 +45,26 @@ pub trait ExtensionSource<S: Sync, C: ExtensionSpec>: Send + Sync {
         true
     }
 
+    /// The response cap in bytes the host configures for `extension`, if any.
+    ///
+    /// `None` means "no cap configured" and keeps whatever global default the
+    /// host applies.
+    fn extension_response_limit(
+        &self,
+        _lease: &ExtensionLease<C>,
+        _extension: Option<&str>,
+    ) -> Option<usize> {
+        None
+    }
+
     /// Wraps a started call, for example to trace it or post-process its result.
+    /// `response_limit` is the owner's configured cap in bytes, when known.
     fn decorate(
         &self,
         _session: &S,
         _request: &ToolRequest,
         result: ToolCallResult,
+        _response_limit: Option<usize>,
     ) -> ToolCallResult {
         result
     }
@@ -196,7 +210,18 @@ where
                 )
                 .await
                 .unwrap_or_else(|error| ToolCallResult::from(Err(error)));
-            let result = self.source.decorate(session, &request, result);
+            let owner = request
+                .tool_call
+                .as_ref()
+                .ok()
+                .and_then(|call| tools.iter().find(|tool| tool.name == call.name))
+                .and_then(get_tool_owner);
+            let response_limit = self
+                .source
+                .extension_response_limit(&lease, owner.as_deref());
+            let result = self
+                .source
+                .decorate(session, &request, result, response_limit);
             calls.push((request, result));
         }
         let (actions, response) = self.batch.run(calls, emit).await?;

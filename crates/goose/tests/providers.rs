@@ -242,6 +242,7 @@ impl ProviderFixture {
             timeout: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         };
 
         let provider = create(

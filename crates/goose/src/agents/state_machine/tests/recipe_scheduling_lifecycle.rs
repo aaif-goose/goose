@@ -196,6 +196,7 @@ settings:
             display_name: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         }])
         .sub_recipes(vec![SubRecipe {
             name: "bounded".to_string(),
@@ -264,6 +265,7 @@ async fn final_output_beside_delegate_is_not_shown_before_the_subagent_runs() ->
             display_name: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         }])
         .build()
         .expect("valid recipe");

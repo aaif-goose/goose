@@ -702,6 +702,7 @@ fn builtin_config(name: &str, available_tools: Vec<String>) -> ExtensionConfig {
         timeout: None,
         bundled: None,
         available_tools,
+        max_response_size_mb: None,
     }
 }
 
@@ -805,6 +806,7 @@ fn missing_stdio(name: &str, temp_dir: &Path) -> ExtensionConfig {
         cwd: None,
         bundled: None,
         available_tools: vec![],
+        max_response_size_mb: None,
     })
 }
 
@@ -1067,6 +1069,7 @@ async fn a_provider_running_its_own_tool_loop_keeps_mcp_servers_out_of_the_lease
         description: String::new(),
         bundled: None,
         available_tools: vec![],
+        max_response_size_mb: None,
     };
     let session = session_selecting(
         &manager,
@@ -1138,6 +1141,7 @@ async fn a_new_working_dir_restarts_only_extensions_that_run_in_it() {
         description: "developer".to_string(),
         bundled: None,
         available_tools: vec![],
+        max_response_size_mb: None,
     };
     let session = session_selecting(
         &manager,
@@ -1334,6 +1338,7 @@ async fn extension_manager_tools_follow_resource_support() {
                 description: String::new(),
                 bundled: None,
                 available_tools: vec![],
+                max_response_size_mb: None,
             },
         )
         .await
@@ -1404,6 +1409,7 @@ async fn extension_manager_resource_tools_use_the_calling_lease() {
                 description: String::new(),
                 bundled: None,
                 available_tools: vec![],
+                max_response_size_mb: None,
             },
         )
         .await

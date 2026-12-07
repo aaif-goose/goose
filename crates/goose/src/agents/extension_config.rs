@@ -67,6 +67,11 @@ pub enum ExtensionConfig {
         #[serde(default)]
         #[serde(skip_serializing_if = "Vec::is_empty")]
         available_tools: Vec<String>,
+        /// Maximum tool response size in MB for this extension. `None` applies
+        /// no per-extension cap, so the global `GOOSE_MAX_TOOL_RESPONSE_SIZE`
+        /// limit is used instead.
+        #[serde(default)]
+        max_response_size_mb: Option<usize>,
     },
     /// Platform extensions that have direct access to the agent etc and run in the agent process
     #[serde(rename = "platform")]
@@ -81,6 +86,11 @@ pub enum ExtensionConfig {
         #[serde(default)]
         #[serde(skip_serializing_if = "Vec::is_empty")]
         available_tools: Vec<String>,
+        /// Maximum tool response size in MB for this extension. `None` applies
+        /// no per-extension cap, so the global `GOOSE_MAX_TOOL_RESPONSE_SIZE`
+        /// limit is used instead.
+        #[serde(default)]
+        max_response_size_mb: Option<usize>,
     },
     /// Serialize the oi-kit config directly, preserving the existing tagged JSON.
     #[serde(untagged)]
@@ -96,6 +106,7 @@ impl Default for ExtensionConfig {
             timeout: Some(DEFAULT_EXTENSION_TIMEOUT),
             bundled: Some(true),
             available_tools: Vec::new(),
+            max_response_size_mb: None,
         }
     }
 }
@@ -161,6 +172,23 @@ impl ExtensionConfig {
         match self {
             Self::External(config) => Some(config),
             _ => None,
+        }
+    }
+
+    /// The configured cap for this extension, in bytes (it is derived from MB).
+    /// Applies to every extension kind, including external transports. `None`
+    /// means "no per-extension cap": the caller keeps its global limit.
+    pub fn max_response_size_bytes(&self) -> Option<usize> {
+        match self {
+            Self::Builtin {
+                max_response_size_mb,
+                ..
+            }
+            | Self::Platform {
+                max_response_size_mb,
+                ..
+            } => max_response_size_mb.map(|mb| mb * 1024 * 1024),
+            Self::External(config) => config.max_response_size_bytes(),
         }
     }
 }

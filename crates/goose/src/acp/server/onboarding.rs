@@ -522,6 +522,7 @@ fn apply_claude_desktop_candidate(
                 cwd: None,
                 bundled: None,
                 available_tools: Vec::new(),
+                max_response_size_mb: None,
             }),
         };
         target_extensions.insert(key, serde_yaml::to_value(entry)?);

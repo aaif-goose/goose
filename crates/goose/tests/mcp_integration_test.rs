@@ -182,6 +182,7 @@ fn stdio_fixture(name: &str, mode: Option<&str>, available_tools: &[&str]) -> Ex
         cwd: None,
         bundled: Some(false),
         available_tools: available_tools.iter().map(|s| s.to_string()).collect(),
+        max_response_size_mb: None,
     })
 }
 
@@ -200,6 +201,7 @@ fn http_fixture(name: &str, uri: &str) -> ExtensionConfig {
         scopes: vec![],
         bundled: Some(false),
         available_tools: vec![],
+        max_response_size_mb: None,
     })
 }
 
@@ -210,6 +212,7 @@ fn platform(name: &str) -> ExtensionConfig {
         display_name: Some(name.to_string()),
         bundled: Some(true),
         available_tools: vec![],
+        max_response_size_mb: None,
     }
 }
 
@@ -989,6 +992,7 @@ async fn test_replayed_session(
             cwd: None,
             bundled: Some(false),
             available_tools: vec![],
+            max_response_size_mb: None,
         });
 
     let temp_dir = tempfile::tempdir().unwrap();

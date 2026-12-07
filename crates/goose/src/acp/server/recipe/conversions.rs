@@ -295,6 +295,7 @@ fn extension_from_dto(dto: RecipeExtensionDto) -> Result<ExtensionConfig> {
             timeout,
             bundled,
             available_tools: available_tools.unwrap_or_default(),
+            max_response_size_mb: None,
         },
         RecipeExtensionDto::Platform {
             name,
@@ -308,6 +309,7 @@ fn extension_from_dto(dto: RecipeExtensionDto) -> Result<ExtensionConfig> {
             display_name,
             bundled,
             available_tools: available_tools.unwrap_or_default(),
+            max_response_size_mb: None,
         },
         RecipeExtensionDto::Stdio {
             name,
@@ -331,6 +333,7 @@ fn extension_from_dto(dto: RecipeExtensionDto) -> Result<ExtensionConfig> {
             cwd,
             bundled,
             available_tools: available_tools.unwrap_or_default(),
+            max_response_size_mb: None,
         }),
         RecipeExtensionDto::StreamableHttp {
             name,
@@ -360,6 +363,7 @@ fn extension_from_dto(dto: RecipeExtensionDto) -> Result<ExtensionConfig> {
             scopes,
             bundled,
             available_tools: available_tools.unwrap_or_default(),
+            max_response_size_mb: None,
         }),
     })
 }
@@ -373,6 +377,7 @@ fn extension_to_dto(extension: ExtensionConfig) -> Result<RecipeExtensionDto> {
             timeout,
             bundled,
             available_tools,
+            ..
         } => RecipeExtensionDto::Builtin {
             name,
             description: Some(description),
@@ -387,6 +392,7 @@ fn extension_to_dto(extension: ExtensionConfig) -> Result<RecipeExtensionDto> {
             display_name,
             bundled,
             available_tools,
+            ..
         } => RecipeExtensionDto::Platform {
             name,
             description: Some(description),
@@ -405,6 +411,7 @@ fn extension_to_dto(extension: ExtensionConfig) -> Result<RecipeExtensionDto> {
             cwd,
             bundled,
             available_tools,
+            ..
         }) => RecipeExtensionDto::Stdio {
             name,
             description: Some(description),
@@ -431,6 +438,7 @@ fn extension_to_dto(extension: ExtensionConfig) -> Result<RecipeExtensionDto> {
             scopes,
             bundled,
             available_tools,
+            ..
         }) => RecipeExtensionDto::StreamableHttp {
             name,
             description: Some(description),

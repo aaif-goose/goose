@@ -289,6 +289,7 @@ pub fn get_available_extensions() -> Vec<ExtensionConfig> {
             timeout: None,
             bundled: Some(true),
             available_tools: Vec::new(),
+            max_response_size_mb: None,
         })
         .chain(
             platform_definitions
@@ -299,9 +300,45 @@ pub fn get_available_extensions() -> Vec<ExtensionConfig> {
                     display_name: Some(definition.display_name.to_string()),
                     bundled: Some(true),
                     available_tools: Vec::new(),
+                    max_response_size_mb: None,
                 }),
         )
         .collect()
+}
+
+/// A per-extension response cap above this many megabytes is almost always a
+/// mistake: one tool result could then consume a huge slice of the context.
+const LARGE_RESPONSE_CAP_WARN_MB: u64 = 50;
+
+/// External (stdio/streamable_http) transports reject any single message larger
+/// than 16 MiB, so a per-extension cap above this cannot take effect.
+const EXTERNAL_MAX_RESPONSE_CAP_MB: u64 = 16;
+
+/// Advisory for a `max_response_size_mb` value that is easy to misread.
+/// `None` means the value looks intentional.
+fn response_cap_warning(name: &str, mb: u64, extension_type: Option<&str>) -> Option<String> {
+    if mb == 0 {
+        return Some(format!(
+            "'{name}': max_response_size_mb is 0, so every tool response spills to a file; \
+             remove the field to keep the global GOOSE_MAX_TOOL_RESPONSE_SIZE instead"
+        ));
+    }
+    let is_external = matches!(extension_type, Some("stdio") | Some("streamable_http"));
+    if is_external {
+        if mb > EXTERNAL_MAX_RESPONSE_CAP_MB {
+            return Some(format!(
+                "'{name}': max_response_size_mb is {mb} MB but values above \
+                 {EXTERNAL_MAX_RESPONSE_CAP_MB} have no effect because the transport rejects \
+                 larger messages"
+            ));
+        }
+    } else if mb > LARGE_RESPONSE_CAP_WARN_MB {
+        return Some(format!(
+            "'{name}': max_response_size_mb is {mb} MB; a single tool response could hold an \
+             enormous amount of context"
+        ));
+    }
+    None
 }
 
 pub fn get_warnings() -> Vec<String> {
@@ -325,6 +362,16 @@ pub fn get_warnings() -> Vec<String> {
                 "'{}': SSE is unsupported, migrate to streamable_http",
                 key
             ));
+        }
+        if let Some(mb) = extension
+            .get(serde_yaml::Value::String(
+                "max_response_size_mb".to_string(),
+            ))
+            .and_then(serde_yaml::Value::as_u64)
+        {
+            if let Some(warning) = response_cap_warning(key, mb, extension_type) {
+                warnings.push(warning);
+            }
         }
     }
     warnings
@@ -362,6 +409,33 @@ mod tests {
         assert_eq!(name_to_key("Test Client"), "testclient");
         assert_eq!(name_to_key("__cli__ent__"), "__cli__ent__");
         assert_eq!(name_to_key("client 🚀"), "client_");
+    }
+
+    #[test]
+    fn response_cap_warning_flags_values_the_transport_will_reject() {
+        // stdio/streamable_http reject any single message over 16 MiB.
+        let warn = response_cap_warning("ext", EXTERNAL_MAX_RESPONSE_CAP_MB + 1, Some("stdio"))
+            .expect("external cap above 16 MiB must warn");
+        assert!(warn.contains("values above 16 have no effect"));
+        assert!(
+            response_cap_warning("ext", EXTERNAL_MAX_RESPONSE_CAP_MB, Some("streamable_http"))
+                .is_none()
+        );
+        assert!(response_cap_warning("ext", 20, Some("streamable_http")).is_some());
+        // builtin/platform responses are in-process, so 20 MB is fine there.
+        assert!(response_cap_warning("ext", 20, Some("builtin")).is_none());
+        assert!(response_cap_warning("ext", 20, Some("platform")).is_none());
+    }
+
+    #[test]
+    fn response_cap_warning_flags_zero_and_oversized_values() {
+        let zero = response_cap_warning("ext", 0, Some("builtin")).expect("0 must warn");
+        assert!(zero.contains("max_response_size_mb is 0"));
+        assert!(
+            response_cap_warning("ext", LARGE_RESPONSE_CAP_WARN_MB + 1, Some("builtin")).is_some()
+        );
+        assert!(response_cap_warning("ext", LARGE_RESPONSE_CAP_WARN_MB, Some("builtin")).is_none());
+        assert!(response_cap_warning("ext", 20, Some("builtin")).is_none());
     }
 
     fn test_config(content: &str) -> (Config, NamedTempFile, NamedTempFile) {
@@ -423,6 +497,7 @@ mod tests {
                 timeout: None,
                 bundled: None,
                 available_tools: Vec::new(),
+                max_response_size_mb: None,
             },
         }
     }
@@ -435,6 +510,7 @@ mod tests {
             display_name: None,
             bundled: None,
             available_tools: Vec::new(),
+            max_response_size_mb: None,
         };
 
         let builtin = ExtensionConfig::Builtin {
@@ -444,6 +520,7 @@ mod tests {
             timeout: None,
             bundled: None,
             available_tools: Vec::new(),
+            max_response_size_mb: None,
         };
 
         assert!(!is_extension_available(&unknown_platform));
@@ -581,6 +658,7 @@ extensions:
                 cwd: None,
                 bundled: None,
                 available_tools: vec!["run".to_string()],
+                max_response_size_mb: None,
             }),
         };
         let key = saved.config.key();

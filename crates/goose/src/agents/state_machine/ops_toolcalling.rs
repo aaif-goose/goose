@@ -121,10 +121,16 @@ pub(super) fn tool_span(tool_name: &str, tool_call_id: &str, session_id: &str) -
     )
 }
 
-fn with_telemetry(result: ToolCallResult, span: tracing::Span) -> ToolCallResult {
+fn with_telemetry(
+    result: ToolCallResult,
+    span: tracing::Span,
+    response_limit: Option<usize>,
+) -> ToolCallResult {
     let future = async move {
-        let result =
-            crate::agents::large_response_handler::process_tool_response(result.result.await);
+        let result = crate::agents::large_response_handler::process_tool_response_with_limit(
+            result.result.await,
+            response_limit,
+        );
         crate::agents::gen_ai_telemetry::record_tool_result(&tracing::Span::current(), &result);
         match &result {
             Ok(result) if result.is_error == Some(true) => {
@@ -243,8 +249,13 @@ impl ExtensionSource<Session, ExtensionConfig> for GooseExtensions {
         session: &Session,
         request: &ToolRequest,
         result: ToolCallResult,
+        response_limit: Option<usize>,
     ) -> ToolCallResult {
-        traced(session, request, result)
+        traced(session, request, result, response_limit)
+    }
+
+    fn extension_response_limit(&self, lease: &McpLease, extension: Option<&str>) -> Option<usize> {
+        extension_response_limit(lease, extension)
     }
 
     async fn prompt_parts(
@@ -295,6 +306,7 @@ pub(super) fn traced(
     session: &Session,
     request: &ToolRequest,
     result: ToolCallResult,
+    response_limit: Option<usize>,
 ) -> ToolCallResult {
     let tool_call = request
         .tool_call
@@ -302,7 +314,7 @@ pub(super) fn traced(
         .expect("selected calls are parsed");
     let span = tool_span(&tool_call.name, &request.id, &session.id);
     crate::agents::gen_ai_telemetry::record_tool_arguments(&span, tool_call);
-    with_telemetry(result, span)
+    with_telemetry(result, span, response_limit)
 }
 
 /// Whether MCP tools are listed in the prompt instead of advertised, until
@@ -601,6 +613,50 @@ pub(super) fn extension_prompt_parts(
     parts
 }
 
+/// The response cap configured for `extension`, in bytes.
+///
+/// Matching goes through `name_to_key`, so a tool owner and its config agree
+/// even when they differ in case or spacing. `None` means the extension is
+/// unknown or configures no cap, so the caller keeps the global threshold.
+pub(super) fn limit_for_extension(
+    configs: &[ExtensionConfig],
+    extension: Option<&str>,
+) -> Option<usize> {
+    let owner_key = crate::agents::extension_config::name_to_key(extension?);
+    configs
+        .iter()
+        .find(|config| crate::agents::extension_config::name_to_key(&config.name()) == owner_key)
+        .and_then(|config| config.max_response_size_bytes())
+}
+
+/// Maps advertised tool names to their owning extension's response cap, in bytes.
+///
+/// A tool is absent when its owner is unknown or the extension configures no
+/// cap, so callers fall back to the global threshold instead of failing.
+pub(super) fn response_limits(
+    tools: &[Tool],
+    configs: &[ExtensionConfig],
+) -> std::collections::HashMap<String, usize> {
+    tools
+        .iter()
+        .filter_map(|tool| {
+            let owner = crate::agents::extension_runtime::get_tool_owner(tool)?;
+            let limit = limit_for_extension(configs, Some(owner.as_str()))?;
+            Some((tool.name.to_string(), limit))
+        })
+        .collect()
+}
+
+/// The response cap configured by `extension`, if any. Unknown extensions and
+/// extensions without a cap return `None` so the global default is kept.
+///
+/// This is a thin lease wrapper around [`limit_for_extension`]; the lookup
+/// itself is exercised by the `response_limits` tests, so no separate
+/// `McpLease` fixture is needed (its constructor is `pub(super)`).
+pub(super) fn extension_response_limit(lease: &McpLease, extension: Option<&str>) -> Option<usize> {
+    limit_for_extension(&lease.configs(), extension)
+}
+
 pub(super) struct ToolExecution {
     batch: ToolCallBatch,
 }
@@ -629,11 +685,17 @@ impl ToolExecution {
         calls: Vec<(ToolRequest, ToolCallResult)>,
         session: &Session,
         emit: &Emitter,
+        limits: &std::collections::HashMap<String, usize>,
     ) -> Result<OperationResult<GooseEffect>> {
         let calls = calls
             .into_iter()
             .map(|(request, result)| {
-                let result = traced(session, &request, result);
+                let limit = request
+                    .tool_call
+                    .as_ref()
+                    .ok()
+                    .and_then(|call| limits.get(&*call.name).copied());
+                let result = traced(session, &request, result, limit);
                 (request, result)
             })
             .collect();
@@ -646,6 +708,208 @@ impl ToolExecution {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn large_response_request() -> (Session, ToolRequest) {
+        let request = ToolRequest {
+            id: "req-large-response".to_string(),
+            tool_call: Ok(rmcp::model::CallToolRequestParams::new("todos")),
+            metadata: None,
+            tool_meta: None,
+        };
+        (Session::default(), request)
+    }
+
+    fn tool_result(payload: String) -> ToolCallResult {
+        ToolCallResult::from(Ok(CallToolResult::success(vec![ContentBlock::text(
+            payload,
+        )])))
+    }
+
+    fn spilled_path(text: &str) -> Option<std::path::PathBuf> {
+        text.rsplit_once(": ")
+            .map(|(_, path)| std::path::PathBuf::from(path.trim()))
+    }
+
+    #[tokio::test]
+    async fn traced_spills_when_the_response_exceeds_the_owner_limit() {
+        let (session, request) = large_response_request();
+        let payload = "a".repeat(2 * 1024 * 1024);
+        let expected_len = payload.len();
+
+        let traced_result = traced(&session, &request, tool_result(payload), Some(1024 * 1024));
+        let processed = traced_result.result.await.unwrap();
+
+        let text = processed.content[0]
+            .as_text()
+            .expect("expected text content")
+            .text
+            .clone();
+        assert!(text.contains("characters"), "got: {text}");
+        assert!(text.contains(&expected_len.to_string()), "got: {text}");
+        assert!(text.len() < 1000, "payload should be replaced by a pointer");
+
+        let path = spilled_path(&text).expect("spill message should contain a file path");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn traced_keeps_the_response_inline_below_the_owner_limit() {
+        let (session, request) = large_response_request();
+        // Larger than the global 200 KB default, so staying inline proves the
+        // per-extension cap replaced it.
+        let payload = "a".repeat(400 * 1024);
+
+        let traced_result = traced(
+            &session,
+            &request,
+            tool_result(payload.clone()),
+            Some(1024 * 1024),
+        );
+        let processed = traced_result.result.await.unwrap();
+
+        let text = &processed.content[0]
+            .as_text()
+            .expect("expected text content")
+            .text;
+        assert_eq!(text, &payload);
+    }
+
+    #[tokio::test]
+    async fn traced_falls_back_to_the_global_limit_without_a_configured_cap() {
+        let (session, request) = large_response_request();
+        let payload = "a".repeat(2 * 1024 * 1024);
+
+        let traced_result = traced(&session, &request, tool_result(payload), None);
+        let processed = traced_result.result.await.unwrap();
+
+        let text = processed.content[0]
+            .as_text()
+            .expect("expected text content")
+            .text
+            .clone();
+        assert!(text.contains("characters"), "got: {text}");
+        let path = spilled_path(&text).expect("spill message should contain a file path");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn response_limits_follow_tool_owner_and_skip_unknown_owners() {
+        let make = |name: &str, meta: Option<serde_json::Value>| {
+            let tool = Tool::new(
+                name.to_string(),
+                "description",
+                rmcp::model::JsonObject::new(),
+            );
+            match meta {
+                Some(meta) => {
+                    tool.with_meta(rmcp::model::MetaObject(meta.as_object().unwrap().clone()))
+                }
+                None => tool,
+            }
+        };
+        let tools = vec![
+            make("todos", Some(json!({"goose_extension": "todo"}))),
+            make("orphan", None),
+            make(
+                "other",
+                Some(json!({"goose_extension": "unknown_extension"})),
+            ),
+        ];
+        let configs = vec![ExtensionConfig::Builtin {
+            name: "todo".into(),
+            description: String::new(),
+            display_name: None,
+            timeout: None,
+            bundled: None,
+            available_tools: Vec::new(),
+            max_response_size_mb: Some(2),
+        }];
+
+        let limits = response_limits(&tools, &configs);
+
+        assert_eq!(limits.get("todos"), Some(&(2 * 1024 * 1024)));
+        assert!(!limits.contains_key("orphan"));
+        assert!(!limits.contains_key("other"));
+    }
+
+    #[test]
+    fn response_limits_read_the_cap_from_external_transport_configs() {
+        let make = |name: &str, extension: &str| {
+            Tool::new(
+                name.to_string(),
+                "description",
+                rmcp::model::JsonObject::new(),
+            )
+            .with_meta(rmcp::model::MetaObject(
+                json!({"goose_extension": extension})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ))
+        };
+        let tools = vec![
+            make("todos", "external-mcp"),
+            make("normalized", "External-MCP"),
+            make("decoy", "external-mcp-extra"),
+            make("uncapped", "uncapped-mcp"),
+        ];
+        let configs = vec![
+            ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
+                name: "external-mcp".into(),
+                description: String::new(),
+                cmd: "npx".into(),
+                args: Vec::new(),
+                envs: Default::default(),
+                env_keys: Vec::new(),
+                timeout: None,
+                cwd: None,
+                bundled: None,
+                available_tools: Vec::new(),
+                max_response_size_mb: Some(20),
+            }),
+            ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
+                name: "uncapped-mcp".into(),
+                description: String::new(),
+                cmd: "npx".into(),
+                args: Vec::new(),
+                envs: Default::default(),
+                env_keys: Vec::new(),
+                timeout: None,
+                cwd: None,
+                bundled: None,
+                available_tools: Vec::new(),
+                max_response_size_mb: None,
+            }),
+        ];
+
+        let limits = response_limits(&tools, &configs);
+
+        assert_eq!(limits.get("todos"), Some(&(20 * 1024 * 1024)));
+        assert_eq!(limits.get("normalized"), Some(&(20 * 1024 * 1024)));
+        assert!(!limits.contains_key("decoy"));
+        assert!(!limits.contains_key("uncapped"));
+    }
+
+    #[test]
+    fn limit_for_extension_returns_none_for_unset_and_unknown_extensions() {
+        let configs = vec![ExtensionConfig::Builtin {
+            name: "todo".into(),
+            description: String::new(),
+            display_name: None,
+            timeout: None,
+            bundled: None,
+            available_tools: Vec::new(),
+            max_response_size_mb: Some(2),
+        }];
+
+        assert_eq!(limit_for_extension(&configs, None), None);
+        assert_eq!(
+            limit_for_extension(&configs, Some("todo")),
+            Some(2 * 1024 * 1024)
+        );
+        assert_eq!(limit_for_extension(&configs, Some("missing")), None);
+    }
 
     #[test]
     fn extension_prompt_parts_render_one_block_per_extension() {
