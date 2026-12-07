@@ -277,7 +277,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
- "parking_lot",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "windows-sys 0.61.2",
  "x11rb",
@@ -1680,7 +1680,7 @@ dependencies = [
  "num_cpus",
  "objc2-foundation",
  "objc2-metal",
- "parking_lot",
+ "parking_lot 0.12.5",
  "rand 0.9.5",
  "rand_distr",
  "rayon",
@@ -2392,7 +2392,7 @@ dependencies = [
  "document-features",
  "filedescriptor",
  "mio",
- "parking_lot",
+ "parking_lot 0.12.5",
  "rustix",
  "signal-hook",
  "signal-hook-mio",
@@ -2613,9 +2613,9 @@ dependencies = [
  "cfg-if",
  "crossbeam-utils",
  "hashbrown 0.14.5",
- "lock_api",
+ "lock_api 0.4.14",
  "once_cell",
- "parking_lot_core",
+ "parking_lot_core 0.9.12",
 ]
 
 [[package]]
@@ -3597,8 +3597,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d930c203dd0b6ff06e0201a4a2fe9149b43c684fd4420555b26d21b1a02956f"
 dependencies = [
  "futures-core",
- "lock_api",
- "parking_lot",
+ "lock_api 0.4.14",
+ "parking_lot 0.12.5",
 ]
 
 [[package]]
@@ -4019,7 +4019,7 @@ dependencies = [
  "keyring",
  "libc",
  "lru 0.19.2",
- "minijinja",
+ "minijinja 2.24.0",
  "mockall",
  "nanoid",
  "ntapi",
@@ -5341,34 +5341,6 @@ dependencies = [
 
 [[package]]
 name = "jsonschema"
-version = "0.52.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93e842fa72fd1e50ca4676a527641c13f5ee0d423ac699bfe1cd2afa3a4fdbac"
-dependencies = [
- "ahash",
- "bytecount",
- "data-encoding",
- "email_address",
- "fancy-regex 0.19.2",
- "fraction",
- "getrandom 0.3.4",
- "itoa",
- "jsonschema-regex 0.52.1",
- "jsonschema-value 0.52.1",
- "num-cmp",
- "num-traits",
- "percent-encoding",
- "referencing 0.52.1",
- "regex",
- "serde",
- "serde_json",
- "strum 0.28.0",
- "unicode-general-category",
- "uuid-simd",
-]
-
-[[package]]
-name = "jsonschema"
 version = "0.62.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4c5400a8dc340fa3ed743068cf8f3c1719f4f71e1260115dffc64da6bf339135"
@@ -5396,12 +5368,32 @@ dependencies = [
 ]
 
 [[package]]
-name = "jsonschema-regex"
-version = "0.52.1"
+name = "jsonschema"
+version = "0.64.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5d90ea83fa606c96f0b4737ecedf1fa6b624272022edc42039565f8d8af0b78"
+checksum = "c6721332ada72b7f5856796590e1b2f99983663135c59dd8e151989f4d7ecdb3"
 dependencies = [
- "regex-syntax",
+ "ahash",
+ "bytecount",
+ "data-encoding",
+ "email_address",
+ "fancy-regex 0.20.2",
+ "getrandom 0.3.4",
+ "itoa",
+ "jsonschema-regex 0.64.1",
+ "jsonschema-value 0.64.1",
+ "num-bigint 0.4.8",
+ "num-cmp",
+ "num-integer",
+ "num-traits",
+ "percent-encoding",
+ "referencing 0.64.1",
+ "regex",
+ "serde",
+ "serde_json",
+ "strum 0.28.0",
+ "unicode-general-category",
+ "uuid-simd",
 ]
 
 [[package]]
@@ -5414,18 +5406,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "jsonschema-value"
-version = "0.52.1"
+name = "jsonschema-regex"
+version = "0.64.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da4ab4cbe58181a117d8c3582844ce20b07184319b51ba6d756596c1c451aebc"
+checksum = "8d513bd86526493cd60c1ff718e3d648289fb4f95e47f897bbecb1cae42d4ff2"
 dependencies = [
- "ahash",
- "bytecount",
- "fraction",
- "num-cmp",
- "num-traits",
- "serde_json",
- "zmij",
+ "regex-syntax",
 ]
 
 [[package]]
@@ -5437,6 +5423,22 @@ dependencies = [
  "ahash",
  "bytecount",
  "fraction",
+ "getrandom 0.3.4",
+ "memchr",
+ "num-cmp",
+ "num-traits",
+ "serde_json",
+ "zmij",
+]
+
+[[package]]
+name = "jsonschema-value"
+version = "0.64.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "74afb691bf8e8dbd9b4aba7734be50012862ac330497c0d77df58509d48963db"
+dependencies = [
+ "ahash",
+ "bytecount",
  "getrandom 0.3.4",
  "memchr",
  "num-cmp",
@@ -5598,6 +5600,15 @@ name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
+dependencies = [
+ "scopeguard",
+]
+
+[[package]]
+name = "lock_api"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65d91b22da179613dcf4d6ec8349563f52a363f6849e03b00dd0a185ec4a59af"
 dependencies = [
  "scopeguard",
 ]
@@ -5788,20 +5799,27 @@ version = "2.24.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "86886cf6dbf4e614b19c9a1eec9775f021869d7eadde0fc73921a81b90c9b4c9"
 dependencies = [
- "indexmap 2.14.2",
  "memo-map",
  "serde",
- "serde_json",
+]
+
+[[package]]
+name = "minijinja"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "509eeb2603a84eccabb4d75f6ec8ba23b46bbf441aaeb863d6b83a5887fd51e4"
+dependencies = [
+ "indexmap 2.14.2",
+ "serde",
 ]
 
 [[package]]
 name = "minijinja-contrib"
-version = "2.24.0"
+version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd3e5f077bc2379f0f7d911e7cfdd921114ed99fc884533dca502944cb355b11"
+checksum = "64b62a39daf92d02b89f7888ab57f08d15d22dab862e5c95353253f91e9344f0"
 dependencies = [
- "minijinja",
- "serde",
+ "minijinja 3.1.0",
 ]
 
 [[package]]
@@ -6611,7 +6629,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "include_dir",
- "minijinja",
+ "minijinja 2.24.0",
  "oi-kit-provider-types",
  "rmcp",
  "serde",
@@ -6634,12 +6652,12 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference"
-version = "0.2.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7717169a2109d0b8afdda3db2c3be590744bf14a9aeb893feda32f6d39e3939"
+checksum = "8cd7e6120471046d58f960a90d550f44b7a07aa430d022ff83ac2eeb554a9d2e"
 dependencies = [
  "anyhow",
- "jsonschema 0.52.1",
+ "jsonschema 0.64.1",
  "llguidance",
  "oi-kit-inference-architectures",
  "oi-kit-inference-backend-candle",
@@ -6661,10 +6679,12 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-architectures"
-version = "0.2.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eed28b39c6beac9f6da7bf22c111fd0d0b5cb2f319f53d216ff0b370b5c3da90"
+checksum = "6dc84f198daf8460522b297421f496e6258f2041c552a404791f929a608d3eaf"
 dependencies = [
+ "aho-corasick",
+ "bytemuck",
  "chrono",
  "half",
  "oi-kit-inference-checkpoint",
@@ -6685,9 +6705,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-backend-candle"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "758f41222e16d666229944335b826418af2d96364764a0cf793e6291981b66c5"
+checksum = "a13fc22be743720a73e19d454a5e564390d9e943e131a72a4951cdf9237a25c4"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -6697,16 +6717,16 @@ dependencies = [
  "oi-kit-inference-gguf",
  "oi-kit-inference-nn",
  "rayon",
- "rustfft",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "oi-kit-inference-backend-mlx"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2994f8cb1ef0c81bc06d1d2db02fbc32306464e620a25c77d8d34961bc4fba24"
+checksum = "2142ac03cdbb2c3481ab402053a7cc3382912e5e1e47722ab5c186cdf2341501"
 dependencies = [
+ "bytemuck",
  "half",
  "oi-kit-inference-backend-mlx-macros",
  "oi-kit-inference-checkpoint",
@@ -6726,9 +6746,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-backend-mlx-macros"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e5dd1f4e1eaf794a43ec81404510ad9007c17f985cf087544db7c73202237b6"
+checksum = "03d38d6dd190a55def0ab52e477ca4070e4b7d6a14b554d619bf6a82cd0d4be4"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6737,12 +6757,14 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-checkpoint"
-version = "0.1.1"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc2d927ae5bd25a4699e868c6be9d4a57377d26a7967b4a793000972f4318547"
+checksum = "c6ecbbf5d89c920f7f8d4225cd3f43e88474e1e444e0d56e382680f482ffabe9"
 dependencies = [
  "half",
+ "oi-kit-inference-failure",
  "oi-kit-inference-gguf",
+ "rayon",
  "safetensors",
  "serde",
  "serde_json",
@@ -6752,9 +6774,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-codec"
-version = "0.2.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ad58f69b3f97833c4033f8018705b9ace46fc1731f3e0bc1096bb06f58ea3fb"
+checksum = "3b97e8d846455974073995e47cc91cb1698a74acf8222242b80736692bd11123"
 dependencies = [
  "oi-kit-inference-checkpoint",
  "oi-kit-inference-core",
@@ -6769,27 +6791,33 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-core"
-version = "0.2.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e43ea5f1390a653efcf1ce392f0b01bdf1cfd84a210b29c3b0b9378b0a9b79a"
+checksum = "47536347ade073709109170d818e13cf1771e2b7ca44380517879dcbfaf61798"
 dependencies = [
  "oi-kit-inference-checkpoint",
  "oi-kit-inference-gguf",
  "oi-kit-inference-nn",
- "rand 0.9.5",
- "rand_chacha 0.9.0",
+ "rand 0.10.4",
+ "rand_chacha 0.10.0",
  "serde",
  "serde_json",
  "sha2 0.11.1",
- "sysinfo",
+ "sysinfo 0.40.5",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "oi-kit-inference-gguf"
+name = "oi-kit-inference-failure"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22b8badd4ed29239ac886d86d2b265973d2c4b0cda112efdbae20ca75209ffea"
+checksum = "1c64287aa7a6402b0a346b6220c2e5e9081a65d921704a125f39625651b6a5f1"
+
+[[package]]
+name = "oi-kit-inference-gguf"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85c039b6b8684395c7abbfe8366e3b8a3447d0547f8616413e0319d4dde80ca7"
 dependencies = [
  "half",
  "thiserror 2.0.21",
@@ -6797,9 +6825,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-media"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be88b11b504a76577899bf52b7422011441f267b31964c27824dd61b474e1fce"
+checksum = "991283d2944b2cf3add801ee89b4ee85c21d9a15333603a53c4dd78f67411886"
 dependencies = [
  "image 0.25.10",
  "oi-kit-inference-core",
@@ -6808,23 +6836,25 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-nn"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07edbbc955d88dd0c4477f621c1d29dabc5afee698d145b1ebebf8e008cf0e36"
+checksum = "eff302f9c55b8791e9441bfc183d9de431bfe4c30640158a441e6e0ca2eef344"
 dependencies = [
  "half",
  "libm",
  "oi-kit-inference-checkpoint",
+ "oi-kit-inference-failure",
  "oi-kit-inference-gguf",
  "oi-kit-inference-nn-macros",
+ "rustfft",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "oi-kit-inference-nn-macros"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b583a3d2af869bd774a8109e6d2dc28a0e77eed7a2ef1caf1e9381912f749363"
+checksum = "c6f46fd6b684000e11ad01124a3e4a85da7fc8aa0cf5c6fd21417c2ea0f0ffce"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6833,9 +6863,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-runtime"
-version = "0.2.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4d9a9f6c6d522c35c25018cf6f94ead96a3c532ed83bcb794602a18e16a50c6"
+checksum = "785457c43869a71d75ab911f3882d964dec0fab16814143dc9071ed6d8aded28"
 dependencies = [
  "oi-kit-inference-checkpoint",
  "oi-kit-inference-core",
@@ -6850,13 +6880,13 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-text"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f90c6bba537bbf1f06d5af7b88aadd0f231773cfe8d0dd23e570477731e3a26"
+checksum = "672a04d11b5c0f51a14f7b8a38c28de0e684422523ca4dafc3d5a545f621294e"
 dependencies = [
  "base64 0.23.1",
  "chrono",
- "minijinja",
+ "minijinja 3.1.0",
  "minijinja-contrib",
  "oi-kit-inference-gguf",
  "serde",
@@ -7237,8 +7267,18 @@ version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
 dependencies = [
- "lock_api",
- "parking_lot_core",
+ "lock_api 0.4.14",
+ "parking_lot_core 0.9.12",
+]
+
+[[package]]
+name = "parking_lot"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9cf937ca4e1d0b7578784559063422fc39ae7c5a00f02471f2614d5486fd226"
+dependencies = [
+ "lock_api 0.5.0",
+ "parking_lot_core 0.10.0",
 ]
 
 [[package]]
@@ -7249,7 +7289,19 @@ checksum = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
 dependencies = [
  "cfg-if",
  "libc",
- "redox_syscall",
+ "redox_syscall 0.5.18",
+ "smallvec",
+ "windows-link",
+]
+
+[[package]]
+name = "parking_lot_core"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cfff060068cc18aa7815010fcaf80c68c7fb9e85fc7f5c0f9bf142c21d19826"
+dependencies = [
+ "libc",
+ "redox_syscall 0.9.5",
  "smallvec",
  "windows-link",
 ]
@@ -7923,6 +7975,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rand_chacha"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e6af7f3e25ded52c41df4e0b1af2d047e45896c2f3281792ed68a1c243daedb"
+dependencies = [
+ "ppv-lite86",
+ "rand_core 0.10.1",
+]
+
+[[package]]
 name = "rand_core"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8051,6 +8113,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "redox_syscall"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
+dependencies = [
+ "bitflags 2.13.2",
+]
+
+[[package]]
 name = "redox_users"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8083,23 +8154,6 @@ dependencies = [
 
 [[package]]
 name = "referencing"
-version = "0.52.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d38a014525040cdc9893361b7419bcf1f43b7ba7055eabaf6d91d6b75caa8b3f"
-dependencies = [
- "ahash",
- "fluent-uri",
- "getrandom 0.3.4",
- "hashbrown 0.17.1",
- "itoa",
- "micromap",
- "parking_lot",
- "percent-encoding",
- "serde_json",
-]
-
-[[package]]
-name = "referencing"
 version = "0.62.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5658eec40ff1065debe70c744f3c36accc3b41566359e098942a101e30d0029e"
@@ -8110,7 +8164,24 @@ dependencies = [
  "hashbrown 0.17.1",
  "itoa",
  "micromap",
- "parking_lot",
+ "parking_lot 0.12.5",
+ "percent-encoding",
+ "serde_json",
+]
+
+[[package]]
+name = "referencing"
+version = "0.64.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eaa17476671ba3b2a03813bd53e8bc71bfa749a617abf5ab6f7fbdbbd6bbae63"
+dependencies = [
+ "ahash",
+ "fluent-uri",
+ "getrandom 0.3.4",
+ "hashbrown 0.17.1",
+ "itoa",
+ "micromap",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "serde_json",
 ]
@@ -8566,9 +8637,9 @@ checksum = "3944826ff8fa8093089aba3acb4ef44b9446a99a16f3bf4e74af3f77d340ab7d"
 
 [[package]]
 name = "safemlx"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d1eeb5fd799cc94adc58867cd11c7892f267061e180925a797d99e39f47e688"
+checksum = "780a97d0eee25b6716c09959b1b85e127e16e9b3adda395f510d9be64848a970"
 dependencies = [
  "bytemuck",
  "half",
@@ -8576,7 +8647,8 @@ dependencies = [
  "num-complex",
  "num-traits",
  "num_enum",
- "parking_lot",
+ "oi-kit-inference-failure",
+ "parking_lot 0.13.0",
  "paste",
  "safemlx-internal-macros",
  "safemlx-sys",
@@ -8588,9 +8660,9 @@ dependencies = [
 
 [[package]]
 name = "safemlx-internal-macros"
-version = "0.2.0"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb7bbf604fa6bcd0768ef7e3d5982b8821bf993263fbe351b935fa6b4673d80b"
+checksum = "5b1e1577793395728f2b609e0fb4f5794d4d7f3de642a77ff28bbdd0abba5ae3"
 dependencies = [
  "itertools 0.15.0",
  "proc-macro2",
@@ -8600,9 +8672,9 @@ dependencies = [
 
 [[package]]
 name = "safemlx-sys"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "abcb15c2c2ca7b70bc9537a2c02670d1df368103bcb241b0ca5b9c8c7009a1b7"
+checksum = "b65b908fadb060508d689971c551777c308edb66895ecc164e251e0afa112238"
 dependencies = [
  "cmake",
 ]
@@ -8974,7 +9046,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6df5ed973ad8d834e09f824f9e9f449af6b9a3745f78dec7cc752770bd3bf11"
 dependencies = [
  "once_cell",
- "parking_lot",
+ "parking_lot 0.12.5",
  "serial_test_derive",
 ]
 
@@ -9357,7 +9429,7 @@ dependencies = [
  "aws-smithy-runtime-api",
  "aws-smithy-types",
  "http 1.5.0",
- "parking_lot",
+ "parking_lot 0.12.5",
  "reqwest",
 ]
 
@@ -9400,7 +9472,7 @@ version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 dependencies = [
- "lock_api",
+ "lock_api 0.4.14",
 ]
 
 [[package]]
@@ -10002,6 +10074,20 @@ name = "sysinfo"
 version = "0.38.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92ab6a2f8bfe508deb3c6406578252e491d299cbbf3bc0529ecc3313aee4a52f"
+dependencies = [
+ "libc",
+ "memchr",
+ "ntapi",
+ "objc2-core-foundation",
+ "objc2-io-kit",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "sysinfo"
+version = "0.40.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ebe31c61260d7bc4bfc204a2d096c428a4c9ef59ca48bfa693d17fec4f129ad"
 dependencies = [
  "libc",
  "memchr",
@@ -12389,7 +12475,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shellexpand",
- "sysinfo",
+ "sysinfo 0.38.4",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
