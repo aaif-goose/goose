@@ -1268,7 +1268,44 @@ impl AcpConnection {
                         })
                 });
 
-        Ok(CanonicalModelInfoResponse { model_info })
+        let reasoning_efforts = if req.include_reasoning_efforts
+            && declarative_providers::load_provider(&req.provider)
+                .ok()
+                .is_some_and(|loaded| {
+                    loaded.config.engine == oi_kit_providers::declarative::ProviderEngine::OpenAI
+                        && oi_kit_providers::openai::OpenAiProvider::is_responses_path(
+                            loaded
+                                .config
+                                .base_path
+                                .as_deref()
+                                .unwrap_or(&loaded.config.base_url),
+                        )
+                }) {
+            match self.create_provider(&req.provider).await {
+                Ok(provider) => {
+                    provider
+                        .responses_reasoning_efforts(&req.model)
+                        .await
+                        .map(|efforts| {
+                            efforts
+                                .into_iter()
+                                .map(|effort| {
+                                    oi_kit_providers::thinking::ThinkingEffort::from(effort)
+                                        .to_string()
+                                })
+                                .collect()
+                        })
+                }
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+
+        Ok(CanonicalModelInfoResponse {
+            model_info,
+            reasoning_efforts,
+        })
     }
 }
 

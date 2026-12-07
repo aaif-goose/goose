@@ -2501,7 +2501,11 @@ impl AcpConnection {
             &current_model_config,
             session_provider_selection(&session),
             provider_options,
-            &provider.thinking_effort_support(),
+            &super::response_builder::provider_thinking_effort_support(
+                provider.as_ref(),
+                &current_model_config,
+            )
+            .await,
         );
         let notification = SessionNotification::new(
             session_id.clone(),

@@ -16,6 +16,7 @@ import { Input } from '../../../ui/input';
 import { Select } from '../../../ui/Select';
 import {
   acpListProviderDetails,
+  acpGetModelReasoningEfforts,
   acpReadThinkingEffort,
   acpSaveThinkingEffort,
 } from '../../../../acp/providers';
@@ -311,13 +312,27 @@ export const SwitchModelModal = ({
   const reasoningRequestId = useRef(0);
   const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffort | null>(null);
   const [selectedModelReasoning, setSelectedModelReasoning] = useState<boolean | null>(null);
+  const [modelEfforts, setModelEfforts] = useState<string[] | null>(null);
 
   const modelReasoning = selectedModelReasoning ?? selectedPredefinedModel?.reasoning;
-  const showThinkingControl = modelReasoning === true;
+  const effortOptions =
+    modelEfforts === null
+      ? THINKING_EFFORT_OPTIONS
+      : THINKING_EFFORT_OPTIONS.filter((option) => modelEfforts.includes(option.value));
+  const showThinkingControl =
+    modelEfforts === null ? modelReasoning === true : effortOptions.length > 0;
+  const selectedEffort =
+    effortOptions.find((option) => option.value === (thinkingEffort ?? 'off')) ?? effortOptions[0];
   const resolveSelectedModelReasoning = useCallback(
     (providerName: string, modelName: string, fallback?: boolean) => {
       const requestId = ++reasoningRequestId.current;
       setSelectedModelReasoning(fallback ?? null);
+      setModelEfforts(null);
+      acpGetModelReasoningEfforts(providerName, modelName)
+        .catch(() => null)
+        .then((efforts) => {
+          if (requestId === reasoningRequestId.current) setModelEfforts(efforts);
+        });
       fetchModelReasoning(providerName, modelName, fallback).then((reasoning) => {
         if (requestId === reasoningRequestId.current) {
           setSelectedModelReasoning(reasoning);
@@ -412,11 +427,17 @@ export const SwitchModelModal = ({
       }
       modelObj = {
         ...modelObj,
-        reasoning: selectedModelReasoning ?? modelObj.reasoning,
+        reasoning:
+          modelEfforts === null
+            ? (selectedModelReasoning ?? modelObj.reasoning)
+            : modelEfforts.length > 0,
       };
 
-      if (showThinkingControl) {
-        const effort = thinkingEffort ?? modelObj.request_params?.thinking_effort ?? 'off';
+      if (showThinkingControl && selectedEffort) {
+        const effort =
+          modelEfforts === null
+            ? (thinkingEffort ?? modelObj.request_params?.thinking_effort ?? 'off')
+            : selectedEffort.value;
         modelObj = {
           ...modelObj,
           request_params: { ...modelObj.request_params, thinking_effort: effort },
@@ -648,6 +669,8 @@ export const SwitchModelModal = ({
       reasoning?: boolean;
     } | null;
     if (selectedOption?.value === 'custom') {
+      reasoningRequestId.current += 1;
+      setModelEfforts(null);
       setIsCustomModel(true);
       setModel('');
       setProvider(selectedOption.provider);
@@ -655,6 +678,8 @@ export const SwitchModelModal = ({
       setUserClearedModel(false);
     } else if (selectedOption === null) {
       // User cleared the selection
+      reasoningRequestId.current += 1;
+      setModelEfforts(null);
       setIsCustomModel(false);
       setModel('');
       setSelectedModelReasoning(null);
@@ -670,6 +695,8 @@ export const SwitchModelModal = ({
           selectedOption.reasoning
         );
       } else {
+        reasoningRequestId.current += 1;
+        setModelEfforts(null);
         setSelectedModelReasoning(selectedOption?.reasoning ?? null);
       }
       setUserClearedModel(false);
@@ -728,8 +755,8 @@ export const SwitchModelModal = ({
         {intl.formatMessage(i18n.thinkingEffort)}
       </label>
       <Select
-        options={THINKING_EFFORT_OPTIONS}
-        value={THINKING_EFFORT_OPTIONS.find((o) => o.value === (thinkingEffort ?? 'off'))}
+        options={effortOptions}
+        value={selectedEffort}
         onChange={(newValue: unknown) => {
           const option = newValue as { value: ThinkingEffort; label: string } | null;
           setThinkingEffort(option?.value || 'off');

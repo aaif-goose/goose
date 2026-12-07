@@ -1478,6 +1478,18 @@ impl StateMachineServices {
                 "Invalid thinking effort: {effort}"
             )))
         })?;
+        if let Some(supported) = current_provider
+            .responses_reasoning_efforts(&model_config.model_name)
+            .await
+        {
+            if !supported.contains(&effort.into()) {
+                return Err(ProviderError::InvalidValue(format!(
+                    "Thinking effort '{effort}' is unavailable for {}",
+                    model_config.model_name
+                ))
+                .into());
+            }
+        }
         let provider_name = current_provider.get_name().to_string();
         self.switch_provider(
             session_id,

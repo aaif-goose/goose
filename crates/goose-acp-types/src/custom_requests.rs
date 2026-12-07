@@ -1139,6 +1139,9 @@ pub struct CanonicalModelInfoDto {
 pub struct CanonicalModelInfoRequest {
     pub provider: String,
     pub model: String,
+    /// Resolve live custom Responses effort options when the client needs a picker.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_reasoning_efforts: bool,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
@@ -1146,6 +1149,9 @@ pub struct CanonicalModelInfoRequest {
 pub struct CanonicalModelInfoResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_info: Option<CanonicalModelInfoDto>,
+    /// Goose selector values for a custom Responses model, in display order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_efforts: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]

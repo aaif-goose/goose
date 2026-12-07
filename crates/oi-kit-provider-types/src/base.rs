@@ -272,6 +272,9 @@ pub struct ModelInfo {
     /// Whether this model supports reasoning/thinking controls
     #[serde(default)]
     pub reasoning: bool,
+    /// Explicit Open Responses effort values for a custom model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub responses_reasoning_efforts: Option<Vec<crate::thinking::ResponsesReasoningEffort>>,
     /// Whether this model accepts image input; when set, overrides canonical detection
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_vision: Option<bool>,
@@ -295,6 +298,7 @@ impl ModelInfo {
             currency: None,
             supports_cache_control: None,
             reasoning: false,
+            responses_reasoning_efforts: None,
             supports_vision: None,
             thinking_preservation_format: None,
             request_params: None,
@@ -334,6 +338,7 @@ impl ModelInfo {
             currency: Some("$".to_string()),
             supports_cache_control: None,
             reasoning: false,
+            responses_reasoning_efforts: None,
             supports_vision: None,
             thinking_preservation_format: None,
             request_params: None,
@@ -387,6 +392,7 @@ pub fn model_info_for_provider_model(provider_name: &str, model_name: &str) -> M
         currency: None,
         supports_cache_control: None,
         reasoning,
+        responses_reasoning_efforts: None,
         supports_vision: None,
         thinking_preservation_format: None,
         request_params: None,
@@ -591,6 +597,13 @@ pub trait Provider: MaybeSend + MaybeSync {
 
     async fn fetch_model_info(&self, model_name: &str) -> Result<ModelInfo, ProviderError> {
         Ok(model_info_for_provider_model(self.get_name(), model_name))
+    }
+
+    async fn responses_reasoning_efforts(
+        &self,
+        _model_name: &str,
+    ) -> Option<Vec<crate::thinking::ResponsesReasoningEffort>> {
+        None
     }
 
     fn skip_canonical_filtering(&self) -> bool {
@@ -1132,6 +1145,7 @@ mod tests {
             currency: None,
             supports_cache_control: None,
             reasoning: false,
+            responses_reasoning_efforts: None,
             supports_vision: None,
             thinking_preservation_format: None,
             request_params: None,
@@ -1150,6 +1164,7 @@ mod tests {
             currency: None,
             supports_cache_control: None,
             reasoning: false,
+            responses_reasoning_efforts: None,
             supports_vision: None,
             thinking_preservation_format: None,
             request_params: None,
@@ -1168,6 +1183,7 @@ mod tests {
             currency: None,
             supports_cache_control: None,
             reasoning: false,
+            responses_reasoning_efforts: None,
             supports_vision: None,
             thinking_preservation_format: None,
             request_params: None,

@@ -310,6 +310,16 @@ export async function acpGetCanonicalModelInfo(
   return modelInfo ?? null;
 }
 
+export async function acpGetModelReasoningEfforts(provider: string, model: string) {
+  const client = await getAcpClient();
+  const { reasoningEfforts } = await client.goose.providersCanonicalModelInfo_unstable({
+    provider,
+    model,
+    includeReasoningEfforts: true,
+  });
+  return reasoningEfforts ?? null;
+}
+
 export async function acpReadDefaults(): Promise<{
   providerId: string | null;
   modelId: string | null;

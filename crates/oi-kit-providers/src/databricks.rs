@@ -514,6 +514,7 @@ impl DatabricksProvider {
             currency: None,
             supports_cache_control: None,
             reasoning,
+            responses_reasoning_efforts: None,
             supports_vision: None,
             thinking_preservation_format: None,
             request_params: None,

@@ -1426,10 +1426,18 @@ export type ProviderSecretDeleteRequest_unstable = {
 export type CanonicalModelInfoRequest_unstable = {
     provider: string;
     model: string;
+    /**
+     * Resolve live custom Responses effort options when the client needs a picker.
+     */
+    includeReasoningEfforts?: boolean;
 };
 
 export type CanonicalModelInfoResponse_unstable = {
     modelInfo?: CanonicalModelInfoDto | null;
+    /**
+     * Goose selector values for a custom Responses model, in display order.
+     */
+    reasoningEfforts?: Array<string> | null;
 };
 
 export type CanonicalModelInfoDto = {

@@ -12,7 +12,10 @@ use agent_client_protocol::schema::v1::{
 use agent_client_protocol::{Client, ConnectionTo};
 use oi_kit_providers::model::ModelConfig;
 use oi_kit_providers::openai::OpenAiProvider;
-use oi_kit_providers::thinking::{ThinkingEffort, ThinkingEffortCapability, ThinkingEffortSupport};
+use oi_kit_providers::thinking::{
+    ResponsesReasoningEffort, ThinkingEffort, ThinkingEffortCapability, ThinkingEffortOption,
+    ThinkingEffortSupport,
+};
 use serde::Serialize;
 use strum::{EnumMessage, VariantNames};
 
@@ -275,9 +278,50 @@ pub(super) async fn agent_thinking_effort_support(
     session_id: &str,
 ) -> ThinkingEffortSupport {
     match services.provider(session_id).await {
-        Ok(provider) => provider.thinking_effort_support(),
+        Ok(provider) => match services.model_config_for_session(session_id).await {
+            Ok(model) => provider_thinking_effort_support(provider.as_ref(), &model).await,
+            Err(_) => provider.thinking_effort_support(),
+        },
         Err(_) => ThinkingEffortSupport::Unspecified,
     }
+}
+
+pub(super) async fn provider_thinking_effort_support(
+    provider: &dyn oi_kit_providers::base::Provider,
+    model: &ModelConfig,
+) -> ThinkingEffortSupport {
+    let support = provider.thinking_effort_support();
+    if support != ThinkingEffortSupport::Unspecified {
+        return support;
+    }
+    let Some(efforts) = provider
+        .responses_reasoning_efforts(&model.model_name)
+        .await
+    else {
+        return support;
+    };
+    responses_effort_support(efforts)
+}
+
+fn responses_effort_support(efforts: Vec<ResponsesReasoningEffort>) -> ThinkingEffortSupport {
+    let values = efforts
+        .into_iter()
+        .map(|effort| {
+            let effort = ThinkingEffort::from(effort).to_string();
+            ThinkingEffortOption {
+                value: effort.clone(),
+                label: effort,
+            }
+        })
+        .collect::<Vec<_>>();
+    if values.is_empty() {
+        return ThinkingEffortSupport::Unsupported;
+    }
+    ThinkingEffortSupport::Options(ThinkingEffortCapability {
+        option_id: "thinking_effort".into(),
+        values,
+        current: None,
+    })
 }
 
 pub(super) async fn build_session_setup_config(
@@ -570,6 +614,23 @@ mod tests {
     use agent_client_protocol::schema::v1::SessionConfigKind;
     use oi_kit_providers::thinking::ThinkingEffortOption;
     use test_case::test_case;
+
+    #[test]
+    fn responses_effort_support_advertises_only_the_provider_options() {
+        let support = responses_effort_support(vec![
+            ResponsesReasoningEffort::Low,
+            ResponsesReasoningEffort::High,
+        ]);
+        let ThinkingEffortSupport::Options(capability) = support else {
+            panic!("expected reasoning effort options");
+        };
+        let values: Vec<_> = capability
+            .values
+            .iter()
+            .map(|option| option.value.as_str())
+            .collect();
+        assert_eq!(values, ["low", "high"]);
+    }
 
     fn model_selection(current: &str, models: &[&str]) -> ModelSelection {
         ModelSelection {

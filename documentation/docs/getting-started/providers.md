@@ -566,6 +566,28 @@ Custom providers must use OpenAI, Anthropic, or Ollama compatible API formats. T
   </TabItem>
 </Tabs>
 
+### Reasoning effort on custom Responses endpoints
+
+Set `"base_path": "v1/responses"` in an OpenAI-compatible custom provider to
+use the Responses API. Goose can read each model's
+`reasoning.supported_efforts` from the provider's models endpoint. It also
+recognizes `thinking.efforts` when a local server publishes that field.
+
+If the endpoint returns only model IDs, list the supported values on the
+model entry. Explicit values take precedence over discovery.
+
+```json
+{
+  "name": "my-model",
+  "responses_reasoning_efforts": ["low", "high"]
+}
+```
+
+Use the Open Responses values `none`, `low`, `medium`, `high`, and `xhigh`.
+Goose displays `none` as Off and `xhigh` as Max. Include `none` only if the
+model supports turning reasoning off. Custom Responses providers can opt
+into summaries and encrypted reasoning through model `request_params`.
+
 ### Custom Model Prices
 
 Each model in a custom provider's JSON file can declare prices in USD **per token**:

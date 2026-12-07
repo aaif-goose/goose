@@ -1058,7 +1058,8 @@ export const zProviderSecretDeleteRequest_unstable = z.object({
  */
 export const zCanonicalModelInfoRequest_unstable = z.object({
     provider: z.string(),
-    model: z.string()
+    model: z.string(),
+    includeReasoningEfforts: z.boolean().optional()
 });
 
 export const zCanonicalModelInfoDto = z.object({
@@ -1075,7 +1076,8 @@ export const zCanonicalModelInfoDto = z.object({
 });
 
 export const zCanonicalModelInfoResponse_unstable = z.object({
-    modelInfo: zCanonicalModelInfoDto.nullish()
+    modelInfo: zCanonicalModelInfoDto.nullish(),
+    reasoningEfforts: z.array(z.string()).nullish()
 });
 
 export const zPreferenceKey = z.enum([

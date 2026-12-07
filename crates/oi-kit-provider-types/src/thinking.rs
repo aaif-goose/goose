@@ -338,6 +338,41 @@ impl fmt::Display for ThinkingEffort {
     }
 }
 
+/// Effort values defined by the Open Responses request schema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResponsesReasoningEffort {
+    None,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+}
+
+impl From<ResponsesReasoningEffort> for ThinkingEffort {
+    fn from(value: ResponsesReasoningEffort) -> Self {
+        match value {
+            ResponsesReasoningEffort::None => Self::Off,
+            ResponsesReasoningEffort::Low => Self::Low,
+            ResponsesReasoningEffort::Medium => Self::Medium,
+            ResponsesReasoningEffort::High => Self::High,
+            ResponsesReasoningEffort::Xhigh => Self::Max,
+        }
+    }
+}
+
+impl From<ThinkingEffort> for ResponsesReasoningEffort {
+    fn from(value: ThinkingEffort) -> Self {
+        match value {
+            ThinkingEffort::Off => Self::None,
+            ThinkingEffort::Low => Self::Low,
+            ThinkingEffort::Medium => Self::Medium,
+            ThinkingEffort::High => Self::High,
+            ThinkingEffort::Max => Self::Xhigh,
+        }
+    }
+}
+
 /// A single selectable effort value advertised by a provider-managed harness.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThinkingEffortOption {
