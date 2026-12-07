@@ -2,6 +2,7 @@ use goose::config::declarative_providers::{create_custom_provider, CreateCustomP
 use goose::conversation::message::Message;
 use goose::model_config::model_config_from_user_config;
 use goose::providers::{get_from_registry, refresh_custom_providers};
+use http::Method;
 use oi_kit_providers::base::ModelInfo;
 use serde_json::json;
 use wiremock::{
@@ -25,6 +26,7 @@ async fn catalog_reasoning_keeps_openai_request_shape_for_renamed_provider() {
 
     for endpoint in ["chat/completions", "responses"] {
         let server = MockServer::start().await;
+        let request_path = format!("/v1/{endpoint}");
         let response = if endpoint == "responses" {
             json!({
                 "id": "response-1", "object": "response", "created_at": 0,
@@ -41,7 +43,7 @@ async fn catalog_reasoning_keeps_openai_request_shape_for_renamed_provider() {
             })
         };
         Mock::given(method("POST"))
-            .and(path(format!("/v1/{endpoint}")))
+            .and(path(&request_path))
             .respond_with(ResponseTemplate::new(200).set_body_json(response))
             .expect(1)
             .mount(&server)
@@ -76,8 +78,14 @@ async fn catalog_reasoning_keeps_openai_request_shape_for_renamed_provider() {
             .await
             .unwrap();
 
-        let requests = server.received_requests().await.unwrap();
-        let body: serde_json::Value = requests[0].body_json().unwrap();
+        let request = server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|request| request.method == Method::POST && request.url.path() == request_path)
+            .expect("expected a completion request");
+        let body: serde_json::Value = request.body_json().unwrap();
         assert_eq!(body["temperature"], json!(0.5), "{endpoint}: {body}");
         if endpoint == "responses" {
             assert!(body.get("include").is_none(), "{endpoint}: {body}");

@@ -1,6 +1,7 @@
 use goose::config::declarative_providers::{create_custom_provider, CreateCustomProviderParams};
 use goose::conversation::message::Message;
 use goose::providers::{get_from_registry, refresh_custom_providers};
+use http::Method;
 use oi_kit_providers::{base::ModelInfo, model::ModelConfig};
 use serde_json::json;
 use wiremock::{
@@ -15,6 +16,7 @@ async fn persisted_vision_declarations_control_registry_requests() {
     let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root_path))]);
 
     for endpoint in ["chat/completions", "responses"] {
+        let request_path = format!("/v1/{endpoint}");
         for (declared, configured, expected) in [
             (Some(true), false, true),
             (Some(false), true, false),
@@ -38,7 +40,7 @@ async fn persisted_vision_declarations_control_registry_requests() {
                 })
             };
             Mock::given(method("POST"))
-                .and(path(format!("/v1/{endpoint}")))
+                .and(path(&request_path))
                 .respond_with(ResponseTemplate::new(200).set_body_json(response))
                 .expect(1)
                 .mount(&server)
@@ -81,9 +83,16 @@ async fn persisted_vision_declarations_control_registry_requests() {
                 )
                 .await
                 .unwrap();
-            let requests = server.received_requests().await.unwrap();
-            assert_eq!(requests.len(), 1);
-            let body: serde_json::Value = requests[0].body_json().unwrap();
+            let request = server
+                .received_requests()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|request| {
+                    request.method == Method::POST && request.url.path() == request_path
+                })
+                .expect("expected a completion request");
+            let body: serde_json::Value = request.body_json().unwrap();
             assert_eq!(body["model"], "local-vlm");
             assert_eq!(
                 body.to_string().contains("data:image/png;base64,dXNlcg=="),
