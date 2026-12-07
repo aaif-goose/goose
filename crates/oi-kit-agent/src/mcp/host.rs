@@ -123,8 +123,9 @@ pub trait ExtensionAuth: Send + Sync {
 
 /// A request the MCP server refused.
 pub struct RejectedRequest {
-    /// The `WWW-Authenticate` challenge from the refusal, if any.
-    pub challenge: Option<String>,
+    /// The `WWW-Authenticate` challenges the server answered with: the
+    /// refusal's own and, after a refused stored token, the anonymous retry's.
+    pub challenges: Vec<String>,
     /// Access tokens the server refused on any of the extension's
     /// connections, including those an anonymous fallback replaced.
     pub refused_tokens: Vec<String>,

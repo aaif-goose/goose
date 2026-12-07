@@ -269,7 +269,7 @@ fn restore_omitted_scopes(
 fn build_authorization_request(
     redirect_uri: String,
     static_client: Option<&StaticOAuthClientConfig>,
-    challenge: Option<String>,
+    challenges: &[String],
     mcp_server_url: &str,
     previously_granted_scopes: &[String],
 ) -> AuthorizationRequest {
@@ -289,31 +289,39 @@ fn build_authorization_request(
         }
     }
 
-    if let Some(challenge) = challenge {
-        // SEP-2350: a re-authorization triggered by a scope challenge requests
-        // the union of previously-granted scopes and the newly challenged
-        // scopes. The fresh AuthorizationManager has no scope memory, so seed
-        // the union from the stored grant.
-        let mut scopes = previously_granted_scopes.to_vec();
-        scopes.extend(
-            static_client
-                .into_iter()
-                .flat_map(|client| client.scopes.iter().cloned()),
-        );
-        if let Ok(base_url) = url::Url::parse(mcp_server_url) {
-            if let Some(challenged) = WWWAuthenticateParams::parse(&challenge, &base_url).scope {
+    let Some(first_challenge) = challenges.first() else {
+        return request;
+    };
+    // SEP-2350: a re-authorization triggered by a scope challenge requests
+    // the union of previously-granted scopes and the newly challenged
+    // scopes. The fresh AuthorizationManager has no scope memory, so seed
+    // the union from the stored grant.
+    let mut scopes = previously_granted_scopes.to_vec();
+    scopes.extend(
+        static_client
+            .into_iter()
+            .flat_map(|client| client.scopes.iter().cloned()),
+    );
+    // rmcp finds the authorization server from a single challenge, so it gets
+    // the first one that points at the resource metadata.
+    let mut metadata_challenge = None;
+    if let Ok(base_url) = url::Url::parse(mcp_server_url) {
+        for challenge in challenges {
+            let params = WWWAuthenticateParams::parse(challenge, &base_url);
+            if let Some(challenged) = params.scope {
                 scopes.extend(challenged.split_whitespace().map(str::to_string));
             }
+            if params.resource_metadata_url.is_some() {
+                metadata_challenge.get_or_insert(challenge);
+            }
         }
-        let mut seen = BTreeSet::new();
-        scopes.retain(|scope| seen.insert(scope.clone()));
-        if !scopes.is_empty() {
-            request = request.with_scopes(scopes);
-        }
-        request = request.with_challenge(challenge);
     }
-
-    request
+    let mut seen = BTreeSet::new();
+    scopes.retain(|scope| seen.insert(scope.clone()));
+    if !scopes.is_empty() {
+        request = request.with_scopes(scopes);
+    }
+    request.with_challenge(metadata_challenge.unwrap_or(first_challenge).clone())
 }
 
 #[derive(Debug, PartialEq)]
@@ -369,19 +377,19 @@ fn stored_grant_use(
         {
             return StoredGrantUse::Reauthorize;
         }
-        if let Some(required) = rejected
-            .challenge
-            .as_deref()
-            .and_then(|challenge| challenge_scope_requirement(challenge, mcp_server_url))
-        {
-            let granted = scope_set(&stored.granted_scopes);
-            if required.is_empty()
-                || !required
-                    .iter()
-                    .all(|scope| granted.contains(scope.as_str()))
-            {
-                return StoredGrantUse::Reauthorize;
-            }
+        let granted = scope_set(&stored.granted_scopes);
+        let uncovered = rejected
+            .challenges
+            .iter()
+            .filter_map(|challenge| challenge_scope_requirement(challenge, mcp_server_url))
+            .any(|required| {
+                required.is_empty()
+                    || !required
+                        .iter()
+                        .all(|scope| granted.contains(scope.as_str()))
+            });
+        if uncovered {
+            return StoredGrantUse::Reauthorize;
         }
     }
 
@@ -526,7 +534,7 @@ pub async fn oauth_flow(
         }
     }
 
-    let Some(RejectedRequest { challenge, .. }) = rejected else {
+    let Some(RejectedRequest { challenges, .. }) = rejected else {
         return Err(StoredCredentialsError::NeedAuthorization.into());
     };
 
@@ -576,7 +584,7 @@ pub async fn oauth_flow(
         .start_authorization(build_authorization_request(
             redirect_uri.clone(),
             static_client,
-            challenge,
+            &challenges,
             mcp_server_url,
             &previously_granted_scopes,
         ))
@@ -884,7 +892,7 @@ mod tests {
         let request = build_authorization_request(
             "http://127.0.0.1:1234/oauth_callback".to_string(),
             None,
-            None,
+            &[],
             "https://mcp.example",
             &[],
         );
@@ -909,7 +917,7 @@ mod tests {
         let request = build_authorization_request(
             "http://127.0.0.1:1234/oauth_callback".to_string(),
             Some(&static_client),
-            None,
+            &[],
             "https://mcp.example",
             &[],
         );
@@ -931,7 +939,7 @@ mod tests {
         let request = build_authorization_request(
             "http://127.0.0.1:1234/oauth_callback".to_string(),
             Some(&static_client),
-            None,
+            &[],
             "https://mcp.example",
             &[],
         );
@@ -947,9 +955,7 @@ mod tests {
         let request = build_authorization_request(
             "http://127.0.0.1:1234/oauth_callback".to_string(),
             None,
-            Some(
-                r#"Bearer error="insufficient_scope", scope="scope.write scope.admin""#.to_string(),
-            ),
+            &[r#"Bearer error="insufficient_scope", scope="scope.write scope.admin""#.to_string()],
             "https://mcp.example",
             &["scope.read".to_string(), "scope.write".to_string()],
         );
@@ -959,6 +965,23 @@ mod tests {
             vec!["scope.read", "scope.write", "scope.admin"]
         );
         assert!(request.challenge.is_some());
+    }
+
+    #[test]
+    fn challenge_request_asks_for_the_scopes_of_every_challenge() {
+        let refusal = r#"Bearer error="invalid_token""#.to_string();
+        let anonymous = r#"Bearer resource_metadata="/meta", scope="files:write""#.to_string();
+
+        let request = build_authorization_request(
+            "http://127.0.0.1:1234/oauth_callback".to_string(),
+            None,
+            &[refusal, anonymous.clone()],
+            "https://mcp.example",
+            &["scope.read".to_string()],
+        );
+
+        assert_eq!(request.scopes, vec!["scope.read", "files:write"]);
+        assert_eq!(request.challenge, Some(anonymous));
     }
 
     #[test]
@@ -972,7 +995,7 @@ mod tests {
         let request = build_authorization_request(
             "http://127.0.0.1:1234/oauth_callback".to_string(),
             Some(&static_client),
-            Some(r#"Bearer error="insufficient_scope", scope="scope.write""#.to_string()),
+            &[r#"Bearer error="insufficient_scope", scope="scope.write""#.to_string()],
             "https://mcp.example",
             &[],
         );
@@ -1049,9 +1072,12 @@ mod tests {
             .as_secs()
     }
 
-    fn refused(challenge: Option<&str>, refused_tokens: &[&str]) -> RejectedRequest {
+    fn refused(challenges: &[&str], refused_tokens: &[&str]) -> RejectedRequest {
         RejectedRequest {
-            challenge: challenge.map(str::to_string),
+            challenges: challenges
+                .iter()
+                .map(|challenge| challenge.to_string())
+                .collect(),
             refused_tokens: refused_tokens
                 .iter()
                 .map(|token| token.to_string())
@@ -1078,7 +1104,7 @@ mod tests {
     #[test]
     fn refused_token_still_in_the_store_needs_a_new_authorization() {
         let stored = stored_grant("t1", &[], now());
-        let rejected = refused(Some(r#"Bearer error="invalid_token""#), &["t1"]);
+        let rejected = refused(&[r#"Bearer error="invalid_token""#], &["t1"]);
 
         assert_eq!(
             grant_use(&stored, Some(&rejected)),
@@ -1089,7 +1115,7 @@ mod tests {
     #[test]
     fn grant_saved_by_another_session_answers_a_refused_token() {
         let stored = stored_grant("t2", &[], now());
-        let rejected = refused(Some(r#"Bearer error="invalid_token""#), &["t1"]);
+        let rejected = refused(&[r#"Bearer error="invalid_token""#], &["t1"]);
 
         assert_eq!(grant_use(&stored, Some(&rejected)), StoredGrantUse::AsIs);
     }
@@ -1097,7 +1123,7 @@ mod tests {
     #[test]
     fn stored_token_refused_by_an_earlier_request_needs_a_new_authorization() {
         let stored = stored_grant("t2", &[], now());
-        let rejected = refused(Some(r#"Bearer error="invalid_token""#), &["t2", "t1"]);
+        let rejected = refused(&[r#"Bearer error="invalid_token""#], &["t2", "t1"]);
 
         assert_eq!(
             grant_use(&stored, Some(&rejected)),
@@ -1108,7 +1134,7 @@ mod tests {
     #[test]
     fn grant_saved_while_waiting_answers_an_unauthenticated_request() {
         let stored = stored_grant("t2", &[], now());
-        let rejected = refused(Some(r#"Bearer resource_metadata="/meta""#), &[]);
+        let rejected = refused(&[r#"Bearer resource_metadata="/meta""#], &[]);
 
         assert_eq!(grant_use(&stored, Some(&rejected)), StoredGrantUse::AsIs);
     }
@@ -1116,12 +1142,12 @@ mod tests {
     #[test]
     fn insufficient_scope_reuses_a_stored_grant_only_when_it_covers_the_scope() {
         let rejected = refused(
-            Some(r#"Bearer error="insufficient_scope", scope="scope.write""#),
+            &[r#"Bearer error="insufficient_scope", scope="scope.write""#],
             &["t1"],
         );
         let covering = stored_grant("t2", &["scope.read", "scope.write"], now());
         let narrower = stored_grant("t2", &["scope.read"], now());
-        let unscoped = refused(Some(r#"Bearer error="insufficient_scope""#), &["t1"]);
+        let unscoped = refused(&[r#"Bearer error="insufficient_scope""#], &["t1"]);
 
         assert_eq!(grant_use(&covering, Some(&rejected)), StoredGrantUse::AsIs);
         assert_eq!(
@@ -1136,7 +1162,26 @@ mod tests {
 
     #[test]
     fn scopes_a_challenge_advertises_without_an_error_code_must_be_covered() {
-        let rejected = refused(Some(r#"Bearer scope="scope.write""#), &[]);
+        let rejected = refused(&[r#"Bearer scope="scope.write""#], &[]);
+        let covering = stored_grant("t2", &["scope.read", "scope.write"], now());
+        let narrower = stored_grant("t2", &["scope.read"], now());
+
+        assert_eq!(grant_use(&covering, Some(&rejected)), StoredGrantUse::AsIs);
+        assert_eq!(
+            grant_use(&narrower, Some(&rejected)),
+            StoredGrantUse::Reauthorize
+        );
+    }
+
+    #[test]
+    fn scopes_any_challenge_names_must_be_covered() {
+        let rejected = refused(
+            &[
+                r#"Bearer error="invalid_token""#,
+                r#"Bearer scope="scope.write""#,
+            ],
+            &[],
+        );
         let covering = stored_grant("t2", &["scope.read", "scope.write"], now());
         let narrower = stored_grant("t2", &["scope.read"], now());
 
