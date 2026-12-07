@@ -74,6 +74,8 @@ goose is compatible with a wide range of LLM providers, allowing you to choose a
 
 :::tip Prompt Caching for Claude Models
 goose automatically enables Anthropic's [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) when using supported Claude models via Anthropic, Amazon Bedrock, Databricks, OpenRouter, and LiteLLM providers. This adds cache checkpoints to requests, which can reduce costs for longer conversations by caching frequently-used context. Set `BEDROCK_ENABLE_CACHING=false` to disable prompt caching on Amazon Bedrock. See the [provider implementations](https://github.com/aaif-goose/goose/tree/main/crates/goose/src/providers) for technical details.
+
+If an earlier goose setup saved `BEDROCK_ENABLE_CACHING: false` in your [`config.yaml`](/docs/guides/config-files), remove that entry and unset any `BEDROCK_ENABLE_CACHING` environment variable to use the new per-model default. Keep an explicit `false` if you want caching to remain disabled.
 :::
 
 ### GCP Vertex AI credential refresh
