@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  acpDeleteProviderConfig,
   acpEnableProvider,
   acpRefreshProviderDetails,
   acpSaveProviderConfig,
@@ -105,6 +106,38 @@ describe('ProviderConfigurationModal', () => {
     });
 
     expect(screen.getByRole('button', { name: 'Remove Configuration' })).toBeInTheDocument();
+  });
+
+  it('removes a catalog provider that is set up but can no longer be used', async () => {
+    const user = userEvent.setup();
+    const withdrawn: ProviderDetails = {
+      ...oauthProvider,
+      name: 'catalog_acme',
+      is_configured: false,
+      provider_type: 'Catalog',
+      metadata: {
+        ...oauthProvider.metadata,
+        name: 'catalog_acme',
+        display_name: 'Acme AI',
+        description: 'Acme AI is no longer in the models.dev catalog',
+        config_keys: [
+          { name: 'CATALOG_ACME_API_KEY', required: true, secret: true, oauth_flow: false },
+        ],
+      },
+    };
+    const view = render(<ProviderConfigurationModal provider={withdrawn} onClose={vi.fn()} />, {
+      wrapper: IntlTestWrapper,
+    });
+    expect(screen.queryByRole('button', { name: 'Delete Provider' })).not.toBeInTheDocument();
+    view.unmount();
+
+    render(<ProviderConfigurationModal provider={withdrawn} removable onClose={vi.fn()} />, {
+      wrapper: IntlTestWrapper,
+    });
+    expect(screen.getByText('Acme AI is no longer in the models.dev catalog')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Delete Provider' }));
+    await user.click(await screen.findByRole('button', { name: 'Confirm Delete' }));
+    expect(acpDeleteProviderConfig).toHaveBeenCalledWith('catalog_acme');
   });
 
   it('invalidates ACP readiness while checking again', async () => {

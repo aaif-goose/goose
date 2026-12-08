@@ -70,11 +70,18 @@ async fn a_catalog_provider_is_set_up_used_and_removed_like_any_other_provider()
         .await
         .is_err());
 
+    assert!(approve_catalog_provider_domain(config, PROVIDER).is_err());
+    assert!(provider_entry_ids(config).is_empty());
     config.set_secret(API_KEY, &"sk-test").unwrap();
     assert!(!entry(&inventory, PROVIDER).await.configured);
     approve_catalog_provider_domain(config, PROVIDER).unwrap();
 
-    let model = get_provider_template("302ai").unwrap().models.remove(0);
+    let models = get_provider_template("302ai").unwrap().models;
+    assert!(models.is_sorted_by(|a, b| a.id < b.id));
+    let model = models
+        .into_iter()
+        .find(|model| model.capabilities.reasoning)
+        .unwrap();
     set_active_provider(config, PROVIDER, &model.id).unwrap();
     assert_eq!(
         get_provider_entry(config, PROVIDER)
@@ -98,6 +105,14 @@ async fn a_catalog_provider_is_set_up_used_and_removed_like_any_other_provider()
     assert_eq!(
         provider.get_context_limit(&model.id, None).await,
         model.context_limit
+    );
+    let offered = provider.fetch_supported_model_info().await.unwrap();
+    assert!(
+        offered
+            .iter()
+            .find(|offered| offered.name == model.id)
+            .unwrap()
+            .reasoning
     );
 
     let mut moved = get_provider_entry(config, PROVIDER).unwrap();

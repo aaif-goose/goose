@@ -418,7 +418,8 @@ fn catalog_entry(metadata: &ProviderMetadataEntry) -> Option<ProviderCatalogEntr
         .id
         .chars()
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
-    if !valid_id || !api.starts_with("https://") || api.contains("${") {
+    if !valid_id || !api.starts_with("https://") || api.contains("${") || metadata.model_count == 0
+    {
         return None;
     }
     registrable_domain(api)?;
@@ -502,7 +503,7 @@ fn setup_category_rank(category: ProviderSetupCategory) -> u8 {
 pub fn get_provider_template(provider_id: &str) -> Option<ProviderTemplate> {
     let entry = catalog_entry(PROVIDER_METADATA.get(provider_id)?)?;
 
-    let models: Vec<ModelTemplate> = CanonicalModelRegistry::bundled()
+    let mut models: Vec<ModelTemplate> = CanonicalModelRegistry::bundled()
         .ok()
         .map(|registry| {
             registry
@@ -532,6 +533,7 @@ pub fn get_provider_template(provider_id: &str) -> Option<ProviderTemplate> {
                 .collect()
         })
         .unwrap_or_default();
+    models.sort_by(|a, b| a.id.cmp(&b.id));
 
     Some(ProviderTemplate {
         id: entry.id,

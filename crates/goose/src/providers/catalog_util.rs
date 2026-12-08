@@ -61,13 +61,20 @@ pub fn remove_catalog_provider(config: &Config, provider_id: &str) -> Result<()>
 pub fn approve_catalog_provider_domain(config: &Config, provider_id: &str) -> Result<()> {
     let definition = oi_kit_providers::declarative::catalog_provider_config(provider_id)
         .ok_or_else(|| anyhow::anyhow!("Unknown catalog provider: {provider_id}"))?;
-    let mut entry = get_provider_entry(config, provider_id).unwrap_or(ProviderEntry {
+    if config
+        .get_secret::<String>(&definition.api_key_env)
+        .is_err()
+    {
+        anyhow::bail!("{} needs an API key", definition.display_name);
+    }
+    let entry = ProviderEntry {
         enabled: true,
-        model: String::new(),
+        model: get_provider_entry(config, provider_id)
+            .map(|entry| entry.model)
+            .unwrap_or_default(),
         configured: true,
-        domain: None,
-    });
-    entry.domain = registrable_domain(&definition.base_url);
+        domain: registrable_domain(&definition.base_url),
+    };
     set_provider_entry(config, provider_id, &entry)?;
     Ok(())
 }

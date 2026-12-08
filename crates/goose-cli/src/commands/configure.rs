@@ -45,7 +45,7 @@ const FEATURED_PROVIDERS: &[&str] = &[
     "openrouter",
     "ollama",
     "chatgpt_codex",
-    "claude_code",
+    "claude-acp",
     "databricks",
     "tetrate",
 ];

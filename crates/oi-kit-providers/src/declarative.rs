@@ -424,6 +424,9 @@ pub fn catalog_provider_config(provider_id: &str) -> Option<DeclarativeProviderC
     )?;
     let engine = ProviderEngine::from_str(&template.format).ok()?;
     let host = reqwest::Url::parse(&template.api_url).ok()?;
+    if template.models.is_empty() {
+        return None;
+    }
 
     Some(DeclarativeProviderConfig {
         name: provider_id.to_string(),
@@ -439,7 +442,10 @@ pub fn catalog_provider_config(provider_id: &str) -> Option<DeclarativeProviderC
         models: template
             .models
             .iter()
-            .map(|model| ModelInfo::new(&model.id).with_context_limit(model.context_limit))
+            .map(|model| ModelInfo {
+                reasoning: model.capabilities.reasoning,
+                ..ModelInfo::new(&model.id).with_context_limit(model.context_limit)
+            })
             .collect(),
         headers: None,
         session_id_header_override: None,

@@ -341,6 +341,10 @@ function ProviderCards({
       {configuringProvider && (
         <ProviderConfigurationModal
           provider={configuringProvider}
+          removable={
+            configuringProvider.provider_type === 'Catalog' &&
+            providers.some((provider) => provider.name === configuringProvider.name)
+          }
           onClose={onCloseProviderConfig}
           onConfigured={onProviderConfigured}
         />
