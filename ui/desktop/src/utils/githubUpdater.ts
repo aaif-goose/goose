@@ -77,10 +77,28 @@ function shellQuote(value: string): string {
 // downloading it again; only the newest few are kept.
 const CACHED_ARCHIVE_LIMIT = 2;
 
+function cacheDirPath(): string {
+  return path.join(app.getPath('userData'), 'update-cache');
+}
+
 async function ensureCacheDir(): Promise<string> {
-  const dir = path.join(app.getPath('userData'), 'update-cache');
+  const dir = cacheDirPath();
   await fs.mkdir(dir, { recursive: true });
   return dir;
+}
+
+// A swap that fails after Goose has quit can only relaunch the previous version, which would
+// otherwise never learn the update was not applied, so the script leaves the reason here.
+const INSTALL_FAILURE_FILE = 'install-failure.txt';
+
+export async function takeInstallFailure(): Promise<string | null> {
+  const failurePath = path.join(cacheDirPath(), INSTALL_FAILURE_FILE);
+  const reason = await fs.readFile(failurePath, 'utf8').catch(() => null);
+  if (reason === null) {
+    return null;
+  }
+  await fs.rm(failurePath, { force: true });
+  return reason.trim();
 }
 
 export async function pruneCache(cacheDir: string, keep = CACHED_ARCHIVE_LIMIT): Promise<void> {
@@ -355,9 +373,17 @@ async function writeSwapScript(options: {
   relaunchPath: string;
   executableRelativePath: string;
   pid: number;
+  failurePath: string;
 }): Promise<SwapCommand> {
-  const { stagingDir, payloadPath, targetPath, relaunchPath, executableRelativePath, pid } =
-    options;
+  const {
+    stagingDir,
+    payloadPath,
+    targetPath,
+    relaunchPath,
+    executableRelativePath,
+    pid,
+    failurePath,
+  } = options;
   // The script deletes its staging directory once it finishes, so the log lives beside that
   // directory to survive cleanup and stay available when diagnosing a failed update.
   const logPath = `${stagingDir}-install.log`;
@@ -377,6 +403,7 @@ async function writeSwapScript(options: {
       // Start-Transcript silently produces no file when it is unavailable, so the log is written
       // directly to keep a failing detached script diagnosable.
       `function Write-Log($message) { try { Add-Content -LiteralPath ${powershellQuote(logPath)} -Value $message } catch {} }`,
+      `function Write-Failure($message) { Write-Log $message; try { Set-Content -LiteralPath ${powershellQuote(failurePath)} -Value $message -Encoding UTF8 } catch {} }`,
       `Write-Log "swap starting for pid ${pid}"`,
       // A process object reports HasExited once the app is gone, which distinguishes a live app
       // from the handle that lingers briefly after exit.
@@ -403,7 +430,7 @@ async function writeSwapScript(options: {
       `  } catch {`,
       `    $moveAttempt = $moveAttempt + 1`,
       `    if ($moveAttempt -ge 20) {`,
-      `      Write-Log "could not move previous install aside: $_"`,
+      `      Write-Failure "Goose could not move its current install aside, so the update was not applied: $_"`,
       `      Start-Process -FilePath ${powershellQuote(relaunchPath)}`,
       `      exit 1`,
       `    }`,
@@ -419,7 +446,7 @@ async function writeSwapScript(options: {
       `  if (-not (Test-Path -LiteralPath ${installedExe})) { throw 'Updated install is missing its executable' }`,
       `  Remove-Item -LiteralPath ${powershellQuote(backupPath)} -Recurse -Force -ErrorAction SilentlyContinue`,
       `} catch {`,
-      `  Write-Log "could not install update; restoring previous install: $_"`,
+      `  Write-Failure "Goose could not install the update and restored the previous version: $_"`,
       `  Remove-Item -LiteralPath ${powershellQuote(targetPath)} -Recurse -Force -ErrorAction SilentlyContinue`,
       `  Move-Item -LiteralPath ${powershellQuote(backupPath)} -Destination ${powershellQuote(targetPath)} -Force`,
       `}`,
@@ -452,6 +479,7 @@ async function writeSwapScript(options: {
   const quotedBackup = shellQuote(backupPath);
   const quotedRelaunch = shellQuote(relaunchPath);
   const quotedInstalledExe = shellQuote(path.join(targetPath, executableRelativePath));
+  const quotedFailure = shellQuote(failurePath);
   const copyCommand =
     process.platform === 'darwin'
       ? `ditto ${quotedPayload} ${quotedTarget}`
@@ -465,6 +493,7 @@ async function writeSwapScript(options: {
     '#!/bin/sh',
     'set -e',
     `exec >> ${shellQuote(logPath)} 2>&1`,
+    `fail() { echo "$1"; printf '%s\\n' "$1" > ${quotedFailure} || true; }`,
     'attempt=0',
     'while [ "$attempt" -lt 120 ]; do',
     `  kill -0 ${pid} 2>/dev/null || break`,
@@ -477,12 +506,17 @@ async function writeSwapScript(options: {
     '  exit 1',
     'fi',
     `rm -rf ${quotedBackup}`,
-    `mv ${quotedTarget} ${quotedBackup}`,
+    `if ! mv ${quotedTarget} ${quotedBackup}; then`,
+    '  fail "Goose could not move its current install aside, so the update was not applied."',
+    ...relaunch.map((line) => `  ${line}`),
+    '  exit 1',
+    'fi',
     // A valid archive can still be packaged without the executable, so the backup is only
     // discarded once the copied payload is confirmed to be a runnable install.
     `if ${copyCommand} && [ -x ${quotedInstalledExe} ]; then`,
     `  rm -rf ${quotedBackup}`,
     'else',
+    '  fail "Goose could not install the update and restored the previous version."',
     `  rm -rf ${quotedTarget}`,
     `  mv ${quotedBackup} ${quotedTarget}`,
     'fi',
@@ -533,6 +567,7 @@ export async function prepareUpdateInstall(options: {
   relaunchPath: string;
   executableRelativePath: string;
   pid: number;
+  failurePath: string;
 }): Promise<SwapCommand> {
   const { stagingDir } = options;
   const extractDir = path.join(stagingDir, 'extracted');
@@ -557,6 +592,7 @@ export async function prepareUpdateInstall(options: {
     relaunchPath: options.relaunchPath,
     executableRelativePath: options.executableRelativePath,
     pid: options.pid,
+    failurePath: options.failurePath,
   });
 }
 
@@ -872,6 +908,9 @@ export class GitHubUpdater {
         };
       }
 
+      const failurePath = path.join(await ensureCacheDir(), INSTALL_FAILURE_FILE);
+      await fs.rm(failurePath, { force: true });
+
       const stagingDir = await fs.mkdtemp(
         path.join(await fs.realpath(os.tmpdir()), 'goose-update-')
       );
@@ -883,6 +922,7 @@ export class GitHubUpdater {
           relaunchPath,
           executableRelativePath,
           pid: process.pid,
+          failurePath,
         });
         await launchSwapScript(swap);
       } catch (error) {

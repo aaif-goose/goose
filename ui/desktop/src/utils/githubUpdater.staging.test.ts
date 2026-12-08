@@ -10,7 +10,7 @@ vi.mock('./logger', () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-import { GitHubUpdater, pruneCache } from './githubUpdater';
+import { GitHubUpdater, pruneCache, takeInstallFailure } from './githubUpdater';
 
 const archiveBytes = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 
@@ -105,5 +105,21 @@ describe('pruneCache', () => {
       'Goose-1.2.0.zip',
       'notes.txt',
     ]);
+  });
+});
+
+describe('takeInstallFailure', () => {
+  it('reports a failed install once and then forgets it', async () => {
+    const cacheDir = path.join(userData.dir, 'update-cache');
+    await fs.mkdir(cacheDir);
+    await fs.writeFile(
+      path.join(cacheDir, 'install-failure.txt'),
+      'Goose could not install the update and restored the previous version.\n'
+    );
+
+    expect(await takeInstallFailure()).toBe(
+      'Goose could not install the update and restored the previous version.'
+    );
+    expect(await takeInstallFailure()).toBeNull();
   });
 });
