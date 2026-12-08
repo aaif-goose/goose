@@ -65,7 +65,7 @@ rustls-tls = [
     "reqwest/rustls",
     "rmcp/reqwest",
     "smithy-transport-reqwest?/rustls",
-    "sqlx/tls-rustls",
+    "sqlx/tls-rustls-aws-lc-rs",
     "oi-kit-providers/rustls-tls",
     "oi-kit-agent/rustls-tls",
     "oi-kit-context-management/rustls-tls",
@@ -317,6 +317,10 @@ path = "src/bin/build_canonical_models.rs"
 [[bin]]
 name = "generate-acp-schema"
 path = "src/bin/generate_acp_schema.rs"
+
+[build-dependencies]
+# SQLx proc macros resolve rustls features separately from the runtime.
+rustls = { workspace = true, optional = true }
 
 [package.metadata.cargo-machete]
 ignored = [

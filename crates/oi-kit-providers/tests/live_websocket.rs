@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 use tokio::net::TcpListener;
 use tokio::time::timeout;
-use tokio_rustls::{rustls, TlsAcceptor};
+use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::{accept_hdr_async, tungstenite::Message};
 
 #[tokio::test]
