@@ -9,7 +9,8 @@ repository.workspace = true
 description.workspace = true
 
 [features]
-default = []
+default = ["legacy-charsets"]
+legacy-charsets = ["reqwest/charset"]
 online-model-meta = []
 telemetry = []
 otel = [
@@ -88,6 +89,7 @@ native-tls = [
 ]
 system-keyring = ["dep:keyring"]
 portable-default = [
+    "legacy-charsets",
     "rustls-tls",
     "tree-sitter",
     "live-voice",
@@ -123,7 +125,7 @@ anyhow = { workspace = true }
 thiserror = { workspace = true }
 futures = { workspace = true }
 dirs = { workspace = true }
-reqwest = { workspace = true, features = ["json", "cookies", "gzip", "brotli", "deflate", "zstd", "charset", "http2", "stream", "blocking", "multipart", "system-proxy"] }
+reqwest = { workspace = true, features = ["json", "cookies", "gzip", "brotli", "deflate", "zstd", "http2", "stream", "blocking", "multipart", "system-proxy"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "fs", "process", "net", "signal", "io-std", "io-util"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
