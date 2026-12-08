@@ -1803,7 +1803,7 @@
     "defaultMessage": "删除此模型？之后可以重新下载。"
   },
   "localInferenceSettings.description": {
-    "defaultMessage": "下载和管理用于本地推理的大模型，无需 API 密钥。在 Hugging Face 搜索 GGUF 或 MLX 模型。"
+    "defaultMessage": "下载和管理用于本地推理的大模型，无需 API 密钥。在 Hugging Face 搜索 GGUF 或 SafeTensors 模型。"
   },
   "localInferenceSettings.dismiss": {
     "defaultMessage": "关闭"
@@ -2186,29 +2186,11 @@
   "modelSettingsButtons.switchModels": {
     "defaultMessage": "切换模型"
   },
-  "modelSettingsPanel.batchSize": {
-    "defaultMessage": "批处理大小"
-  },
-  "modelSettingsPanel.batchSizeDescription": {
-    "defaultMessage": "提示词处理批大小"
-  },
-  "modelSettingsPanel.builtinChatTemplate": {
-    "defaultMessage": "内置模板"
-  },
-  "modelSettingsPanel.builtinChatTemplateDescription": {
-    "defaultMessage": "选择 llama.cpp 内置模板名称"
-  },
   "modelSettingsPanel.chatTemplate": {
     "defaultMessage": "聊天模板"
   },
-  "modelSettingsPanel.chatTemplateBuiltin": {
-    "defaultMessage": "内置"
-  },
   "modelSettingsPanel.chatTemplateCustomInline": {
     "defaultMessage": "自定义内联"
-  },
-  "modelSettingsPanel.chatTemplateDescription": {
-    "defaultMessage": "使用嵌入式 GGUF 元数据、llama.cpp 内置模板或内联 Jinja 模板"
   },
   "modelSettingsPanel.chatTemplateEmbedded": {
     "defaultMessage": "嵌入式"
@@ -2231,32 +2213,14 @@
   "modelSettingsPanel.etaLearningRate": {
     "defaultMessage": "Eta（学习率）"
   },
-  "modelSettingsPanel.flashAttention": {
-    "defaultMessage": "Flash Attention"
-  },
-  "modelSettingsPanel.flashAttentionDescription": {
-    "defaultMessage": "启用 Flash Attention 优化"
-  },
   "modelSettingsPanel.frequencyPenalty": {
     "defaultMessage": "频率惩罚"
   },
   "modelSettingsPanel.frequencyPenaltyDescription": {
     "defaultMessage": "0.0 = 关闭"
   },
-  "modelSettingsPanel.gpuLayers": {
-    "defaultMessage": "GPU 层数"
-  },
-  "modelSettingsPanel.gpuLayersDescription": {
-    "defaultMessage": "卸载到 GPU 的层数"
-  },
   "modelSettingsPanel.loadingSettings": {
     "defaultMessage": "正在加载设置…"
-  },
-  "modelSettingsPanel.lockModelInRam": {
-    "defaultMessage": "将模型锁定在内存（mlock）"
-  },
-  "modelSettingsPanel.lockModelInRamDescription": {
-    "defaultMessage": "防止模型被交换到磁盘"
   },
   "modelSettingsPanel.maxOutputTokens": {
     "defaultMessage": "最大输出词元"
@@ -2266,9 +2230,6 @@
   },
   "modelSettingsPanel.minP": {
     "defaultMessage": "Min P"
-  },
-  "modelSettingsPanel.performance": {
-    "defaultMessage": "性能"
   },
   "modelSettingsPanel.presencePenalty": {
     "defaultMessage": "出现惩罚"
@@ -2311,27 +2272,6 @@
   },
   "modelSettingsPanel.temperature": {
     "defaultMessage": "温度"
-  },
-  "modelSettingsPanel.threads": {
-    "defaultMessage": "线程数"
-  },
-  "modelSettingsPanel.threadsDescription": {
-    "defaultMessage": "用于生成的 CPU 线程数"
-  },
-  "modelSettingsPanel.toolCalling": {
-    "defaultMessage": "工具调用"
-  },
-  "modelSettingsPanel.toolCallingAuto": {
-    "defaultMessage": "自动"
-  },
-  "modelSettingsPanel.toolCallingDescription": {
-    "defaultMessage": "选择本地模型如何使用原生或模拟工具调用"
-  },
-  "modelSettingsPanel.toolCallingForceEmulated": {
-    "defaultMessage": "强制模拟"
-  },
-  "modelSettingsPanel.toolCallingForceNative": {
-    "defaultMessage": "强制原生"
   },
   "modelSettingsPanel.topK": {
     "defaultMessage": "Top K"

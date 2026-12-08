@@ -1,15 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { Button } from '../../ui/button';
-import { Switch } from '../../ui/switch';
 import {
   getModelSettings,
-  listBuiltinChatTemplates,
   updateModelSettings,
   type ChatTemplate,
   type ModelSettings,
   type SamplingConfig,
-  type ToolCallingMode,
 } from '../../../acp/local-inference';
 import { defineMessages, useIntl } from '../../../i18n';
 
@@ -118,97 +115,17 @@ const i18n = defineMessages({
     id: 'modelSettingsPanel.presencePenaltyDescription',
     defaultMessage: '0.0 = off',
   },
-  performance: {
-    id: 'modelSettingsPanel.performance',
-    defaultMessage: 'Performance',
-  },
-  batchSize: {
-    id: 'modelSettingsPanel.batchSize',
-    defaultMessage: 'Batch size',
-  },
-  batchSizeDescription: {
-    id: 'modelSettingsPanel.batchSizeDescription',
-    defaultMessage: 'Prompt processing batch',
-  },
-  gpuLayers: {
-    id: 'modelSettingsPanel.gpuLayers',
-    defaultMessage: 'GPU layers',
-  },
-  gpuLayersDescription: {
-    id: 'modelSettingsPanel.gpuLayersDescription',
-    defaultMessage: 'Layers to offload to GPU',
-  },
-  threads: {
-    id: 'modelSettingsPanel.threads',
-    defaultMessage: 'Threads',
-  },
-  threadsDescription: {
-    id: 'modelSettingsPanel.threadsDescription',
-    defaultMessage: 'CPU threads for generation',
-  },
-  lockModelInRam: {
-    id: 'modelSettingsPanel.lockModelInRam',
-    defaultMessage: 'Lock model in RAM (mlock)',
-  },
-  lockModelInRamDescription: {
-    id: 'modelSettingsPanel.lockModelInRamDescription',
-    defaultMessage: 'Prevent model from being swapped to disk',
-  },
-  flashAttention: {
-    id: 'modelSettingsPanel.flashAttention',
-    defaultMessage: 'Flash attention',
-  },
-  flashAttentionDescription: {
-    id: 'modelSettingsPanel.flashAttentionDescription',
-    defaultMessage: 'Enable flash attention optimization',
-  },
-  toolCalling: {
-    id: 'modelSettingsPanel.toolCalling',
-    defaultMessage: 'Tool calling',
-  },
-  toolCallingDescription: {
-    id: 'modelSettingsPanel.toolCallingDescription',
-    defaultMessage: 'Choose how local models select native or emulated tool calling',
-  },
-  toolCallingAuto: {
-    id: 'modelSettingsPanel.toolCallingAuto',
-    defaultMessage: 'Auto',
-  },
-  toolCallingForceNative: {
-    id: 'modelSettingsPanel.toolCallingForceNative',
-    defaultMessage: 'Force native',
-  },
-  toolCallingForceEmulated: {
-    id: 'modelSettingsPanel.toolCallingForceEmulated',
-    defaultMessage: 'Force emulated',
-  },
   chatTemplate: {
     id: 'modelSettingsPanel.chatTemplate',
     defaultMessage: 'Chat template',
-  },
-  chatTemplateDescription: {
-    id: 'modelSettingsPanel.chatTemplateDescription',
-    defaultMessage: 'Use embedded GGUF metadata, a llama.cpp built-in template, or inline Jinja',
   },
   chatTemplateEmbedded: {
     id: 'modelSettingsPanel.chatTemplateEmbedded',
     defaultMessage: 'Embedded',
   },
-  chatTemplateBuiltin: {
-    id: 'modelSettingsPanel.chatTemplateBuiltin',
-    defaultMessage: 'Built-in',
-  },
   chatTemplateCustomInline: {
     id: 'modelSettingsPanel.chatTemplateCustomInline',
     defaultMessage: 'Custom inline',
-  },
-  builtinChatTemplate: {
-    id: 'modelSettingsPanel.builtinChatTemplate',
-    defaultMessage: 'Built-in template',
-  },
-  builtinChatTemplateDescription: {
-    id: 'modelSettingsPanel.builtinChatTemplateDescription',
-    defaultMessage: 'Select a llama.cpp built-in template name',
   },
   customChatTemplate: {
     id: 'modelSettingsPanel.customChatTemplate',
@@ -237,12 +154,6 @@ const DEFAULT_SETTINGS: ModelSettings = {
   repeatLastN: 64,
   frequencyPenalty: 0.0,
   presencePenalty: 0.0,
-  nBatch: null,
-  nGpuLayers: null,
-  useMlock: false,
-  flashAttention: null,
-  nThreads: null,
-  toolCalling: 'auto',
   chatTemplate: { type: 'embedded' },
   enableThinking: true,
   visionCapable: false,
@@ -251,7 +162,7 @@ const DEFAULT_SETTINGS: ModelSettings = {
 };
 
 type SamplingType = SamplingConfig['type'];
-type ChatTemplateMode = 'embedded' | 'builtin' | 'custom_inline';
+type ChatTemplateMode = ChatTemplate['type'];
 
 function NumberField({
   label,
@@ -296,28 +207,6 @@ function NumberField({
         max={max}
         step={step}
       />
-    </div>
-  );
-}
-
-function ToggleField({
-  label,
-  description,
-  value,
-  onChange,
-}: {
-  label: string;
-  description?: string;
-  value: boolean;
-  onChange: (v: boolean) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-2">
-      <div>
-        <div className="text-xs font-medium text-text-default">{label}</div>
-        {description && <span className="text-xs text-text-muted">{description}</span>}
-      </div>
-      <Switch checked={value} onCheckedChange={onChange} variant="mono" />
     </div>
   );
 }
@@ -388,27 +277,16 @@ export const ModelSettingsPanel = ({ modelId }: { modelId: string }) => {
   const intl = useIntl();
   const [settings, setSettings] = useState<ModelSettings>(DEFAULT_SETTINGS);
   const [chatTemplateDraft, setChatTemplateDraft] = useState('');
-  const [builtinTemplateDraft, setBuiltinTemplateDraft] = useState('chatml');
-  const [builtinTemplateOptions, setBuiltinTemplateOptions] = useState<string[]>(['chatml']);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [settingsResult, builtinsResult] = await Promise.allSettled([
-        getModelSettings(modelId),
-        listBuiltinChatTemplates(),
-      ]);
-      if (builtinsResult.status === 'fulfilled' && builtinsResult.value.length) {
-        setBuiltinTemplateOptions(builtinsResult.value);
-      }
-      if (settingsResult.status === 'fulfilled') {
-        setSettings({
-          ...settingsResult.value,
-          toolCalling: settingsResult.value.toolCalling ?? 'auto',
-          chatTemplate: settingsResult.value.chatTemplate ?? { type: 'embedded' },
-        });
-      }
+      const current = await getModelSettings(modelId);
+      setSettings({
+        ...current,
+        chatTemplate: current.chatTemplate ?? { type: 'embedded' },
+      });
     } catch {
       // use defaults
     } finally {
@@ -426,9 +304,6 @@ export const ModelSettingsPanel = ({ modelId }: { modelId: string }) => {
       setChatTemplateDraft(chatTemplate.template ?? '');
     } else {
       setChatTemplateDraft('');
-    }
-    if (chatTemplate?.type === 'builtin') {
-      setBuiltinTemplateDraft(chatTemplate.name ?? 'chatml');
     }
   }, [settings.chatTemplate]);
 
@@ -452,33 +327,16 @@ export const ModelSettingsPanel = ({ modelId }: { modelId: string }) => {
 
   const samplingType: SamplingType = settings.sampling?.type ?? 'Temperature';
   const chatTemplate = settings.chatTemplate ?? { type: 'embedded' };
-  const chatTemplateMode: ChatTemplateMode =
-    chatTemplate.type === 'custom_inline'
-      ? 'custom_inline'
-      : chatTemplate.type === 'builtin'
-        ? 'builtin'
-        : 'embedded';
+  const chatTemplateMode = chatTemplate.type;
 
   const setChatTemplateMode = (mode: ChatTemplateMode) => {
     let next: ChatTemplate;
     if (mode === 'custom_inline') {
       next = { type: 'custom_inline', template: chatTemplateDraft };
-    } else if (mode === 'builtin') {
-      next = {
-        type: 'builtin',
-        name: builtinTemplateDraft.trim() || builtinTemplateOptions[0] || 'chatml',
-      };
     } else {
       next = { type: 'embedded' };
     }
     updateField('chatTemplate', next);
-  };
-
-  const setBuiltinTemplateName = (name: string) => {
-    setBuiltinTemplateDraft(name);
-    if (chatTemplateMode === 'builtin') {
-      updateField('chatTemplate', { type: 'builtin', name });
-    }
   };
 
   const saveChatTemplateDraft = () => {
@@ -509,10 +367,6 @@ export const ModelSettingsPanel = ({ modelId }: { modelId: string }) => {
   const updateSampling = (partial: Partial<SamplingConfig>) => {
     save({ ...settings, sampling: { ...settings.sampling!, ...partial } as SamplingConfig });
   };
-
-  const visibleBuiltinTemplateOptions = builtinTemplateOptions.includes(builtinTemplateDraft)
-    ? builtinTemplateOptions
-    : [builtinTemplateDraft, ...builtinTemplateOptions].filter(Boolean);
 
   if (loading) {
     return <div className="py-2 text-xs text-text-muted">{intl.formatMessage(i18n.loadingSettings)}</div>;
@@ -678,79 +532,12 @@ export const ModelSettingsPanel = ({ modelId }: { modelId: string }) => {
         </div>
       </div>
 
-      {/* Performance */}
       <div className="space-y-2">
-        <h5 className="text-xs font-medium text-text-default">{intl.formatMessage(i18n.performance)}</h5>
-        <div className="grid grid-cols-2 gap-3">
-          <NumberField
-            label={intl.formatMessage(i18n.batchSize)}
-            description={intl.formatMessage(i18n.batchSizeDescription)}
-            value={settings.nBatch}
-            onChange={(v) => updateField('nBatch', v)}
-            placeholder="Auto"
-            min={1}
-            allowNull
-          />
-          <NumberField
-            label={intl.formatMessage(i18n.gpuLayers)}
-            description={intl.formatMessage(i18n.gpuLayersDescription)}
-            value={settings.nGpuLayers}
-            onChange={(v) => updateField('nGpuLayers', v)}
-            placeholder="All"
-            min={0}
-            allowNull
-          />
-          <NumberField
-            label={intl.formatMessage(i18n.threads)}
-            description={intl.formatMessage(i18n.threadsDescription)}
-            value={settings.nThreads}
-            onChange={(v) => updateField('nThreads', v)}
-            placeholder="Auto"
-            min={1}
-            allowNull
-          />
-        </div>
-        <ToggleField
-          label={intl.formatMessage(i18n.lockModelInRam)}
-          description={intl.formatMessage(i18n.lockModelInRamDescription)}
-          value={settings.useMlock ?? false}
-          onChange={(v) => updateField('useMlock', v)}
-        />
-        <SelectField
-          label={intl.formatMessage(i18n.flashAttention)}
-          description={intl.formatMessage(i18n.flashAttentionDescription)}
-          value={
-            settings.flashAttention === null || settings.flashAttention === undefined
-              ? 'auto'
-              : settings.flashAttention
-                ? 'on'
-                : 'off'
-          }
-          options={[
-            { value: 'auto', label: 'Auto' },
-            { value: 'on', label: 'On' },
-            { value: 'off', label: 'Off' },
-          ]}
-          onChange={(v) => updateField('flashAttention', v === 'auto' ? null : v === 'on')}
-        />
-        <SelectField<ToolCallingMode>
-          label={intl.formatMessage(i18n.toolCalling)}
-          description={intl.formatMessage(i18n.toolCallingDescription)}
-          value={settings.toolCalling ?? 'auto'}
-          options={[
-            { value: 'auto', label: intl.formatMessage(i18n.toolCallingAuto) },
-            { value: 'force_native', label: intl.formatMessage(i18n.toolCallingForceNative) },
-            { value: 'force_emulated', label: intl.formatMessage(i18n.toolCallingForceEmulated) },
-          ]}
-          onChange={(v) => updateField('toolCalling', v)}
-        />
         <SelectField<ChatTemplateMode>
           label={intl.formatMessage(i18n.chatTemplate)}
-          description={intl.formatMessage(i18n.chatTemplateDescription)}
           value={chatTemplateMode}
           options={[
             { value: 'embedded', label: intl.formatMessage(i18n.chatTemplateEmbedded) },
-            { value: 'builtin', label: intl.formatMessage(i18n.chatTemplateBuiltin) },
             {
               value: 'custom_inline',
               label: intl.formatMessage(i18n.chatTemplateCustomInline),
@@ -758,18 +545,6 @@ export const ModelSettingsPanel = ({ modelId }: { modelId: string }) => {
           ]}
           onChange={setChatTemplateMode}
         />
-        {chatTemplateMode === 'builtin' && (
-          <SelectField<string>
-            label={intl.formatMessage(i18n.builtinChatTemplate)}
-            description={intl.formatMessage(i18n.builtinChatTemplateDescription)}
-            value={builtinTemplateDraft}
-            options={visibleBuiltinTemplateOptions.map((template) => ({
-              value: template,
-              label: template,
-            }))}
-            onChange={setBuiltinTemplateName}
-          />
-        )}
         {chatTemplateMode === 'custom_inline' && (
           <TextAreaField
             label={intl.formatMessage(i18n.customChatTemplate)}

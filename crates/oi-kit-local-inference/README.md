@@ -1,58 +1,32 @@
 # oi-kit-local-inference
 
-On-device model inference for goose. Runs GGUF models through `llama.cpp` (via
-`llama-cpp-2`), with an optional MLX backend on Apple silicon.
+This crate provides built-in local inference for Goose and oi-kit through
+`oi-kit-inference`. The current backend is MLX. Apple silicon builds use Metal. On supported x86-64 Linux and
+Windows machines, build with the `cuda` feature. CUDA builds need the CUDA
+toolkit and cuDNN 9, including the headers required for runtime kernel compilation.
+Apple silicon builds target macOS 14 or newer and require Xcode 26.2 or newer
+with the Metal compiler.
 
-Reach it through [`oi-kit-providers`](../oi-kit-providers) with the
-`local-inference` feature, which exposes `LocalInferenceProvider` as an ordinary
-`Provider`.
+Enable `local-inference` on `oi-kit-providers` to use `LocalInferenceProvider`.
+The optional `hf-hub` feature adds Hugging Face discovery, downloads, and cache
+management. Models can also be loaded directly from a compatible GGUF file or
+a SafeTensors checkpoint directory containing its configuration and tokenizer.
+Goose leaves models loaded from user-owned paths outside its managed cache.
 
-## Features
+When loading a chat or decision model, the runtime selects weight residency based on
+model requirements, backend support, and available memory. It reuses that plan
+while the model is loaded.
 
-Default is `[]` — CPU inference.
+The runtime applies the checkpoint's chat template or a custom inline Jinja
+template. It streams text, reasoning, and native tool calls, and supports image
+input on compatible models. Chat models must support native tool calling with the selected
+template, including when a request supplies no tools.
 
-- `hf-hub` — Hugging Face model discovery, downloads, cache inventory, and
-  management APIs. Without it, models can still be loaded directly from paths.
-- `cuda`, `vulkan` — GPU acceleration via the corresponding `llama-cpp-2` backend.
-- `mlx` — the MLX backend for Apple silicon.
+The provider also implements `DecisionProvider`. Pass a decision checkpoint such
+as `LiquidAI/d1-2B` in the request's `model` field to evaluate binary, choice,
+and ordinal score questions. The model can be a cached repository ID or a
+local checkpoint path with its calibration and tokenizer files.
 
-## What it handles
-
-- **Runtime and placement** — `InferenceRuntime` describes the machine and
-  `available_inference_memory_bytes` helps choose a cached model that will fit.
-- **Model lifecycle** — `is_model_loaded`, `loaded_model_ids`, and `evict_model`
-  manage what's resident. With `hf-hub` enabled, `hf_models` uses the Hugging
-  Face cache as the model inventory, `management` exposes it to clients, and
-  `huggingface_auth` handles gated repos.
-- **Prompt formatting** — `prompt_template` applies the model's chat template;
-  `builtin_chat_template_names()` lists the bundled ones.
-- **Tool calling** — `native_tool_parsing` and `tool_parsing` extract tool calls
-  from model output, and `tool_emulation` (toolshim) fills in for models with no
-  native tool support.
-- **Richer outputs** — `thinking_output` separates reasoning blocks from the
-  answer; `multimodal` handles image input.
-- **Config** — `config_resolver` and `provider_utils` resolve settings such as
-  `LOCAL_LLM_MODEL`.
-
-## Loading models from a path
-
-Set the model name to a local path to bypass the Hugging Face cache. A `.gguf`
-file uses the llama.cpp backend. An MLX model directory containing
-`config.json`, `tokenizer.json`, and SafeTensors weights uses the MLX backend;
-a path to one of its `.safetensors` files is accepted as well. Relative paths
-are resolved from the process working directory.
-
-Models loaded this way remain user-owned: Goose can load and evict them from
-memory, but does not include them in the cached-model inventory or delete their
-files.
-
-## Building
-
-The `llama.cpp` backends compile native code, so a C/C++ toolchain is required,
-plus the CUDA or Vulkan SDK when selecting those features.
-
-```bash
-cargo build -p oi-kit-local-inference
-cargo build -p oi-kit-local-inference --features hf-hub
-cargo build -p oi-kit-local-inference --features mlx
-```
+To continue using llama.cpp, run `llama-server -m /path/to/model.gguf` and
+configure an OpenAI-compatible provider in Goose with the server's base URL
+(typically `http://localhost:8080/v1`) and the model ID from `/v1/models`.

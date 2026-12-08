@@ -12,8 +12,7 @@ use crate::huggingface_auth;
 use crate::mlx::snapshot_files_are_complete as mlx_snapshot_files_are_complete;
 
 const HF_DOWNLOAD_BASE: &str = "https://huggingface.co";
-const LLAMACPP_BACKEND_ID: &str = "llamacpp";
-const MLX_BACKEND_ID: &str = "mlx";
+use crate::mlx::{unavailable_reason, MLX_BACKEND_ID};
 const GGUF_FORMAT: &str = "gguf";
 const MLX_FORMAT: &str = "mlx-safetensors";
 const MLX_VARIANT_ID: &str = "default";
@@ -84,7 +83,7 @@ impl HfQuantVariant {
         HfModelVariant {
             variant_id: self.quantization.clone(),
             label: self.quantization.clone(),
-            backend_id: LLAMACPP_BACKEND_ID.to_string(),
+            backend_id: MLX_BACKEND_ID.to_string(),
             format: GGUF_FORMAT.to_string(),
             model_id: model_id.clone(),
             download_id: model_id,
@@ -94,8 +93,8 @@ impl HfQuantVariant {
             description: self.description.to_string(),
             quality_rank: self.quality_rank,
             sharded: self.sharded,
-            supported: true,
-            unsupported_reason: None,
+            supported: unavailable_reason().is_none(),
+            unsupported_reason: unavailable_reason().map(str::to_owned),
         }
     }
 }
@@ -791,7 +790,7 @@ fn append_optional_mlx_results(
         Err(error) => tracing::warn!(
             query,
             error = %error,
-            "Failed to search MLX models; returning non-MLX results"
+            "Failed to search SafeTensors models"
         ),
     }
 }
@@ -1076,6 +1075,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn download_selection_requires_current_backend() {
+        assert_eq!(
+            selected_model_id("test/repo:q4_k_m", MLX_BACKEND_ID).unwrap(),
+            "test/repo:Q4_K_M"
+        );
+        assert!(selected_model_id("test/repo:q4_k_m", "llamacpp").is_err());
+    }
+
+    #[test]
     fn test_parse_quantization() {
         assert_eq!(parse_quantization("Model-Q4_K_M.gguf"), "Q4_K_M");
         assert_eq!(parse_quantization("Model-Q8_0.gguf"), "Q8_0");
@@ -1129,7 +1137,7 @@ mod tests {
         let gguf_variant = HfModelVariant {
             variant_id: "Q4_K_M".to_string(),
             label: "Q4_K_M".to_string(),
-            backend_id: LLAMACPP_BACKEND_ID.to_string(),
+            backend_id: MLX_BACKEND_ID.to_string(),
             format: GGUF_FORMAT.to_string(),
             model_id: "mixed/repo:Q4_K_M".to_string(),
             download_id: "mixed/repo:Q4_K_M".to_string(),
@@ -1152,7 +1160,7 @@ mod tests {
             size_bytes: 8,
             filename: None,
             download_url: None,
-            description: "MLX".to_string(),
+            description: "SafeTensors".to_string(),
             quality_rank: 91,
             sharded: true,
             supported: true,
@@ -1191,11 +1199,11 @@ mod tests {
         assert!(models[0]
             .variants
             .iter()
-            .any(|variant| variant.backend_id == LLAMACPP_BACKEND_ID));
+            .any(|variant| variant.format == GGUF_FORMAT));
         assert!(models[0]
             .variants
             .iter()
-            .any(|variant| variant.backend_id == MLX_BACKEND_ID));
+            .any(|variant| variant.format == MLX_FORMAT));
     }
 
     fn sibling(filename: &str) -> RepoSibling {
@@ -1274,7 +1282,7 @@ mod tests {
     }
 
     #[test]
-    fn mlx_download_filenames_include_fp8_snapshot_metadata() {
+    fn download_filenames_include_checkpoint_and_decision_metadata() {
         let siblings = [
             "config.json",
             "configuration.json",
@@ -1286,6 +1294,8 @@ mod tests {
             "tokenizer_config.json",
             "chat_template.jinja",
             "preprocessor_config.json",
+            "processor_config.json",
+            "calibration.json",
             "video_preprocessor_config.json",
             "README.md",
         ]
@@ -1301,6 +1311,8 @@ mod tests {
             "configuration.json",
             "chat_template.jinja",
             "preprocessor_config.json",
+            "processor_config.json",
+            "calibration.json",
             "video_preprocessor_config.json",
         ] {
             assert!(filenames.contains(filename), "{filename}");
@@ -1973,7 +1985,7 @@ async fn get_local_model_info_for_repo_with_client_and_downloads(
         ])
         .send()
         .await?;
-    model_info_to_local_model_info(&repo, info, downloads_hint).await
+    model_info_to_local_model_info(info, downloads_hint).await
 }
 
 async fn get_exact_name_local_model_info(model_name: &str) -> Result<Option<HfModelInfo>> {
@@ -1987,7 +1999,6 @@ async fn get_exact_name_local_model_info(model_name: &str) -> Result<Option<HfMo
 }
 
 async fn model_info_to_local_model_info(
-    repo: &HFRepository<RepoTypeModel>,
     info: ModelInfo,
     downloads_hint: Option<u64>,
 ) -> Result<Option<HfModelInfo>> {
@@ -2000,11 +2011,7 @@ async fn model_info_to_local_model_info(
         .map(|variant| variant.to_model_variant(&repo_id))
         .collect();
     if is_mlx_compatible_model_info(&info) {
-        let mlx_config = load_repo_config_json(repo).await.unwrap_or_else(|error| {
-            tracing::debug!(repo_id, %error, "Failed to load MLX config.json; falling back to API config");
-            info.config.clone()
-        });
-        variants.extend(mlx_variants_from_model_info(&repo_id, &info, &mlx_config));
+        variants.extend(mlx_variants_from_model_info(&repo_id, &info));
     }
 
     if variants.is_empty() {
@@ -2072,8 +2079,8 @@ pub async fn get_repo_local_variants(repo_id: &str) -> Result<Vec<HfModelVariant
         .collect();
     variants.extend(get_repo_mlx_variants(repo_id).await.unwrap_or_default());
     variants.sort_by(|a, b| {
-        a.backend_id
-            .cmp(&b.backend_id)
+        a.format
+            .cmp(&b.format)
             .then_with(|| b.quality_rank.cmp(&a.quality_rank))
             .then_with(|| a.variant_id.cmp(&b.variant_id))
     });
@@ -2095,29 +2102,10 @@ pub async fn get_repo_mlx_variants(repo_id: &str) -> Result<Vec<HfModelVariant>>
     if !is_mlx_compatible_model_info(&info) {
         return Ok(Vec::new());
     }
-    let mlx_config = load_repo_config_json(&repo)
-        .await
-        .unwrap_or_else(|_| info.config.clone());
-    Ok(mlx_variants_from_model_info(repo_id, &info, &mlx_config))
+    Ok(mlx_variants_from_model_info(repo_id, &info))
 }
 
-async fn load_repo_config_json(
-    repo: &HFRepository<RepoTypeModel>,
-) -> Result<Option<serde_json::Value>> {
-    let config_path = repo
-        .download_file()
-        .filename("config.json".to_string())
-        .send()
-        .await?;
-    let config_json = tokio::fs::read_to_string(config_path).await?;
-    Ok(Some(serde_json::from_str(&config_json)?))
-}
-
-fn mlx_variants_from_model_info(
-    repo_id: &str,
-    info: &ModelInfo,
-    mlx_config: &Option<serde_json::Value>,
-) -> Vec<HfModelVariant> {
+fn mlx_variants_from_model_info(repo_id: &str, info: &ModelInfo) -> Vec<HfModelVariant> {
     let siblings = info.siblings.as_deref().unwrap_or(&[]);
 
     if !is_mlx_compatible_repo(&info.config, siblings) {
@@ -2127,6 +2115,8 @@ fn mlx_variants_from_model_info(
     let size_bytes = mlx_download_size_bytes(info, siblings);
     let variant_id = mlx_variant_id(repo_id, &info.config);
 
+    let unsupported_reason =
+        crate::mlx::model_type_unsupported_reason(mlx_model_type(&info.config));
     vec![HfModelVariant {
         variant_id: variant_id.clone(),
         label: mlx_variant_label(&variant_id),
@@ -2137,15 +2127,15 @@ fn mlx_variants_from_model_info(
         size_bytes,
         filename: None,
         download_url: None,
-        description: mlx_variant_description(mlx_config),
+        description: "SafeTensors snapshot".into(),
         quality_rank: 91,
         sharded: siblings
             .iter()
             .filter(|s| s.rfilename.ends_with(".safetensors"))
             .count()
             > 1,
-        supported: is_mlx_runtime_supported(mlx_config),
-        unsupported_reason: mlx_unsupported_reason(mlx_config),
+        supported: unsupported_reason.is_none(),
+        unsupported_reason,
     }]
 }
 
@@ -2216,45 +2206,6 @@ fn mlx_model_type(config: &Option<serde_json::Value>) -> Option<&str> {
         .and_then(|value| value.as_str())
 }
 
-fn is_mlx_runtime_supported(config: &Option<serde_json::Value>) -> bool {
-    mlx_unsupported_reason(config).is_none()
-}
-
-fn mlx_unsupported_reason(config: &Option<serde_json::Value>) -> Option<String> {
-    if !cfg!(target_os = "macos") {
-        return Some("MLX requires macOS".to_string());
-    }
-    if !cfg!(feature = "mlx") {
-        return Some("MLX support was not compiled in".to_string());
-    }
-
-    mlx_config_support(config)
-}
-
-fn mlx_config_support(config: &Option<serde_json::Value>) -> Option<String> {
-    let config = config.as_ref()?;
-    mlx_config_support_for_value(config)
-}
-
-#[cfg(all(feature = "mlx", target_os = "macos"))]
-fn mlx_config_support_for_value(config: &serde_json::Value) -> Option<String> {
-    safemlx_lm::check_model_config(config)
-        .unsupported_reason()
-        .map(str::to_string)
-}
-
-#[cfg(not(all(feature = "mlx", target_os = "macos")))]
-fn mlx_config_support_for_value(_config: &serde_json::Value) -> Option<String> {
-    None
-}
-
-fn mlx_variant_description(config: &Option<serde_json::Value>) -> String {
-    match mlx_unsupported_reason(config) {
-        None => "MLX safetensors snapshot".to_string(),
-        Some(reason) => format!("MLX safetensors snapshot ({reason})"),
-    }
-}
-
 fn mlx_download_filenames(siblings: &[RepoSibling]) -> Vec<String> {
     siblings
         .iter()
@@ -2321,12 +2272,12 @@ fn merge_model_info(existing: &mut HfModelInfo, duplicate: HfModelInfo) {
     let mut variant_keys: std::collections::HashSet<(String, String)> = existing
         .variants
         .iter()
-        .map(|variant| (variant.backend_id.clone(), variant.variant_id.clone()))
+        .map(|variant| (variant.format.clone(), variant.variant_id.clone()))
         .collect();
     existing
         .variants
         .extend(duplicate.variants.into_iter().filter(|variant| {
-            variant_keys.insert((variant.backend_id.clone(), variant.variant_id.clone()))
+            variant_keys.insert((variant.format.clone(), variant.variant_id.clone()))
         }));
 }
 
@@ -2338,6 +2289,8 @@ fn should_download_for_mlx(filename: &str) -> bool {
         || filename == "generation_config.json"
         || filename == "configuration.json"
         || filename == "chat_template.jinja"
+        || filename == "calibration.json"
+        || filename == "processor_config.json"
         || filename == "preprocessor_config.json"
         || filename == "video_preprocessor_config.json"
         || filename == "special_tokens_map.json"
@@ -2364,26 +2317,32 @@ fn mlx_variant_id(repo_id: &str, config: &Option<serde_json::Value>) -> String {
 
 fn mlx_variant_label(variant_id: &str) -> String {
     if variant_id == MLX_VARIANT_ID {
-        "MLX".to_string()
+        "SafeTensors".to_string()
     } else {
-        format!("MLX {}", variant_id.to_uppercase())
+        format!("SafeTensors {}", variant_id.to_uppercase())
     }
 }
 
+pub(super) fn selected_model_id(spec: &str, backend_id: &str) -> Result<String> {
+    if backend_id != MLX_BACKEND_ID {
+        bail!("Unknown local inference backend '{backend_id}'");
+    }
+    Ok(match parse_model_spec(spec) {
+        Ok((repo, quant)) => model_id_from_repo(&repo, &canonicalize_quantization(&quant)),
+        Err(_) => spec.to_owned(),
+    })
+}
+
 pub async fn resolve_local_model_selection(
-    repo_id: &str,
+    spec: &str,
     backend_id: &str,
     variant_id: Option<&str>,
 ) -> Result<ResolvedLocalModel> {
-    match backend_id {
-        MLX_BACKEND_ID => resolve_mlx_model(repo_id, variant_id.unwrap_or(MLX_VARIANT_ID)).await,
-        LLAMACPP_BACKEND_ID => {
-            let quantization = variant_id.ok_or_else(|| {
-                anyhow::anyhow!("llama.cpp model '{}' is missing a quantization", repo_id)
-            })?;
-            resolve_gguf_model(repo_id, quantization).await
-        }
-        _ => bail!("Unknown local inference backend '{}'", backend_id),
+    let model_id = selected_model_id(spec, backend_id)?;
+    if let Ok((repo, quant)) = parse_model_spec(&model_id) {
+        resolve_gguf_model(&repo, &quant).await
+    } else {
+        resolve_mlx_model(&model_id, variant_id.unwrap_or(MLX_VARIANT_ID)).await
     }
 }
 
@@ -2486,12 +2445,9 @@ pub async fn resolve_local_model_spec(spec: &str) -> Result<ResolvedLocalModel> 
         let variants = get_repo_local_variants(spec).await?;
         let mlx_variants: Vec<_> = variants
             .iter()
-            .filter(|variant| variant.backend_id == MLX_BACKEND_ID)
+            .filter(|variant| variant.format == MLX_FORMAT)
             .collect();
-        if mlx_variants.len() == 1
-            && !variants
-                .iter()
-                .any(|variant| variant.backend_id == LLAMACPP_BACKEND_ID)
+        if mlx_variants.len() == 1 && !variants.iter().any(|variant| variant.format == GGUF_FORMAT)
         {
             return resolve_mlx_model(spec, &mlx_variants[0].variant_id).await;
         }
@@ -2516,11 +2472,15 @@ async fn resolve_mlx_model(repo_id: &str, variant_id: &str) -> Result<ResolvedLo
         .iter()
         .find(|variant| variant.variant_id == variant_id)
     else {
-        bail!("No MLX variant '{}' found in {}", variant_id, repo_id);
+        bail!(
+            "No SafeTensors variant '{}' found in {}",
+            variant_id,
+            repo_id
+        );
     };
     if !variant.supported {
         bail!(
-            "MLX variant '{}' in {} is not supported: {}",
+            "SafeTensors variant '{}' in {} is not supported: {}",
             variant_id,
             repo_id,
             variant
@@ -2569,8 +2529,9 @@ async fn resolve_mlx_model(repo_id: &str, variant_id: &str) -> Result<ResolvedLo
         progress.finish_file(file_size);
     }
     progress.complete();
-    let snapshot_path = snapshot_path
-        .ok_or_else(|| anyhow::anyhow!("MLX model {} has no downloadable files", repo_id))?;
+    let snapshot_path = snapshot_path.ok_or_else(|| {
+        anyhow::anyhow!("SafeTensors model {} has no downloadable files", repo_id)
+    })?;
     let total_size = if total_size > 0 {
         total_size
     } else {
@@ -2851,7 +2812,7 @@ pub async fn cached_local_models() -> Result<Vec<CachedLocalModel>> {
                     repo_id: repo.repo_id.clone(),
                     filename: primary.file_name.clone(),
                     quantization: variant.quantization,
-                    backend_id: LLAMACPP_BACKEND_ID.to_string(),
+                    backend_id: MLX_BACKEND_ID.to_string(),
                     model_path: primary.file_path.clone(),
                     size_bytes: selected.iter().map(|file| file.size_on_disk).sum(),
                     mmproj_path: mmproj.map(|file| file.file_path.clone()),
@@ -2890,7 +2851,6 @@ pub async fn cached_local_models() -> Result<Vec<CachedLocalModel>> {
             });
             let valid_index = index_file.is_none() || index.is_some();
             if is_mlx_compatible_repo(&config, &repo_siblings)
-                && is_mlx_runtime_supported(&config)
                 && valid_index
                 && mlx_snapshot_files_are_complete(&cached_filenames, index.as_ref())
             {
@@ -3014,7 +2974,7 @@ pub async fn delete_cached_local_model(model_id: &str) -> Result<()> {
         .flat_map(|repo| &repo.revisions)
         .flat_map(|revision| &revision.files)
         .filter(|file| {
-            if model.backend_id == MLX_BACKEND_ID {
+            if model.id == model.repo_id {
                 should_download_for_mlx(&file.file_name)
             } else {
                 let is_model_weight = file.file_name.ends_with(".gguf")

@@ -1803,7 +1803,7 @@
     "defaultMessage": "यह मॉडल हटाएं? आप इसे बाद में पुनः डाउनलोड कर सकते हैं."
   },
   "localInferenceSettings.description": {
-    "defaultMessage": "API कुंजियों के बिना अनुमान के लिए स्थानीय एलएलएम मॉडल डाउनलोड और प्रबंधित करें। Hugging Face पर GGUF या MLX मॉडल खोजें।"
+    "defaultMessage": "API कुंजियों के बिना अनुमान के लिए स्थानीय एलएलएम मॉडल डाउनलोड और प्रबंधित करें। Hugging Face पर GGUF या SafeTensors मॉडल खोजें।"
   },
   "localInferenceSettings.dismiss": {
     "defaultMessage": "खारिज करें"
@@ -2186,29 +2186,11 @@
   "modelSettingsButtons.switchModels": {
     "defaultMessage": "मॉडल स्विच करें"
   },
-  "modelSettingsPanel.batchSize": {
-    "defaultMessage": "बैच का आकार"
-  },
-  "modelSettingsPanel.batchSizeDescription": {
-    "defaultMessage": "शीघ्र प्रसंस्करण बैच"
-  },
-  "modelSettingsPanel.builtinChatTemplate": {
-    "defaultMessage": "अंतर्निर्मित टेम्पलेट"
-  },
-  "modelSettingsPanel.builtinChatTemplateDescription": {
-    "defaultMessage": "एक llama.cpp अंतर्निहित टेम्पलेट नाम चुनें"
-  },
   "modelSettingsPanel.chatTemplate": {
     "defaultMessage": "चैट टेम्पलेट"
   },
-  "modelSettingsPanel.chatTemplateBuiltin": {
-    "defaultMessage": "अंतर्निर्मित"
-  },
   "modelSettingsPanel.chatTemplateCustomInline": {
     "defaultMessage": "कस्टम इनलाइन"
-  },
-  "modelSettingsPanel.chatTemplateDescription": {
-    "defaultMessage": "एम्बेडेड GGUF मेटाडेटा, llama.cpp का बिल्ट-इन टेम्पलेट, या इनलाइन Jinja इस्तेमाल करें"
   },
   "modelSettingsPanel.chatTemplateEmbedded": {
     "defaultMessage": "एंबेडेड"
@@ -2231,32 +2213,14 @@
   "modelSettingsPanel.etaLearningRate": {
     "defaultMessage": "एटा (सीखने की दर)"
   },
-  "modelSettingsPanel.flashAttention": {
-    "defaultMessage": "फ़्लैश ध्यान"
-  },
-  "modelSettingsPanel.flashAttentionDescription": {
-    "defaultMessage": "फ़्लैश ध्यान अनुकूलन सक्षम करें"
-  },
   "modelSettingsPanel.frequencyPenalty": {
     "defaultMessage": "बारंबारता दंड"
   },
   "modelSettingsPanel.frequencyPenaltyDescription": {
     "defaultMessage": "0.0 = बंद"
   },
-  "modelSettingsPanel.gpuLayers": {
-    "defaultMessage": "जीपीयू परतें"
-  },
-  "modelSettingsPanel.gpuLayersDescription": {
-    "defaultMessage": "जीपीयू पर अपलोड करने के लिए परतें"
-  },
   "modelSettingsPanel.loadingSettings": {
     "defaultMessage": "सेटिंग लोड हो रही है..."
-  },
-  "modelSettingsPanel.lockModelInRam": {
-    "defaultMessage": "मॉडल को RAM में लॉक करें (mlock)"
-  },
-  "modelSettingsPanel.lockModelInRamDescription": {
-    "defaultMessage": "मॉडल को डिस्क पर स्वैप होने से रोकें"
   },
   "modelSettingsPanel.maxOutputTokens": {
     "defaultMessage": "अधिकतम आउटपुट टोकन"
@@ -2266,9 +2230,6 @@
   },
   "modelSettingsPanel.minP": {
     "defaultMessage": "मिन पी"
-  },
-  "modelSettingsPanel.performance": {
-    "defaultMessage": "प्रदर्शन"
   },
   "modelSettingsPanel.presencePenalty": {
     "defaultMessage": "उपस्थिति दंड"
@@ -2311,27 +2272,6 @@
   },
   "modelSettingsPanel.temperature": {
     "defaultMessage": "तापमान"
-  },
-  "modelSettingsPanel.threads": {
-    "defaultMessage": "धागे"
-  },
-  "modelSettingsPanel.threadsDescription": {
-    "defaultMessage": "पीढ़ी के लिए सीपीयू धागे"
-  },
-  "modelSettingsPanel.toolCalling": {
-    "defaultMessage": "टूल कॉलिंग"
-  },
-  "modelSettingsPanel.toolCallingAuto": {
-    "defaultMessage": "ऑटो"
-  },
-  "modelSettingsPanel.toolCallingDescription": {
-    "defaultMessage": "चुनें कि स्थानीय मॉडल देशी या अनुकरणीय टूल कॉलिंग का चयन कैसे करते हैं"
-  },
-  "modelSettingsPanel.toolCallingForceEmulated": {
-    "defaultMessage": "बल का अनुकरण किया गया"
-  },
-  "modelSettingsPanel.toolCallingForceNative": {
-    "defaultMessage": "बल मूलनिवासी"
   },
   "modelSettingsPanel.topK": {
     "defaultMessage": "शीर्ष के"

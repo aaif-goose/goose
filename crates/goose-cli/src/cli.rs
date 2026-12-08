@@ -1145,8 +1145,8 @@ enum Command {
 #[cfg(feature = "local-inference")]
 #[derive(Subcommand)]
 enum LocalModelsCommand {
-    /// Search HuggingFace for local models
-    #[command(about = "Search HuggingFace for local GGUF and MLX models")]
+    /// Search Hugging Face for local models
+    #[command(about = "Search Hugging Face for local GGUF and SafeTensors models")]
     Search {
         /// Search query
         query: Option<String>,
@@ -2539,7 +2539,7 @@ fn recommended_variant(
     let mut variant_indexes = Vec::new();
     let mut gguf_variants = Vec::new();
     for (index, variant) in model.variants.iter().enumerate() {
-        if variant.backend_id != "llamacpp" || !variant.supported {
+        if variant.format != "gguf" || !variant.supported {
             continue;
         }
         variant_indexes.push(index);

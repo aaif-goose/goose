@@ -8,6 +8,11 @@ use std::{collections::HashMap, future::Future, sync::Arc, sync::OnceLock, time:
 
 use base64::Engine as _;
 use futures::StreamExt;
+use oi_kit_provider_types::decision::{
+    DecisionAnswer as GooseDecisionAnswer, DecisionProvider as GooseDecisionProvider,
+    DecisionQuestion as GooseDecisionQuestion, DecisionRequest as GooseDecisionRequest,
+    NoulCriteria as GooseNoulCriteria,
+};
 use oi_kit_providers::{
     anthropic::AnthropicProviderBuilder,
     api_client::{ApiClient, AuthMethod},
@@ -19,11 +24,6 @@ use oi_kit_providers::{
     databricks::DatabricksProvider as GooseDatabricksProvider,
     databricks_auth::DatabricksAuth,
     databricks_v2::DatabricksV2Provider as GooseDatabricksV2Provider,
-    decision::{
-        DecisionAnswer as GooseDecisionAnswer, DecisionProvider as GooseDecisionProvider,
-        DecisionQuestion as GooseDecisionQuestion, DecisionRequest as GooseDecisionRequest,
-        NoulCriteria as GooseNoulCriteria,
-    },
     declarative::{DeclarativeProviderConfig, EnvKeyResolver},
     documents::{document_media_type_is_supported, SUPPORTED_DOCUMENT_MEDIA_TYPES},
     http_status::{parse_request_id_suffix, request_id_message_suffix},
@@ -1035,8 +1035,8 @@ impl From<DecisionQuestion> for GooseDecisionQuestion {
     }
 }
 
-impl From<oi_kit_providers::decision::DecisionResponse> for DecisionResponse {
-    fn from(value: oi_kit_providers::decision::DecisionResponse) -> Self {
+impl From<oi_kit_provider_types::decision::DecisionResponse> for DecisionResponse {
+    fn from(value: oi_kit_provider_types::decision::DecisionResponse) -> Self {
         Self {
             model: value.model,
             answers: value
@@ -1296,6 +1296,15 @@ fn decision_provider(provider: impl GooseDecisionProvider + 'static) -> Arc<Deci
     Arc::new(DecisionProvider {
         provider: Arc::new(provider),
     })
+}
+
+/// Runs typed decisions on a local checkpoint selected by the request model.
+#[uniffi::export]
+pub fn local_decision_provider() -> Result<Arc<DecisionProvider>, OiKitError> {
+    Ok(decision_provider(
+        oi_kit_providers::local_inference::LocalInferenceProvider::new()
+            .map_err(OiKitError::generic)?,
+    ))
 }
 
 #[uniffi::export]

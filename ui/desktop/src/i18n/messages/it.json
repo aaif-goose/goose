@@ -1803,7 +1803,7 @@
     "defaultMessage": "Eliminare questo modello? Potrai scaricarlo di nuovo in seguito."
   },
   "localInferenceSettings.description": {
-    "defaultMessage": "Scarica e gestisci modelli LLM locali per l’inferenza senza chiavi API. Cerca modelli GGUF o MLX su Hugging Face."
+    "defaultMessage": "Scarica e gestisci modelli LLM locali per l’inferenza senza chiavi API. Cerca modelli GGUF o SafeTensors su Hugging Face."
   },
   "localInferenceSettings.dismiss": {
     "defaultMessage": "Ignora"
@@ -2186,29 +2186,11 @@
   "modelSettingsButtons.switchModels": {
     "defaultMessage": "Cambia modelli"
   },
-  "modelSettingsPanel.batchSize": {
-    "defaultMessage": "Dimensione batch"
-  },
-  "modelSettingsPanel.batchSizeDescription": {
-    "defaultMessage": "Batch di elaborazione del prompt"
-  },
-  "modelSettingsPanel.builtinChatTemplate": {
-    "defaultMessage": "Template integrato"
-  },
-  "modelSettingsPanel.builtinChatTemplateDescription": {
-    "defaultMessage": "Seleziona il nome di un template integrato di llama.cpp"
-  },
   "modelSettingsPanel.chatTemplate": {
     "defaultMessage": "Template chat"
   },
-  "modelSettingsPanel.chatTemplateBuiltin": {
-    "defaultMessage": "Integrato"
-  },
   "modelSettingsPanel.chatTemplateCustomInline": {
     "defaultMessage": "Personalizzato inline"
-  },
-  "modelSettingsPanel.chatTemplateDescription": {
-    "defaultMessage": "Usa i metadati GGUF incorporati, un template integrato di llama.cpp o Jinja inline"
   },
   "modelSettingsPanel.chatTemplateEmbedded": {
     "defaultMessage": "Incorporato"
@@ -2231,32 +2213,14 @@
   "modelSettingsPanel.etaLearningRate": {
     "defaultMessage": "Eta (tasso di apprendimento)"
   },
-  "modelSettingsPanel.flashAttention": {
-    "defaultMessage": "Flash attention"
-  },
-  "modelSettingsPanel.flashAttentionDescription": {
-    "defaultMessage": "Abilita l'ottimizzazione flash attention"
-  },
   "modelSettingsPanel.frequencyPenalty": {
     "defaultMessage": "Penalità di frequenza"
   },
   "modelSettingsPanel.frequencyPenaltyDescription": {
     "defaultMessage": "0.0 = disattivata"
   },
-  "modelSettingsPanel.gpuLayers": {
-    "defaultMessage": "Livelli GPU"
-  },
-  "modelSettingsPanel.gpuLayersDescription": {
-    "defaultMessage": "Livelli da delegare alla GPU"
-  },
   "modelSettingsPanel.loadingSettings": {
     "defaultMessage": "Caricamento impostazioni..."
-  },
-  "modelSettingsPanel.lockModelInRam": {
-    "defaultMessage": "Blocca il modello in RAM (mlock)"
-  },
-  "modelSettingsPanel.lockModelInRamDescription": {
-    "defaultMessage": "Impedisce lo swap del modello su disco"
   },
   "modelSettingsPanel.maxOutputTokens": {
     "defaultMessage": "Token di output massimi"
@@ -2266,9 +2230,6 @@
   },
   "modelSettingsPanel.minP": {
     "defaultMessage": "Min P"
-  },
-  "modelSettingsPanel.performance": {
-    "defaultMessage": "Prestazioni"
   },
   "modelSettingsPanel.presencePenalty": {
     "defaultMessage": "Penalità di presenza"
@@ -2311,27 +2272,6 @@
   },
   "modelSettingsPanel.temperature": {
     "defaultMessage": "Temperatura"
-  },
-  "modelSettingsPanel.threads": {
-    "defaultMessage": "Thread"
-  },
-  "modelSettingsPanel.threadsDescription": {
-    "defaultMessage": "Thread CPU per la generazione"
-  },
-  "modelSettingsPanel.toolCalling": {
-    "defaultMessage": "Chiamata strumenti"
-  },
-  "modelSettingsPanel.toolCallingAuto": {
-    "defaultMessage": "Automatica"
-  },
-  "modelSettingsPanel.toolCallingDescription": {
-    "defaultMessage": "Scegli come i modelli locali selezionano la chiamata strumenti nativa o emulata"
-  },
-  "modelSettingsPanel.toolCallingForceEmulated": {
-    "defaultMessage": "Forza emulata"
-  },
-  "modelSettingsPanel.toolCallingForceNative": {
-    "defaultMessage": "Forza nativa"
   },
   "modelSettingsPanel.topK": {
     "defaultMessage": "Top K"

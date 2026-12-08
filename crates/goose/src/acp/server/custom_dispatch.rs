@@ -909,13 +909,4 @@ impl AcpConnection {
     ) -> Result<LocalInferenceHuggingFaceRepoVariantsResponse, agent_client_protocol::Error> {
         self.on_local_inference_huggingface_repo_variants(req).await
     }
-
-    #[custom_method(LocalInferenceBuiltinChatTemplatesListRequest)]
-    async fn dispatch_local_inference_builtin_chat_templates_list(
-        &self,
-        req: LocalInferenceBuiltinChatTemplatesListRequest,
-    ) -> Result<LocalInferenceBuiltinChatTemplatesListResponse, agent_client_protocol::Error> {
-        self.on_local_inference_builtin_chat_templates_list(req)
-            .await
-    }
 }

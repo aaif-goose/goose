@@ -48,7 +48,7 @@ ollama pull mistral-nemo
 export GOOSE_TOOLSHIM_OLLAMA_MODEL=llama3.2
 ```
 
-### Local backend (llama.cpp / built-in inference)
+### Built-in local inference
 
 If you're running goose with the built-in local inference backend, you can use it as the interpreter instead of a separate Ollama instance. A model name is required — set either `GOOSE_TOOLSHIM_MODEL` or the `LOCAL_LLM_MODEL` config key, otherwise goose will error on startup:
 
@@ -57,7 +57,7 @@ export GOOSE_TOOLSHIM_BACKEND=local
 export GOOSE_TOOLSHIM_MODEL=my-model-name
 ```
 
-Valid values for `GOOSE_TOOLSHIM_BACKEND`: `ollama` (default), `local`, `llama.cpp`.
+Valid values for `GOOSE_TOOLSHIM_BACKEND`: `ollama` (default) and `local`.
 
 ## Usage examples
 
@@ -91,7 +91,7 @@ Valid values for `GOOSE_TOOLSHIM_BACKEND`: `ollama` (default), `local`, `llama.c
   goose session
   ```
 
-  Uses goose's built-in llama.cpp backend as the interpreter. `GOOSE_TOOLSHIM_MODEL` (or `LOCAL_LLM_MODEL` in config) is required — startup fails if neither is set.
+  Uses goose's built-in oi-kit-inference provider as the interpreter. `GOOSE_TOOLSHIM_MODEL` (or `LOCAL_LLM_MODEL` in config) is required — startup fails if neither is set.
 
   </TabItem>
 </Tabs>
@@ -101,7 +101,7 @@ Valid values for `GOOSE_TOOLSHIM_BACKEND`: `ollama` (default), `local`, `llama.c
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `GOOSE_TOOLSHIM` | Enable the tool shim (`true` or `1`) | `false` |
-| `GOOSE_TOOLSHIM_BACKEND` | Interpreter backend: `ollama`, `local`, or `llama.cpp` | `ollama` |
+| `GOOSE_TOOLSHIM_BACKEND` | Interpreter backend: `ollama` or `local` | `ollama` |
 | `GOOSE_TOOLSHIM_OLLAMA_MODEL` | Ollama model used as the interpreter | `mistral-nemo` |
 | `GOOSE_TOOLSHIM_MODEL` | Model name for the local interpreter backend (required if using `local` backend and `LOCAL_LLM_MODEL` config is not set) | — |
 
