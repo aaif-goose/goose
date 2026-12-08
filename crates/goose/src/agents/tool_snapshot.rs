@@ -349,18 +349,8 @@ impl ToolSnapshot {
         };
         let uri = required("uri")?;
         let extension = required("extension_name")?;
-        Ok(self
-            .read_resource(uri, extension, cancellation)
-            .await?
-            .contents
-            .into_iter()
-            .filter_map(|content| match content {
-                rmcp::model::ResourceContents::TextResourceContents { text, .. } => {
-                    Some(rmcp::model::ContentBlock::text(format!("{uri}\n\n{text}")))
-                }
-                _ => None,
-            })
-            .collect())
+        let result = self.read_resource(uri, extension, cancellation).await?;
+        Ok(resource_contents_to_blocks(uri, result.contents))
     }
 
     pub async fn list_resources(
@@ -572,5 +562,298 @@ impl PlatformTools {
                 Some((request, services.applying_mutation(result, &session.id)))
             })
             .collect()
+    }
+}
+
+const DEFAULT_BLOB_MIME_TYPE: &str = "application/octet-stream";
+const SUPPORTED_IMAGE_MIME_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
+// Matches the 20 MiB image limit used by developer/image.rs and oi-kit-provider-types/src/images.rs.
+const MAX_IMAGE_BLOB_BYTES: u64 = 20 * 1024 * 1024;
+
+fn normalize_mime_type(mime_type: Option<&str>) -> String {
+    mime_type
+        .and_then(|mime| mime.split(';').next())
+        .map(str::trim)
+        .filter(|mime| !mime.is_empty())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(|| DEFAULT_BLOB_MIME_TYPE.to_string())
+}
+
+fn decoded_base64_len(data: &str) -> std::io::Result<u64> {
+    let mut decoder = base64::read::DecoderReader::new(
+        data.as_bytes(),
+        &base64::engine::general_purpose::STANDARD,
+    );
+    std::io::copy(&mut decoder, &mut std::io::sink())
+}
+
+fn resource_contents_to_blocks(
+    requested_uri: &str,
+    contents: Vec<rmcp::model::ResourceContents>,
+) -> Vec<rmcp::model::ContentBlock> {
+    resource_contents_to_blocks_with_limit(requested_uri, contents, MAX_IMAGE_BLOB_BYTES)
+}
+
+fn resource_contents_to_blocks_with_limit(
+    requested_uri: &str,
+    contents: Vec<rmcp::model::ResourceContents>,
+    max_image_bytes: u64,
+) -> Vec<rmcp::model::ContentBlock> {
+    contents
+        .into_iter()
+        .filter_map(|content| match content {
+            rmcp::model::ResourceContents::TextResourceContents { text, .. } => Some(
+                rmcp::model::ContentBlock::text(format!("{requested_uri}\n\n{text}")),
+            ),
+            rmcp::model::ResourceContents::BlobResourceContents {
+                uri,
+                mime_type,
+                blob,
+                ..
+            } => {
+                let mime = normalize_mime_type(mime_type.as_deref());
+                let Ok(decoded_len) = decoded_base64_len(&blob) else {
+                    return Some(rmcp::model::ContentBlock::text(format!(
+                        "[Binary resource could not be decoded (invalid base64): {uri} ({mime})]"
+                    )));
+                };
+                if SUPPORTED_IMAGE_MIME_TYPES.contains(&mime.as_str()) {
+                    if decoded_len <= max_image_bytes {
+                        Some(rmcp::model::ContentBlock::image(blob, mime))
+                    } else {
+                        Some(rmcp::model::ContentBlock::text(format!(
+                            "[Image resource omitted (too large): {uri} ({mime}, {decoded_len} bytes, limit {max_image_bytes} bytes)]"
+                        )))
+                    }
+                } else {
+                    Some(rmcp::model::ContentBlock::text(format!(
+                        "[Binary resource: {uri} ({mime}, {decoded_len} bytes)]"
+                    )))
+                }
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine;
+    use rmcp::model::ResourceContents;
+
+    const SMALL_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+    #[test]
+    fn png_blob_returns_image_content_block() {
+        let blocks = resource_contents_to_blocks(
+            "file:///requested.png",
+            vec![ResourceContents::BlobResourceContents {
+                uri: "file:///actual.png".to_string(),
+                mime_type: Some("image/png".to_string()),
+                blob: SMALL_PNG_B64.to_string(),
+                meta: None,
+            }],
+        );
+
+        assert_eq!(blocks.len(), 1);
+        let image = blocks[0].as_image().expect("expected image block");
+        assert_eq!(image.mime_type, "image/png");
+        assert_eq!(image.data, SMALL_PNG_B64);
+    }
+
+    #[test]
+    fn supported_image_mime_types_normalize_case_and_parameters() {
+        let payload = base64::engine::general_purpose::STANDARD.encode(b"img-bytes");
+        let cases = [
+            ("IMAGE/PNG", "image/png"),
+            ("image/jpeg; charset=binary", "image/jpeg"),
+            ("Image/Gif", "image/gif"),
+            ("image/webp; foo=bar", "image/webp"),
+        ];
+
+        for (raw_mime, expected_mime) in cases {
+            let blocks = resource_contents_to_blocks(
+                "resource://img",
+                vec![ResourceContents::BlobResourceContents {
+                    uri: "resource://img".to_string(),
+                    mime_type: Some(raw_mime.to_string()),
+                    blob: payload.clone(),
+                    meta: None,
+                }],
+            );
+            assert_eq!(blocks.len(), 1);
+            let image = blocks[0].as_image().expect("expected image block");
+            assert_eq!(image.mime_type, expected_mime);
+            assert_eq!(image.data, payload);
+        }
+    }
+
+    #[test]
+    fn non_image_blob_returns_placeholder_with_item_uri_mime_and_decoded_size() {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(b"hello");
+        let blocks = resource_contents_to_blocks(
+            "file:///requested.bin",
+            vec![ResourceContents::BlobResourceContents {
+                uri: "file:///returned/report.pdf".to_string(),
+                mime_type: Some("application/pdf".to_string()),
+                blob: encoded.clone(),
+                meta: None,
+            }],
+        );
+
+        assert_eq!(blocks.len(), 1);
+        assert!(blocks[0].as_image().is_none());
+        let text = &blocks[0].as_text().expect("expected text placeholder").text;
+        assert!(text.contains("file:///returned/report.pdf"));
+        assert!(!text.contains("file:///requested.bin"));
+        assert!(text.contains("application/pdf"));
+        assert!(text.contains("5 bytes"));
+        assert!(!text.contains(&encoded));
+    }
+
+    #[test]
+    fn blob_without_mime_type_uses_default_mime() {
+        let encoded = base64::engine::general_purpose::STANDARD.encode([0u8, 1, 2]);
+        for mime_type in [None, Some(String::new()), Some("   ".to_string())] {
+            let blocks = resource_contents_to_blocks(
+                "file:///req",
+                vec![ResourceContents::BlobResourceContents {
+                    uri: "file:///opaque.bin".to_string(),
+                    mime_type,
+                    blob: encoded.clone(),
+                    meta: None,
+                }],
+            );
+
+            assert_eq!(blocks.len(), 1);
+            let text = &blocks[0].as_text().expect("expected text placeholder").text;
+            assert!(text.contains("file:///opaque.bin"));
+            assert!(text.contains(DEFAULT_BLOB_MIME_TYPE));
+            assert!(text.contains("3 bytes"));
+        }
+    }
+
+    #[test]
+    fn mixed_text_and_blobs_preserve_text_format_and_order() {
+        let pdf_b64 = base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.7");
+        let blocks = resource_contents_to_blocks(
+            "bundle://root",
+            vec![
+                ResourceContents::TextResourceContents {
+                    uri: "bundle://part-1.txt".to_string(),
+                    mime_type: Some("text/plain".to_string()),
+                    text: "first text".to_string(),
+                    meta: None,
+                },
+                ResourceContents::BlobResourceContents {
+                    uri: "bundle://part-2.png".to_string(),
+                    mime_type: Some("image/png".to_string()),
+                    blob: SMALL_PNG_B64.to_string(),
+                    meta: None,
+                },
+                ResourceContents::BlobResourceContents {
+                    uri: "bundle://part-3.pdf".to_string(),
+                    mime_type: Some("application/pdf".to_string()),
+                    blob: pdf_b64,
+                    meta: None,
+                },
+                ResourceContents::TextResourceContents {
+                    uri: "bundle://part-4.txt".to_string(),
+                    mime_type: Some("text/plain".to_string()),
+                    text: "last text".to_string(),
+                    meta: None,
+                },
+            ],
+        );
+
+        assert_eq!(blocks.len(), 4);
+        assert_eq!(
+            blocks[0].as_text().expect("text 0").text,
+            "bundle://root\n\nfirst text"
+        );
+        let image = blocks[1].as_image().expect("image 1");
+        assert_eq!(image.mime_type, "image/png");
+        assert_eq!(image.data, SMALL_PNG_B64);
+        let placeholder = &blocks[2].as_text().expect("placeholder 2").text;
+        assert!(placeholder.contains("bundle://part-3.pdf"));
+        assert!(placeholder.contains("application/pdf"));
+        assert!(placeholder.contains("8 bytes"));
+        assert_eq!(
+            blocks[3].as_text().expect("text 3").text,
+            "bundle://root\n\nlast text"
+        );
+    }
+
+    #[test]
+    fn malformed_base64_returns_placeholder_without_panicking() {
+        let cases = [
+            ("not valid base64!!!", Some("image/png"), "image/png"),
+            ("Zg", Some("application/pdf"), "application/pdf"),
+            ("====", None, DEFAULT_BLOB_MIME_TYPE),
+        ];
+
+        for (bad_blob, mime_type, expected_mime) in cases {
+            let blocks = resource_contents_to_blocks(
+                "file:///req",
+                vec![ResourceContents::BlobResourceContents {
+                    uri: "file:///corrupt.bin".to_string(),
+                    mime_type: mime_type.map(str::to_string),
+                    blob: bad_blob.to_string(),
+                    meta: None,
+                }],
+            );
+
+            assert_eq!(blocks.len(), 1);
+            assert!(blocks[0].as_image().is_none());
+            let text = &blocks[0].as_text().expect("expected text placeholder").text;
+            assert!(text.contains("file:///corrupt.bin"));
+            assert!(text.contains(expected_mime));
+            assert!(text.contains("could not be decoded"));
+            assert!(!text.contains(bad_blob));
+        }
+    }
+
+    #[test]
+    fn oversized_image_blob_returns_placeholder_instead_of_image() {
+        let at_limit = base64::engine::general_purpose::STANDARD.encode(b"12345678");
+        let over_limit = base64::engine::general_purpose::STANDARD.encode(b"123456789");
+
+        let accepted = resource_contents_to_blocks_with_limit(
+            "file:///req",
+            vec![ResourceContents::BlobResourceContents {
+                uri: "file:///ok.png".to_string(),
+                mime_type: Some("image/png".to_string()),
+                blob: at_limit.clone(),
+                meta: None,
+            }],
+            8,
+        );
+        assert_eq!(accepted.len(), 1);
+        let image = accepted[0].as_image().expect("image at limit");
+        assert_eq!(image.mime_type, "image/png");
+        assert_eq!(image.data, at_limit);
+
+        let rejected = resource_contents_to_blocks_with_limit(
+            "file:///req",
+            vec![ResourceContents::BlobResourceContents {
+                uri: "file:///huge.png".to_string(),
+                mime_type: Some("image/png".to_string()),
+                blob: over_limit.clone(),
+                meta: None,
+            }],
+            8,
+        );
+        assert_eq!(rejected.len(), 1);
+        assert!(rejected[0].as_image().is_none());
+        let text = &rejected[0]
+            .as_text()
+            .expect("expected text placeholder")
+            .text;
+        assert!(text.contains("file:///huge.png"));
+        assert!(text.contains("image/png"));
+        assert!(text.contains("9 bytes"));
+        assert!(text.contains("8 bytes"));
+        assert!(!text.contains(&over_limit));
     }
 }
