@@ -154,10 +154,15 @@ async fn load_image_with_max_dimension(
     let mime_type = mime_type(format)?;
     let image = image::load_from_memory_with_format(&bytes, format)
         .map_err(|error| format!("failed to decode image: {error}"))?;
-    let (original_width, original_height) = image.dimensions();
     let orientation = exif_orientation(&bytes, format);
+    let orientation_applied = matches!(orientation, Some(2..=8));
+    let image = apply_orientation(image, orientation);
+    let (original_width, original_height) = image.dimensions();
 
-    if params.crop.is_none() && original_width <= max_dimension && original_height <= max_dimension
+    if params.crop.is_none()
+        && !orientation_applied
+        && original_width <= max_dimension
+        && original_height <= max_dimension
     {
         return Ok(LoadedImage {
             data: base64::prelude::BASE64_STANDARD.encode(&bytes),
@@ -180,7 +185,6 @@ async fn load_image_with_max_dimension(
     } else {
         (image, false)
     };
-    let processed = apply_orientation(processed, orientation);
     let (processed_width, processed_height) = processed.dimensions();
     let processed = if processed_width > max_dimension || processed_height > max_dimension {
         processed.thumbnail(max_dimension, max_dimension)
@@ -583,7 +587,7 @@ mod local_file_tests {
         assert_eq!((loaded.width, loaded.height), (512, 1024));
         assert_eq!(
             (loaded.original_width, loaded.original_height),
-            (2000, 1000)
+            (1000, 2000)
         );
 
         let output = base64::prelude::BASE64_STANDARD
@@ -593,6 +597,36 @@ mod local_file_tests {
             image::load_from_memory_with_format(&output, image::ImageFormat::Jpeg).unwrap();
         assert_eq!(decoded.dimensions(), (512, 1024));
         assert_eq!(exif_orientation(&output, image::ImageFormat::Jpeg), None);
+    }
+
+    #[tokio::test]
+    async fn jpeg_crop_coordinates_use_oriented_dimensions() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("oriented.jpg");
+        write_test_image(&path, 2000, 1000, image::ImageFormat::Jpeg);
+        add_exif_orientation(&path, 6);
+
+        let loaded = load_image_with_max_dimension(
+            &ImageReadParams {
+                source: path.to_string_lossy().into_owned(),
+                crop: Some(CropParams {
+                    x: 600,
+                    y: 1200,
+                    width: 300,
+                    height: 400,
+                }),
+            },
+            None,
+            1024,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            (loaded.original_width, loaded.original_height),
+            (1000, 2000)
+        );
+        assert_eq!((loaded.width, loaded.height), (300, 400));
     }
 
     #[tokio::test]
