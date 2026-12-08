@@ -32,7 +32,7 @@ use crate::http_status::extract_request_id;
 use crate::model::ModelConfig;
 use rmcp::model::Tool;
 
-pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-sonnet-4-5";
+pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 
 const ANTHROPIC_DOC_URL: &str = "https://docs.anthropic.com/en/docs/about-claude/models";
 pub const ANTHROPIC_API_VERSION: &str = "2023-06-01";
@@ -898,6 +898,23 @@ mod tests {
                 .iter()
                 .all(|model| !model.name.contains('.')),
             "Anthropic picker ids must be dashed wire names, not dotted catalog names"
+        );
+    }
+
+    #[test]
+    fn default_model_uses_catalog_context_limit_and_adaptive_thinking() {
+        use crate::context_limit::ContextLimitResolver;
+        use crate::formats::anthropic::{thinking_type, ThinkingType};
+
+        let metadata = AnthropicProvider::metadata();
+        let model = metadata.default_model.as_str();
+        assert_eq!(
+            ContextLimitResolver::new(ANTHROPIC_PROVIDER_NAME).resolve_local(model, None),
+            1_000_000
+        );
+        assert_eq!(
+            thinking_type(&ModelConfig::new(model)),
+            ThinkingType::Adaptive
         );
     }
 
