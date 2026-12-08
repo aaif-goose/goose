@@ -72,13 +72,8 @@ type OpenAiBaseUrlParts = (String, Vec<(String, String)>, bool);
 
 pub type OpenAiSessionIdProvider = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
-/// Ensure a base URL has an explicit scheme.
-///
-/// Users frequently enter hosts like `localhost:1234` without a scheme. The
-/// `url` crate parses such input as `scheme="localhost"`, `path="1234"`,
-/// silently dropping both the host and the port. When no `://` is present we
-/// prepend a sensible scheme (`http://` for local hosts, `https://`
-/// otherwise) so the host and port survive parsing.
+/// The `url` crate parses `localhost:1234` as `scheme="localhost"`,
+/// `path="1234"`, silently dropping both the host and the port.
 pub fn ensure_url_scheme(raw_url: &str) -> String {
     let trimmed = raw_url.trim();
     if trimmed.contains("://") {
@@ -159,11 +154,6 @@ impl std::fmt::Debug for OpenAiProvider {
     }
 }
 
-/// Builder for [`OpenAiProvider`].
-///
-/// Exposes every field of the provider so that constructors living outside
-/// `openai.rs` (e.g. in `openai_def.rs`) can assemble a provider without
-/// needing direct access to the struct's private fields.
 pub struct OpenAiProviderBuilder {
     api_client: ApiClient,
     base_path: String,
@@ -588,8 +578,6 @@ impl OpenAiProvider {
         Self::is_responses_model(model_name)
     }
 
-    /// Providers known to reject `max_completion_tokens` and require
-    /// the legacy `max_tokens` field instead.
     const PROVIDERS_NEEDING_MAX_TOKENS_REMAP: &[&str] = &[
         "cerebras",
         "custom_deepseek",
@@ -605,22 +593,15 @@ impl OpenAiProvider {
 
     const PROVIDERS_NEEDING_STANDARD_CHAT_PARAMS: &[&str] = &["nearai", "pleumrouter"];
 
-    /// Providers whose endpoints require the non-standard `tool_stream`
-    /// field to stream tool-call arguments incrementally.
     const PROVIDERS_NEEDING_TOOL_STREAM: &[&str] = &["zai_coding_plan"];
 
-    /// Providers whose Responses endpoint accepts `reasoning.effort` for every
-    /// model it serves, including non-OpenAI models that
-    /// [`ModelConfig::openai_reasoning_for_model`] does not recognise.
     const PROVIDERS_NEEDING_RESPONSES_REASONING_EFFORT_MAPPING: &[&str] = &["perplexity"];
 
     pub fn maps_all_responses_thinking_efforts(provider_name: &str) -> bool {
         Self::PROVIDERS_NEEDING_RESPONSES_REASONING_EFFORT_MAPPING.contains(&provider_name)
     }
 
-    /// Maps the unified thinking effort onto the Perplexity Agent API
-    /// `reasoning.effort` levels. The API rejects `off`, so `Off` is sent as
-    /// `minimal`, its lightest level.
+    /// The Perplexity Agent API rejects `off`; `minimal` is its lightest level.
     fn agent_api_reasoning_effort(effort: ThinkingEffort) -> &'static str {
         match effort {
             ThinkingEffort::Off => "minimal",
@@ -694,7 +675,6 @@ impl OpenAiProvider {
             return false;
         }
 
-        // A catalog entry names its endpoint, so the model name must not reroute it.
         if self
             .name
             .starts_with(crate::declarative::CATALOG_PROVIDER_PREFIX)
@@ -760,9 +740,6 @@ impl OpenAiProvider {
         parse_model_ids(&json)
     }
 
-    /// llama.cpp and Ollama expose the actual allocated context window in the
-    /// non-standard `meta.n_ctx` field of `/v1/models`. Returns `None` when absent
-    /// (e.g. real OpenAI).
     async fn fetch_n_ctx_from_api(&self, model_name: &str) -> Result<Option<usize>, ProviderError> {
         let models_path =
             Self::map_base_path(&self.base_path, "models", OPEN_AI_DEFAULT_MODELS_PATH);
@@ -797,7 +774,6 @@ fn parse_model_ids(json: &serde_json::Value) -> Result<Vec<String>, ProviderErro
     Ok(model_ids)
 }
 
-/// Extract `meta.n_ctx` for `model_name` from a `/v1/models` response body.
 fn parse_n_ctx_from_models(json: &serde_json::Value, model_name: &str) -> Option<usize> {
     let data = json.get("data")?.as_array()?;
 
@@ -1061,9 +1037,6 @@ impl Provider for OpenAiProvider {
     }
 }
 
-/// Merges a model's declared `request_params` into an already-built payload.
-///
-/// Reserved keys are skipped so a declaration cannot clobber the streaming setup.
 fn apply_declared_request_params(
     payload: &mut serde_json::Value,
     params: &HashMap<String, serde_json::Value>,
@@ -1523,8 +1496,6 @@ mod tests {
 
     #[test]
     fn custom_host_with_chat_completions_path_avoids_responses_routing() {
-        // Custom hosts must use versionless "chat/completions" to keep should_use_responses_api
-        // returning false — the path is detected as custom AND matches chat completions.
         assert!(!OpenAiProvider::should_use_responses_api(
             "o3",
             "chat/completions"
