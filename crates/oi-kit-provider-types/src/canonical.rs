@@ -407,7 +407,7 @@ mod tests {
         assert_eq!(canonical.limit.context, 1_000_000);
         assert_eq!(canonical.limit.output, Some(128_000));
         assert_eq!(
-            canonical.thinking_mode,
+            canonical.thinking_mode(),
             Some(ThinkingMode::AlwaysOnAdaptive)
         );
         assert_eq!(canonical.cost.input, Some(4.0));
@@ -422,7 +422,7 @@ mod tests {
             .expect("MiniMax-M3.1-Flash should resolve");
         assert_eq!(canonical.id, "minimax/MiniMax-M3.1-Flash");
         assert_eq!(
-            canonical.thinking_mode,
+            canonical.thinking_mode(),
             Some(ThinkingMode::AlwaysOnAdaptive)
         );
     }

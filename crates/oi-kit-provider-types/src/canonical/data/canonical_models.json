@@ -38454,7 +38454,7 @@
       "max"
     ],
     "reasoning_toggle": true,
-    "thinking_mode": "always_on_adaptive",
+    "thinking_mode": "adaptive",
     "tool_call": true,
     "temperature": false,
     "knowledge": "2026-06",

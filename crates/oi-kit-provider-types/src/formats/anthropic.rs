@@ -161,7 +161,7 @@ pub fn thinking_block_is_stale(message: &Message, current_model: Option<&str>) -
 
 fn canonical_thinking_mode(provider_name: &str, model_name: &str) -> Option<ThinkingMode> {
     maybe_get_canonical_model(provider_name, model_name)
-        .and_then(|model| model.thinking_mode)
+        .and_then(|model| model.thinking_mode())
         .or_else(|| provider_thinking_mode(provider_name, model_name))
 }
 
@@ -1973,6 +1973,30 @@ mod tests {
         assert!(payload["output_config"]["effort"].is_string());
 
         Ok(())
+    }
+
+    #[test_case::test_case("minimax-coding-plan", "MiniMax-M3.1-Flash-Preview", "adaptive"; "an effort without a switch cannot be turned off")]
+    #[test_case::test_case("anthropic", "claude-haiku-5-5", "disabled"; "an effort with a switch can")]
+    fn turning_thinking_off_follows_the_catalog(provider: &str, model: &str, thinking: &str) {
+        let _guard = env_lock::lock_env([
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+            ("ANTHROPIC_PRESERVE_THINKING_CONTEXT", None::<&str>),
+        ]);
+        let mut config = cfg_with_effort(model, "off");
+        config.max_tokens = Some(4096);
+
+        let payload = create_request_for_model(
+            provider,
+            &config,
+            model,
+            "system",
+            &[Message::user().with_text("Hello")],
+            &[],
+            AnthropicFormatOptions::default(),
+        )
+        .unwrap();
+
+        assert_eq!(payload["thinking"]["type"], thinking, "{payload}");
     }
 
     #[test]
