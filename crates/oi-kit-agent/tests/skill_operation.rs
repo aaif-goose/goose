@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -260,5 +261,46 @@ async fn external_sources_serve_their_own_skills_and_stay_out_of_commands() -> R
         .collect();
     assert!(names.contains(&"local".to_string()));
     assert!(!names.iter().any(|name| name.contains("::")));
+    Ok(())
+}
+
+/// A source whose full listing waits on a server that never answers.
+struct UnresponsiveRemoteSkills;
+
+#[async_trait]
+impl SkillSource<()> for UnresponsiveRemoteSkills {
+    async fn skills(&self, _session: &()) -> Result<Vec<SourceEntry>> {
+        std::future::pending::<Result<Vec<SourceEntry>>>().await
+    }
+
+    async fn command_skills(&self, session: &()) -> Result<Vec<SourceEntry>> {
+        Skills.skills(session).await
+    }
+
+    async fn read_supporting_file(
+        &self,
+        _skill: &SourceEntry,
+        relative_path: &Path,
+    ) -> Result<String> {
+        Err(anyhow!("unexpected read of {}", relative_path.display()))
+    }
+}
+
+#[tokio::test]
+async fn slash_commands_do_not_wait_on_the_full_skill_listing() -> Result<()> {
+    let skills = Arc::new(SkillOperation::<'static, ()>::new(Arc::new(
+        UnresponsiveRemoteSkills,
+    )));
+    let commands = SlashCommandOperation::<(), ConversationEffect>::new(vec![skills]);
+    let conversation = Conversation::new_unvalidated(vec![Message::user()
+        .with_text("/review Card a11y")
+        .with_generated_id_if_missing()]);
+    let result = tokio::time::timeout(
+        Duration::from_secs(5),
+        commands.run(&(), &conversation, &emitter()),
+    )
+    .await
+    .expect("slash commands waited on the full skill listing")?;
+    assert!(matches!(result, OperationResult::Applied(_)));
     Ok(())
 }

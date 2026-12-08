@@ -57,6 +57,10 @@ impl SkillSource<Session> for GooseSkillSource {
         Ok(mcp::merge_skill_entries(local, remote))
     }
 
+    async fn command_skills(&self, session: &Session) -> Result<Vec<SourceEntry>> {
+        crate::skills::skills_for_session(&session.working_dir)
+    }
+
     async fn read_supporting_file(
         &self,
         skill: &SourceEntry,
@@ -251,6 +255,8 @@ mod tests {
     use super::*;
     use crate::agents::extension_manager::tests::{builtin_config, SkillClient};
     use goose_acp_types::custom_requests::SourceType;
+    use oi_kit_agent::operation::{ConversationEffect, Operation};
+    use oi_kit_agent::skills::SkillOperation;
     use std::collections::HashMap;
     use std::sync::atomic::Ordering;
 
@@ -317,6 +323,22 @@ mod tests {
         assert!(text(&loaded).contains("Do the work."));
         assert_eq!(mcp::held_skill_records(&session.id).len(), 1);
         mcp::clear_held_skills(&session.id);
+    }
+
+    #[tokio::test]
+    async fn slash_commands_are_built_without_asking_skill_servers() {
+        let client = Arc::new(SkillClient::new());
+        let (source, session) =
+            source_with_skill_server("skills-commands", Arc::clone(&client)).await;
+        let listings_before = client.list_calls.load(Ordering::SeqCst);
+
+        let operation = SkillOperation::new(Arc::new(source));
+        let commands = Operation::<Session, ConversationEffect>::commands(&operation, &session)
+            .await
+            .unwrap();
+
+        assert_eq!(commands[0].name, "skills");
+        assert_eq!(client.list_calls.load(Ordering::SeqCst), listings_before);
     }
 
     #[tokio::test]

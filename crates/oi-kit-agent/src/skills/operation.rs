@@ -29,6 +29,16 @@ pub const LOAD_SKILL_TOOL_NAME: &str = "load_skill";
 pub trait SkillSource<S>: MaybeSend + MaybeSync {
     async fn skills(&self, session: &S) -> Result<Vec<SourceEntry>>;
 
+    /// The skills offered as slash commands. Every slash command, `/clear`
+    /// included, waits for this listing, so a source whose `skills` asks a
+    /// remote server should return only what it can list locally.
+    async fn command_skills(&self, session: &S) -> Result<Vec<SourceEntry>>
+    where
+        S: MaybeSync,
+    {
+        self.skills(session).await
+    }
+
     /// `relative_path` is one of `skill.supporting_files`, relative to `skill.path`.
     async fn read_supporting_file(
         &self,
@@ -70,9 +80,7 @@ impl<'a, S> SkillOperation<'a, S> {
     }
 
     async fn sorted_skills(&self, session: &S) -> Result<Vec<SourceEntry>> {
-        let mut skills = self.source.skills(session).await?;
-        skills.sort_by(|a, b| (&a.name, &a.path).cmp(&(&b.name, &b.path)));
-        Ok(skills)
+        Ok(sorted(self.source.skills(session).await?))
     }
 
     fn installed_skills(&self, skills: &[SourceEntry]) -> String {
@@ -198,6 +206,11 @@ struct LoadSkillParams {
     args: Option<String>,
 }
 
+fn sorted(mut skills: Vec<SourceEntry>) -> Vec<SourceEntry> {
+    skills.sort_by(|a, b| (&a.name, &a.path).cmp(&(&b.name, &b.path)));
+    skills
+}
+
 fn load_skill_tool() -> Tool {
     Tool::new(
         LOAD_SKILL_TOOL_NAME,
@@ -303,7 +316,7 @@ where
     }
 
     async fn commands(&self, session: &S) -> Result<Vec<Command<'_, S, E>>> {
-        let skills = self.sorted_skills(session).await?;
+        let skills = sorted(self.source.command_skills(session).await?);
         let mut commands = vec![Command::new(
             "skills",
             "List installed skills",
