@@ -47,4 +47,5 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 tokio-stream = { workspace = true }
 
 [build-dependencies]
+serde_json = { workspace = true, features = ["preserve_order", "arbitrary_precision"] }
 zstd = "0.14.3"

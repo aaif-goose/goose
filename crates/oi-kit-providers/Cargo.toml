@@ -56,6 +56,7 @@ pkcs8 = { version = "0.11", default-features = false, features = ["alloc", "std"
 sec1 = { version = "0.8", default-features = false, features = ["der", "std"], optional = true }
 include_dir = { workspace = true }
 reqwest-websocket = { version = "0.6", default-features = false, optional = true }
+zstd = "0.14.3"
 
 [dev-dependencies]
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
@@ -78,3 +79,7 @@ required-features = ["rustls-tls"]
 [[example]]
 name = "openai_live"
 required-features = ["live-websocket", "rustls-tls"]
+
+[build-dependencies]
+serde_json = { workspace = true, features = ["preserve_order", "arbitrary_precision"] }
+zstd = "0.14.3"
