@@ -5,7 +5,7 @@ use crate::documents::{
     convert_document, document_media_type_is_supported, unsupported_document_text, DocumentFormat,
     ASSISTANT_ROLE_REASON, UNSUPPORTED_MEDIA_TYPE_REASON,
 };
-use crate::errors::ProviderError;
+use crate::errors::{is_context_length_exceeded, ProviderError};
 use crate::images::{convert_image, detect_image_path, load_image_file, ImageFormat};
 use crate::json::{parse_tool_arguments, truncation_error_message};
 use crate::maybe_send::MaybeSend;
@@ -1274,7 +1274,30 @@ fn classify_choiceless_frame(value: &Value) -> Option<ProviderError> {
             Some(s) => format!("Gateway returned status {s} mid-stream"),
             None => "Unknown server error".to_string(),
         });
-    Some(ProviderError::ServerError(details))
+    Some(stream_error(value, details))
+}
+
+/// A stream that opened with HTTP 200 has no status left to classify by, so a context
+/// overflow reported in-stream is recognized from the frame itself. Left as a server
+/// error it is retried verbatim and then shown to the user instead of being compacted.
+fn stream_error(frame: &Value, message: String) -> ProviderError {
+    if is_context_length_exceeded(Some(frame), &message) {
+        ProviderError::ContextLengthExceeded(message)
+    } else {
+        ProviderError::ServerError(message)
+    }
+}
+
+/// Recovering from an overflow compacts and re-runs the request, which would show the
+/// user again whatever the model already streamed, so only an overflow reported before
+/// any model output takes that path.
+fn overflow_after_output(error: ProviderError, output_started: bool) -> ProviderError {
+    match error {
+        ProviderError::ContextLengthExceeded(message) if output_started => {
+            ProviderError::ServerError(message)
+        }
+        error => error,
+    }
 }
 
 /// Parse one SSE `data:` payload.
@@ -1302,7 +1325,7 @@ fn parse_streaming_chunk(line: &str) -> Result<Option<StreamingChunk>, ProviderE
             .get("message")
             .and_then(|m| m.as_str())
             .unwrap_or("Unknown server error");
-        return Err(ProviderError::ServerError(message.to_string()));
+        return Err(stream_error(&value, message.to_string()));
     }
 
     if value.get("object").and_then(|o| o.as_str()) == Some("error") {
@@ -1310,7 +1333,7 @@ fn parse_streaming_chunk(line: &str) -> Result<Option<StreamingChunk>, ProviderE
             .get("message")
             .and_then(|m| m.as_str())
             .unwrap_or("Unknown server error");
-        return Err(ProviderError::ServerError(message.to_string()));
+        return Err(stream_error(&value, message.to_string()));
     }
 
     if value
@@ -1380,7 +1403,8 @@ where
 
             let Some(chunk) = parse_streaming_chunk(
                 line.ok_or_else(|| anyhow!("unexpected stream format"))?
-            )? else {
+            )
+            .map_err(|error| overflow_after_output(error, first_token_at.is_some()))? else {
                 continue  // metadata-only frame
             };
             if let Some(model) = &chunk.model {
@@ -1456,7 +1480,8 @@ where
                                 // A metadata frame here must NOT fall through to the
                                 // empty-choices branch below, which ends accumulation and
                                 // would truncate this tool call's arguments.
-                                let Some(tool_chunk) = parse_streaming_chunk(line)? else {
+                                let Some(tool_chunk) = parse_streaming_chunk(line)
+                                    .map_err(|error| overflow_after_output(error, true))? else {
                                     continue
                                 };
                                 if let Some(model) = &tool_chunk.model {
@@ -5504,6 +5529,37 @@ data: [DONE]"#;
     }
 
     #[test]
+    fn test_in_stream_context_overflow_is_context_length_exceeded() {
+        let overflow = "This server's maximum context length is 262144 tokens, but the \
+            rendered prompt has 232570 tokens and requests 32768 reply tokens, which exceeds \
+            the context window.";
+        for frame in [
+            json!({"error": {"message": overflow}}),
+            json!({"object": "error", "message": overflow, "code": 400}),
+            json!({"statusCode": 400, "message": overflow}),
+            json!({"error": {"code": "context_length_exceeded", "message": "rejected"}}),
+        ] {
+            match parse_streaming_chunk(&frame.to_string()) {
+                Err(ProviderError::ContextLengthExceeded(_)) => {}
+                other => panic!("expected ContextLengthExceeded for {frame}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_in_stream_generic_error_stays_server_error() {
+        for frame in [
+            json!({"error": {"message": "upstream exploded"}}),
+            json!({"object": "error", "message": "upstream exploded"}),
+        ] {
+            match parse_streaming_chunk(&frame.to_string()) {
+                Err(ProviderError::ServerError(_)) => {}
+                other => panic!("expected ServerError for {frame}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn test_status_only_error_frame_still_fails_loudly() {
         // No message text anywhere: the frame must still surface rather than vanish.
         match parse_streaming_chunk(r#"{"statusCode":503}"#) {
@@ -5546,6 +5602,53 @@ data: [DONE]"#;
         assert!(
             err.to_string().contains("rate limited"),
             "the gateway's message must reach the caller: {err}"
+        );
+    }
+
+    async fn first_stream_error(frames: &[&str]) -> ProviderError {
+        let lines: Vec<String> = frames
+            .iter()
+            .map(|frame| format!("data: {frame}"))
+            .chain(std::iter::once("data: [DONE]".to_string()))
+            .collect();
+        let response_stream = tokio_stream::iter(lines.into_iter().map(Ok));
+        let mut messages = std::pin::pin!(response_to_streaming_message(response_stream));
+        while let Some(item) = messages.next().await {
+            if let Err(error) = item {
+                return error
+                    .downcast::<ProviderError>()
+                    .expect("stream errors carry a ProviderError");
+            }
+        }
+        panic!("stream ended without an error");
+    }
+
+    const ROLE_CHUNK: &str = r#"{"id":"c","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}"#;
+
+    #[tokio::test]
+    async fn test_streamed_overflow_before_output_is_context_length_exceeded() {
+        let coded = r#"{"error":{"message":"This model's maximum context length is 1048576 tokens. However, you requested 1052071 tokens (658855 in the messages, 393216 in the completion).","type":"invalid_request_error","code":"context_length_exceeded"}}"#;
+        let message_only = r#"{"error":{"message":"This server's maximum context length is 262144 tokens, but the rendered prompt has 232570 tokens and requests 32768 reply tokens, which exceeds the context window."}}"#;
+
+        for frames in [vec![coded], vec![ROLE_CHUNK, coded], vec![message_only]] {
+            let error = first_stream_error(&frames).await;
+            assert!(
+                matches!(error, ProviderError::ContextLengthExceeded(_)),
+                "{frames:?} should recover through compaction, got {error:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_streamed_overflow_after_output_stays_server_error() {
+        let text = r#"{"id":"c","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"content":"Partial answer"},"finish_reason":null}]}"#;
+        let overflow =
+            r#"{"error":{"message":"context window exceeded","code":"context_length_exceeded"}}"#;
+
+        let error = first_stream_error(&[text, overflow]).await;
+        assert!(
+            matches!(error, ProviderError::ServerError(_)),
+            "compacting after streamed output would replay it, got {error:?}"
         );
     }
 
