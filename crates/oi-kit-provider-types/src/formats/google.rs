@@ -24,7 +24,30 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
 pub const THOUGHT_SIGNATURE_KEY: &str = "thoughtSignature";
+pub const SERVICE_TIER_KEY: &str = "service_tier";
 const SYNTHETIC_THOUGHT_SIGNATURE: &str = "skip_thought_signature_validator";
+
+pub fn normalize_service_tier(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let normalized = match trimmed.to_ascii_lowercase().as_str() {
+        "flex" => "flex".to_string(),
+        "priority" => "priority".to_string(),
+        "standard" => "standard".to_string(),
+        _ => trimmed.to_string(),
+    };
+    Some(normalized)
+}
+
+fn request_service_tier(model_config: &ModelConfig) -> Option<String> {
+    model_config
+        .request_param::<String>(SERVICE_TIER_KEY)
+        .or_else(|| model_config.request_param::<String>("serviceTier"))
+        .as_deref()
+        .and_then(normalize_service_tier)
+}
 const DEFAULT_THINKING_BUDGET: i32 = 8192;
 const MAX_TOKENS: &str = "MAX_TOKENS";
 
@@ -462,6 +485,21 @@ pub fn get_usage(data: &Value) -> Result<Usage> {
     }
 }
 
+/// Extract provider-specific metadata (such as usageMetadata.serviceTier) into canonical additional_data.
+pub fn get_additional_data(data: &Value) -> Option<Map<String, Value>> {
+    let tier = data
+        .get("usageMetadata")
+        .and_then(|meta| {
+            meta.get("serviceTier")
+                .or_else(|| meta.get(SERVICE_TIER_KEY))
+        })
+        .and_then(Value::as_str)
+        .and_then(normalize_service_tier)?;
+    let mut map = Map::new();
+    map.insert(SERVICE_TIER_KEY.to_string(), Value::String(tier));
+    Some(map)
+}
+
 pub fn response_to_streaming_message<S>(
     mut stream: S,
 ) -> impl futures::Stream<Item = anyhow::Result<(Option<Message>, Option<ProviderUsage>)>> + 'static
@@ -478,6 +516,7 @@ where
         let mut incomplete_data: Option<String> = None;
         let mut last_finish_reason: Option<String> = None;
         let mut last_response_id: Option<String> = None;
+        let mut additional_data: Option<Map<String, Value>> = None;
         let mut output_token_limit_reached = false;
         // The finish reason can arrive after a function call. Hold the call and the
         // following parts until then so a truncated call cannot be emitted as valid.
@@ -552,6 +591,9 @@ where
                 )).into());
             }
 
+            if let Some(chunk_additional) = get_additional_data(&chunk) {
+                additional_data = Some(chunk_additional);
+            }
             if let Ok(usage) = get_usage(&chunk) {
                 if usage.input_tokens.is_some() || usage.output_tokens.is_some() {
                     let model = chunk.get("modelVersion")
@@ -616,6 +658,7 @@ where
                 usage.finish_reasons = Some(vec![reason]);
             }
             usage.response_id = last_response_id;
+            usage.additional_data = additional_data;
             yield (None, Some(usage));
         }
     }
@@ -734,6 +777,8 @@ struct GoogleRequest<'a> {
     tools: Option<ToolsWrapper>,
     #[serde(skip_serializing_if = "Option::is_none")]
     generation_config: Option<GenerationConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_tier: Option<String>,
 }
 
 fn get_thinking_config(
@@ -866,6 +911,7 @@ fn create_request_impl(
         contents: format_messages(messages, uses_thinking_level(&model_config.model_name)),
         tools: tools_wrapper,
         generation_config,
+        service_tier: request_service_tier(model_config),
     };
 
     Ok(serde_json::to_value(request)?)
@@ -2112,5 +2158,69 @@ data: [DONE]"#;
         let payload = create_request(&config, "system", &[], &[]).unwrap();
 
         assert!(payload["generationConfig"].get("temperature").is_none());
+    }
+
+    #[test]
+    fn test_create_request_serializes_service_tier_from_request_params() {
+        let base = ModelConfig::new("gemini-2.5-pro");
+        let unset = create_request(&base, "system", &[], &[]).unwrap();
+        assert!(unset.get("serviceTier").is_none());
+        for (raw, expected) in [
+            ("flex", "flex"),
+            ("FLEX", "flex"),
+            ("Priority", "priority"),
+            ("STANDARD", "standard"),
+        ] {
+            let model = base.clone().with_merged_request_params(HashMap::from([(
+                "service_tier".to_string(),
+                json!(raw),
+            )]));
+            let payload = create_request(&model, "system", &[], &[]).unwrap();
+            assert_eq!(payload["serviceTier"], json!(expected));
+            assert!(payload.get("service_tier").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn test_streaming_usage_metadata_records_served_service_tier() {
+        use futures::StreamExt;
+        for (raw_tier, expected) in [
+            ("FLEX", "flex"),
+            ("STANDARD", "standard"),
+            ("priority", "priority"),
+        ] {
+            let line = format!(
+                r#"data: {{"candidates":[{{"content":{{"role":"model","parts":[{{"text":"ok"}}]}},"finishReason":"STOP"}}],"usageMetadata":{{"promptTokenCount":100,"candidatesTokenCount":20,"thoughtsTokenCount":30,"totalTokenCount":150,"serviceTier":"{raw_tier}"}},"modelVersion":"gemini-2.5-pro"}}"#
+            );
+            let stream = Box::pin(futures::stream::iter(vec![Ok(line)]));
+            let mut message_stream = std::pin::pin!(response_to_streaming_message(stream));
+            let mut final_usage = None;
+            while let Some(item) = message_stream.next().await {
+                let (_, usage) = item.unwrap();
+                if usage.is_some() {
+                    final_usage = usage;
+                }
+            }
+            let usage = final_usage.expect("expected final usage");
+            assert_eq!(
+                usage
+                    .additional_data
+                    .as_ref()
+                    .and_then(|d| d.get(SERVICE_TIER_KEY))
+                    .and_then(Value::as_str),
+                Some(expected)
+            );
+        }
+        let line = r#"data: {"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15},"modelVersion":"gemini-2.5-pro"}"#.to_string();
+        let stream = Box::pin(futures::stream::iter(vec![Ok(line)]));
+        let mut message_stream = std::pin::pin!(response_to_streaming_message(stream));
+        let mut final_usage = None;
+        while let Some(item) = message_stream.next().await {
+            let (_, usage) = item.unwrap();
+            if usage.is_some() {
+                final_usage = usage;
+            }
+        }
+        assert!(final_usage.unwrap().additional_data.is_none());
     }
 }

@@ -36,7 +36,7 @@ goose is compatible with a wide range of LLM providers, allowing you to choose a
 | [EmpirioLabs AI](https://empiriolabs.ai/)                                      | Specialized AI model hosting for open, proprietary, and custom stacks, with streaming chat models. Catalog available at `https://api.empiriolabs.ai/v1/models`.        | `EMPIRIOLABS_API_KEY`                                                                                                                                                              |
 | [FriendliAI](https://friendli.ai/)                                             | FriendliAI's inference is powered by the [Friendli Engine](https://friendli.ai/why-friendliai), optimized for speed and cost. With Friendli Model APIs, you get access to a curated set of popular, open-weight models that are ready for you today. | `FRIENDLI_API_KEY`                                                                                                                                                                  |
 | [FuturMix](https://futurmix.ai/)                                            | Unified AI gateway providing access to models from Anthropic, Google, OpenAI, and DeepSeek through an OpenAI-compatible API.                                                                          | `FUTURMIX_API_KEY`                                                                                                                                                                  |
-| [Gemini](https://ai.google.dev/gemini-api/docs)                             | Advanced LLMs by Google with multimodal capabilities (text, images). Gemini 3 models support configurable [thinking levels](#gemini-3-thinking-levels).                                                                                                | `GOOGLE_API_KEY`, `GEMINI3_THINKING_LEVEL` (optional)                                                                                                                              |
+| [Gemini](https://ai.google.dev/gemini-api/docs)                             | Advanced LLMs by Google with multimodal capabilities (text, images). Gemini 3 models support configurable [thinking levels](#gemini-3-thinking-levels).                                                                                                | `GOOGLE_API_KEY`, `GOOGLE_HOST` (optional), `GOOGLE_SERVICE_TIER` (optional), `GOOGLE_TIMEOUT` (optional), `GEMINI3_THINKING_LEVEL` (optional)                                                                                                                              |
 | [GCP Vertex AI](https://cloud.google.com/vertex-ai)                         | Google Cloud's Vertex AI platform, supporting Gemini and Claude models. **Credentials must be [configured in advance](https://cloud.google.com/vertex-ai/docs/authentication).** Filters for allowed models by organization policy (if configured). | `GCP_PROJECT_ID`, `GCP_LOCATION` and optionally `GCP_MAX_RATE_LIMIT_RETRIES` (5), `GCP_MAX_OVERLOADED_RETRIES` (5), `GCP_INITIAL_RETRY_INTERVAL_MS` (5000), `GCP_BACKOFF_MULTIPLIER` (2.0), `GCP_MAX_RETRY_INTERVAL_MS` (320_000). |
 | [GitHub Copilot](https://docs.github.com/en/copilot/using-github-copilot/ai-models) | Access to AI models from OpenAI, Anthropic, Google, and other providers through GitHub's Copilot infrastructure. **GitHub account with Copilot access required.** | No manual key. Uses [device flow authentication](#github-copilot-authentication) for both CLI and Desktop. |
 | [Gondola](https://gondola-ai.com/guides)                                     | Pay-per-request inference via Venice AI, settled in USDC on Base. No subscription or minimum. Includes privacy-preserving TEE models (`e2ee-*`). OpenAI-compatible.                                                      | `GONDOLA_API_KEY`, `GONDOLA_HOST` (optional)                                                                                                                                        |
@@ -339,6 +339,8 @@ You can reach a [LiteLLM](https://docs.litellm.ai/) proxy in either of two waysâ
 | `OPENAI_CUSTOM_HEADERS` | No | Additional headers to include in the request. Can be set via environment variable, configuration file, or CLI, in the format `HEADER_A=VALUE_A,HEADER_B=VALUE_B`. |
 | `OPENAI_STORE` | No | Whether to persist the generated Responses API response for later retrieval via API. Defaults to `false`. |
 | `OPENAI_DAYBREAK` | No | Set to `true` to send OpenAI's [Daybreak](https://developers.openai.com/api/docs/guides/daybreak) access program on every request, including subagents and background requests. goose picks `access_programs.cyber` from the model using the guide's model table; models not in the table get no field. Requires an API key from a Daybreak-enabled project. Defaults to `false`. |
+| `OPENAI_SERVICE_TIER` | No | Service tier sent as `service_tier` on requests to the `openai` provider (for example `auto`, `default`, `flex`, or `priority`). Removed when unset, and the tier that actually served the request is recorded in usage metadata. |
+| `OPENAI_TIMEOUT` | No | Request timeout in seconds for OpenAI API calls. Defaults to `600` (consider `900` when using `OPENAI_SERVICE_TIER=flex`). |
 
 #### Example Configurations
 
@@ -1063,6 +1065,15 @@ To set up Google Gemini with goose, follow these steps:
   </TabItem>
 </Tabs>
 
+
+#### Configuration Parameters
+
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `GOOGLE_API_KEY` | Yes | Authentication key from Google AI Studio |
+| `GOOGLE_HOST` | No | Custom Gemini API endpoint URL (defaults to `https://generativelanguage.googleapis.com`) |
+| `GOOGLE_SERVICE_TIER` | No | Service tier mapped to `request_params["service_tier"]` for the `google` provider and sent as `serviceTier` on Gemini requests (for example `flex`, `standard`, or `priority`). Removed when unset, and the tier that actually served the request is recorded in usage metadata. |
+| `GOOGLE_TIMEOUT` | No | Request timeout in seconds for Gemini API calls. Defaults to `600` (set higher, such as `900`, when using `GOOGLE_SERVICE_TIER=flex` to allow for Flex queue latency). |
 
 ### Local LLMs
 

@@ -428,6 +428,12 @@ impl ApiClient {
         Ok(client_builder)
     }
 
+    pub fn with_timeout(mut self, timeout: Duration) -> Result<Self> {
+        self.timeout = timeout;
+        self.rebuild_client()?;
+        Ok(self)
+    }
+
     pub fn with_headers(mut self, headers: HeaderMap) -> Result<Self> {
         self.default_headers = headers;
         self.rebuild_client()?;
@@ -1105,5 +1111,19 @@ mod tests {
                 .and_then(|value| value.to_str().ok());
             assert_eq!(actual, Some("test-session_id-456"));
         });
+    }
+
+    #[test]
+    fn test_with_timeout_updates_client_timeout() {
+        let client = ApiClient::new_with_tls(
+            "https://generativelanguage.googleapis.com".to_string(),
+            AuthMethod::NoAuth,
+            None,
+        )
+        .unwrap()
+        .with_timeout(Duration::from_secs(900))
+        .unwrap();
+
+        assert_eq!(client.timeout(), Duration::from_secs(900));
     }
 }

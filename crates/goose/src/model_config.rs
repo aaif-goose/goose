@@ -130,6 +130,8 @@ fn materialize_model_config_inner(
 
     if provider_name == oi_kit_providers::openai::OPEN_AI_PROVIDER_NAME {
         model = apply_openai_request_params(config, model);
+    } else if provider_name == oi_kit_providers::google::GOOGLE_PROVIDER_NAME {
+        model = apply_google_request_params(config, model);
     }
 
     Ok(model)
@@ -178,6 +180,33 @@ fn apply_openai_request_params(config: &Config, mut model: ModelConfig) -> Model
         None => {
             if let Some(params) = model.request_params.as_mut() {
                 params.remove("access_programs");
+                if params.is_empty() {
+                    model.request_params = None;
+                }
+            }
+        }
+    }
+    apply_service_tier_request_param(model, config.get_openai_service_tier())
+}
+
+fn apply_google_request_params(config: &Config, model: ModelConfig) -> ModelConfig {
+    apply_service_tier_request_param(model, config.get_google_service_tier())
+}
+
+fn apply_service_tier_request_param(
+    mut model: ModelConfig,
+    service_tier: Option<String>,
+) -> ModelConfig {
+    match service_tier {
+        Some(tier) => {
+            model = model.with_merged_request_params(HashMap::from([(
+                "service_tier".to_string(),
+                serde_json::json!(tier),
+            )]));
+        }
+        None => {
+            if let Some(params) = model.request_params.as_mut() {
+                params.remove("service_tier");
                 if params.is_empty() {
                     model.request_params = None;
                 }
@@ -609,5 +638,106 @@ mod catalog_output_limit_tests {
 
         assert_eq!(config.max_tokens, max_tokens);
         assert_eq!(config.reasoning, reasoning_without_catalog);
+    }
+}
+
+#[cfg(test)]
+mod service_tier_tests {
+    use super::*;
+    use oi_kit_providers::formats::google::create_request as create_google_request;
+    use oi_kit_providers::formats::openai_responses::create_responses_request;
+
+    const OPENAI: &str = oi_kit_providers::openai::OPEN_AI_PROVIDER_NAME;
+    const GOOGLE: &str = oi_kit_providers::google::GOOGLE_PROVIDER_NAME;
+
+    fn service_tier(model: &ModelConfig) -> Option<Value> {
+        model.request_params.as_ref()?.get("service_tier").cloned()
+    }
+
+    fn isolated_config(yaml: &str) -> (tempfile::TempDir, Config) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(&path, yaml).unwrap();
+        let config = Config::new(&path, "goose-service-tier-test").unwrap();
+        (dir, config)
+    }
+
+    #[test]
+    fn openai_service_tier_sets_and_removes_when_unset() {
+        let _guard = env_lock::lock_env([
+            ("OPENAI_DAYBREAK", None::<&str>),
+            ("OPENAI_SERVICE_TIER", None::<&str>),
+        ]);
+        let (_dir, set_cfg) = isolated_config("OPENAI_SERVICE_TIER: flex\n");
+        let saved = apply_openai_request_params(&set_cfg, ModelConfig::new("gpt-5.4"));
+        assert_eq!(service_tier(&saved), Some(serde_json::json!("flex")));
+
+        for yaml in [
+            "{}\n",
+            "OPENAI_SERVICE_TIER: \"\"\n",
+            "OPENAI_SERVICE_TIER: \"   \"\n",
+        ] {
+            let (_dir, unset_cfg) = isolated_config(yaml);
+            let resumed = apply_openai_request_params(&unset_cfg, saved.clone());
+            assert_eq!(service_tier(&resumed), None, "{yaml}");
+            assert!(resumed.request_params.is_none());
+        }
+    }
+
+    #[test]
+    fn google_service_tier_sets_and_removes_when_unset() {
+        let _guard = env_lock::lock_env([("GOOGLE_SERVICE_TIER", None::<&str>)]);
+        let (_dir, set_cfg) = isolated_config("GOOGLE_SERVICE_TIER: flex\n");
+        let saved = apply_google_request_params(&set_cfg, ModelConfig::new("gemini-2.5-pro"));
+        assert_eq!(service_tier(&saved), Some(serde_json::json!("flex")));
+
+        let (_dir, unset_cfg) = isolated_config("{}\n");
+        let resumed = apply_google_request_params(&unset_cfg, saved);
+        assert_eq!(service_tier(&resumed), None);
+        assert!(resumed.request_params.is_none());
+    }
+
+    #[test]
+    fn service_tier_is_scoped_to_matching_provider_and_reaches_wire_requests() {
+        let _guard = env_lock::lock_env([
+            ("OPENAI_DAYBREAK", None::<&str>),
+            ("OPENAI_SERVICE_TIER", Some("priority")),
+            ("GOOGLE_SERVICE_TIER", None::<&str>),
+        ]);
+        let openai_model = materialize_model_config(OPENAI, ModelConfig::new("gpt-5.4")).unwrap();
+        assert_eq!(
+            service_tier(&openai_model),
+            Some(serde_json::json!("priority"))
+        );
+        let openai_body = create_responses_request(&openai_model, "system", &[], &[]).unwrap();
+        assert_eq!(openai_body["service_tier"], serde_json::json!("priority"));
+
+        let google_from_fresh =
+            materialize_model_config(GOOGLE, ModelConfig::new("gemini-2.5-pro")).unwrap();
+        assert_eq!(service_tier(&google_from_fresh), None);
+
+        let google_from_saved = materialize_model_config(GOOGLE, openai_model.clone()).unwrap();
+        assert_eq!(service_tier(&google_from_saved), None);
+
+        let openrouter_model =
+            materialize_model_config("openrouter", ModelConfig::new("gpt-5.4")).unwrap();
+        assert_eq!(service_tier(&openrouter_model), None);
+    }
+
+    #[test]
+    fn google_env_setting_reaches_gemini_request_body_only() {
+        let _guard = env_lock::lock_env([
+            ("OPENAI_DAYBREAK", None::<&str>),
+            ("OPENAI_SERVICE_TIER", None::<&str>),
+            ("GOOGLE_SERVICE_TIER", Some("flex")),
+        ]);
+        let google_model =
+            materialize_model_config(GOOGLE, ModelConfig::new("gemini-2.5-pro")).unwrap();
+        assert_eq!(service_tier(&google_model), Some(serde_json::json!("flex")));
+        let gemini_body = create_google_request(&google_model, "system", &[], &[]).unwrap();
+        assert_eq!(gemini_body["serviceTier"], serde_json::json!("flex"));
+
+        let openai_model = materialize_model_config(OPENAI, ModelConfig::new("gpt-5.4")).unwrap();
+        assert_eq!(service_tier(&openai_model), None);
     }
 }

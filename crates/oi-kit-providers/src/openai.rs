@@ -440,6 +440,20 @@ impl OpenAiProvider {
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or(&parsed.status);
             usage.finish_reasons = Some(vec![finish_reason.to_string()]);
+            if let Some(tier) = parsed
+                .service_tier
+                .as_deref()
+                .map(str::trim)
+                .filter(|tier| !tier.is_empty())
+            {
+                usage
+                    .additional_data
+                    .get_or_insert_with(serde_json::Map::new)
+                    .insert(
+                        "service_tier".to_string(),
+                        serde_json::Value::String(tier.to_string()),
+                    );
+            }
             if let Some(cost) = get_cost(usage_json) {
                 usage = usage.with_cost(cost, CostSource::ProviderReported);
             }
@@ -795,6 +809,7 @@ impl ProviderDescriptor for OpenAiProvider {
                 ConfigKey::new("OPENAI_ORGANIZATION", false, false, None, false),
                 ConfigKey::new("OPENAI_PROJECT", false, false, None, false),
                 ConfigKey::new("OPENAI_CUSTOM_HEADERS", false, true, None, false),
+                ConfigKey::new("OPENAI_SERVICE_TIER", false, false, None, false),
                 ConfigKey::new("OPENAI_TIMEOUT", false, false, Some("600"), false),
             ],
         )

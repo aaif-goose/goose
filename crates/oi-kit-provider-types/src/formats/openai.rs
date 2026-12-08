@@ -189,6 +189,8 @@ struct StreamingChunk {
     id: Option<String>,
     usage: Option<Value>,
     model: Option<String>,
+    #[serde(default)]
+    service_tier: Option<String>,
 }
 
 fn extract_content_and_signature(
@@ -787,6 +789,20 @@ pub fn record_response_metadata(usage: &mut ProviderUsage, response: &Value) {
     if !finish_reasons.is_empty() {
         usage.finish_reasons = Some(finish_reasons);
     }
+    if let Some(service_tier) = response
+        .get("service_tier")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|tier| !tier.is_empty())
+    {
+        usage
+            .additional_data
+            .get_or_insert_with(serde_json::Map::new)
+            .insert(
+                "service_tier".to_string(),
+                Value::String(service_tier.to_string()),
+            );
+    }
 }
 
 /// Convert OpenAI's API response to internal Message format
@@ -1361,6 +1377,7 @@ where
         let mut last_seen_model: Option<String> = None;
         let mut last_response_id: Option<String> = None;
         let mut last_finish_reason: Option<String> = None;
+        let mut last_service_tier: Option<String> = None;
         let mut output_token_limit_reached = false;
         let mut output_token_limit_metadata_emitted = false;
         let mut usage_emitted = false;
@@ -1388,6 +1405,14 @@ where
             }
             if let Some(id) = &chunk.id {
                 last_response_id = Some(id.clone());
+            }
+            if let Some(tier) = chunk
+                .service_tier
+                .as_deref()
+                .map(str::trim)
+                .filter(|tier| !tier.is_empty())
+            {
+                last_service_tier = Some(tier.to_string());
             }
             if chunk.choices.first().is_some_and(|choice| choice.delta.is_model_output()) {
                 first_token_at.get_or_insert_with(chrono::Utc::now);
@@ -1417,6 +1442,11 @@ where
                 }
                 if let Some(id) = &last_response_id {
                     u.response_id = Some(id.clone());
+                }
+                if let Some(tier) = &last_service_tier {
+                    u.additional_data
+                        .get_or_insert_with(serde_json::Map::new)
+                        .insert("service_tier".to_string(), Value::String(tier.clone()));
                 }
             }
             output_token_limit_reached |= last_finish_reason.as_deref() == Some("length");
@@ -1465,6 +1495,14 @@ where
                                 if let Some(id) = &tool_chunk.id {
                                     last_response_id = Some(id.clone());
                                 }
+                                if let Some(tier) = tool_chunk
+                                    .service_tier
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|tier| !tier.is_empty())
+                                {
+                                    last_service_tier = Some(tier.to_string());
+                                }
                                 if let Some(reason) = tool_chunk.choices.first().and_then(|c| c.finish_reason.clone()) {
                                     last_finish_reason = Some(reason);
                                 }
@@ -1476,6 +1514,15 @@ where
                                     }
                                     if let Some(id) = &last_response_id {
                                         chunk_usage.response_id = Some(id.clone());
+                                    }
+                                    if let Some(tier) = &last_service_tier {
+                                        chunk_usage
+                                            .additional_data
+                                            .get_or_insert_with(serde_json::Map::new)
+                                            .insert(
+                                                "service_tier".to_string(),
+                                                Value::String(tier.clone()),
+                                            );
                                     }
                                     usage = Some(chunk_usage);
                                 }
@@ -1777,6 +1824,12 @@ where
             .with_first_token_at(first_token_at);
             usage.response_id = last_response_id;
             usage.finish_reasons = last_finish_reason.map(|reason| vec![reason]);
+            if let Some(tier) = last_service_tier {
+                usage
+                    .additional_data
+                    .get_or_insert_with(serde_json::Map::new)
+                    .insert("service_tier".to_string(), Value::String(tier));
+            }
             yield (None, Some(usage))
         }
     }
@@ -2951,6 +3004,49 @@ mod tests {
         assert_eq!(
             usage.finish_reasons,
             Some(vec!["stop".to_string(), "tool_calls".to_string()])
+        );
+        assert!(usage.additional_data.is_none());
+        let response_with_tier = json!({
+            "id": "chatcmpl-456",
+            "service_tier": "flex",
+            "choices": [{"finish_reason": "stop"}]
+        });
+        let mut tier_usage = ProviderUsage::new("test-model".to_string(), Usage::default());
+        record_response_metadata(&mut tier_usage, &response_with_tier);
+        assert_eq!(
+            tier_usage
+                .additional_data
+                .as_ref()
+                .and_then(|d| d.get("service_tier"))
+                .and_then(Value::as_str),
+            Some("flex")
+        );
+    }
+
+    #[tokio::test]
+    async fn test_streaming_records_served_service_tier_in_additional_data() {
+        let lines = vec![
+            Ok(r#"data: {"id":"chatcmpl-tier","model":"gpt-5.4","service_tier":"flex","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":"stop"}]}"#.to_string()),
+            Ok(r#"data: {"id":"chatcmpl-tier","model":"gpt-5.4","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"#.to_string()),
+            Ok("data: [DONE]".to_string()),
+        ];
+        let stream = Box::pin(futures::stream::iter(lines));
+        let mut msg_stream = std::pin::pin!(response_to_streaming_message(stream));
+        let mut final_usage = None;
+        while let Some(item) = msg_stream.next().await {
+            let (_, usage) = item.unwrap();
+            if usage.is_some() {
+                final_usage = usage;
+            }
+        }
+        let usage = final_usage.expect("expected usage");
+        assert_eq!(
+            usage
+                .additional_data
+                .as_ref()
+                .and_then(|d| d.get("service_tier"))
+                .and_then(Value::as_str),
+            Some("flex")
         );
     }
 
