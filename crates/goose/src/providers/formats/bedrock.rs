@@ -14,7 +14,6 @@ use rmcp::model::{
 use serde_json::Value;
 
 use crate::conversation::message::{Message, MessageContent};
-use crate::providers::bedrock::BEDROCK_PROVIDER_NAME;
 use crate::providers::canonical::maybe_get_canonical_model;
 use crate::providers::formats::anthropic::{
     adaptive_output_effort, model_supports_temperature, requires_explicit_thinking_disable,
@@ -156,7 +155,7 @@ fn bedrock_model_supports_temperature(model_config: &ModelConfig) -> bool {
     if let Some(anthropic_config) = bedrock_anthropic_model_config(model_config) {
         model_supports_temperature(ANTHROPIC_PROVIDER_NAME, &anthropic_config)
     } else {
-        maybe_get_canonical_model(BEDROCK_PROVIDER_NAME, &model_config.model_name)
+        maybe_get_canonical_model("amazon-bedrock", &model_config.model_name)
             .and_then(|model| model.temperature)
             .unwrap_or(true)
     }

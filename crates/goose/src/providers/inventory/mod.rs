@@ -8,8 +8,7 @@ pub use resolver::{
 
 use super::base::{ConfigKey, ModelInfo, Provider, ProviderType};
 use super::canonical::{
-    map_provider_name, map_to_canonical_model, maybe_get_canonical_model_with_variant_fallback,
-    CanonicalModelRegistry,
+    map_to_canonical_model, maybe_get_canonical_model_with_variant_fallback, CanonicalModelRegistry,
 };
 use crate::config::declarative_providers::{DeclarativeProviderConfig, ProviderEngine};
 use crate::config::Config;
@@ -937,9 +936,9 @@ pub fn declarative_inventory_identity(
     let global = Config::global();
     let mut identity = InventoryIdentityInput::new(
         config.name.clone(),
-        config
-            .catalog_provider_id
-            .clone()
+        Some(config.catalog_id())
+            .filter(|id| *id != config.name)
+            .map(str::to_string)
             .unwrap_or_else(|| match config.engine {
                 ProviderEngine::OpenAI => "openai".to_string(),
                 ProviderEngine::Anthropic => "anthropic".to_string(),
@@ -1063,7 +1062,7 @@ fn normalize_json_value(value: &serde_json::Value) -> Option<String> {
 fn fallback_inventory_identity(provider_id: &str) -> InventoryIdentityInput {
     InventoryIdentityInput::new(
         provider_id.to_string(),
-        map_provider_name(provider_id).to_string(),
+        super::catalog_provider_id(provider_id),
     )
 }
 

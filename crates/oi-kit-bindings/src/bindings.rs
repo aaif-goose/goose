@@ -519,12 +519,12 @@ impl From<ModelInfo> for ProviderModelInfo {
 impl ProviderModelConfig {
     fn to_goose_model_config(
         &self,
-        provider_name: &str,
-        declared: &DeclaredVision,
+        catalog_provider_id: &str,
+        declared_models: &[ModelInfo],
     ) -> Result<ModelConfig, OiKitError> {
         let mut config = ModelConfig::new(&self.model_name)
-            .with_declared_vision_support(&declared.models)
-            .with_provider_vision_support(provider_name, declared.catalog_provider_id.as_deref())
+            .with_declared_vision_support(declared_models)
+            .with_canonical_vision_support(catalog_provider_id)
             .with_temperature(self.temperature)
             .with_max_tokens(self.max_tokens)
             .with_toolshim(self.toolshim)
@@ -757,22 +757,16 @@ where
     })
 }
 
-#[derive(Default)]
-struct DeclaredVision {
-    catalog_provider_id: Option<String>,
-    models: Vec<ModelInfo>,
-}
-
 struct ProviderHandle {
     provider: Arc<dyn GooseProvider>,
-    declared: DeclaredVision,
+    declared_models: Vec<ModelInfo>,
 }
 
 impl ProviderHandle {
-    fn new(provider: Box<dyn GooseProvider>, declared: DeclaredVision) -> Self {
+    fn new(provider: Box<dyn GooseProvider>, declared_models: Vec<ModelInfo>) -> Self {
         Self {
             provider: Arc::from(provider),
-            declared,
+            declared_models,
         }
     }
 
@@ -781,7 +775,7 @@ impl ProviderHandle {
     }
 
     fn model_config(&self, model: &ProviderModelConfig) -> Result<ModelConfig, OiKitError> {
-        model.to_goose_model_config(self.provider.get_name(), &self.declared)
+        model.to_goose_model_config(self.provider.catalog_provider_id(), &self.declared_models)
     }
 
     async fn context_limit(&self, model: ProviderModelConfig) -> Result<usize, OiKitError> {
@@ -1116,12 +1110,15 @@ pub struct Provider {
 
 impl Provider {
     fn new(provider: Box<dyn GooseProvider>) -> Arc<Self> {
-        Self::new_declarative(provider, DeclaredVision::default())
+        Self::new_declarative(provider, vec![])
     }
 
-    fn new_declarative(provider: Box<dyn GooseProvider>, declared: DeclaredVision) -> Arc<Self> {
+    fn new_declarative(
+        provider: Box<dyn GooseProvider>,
+        declared_models: Vec<ModelInfo>,
+    ) -> Arc<Self> {
         Arc::new(Self {
-            handle: ProviderHandle::new(provider, declared),
+            handle: ProviderHandle::new(provider, declared_models),
         })
     }
 }
@@ -1285,11 +1282,7 @@ pub fn default_compaction_templates() -> CompactionTemplates {
 pub fn declarative_provider_from_json(json: String) -> Result<Arc<Provider>, OiKitError> {
     let provider = oi_kit_providers::declarative::from_json(&json, None, EnvKeyResolver {})?;
     let config = oi_kit_providers::declarative::deserialize_provider_config(&json)?;
-    let declared = DeclaredVision {
-        catalog_provider_id: config.catalog_provider_id,
-        models: config.models,
-    };
-    Ok(Provider::new_declarative(provider, declared))
+    Ok(Provider::new_declarative(provider, config.models))
 }
 
 fn decision_provider(provider: impl GooseDecisionProvider + 'static) -> Arc<DecisionProvider> {
@@ -1777,45 +1770,36 @@ mod tests {
             ..base_model_config()
         };
 
-        assert!(config
-            .to_goose_model_config("openai", &DeclaredVision::default())
-            .is_err());
+        assert!(config.to_goose_model_config("openai", &[]).is_err());
     }
 
     const KIMI: &str = "accounts/fireworks/models/kimi-k3";
 
-    fn kimi_vision(declared: &DeclaredVision) -> Option<bool> {
+    fn kimi_vision(catalog_provider_id: &str, declared_models: &[ModelInfo]) -> Option<bool> {
         let config = ProviderModelConfig {
             model_name: KIMI.to_string(),
             ..base_model_config()
         };
         config
-            .to_goose_model_config("fireworks-live", declared)
+            .to_goose_model_config(catalog_provider_id, declared_models)
             .unwrap()
             .supports_vision
     }
 
     #[test]
     fn model_config_uses_catalog_provider_id_for_vision() {
-        let declared = DeclaredVision {
-            catalog_provider_id: Some("fireworks-ai".to_string()),
-            models: vec![],
-        };
-        assert_eq!(kimi_vision(&declared), Some(true));
+        assert_eq!(kimi_vision("fireworks-ai", &[]), Some(true));
     }
 
     #[test]
     fn model_config_without_catalog_provider_id_has_no_vision_for_renamed_provider() {
-        assert_eq!(kimi_vision(&DeclaredVision::default()), None);
+        assert_eq!(kimi_vision("fireworks-live", &[]), None);
     }
 
     #[test]
     fn model_config_declared_vision_wins_over_catalog() {
-        let declared = DeclaredVision {
-            catalog_provider_id: Some("fireworks-ai".to_string()),
-            models: vec![ModelInfo::new(KIMI).with_vision_support(false)],
-        };
-        assert_eq!(kimi_vision(&declared), Some(false));
+        let declared = [ModelInfo::new(KIMI).with_vision_support(false)];
+        assert_eq!(kimi_vision("fireworks-ai", &declared), Some(false));
     }
 
     #[test]
@@ -1841,8 +1825,8 @@ mod tests {
             .unwrap();
         assert_eq!(model.supports_vision, Some(false));
         assert_eq!(
-            provider.handle.declared.catalog_provider_id.as_deref(),
-            Some("fireworks-ai")
+            provider.handle.provider.catalog_provider_id(),
+            "fireworks-ai"
         );
     }
 

@@ -6,8 +6,8 @@ mod registry;
 
 pub use model::{CanonicalModel, Limit, Modalities, Modality, Pricing, PricingTier, ThinkingMode};
 pub use name_builder::{
-    canonical_name, map_provider_name, map_to_canonical_model, strip_ollama_cloud_tag,
-    strip_openrouter_variant, strip_version_suffix,
+    canonical_name, map_to_canonical_model, strip_ollama_cloud_tag, strip_openrouter_variant,
+    strip_version_suffix,
 };
 pub use registry::{
     fetch_remote_catalog, load_cached_catalog, CanonicalModelRegistry, RemoteCatalog,
@@ -38,13 +38,13 @@ impl ModelMapping {
 /// match what the provider API returns (new models not yet in the registry, deprecated
 /// models still listed, or locally-installed models for providers like Ollama). Consider
 /// whether to reconcile with a live API call in the background.
-pub fn recommended_models_from_registry(provider: &str) -> Vec<String> {
+pub fn recommended_models_from_registry(provider: &str, catalog_provider_id: &str) -> Vec<String> {
     let registry = match CanonicalModelRegistry::bundled() {
         Ok(r) => r,
         Err(_) => return vec![],
     };
 
-    let registry_provider = map_provider_name(provider);
+    let registry_provider = catalog_provider_id;
     let all = registry.get_all_models_for_provider(registry_provider);
 
     let mut models_with_dates: Vec<(String, Option<String>)> = all
@@ -111,7 +111,7 @@ fn mapping_report() -> &'static serde_json::Value {
 }
 
 pub fn provider_wire_name(provider: &str, canonical_id: &str, canonical_name: &str) -> String {
-    if map_provider_name(provider) == "anthropic" {
+    if provider == "anthropic" {
         return dotted_version_to_dash(canonical_name);
     }
 
@@ -232,7 +232,7 @@ fn host_catalog_pricing(
     model: &str,
     registry: &CanonicalModelRegistry,
 ) -> Option<Pricing> {
-    let host = name_builder::map_provider_name(provider);
+    let host = provider;
     let stripped = name_builder::strip_version_suffix(model);
     let cost = registry
         .get(host, &stripped)
@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn azure_foundry_models_use_inferred_provider_pricing() {
-        let canonical = maybe_get_canonical_model("azure_foundry", "gpt-5")
+        let canonical = maybe_get_canonical_model("azure", "gpt-5")
             .expect("gpt-5 should resolve through the Azure catalog");
         assert_eq!(canonical.limit.context, 400_000);
         let openai = maybe_get_canonical_model("openai", "gpt-5")
@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn azure_foundry_models_use_host_catalog_pricing_without_a_publisher_entry() {
-        let canonical = maybe_get_canonical_model("azure_foundry", "llama-3.3-70b-instruct")
+        let canonical = maybe_get_canonical_model("azure", "llama-3.3-70b-instruct")
             .expect("llama-3.3-70b-instruct should resolve through the Azure catalog");
         assert_eq!(canonical.id, "azure/llama-3.3-70b-instruct");
         assert_eq!(canonical.cost.input, Some(0.71));
@@ -441,7 +441,7 @@ mod tests {
 
     #[test]
     fn kimi_code_k3_resolves_with_reasoning_and_context_limit() {
-        let canonical = maybe_get_canonical_model("kimi_code", "k3")
+        let canonical = maybe_get_canonical_model("kimi-code-plan-cn", "k3")
             .expect("kimi_code/k3 should resolve via kimi-code-plan-cn provider mapping");
         assert_eq!(canonical.limit.context, 1_048_576);
         assert_eq!(canonical.reasoning, Some(true));
@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn recommended_google_models_use_generate_content() {
-        let models = recommended_models_from_registry("google");
+        let models = recommended_models_from_registry("google", "google");
         assert!(!models.iter().any(|model| model.contains("deep-research")));
         assert!(!models.iter().any(|model| model.contains("live")));
         assert!(models.iter().any(|model| model == "gemini-2.5-pro"));
@@ -489,7 +489,7 @@ mod tests {
 
     #[test]
     fn xai_models_include_provider_inventory_aliases() {
-        let models = recommended_models_from_registry("xai");
+        let models = recommended_models_from_registry("xai", "x-ai");
         assert!(models.iter().any(|model| model == "grok-3"));
         assert!(models.iter().any(|model| model == "grok-3-mini"));
         assert!(models.iter().any(|model| model == "grok-4-0709"));

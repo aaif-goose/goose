@@ -50,11 +50,11 @@ use crate::{
     providers::provider_registry::ProviderEntry,
 };
 use anyhow::Result;
-use tokio::sync::OnceCell;
+use std::sync::LazyLock;
 
-static REGISTRY: OnceCell<RwLock<ProviderRegistry>> = OnceCell::const_new();
+static REGISTRY: LazyLock<RwLock<ProviderRegistry>> = LazyLock::new(init_registry);
 
-async fn init_registry() -> RwLock<ProviderRegistry> {
+fn init_registry() -> RwLock<ProviderRegistry> {
     let tls_config =
         crate::config::tls::provider_tls_config_from_config(crate::config::Config::global())
             .expect("failed to load provider TLS config");
@@ -234,7 +234,20 @@ fn load_custom_providers_into_registry(registry: &mut ProviderRegistry) -> Resul
 }
 
 async fn get_registry() -> &'static RwLock<ProviderRegistry> {
-    REGISTRY.get_or_init(init_registry).await
+    &REGISTRY
+}
+
+pub fn catalog_provider_id(provider_name: &str) -> String {
+    if let Some(id) = provider_name.strip_prefix(super::catalog::CATALOG_PROVIDER_PREFIX) {
+        return id.to_string();
+    }
+    REGISTRY
+        .read()
+        .unwrap()
+        .entries
+        .get(provider_name)
+        .map_or(provider_name, |entry| entry.catalog_provider_id())
+        .to_string()
 }
 
 pub async fn providers() -> Vec<(ProviderMetadata, ProviderType)> {
@@ -255,15 +268,7 @@ pub(crate) async fn catalog_ids_with_a_bundled_provider() -> std::collections::H
         .entries
         .values()
         .filter(|entry| entry.provider_type() != ProviderType::Custom)
-        .flat_map(|entry| {
-            let name = &entry.metadata().name;
-            [
-                Some(oi_kit_providers::canonical::map_provider_name(name)),
-                entry.catalog_provider_id(),
-            ]
-        })
-        .flatten()
-        .map(str::to_string)
+        .map(|entry| entry.catalog_provider_id().to_string())
         .collect()
 }
 

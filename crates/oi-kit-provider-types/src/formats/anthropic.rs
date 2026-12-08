@@ -168,7 +168,7 @@ fn canonical_thinking_mode(provider_name: &str, model_name: &str) -> Option<Thin
 /// Models that always reason when the canonical entry has no thinking mode.
 /// Muse Spark rejects `thinking: disabled` and ignores `budget_tokens`.
 fn provider_thinking_mode(provider_name: &str, model_name: &str) -> Option<ThinkingMode> {
-    if provider_name == "muse_code" && model_name.starts_with("muse-spark") {
+    if provider_name == "meta" && model_name.starts_with("muse-spark") {
         return Some(ThinkingMode::AlwaysOnAdaptive);
     }
     None
@@ -814,7 +814,7 @@ pub fn thinking_effort(model_config: &ModelConfig) -> ThinkingEffort {
 fn adaptive_effort_wire(provider_name: &str, model_config: &ModelConfig) -> String {
     let effort = adaptive_output_effort(model_config);
     // Meta Messages accepts low, medium, high, and xhigh. goose's max maps to xhigh.
-    if provider_name == "muse_code" && effort == ThinkingEffort::Max {
+    if provider_name == "meta" && effort == ThinkingEffort::Max {
         return "xhigh".to_string();
     }
     effort.to_string()
@@ -2056,7 +2056,7 @@ mod tests {
         config.reasoning = Some(true);
         let messages = vec![Message::user().with_text("Hello")];
         let payload = create_request(
-            "muse_code",
+            "meta",
             &config,
             "system",
             &messages,

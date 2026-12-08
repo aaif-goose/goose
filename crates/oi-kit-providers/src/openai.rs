@@ -5,14 +5,16 @@ use super::base::{
 };
 use super::retry::ProviderRetry;
 use crate::api_client::{AuthMethod, TlsConfig};
+use crate::canonical::{maybe_get_canonical_model, CanonicalModel};
 use crate::conversation::message::Message;
 use crate::conversation::token_usage::{CostSource, ProviderUsage};
 use crate::declarative::{DeclarativeProviderConfig, KeyResolver};
 use crate::errors::ProviderError;
 use crate::formats::openai::is_openai_responses_model;
 use crate::formats::openai::{
-    create_request_with_options, get_cost, get_usage, is_reserved_request_param_key,
-    record_response_metadata, response_to_message, OpenAiFormatOptions,
+    closest_reasoning_effort, create_request_with_options, get_cost, get_usage,
+    is_reserved_request_param_key, record_response_metadata, response_to_message,
+    OpenAiFormatOptions,
 };
 use crate::formats::openai_responses::{
     create_responses_request_for_model, get_responses_usage, is_encrypted_reasoning_error,
@@ -34,7 +36,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::base::{MessageStream, ProviderDescriptor};
+use crate::base::{MessageStream, ProviderDescriptor, ReasoningFormat};
 use crate::model::ModelConfig;
 use rmcp::model::Tool;
 
@@ -135,10 +137,12 @@ pub struct OpenAiProvider {
     custom_headers: Option<HashMap<String, String>>,
     supports_streaming: bool,
     name: String,
+    catalog_provider_id: Option<String>,
     custom_models: Option<Vec<ModelInfo>>,
     dynamic_models: Option<bool>,
     skip_canonical_filtering: bool,
     preserve_thinking_context: bool,
+    reasoning_format: ReasoningFormat,
     native_openai: bool,
     #[serde(skip)]
     session_id_provider: Option<OpenAiSessionIdProvider>,
@@ -168,11 +172,13 @@ pub struct OpenAiProviderBuilder {
     custom_headers: Option<HashMap<String, String>>,
     supports_streaming: bool,
     name: String,
+    catalog_provider_id: Option<String>,
     custom_models: Option<Vec<ModelInfo>>,
     dynamic_models: Option<bool>,
     skip_canonical_filtering: bool,
     preserve_thinking_context: bool,
     session_id_provider: Option<OpenAiSessionIdProvider>,
+    reasoning_format: ReasoningFormat,
     native_openai: bool,
 }
 
@@ -186,11 +192,13 @@ impl OpenAiProviderBuilder {
             custom_headers: None,
             supports_streaming: true,
             name: OPEN_AI_PROVIDER_NAME.to_string(),
+            catalog_provider_id: None,
             custom_models: None,
             dynamic_models: None,
             skip_canonical_filtering: false,
             preserve_thinking_context: false,
             session_id_provider: None,
+            reasoning_format: ReasoningFormat::default(),
             native_openai: false,
         }
     }
@@ -243,6 +251,11 @@ impl OpenAiProviderBuilder {
         self
     }
 
+    pub fn catalog_provider_id(mut self, catalog_provider_id: impl Into<String>) -> Self {
+        self.catalog_provider_id = Some(catalog_provider_id.into());
+        self
+    }
+
     pub fn custom_models(mut self, custom_models: Option<Vec<ModelInfo>>) -> Self {
         self.custom_models = custom_models;
         self
@@ -268,6 +281,11 @@ impl OpenAiProviderBuilder {
         self
     }
 
+    pub fn reasoning_format(mut self, reasoning_format: ReasoningFormat) -> Self {
+        self.reasoning_format = reasoning_format;
+        self
+    }
+
     pub fn native_openai(mut self, native_openai: bool) -> Self {
         self.native_openai = native_openai;
         self
@@ -282,11 +300,13 @@ impl OpenAiProviderBuilder {
             custom_headers: self.custom_headers,
             supports_streaming: self.supports_streaming,
             name: self.name,
+            catalog_provider_id: self.catalog_provider_id,
             custom_models: self.custom_models,
             dynamic_models: self.dynamic_models,
             skip_canonical_filtering: self.skip_canonical_filtering,
             preserve_thinking_context: self.preserve_thinking_context,
             session_id_provider: self.session_id_provider,
+            reasoning_format: self.reasoning_format,
             native_openai: self.native_openai,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -320,10 +340,71 @@ impl OpenAiProvider {
             system,
             messages,
             tools,
+            self.reasoning_format(),
         )?;
         payload["stream"] = serde_json::Value::Bool(self.supports_streaming);
+        if let Some(effort) = self.catalog_reasoning_effort(model_config) {
+            payload["reasoning"]["effort"] = json!(effort);
+        }
+        if self.catalog_rejects_temperature(model_config) {
+            payload.as_object_mut().unwrap().remove("temperature");
+        }
         self.insert_responses_reasoning_effort(&mut payload, model_config);
         self.stream_responses_payload(model_config, payload).await
+    }
+
+    fn reasoning_format(&self) -> ReasoningFormat {
+        if self.native_openai {
+            ReasoningFormat::OpenAi
+        } else {
+            self.reasoning_format
+        }
+    }
+
+    fn sets_reasoning_effort(&self, model_config: &ModelConfig) -> bool {
+        let sets_effort = |params: &HashMap<String, serde_json::Value>| {
+            params
+                .get("reasoning_effort")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+                || params
+                    .get("reasoning")
+                    .and_then(|reasoning| reasoning.get("effort"))
+                    .is_some()
+        };
+        model_config
+            .request_params
+            .as_ref()
+            .is_some_and(sets_effort)
+            || self
+                .declared_model(&model_config.model_name)
+                .and_then(|model| model.request_params.as_ref())
+                .is_some_and(sets_effort)
+    }
+
+    fn catalog_model(&self, model_config: &ModelConfig) -> Option<CanonicalModel> {
+        maybe_get_canonical_model(self.catalog_provider_id(), &model_config.model_name)
+    }
+
+    fn catalog_reasoning_effort(&self, model_config: &ModelConfig) -> Option<String> {
+        if model_config.reasoning == Some(false) || self.sets_reasoning_effort(model_config) {
+            return None;
+        }
+        closest_reasoning_effort(
+            self.catalog_model(model_config)?
+                .reasoning_efforts
+                .as_deref()?,
+            model_config.thinking_effort()?,
+        )
+    }
+
+    fn catalog_rejects_temperature(&self, model_config: &ModelConfig) -> bool {
+        self.catalog_model(model_config)
+            .is_some_and(|model| model.temperature == Some(false))
+            && !model_config
+                .request_params
+                .as_ref()
+                .is_some_and(|params| params.contains_key("temperature"))
     }
 
     fn insert_responses_reasoning_effort(
@@ -333,16 +414,7 @@ impl OpenAiProvider {
     ) {
         if !Self::maps_all_responses_thinking_efforts(&self.name)
             || model_config.reasoning == Some(false)
-            || model_config.request_params.as_ref().is_some_and(|params| {
-                params
-                    .get("reasoning_effort")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some()
-                    || params
-                        .get("reasoning")
-                        .and_then(|reasoning| reasoning.get("effort"))
-                        .is_some()
-            })
+            || self.sets_reasoning_effort(model_config)
         {
             return;
         }
@@ -461,11 +533,13 @@ impl OpenAiProvider {
             custom_headers: None,
             supports_streaming: true,
             name: OPEN_AI_PROVIDER_NAME.to_string(),
+            catalog_provider_id: None,
             custom_models: None,
             dynamic_models: None,
             skip_canonical_filtering: false,
             preserve_thinking_context: false,
             session_id_provider: None,
+            reasoning_format: ReasoningFormat::default(),
             native_openai: false,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -535,28 +609,6 @@ impl OpenAiProvider {
     /// field to stream tool-call arguments incrementally.
     const PROVIDERS_NEEDING_TOOL_STREAM: &[&str] = &["zai_coding_plan"];
 
-    /// Providers whose reasoning models accept an OpenAI-style
-    /// `reasoning_effort` field on chat-completions requests but aren't
-    /// matched by [`is_openai_responses_model`] (which only recognises
-    /// OpenAI's own `o*`/`gpt-5*` model names). These need the unified
-    /// [`ThinkingEffort`] mapped onto the request explicitly.
-    const PROVIDERS_NEEDING_REASONING_EFFORT_MAPPING: &[&str] = &["meta"];
-
-    /// Maps the unified thinking effort onto Meta's Muse Spark
-    /// `reasoning_effort` levels: `low`, `medium`, `high`, `xhigh`.
-    ///
-    /// Muse Spark always reasons and has no supported "disable reasoning"
-    /// level, so `Off` is clamped to `low` (the lightest level Meta
-    /// supports) rather than sent as-is or omitted.
-    fn meta_reasoning_effort(effort: ThinkingEffort) -> &'static str {
-        match effort {
-            ThinkingEffort::Off | ThinkingEffort::Low => "low",
-            ThinkingEffort::Medium => "medium",
-            ThinkingEffort::High => "high",
-            ThinkingEffort::Max => "xhigh",
-        }
-    }
-
     /// Providers whose Responses endpoint accepts `reasoning.effort` for every
     /// model it serves, including non-OpenAI models that
     /// [`ModelConfig::openai_reasoning_for_model`] does not recognise.
@@ -595,6 +647,13 @@ impl OpenAiProvider {
         model_config: &ModelConfig,
     ) -> serde_json::Value {
         if let Some(obj) = payload.as_object_mut() {
+            if let Some(effort) = self.catalog_reasoning_effort(model_config) {
+                obj.insert("reasoning_effort".to_string(), json!(effort));
+            }
+            if self.catalog_rejects_temperature(model_config) {
+                obj.remove("temperature");
+            }
+
             if Self::PROVIDERS_NEEDING_TOOL_STREAM.contains(&self.name.as_str())
                 && obj.get("stream") == Some(&json!(true))
             {
@@ -622,20 +681,6 @@ impl OpenAiProvider {
                         {
                             message["role"] = serde_json::Value::String("system".to_string());
                         }
-                    }
-                }
-            }
-
-            if Self::PROVIDERS_NEEDING_REASONING_EFFORT_MAPPING.contains(&self.name.as_str()) {
-                match model_config.thinking_effort() {
-                    Some(effort) => {
-                        obj.insert(
-                            "reasoning_effort".to_string(),
-                            json!(Self::meta_reasoning_effort(effort)),
-                        );
-                    }
-                    None => {
-                        obj.remove("reasoning_effort");
                     }
                 }
             }
@@ -787,7 +832,7 @@ impl ProviderDescriptor for OpenAiProvider {
             "OpenAI",
             "OpenAI models, including OpenAI compatible ones",
             OPEN_AI_DEFAULT_MODEL,
-            known_models_from_registry(OPEN_AI_PROVIDER_NAME),
+            known_models_from_registry(OPEN_AI_PROVIDER_NAME, OPEN_AI_PROVIDER_NAME),
             OPEN_AI_DOC_URL,
             vec![
                 ConfigKey::new("OPENAI_API_KEY", false, true, None, true),
@@ -821,6 +866,10 @@ impl Provider for OpenAiProvider {
         &self.name
     }
 
+    fn catalog_provider_id(&self) -> &str {
+        self.catalog_provider_id.as_deref().unwrap_or(&self.name)
+    }
+
     async fn refresh_credentials(&self) -> Result<(), ProviderError> {
         self.api_client
             .refresh_credentials()
@@ -838,8 +887,10 @@ impl Provider for OpenAiProvider {
             .iter()
             .flatten()
             .filter_map(|model| model.context_limit.map(|limit| (model.name.clone(), limit)));
-        let resolver = oi_kit_provider_types::context_limit::ContextLimitResolver::new(&self.name)
-            .with_configured_limits(configured_limits);
+        let resolver = oi_kit_provider_types::context_limit::ContextLimitResolver::new(
+            self.catalog_provider_id(),
+        )
+        .with_configured_limits(configured_limits);
 
         resolver
             .resolve(model, override_limit, || async {
@@ -905,7 +956,7 @@ impl Provider for OpenAiProvider {
     async fn fetch_supported_model_info(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         let names = self.fetch_supported_models().await?;
         Ok(crate::base::merge_configured_model_info(
-            &self.name,
+            self.catalog_provider_id(),
             &names,
             self.custom_models.as_deref().unwrap_or_default(),
         ))
@@ -948,6 +999,7 @@ impl Provider for OpenAiProvider {
                         || thinking_preservation_format.is_some(),
                     supports_vision,
                     thinking_preservation_format,
+                    reasoning_format: self.reasoning_format(),
                 },
             )?;
 
@@ -1032,6 +1084,7 @@ pub fn from_declarative_config(
     tls_config: Option<TlsConfig>,
     key_resolver: impl KeyResolver,
 ) -> Result<OpenAiProviderBuilder> {
+    let catalog_provider_id = config.catalog_id().to_string();
     let custom_models = if !config.models.is_empty() {
         Some(config.models.clone())
     } else {
@@ -1114,11 +1167,13 @@ pub fn from_declarative_config(
         .base_path(base_path)
         .custom_headers(config.headers)
         .supports_streaming(config.supports_streaming.unwrap_or(true))
+        .catalog_provider_id(catalog_provider_id)
         .name(config.name.clone())
         .custom_models(custom_models)
         .dynamic_models(config.dynamic_models)
         .skip_canonical_filtering(config.skip_canonical_filtering)
-        .preserve_thinking_context(config.preserves_thinking))
+        .preserve_thinking_context(config.preserves_thinking)
+        .reasoning_format(config.reasoning_format))
 }
 
 pub fn parse_custom_headers(s: String) -> HashMap<String, String> {
@@ -1172,11 +1227,13 @@ mod tests {
             custom_headers: None,
             supports_streaming: true,
             name: name.to_string(),
+            catalog_provider_id: None,
             custom_models: None,
             dynamic_models: None,
             skip_canonical_filtering: false,
             preserve_thinking_context: false,
             session_id_provider: None,
+            reasoning_format: ReasoningFormat::default(),
             native_openai: false,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -1334,73 +1391,6 @@ mod tests {
         assert_eq!(obj.get("reasoning_effort"), Some(&json!("medium")));
         assert!(!obj.contains_key("max_completion_tokens"));
         assert_eq!(obj.get("max_tokens").unwrap(), &json!(16384));
-    }
-
-    #[test]
-    fn sanitize_meta_applies_reasoning_effort_from_thinking_effort() {
-        let provider = make_provider("meta");
-        let payload = json!({
-            "model": "muse-spark-1.1",
-            "messages": []
-        });
-        let model_config =
-            ModelConfig::new("muse-spark-1.1").with_thinking_effort(ThinkingEffort::High);
-
-        let result = provider.sanitize_request_for_compat(payload, &model_config);
-        let obj = result.as_object().unwrap();
-
-        assert_eq!(obj.get("reasoning_effort"), Some(&json!("high")));
-    }
-
-    #[test]
-    fn sanitize_meta_maps_max_thinking_effort_to_xhigh() {
-        let provider = make_provider("meta");
-        let payload = json!({
-            "model": "muse-spark-1.1",
-            "messages": []
-        });
-        let model_config =
-            ModelConfig::new("muse-spark-1.1").with_thinking_effort(ThinkingEffort::Max);
-
-        let result = provider.sanitize_request_for_compat(payload, &model_config);
-        let obj = result.as_object().unwrap();
-
-        assert_eq!(obj.get("reasoning_effort"), Some(&json!("xhigh")));
-    }
-
-    #[test]
-    fn sanitize_meta_clamps_off_thinking_effort_to_low() {
-        // Muse Spark always reasons and has no "disable reasoning" level,
-        // so an explicit `Off` must be clamped to the lightest supported
-        // level rather than omitted or sent as-is.
-        let provider = make_provider("meta");
-        let payload = json!({
-            "model": "muse-spark-1.1",
-            "messages": [],
-            "reasoning_effort": "high"
-        });
-        let model_config =
-            ModelConfig::new("muse-spark-1.1").with_thinking_effort(ThinkingEffort::Off);
-
-        let result = provider.sanitize_request_for_compat(payload, &model_config);
-        let obj = result.as_object().unwrap();
-
-        assert_eq!(obj.get("reasoning_effort"), Some(&json!("low")));
-    }
-
-    #[test]
-    fn sanitize_meta_omits_reasoning_effort_when_unset() {
-        let provider = make_provider("meta");
-        let payload = json!({
-            "model": "muse-spark-1.1",
-            "messages": []
-        });
-        let model_config = ModelConfig::new("muse-spark-1.1");
-
-        let result = provider.sanitize_request_for_compat(payload, &model_config);
-        let obj = result.as_object().unwrap();
-
-        assert!(!obj.contains_key("reasoning_effort"));
     }
 
     #[test]
@@ -1602,6 +1592,7 @@ mod tests {
             toolshim: false,
             preserves_thinking: false,
             emit_clear_thinking: false,
+            reasoning_format: Default::default(),
             setup: None,
         }
     }
@@ -1720,6 +1711,7 @@ mod tests {
             custom_headers: None,
             supports_streaming: true,
             name: "test-provider".to_string(),
+            catalog_provider_id: None,
             custom_models: Some(
                 custom_models
                     .into_iter()
@@ -1730,6 +1722,7 @@ mod tests {
             skip_canonical_filtering: false,
             preserve_thinking_context: false,
             session_id_provider: None,
+            reasoning_format: ReasoningFormat::default(),
             native_openai: false,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -2152,6 +2145,7 @@ mod tests {
             "system",
             &[Message::user().with_text("hello")],
             &[],
+            ReasoningFormat::default(),
         )
         .expect("responses payload should build");
         assert!(payload["input"].is_array());
@@ -2316,6 +2310,7 @@ mod tests {
             "system",
             &[Message::user().with_text("hello")],
             &[],
+            ReasoningFormat::default(),
         )
         .expect("responses payload should build");
         make_provider("openai").insert_responses_reasoning_effort(&mut payload, &model_config);

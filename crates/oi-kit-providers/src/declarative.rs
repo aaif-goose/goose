@@ -116,11 +116,7 @@ pub fn bundled_catalog_mismatches(
     let mut mismatches = Vec::new();
 
     for config in fixed_provider_configs()? {
-        let resolves = in_catalog(crate::canonical::map_provider_name(&config.name))
-            || config
-                .catalog_provider_id
-                .as_deref()
-                .is_some_and(in_catalog);
+        let resolves = in_catalog(config.catalog_id());
         let listed = BUNDLED_WITHOUT_CATALOG_ENTRY.contains(&config.name.as_str());
 
         if resolves && listed {
@@ -130,7 +126,7 @@ pub fn bundled_catalog_mismatches(
             ));
         } else if !resolves && !listed {
             mismatches.push(format!(
-                "{} matches no catalog provider; map it in map_provider_name, set catalog_provider_id, or add it to BUNDLED_WITHOUT_CATALOG_ENTRY",
+                "{} matches no catalog provider; set catalog_provider_id or add it to BUNDLED_WITHOUT_CATALOG_ENTRY",
                 config.name
             ));
         }
@@ -255,6 +251,8 @@ pub struct DeclarativeProviderConfig {
     /// Enables Z.AI's `clear_thinking` field, which Anthropic does not support.
     #[serde(default)]
     pub emit_clear_thinking: bool,
+    #[serde(default)]
+    pub reasoning_format: oi_kit_provider_types::base::ReasoningFormat,
     #[serde(default)]
     pub setup: Option<oi_kit_provider_types::canonical::catalog::ProviderSetupMetadata>,
 }
@@ -413,6 +411,28 @@ pub fn load_custom_providers(dir: &Path) -> Result<Vec<DeclarativeProviderConfig
 }
 
 pub const CATALOG_PROVIDER_PREFIX: &str = "catalog_";
+const CUSTOM_PROVIDER_PREFIX: &str = "custom_";
+
+impl DeclarativeProviderConfig {
+    pub fn catalog_id(&self) -> &str {
+        if let Some(id) = self.name.strip_prefix(CATALOG_PROVIDER_PREFIX) {
+            return id;
+        }
+        let served_from_catalog_domain = |id: &str| {
+            let domain = crate::canonical::catalog::registrable_domain(&self.base_url);
+            domain.is_some() && domain == crate::canonical::catalog::provider_domain(id)
+        };
+        match self.catalog_provider_id.as_deref() {
+            Some(id)
+                if !self.name.starts_with(CUSTOM_PROVIDER_PREFIX)
+                    || served_from_catalog_domain(id) =>
+            {
+                id
+            }
+            _ => &self.name,
+        }
+    }
+}
 
 pub fn catalog_provider_api_key_name(provider_id: &str) -> String {
     format!("{}_API_KEY", provider_id.to_uppercase().replace('-', "_"))
@@ -462,6 +482,7 @@ pub fn catalog_provider_config(provider_id: &str) -> Option<DeclarativeProviderC
         setup_steps: vec![],
         toolshim: false,
         emit_clear_thinking: false,
+        reasoning_format: Default::default(),
         setup: None,
     })
 }
@@ -520,7 +541,7 @@ mod tests {
         assert!(!undeclared.is_empty());
 
         for (name, context_limit) in undeclared {
-            let info = crate::base::model_info_for_provider_model("zai_coding_plan", &name);
+            let info = crate::base::model_info_for_provider_model(config.catalog_id(), &name);
             assert_eq!(info.context_limit, Some(context_limit), "{name}");
         }
     }

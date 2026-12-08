@@ -58,7 +58,8 @@ pub(crate) fn resolve_usage_cost(
 /// Resolve the pricing for a provider/model honoring the precedence described
 /// in this module's documentation.
 pub(crate) fn resolve_pricing(provider: &str, model: &str) -> Option<Pricing> {
-    let canonical = maybe_get_canonical_model(provider, model).map(|c| c.cost);
+    let canonical =
+        maybe_get_canonical_model(&super::catalog_provider_id(provider), model).map(|c| c.cost);
     let bundled =
         bundled_model_info(provider, model).and_then(|info| pricing_from_model_info(&info));
     let base = match (canonical, bundled) {

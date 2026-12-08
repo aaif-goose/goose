@@ -1,3 +1,4 @@
+use crate::base::ReasoningFormat;
 use crate::conversation::message::{Message, MessageContentBlock, ThinkingContentBlock};
 use crate::conversation::token_usage::{ProviderUsage, Usage};
 use crate::documents::{
@@ -765,6 +766,7 @@ pub fn create_responses_request(
         system,
         messages,
         tools,
+        ReasoningFormat::OpenAi,
     )
 }
 
@@ -775,6 +777,7 @@ pub fn create_responses_request_for_model(
     system: &str,
     messages: &[Message],
     tools: &[Tool],
+    reasoning_format: ReasoningFormat,
 ) -> anyhow::Result<Value, Error> {
     let mut input_items = Vec::new();
 
@@ -801,6 +804,7 @@ pub fn create_responses_request_for_model(
     // by the API for reasoning models regardless of whether an explicit
     // effort suffix was provided.
     let is_reasoning_model = model_config.openai_reasoning_for_model(&model_name);
+    let openai_shape = model_config.uses_openai_reasoning_shape(&model_name, reasoning_format);
     let reasoning_effort = if is_reasoning_model {
         if let Some(effort) = legacy_reasoning_effort.as_deref() {
             if effort.eq_ignore_ascii_case("none") {
@@ -854,7 +858,9 @@ pub fn create_responses_request_for_model(
     {
         if let Some(effort) = reasoning_effort {
             reasoning.entry("effort").or_insert_with(|| json!(effort));
-            reasoning.entry("summary").or_insert_with(|| json!("auto"));
+            if openai_shape {
+                reasoning.entry("summary").or_insert_with(|| json!("auto"));
+            }
         }
         if let Some(mode) = reasoning_mode {
             reasoning.entry("mode").or_insert_with(|| json!(mode));
@@ -865,7 +871,7 @@ pub fn create_responses_request_for_model(
             .insert("reasoning".to_string(), Value::Object(reasoning));
     }
 
-    if is_reasoning_model {
+    if openai_shape {
         payload["include"] = json!(["reasoning.encrypted_content"]);
     }
 
@@ -889,7 +895,7 @@ pub fn create_responses_request_for_model(
             .insert("tools".to_string(), json!(tools_spec));
     }
 
-    if !is_reasoning_model {
+    if !openai_shape {
         if let Some(temp) = model_config.temperature {
             payload
                 .as_object_mut()

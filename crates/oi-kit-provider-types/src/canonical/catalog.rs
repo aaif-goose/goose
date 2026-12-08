@@ -410,6 +410,10 @@ fn engine_base_url(npm: &str, api: &str) -> Option<String> {
     }
 }
 
+pub fn provider_domain(provider_id: &str) -> Option<String> {
+    registrable_domain(PROVIDER_METADATA.get(provider_id)?.api.as_ref()?)
+}
+
 fn catalog_entry(metadata: &ProviderMetadataEntry) -> Option<ProviderCatalogEntry> {
     let npm = metadata.npm.as_ref()?;
     let format = detect_format_from_npm(npm)?;

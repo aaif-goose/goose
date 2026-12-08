@@ -193,6 +193,7 @@ impl goose::providers::base::ProviderDescriptor for MockCompactionProvider {
             setup_steps: vec![],
             setup: None,
             deprecated: None,
+            catalog_provider_id: None,
         }
     }
 }

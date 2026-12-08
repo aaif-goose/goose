@@ -38,17 +38,6 @@ use std::io::{IsTerminal, Write};
 // cursor-selected and cursor-unselected items.
 const MULTISELECT_VISIBILITY_HINT: &str = "<";
 const MAX_PROVIDER_ROWS: usize = 10;
-const FEATURED_PROVIDERS: &[&str] = &[
-    "anthropic",
-    "openai",
-    "google",
-    "openrouter",
-    "ollama",
-    "chatgpt_codex",
-    "claude-acp",
-    "databricks",
-    "tetrate",
-];
 const SHOW_CURSOR: &[u8] = b"\x1b[?25h";
 
 type ProviderItem = (String, String, String);
@@ -855,12 +844,7 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
     });
 
     available_providers.sort_by(|a, b| a.0.display_name.cmp(&b.0.display_name));
-    available_providers.sort_by_key(|(provider, _)| {
-        FEATURED_PROVIDERS
-            .iter()
-            .position(|name| *name == provider.name)
-            .unwrap_or(FEATURED_PROVIDERS.len())
-    });
+    available_providers.sort_by_key(|(_, provider_type)| *provider_type != ProviderType::Preferred);
 
     // Get current default provider if it exists
     let current_provider_index = current_provider.as_ref().and_then(|current_provider| {

@@ -1,5 +1,6 @@
 {
   "name": "mistral",
+  "catalog_provider_id": "mistralai",
   "engine": "openai",
   "display_name": "Mistral AI",
   "description": "Frontier models from Mistral AI",

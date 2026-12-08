@@ -495,6 +495,7 @@ mod tests {
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
                 }
             }
         }
@@ -661,6 +662,7 @@ mod tests {
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
                 }
             }
         }
@@ -1014,6 +1016,7 @@ mod tests {
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
                 }
             }
         }
@@ -1289,6 +1292,7 @@ mod tests {
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
                 }
             }
         }
@@ -1488,6 +1492,7 @@ mod tests {
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
                 }
             }
         }
@@ -1654,6 +1659,7 @@ mod tests {
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
                 }
             }
         }
@@ -2332,6 +2338,7 @@ mod tests {
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
                 }
             }
         }
@@ -2403,6 +2410,7 @@ mod tests {
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
                 }
             }
         }
