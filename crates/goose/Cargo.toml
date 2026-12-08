@@ -59,7 +59,6 @@ rustls-tls = [
     "dep:rustls",
     "dep:rcgen",
     "dep:axum-server",
-    "dep:aws-lc-rs",
     "axum-server/tls-rustls",
     "rcgen/aws_lc_rs",
     "reqwest/rustls",
@@ -75,8 +74,6 @@ native-tls = [
     "dep:axum-server",
     "dep:openssl",
     "axum-server/tls-openssl",
-    # rcgen requires a crypto backend; ring is used here because aws-lc-rs is
-    # reserved for the rustls-tls path and openssl does not provide this interface.
     "rcgen/ring",
     "reqwest/native-tls",
     "rmcp/reqwest-native-tls",
@@ -238,10 +235,9 @@ tracing-appender = { workspace = true }
 rustls = { workspace = true, optional = true }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem"], optional = true }
 axum-server = { workspace = true, optional = true }
-aws-lc-rs = { version = "1.17", default-features = false, optional = true }
+aws-lc-rs = { version = "1.17.1", default-features = false, features = ["non-fips"] }
 openssl = { version = "0.10.66", default-features = false, optional = true }
 pem = { version = "4.0.0", default-features = false, features = ["std"] }
-ring = { version = "0.17", default-features = false, features = ["alloc"] }
 
 image = { version = "0.24.9", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 subtle = { version = "2.5", default-features = false, features = ["std"] }
@@ -286,7 +282,6 @@ dtor = { version = "1.0.5", default-features = false, features = ["proc_macro"] 
 tower = { version = "0.5.2", default-features = false, features = ["util"] }
 pkcs8 = { version = "0.11", default-features = false, features = ["alloc", "std"] }
 oi-kit-agent = { path = "../oi-kit-agent", default-features = false, features = ["test-support"] }
-aws-lc-rs = { version = "1.17.1", default-features = false, features = ["non-fips"] }
 
 [[example]]
 name = "agent"

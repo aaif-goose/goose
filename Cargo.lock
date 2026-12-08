@@ -4134,7 +4134,6 @@ dependencies = [
  "rcgen",
  "regex",
  "reqwest",
- "ring",
  "rmcp",
  "rubato",
  "rustls",
