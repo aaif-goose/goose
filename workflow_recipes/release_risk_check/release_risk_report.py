@@ -47,6 +47,8 @@ def run_gh(args: list[str]) -> str:
         ["gh"] + args,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if result.returncode != 0:
         print(f"  [warn] gh command failed: gh {' '.join(args)}", file=sys.stderr)
@@ -344,7 +346,18 @@ def generate_report(repo: str, release_pr: int, pr_details: list[dict], skipped_
     return "\n".join(lines)
 
 
+def write_report(path: str, report: str) -> None:
+    """Write the generated report to *path* as UTF-8."""
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(report)
+
+
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError, OSError):
+            pass
     parser = argparse.ArgumentParser(description="Generate a release risk assessment report")
     parser.add_argument("--pr", type=int, help="Release PR number (if omitted, searches for open release PRs)")
     parser.add_argument("--version", required=True, help="Version string to search for (e.g. 1.27.0)")
@@ -424,8 +437,7 @@ def main():
     report = generate_report(args.repo, release_pr, assessed_prs, skipped_docs)
 
     if args.output:
-        with open(args.output, "w") as f:
-            f.write(report)
+        write_report(args.output, report)
         print(f"Report written to {args.output}", file=sys.stderr)
     else:
         print(report)
