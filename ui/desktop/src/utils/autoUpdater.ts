@@ -12,7 +12,7 @@ import {
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import log from './logger';
-import { githubUpdater, isInstallerManaged } from './githubUpdater';
+import { githubUpdater, isInstallerManaged, takeInstallFailure } from './githubUpdater';
 import { loadRecentDirs } from './recentDirs';
 import { errorMessage } from './conversionUtils';
 import {
@@ -41,6 +41,8 @@ let githubInstallStarted = false;
 // Electron stops delivering a notification's click once the object is garbage collected, so the
 // latest Restart-now notification is kept alive until the user acts on it.
 let restartNotification: Notification | null = null;
+
+class UpdateNeedsPermissionError extends Error {}
 
 // Store update state
 let lastUpdateState: { updateAvailable: boolean; latestVersion?: string } | null = null;
@@ -330,6 +332,10 @@ export function setupAutoUpdater() {
   log.info(`App is packaged: ${app.isPackaged}`);
   log.info(`App path: ${app.getAppPath()}`);
   log.info(`Resources path: ${process.resourcesPath}`);
+
+  reportFailedGithubInstall().catch((error) =>
+    log.warn('Could not check for a failed update install:', error)
+  );
 
   // Set the feed URL for GitHub releases
   const feedConfig = {
@@ -648,9 +654,29 @@ function showRestartNotification(version: string, restart: () => void) {
 }
 
 function restartIntoGithubUpdate() {
-  installGithubUpdate().catch((error) =>
-    log.error('Error installing update from notification:', error)
-  );
+  installGithubUpdate().catch((error) => {
+    log.error('Error installing update from notification:', error);
+    // The settings page shows install errors inline, but a notification click has nowhere else
+    // to report one. A permission failure has already been announced by its own notification.
+    if (!(error instanceof UpdateNeedsPermissionError)) {
+      new Notification({
+        title: 'Update failed',
+        body: errorMessage(error, 'Goose could not install the update.'),
+      }).show();
+    }
+  });
+}
+
+async function reportFailedGithubInstall() {
+  const reason = await takeInstallFailure();
+  if (!reason) {
+    return;
+  }
+  log.error(`Previous update was not installed: ${reason}`);
+  new Notification({
+    title: 'Update not installed',
+    body: `${reason} Goose is still on version ${app.getVersion()}.`,
+  }).show();
 }
 
 async function installGithubUpdate(): Promise<void> {
@@ -682,10 +708,12 @@ async function installGithubUpdate(): Promise<void> {
 
     const result = await githubUpdater.installUpdate(downloadPath);
     if (!result.success) {
+      const message = result.error || 'Failed to install update';
       if (result.needsPermission) {
-        new Notification({ title: 'Update needs permission', body: result.error }).show();
+        new Notification({ title: 'Update needs permission', body: message }).show();
+        throw new UpdateNeedsPermissionError(message);
       }
-      throw new Error(result.error || 'Failed to install update');
+      throw new Error(message);
     }
   } catch (error) {
     githubInstallStarted = false;
