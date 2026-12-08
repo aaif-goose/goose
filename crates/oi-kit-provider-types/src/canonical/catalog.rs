@@ -1,6 +1,6 @@
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::base::{ConfigKey, ProviderMetadata};
 
@@ -389,44 +389,61 @@ fn setup_entry_from_metadata(metadata: ProviderMetadata) -> Option<ProviderSetup
     })
 }
 
-pub fn get_providers_by_format(
-    format: ProviderFormat,
-    native_provider_ids: &HashSet<String>,
-) -> Vec<ProviderCatalogEntry> {
+pub fn registrable_domain(url: &str) -> Option<String> {
+    let url = reqwest::Url::parse(url).ok()?;
+    let domain = psl::domain(url.domain()?.as_bytes())?;
+    domain
+        .suffix()
+        .is_known()
+        .then(|| String::from_utf8_lossy(domain.as_bytes()).into_owned())
+}
+
+// The catalog names an AI SDK package and a base URL; the package decides which endpoint
+// is appended. The Anthropic engine appends `v1/messages` itself.
+fn engine_base_url(npm: &str, api: &str) -> Option<String> {
+    let api = api.trim_end_matches('/');
+    match npm {
+        "@ai-sdk/openai-compatible" => Some(format!("{api}/chat/completions")),
+        "@ai-sdk/openai" => Some(format!("{api}/responses")),
+        "@ai-sdk/anthropic" => api.strip_suffix("/v1").map(str::to_string),
+        _ => None,
+    }
+}
+
+fn catalog_entry(metadata: &ProviderMetadataEntry) -> Option<ProviderCatalogEntry> {
+    let npm = metadata.npm.as_ref()?;
+    let format = detect_format_from_npm(npm)?;
+    let api = metadata.api.as_ref()?;
+    let valid_id = metadata
+        .id
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    if !valid_id || !api.starts_with("https://") || api.contains("${") {
+        return None;
+    }
+    registrable_domain(api)?;
+
+    Some(ProviderCatalogEntry {
+        id: metadata.id.clone(),
+        name: metadata.display_name.clone(),
+        format: format.as_str().to_string(),
+        api_url: engine_base_url(npm, api)?,
+        model_count: metadata.model_count,
+        doc_url: metadata.doc.clone().unwrap_or_default(),
+        env_var: metadata
+            .env
+            .first()
+            .cloned()
+            .unwrap_or_else(|| format!("{}_API_KEY", metadata.id.to_uppercase().replace('-', "_"))),
+    })
+}
+
+pub fn catalog_entries() -> Vec<ProviderCatalogEntry> {
     let mut entries: Vec<ProviderCatalogEntry> = PROVIDER_METADATA
         .values()
-        .filter_map(|metadata| {
-            if native_provider_ids.contains(&metadata.id) {
-                return None;
-            }
-
-            let npm = metadata.npm.as_ref()?;
-            let detected_format = detect_format_from_npm(npm)?;
-
-            if detected_format != format {
-                return None;
-            }
-
-            let api_url = metadata.api.as_ref()?.clone();
-
-            let env_var = metadata.env.first().cloned().unwrap_or_else(|| {
-                format!("{}_API_KEY", metadata.id.to_uppercase().replace('-', "_"))
-            });
-
-            Some(ProviderCatalogEntry {
-                id: metadata.id.clone(),
-                name: metadata.display_name.clone(),
-                format: detected_format.as_str().to_string(),
-                api_url,
-                model_count: metadata.model_count,
-                doc_url: metadata.doc.clone().unwrap_or_default(),
-                env_var,
-            })
-        })
+        .filter_map(catalog_entry)
         .collect();
-
-    // Sort by name
-    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    entries.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
     entries
 }
 
@@ -483,12 +500,7 @@ fn setup_category_rank(category: ProviderSetupCategory) -> u8 {
 }
 
 pub fn get_provider_template(provider_id: &str) -> Option<ProviderTemplate> {
-    let metadata = PROVIDER_METADATA.get(provider_id)?;
-
-    let npm = metadata.npm.as_ref()?;
-    let format = detect_format_from_npm(npm)?;
-
-    let api_url = metadata.api.as_ref()?.clone();
+    let entry = catalog_entry(PROVIDER_METADATA.get(provider_id)?)?;
 
     let models: Vec<ModelTemplate> = CanonicalModelRegistry::bundled()
         .ok()
@@ -521,21 +533,15 @@ pub fn get_provider_template(provider_id: &str) -> Option<ProviderTemplate> {
         })
         .unwrap_or_default();
 
-    let env_var = metadata
-        .env
-        .first()
-        .cloned()
-        .unwrap_or_else(|| format!("{}_API_KEY", provider_id.to_uppercase().replace('-', "_")));
-
     Some(ProviderTemplate {
-        id: metadata.id.clone(),
-        name: metadata.display_name.clone(),
-        format: format.as_str().to_string(),
-        api_url,
+        id: entry.id,
+        name: entry.name,
+        format: entry.format,
+        api_url: entry.api_url,
         models,
-        supports_streaming: true, // Default to true
-        env_var,
-        doc_url: metadata.doc.clone().unwrap_or_default(),
+        supports_streaming: true,
+        env_var: entry.env_var,
+        doc_url: entry.doc_url,
     })
 }
 

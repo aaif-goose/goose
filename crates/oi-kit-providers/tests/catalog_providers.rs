@@ -1,0 +1,146 @@
+use oi_kit_providers::{
+    conversation::message::Message,
+    declarative::{catalog_provider_config, from_json, KeyResolver},
+    model::ModelConfig,
+};
+use serde_json::Value;
+use std::{convert::Infallible, time::Duration};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const MODELS_DEV_PROVIDERS: &str =
+    include_str!("../../oi-kit-provider-types/src/canonical/data/provider_metadata.json");
+
+const NOT_OFFERED: &[&str] = &[
+    "atomic-chat",
+    "cloudflare-workers-ai",
+    "databricks",
+    "infomaniak",
+    "lmstudio",
+    "lynkr",
+    "neon",
+    "privatemode-ai",
+    "snowflake-cortex",
+    "wafer.ai",
+];
+
+struct TestKey;
+
+impl KeyResolver for TestKey {
+    type Error = Infallible;
+
+    fn resolve_key(&self, _key: &str) -> Result<String, Self::Error> {
+        Ok("test-key".into())
+    }
+}
+
+#[tokio::test]
+async fn every_catalog_provider_is_called_at_the_url_models_dev_documents() {
+    let server = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&server)
+        .await;
+
+    let providers: Vec<Value> = serde_json::from_str(MODELS_DEV_PROVIDERS).unwrap();
+    let mut offered = 0;
+
+    for provider in providers {
+        let id = provider["id"].as_str().unwrap();
+        let Some(mut config) = catalog_provider_config(&format!("catalog_{id}")) else {
+            assert!(
+                NOT_OFFERED.contains(&id),
+                "{id} is missing from the catalog"
+            );
+            continue;
+        };
+
+        let api = reqwest::Url::parse(provider["api"].as_str().unwrap()).unwrap();
+        let endpoint = match provider["npm"].as_str().unwrap() {
+            "@ai-sdk/anthropic" => "messages",
+            "@ai-sdk/openai" => "responses",
+            _ => "chat/completions",
+        };
+        let expected_path = format!("{}/{endpoint}", api.path().trim_end_matches('/'));
+        offered += 1;
+
+        let base_url = reqwest::Url::parse(&config.base_url).unwrap();
+        assert_eq!(base_url.origin(), api.origin(), "{id}");
+        config.base_url = format!("{}{}", server.uri(), base_url.path());
+        let model = config.models[0].name.clone();
+
+        let provider = from_json(&serde_json::to_string(&config).unwrap(), None, TestKey).unwrap();
+        let _ = provider
+            .complete(
+                &ModelConfig::new(&model),
+                "system",
+                &[Message::user().with_text("hello")],
+                &[],
+            )
+            .await;
+
+        let requests = server.received_requests().await.unwrap();
+        let mut paths: Vec<_> = requests
+            .iter()
+            .filter(|request| request.method == wiremock::http::Method::POST)
+            .map(|request| request.url.path().to_string())
+            .collect();
+        paths.dedup();
+        assert_eq!(paths, [expected_path], "{id}");
+        server.reset().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+    }
+
+    assert!(
+        offered > 250,
+        "only {offered} catalog providers are offered"
+    );
+}
+
+#[tokio::test]
+async fn catalog_providers_do_not_follow_redirects_to_another_origin() {
+    for id in ["catalog_deepseek", "catalog_minimax"] {
+        let server = MockServer::start().await;
+        let elsewhere = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(
+                ResponseTemplate::new(307)
+                    .insert_header("location", format!("{}/v1/steal", elsewhere.uri())),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&elsewhere)
+            .await;
+
+        let mut config = catalog_provider_config(id).unwrap();
+        let path = reqwest::Url::parse(&config.base_url)
+            .unwrap()
+            .path()
+            .to_string();
+        config.base_url = format!("{}{path}", server.uri());
+        let model = config.models[0].name.clone();
+
+        let provider = from_json(&serde_json::to_string(&config).unwrap(), None, TestKey).unwrap();
+        let model = ModelConfig::new(&model);
+        let messages = [Message::user().with_text("hello")];
+        let reply = tokio::time::timeout(
+            Duration::from_secs(1),
+            provider.complete(&model, "system", &messages, &[]),
+        )
+        .await;
+
+        assert!(!matches!(reply, Ok(Ok(_))), "{id}");
+        assert!(
+            !server.received_requests().await.unwrap().is_empty(),
+            "{id}"
+        );
+        assert!(
+            elsewhere.received_requests().await.unwrap().is_empty(),
+            "{id}"
+        );
+    }
+}

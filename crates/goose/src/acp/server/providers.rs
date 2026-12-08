@@ -599,31 +599,21 @@ impl AcpConnection {
         &self,
         req: ProviderCatalogListRequest,
     ) -> Result<ProviderCatalogListResponse, agent_client_protocol::Error> {
-        let formats = match req.format {
-            Some(format) => vec![format
-                .parse::<crate::providers::catalog::ProviderFormat>()
-                .map_err(|error| agent_client_protocol::Error::invalid_params().data(error))?],
-            None => vec![
-                crate::providers::catalog::ProviderFormat::OpenAI,
-                crate::providers::catalog::ProviderFormat::Anthropic,
-                crate::providers::catalog::ProviderFormat::Ollama,
-            ],
-        };
-
-        let mut providers = Vec::new();
-        for format in formats {
-            providers.extend(
-                crate::providers::catalog::get_providers_by_format(format)
-                    .await
-                    .into_iter()
-                    .map(provider_catalog_entry_to_dto),
-            );
-        }
-        providers.sort_by(|a, b| {
-            a.name
-                .cmp(&b.name)
-                .then_with(|| a.provider_id.cmp(&b.provider_id))
-        });
+        let format = req
+            .format
+            .map(|format| format.parse::<crate::providers::catalog::ProviderFormat>())
+            .transpose()
+            .map_err(|error| agent_client_protocol::Error::invalid_params().data(error))?;
+        let providers = crate::providers::catalog::catalog_directory()
+            .await
+            .into_iter()
+            .filter(|entry| {
+                format
+                    .as_ref()
+                    .is_none_or(|format| entry.format == format.as_str())
+            })
+            .map(provider_catalog_entry_to_dto)
+            .collect();
 
         Ok(ProviderCatalogListResponse { providers })
     }
@@ -1048,6 +1038,11 @@ impl AcpConnection {
             .set_secret_values(&secret_updates)
             .internal_err_ctx("Failed to save provider secret fields")?;
 
+        if entry.provider_type() == crate::providers::base::ProviderType::Catalog {
+            crate::providers::catalog::approve_catalog_provider_domain(config, &req.provider_id)
+                .internal_err_ctx("Failed to approve the provider's domain")?;
+        }
+
         if metadata.setup.as_ref().is_some_and(|setup| setup.acp) {
             let model = crate::config::get_provider_entry(config, &req.provider_id)
                 .map(|entry| entry.model)
@@ -1059,6 +1054,7 @@ impl AcpConnection {
                     enabled: true,
                     model,
                     configured: true,
+                    domain: None,
                 },
             )
             .internal_err_ctx("Failed to enable ACP provider")?;
@@ -1102,6 +1098,10 @@ impl AcpConnection {
                 crate::config::set_provider_entry(config, &req.provider_id, &provider)
                     .internal_err_ctx("Failed to disable ACP provider")?;
             }
+        }
+        if entry.provider_type() == crate::providers::base::ProviderType::Catalog {
+            crate::config::remove_provider_entry(config, &req.provider_id)
+                .internal_err_ctx("Failed to remove catalog provider")?;
         }
         crate::providers::cleanup_provider(&req.provider_id)
             .await

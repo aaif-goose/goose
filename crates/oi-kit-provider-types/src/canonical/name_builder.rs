@@ -61,6 +61,12 @@ pub fn map_provider_name(provider: &str) -> &str {
         "ollama_cloud" => "ollama-cloud",
         "kimi_code" => "kimi-code-plan-cn",
         "muse_code" => "meta",
+        "zai_coding_plan" => "zai-coding-plan",
+        "atomic_chat" => "atomic-chat",
+        "ionet" => "io-net",
+        "saladcloud" => "salad-cloud",
+        "mistral" => "mistralai",
+        "custom_deepseek" => "deepseek",
         _ => provider,
     }
 }

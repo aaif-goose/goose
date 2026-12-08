@@ -238,11 +238,33 @@ async fn get_registry() -> &'static RwLock<ProviderRegistry> {
 }
 
 pub async fn providers() -> Vec<(ProviderMetadata, ProviderType)> {
-    get_registry()
-        .await
-        .read()
-        .unwrap()
-        .all_metadata_with_types()
+    let registry = get_registry().await.read().unwrap();
+    let mut providers = registry.all_metadata_with_types();
+    providers.extend(
+        crate::config::provider_entry_ids(crate::config::Config::global())
+            .iter()
+            .filter_map(|id| registry.catalog_entry(id))
+            .map(|entry| (entry.metadata().clone(), entry.provider_type())),
+    );
+    providers
+}
+
+pub(crate) async fn catalog_ids_with_a_bundled_provider() -> std::collections::HashSet<String> {
+    let registry = get_registry().await.read().unwrap();
+    registry
+        .entries
+        .values()
+        .filter(|entry| entry.provider_type() != ProviderType::Custom)
+        .flat_map(|entry| {
+            let name = &entry.metadata().name;
+            [
+                Some(oi_kit_providers::canonical::map_provider_name(name)),
+                entry.catalog_provider_id(),
+            ]
+        })
+        .flatten()
+        .map(str::to_string)
+        .collect()
 }
 
 pub async fn refresh_custom_providers() -> Result<()> {
@@ -263,8 +285,9 @@ pub async fn get_from_registry(name: &str) -> Result<ProviderEntry> {
     guard
         .entries
         .get(name)
-        .ok_or_else(|| anyhow::anyhow!("Unknown provider: {}", name))
         .cloned()
+        .or_else(|| guard.catalog_entry(name))
+        .ok_or_else(|| anyhow::anyhow!("Unknown provider: {}", name))
 }
 
 pub async fn inventory_identity(name: &str) -> Result<super::inventory::InventoryIdentityInput> {

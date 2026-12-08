@@ -649,6 +649,14 @@ impl OpenAiProvider {
             return false;
         }
 
+        // A catalog entry names its endpoint, so the model name must not reroute it.
+        if self
+            .name
+            .starts_with(crate::declarative::CATALOG_PROVIDER_PREFIX)
+        {
+            return Self::is_responses_path(&self.base_path);
+        }
+
         let base_path = Self::normalize_base_path(&self.base_path);
         if self.native_openai && base_path == OPEN_AI_DEFAULT_BASE_PATH {
             return true;
@@ -1078,6 +1086,13 @@ pub fn from_declarative_config(
         tls_config,
     )?;
 
+    if config
+        .name
+        .starts_with(crate::declarative::CATALOG_PROVIDER_PREFIX)
+    {
+        api_client = api_client.with_same_origin_redirects()?;
+    }
+
     if let Some(query) = url.query() {
         let query_params = url::form_urlencoded::parse(query.as_bytes())
             .map(|(key, value)| (key.into_owned(), value.into_owned()))
@@ -1122,7 +1137,7 @@ pub fn derive_base_path(url_path: &str) -> String {
     let normalized = stripped.trim_end_matches('/');
     if normalized.is_empty() {
         "v1/chat/completions".to_string()
-    } else if normalized.ends_with("chat/completions") {
+    } else if normalized.ends_with("chat/completions") || normalized.ends_with("responses") {
         stripped.to_string()
     } else if ends_with_version_segment(normalized) {
         format!("{}/chat/completions", normalized)

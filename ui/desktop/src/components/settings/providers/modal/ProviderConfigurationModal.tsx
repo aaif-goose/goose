@@ -221,7 +221,7 @@ export default function ProviderConfigurationModal({
       ? intl.formatMessage(i18n.oauthSignInDescription, {
           providerName: provider.metadata.display_name,
         })
-      : isExternalSetup
+      : isExternalSetup || provider.provider_type === 'Catalog'
         ? provider.metadata.description
         : intl.formatMessage(i18n.addApiKeyDescription);
 

@@ -4,8 +4,6 @@ import type {
   CustomProviderReadResponse_unstable,
   ProviderSecretDto,
   ProviderInventoryEntryDto,
-  ProviderTemplateCatalogEntryDto,
-  ProviderTemplateDto,
 } from '@aaif/goose-acp-client';
 import { methods } from '@agentclientprotocol/sdk/unstable';
 import type {
@@ -202,18 +200,30 @@ export async function acpListProviderModels(providerId: string) {
   return entries.find((e) => e.providerId === providerId)?.models ?? [];
 }
 
-export async function acpListProviderCatalogEntries(
-  format?: string
-): Promise<ProviderTemplateCatalogEntryDto[]> {
+export async function acpListCatalogProviderDetails(): Promise<ProviderDetails[]> {
   const client = await getAcpClient();
-  const { providers } = await client.goose.providersCatalogList_unstable(format ? { format } : {});
-  return providers;
-}
-
-export async function acpGetProviderTemplate(providerId: string): Promise<ProviderTemplateDto> {
-  const client = await getAcpClient();
-  const { template } = await client.goose.providersCatalogTemplate_unstable({ providerId });
-  return template;
+  const { providers } = await client.goose.providersCatalogList_unstable({});
+  return providers.map((entry) => {
+    const name = `catalog_${entry.providerId}`;
+    return {
+      name,
+      is_configured: false,
+      is_available: false,
+      visible_in_setup: true,
+      deprecated: false,
+      provider_type: 'Catalog',
+      uses_acp: false,
+      metadata: {
+        name,
+        display_name: entry.name,
+        description: new URL(entry.apiUrl).host,
+        default_model: '',
+        model_doc_link: entry.docUrl,
+        config_keys: [],
+        known_models: [],
+      },
+    };
+  });
 }
 
 export async function acpGetCustomProvider(

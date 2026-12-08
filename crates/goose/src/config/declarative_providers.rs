@@ -408,6 +408,13 @@ pub fn load_provider(id: &str) -> Result<LoadedProvider> {
         });
     }
 
+    if let Some(config) = crate::providers::catalog::catalog_provider_definition(id) {
+        return Ok(LoadedProvider {
+            config,
+            is_editable: false,
+        });
+    }
+
     Err(anyhow::anyhow!("Provider not found: {}", id))
 }
 
@@ -566,6 +573,59 @@ pub fn register_declarative_provider(
                 },
             );
         }
+    }
+}
+
+pub fn register_catalog_provider(
+    registry: &mut crate::providers::provider_registry::ProviderRegistry,
+    config: DeclarativeProviderConfig,
+) {
+    use crate::providers::catalog::catalog_provider_problem;
+
+    let approved = |config: &DeclarativeProviderConfig| match catalog_provider_problem(config) {
+        Some(problem) => Err(anyhow::anyhow!(problem)),
+        None => Ok(()),
+    };
+    let captured = config.clone();
+    let identity_config = config.clone();
+    let configured_config = config.clone();
+    let identity = move || declarative_inventory_identity(&identity_config);
+    let configured = move || {
+        catalog_provider_problem(&configured_config).is_none()
+            && Config::global()
+                .get_secret::<String>(&configured_config.api_key_env)
+                .is_ok()
+    };
+
+    match config.engine {
+        ProviderEngine::OpenAI => registry
+            .register_with_name_and_inventory_configured::<OpenAiProviderDef, _, _, _>(
+                &config,
+                ProviderType::Catalog,
+                false,
+                move |tls_config| {
+                    approved(&captured)?;
+                    crate::providers::openai_def::from_custom_config(captured.clone(), tls_config)
+                },
+                identity,
+                configured,
+            ),
+        ProviderEngine::Anthropic => registry
+            .register_with_name_and_inventory_configured::<AnthropicProviderDef, _, _, _>(
+                &config,
+                ProviderType::Catalog,
+                false,
+                move |tls_config| {
+                    approved(&captured)?;
+                    crate::providers::anthropic_def::from_custom_config(
+                        captured.clone(),
+                        tls_config,
+                    )
+                },
+                identity,
+                configured,
+            ),
+        ProviderEngine::Ollama => unreachable!("the catalog has no Ollama providers"),
     }
 }
 

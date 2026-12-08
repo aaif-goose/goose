@@ -22,6 +22,7 @@ pub enum ProviderType {
     Builtin,
     Declarative,
     Custom,
+    Catalog,
 }
 
 pub(crate) fn current_working_dir() -> PathBuf {

@@ -6745,6 +6745,7 @@ dependencies = [
  "getrandom 0.4.3",
  "gloo-timers 0.4.1",
  "once_cell",
+ "psl",
  "rand 0.10.4",
  "regex",
  "reqwest",
@@ -7525,6 +7526,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "psl"
+version = "2.1.275"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9151cf1844afdc163043e9a92d0f631e0a9bdf3fdb5c5427bab7ca3abe640b71"
+dependencies = [
+ "psl-types",
 ]
 
 [[package]]

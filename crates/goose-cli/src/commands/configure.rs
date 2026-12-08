@@ -21,9 +21,13 @@ use goose::config::{
 };
 #[cfg(feature = "telemetry")]
 use goose::posthog::{get_telemetry_choice, TELEMETRY_ENABLED_KEY};
-use goose::providers::base::ConfigKey;
+use goose::providers::base::{ConfigKey, ProviderType};
+use goose::providers::catalog::{
+    approve_catalog_provider_domain, catalog_directory, catalog_provider_definition,
+    remove_catalog_provider, CATALOG_PROVIDER_PREFIX,
+};
 use goose::providers::provider_test::test_provider_configuration;
-use goose::providers::{create, providers, retry_operation, RetryConfig};
+use goose::providers::{create, get_from_registry, providers, retry_operation, RetryConfig};
 use goose::session::SessionType;
 use oi_kit_providers::thinking::ThinkingEffort;
 use serde_json::Value;
@@ -34,6 +38,17 @@ use std::io::{IsTerminal, Write};
 // cursor-selected and cursor-unselected items.
 const MULTISELECT_VISIBILITY_HINT: &str = "<";
 const MAX_PROVIDER_ROWS: usize = 10;
+const FEATURED_PROVIDERS: &[&str] = &[
+    "anthropic",
+    "openai",
+    "google",
+    "openrouter",
+    "ollama",
+    "chatgpt_codex",
+    "claude_code",
+    "databricks",
+    "tetrate",
+];
 const SHOW_CURSOR: &[u8] = b"\x1b[?25h";
 
 type ProviderItem = (String, String, String);
@@ -839,8 +854,13 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
         provider.deprecated.is_none() || current_provider.as_deref() == Some(&provider.name)
     });
 
-    // Sort providers alphabetically by display name
     available_providers.sort_by(|a, b| a.0.display_name.cmp(&b.0.display_name));
+    available_providers.sort_by_key(|(provider, _)| {
+        FEATURED_PROVIDERS
+            .iter()
+            .position(|name| *name == provider.name)
+            .unwrap_or(FEATURED_PROVIDERS.len())
+    });
 
     // Get current default provider if it exists
     let current_provider_index = current_provider.as_ref().and_then(|current_provider| {
@@ -904,7 +924,19 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
             .max_rows(MAX_PROVIDER_ROWS)
             .interact()?
         {
-            ProviderChoice::Search => search_provider_dialog(&provider_items)?,
+            ProviderChoice::Search => {
+                let mut search_items = provider_items.clone();
+                for entry in catalog_directory().await {
+                    let name = format!("{CATALOG_PROVIDER_PREFIX}{}", entry.id);
+                    if !search_items
+                        .iter()
+                        .any(|(existing, _, _)| *existing == name)
+                    {
+                        search_items.push((name, entry.name, entry.api_url));
+                    }
+                }
+                search_provider_dialog(&search_items)?
+            }
             ProviderChoice::Provider(name) => name,
             ProviderChoice::SearchAgain => {
                 unreachable!("SearchAgain entry is not added to the paginated list")
@@ -918,11 +950,12 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
             .interact()?
     };
 
-    // Get the selected provider's metadata
-    let (provider_meta, _) = available_providers
-        .iter()
-        .find(|(p, _)| p.name == provider_name.as_str())
-        .expect("Selected provider must exist in metadata");
+    let provider_entry = get_from_registry(&provider_name).await?;
+    let provider_meta = provider_entry.metadata();
+    let from_catalog = provider_entry.provider_type() == ProviderType::Catalog;
+    if from_catalog {
+        cliclack::log::info(&provider_meta.description)?;
+    }
 
     for key in provider_meta
         .config_keys
@@ -932,6 +965,9 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
         if !configure_single_key(config, &provider_name, &provider_meta.display_name, key).await? {
             return Ok(false);
         }
+    }
+    if from_catalog {
+        approve_catalog_provider_domain(config, &provider_name)?;
     }
 
     let non_primary_keys: Vec<_> = provider_meta
@@ -2357,24 +2393,37 @@ fn add_provider() -> anyhow::Result<()> {
 }
 
 async fn remove_provider() -> anyhow::Result<()> {
+    let config = Config::global();
     let custom_providers_dir = goose::config::declarative_providers::custom_providers_dir();
-    let custom_providers = if custom_providers_dir.exists() {
+    let mut removable = if custom_providers_dir.exists() {
         goose::config::declarative_providers::load_custom_providers(&custom_providers_dir)?
     } else {
         Vec::new()
     };
+    removable.extend(
+        goose::config::provider_entry_ids(config)
+            .iter()
+            .filter_map(|id| catalog_provider_definition(id)),
+    );
 
-    if custom_providers.is_empty() {
+    if removable.is_empty() {
         cliclack::outro("No custom providers added just yet.")?;
         return Ok(());
     }
 
-    let provider_items: Vec<_> = custom_providers
+    let provider_items: Vec<_> = removable
         .iter()
-        .map(|p| (p.name.as_str(), p.display_name.as_str(), "Custom provider"))
+        .map(|p| {
+            let kind = if p.name.starts_with(CATALOG_PROVIDER_PREFIX) {
+                "Catalog provider"
+            } else {
+                "Custom provider"
+            };
+            (p.name.as_str(), p.display_name.as_str(), kind)
+        })
         .collect();
 
-    let selected_id = cliclack::select("Which custom provider would you like to remove?")
+    let selected_id = cliclack::select("Which provider would you like to remove?")
         .items(&provider_items)
         .filter_mode()
         .interact()?;
@@ -2384,8 +2433,12 @@ async fn remove_provider() -> anyhow::Result<()> {
         tracing::warn!("Failed to clean up provider cache: {}", e);
     }
 
-    remove_custom_provider(selected_id)?;
-    cliclack::outro(format!("Removed custom provider: {}", selected_id))?;
+    if selected_id.starts_with(CATALOG_PROVIDER_PREFIX) {
+        remove_catalog_provider(config, selected_id)?;
+    } else {
+        remove_custom_provider(selected_id)?;
+    }
+    cliclack::outro(format!("Removed provider: {}", selected_id))?;
     Ok(())
 }
 
@@ -2399,7 +2452,7 @@ pub async fn configure_custom_provider_dialog() -> anyhow::Result<()> {
         .item(
             "remove",
             "Remove Custom Provider",
-            "Remove an existing custom provider",
+            "Remove a custom provider or one added from the catalog",
         )
         .interact()?;
 

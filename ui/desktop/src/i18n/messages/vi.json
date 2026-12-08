@@ -641,9 +641,6 @@
   "customProviderForm.apiUrlRequired": {
     "defaultMessage": "URL API là bắt buộc"
   },
-  "customProviderForm.attachments": {
-    "defaultMessage": "Tệp đính kèm"
-  },
   "customProviderForm.authHint": {
     "defaultMessage": "Các LLM cục bộ như Ollama thường không yêu cầu khóa API."
   },
@@ -653,26 +650,11 @@
   "customProviderForm.availableModels": {
     "defaultMessage": "Các mô hình khả dụng (phân tách bằng dấu phẩy)"
   },
-  "customProviderForm.back": {
-    "defaultMessage": "← Quay lại"
-  },
   "customProviderForm.cancel": {
     "defaultMessage": "Hủy"
   },
   "customProviderForm.cannotDeleteActive": {
     "defaultMessage": "Bạn không thể xóa nhà cung cấp này khi nó đang được sử dụng. Vui lòng chuyển sang mô hình khác trước."
-  },
-  "customProviderForm.chooseSetup": {
-    "defaultMessage": "Chọn cách bạn muốn thiết lập nhà cung cấp của mình."
-  },
-  "customProviderForm.clear": {
-    "defaultMessage": "Xóa"
-  },
-  "customProviderForm.configureManually": {
-    "defaultMessage": "Cấu hình thủ công"
-  },
-  "customProviderForm.configureManuallyDesc": {
-    "defaultMessage": "Tự nhập tất cả thông tin chi tiết của nhà cung cấp"
   },
   "customProviderForm.confirmDelete": {
     "defaultMessage": "Xác nhận xóa"
@@ -701,9 +683,6 @@
   "customProviderForm.displayNameRequired": {
     "defaultMessage": "Tên hiển thị là bắt buộc"
   },
-  "customProviderForm.docs": {
-    "defaultMessage": "Tài liệu"
-  },
   "customProviderForm.headerBothRequired": {
     "defaultMessage": "Phải nhập cả tên và giá trị tiêu đề"
   },
@@ -731,17 +710,8 @@
   "customProviderForm.providerType": {
     "defaultMessage": "Loại nhà cung cấp"
   },
-  "customProviderForm.reasoning": {
-    "defaultMessage": "Suy luận"
-  },
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Nhà cung cấp này yêu cầu khóa API"
-  },
-  "customProviderForm.startFromTemplate": {
-    "defaultMessage": "Bắt đầu từ mẫu nhà cung cấp"
-  },
-  "customProviderForm.startFromTemplateDesc": {
-    "defaultMessage": "Chọn một nhà cung cấp đã biết và chúng tôi sẽ tự động điền cấu hình"
   },
   "customProviderForm.submitError": {
     "defaultMessage": "Không thể lưu nhà cung cấp. Vui lòng kiểm tra cấu hình của bạn và thử lại."
@@ -749,14 +719,8 @@
   "customProviderForm.supportsStreaming": {
     "defaultMessage": "Nhà cung cấp hỗ trợ phản hồi theo luồng (streaming)"
   },
-  "customProviderForm.toolCalling": {
-    "defaultMessage": "Gọi công cụ"
-  },
   "customProviderForm.updateProvider": {
     "defaultMessage": "Cập nhật nhà cung cấp"
-  },
-  "customProviderForm.usingTemplate": {
-    "defaultMessage": "Đang dùng mẫu: {name}"
   },
   "customProviderForm.valuePlaceholder": {
     "defaultMessage": "Giá trị"
@@ -2735,42 +2699,6 @@
   "providerCard.unknownProvider": {
     "defaultMessage": "Nhà cung cấp không xác định"
   },
-  "providerCatalogPicker.anthropicCompatible": {
-    "defaultMessage": "Tương thích Anthropic"
-  },
-  "providerCatalogPicker.apiFormat": {
-    "defaultMessage": "Định dạng API"
-  },
-  "providerCatalogPicker.chooseProvider": {
-    "defaultMessage": "Chọn nhà cung cấp"
-  },
-  "providerCatalogPicker.errorPrefix": {
-    "defaultMessage": "Lỗi: {error}"
-  },
-  "providerCatalogPicker.loadingProviders": {
-    "defaultMessage": "Đang tải nhà cung cấp..."
-  },
-  "providerCatalogPicker.modelsAvailable": {
-    "defaultMessage": "{count} mô hình khả dụng"
-  },
-  "providerCatalogPicker.noProvidersAvailable": {
-    "defaultMessage": "Không có nhà cung cấp nào khả dụng"
-  },
-  "providerCatalogPicker.noProvidersFound": {
-    "defaultMessage": "Không tìm thấy nhà cung cấp nào cho \"{query}\""
-  },
-  "providerCatalogPicker.openaiCompatible": {
-    "defaultMessage": "Tương thích OpenAI"
-  },
-  "providerCatalogPicker.requiresEnvVar": {
-    "defaultMessage": "• Yêu cầu {envVar}"
-  },
-  "providerCatalogPicker.searchProviders": {
-    "defaultMessage": "Tìm kiếm nhà cung cấp..."
-  },
-  "providerCatalogPicker.selectFormatDescription": {
-    "defaultMessage": "Chọn một định dạng API và nhà cung cấp. Chúng tôi sẽ tự động điền cấu hình cho bạn."
-  },
   "providerConfigForm.browserWindowOpen": {
     "defaultMessage": "Một cửa sổ trình duyệt sẽ mở ra để bạn hoàn tất đăng nhập."
   },
@@ -2872,9 +2800,6 @@
   },
   "providerGrid.editProvider": {
     "defaultMessage": "Chỉnh sửa nhà cung cấp"
-  },
-  "providerGrid.fromTemplateOrManual": {
-    "defaultMessage": "Từ mẫu hoặc thiết lập thủ công"
   },
   "providerGrid.noMatch": {
     "defaultMessage": "Không có nhà cung cấp nào khớp với \"{query}\""

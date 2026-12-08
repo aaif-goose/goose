@@ -63,11 +63,15 @@ fn acp_catalog_and_custom_provider_methods_use_core_provider_store() {
             .get("providers")
             .and_then(|providers| providers.as_array())
             .expect("catalog response should include providers");
-        assert!(
+        let listed = |id: &str| {
             catalog_providers
                 .iter()
-                .any(|provider| provider.get("providerId") == Some(&serde_json::json!("opencode"))),
-            "OpenAI-compatible catalog should include OpenCode Zen"
+                .any(|provider| provider.get("providerId") == Some(&serde_json::json!(id)))
+        };
+        assert!(listed("302ai"));
+        assert!(
+            !listed("opencode"),
+            "OpenCode Zen is bundled, so the catalog should not offer it a second time"
         );
 
         let setup_catalog = send_custom(

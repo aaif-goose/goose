@@ -1,4 +1,4 @@
-export type ProviderType = 'Preferred' | 'Builtin' | 'Declarative' | 'Custom';
+export type ProviderType = 'Preferred' | 'Builtin' | 'Declarative' | 'Custom' | 'Catalog';
 
 export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'max';
 

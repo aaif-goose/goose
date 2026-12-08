@@ -294,7 +294,11 @@ impl ProviderInventoryService {
         let Some(descriptor) = self.describe_provider(provider_id).await? else {
             return Ok(None);
         };
-        let snapshot = self.read_snapshot(&descriptor.identity).await?;
+        let snapshot = if descriptor.configured {
+            self.read_snapshot(&descriptor.identity).await?
+        } else {
+            None
+        };
         let refreshing = self
             .refreshing_keys
             .read()
@@ -717,10 +721,21 @@ impl ProviderInventoryService {
             Err(_) => return Ok(None),
         };
         let metadata = entry.metadata().clone();
-        let identity = crate::providers::inventory_identity(provider_id)
-            .await
-            .unwrap_or_else(|_| fallback_inventory_identity(provider_id))
-            .into_identity()?;
+        let available = entry.inventory_configured();
+        let configured = if metadata.setup.as_ref().is_some_and(|setup| setup.acp) {
+            crate::config::get_provider_entry(Config::global(), provider_id)
+                .is_some_and(|entry| entry.enabled && entry.configured)
+        } else {
+            available
+        };
+        let identity = if configured {
+            entry
+                .inventory_identity()
+                .unwrap_or_else(|_| fallback_inventory_identity(provider_id))
+        } else {
+            fallback_inventory_identity(provider_id)
+        }
+        .into_identity()?;
 
         Ok(Some(ProviderDescriptor {
             provider_id: metadata.name.clone(),
@@ -728,13 +743,8 @@ impl ProviderInventoryService {
             description: metadata.description.clone(),
             default_model: metadata.default_model.clone(),
             identity,
-            configured: if metadata.setup.as_ref().is_some_and(|setup| setup.acp) {
-                crate::config::get_provider_entry(Config::global(), provider_id)
-                    .is_some_and(|entry| entry.enabled && entry.configured)
-            } else {
-                entry.inventory_configured()
-            },
-            available: entry.inventory_configured(),
+            configured,
+            available,
             provider_type: entry.provider_type(),
             acp: metadata.setup.as_ref().is_some_and(|setup| setup.acp),
             visible_in_setup: metadata.deprecated.is_none(),

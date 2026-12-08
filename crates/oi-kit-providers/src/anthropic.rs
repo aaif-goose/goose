@@ -549,6 +549,13 @@ pub fn from_declarative_config(
         tls_config,
     )?;
 
+    if config
+        .name
+        .starts_with(crate::declarative::CATALOG_PROVIDER_PREFIX)
+    {
+        api_client = api_client.with_same_origin_redirects()?;
+    }
+
     if let Some(headers) = &config.headers {
         let mut header_map = reqwest::header::HeaderMap::new();
         header_map.insert(

@@ -55,6 +55,10 @@ impl ProviderEntry {
         self.runs_own_tool_loop
     }
 
+    pub fn catalog_provider_id(&self) -> Option<&str> {
+        self.catalog_provider_id.as_deref()
+    }
+
     pub fn supports_inventory_refresh(&self) -> bool {
         self.supports_inventory_refresh
     }
@@ -260,7 +264,10 @@ impl ProviderRegistry {
             })
             .collect();
 
-        let mut config_keys = if provider_type == ProviderType::Declarative {
+        let mut config_keys = if matches!(
+            provider_type,
+            ProviderType::Declarative | ProviderType::Catalog
+        ) {
             if !config.api_key_env.is_empty() {
                 vec![ConfigKey::new(
                     &config.api_key_env,
@@ -381,6 +388,13 @@ impl ProviderRegistry {
             .values()
             .map(|e| (e.metadata.clone(), e.provider_type))
             .collect()
+    }
+
+    pub fn catalog_entry(&self, name: &str) -> Option<ProviderEntry> {
+        let definition = crate::providers::catalog::catalog_provider_definition(name)?;
+        let mut registry = ProviderRegistry::new(self.tls_config.clone());
+        crate::config::declarative_providers::register_catalog_provider(&mut registry, definition);
+        registry.entries.remove(name)
     }
 
     pub fn remove_custom_providers(&mut self) {
