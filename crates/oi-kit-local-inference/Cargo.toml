@@ -28,7 +28,7 @@ anyhow = { workspace = true }
 async-stream = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
-chrono = { workspace = true }
+chrono = { workspace = true, features = ["now"] }
 etcetera = { workspace = true }
 encoding_rs = { version = "0.8.35", default-features = false }
 futures = { workspace = true, optional = true }

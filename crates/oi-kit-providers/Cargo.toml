@@ -34,7 +34,7 @@ native-tls = [
 [dependencies]
 anyhow = { workspace = true }
 async-stream = { workspace = true }
-chrono = { workspace = true }
+chrono = { workspace = true, features = ["now"] }
 futures = { workspace = true }
 oi-kit-provider-types = { version = "0.1.0-alpha.16", path = "../oi-kit-provider-types", default-features = false }
 oi-kit-local-inference = { version = "0.1.0-alpha.16", path = "../oi-kit-local-inference", default-features = false, optional = true }
