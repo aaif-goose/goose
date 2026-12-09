@@ -16,8 +16,6 @@ pub struct ProviderEntry {
     pub model: String,
     #[serde(default)]
     pub configured: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub domain: Option<String>,
 }
 
 fn parse_providers_map(raw: Mapping) -> IndexMap<String, ProviderEntry> {
@@ -106,7 +104,6 @@ pub fn set_active_provider(config: &Config, name: &str, model: &str) -> Result<(
         enabled: true,
         model: model.to_string(),
         configured: true,
-        domain: get_provider_entry(config, name).and_then(|entry| entry.domain),
     };
     set_provider_entry(config, name, &entry)
 }
@@ -121,14 +118,11 @@ pub fn mark_provider_set_up(
     name: &str,
     default_model: &str,
 ) -> Result<(), ConfigError> {
-    let existing = get_provider_entry(config, name);
     let entry = ProviderEntry {
         enabled: true,
-        model: existing
-            .as_ref()
-            .map_or_else(|| default_model.to_string(), |entry| entry.model.clone()),
+        model: get_provider_entry(config, name)
+            .map_or_else(|| default_model.to_string(), |entry| entry.model),
         configured: true,
-        domain: existing.and_then(|entry| entry.domain),
     };
     set_provider_entry(config, name, &entry)
 }
@@ -161,7 +155,6 @@ mod tests {
             enabled: true,
             model: "gpt-4o".to_string(),
             configured: true,
-            domain: None,
         };
         set_provider_entry(&config, "openai", &entry).unwrap();
 

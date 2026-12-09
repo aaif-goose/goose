@@ -1,6 +1,6 @@
 use oi_kit_providers::{
     conversation::message::Message,
-    declarative::{catalog_provider_config, from_json, KeyResolver},
+    declarative::{catalog_provider_api_key_name, catalog_provider_config, from_json, KeyResolver},
     model::ModelConfig,
 };
 use serde_json::Value;
@@ -31,6 +31,20 @@ impl KeyResolver for TestKey {
     fn resolve_key(&self, _key: &str) -> Result<String, Self::Error> {
         Ok("test-key".into())
     }
+}
+
+#[test]
+fn a_catalog_key_belongs_to_one_provider_on_one_domain() {
+    let name = |id, url| catalog_provider_api_key_name(id, url).unwrap();
+    let key = name("catalog_acme", "https://api.acme.ai/v1");
+
+    assert_eq!(key, "CATALOG_ACME_ACME_AI_API_KEY");
+    assert_eq!(key, name("catalog_acme", "https://eu.acme.ai/v2/chat"));
+    assert_ne!(key, name("catalog_acme", "https://acme.example.com/v1"));
+    assert_ne!(
+        key,
+        name("catalog_acme-coding-plan", "https://api.acme.ai/v1")
+    );
 }
 
 #[tokio::test]

@@ -252,7 +252,6 @@ fn migrate_provider_config(config: &mut Mapping) -> bool {
             enabled: true,
             model,
             configured: true,
-            domain: None,
         };
         if let Ok(value) = serde_yaml::to_value(&entry) {
             providers_map.insert(serde_yaml::Value::String(name.clone()), value);
@@ -570,7 +569,6 @@ mod tests {
             enabled: true,
             model: "current".to_string(),
             configured: true,
-            domain: None,
         }) {
             providers_map.insert(serde_yaml::Value::String("claude-acp".to_string()), value);
         }

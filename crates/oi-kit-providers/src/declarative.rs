@@ -436,8 +436,15 @@ impl DeclarativeProviderConfig {
     }
 }
 
-pub fn catalog_provider_api_key_name(provider_id: &str) -> String {
-    format!("{}_API_KEY", provider_id.to_uppercase().replace('-', "_"))
+/// The domain is part of the name so a key is never sent to a domain it was
+/// not entered for.
+pub fn catalog_provider_api_key_name(provider_id: &str, base_url: &str) -> Option<String> {
+    let domain = crate::canonical::catalog::registrable_domain(base_url)?;
+    Some(
+        format!("{provider_id}_{domain}_API_KEY")
+            .to_uppercase()
+            .replace(|c: char| !c.is_ascii_alphanumeric(), "_"),
+    )
 }
 
 pub fn catalog_provider_config(provider_id: &str) -> Option<DeclarativeProviderConfig> {
@@ -459,7 +466,7 @@ pub fn catalog_provider_config(provider_id: &str) -> Option<DeclarativeProviderC
             "From the models.dev catalog, served by {}",
             host.host_str()?
         )),
-        api_key_env: catalog_provider_api_key_name(provider_id),
+        api_key_env: catalog_provider_api_key_name(provider_id, &template.api_url)?,
         base_url: template.api_url,
         models: template
             .models

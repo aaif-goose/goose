@@ -1,7 +1,6 @@
 use crate::config::declarative_providers::DeclarativeProviderConfig;
-use crate::config::{get_provider_entry, set_provider_entry, Config, ProviderEntry};
+use crate::config::{get_provider_entry, Config};
 use anyhow::Result;
-pub use oi_kit_providers::canonical::catalog::registrable_domain;
 pub use oi_kit_providers::canonical::catalog::{
     ModelCapabilities, ModelTemplate, ProviderCatalogEntry, ProviderFormat,
     ProviderSetupCapabilities, ProviderSetupCatalogEntry, ProviderSetupCategory,
@@ -11,71 +10,29 @@ pub use oi_kit_providers::canonical::catalog::{
 pub use oi_kit_providers::declarative::CATALOG_PROVIDER_PREFIX;
 
 pub fn catalog_provider_definition(provider_id: &str) -> Option<DeclarativeProviderConfig> {
-    use oi_kit_providers::declarative::{catalog_provider_api_key_name, catalog_provider_config};
-
-    let set_up = get_provider_entry(Config::global(), provider_id).is_some();
-    let mut definition = match catalog_provider_config(provider_id) {
-        Some(definition) => definition,
-        None if set_up => serde_json::from_value(serde_json::json!({
-            "name": provider_id,
-            "engine": "openai",
-            "display_name": provider_id.strip_prefix(CATALOG_PROVIDER_PREFIX)?,
-            "api_key_env": catalog_provider_api_key_name(provider_id),
-            "base_url": "",
-            "models": [],
-        }))
-        .ok()?,
-        None => return None,
-    };
-    if set_up {
-        if let Some(problem) = catalog_provider_problem(&definition) {
-            definition.description = Some(problem);
-        }
+    if let Some(definition) = oi_kit_providers::declarative::catalog_provider_config(provider_id) {
+        return Some(definition);
     }
-    Some(definition)
-}
 
-pub fn catalog_provider_problem(definition: &DeclarativeProviderConfig) -> Option<String> {
-    let name = &definition.display_name;
-    let approved =
-        get_provider_entry(Config::global(), &definition.name).and_then(|entry| entry.domain);
-    match (approved, registrable_domain(&definition.base_url)) {
-        (_, None) => Some(format!("{name} is no longer in the models.dev catalog")),
-        (None, Some(_)) => Some(format!("{name} has not been set up")),
-        (Some(approved), Some(current)) if approved != current => Some(format!(
-            "The catalog now lists {current} for {name}, but its key was approved for {approved}. \
-             Set the provider up again to use it with {current}."
-        )),
-        _ => None,
-    }
+    get_provider_entry(Config::global(), provider_id)?;
+    let display_name = provider_id.strip_prefix(CATALOG_PROVIDER_PREFIX)?;
+    serde_json::from_value(serde_json::json!({
+        "name": provider_id,
+        "engine": "openai",
+        "display_name": display_name,
+        "description": format!("{display_name} is no longer in the models.dev catalog"),
+        "api_key_env": "",
+        "base_url": "",
+        "models": [],
+    }))
+    .ok()
 }
 
 pub fn remove_catalog_provider(config: &Config, provider_id: &str) -> Result<()> {
-    config.delete_secret(
-        &oi_kit_providers::declarative::catalog_provider_api_key_name(provider_id),
-    )?;
-    crate::config::remove_provider_entry(config, provider_id)?;
-    Ok(())
-}
-
-pub fn approve_catalog_provider_domain(config: &Config, provider_id: &str) -> Result<()> {
-    let definition = oi_kit_providers::declarative::catalog_provider_config(provider_id)
-        .ok_or_else(|| anyhow::anyhow!("Unknown catalog provider: {provider_id}"))?;
-    if config
-        .get_secret::<String>(&definition.api_key_env)
-        .is_err()
-    {
-        anyhow::bail!("{} needs an API key", definition.display_name);
+    if let Some(definition) = oi_kit_providers::declarative::catalog_provider_config(provider_id) {
+        config.delete_secret(&definition.api_key_env)?;
     }
-    let entry = ProviderEntry {
-        enabled: true,
-        model: get_provider_entry(config, provider_id)
-            .map(|entry| entry.model)
-            .unwrap_or_default(),
-        configured: true,
-        domain: registrable_domain(&definition.base_url),
-    };
-    set_provider_entry(config, provider_id, &entry)?;
+    crate::config::remove_provider_entry(config, provider_id)?;
     Ok(())
 }
 

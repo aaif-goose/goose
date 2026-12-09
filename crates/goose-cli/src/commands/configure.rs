@@ -23,8 +23,8 @@ use goose::config::{
 use goose::posthog::{get_telemetry_choice, TELEMETRY_ENABLED_KEY};
 use goose::providers::base::{ConfigKey, ProviderType};
 use goose::providers::catalog::{
-    approve_catalog_provider_domain, catalog_directory, catalog_provider_definition,
-    remove_catalog_provider, CATALOG_PROVIDER_PREFIX,
+    catalog_directory, catalog_provider_definition, remove_catalog_provider,
+    CATALOG_PROVIDER_PREFIX,
 };
 use goose::providers::provider_test::test_provider_configuration;
 use goose::providers::{create, get_from_registry, providers, retry_operation, RetryConfig};
@@ -899,8 +899,7 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
 
     let provider_entry = get_from_registry(&provider_name).await?;
     let provider_meta = provider_entry.metadata();
-    let from_catalog = provider_entry.provider_type() == ProviderType::Catalog;
-    if from_catalog {
+    if provider_entry.provider_type() == ProviderType::Catalog {
         cliclack::log::info(&provider_meta.description)?;
     }
 
@@ -912,9 +911,6 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
         if !configure_single_key(config, &provider_name, &provider_meta.display_name, key).await? {
             return Ok(false);
         }
-    }
-    if from_catalog {
-        approve_catalog_provider_domain(config, &provider_name)?;
     }
 
     let non_primary_keys: Vec<_> = provider_meta

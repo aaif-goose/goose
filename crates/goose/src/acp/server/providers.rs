@@ -1040,11 +1040,6 @@ impl AcpConnection {
             .set_secret_values(&secret_updates)
             .internal_err_ctx("Failed to save provider secret fields")?;
 
-        if entry.provider_type() == crate::providers::base::ProviderType::Catalog {
-            crate::providers::catalog::approve_catalog_provider_domain(config, &req.provider_id)
-                .internal_err_ctx("Failed to approve the provider's domain")?;
-        }
-
         crate::config::mark_provider_set_up(config, &req.provider_id, &metadata.default_model)
             .internal_err_ctx("Failed to record provider setup")?;
 

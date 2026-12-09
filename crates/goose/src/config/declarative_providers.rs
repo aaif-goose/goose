@@ -584,22 +584,19 @@ pub fn register_catalog_provider(
     registry: &mut crate::providers::provider_registry::ProviderRegistry,
     config: DeclarativeProviderConfig,
 ) {
-    use crate::providers::catalog::catalog_provider_problem;
-
-    let approved = |config: &DeclarativeProviderConfig| match catalog_provider_problem(config) {
-        Some(problem) => Err(anyhow::anyhow!(problem)),
-        None => Ok(()),
+    let in_catalog = |config: &DeclarativeProviderConfig| {
+        anyhow::ensure!(
+            !config.base_url.is_empty(),
+            "{}",
+            config.description.as_deref().unwrap_or_default()
+        );
+        Ok(())
     };
     let captured = config.clone();
     let identity_config = config.clone();
-    let configured_config = config.clone();
+    let api_key_env = config.api_key_env.clone();
     let identity = move || declarative_inventory_identity(&identity_config);
-    let configured = move || {
-        catalog_provider_problem(&configured_config).is_none()
-            && Config::global()
-                .get_secret::<String>(&configured_config.api_key_env)
-                .is_ok()
-    };
+    let configured = move || Config::global().get_secret::<String>(&api_key_env).is_ok();
 
     match config.engine {
         ProviderEngine::OpenAI => registry
@@ -608,7 +605,7 @@ pub fn register_catalog_provider(
                 ProviderType::Catalog,
                 false,
                 move |tls_config| {
-                    approved(&captured)?;
+                    in_catalog(&captured)?;
                     crate::providers::openai_def::from_custom_config(captured.clone(), tls_config)
                 },
                 identity,
@@ -620,7 +617,7 @@ pub fn register_catalog_provider(
                 ProviderType::Catalog,
                 false,
                 move |tls_config| {
-                    approved(&captured)?;
+                    in_catalog(&captured)?;
                     crate::providers::anthropic_def::from_custom_config(
                         captured.clone(),
                         tls_config,
