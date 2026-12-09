@@ -3428,4 +3428,46 @@ You review code."#;
             assert_eq!(result.thinking_effort(), expected_effort);
         }
     }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_provider_config_allows_azure_and_huggingface_unlisted_models() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        for (provider, model) in [
+            ("azure_openai", "my-custom-gpt4o-deployment"),
+            ("huggingface", "meta-llama/Llama-3.3-70B-Instruct"),
+        ] {
+            let entry = providers::get_from_registry(provider)
+                .await
+                .unwrap_or_else(|e| panic!("{provider} should be registered: {e}"));
+            assert!(!entry.supports_inventory_refresh());
+            assert!(entry.non_exhaustive_known_models());
+            assert!(!entry
+                .metadata()
+                .known_models
+                .iter()
+                .any(|m| m.name == model));
+
+            let params = DelegateParams {
+                provider: Some(provider.to_string()),
+                model: Some(model.to_string()),
+                ..Default::default()
+            };
+            let (provider_name, result) = client
+                .resolve_provider_config(&params, &empty_recipe(), &session_with(parent_config()))
+                .await
+                .unwrap_or_else(|e| panic!("{provider} should allow unlisted model {model}: {e}"));
+
+            assert_eq!(provider_name, provider);
+            assert_eq!(result.model_name, model);
+        }
+    }
 }

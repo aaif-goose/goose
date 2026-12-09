@@ -83,6 +83,8 @@ impl oi_kit_providers::base::ProviderDescriptor for AzureProvider {
 impl ProviderDef for AzureProvider {
     type Provider = OpenAiCompatibleProvider;
 
+    const NON_EXHAUSTIVE_KNOWN_MODELS: bool = true;
+
     fn from_env(
         _extensions: Vec<crate::config::ExtensionConfig>,
         tls_config: Option<crate::providers::api_client::TlsConfig>,
