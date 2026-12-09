@@ -3699,33 +3699,43 @@ You review code."#;
             );
         assert_eq!(allowed.model_name, "unlisted-backend-model");
 
-        let fireworks_model = "accounts/fireworks/models/kimi-k3";
-        let fireworks_entry = providers::get_from_registry("fireworks-ai")
-            .await
-            .expect("fireworks-ai should be registered");
-        assert!(!fireworks_entry.supports_inventory_refresh());
-        assert!(fireworks_entry.non_exhaustive_known_models());
-        assert!(!fireworks_entry
-            .metadata()
-            .known_models
-            .iter()
-            .any(|m| m.name == fireworks_model));
+        for (bundled_provider, unlisted_model) in [
+            ("fireworks-ai", "accounts/fireworks/models/kimi-k3"),
+            ("empiriolabs", "kimi-k3"),
+            ("opencode_zen", "big-pickle"),
+        ] {
+            let bundled_entry = providers::get_from_registry(bundled_provider)
+                .await
+                .unwrap_or_else(|e| panic!("{bundled_provider} should be registered: {e}"));
+            assert!(!bundled_entry.supports_inventory_refresh());
+            assert!(bundled_entry.non_exhaustive_known_models());
+            assert!(
+                !bundled_entry
+                    .metadata()
+                    .known_models
+                    .iter()
+                    .any(|m| m.name == unlisted_model),
+                "{unlisted_model} should not be in {bundled_provider} known_models"
+            );
 
-        let fireworks_params = DelegateParams {
-            provider: Some("fireworks-ai".to_string()),
-            model: Some(fireworks_model.to_string()),
-            ..Default::default()
-        };
-        let (provider_name, resolved) = client
-            .resolve_provider_config(
-                &fireworks_params,
-                &empty_recipe(),
-                &session_with(parent_config()),
-            )
-            .await
-            .expect("fireworks-ai should allow unlisted canonical model");
-        assert_eq!(provider_name, "fireworks-ai");
-        assert_eq!(resolved.model_name, fireworks_model);
+            let bundled_params = DelegateParams {
+                provider: Some(bundled_provider.to_string()),
+                model: Some(unlisted_model.to_string()),
+                ..Default::default()
+            };
+            let (provider_name, resolved) = client
+                .resolve_provider_config(
+                    &bundled_params,
+                    &empty_recipe(),
+                    &session_with(parent_config()),
+                )
+                .await
+                .unwrap_or_else(|e| {
+                    panic!("{bundled_provider} should allow unlisted canonical model: {e}")
+                });
+            assert_eq!(provider_name, bundled_provider);
+            assert_eq!(resolved.model_name, unlisted_model);
+        }
     }
 
     #[tokio::test]

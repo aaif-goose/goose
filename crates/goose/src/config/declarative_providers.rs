@@ -807,29 +807,36 @@ mod tests {
     }
 
     #[test]
-    fn bundled_fireworks_is_static_with_non_exhaustive_models() {
-        let config = fixed_provider_configs()
-            .expect("bundled providers should load")
-            .into_iter()
-            .find(|c| c.name == "fireworks-ai")
-            .expect("bundled fireworks-ai definition");
-        assert_eq!(config.dynamic_models, Some(false));
-        assert!(config.non_exhaustive_models);
-
-        let mut registry = crate::providers::provider_registry::ProviderRegistry::new(None);
-        register_declarative_provider(&mut registry, config, ProviderType::Declarative);
-        let entry = &registry.entries["fireworks-ai"];
-
-        assert!(
-            !entry
-                .metadata()
-                .known_models
+    fn bundled_curated_static_providers_have_non_exhaustive_models() {
+        let configs = fixed_provider_configs().expect("bundled providers should load");
+        for (provider_name, unlisted_model) in [
+            ("fireworks-ai", "accounts/fireworks/models/kimi-k3"),
+            ("empiriolabs", "kimi-k3"),
+            ("opencode_zen", "big-pickle"),
+        ] {
+            let config = configs
                 .iter()
-                .any(|m| m.name == "accounts/fireworks/models/kimi-k3"),
-            "accounts/fireworks/models/kimi-k3 should not be in known_models"
-        );
-        assert!(entry.non_exhaustive_known_models());
-        assert!(!entry.supports_inventory_refresh());
+                .find(|c| c.name == provider_name)
+                .cloned()
+                .unwrap_or_else(|| panic!("bundled {provider_name} definition"));
+            assert_eq!(config.dynamic_models, Some(false));
+            assert!(config.non_exhaustive_models);
+
+            let mut registry = crate::providers::provider_registry::ProviderRegistry::new(None);
+            register_declarative_provider(&mut registry, config, ProviderType::Declarative);
+            let entry = &registry.entries[provider_name];
+
+            assert!(
+                !entry
+                    .metadata()
+                    .known_models
+                    .iter()
+                    .any(|m| m.name == unlisted_model),
+                "{unlisted_model} should not be in {provider_name} known_models"
+            );
+            assert!(entry.non_exhaustive_known_models());
+            assert!(!entry.supports_inventory_refresh());
+        }
     }
 
     #[test]

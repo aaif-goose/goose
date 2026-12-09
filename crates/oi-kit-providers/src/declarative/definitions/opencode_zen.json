@@ -7,6 +7,7 @@
   "base_url": "https://opencode.ai/zen/v1",
   "catalog_provider_id": "opencode",
   "dynamic_models": false,
+  "non_exhaustive_models": true,
   "model_doc_link": "https://opencode.ai/docs/zen",
   "preserves_thinking": true,
   "models": [
