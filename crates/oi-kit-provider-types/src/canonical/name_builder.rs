@@ -621,12 +621,12 @@ mod tests {
 
         // === GCP Vertex AI ===
         assert_eq!(
-            map_to_canonical_model("gcp_vertex_ai", "gemini-2.5-flash", &r),
-            Some("google-vertex/gemini-2.5-flash".to_string())
+            map_to_canonical_model("gcp_vertex_ai", "gemini-3.8-flash", &r),
+            Some("google-vertex/gemini-3.8-flash".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("gcp_vertex_ai", "gemini-2.5-pro", &r),
-            Some("google-vertex/gemini-2.5-pro".to_string())
+            map_to_canonical_model("gcp_vertex_ai", "gemini-3.5-flash-lite", &r),
+            Some("google-vertex/gemini-3.5-flash-lite".to_string())
         );
         assert_eq!(
             map_to_canonical_model("gcp_vertex_ai", "claude-sonnet-4@20250514", &r),
