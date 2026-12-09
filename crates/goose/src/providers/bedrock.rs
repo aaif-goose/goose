@@ -2616,6 +2616,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial]
     async fn test_converse_emits_byte_identical_sorted_json_and_preserves_session_header() {
         use wiremock::matchers::{method, path_regex};
         use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -2665,6 +2666,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial]
     async fn test_converse_stream_emits_byte_identical_sorted_json_and_preserves_session_header() {
         use wiremock::matchers::{method, path_regex};
         use wiremock::{Mock, MockServer, ResponseTemplate};
