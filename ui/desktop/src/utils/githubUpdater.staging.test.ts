@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -14,14 +15,14 @@ import { GitHubUpdater, pruneCache, takeInstallFailure } from './githubUpdater';
 
 const archiveBytes = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 
-function stubDownload() {
+function stubDownload(bytes: Buffer = archiveBytes) {
   vi.stubGlobal(
     'fetch',
     vi.fn(
       async () =>
-        new Response(new Uint8Array(archiveBytes), {
+        new Response(new Uint8Array(bytes), {
           status: 200,
-          headers: { 'content-length': String(archiveBytes.length) },
+          headers: { 'content-length': String(bytes.length) },
         })
     )
   );
@@ -55,7 +56,6 @@ describe('GitHubUpdater download cache', () => {
       await fs.mkdir(cacheDir);
       await fs.writeFile(victimPath, 'do not overwrite');
       await fs.symlink(victimPath, archivePath);
-      await fs.symlink(victimPath, `${archivePath}.partial`);
       stubDownload();
 
       const result = await new GitHubUpdater().downloadUpdate(
@@ -72,6 +72,25 @@ describe('GitHubUpdater download cache', () => {
       expect(await fs.readdir(cacheDir)).toEqual(['Goose-9.9.9.zip']);
     }
   );
+
+  it('lets overlapping downloads of the same version each publish a complete archive', async () => {
+    const bytes = randomBytes(16 * 1024 * 1024);
+    stubDownload(bytes);
+    const updater = new GitHubUpdater();
+    const archivePath = path.join(userData.dir, 'update-cache', 'Goose-9.9.9.zip');
+
+    const results = await Promise.all([
+      updater.downloadUpdate('https://example.invalid/Goose.zip', '9.9.9'),
+      updater.downloadUpdate('https://example.invalid/Goose.zip', '9.9.9'),
+    ]);
+
+    expect(results).toEqual([
+      { success: true, downloadPath: archivePath },
+      { success: true, downloadPath: archivePath },
+    ]);
+    expect((await fs.readFile(archivePath)).equals(bytes)).toBe(true);
+    expect(await fs.readdir(path.dirname(archivePath))).toEqual(['Goose-9.9.9.zip']);
+  });
 
   it('keeps only the two newest cached archives once a download completes', async () => {
     const cacheDir = path.join(userData.dir, 'update-cache');
