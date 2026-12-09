@@ -4,9 +4,10 @@ use std::collections::{HashMap, HashSet};
 
 use crate::base::{ConfigKey, ProviderMetadata};
 
-use super::CanonicalModelRegistry;
+use super::{decode_bundled_json, CanonicalModelRegistry};
 
-const PROVIDER_METADATA_JSON: &str = include_str!("data/provider_metadata.json");
+const PROVIDER_METADATA_ZST: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/provider_metadata.json.zst"));
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ProviderMetadataEntry {
@@ -20,7 +21,7 @@ struct ProviderMetadataEntry {
 }
 
 static PROVIDER_METADATA: Lazy<HashMap<String, ProviderMetadataEntry>> = Lazy::new(|| {
-    serde_json::from_str::<Vec<ProviderMetadataEntry>>(PROVIDER_METADATA_JSON)
+    decode_bundled_json::<Vec<ProviderMetadataEntry>>(PROVIDER_METADATA_ZST)
         .unwrap_or_else(|e| {
             eprintln!("Failed to parse provider metadata: {}", e);
             Vec::new()
