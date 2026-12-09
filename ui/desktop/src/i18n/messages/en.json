@@ -1017,19 +1017,25 @@
     "defaultMessage": "Information request was cancelled."
   },
   "elicitationRequest.defaultMessage": {
-    "defaultMessage": "Goose needs some information from you."
+    "defaultMessage": "More information is needed."
   },
   "elicitationRequest.expired": {
-    "defaultMessage": "This request has expired. The extension will need to ask again."
+    "defaultMessage": "This request has expired. The requester will need to ask again."
+  },
+  "elicitationRequest.requestedBy": {
+    "defaultMessage": "Requested by: {requester}"
   },
   "elicitationRequest.submit": {
     "defaultMessage": "Submit"
   },
   "elicitationRequest.submitError": {
-    "defaultMessage": "This request is no longer active. The extension will need to ask again."
+    "defaultMessage": "This request is no longer active. The requester will need to ask again."
   },
   "elicitationRequest.submitted": {
     "defaultMessage": "Information submitted"
+  },
+  "elicitationRequest.unknownRequester": {
+    "defaultMessage": "Unknown ACP server"
   },
   "elicitationRequest.waitingForResponse": {
     "defaultMessage": "Waiting for your response ({timeRemaining} remaining)"

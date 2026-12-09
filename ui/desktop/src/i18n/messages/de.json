@@ -963,19 +963,25 @@
     "defaultMessage": "Die Informationsanfrage wurde abgebrochen."
   },
   "elicitationRequest.defaultMessage": {
-    "defaultMessage": "Goose benötigt einige Informationen von Ihnen."
+    "defaultMessage": "Weitere Informationen werden benötigt."
   },
   "elicitationRequest.expired": {
-    "defaultMessage": "Diese Anfrage ist abgelaufen. Die Erweiterung muss erneut nachfragen."
+    "defaultMessage": "Diese Anfrage ist abgelaufen. Sie muss erneut gestellt werden."
+  },
+  "elicitationRequest.requestedBy": {
+    "defaultMessage": "Angefragt von: {requester}"
   },
   "elicitationRequest.submit": {
     "defaultMessage": "Absenden"
   },
   "elicitationRequest.submitError": {
-    "defaultMessage": "Diese Anfrage ist nicht mehr aktiv. Die Erweiterung muss erneut nachfragen."
+    "defaultMessage": "Diese Anfrage ist nicht mehr aktiv. Sie muss erneut gestellt werden."
   },
   "elicitationRequest.submitted": {
     "defaultMessage": "Informationen übermittelt"
+  },
+  "elicitationRequest.unknownRequester": {
+    "defaultMessage": "Unbekannter ACP-Server"
   },
   "elicitationRequest.waitingForResponse": {
     "defaultMessage": "Warten auf Ihre Antwort ({timeRemaining} verbleibend)"

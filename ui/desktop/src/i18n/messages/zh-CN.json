@@ -963,19 +963,25 @@
     "defaultMessage": "信息请求已取消。"
   },
   "elicitationRequest.defaultMessage": {
-    "defaultMessage": "Goose 需要你提供一些信息。"
+    "defaultMessage": "需要更多信息。"
   },
   "elicitationRequest.expired": {
-    "defaultMessage": "此请求已过期，扩展需要重新询问。"
+    "defaultMessage": "此请求已过期。请求方需要重新发起请求。"
+  },
+  "elicitationRequest.requestedBy": {
+    "defaultMessage": "请求方：{requester}"
   },
   "elicitationRequest.submit": {
     "defaultMessage": "提交"
   },
   "elicitationRequest.submitError": {
-    "defaultMessage": "此请求已失效，扩展需要重新询问。"
+    "defaultMessage": "此请求已失效。请求方需要重新发起请求。"
   },
   "elicitationRequest.submitted": {
     "defaultMessage": "信息已提交"
+  },
+  "elicitationRequest.unknownRequester": {
+    "defaultMessage": "未知 ACP 服务器"
   },
   "elicitationRequest.waitingForResponse": {
     "defaultMessage": "正在等待你的回复（剩余 {timeRemaining}）"

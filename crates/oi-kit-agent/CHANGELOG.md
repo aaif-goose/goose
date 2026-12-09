@@ -7,7 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.0-alpha.17](https://github.com/aaif-goose/goose/compare/oi-kit-v0.1.0-alpha.16...oi-kit-v0.1.0-alpha.17) - 2026-11-26
+## [0.1.0-alpha.17](https://github.com/aaif-goose/goose/compare/oi-kit-v0.1.0-alpha.16...oi-kit-v0.1.0-alpha.17) - 2026-12-09
+
+### Added
+
+- Expose verified MCP elicitation requesters to desktop and CLI clients ([#13922](https://github.com/aaif-goose/goose/pull/13922))
+
+### Changed
+
+- Update rustls and prefer post-quantum key exchange ([#14115](https://github.com/aaif-goose/goose/pull/14115))
+
+### Fixed
+
+- Deliver subdirectory hints in tool results to preserve the prompt cache ([#14144](https://github.com/aaif-goose/goose/pull/14144))
 
 ### Other
 

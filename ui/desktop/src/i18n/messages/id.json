@@ -963,19 +963,25 @@
     "defaultMessage": "Permintaan informasi dibatalkan."
   },
   "elicitationRequest.defaultMessage": {
-    "defaultMessage": "Goose memerlukan beberapa informasi dari Anda."
+    "defaultMessage": "Diperlukan informasi lebih lanjut."
   },
   "elicitationRequest.expired": {
-    "defaultMessage": "Permintaan ini telah kedaluwarsa. Ekstensi perlu menanyakan lagi."
+    "defaultMessage": "Permintaan ini telah kedaluwarsa. Peminta perlu mengajukannya kembali."
+  },
+  "elicitationRequest.requestedBy": {
+    "defaultMessage": "Diminta oleh: {requester}"
   },
   "elicitationRequest.submit": {
     "defaultMessage": "Kirim"
   },
   "elicitationRequest.submitError": {
-    "defaultMessage": "Permintaan ini tidak lagi aktif. Ekstensi perlu menanyakan lagi."
+    "defaultMessage": "Permintaan ini tidak lagi aktif. Peminta perlu mengajukannya kembali."
   },
   "elicitationRequest.submitted": {
     "defaultMessage": "Informasi terkirim"
+  },
+  "elicitationRequest.unknownRequester": {
+    "defaultMessage": "Server ACP tidak dikenal"
   },
   "elicitationRequest.waitingForResponse": {
     "defaultMessage": "Menunggu respons Anda ({timeRemaining} tersisa)"

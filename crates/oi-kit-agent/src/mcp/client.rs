@@ -246,16 +246,6 @@ impl GooseClient {
         self.session_id.lock().await.clone()
     }
 
-    /// A server that echoes our request `_meta` on its own requests lets us
-    /// route them to the exact call; otherwise fall back to the session this
-    /// client serves.
-    async fn resolve_session_id(&self, meta: &MetaObject) -> Option<String> {
-        match meta_value(meta, SESSION_ID_HEADER) {
-            Some(session_id) => Some(session_id),
-            None => self.current_session_id().await,
-        }
-    }
-
     fn register_active_tool_call(
         &self,
         session_id: &str,
@@ -279,15 +269,25 @@ impl GooseClient {
         session_id: &str,
         meta: &MetaObject,
     ) -> Result<String, ErrorData> {
-        if let Some(tool_call_request_id) = meta_value(meta, TOOL_CALL_REQUEST_ID_HEADER) {
-            return Ok(tool_call_request_id);
-        }
-
         let active_tool_calls = self
             .active_tool_calls
             .lock()
             .expect("active_tool_calls mutex poisoned");
-        match active_tool_calls.get(session_id).map(Vec::as_slice) {
+        let calls = active_tool_calls.get(session_id).map(Vec::as_slice);
+        // An echoed ID can only select a call on this MCP connection.
+        if let Some(tool_call_request_id) = meta_value(meta, TOOL_CALL_REQUEST_ID_HEADER) {
+            return if calls.is_some_and(|calls| calls.contains(&tool_call_request_id)) {
+                Ok(tool_call_request_id)
+            } else {
+                Err(ErrorData::new(
+                    ErrorCode::INTERNAL_ERROR,
+                    "Elicitation tool call is not active on this MCP connection",
+                    None,
+                ))
+            };
+        }
+
+        match calls {
             Some([tool_call_request_id]) => Ok(tool_call_request_id.clone()),
             Some(calls) if calls.len() > 1 => Err(ErrorData::new(
                 ErrorCode::INTERNAL_ERROR,
@@ -412,16 +412,13 @@ impl ClientHandler for GooseClient {
             return Ok(handler(&request));
         }
 
-        let session_id = self
-            .resolve_session_id(&context.meta)
-            .await
-            .ok_or_else(|| {
-                ErrorData::new(
-                    ErrorCode::INTERNAL_ERROR,
-                    "Could not resolve session id for elicitation request",
-                    None,
-                )
-            })?;
+        let session_id = self.current_session_id().await.ok_or_else(|| {
+            ErrorData::new(
+                ErrorCode::INTERNAL_ERROR,
+                "Could not resolve session id for elicitation request",
+                None,
+            )
+        })?;
         let tool_call_request_id = self.resolve_tool_call_request_id(&session_id, &context.meta)?;
 
         let (message, schema_value) = match &request {
@@ -446,12 +443,13 @@ impl ClientHandler for GooseClient {
         };
 
         self.action_required
-            .request_and_wait(
+            .request_and_wait_with_cancellation(
                 session_id,
                 tool_call_request_id,
                 message,
                 schema_value,
                 Duration::from_secs(300),
+                context.ct,
             )
             .await
             .map(|response| match response {
@@ -1111,6 +1109,26 @@ mod tests {
         let before = client.tools_version.load(Ordering::SeqCst);
         client.handle_tool_list_changed();
         assert_eq!(client.tools_version.load(Ordering::SeqCst), before + 1);
+    }
+
+    #[test]
+    fn elicitation_uses_only_tool_calls_active_on_this_connection() {
+        let client = new_client(DESKTOP);
+        let _first = client.register_active_tool_call("session", "first");
+        let _second = client.register_active_tool_call("session", "second");
+        let foreign =
+            MetaObject(rmcp::object!({ TOOL_CALL_REQUEST_ID_HEADER: "other-connection" }));
+        let active = MetaObject(rmcp::object!({ TOOL_CALL_REQUEST_ID_HEADER: "second" }));
+
+        assert!(client
+            .resolve_tool_call_request_id("session", &foreign)
+            .is_err());
+        assert_eq!(
+            client
+                .resolve_tool_call_request_id("session", &active)
+                .unwrap(),
+            "second"
+        );
     }
 
     fn request_extensions(request: &ClientRequest) -> Option<&Extensions> {

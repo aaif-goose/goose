@@ -9,7 +9,8 @@ repository.workspace = true
 description.workspace = true
 
 [features]
-default = []
+default = ["legacy-charsets"]
+legacy-charsets = ["reqwest/charset"]
 online-model-meta = []
 telemetry = []
 otel = [
@@ -59,13 +60,12 @@ rustls-tls = [
     "dep:rustls",
     "dep:rcgen",
     "dep:axum-server",
-    "dep:aws-lc-rs",
     "axum-server/tls-rustls",
     "rcgen/aws_lc_rs",
     "reqwest/rustls",
     "rmcp/reqwest",
     "smithy-transport-reqwest?/rustls",
-    "sqlx/tls-rustls",
+    "sqlx/tls-rustls-aws-lc-rs",
     "oi-kit-providers/rustls-tls",
     "oi-kit-agent/rustls-tls",
     "oi-kit-context-management/rustls-tls",
@@ -75,9 +75,7 @@ native-tls = [
     "dep:axum-server",
     "dep:openssl",
     "axum-server/tls-openssl",
-    # rcgen requires a crypto backend; ring is used here because aws-lc-rs is
-    # reserved for the rustls-tls path and openssl does not provide this interface.
-    "rcgen/ring",
+    "rcgen/aws_lc_rs",
     "reqwest/native-tls",
     "rmcp/reqwest-native-tls",
     "smithy-transport-reqwest?/native-tls",
@@ -88,6 +86,7 @@ native-tls = [
 ]
 system-keyring = ["dep:keyring"]
 portable-default = [
+    "legacy-charsets",
     "rustls-tls",
     "tree-sitter",
     "live-voice",
@@ -123,7 +122,7 @@ anyhow = { workspace = true }
 thiserror = { workspace = true }
 futures = { workspace = true }
 dirs = { workspace = true }
-reqwest = { workspace = true, features = ["json", "cookies", "gzip", "brotli", "deflate", "zstd", "charset", "http2", "stream", "blocking", "multipart", "system-proxy"] }
+reqwest = { workspace = true, features = ["json", "cookies", "gzip", "brotli", "deflate", "zstd", "http2", "stream", "blocking", "multipart", "system-proxy"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "fs", "process", "net", "signal", "io-std", "io-util"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -238,10 +237,9 @@ tracing-appender = { workspace = true }
 rustls = { workspace = true, optional = true }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem"], optional = true }
 axum-server = { workspace = true, optional = true }
-aws-lc-rs = { version = "1.17", default-features = false, optional = true }
+aws-lc-rs = { version = "1.17.1", default-features = false, features = ["non-fips"] }
 openssl = { version = "0.10.66", default-features = false, optional = true }
 pem = { version = "4.0.0", default-features = false, features = ["std"] }
-ring = { version = "0.17", default-features = false, features = ["alloc"] }
 
 image = { version = "0.24.9", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 subtle = { version = "2.5", default-features = false, features = ["std"] }
@@ -316,6 +314,10 @@ path = "src/bin/build_canonical_models.rs"
 [[bin]]
 name = "generate-acp-schema"
 path = "src/bin/generate_acp_schema.rs"
+
+[build-dependencies]
+# SQLx proc macros resolve rustls features separately from the runtime.
+rustls = { workspace = true, optional = true }
 
 [package.metadata.cargo-machete]
 ignored = [

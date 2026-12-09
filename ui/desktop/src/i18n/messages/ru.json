@@ -963,19 +963,25 @@
     "defaultMessage": "Запрос на информацию был отменен."
   },
   "elicitationRequest.defaultMessage": {
-    "defaultMessage": "Goose нужна от вас дополнительная информация."
+    "defaultMessage": "Требуется дополнительная информация."
   },
   "elicitationRequest.expired": {
-    "defaultMessage": "Срок действия запроса истек. Расширению нужно будет запросить его снова."
+    "defaultMessage": "Срок действия запроса истёк. Отправителю нужно повторить запрос."
+  },
+  "elicitationRequest.requestedBy": {
+    "defaultMessage": "Кто запрашивает: {requester}"
   },
   "elicitationRequest.submit": {
     "defaultMessage": "Отправить"
   },
   "elicitationRequest.submitError": {
-    "defaultMessage": "This request is no longer active. The extension will need to ask again."
+    "defaultMessage": "Этот запрос больше не активен. Отправителю нужно повторить запрос."
   },
   "elicitationRequest.submitted": {
     "defaultMessage": "Информация отправлена"
+  },
+  "elicitationRequest.unknownRequester": {
+    "defaultMessage": "Неизвестный сервер ACP"
   },
   "elicitationRequest.waitingForResponse": {
     "defaultMessage": "Ожидание вашего ответа (осталось {timeRemaining})"

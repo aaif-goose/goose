@@ -10,8 +10,6 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub static FIXED_PROVIDERS: Dir = include_dir!("$CARGO_MANIFEST_DIR/src/declarative/definitions");
 
 pub(crate) mod declarative_providers {
-    use super::*;
-
     expose_declarative_providers!(
         aigateway,
         aihubmix,
@@ -81,7 +79,15 @@ use crate::{
 };
 
 pub fn fixed_provider_configs() -> anyhow::Result<Vec<DeclarativeProviderConfig>> {
-    declarative_providers::fixed_provider_configs()
+    // Consumers of the whole registry can link just the bundle. The public JSON
+    // constants remain available to callers that need individual definitions.
+    let bundle = zstd::decode_all(
+        include_bytes!(concat!(env!("OUT_DIR"), "/providers.jsonl.zst")).as_slice(),
+    )?;
+    std::str::from_utf8(&bundle)?
+        .lines()
+        .map(deserialize_provider_config)
+        .collect()
 }
 
 pub fn fixed_provider_config_entries() -> Vec<(&'static str, &'static str)> {
@@ -504,6 +510,19 @@ mod tests {
             .collect();
 
         assert_eq!(enumerated, bundled);
+    }
+
+    #[test]
+    fn compressed_configs_match_public_definitions_in_order() {
+        let expected = fixed_provider_config_entries()
+            .into_iter()
+            .map(|(_, json)| deserialize_provider_config(json))
+            .collect::<Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(fixed_provider_configs().unwrap()).unwrap(),
+            serde_json::to_value(expected).unwrap(),
+        );
     }
 
     #[test]

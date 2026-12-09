@@ -102,10 +102,18 @@ fn google_generate_content_model(name: &str) -> bool {
         && !name.contains("embedding")
 }
 
+fn decode_bundled_json<T: serde::de::DeserializeOwned>(data: &[u8]) -> anyhow::Result<T> {
+    let json = zstd::decode_all(data)?;
+    Ok(serde_json::from_slice(&json)?)
+}
+
 fn mapping_report() -> &'static serde_json::Value {
     static REPORT: once_cell::sync::Lazy<serde_json::Value> = once_cell::sync::Lazy::new(|| {
-        serde_json::from_str(include_str!("canonical/data/canonical_mapping_report.json"))
-            .expect("bundled canonical mapping report must be valid")
+        decode_bundled_json(include_bytes!(concat!(
+            env!("OUT_DIR"),
+            "/canonical_mapping_report.json.zst"
+        )))
+        .expect("bundled canonical mapping report must be valid")
     });
     &REPORT
 }
@@ -383,8 +391,8 @@ mod tests {
 
     #[test]
     fn cloud_provider_retains_cost() {
-        let canonical = maybe_get_canonical_model("anthropic", "claude-sonnet-4-5-20250929")
-            .expect("claude-sonnet-4.5 should resolve");
+        let canonical = maybe_get_canonical_model("anthropic", "claude-opus-4-5-20251101")
+            .expect("claude-opus-4.5 should resolve");
         assert!(canonical.cost.input.is_some());
         assert!(canonical.cost.output.is_some());
     }

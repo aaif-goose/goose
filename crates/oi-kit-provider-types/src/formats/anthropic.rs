@@ -9,7 +9,7 @@ use crate::documents::{
 use crate::errors::ProviderError;
 use crate::images::{convert_image, ImageFormat};
 use crate::maybe_send::MaybeSend;
-use crate::mcp_utils::extract_text_from_resource;
+use crate::mcp_utils::{extract_text_from_resource, format_tool_result_error};
 use crate::model::ModelConfig;
 use crate::thinking::ThinkingEffort;
 use anyhow::{anyhow, Result};
@@ -448,7 +448,7 @@ fn format_messages_with_options(
                             content.push(json!({
                                 TYPE_FIELD: TOOL_RESULT_TYPE,
                                 TOOL_USE_ID_FIELD: tool_response.id,
-                                CONTENT_FIELD: format!("Error: {}", tool_error),
+                                CONTENT_FIELD: format!("Error: {}", format_tool_result_error(tool_error)),
                                 IS_ERROR_FIELD: true
                             }));
                         }
@@ -576,11 +576,14 @@ pub fn format_tools(tools: &[Tool], options: &AnthropicFormatOptions) -> Vec<Val
 
     for tool in tools {
         if unique_tools.insert(tool.name.clone()) {
-            tool_specs.push(json!({
+            let mut spec = json!({
                 NAME_FIELD: tool.name,
-                "description": tool.description,
                 "input_schema": anthropic_flavored_input_schema(tool.input_schema.clone())
-            }));
+            });
+            if let Some(description) = &tool.description {
+                spec["description"] = json!(description);
+            }
+            tool_specs.push(spec);
         }
     }
 
@@ -1832,6 +1835,25 @@ mod tests {
     }
 
     #[test]
+    fn test_tools_to_anthropic_spec_omits_missing_description() {
+        let mut tool = Tool::new(
+            "no_desc_tool",
+            "",
+            object!({
+                "type": "object",
+                "properties": {}
+            }),
+        );
+        tool.description = None;
+
+        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+        assert_eq!(spec.len(), 1);
+        assert_eq!(spec[0]["name"], "no_desc_tool");
+        assert!(spec[0].get("description").is_none());
+    }
+
+    #[test]
     fn test_system_to_anthropic_spec() {
         let system = "You are a helpful assistant.";
         let spec = format_system(system, &AnthropicFormatOptions::default());
@@ -1960,7 +1982,7 @@ mod tests {
             ("ANTHROPIC_PRESERVE_THINKING_CONTEXT", None::<&str>),
         ]);
 
-        let mut config = cfg_with_effort("claude-sonnet-4-5-20250929", "high");
+        let mut config = cfg_with_effort("claude-opus-4-5-20251101", "high");
         config.max_tokens = Some(64000);
 
         let messages = vec![Message::user().with_text("Hello")];
@@ -1983,7 +2005,7 @@ mod tests {
             ("ANTHROPIC_PRESERVE_THINKING_CONTEXT", None::<&str>),
         ]);
 
-        let mut config = cfg_with_effort("claude-sonnet-4-5-20250929", "high");
+        let mut config = cfg_with_effort("claude-opus-4-5-20251101", "high");
         let messages = vec![Message::user().with_text("Hello")];
 
         // Budget larger than max_tokens is clamped to leave room for a response.
@@ -2107,7 +2129,7 @@ mod tests {
 
     #[test]
     fn test_enabled_thinking_without_optin_omits_clear_thinking() -> Result<()> {
-        let mut config = cfg("claude-sonnet-4-5-20250929");
+        let mut config = cfg("claude-opus-4-5-20251101");
         config.max_tokens = Some(64000);
         let messages = vec![
             Message::assistant().with_content(MessageContentBlock::thinking("internal", "")),
@@ -2523,12 +2545,12 @@ mod tests {
         );
         // Non-adaptive Claude with effort → enabled
         assert_eq!(
-            thinking_type(&cfg_with_effort("claude-sonnet-4-5-20250929", "high")),
+            thinking_type(&cfg_with_effort("claude-opus-4-5-20251101", "high")),
             ThinkingType::Enabled
         );
         // Non-adaptive Claude with off → disabled
         assert_eq!(
-            thinking_type(&cfg_with_effort("claude-sonnet-4-5-20250929", "off")),
+            thinking_type(&cfg_with_effort("claude-opus-4-5-20251101", "off")),
             ThinkingType::Disabled
         );
     }
@@ -2616,7 +2638,7 @@ mod tests {
             ThinkingType::Disabled
         );
         assert_eq!(
-            thinking_type(&cfg_with_effort("claude-sonnet-4-5-20250929", "off")),
+            thinking_type(&cfg_with_effort("claude-opus-4-5-20251101", "off")),
             ThinkingType::Disabled
         );
     }

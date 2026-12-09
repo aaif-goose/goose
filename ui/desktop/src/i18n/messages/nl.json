@@ -1017,19 +1017,25 @@
     "defaultMessage": "De vraag om informatie is afgebroken."
   },
   "elicitationRequest.defaultMessage": {
-    "defaultMessage": "Goose heeft informatie van je nodig."
+    "defaultMessage": "Er is meer informatie nodig."
   },
   "elicitationRequest.expired": {
-    "defaultMessage": "Deze vraag is verlopen. De extensie moet het opnieuw vragen."
+    "defaultMessage": "Dit verzoek is verlopen. De aanvrager moet het opnieuw indienen."
+  },
+  "elicitationRequest.requestedBy": {
+    "defaultMessage": "Aangevraagd door: {requester}"
   },
   "elicitationRequest.submit": {
     "defaultMessage": "Versturen"
   },
   "elicitationRequest.submitError": {
-    "defaultMessage": "Deze vraag is niet meer actief. De extensie moet het opnieuw vragen."
+    "defaultMessage": "Dit verzoek is niet meer actief. De aanvrager moet het opnieuw indienen."
   },
   "elicitationRequest.submitted": {
     "defaultMessage": "Informatie verstuurd"
+  },
+  "elicitationRequest.unknownRequester": {
+    "defaultMessage": "Onbekende ACP-server"
   },
   "elicitationRequest.waitingForResponse": {
     "defaultMessage": "Wachten op je antwoord (nog {timeRemaining})"

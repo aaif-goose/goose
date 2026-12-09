@@ -31,12 +31,14 @@ use goose::agents::platform_extensions::developer::shell::{
 };
 use goose::agents::AgentEvent;
 use goose::agents::SUBAGENT_TOOL_REQUEST_TYPE;
+use goose::output_token_limit::OutputTokenLimitTracker;
 use goose::permission::Permission;
 use goose::providers::base::{Provider, ProviderUsage};
 use goose::utils::safe_truncate;
 
 use anyhow::Result;
 use completion::GooseCompleter;
+use goose::action_required_manager::InactiveElicitation;
 use goose::agents::extension::{Envs, ExtensionConfig, PLATFORM_EXTENSIONS};
 use goose::agents::{
     context_management_unsupported_message, SessionConfig, StateMachineServices, COMPACT_TRIGGERS,
@@ -129,6 +131,20 @@ pub(crate) fn derive_extension_name_from_command(cmd: &str, args: &[String]) -> 
 struct JsonOutput {
     messages: Vec<Message>,
     metadata: JsonMetadata,
+}
+
+/// Output-limit markers often arrive as empty messages of their own, and then
+/// they are the only record in structured output that the provider stopped early.
+fn json_output_messages(conversation: &Conversation) -> Vec<Message> {
+    conversation
+        .messages()
+        .iter()
+        .filter(|message| message.metadata.user_visible)
+        .map(Message::user_visible_content)
+        .filter(|message| {
+            !message.content.is_empty() || message.metadata.output_token_limit_reached
+        })
+        .collect()
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -1379,7 +1395,9 @@ impl CliSession {
         let cancel_token_clone = cancel_token.clone();
         let mut markdown_buffer = streaming_buffer::MarkdownBuffer::new();
         let mut prompted_credits_urls: HashSet<String> = HashSet::new();
+        let mut has_prompted_elicitation = false;
         let mut thinking_header_shown = false;
+        let mut output_limit = OutputTokenLimitTracker::default();
         let run_started = Instant::now();
         let mut first_token_at: Option<Instant> = None;
         let mut last_usage: Option<ProviderUsage> = None;
@@ -1459,7 +1477,7 @@ impl CliSession {
                                     }
                                     break;
                                 }
-                            } else if let Some((elicitation_id, elicitation_message, schema)) = find_elicitation_request(&message) {
+                            } else if let Some(request) = find_elicitation_request(&message) {
                                 if !interactive {
                                     // Non-interactive/headless mode: cannot collect user input
                                     tracing::warn!(
@@ -1475,44 +1493,19 @@ impl CliSession {
                                 output::hide_thinking();
                                 let _ = progress_bars.hide();
 
-                                program_status::report(
-                                    ProgramStatus::Blocked(BlockedKind::Question),
-                                    Some(&elicitation_message),
-                                );
-                                match elicitation::collect_elicitation_input(&elicitation_message, &schema, &cancel_token_clone) {
-                                    Ok(input) => {
-                                        program_status::report(ProgramStatus::Working, None);
-                                        match &input.action {
-                                            ElicitationAction::Decline => {
-                                                output::render_text("Information request declined.", Some(Color::Yellow), true);
-                                            }
-                                            ElicitationAction::Cancel => {
-                                                output::render_text("Information request cancelled.", Some(Color::Yellow), true);
-                                            }
-                                            ElicitationAction::Accept => {}
-                                            _ => {}
-                                        }
-
-                                        let should_cancel = input.action == ElicitationAction::Cancel;
-                                        let action = input.action;
-                                        let user_data_value = serde_json::to_value(input.user_data)
-                                            .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
-                                        let response_message = Message::user()
-                                            .with_content(MessageContent::action_required_elicitation_response(
-                                                elicitation_id,
-                                                user_data_value,
-                                                action,
-                                            ))
-                                            .with_visibility(false, true);
-                                        self.messages.push(response_message.clone());
-                                        // Elicitation responses return an empty stream - the response
-                                        // unblocks the waiting tool call via ActionRequiredManager
-                                        let _ = self.services.reply(response_message, session_config.clone(), Some(cancel_token.clone())).await?;
-                                        if should_cancel {
-                                            cancel_token_clone.cancel();
-                                            drain_stopped_run(&mut stream, &mut self.messages, &mut last_usage).await;
-                                            break;
-                                        }
+                                match prompt_elicitation(
+                                    &self.services,
+                                    &mut self.messages,
+                                    &session_config,
+                                    &cancel_token_clone,
+                                    request,
+                                    &mut has_prompted_elicitation,
+                                ).await {
+                                    Ok(false) => {}
+                                    Ok(true) => {
+                                        cancel_token_clone.cancel();
+                                        drain_stopped_run(&mut stream, &mut self.messages, &mut last_usage).await;
+                                        break;
                                     }
                                     Err(e) => {
                                         output::render_error(&format!("Failed to collect input: {}", e));
@@ -1532,7 +1525,7 @@ impl CliSession {
                                 if is_stream_json_mode {
                                     emit_stream_event(&StreamEvent::Message { message: message.clone() });
                                 } else if !is_json_mode {
-                                    output::render_message_streaming(&message, &mut markdown_buffer, &mut thinking_header_shown, self.debug);
+                                    output::render_message_streaming(&message, &mut markdown_buffer, &mut thinking_header_shown, &mut output_limit, self.debug);
                                     maybe_open_credits_top_up_url(
                                         &message,
                                         interactive,
@@ -1542,6 +1535,7 @@ impl CliSession {
                             }
                         }
                         Some(Ok(AgentEvent::Usage(usage))) => {
+                            output_limit.reset();
                             last_usage = Some(usage);
                         }
                         Some(Ok(AgentEvent::MessageUsage { .. })) => {}
@@ -1557,6 +1551,7 @@ impl CliSession {
                             );
                         }
                         Some(Ok(AgentEvent::HistoryReplaced(updated_conversation))) => {
+                            output_limit.reset();
                             self.messages = updated_conversation;
                         }
                         Some(Err(e)) => {
@@ -1648,7 +1643,7 @@ impl CliSession {
                 },
             };
             let json_output = JsonOutput {
-                messages: self.messages.user_visible_messages(),
+                messages: json_output_messages(&self.messages),
                 metadata,
             };
             println!("{}", serde_json::to_string_pretty(&json_output)?);
@@ -1943,9 +1938,9 @@ impl CliSession {
             console::style(format!("{} messages restored", messages.len())).dim()
         );
 
-        // Render each message
-        for message in &messages {
-            output::render_message(message, self.debug);
+        let mut output_limit = OutputTokenLimitTracker::default();
+        for message in self.messages.iter() {
+            output::render_message_with_state(message, self.debug, &mut output_limit);
         }
 
         println!();
@@ -2386,6 +2381,89 @@ fn find_elicitation_request(message: &Message) -> Option<(String, String, Value)
     })
 }
 
+async fn prompt_elicitation(
+    services: &Arc<StateMachineServices>,
+    messages: &mut Conversation,
+    session: &SessionConfig,
+    cancel_token: &CancellationToken,
+    request: (String, String, Value),
+    has_prompted_elicitation: &mut bool,
+) -> Result<bool> {
+    let (request_id, message, schema) = request;
+    let Some(pending) = goose::elicitation::pending_elicitation(
+        &services.session_manager,
+        &session.id,
+        &request_id,
+    )
+    .await
+    else {
+        return Ok(false);
+    };
+
+    program_status::report(
+        ProgramStatus::Blocked(BlockedKind::Question),
+        Some(&message),
+    );
+    let input = elicitation::collect_pending_input(
+        &pending,
+        message,
+        schema,
+        cancel_token,
+        has_prompted_elicitation,
+    )
+    .await;
+    program_status::report(ProgramStatus::Working, None);
+    let Some(input) = input? else {
+        output::render_text(
+            "Information request is no longer active.",
+            Some(Color::Yellow),
+            true,
+        );
+        return Ok(cancel_token.is_cancelled());
+    };
+
+    let should_cancel = input.action == ElicitationAction::Cancel;
+    let status = match input.action {
+        ElicitationAction::Decline => Some("Information request declined."),
+        ElicitationAction::Cancel => Some("Information request cancelled."),
+        _ => None,
+    };
+    let response_message = Message::user()
+        .with_content(MessageContent::action_required_elicitation_response(
+            request_id,
+            serde_json::to_value(input.user_data)?,
+            input.action,
+        ))
+        .with_visibility(false, true);
+
+    match services
+        .reply(
+            response_message.clone(),
+            session.clone(),
+            Some(cancel_token.clone()),
+        )
+        .await
+    {
+        Ok(_) => {
+            messages.push(response_message);
+            if let Some(status) = status {
+                output::render_text(status, Some(Color::Yellow), true);
+            }
+            Ok(should_cancel)
+        }
+        Err(error) if error.is::<InactiveElicitation>() => {
+            elicitation::discard_pending_input()?;
+            output::render_text(
+                "Information request is no longer active.",
+                Some(Color::Yellow),
+                true,
+            );
+            Ok(cancel_token.is_cancelled())
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Handle MCP notification event (logging or progress)
 #[expect(deprecated)]
 fn handle_mcp_notification(
@@ -2797,6 +2875,33 @@ mod tests {
     use std::collections::HashMap;
     use std::time::Duration;
     use test_case::test_case;
+
+    #[test]
+    fn json_output_keeps_a_separate_output_limit_marker() {
+        let mut marker = Message::assistant()
+            .with_id("chatcmpl-marker")
+            .with_visibility(true, false);
+        marker.metadata.output_token_limit_reached = true;
+        let conversation = Conversation::new_unvalidated([
+            Message::user().with_text("question"),
+            Message::assistant()
+                .with_id("chatcmpl-reasoning")
+                .with_thinking("reasoning until the budget runs out", ""),
+            Message::assistant().with_id("empty"),
+            marker,
+        ]);
+
+        let messages = json_output_messages(&conversation);
+
+        assert_eq!(
+            messages
+                .iter()
+                .map(|message| message.id.as_deref())
+                .collect::<Vec<_>>(),
+            vec![None, Some("chatcmpl-reasoning"), Some("chatcmpl-marker")]
+        );
+        assert!(messages[2].metadata.output_token_limit_reached);
+    }
 
     #[test]
     fn only_headless_terminal_failures_are_propagated() {

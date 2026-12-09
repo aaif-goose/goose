@@ -963,19 +963,25 @@
     "defaultMessage": "Bilgi talebi iptal edildi."
   },
   "elicitationRequest.defaultMessage": {
-    "defaultMessage": "Goose'nin sizden bazı bilgilere ihtiyacı var."
+    "defaultMessage": "Daha fazla bilgi gerekiyor."
   },
   "elicitationRequest.expired": {
-    "defaultMessage": "Bu isteğin süresi doldu. Uzantının tekrar sorması gerekecek."
+    "defaultMessage": "Bu isteğin süresi doldu. İsteyen tarafın yeniden sorması gerekiyor."
+  },
+  "elicitationRequest.requestedBy": {
+    "defaultMessage": "İsteyen: {requester}"
   },
   "elicitationRequest.submit": {
     "defaultMessage": "Gönder"
   },
   "elicitationRequest.submitError": {
-    "defaultMessage": "This request is no longer active. The extension will need to ask again."
+    "defaultMessage": "Bu istek artık etkin değil. İsteyen tarafın yeniden sorması gerekiyor."
   },
   "elicitationRequest.submitted": {
     "defaultMessage": "Bilgiler gönderildi"
+  },
+  "elicitationRequest.unknownRequester": {
+    "defaultMessage": "Bilinmeyen ACP sunucusu"
   },
   "elicitationRequest.waitingForResponse": {
     "defaultMessage": "Yanıtınızı bekliyorum ({timeRemaining} kaldı)"

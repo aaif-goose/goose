@@ -2422,6 +2422,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
+name = "crossterm"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d8b9f2e4c67f833b660cdb0a3523065869fb35570177239812ed4c905aeff87b"
+dependencies = [
+ "bitflags 2.13.2",
+ "crossterm_winapi",
+ "document-features",
+ "filedescriptor",
+ "mio",
+ "parking_lot",
+ "rustix",
+ "signal-hook",
+ "signal-hook-mio",
+ "winapi",
+]
+
+[[package]]
+name = "crossterm_winapi"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "acdd7c62a3665c7f6830a51635d9ac9b23ed385797f70a83bb8bafe9c572ab2b"
+dependencies = [
+ "winapi",
+]
+
+[[package]]
 name = "crunchy"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2506,9 +2533,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -3413,6 +3440,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
+name = "filedescriptor"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e40758ed24c9b2eeb76c35fb0aebc66c626084edd827e07e1552279814c6682d"
+dependencies = [
+ "libc",
+ "thiserror 1.0.69",
+ "winapi",
+]
+
+[[package]]
 name = "filetime"
 version = "0.2.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4020,7 +4058,7 @@ dependencies = [
 
 [[package]]
 name = "goose"
-version = "1.61.0"
+version = "1.63.0"
 dependencies = [
  "agent-client-protocol",
  "agent-client-protocol-http",
@@ -4096,7 +4134,6 @@ dependencies = [
  "rcgen",
  "regex",
  "reqwest",
- "ring",
  "rmcp",
  "rubato",
  "rustls",
@@ -4155,7 +4192,7 @@ dependencies = [
 
 [[package]]
 name = "goose-acp-macros"
-version = "1.61.0"
+version = "1.63.0"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -4176,7 +4213,7 @@ dependencies = [
 
 [[package]]
 name = "goose-cli"
-version = "1.61.0"
+version = "1.63.0"
 dependencies = [
  "agent-client-protocol",
  "anstream",
@@ -4195,6 +4232,7 @@ dependencies = [
  "cliclack",
  "comfy-table",
  "console",
+ "crossterm",
  "env-lock",
  "etcetera",
  "fs2",
@@ -4225,6 +4263,7 @@ dependencies = [
  "tar",
  "tempfile",
  "test-case",
+ "textwrap",
  "tokio",
  "tokio-util",
  "tracing",
@@ -4239,7 +4278,7 @@ dependencies = [
 
 [[package]]
 name = "goose-mcp"
-version = "1.61.0"
+version = "1.63.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4267,7 +4306,7 @@ dependencies = [
 
 [[package]]
 name = "goose-roaming"
-version = "1.61.0"
+version = "1.63.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4275,6 +4314,7 @@ dependencies = [
  "futures",
  "iroh",
  "iroh-relay",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -4287,7 +4327,7 @@ dependencies = [
 
 [[package]]
 name = "goose-test"
-version = "1.61.0"
+version = "1.63.0"
 dependencies = [
  "clap",
  "serde_json",
@@ -4295,7 +4335,7 @@ dependencies = [
 
 [[package]]
 name = "goose-test-support"
-version = "1.61.0"
+version = "1.63.0"
 dependencies = [
  "axum",
  "env-lock",
@@ -5863,6 +5903,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4b18443e9c262bfe8fa82f51666e2642c53393f7e5c27b3e1aeab922cff5b9d8"
 dependencies = [
  "libc",
+ "log",
  "wasi 0.11.1+wasi-snapshot-preview1",
  "windows-sys 0.61.2",
 ]
@@ -6592,6 +6633,7 @@ dependencies = [
  "regex",
  "reqwest",
  "rmcp",
+ "rustls",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -6680,6 +6722,7 @@ dependencies = [
  "pulldown-cmark",
  "regex",
  "rmcp",
+ "rustls",
  "safemlx",
  "safemlx-lm",
  "safemlx-lm-utils",
@@ -6744,6 +6787,7 @@ dependencies = [
  "reqwest",
  "reqwest-websocket",
  "rmcp",
+ "rustls",
  "sec1",
  "serde",
  "serde_json",
@@ -6759,6 +6803,7 @@ dependencies = [
  "urlencoding",
  "uuid",
  "wiremock",
+ "zstd",
 ]
 
 [[package]]
@@ -7201,9 +7246,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pin-utils"
@@ -8175,9 +8220,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -8649,9 +8694,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "foldhash",
  "indexmap 2.14.2",
@@ -8890,6 +8935,27 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "signal-hook"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d881a16cf4426aa584979d30bd82cb33429027e42122b169753d6ef1085ed6e2"
+dependencies = [
+ "libc",
+ "signal-hook-registry",
+]
+
+[[package]]
+name = "signal-hook-mio"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b75a19a7a740b25bc7944bdee6172368f988763b744e3d4dfe753f6b4ece40cc"
+dependencies = [
+ "libc",
+ "mio",
+ "signal-hook",
+]
 
 [[package]]
 name = "signal-hook-registry"
