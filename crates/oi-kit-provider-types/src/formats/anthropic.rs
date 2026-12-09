@@ -2006,7 +2006,7 @@ mod tests {
             ("ANTHROPIC_PRESERVE_THINKING_CONTEXT", None::<&str>),
         ]);
 
-        let mut config = cfg_with_effort("claude-sonnet-4-5-20250929", "high");
+        let mut config = cfg_with_effort("claude-opus-4-5-20251101", "high");
         config.max_tokens = Some(64000);
 
         let messages = vec![Message::user().with_text("Hello")];
@@ -2029,7 +2029,7 @@ mod tests {
             ("ANTHROPIC_PRESERVE_THINKING_CONTEXT", None::<&str>),
         ]);
 
-        let mut config = cfg_with_effort("claude-sonnet-4-5-20250929", "high");
+        let mut config = cfg_with_effort("claude-opus-4-5-20251101", "high");
         let messages = vec![Message::user().with_text("Hello")];
 
         // Budget larger than max_tokens is clamped to leave room for a response.
@@ -2569,7 +2569,7 @@ mod tests {
         );
         // Non-adaptive Claude with effort → enabled
         assert_eq!(
-            thinking_type(&cfg_with_effort("claude-sonnet-4-5-20250929", "high")),
+            thinking_type(&cfg_with_effort("claude-opus-4-5-20251101", "high")),
             ThinkingType::Enabled
         );
         // Non-adaptive Claude with off → disabled

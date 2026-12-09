@@ -19,7 +19,6 @@ base64 = { workspace = true }
 chrono = { workspace = true }
 futures = { workspace = true }
 once_cell = { workspace = true }
-psl = "2.1.275"
 rand = { workspace = true }
 regex = { workspace = true, features = ["unicode"] }
 reqwest = { workspace = true, features = ["stream"] }

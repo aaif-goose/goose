@@ -155,7 +155,7 @@ fn providers_named_differently_from_their_catalog_entry_still_get_catalog_limits
         ("xai", "grok-4.5"),
         ("xai_oauth", "grok-4.5"),
         ("chatgpt_codex", "gpt-5.6-sol"),
-        ("gcp_vertex_ai", "gemini-2.5-pro"),
+        ("gcp_vertex_ai", "gemini-3.5-flash"),
         ("kimi_code", "k3"),
         ("azure_openai", "gpt-4o"),
         ("databricks_v2", "databricks-gpt-oss-120b"),

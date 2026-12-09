@@ -14,6 +14,7 @@ struct ProviderMetadataEntry {
     pub display_name: String,
     pub npm: Option<String>,
     pub api: Option<String>,
+    pub domain: Option<String>,
     pub doc: Option<String>,
     pub env: Vec<String>,
     pub model_count: usize,
@@ -389,15 +390,6 @@ fn setup_entry_from_metadata(metadata: ProviderMetadata) -> Option<ProviderSetup
     })
 }
 
-pub fn registrable_domain(url: &str) -> Option<String> {
-    let url = reqwest::Url::parse(url).ok()?;
-    let domain = psl::domain(url.domain()?.as_bytes())?;
-    domain
-        .suffix()
-        .is_known()
-        .then(|| String::from_utf8_lossy(domain.as_bytes()).into_owned())
-}
-
 // The catalog names an AI SDK package and a base URL; the package decides which endpoint
 // is appended. The Anthropic engine appends `v1/messages` itself.
 fn engine_base_url(npm: &str, api: &str) -> Option<String> {
@@ -410,8 +402,18 @@ fn engine_base_url(npm: &str, api: &str) -> Option<String> {
     }
 }
 
-pub fn provider_domain(provider_id: &str) -> Option<String> {
-    registrable_domain(PROVIDER_METADATA.get(provider_id)?.api.as_ref()?)
+pub fn provider_domain(provider_id: &str) -> Option<&'static str> {
+    PROVIDER_METADATA.get(provider_id)?.domain.as_deref()
+}
+
+pub fn is_on_provider_domain(provider_id: &str, url: &str) -> bool {
+    let host = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_lowercase));
+    match (host, provider_domain(provider_id)) {
+        (Some(host), Some(domain)) => host == domain || host.ends_with(&format!(".{domain}")),
+        _ => false,
+    }
 }
 
 fn catalog_entry(metadata: &ProviderMetadataEntry) -> Option<ProviderCatalogEntry> {
@@ -426,7 +428,7 @@ fn catalog_entry(metadata: &ProviderMetadataEntry) -> Option<ProviderCatalogEntr
     {
         return None;
     }
-    registrable_domain(api)?;
+    metadata.domain.as_ref()?;
 
     Some(ProviderCatalogEntry {
         id: metadata.id.clone(),

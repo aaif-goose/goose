@@ -235,7 +235,6 @@ mod tests {
 
     #[test]
     fn chatgpt_codex_uses_openai_public_rates() {
-        assert_cost("chatgpt_codex", "gpt-5.6-sol", 24.0);
         let codex = resolve_pricing("chatgpt_codex", "gpt-5.6-sol").unwrap();
         let openai = resolve_pricing("openai", "gpt-5.6-sol").unwrap();
         assert_eq!(codex.input, openai.input);

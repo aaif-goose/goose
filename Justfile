@@ -341,7 +341,7 @@ check-npm-versions:
 
 # rebuild canonical model registry and mapping report from models.dev
 build-canonical-models:
-    @cargo run --bin build_canonical_models
+    @cargo run -p goose --features build-canonical-models --bin build_canonical_models
 
 # bump version, rebuild canonical models, and commit
 prepare-release version:

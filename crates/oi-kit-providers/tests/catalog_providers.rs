@@ -35,15 +35,16 @@ impl KeyResolver for TestKey {
 
 #[test]
 fn a_catalog_key_belongs_to_one_provider_on_one_domain() {
-    let name = |id, url| catalog_provider_api_key_name(id, url).unwrap();
-    let key = name("catalog_acme", "https://api.acme.ai/v1");
+    let key = catalog_provider_api_key_name("catalog_acme", "acme.ai");
 
     assert_eq!(key, "CATALOG_ACME_ACME_AI_API_KEY");
-    assert_eq!(key, name("catalog_acme", "https://eu.acme.ai/v2/chat"));
-    assert_ne!(key, name("catalog_acme", "https://acme.example.com/v1"));
     assert_ne!(
         key,
-        name("catalog_acme-coding-plan", "https://api.acme.ai/v1")
+        catalog_provider_api_key_name("catalog_acme", "example.com")
+    );
+    assert_ne!(
+        key,
+        catalog_provider_api_key_name("catalog_acme-coding-plan", "acme.ai")
     );
 }
 
@@ -69,6 +70,10 @@ async fn every_catalog_provider_is_called_at_the_url_models_dev_documents() {
         };
 
         let api = reqwest::Url::parse(provider["api"].as_str().unwrap()).unwrap();
+        assert!(
+            oi_kit_providers::canonical::catalog::is_on_provider_domain(id, api.as_str()),
+            "{id} is not served from the domain its key is named for"
+        );
         let endpoint = match provider["npm"].as_str().unwrap() {
             "@ai-sdk/anthropic" => "messages",
             "@ai-sdk/openai" => "responses",

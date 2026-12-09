@@ -105,7 +105,6 @@ const BUNDLED_WITHOUT_CATALOG_ENTRY: &[&str] = &[
     "pleumrouter",
     "routerplex",
     "routstr",
-    "saygm",
     "tanzu_ai",
 ];
 
@@ -420,14 +419,10 @@ impl DeclarativeProviderConfig {
         if let Some(id) = self.name.strip_prefix(CATALOG_PROVIDER_PREFIX) {
             return id;
         }
-        let served_from_catalog_domain = |id: &str| {
-            let domain = crate::canonical::catalog::registrable_domain(&self.base_url);
-            domain.is_some() && domain == crate::canonical::catalog::provider_domain(id)
-        };
         match self.catalog_provider_id.as_deref() {
             Some(id)
                 if !self.name.starts_with(CUSTOM_PROVIDER_PREFIX)
-                    || served_from_catalog_domain(id) =>
+                    || crate::canonical::catalog::is_on_provider_domain(id, &self.base_url) =>
             {
                 id
             }
@@ -438,13 +433,10 @@ impl DeclarativeProviderConfig {
 
 /// The domain is part of the name so a key is never sent to a domain it was
 /// not entered for.
-pub fn catalog_provider_api_key_name(provider_id: &str, base_url: &str) -> Option<String> {
-    let domain = crate::canonical::catalog::registrable_domain(base_url)?;
-    Some(
-        format!("{provider_id}_{domain}_API_KEY")
-            .to_uppercase()
-            .replace(|c: char| !c.is_ascii_alphanumeric(), "_"),
-    )
+pub fn catalog_provider_api_key_name(provider_id: &str, domain: &str) -> String {
+    format!("{provider_id}_{domain}_API_KEY")
+        .to_uppercase()
+        .replace(|c: char| !c.is_ascii_alphanumeric(), "_")
 }
 
 pub fn catalog_provider_config(provider_id: &str) -> Option<DeclarativeProviderConfig> {
@@ -466,7 +458,10 @@ pub fn catalog_provider_config(provider_id: &str) -> Option<DeclarativeProviderC
             "From the models.dev catalog, served by {}",
             host.host_str()?
         )),
-        api_key_env: catalog_provider_api_key_name(provider_id, &template.api_url)?,
+        api_key_env: catalog_provider_api_key_name(
+            provider_id,
+            crate::canonical::catalog::provider_domain(&template.id)?,
+        ),
         base_url: template.api_url,
         models: template
             .models
