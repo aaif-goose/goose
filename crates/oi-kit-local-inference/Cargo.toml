@@ -21,7 +21,12 @@ hf-hub = [
     "dep:oi-kit-download-manager",
     "dep:goose-acp-types",
     "dep:hf-hub",
+    "dep:rustls",
 ]
+
+[package.metadata.cargo-machete]
+# Applies the workspace rustls features to hf-hub's HTTP client.
+ignored = ["rustls"]
 
 [dependencies]
 anyhow = { workspace = true }
@@ -54,6 +59,9 @@ llama-cpp-2 = { workspace = true, features = ["sampler", "metal", "mtmd"] }
 safemlx = { default-features = false, features = ["accelerate", "metal", "safetensors"], optional = true, version = "0.1.2" }
 safemlx-lm = { optional = true, version = "0.4.1" }
 safemlx-lm-utils = { optional = true, version = "0.1.2" }
+
+[target.'cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))'.dependencies]
+rustls = { workspace = true, optional = true }
 
 [dev-dependencies]
 env-lock.workspace = true
