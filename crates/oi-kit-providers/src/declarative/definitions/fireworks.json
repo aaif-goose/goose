@@ -7,6 +7,7 @@
   "base_url": "https://api.fireworks.ai/inference/v1/chat/completions",
   "catalog_provider_id": "fireworks-ai",
   "dynamic_models": false,
+  "non_exhaustive_models": true,
   "models": [
     {
       "name": "accounts/fireworks/models/kimi-k2p7-code",

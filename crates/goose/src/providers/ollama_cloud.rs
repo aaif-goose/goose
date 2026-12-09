@@ -488,6 +488,7 @@ mod tests {
             env_vars: None,
             auth: None,
             dynamic_models,
+            non_exhaustive_models: false,
             skip_canonical_filtering: false,
             model_doc_link: None,
             setup_steps: vec![],

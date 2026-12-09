@@ -3552,6 +3552,7 @@ You review code."#;
             env_vars: None,
             auth: None,
             dynamic_models,
+            non_exhaustive_models: false,
             skip_canonical_filtering: false,
             model_doc_link: None,
             setup_steps: vec![],
@@ -3626,6 +3627,109 @@ You review code."#;
 
     #[tokio::test]
     #[serial]
+    async fn test_declarative_static_non_exhaustive_allows_unlisted_model() {
+        use crate::config::declarative_providers::{
+            register_declarative_provider, DeclarativeProviderConfig, ProviderEngine,
+        };
+        use crate::providers::base::{ModelInfo, ProviderType};
+        use crate::providers::provider_registry::ProviderRegistry;
+
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let config = DeclarativeProviderConfig {
+            name: "custom_static_non_exhaustive".to_string(),
+            engine: ProviderEngine::OpenAI,
+            display_name: "Custom Static Non-Exhaustive".to_string(),
+            description: None,
+            api_key_env: String::new(),
+            base_url: "https://example.invalid/v1".to_string(),
+            models: vec![ModelInfo::new("picker-model").with_context_limit(128_000)],
+            headers: None,
+            session_id_header_override: None,
+            timeout_seconds: None,
+            supports_streaming: Some(true),
+            requires_auth: false,
+            catalog_provider_id: None,
+            base_path: None,
+            env_vars: None,
+            auth: None,
+            dynamic_models: Some(false),
+            non_exhaustive_models: true,
+            skip_canonical_filtering: false,
+            model_doc_link: None,
+            setup_steps: vec![],
+            toolshim: false,
+            preserves_thinking: false,
+            emit_clear_thinking: false,
+            setup: None,
+        };
+
+        let mut registry = ProviderRegistry::new(None);
+        register_declarative_provider(&mut registry, config, ProviderType::Custom);
+
+        let entry = &registry.entries["custom_static_non_exhaustive"];
+        assert!(!entry.supports_inventory_refresh());
+        assert!(entry.non_exhaustive_known_models());
+        let known_models = validation_known_models(entry);
+        assert!(known_models.is_empty());
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            model: Some("unlisted-backend-model".to_string()),
+            ..Default::default()
+        };
+
+        let allowed = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                "custom_static_non_exhaustive",
+                Some("picker-model"),
+                &known_models,
+            )
+            .expect(
+                "static declarative provider with non_exhaustive_models should allow unlisted model",
+            );
+        assert_eq!(allowed.model_name, "unlisted-backend-model");
+
+        let fireworks_model = "accounts/fireworks/models/kimi-k3";
+        let fireworks_entry = providers::get_from_registry("fireworks-ai")
+            .await
+            .expect("fireworks-ai should be registered");
+        assert!(!fireworks_entry.supports_inventory_refresh());
+        assert!(fireworks_entry.non_exhaustive_known_models());
+        assert!(!fireworks_entry
+            .metadata()
+            .known_models
+            .iter()
+            .any(|m| m.name == fireworks_model));
+
+        let fireworks_params = DelegateParams {
+            provider: Some("fireworks-ai".to_string()),
+            model: Some(fireworks_model.to_string()),
+            ..Default::default()
+        };
+        let (provider_name, resolved) = client
+            .resolve_provider_config(
+                &fireworks_params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+            )
+            .await
+            .expect("fireworks-ai should allow unlisted canonical model");
+        assert_eq!(provider_name, "fireworks-ai");
+        assert_eq!(resolved.model_name, fireworks_model);
+    }
+
+    #[tokio::test]
+    #[serial]
     async fn test_declarative_static_provider_accepts_declared_effort_selector() {
         use crate::config::declarative_providers::{
             register_declarative_provider, DeclarativeProviderConfig, ProviderEngine,
@@ -3659,6 +3763,7 @@ You review code."#;
             env_vars: None,
             auth: None,
             dynamic_models: Some(false),
+            non_exhaustive_models: false,
             skip_canonical_filtering: false,
             model_doc_link: None,
             setup_steps: vec![],

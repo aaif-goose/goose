@@ -351,9 +351,12 @@ impl ProviderRegistry {
                 toolshim: config.toolshim,
                 session_bound: false,
                 runs_own_tool_loop: false,
-                // Omitted dynamic_models still fetches from the live API at runtime;
-                // only explicit dynamic_models = Some(false) is static-only.
-                non_exhaustive_known_models: config.dynamic_models != Some(false),
+                // Exhaustiveness is independent of API discovery (`dynamic_models`):
+                // dynamic providers (omitted or `Some(true)`) fetch from the live API at runtime,
+                // while static providers (`Some(false)`) may still set `non_exhaustive_models`
+                // when their static `models` list is only a curated picker subset.
+                non_exhaustive_known_models: config.non_exhaustive_models
+                    || config.dynamic_models != Some(false),
             },
         );
     }
@@ -423,6 +426,7 @@ mod tests {
             env_vars: None,
             auth: None,
             dynamic_models: None,
+            non_exhaustive_models: false,
             skip_canonical_filtering: false,
             model_doc_link: None,
             setup_steps: vec![],
@@ -619,16 +623,18 @@ mod tests {
     }
 
     #[test]
-    fn declarative_provider_non_exhaustive_follows_effective_dynamic_models() {
+    fn declarative_provider_non_exhaustive_respects_dynamic_and_explicit_flag() {
         let mut registry = ProviderRegistry::new(None);
-        for (name, dynamic_models) in [
-            ("custom_default_dynamic", None),
-            ("custom_explicit_dynamic", Some(true)),
-            ("custom_static_only", Some(false)),
+        for (name, dynamic_models, non_exhaustive_models) in [
+            ("custom_default_dynamic", None, false),
+            ("custom_explicit_dynamic", Some(true), false),
+            ("custom_static_only", Some(false), false),
+            ("custom_static_non_exhaustive", Some(false), true),
         ] {
             let mut config = test_config();
             config.name = name.to_string();
             config.dynamic_models = dynamic_models;
+            config.non_exhaustive_models = non_exhaustive_models;
             crate::config::declarative_providers::register_declarative_provider(
                 &mut registry,
                 config,
@@ -647,5 +653,9 @@ mod tests {
         let static_only = &registry.entries["custom_static_only"];
         assert!(!static_only.supports_inventory_refresh());
         assert!(!static_only.non_exhaustive_known_models());
+
+        let static_non_exhaustive = &registry.entries["custom_static_non_exhaustive"];
+        assert!(!static_non_exhaustive.supports_inventory_refresh());
+        assert!(static_non_exhaustive.non_exhaustive_known_models());
     }
 }
