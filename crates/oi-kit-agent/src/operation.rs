@@ -130,10 +130,6 @@ pub trait Operation<S, E: MaybeSend + 'static = ConversationEffect>: MaybeSend +
         Ok(Vec::new())
     }
 
-    /// Adds to the tool results another operation is about to append to the
-    /// conversation, such as context the tool calls made relevant. The client
-    /// has already been shown `results`, so anything added must be for the
-    /// model only.
     async fn amend_tool_results(
         &self,
         _session: &S,
@@ -233,7 +229,6 @@ pub fn yielded_with<E>(effects: impl IntoIterator<Item = E>) -> Result<Operation
 pub trait MachineEffect {
     fn ensure_message_ids(&mut self);
 
-    /// The message of tool results this effect appends, if that is what it does.
     fn tool_results_mut(&mut self) -> Option<&mut Message> {
         None
     }

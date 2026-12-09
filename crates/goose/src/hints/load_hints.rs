@@ -23,181 +23,76 @@ pub fn get_context_filenames() -> Vec<String> {
         })
 }
 
-pub struct SubdirectoryHintTracker {
-    loaded_dirs: HashSet<PathBuf>,
-    loaded_files: HashSet<PathBuf>,
-    pending_dirs: Vec<PathBuf>,
-    hints_filenames: Vec<String>,
-}
-
-impl Default for SubdirectoryHintTracker {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl SubdirectoryHintTracker {
-    pub fn new() -> Self {
-        let hints_filenames = get_context_filenames();
-        Self {
-            loaded_dirs: HashSet::new(),
-            loaded_files: global_hint_paths(&hints_filenames)
-                .into_iter()
-                .filter_map(|path| {
-                    if !path.is_file() {
-                        return None;
-                    }
-                    let dir = path.parent()?.canonicalize().ok()?;
-                    let canonical = path.canonicalize().ok()?;
-                    canonical.starts_with(&dir).then_some(canonical)
-                })
-                .collect(),
-            pending_dirs: Vec::new(),
-            hints_filenames,
-        }
-    }
-
-    pub fn record_tool_arguments(
-        &mut self,
-        arguments: &Option<serde_json::Map<String, serde_json::Value>>,
-        working_dir: &Path,
-    ) {
-        let args = match arguments.as_ref() {
-            Some(a) => a,
-            None => return,
-        };
-
-        if let Some(path_str) = args.get("path").and_then(|v| v.as_str()) {
-            if let Some(dir) = resolve_to_parent_dir(path_str, working_dir) {
-                self.pending_dirs.push(dir);
-            }
-        }
-
-        if let Some(cmd) = args.get("command").and_then(|v| v.as_str()) {
-            for token in shell_words::split(cmd).unwrap_or_default() {
-                if token.starts_with('-') {
-                    continue;
-                }
-                if token.contains(std::path::MAIN_SEPARATOR) || token.contains('.') {
-                    if let Some(dir) = resolve_to_parent_dir(&token, working_dir) {
-                        self.pending_dirs.push(dir);
-                    }
-                }
-            }
-        }
-    }
-
-    /// Treats a directory as touched, as a tool call naming a file in it would.
-    pub fn record_directory(&mut self, directory: PathBuf) {
-        self.pending_dirs.push(directory);
-    }
-
-    /// Returns each newly touched directory with its hints.
-    pub fn load_new_hints(&mut self, working_dir: &Path) -> Vec<(PathBuf, String)> {
-        let pending = std::mem::take(&mut self.pending_dirs);
-        if pending.is_empty() {
-            return Vec::new();
-        }
-
-        let Ok(working_dir) = working_dir.canonicalize() else {
-            return Vec::new();
-        };
-
-        let mut results = Vec::new();
-        for dir in pending {
-            let Ok(dir) = dir.canonicalize() else {
-                continue;
-            };
-            if !dir.starts_with(&working_dir) || dir == working_dir {
-                continue;
-            }
-            if self.loaded_dirs.contains(&dir) {
-                continue;
-            }
-            if let Some(content) = load_hints_from_directory(
-                &dir,
-                &working_dir,
-                &self.hints_filenames,
-                &mut self.loaded_files,
-            ) {
-                results.push((dir.clone(), content));
-            }
-            self.loaded_dirs.insert(dir);
-        }
-        results
-    }
-}
-
-fn resolve_to_parent_dir(token: &str, working_dir: &Path) -> Option<PathBuf> {
-    let path = Path::new(token);
-    let resolved = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        working_dir.join(path)
-    };
-    resolved.parent().map(|d| d.to_path_buf())
-}
-
-fn load_hints_from_directory(
-    directory: &Path,
+pub fn hint_files_for_tool_call(
+    arguments: Option<&serde_json::Map<String, serde_json::Value>>,
     working_dir: &Path,
-    hints_filenames: &[String],
-    loaded_files: &mut HashSet<PathBuf>,
-) -> Option<String> {
-    if !directory.is_dir() || !directory.is_absolute() {
-        return None;
+) -> Vec<PathBuf> {
+    let (Some(arguments), Ok(working_dir)) = (arguments, working_dir.canonicalize()) else {
+        return Vec::new();
+    };
+
+    let mut tokens = Vec::new();
+    if let Some(path) = arguments.get("path").and_then(|v| v.as_str()) {
+        tokens.push(path.to_string());
+    }
+    if let Some(command) = arguments.get("command").and_then(|v| v.as_str()) {
+        tokens.extend(
+            shell_words::split(command)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|token| !token.starts_with('-'))
+                .filter(|token| token.contains(std::path::MAIN_SEPARATOR) || token.contains('.')),
+        );
     }
 
-    if !directory.starts_with(working_dir) || directory == working_dir {
-        return None;
-    }
-
-    let git_root = find_git_root(working_dir);
-    let import_boundary = git_root.unwrap_or(working_dir);
-    let gitignore = Gitignore::empty();
-
-    let mut directories: Vec<PathBuf> = directory
-        .ancestors()
-        .take_while(|dir| dir.starts_with(working_dir) && *dir != working_dir)
-        .map(Path::to_path_buf)
+    let hints_filenames = get_context_filenames();
+    let global: HashSet<PathBuf> = global_hint_paths(&hints_filenames)
+        .into_iter()
+        .filter_map(|path| path.canonicalize().ok())
         .collect();
-    directories.reverse();
 
-    let mut contents = Vec::new();
-    for dir in directories {
-        for hints_filename in hints_filenames {
-            let hints_path = dir.join(hints_filename);
-            if hints_path.is_file() {
-                let Ok(canonical_path) = hints_path.canonicalize() else {
+    let mut files = Vec::new();
+    for token in tokens {
+        let Some(directory) = working_dir
+            .join(token)
+            .parent()
+            .and_then(|directory| directory.canonicalize().ok())
+        else {
+            continue;
+        };
+        let mut directories: Vec<&Path> = directory
+            .ancestors()
+            .take_while(|dir| dir.starts_with(&working_dir) && *dir != working_dir)
+            .collect();
+        directories.reverse();
+        for directory in directories {
+            for hints_filename in &hints_filenames {
+                let Ok(file) = directory.join(hints_filename).canonicalize() else {
                     continue;
                 };
-                if !loaded_files.insert(canonical_path) {
-                    continue;
-                }
-                let mut visited = HashSet::new();
-                let expanded = read_referenced_files(
-                    &hints_path,
-                    import_boundary,
-                    &mut visited,
-                    0,
-                    &gitignore,
-                );
-                if !expanded.is_empty() {
-                    contents.push(expanded);
+                if file.is_file() && !global.contains(&file) && !files.contains(&file) {
+                    files.push(file);
                 }
             }
         }
     }
+    files
+}
 
-    if contents.is_empty() {
-        None
-    } else {
-        Some(format!(
-            "### Subdirectory Hints ({})\n{}",
-            directory.display(),
-            contents.join("\n")
-        ))
-    }
+pub fn read_subdirectory_hints(files: &[PathBuf], working_dir: &Path) -> String {
+    let import_boundary = find_git_root(working_dir).unwrap_or(working_dir);
+    let gitignore = Gitignore::empty();
+    files
+        .iter()
+        .filter_map(|file| {
+            let hints =
+                read_referenced_files(file, import_boundary, &mut HashSet::new(), 0, &gitignore);
+            let directory = file.parent()?;
+            (!hints.is_empty())
+                .then(|| format!("### Subdirectory Hints ({})\n{hints}", directory.display()))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn find_git_root(start_dir: &Path) -> Option<&Path> {
@@ -788,124 +683,71 @@ End of hints"#;
         assert!(hints.contains("--- Content from ../root_file.md ---"));
     }
 
-    #[test]
-    fn resolve_to_parent_dir_relative() {
-        let wd = Path::new("/home/user/project");
-        assert_eq!(
-            resolve_to_parent_dir("src/main.rs", wd),
-            Some(PathBuf::from("/home/user/project/src"))
-        );
+    fn hint_files(arguments: serde_json::Value, working_dir: &Path) -> Vec<PathBuf> {
+        hint_files_for_tool_call(arguments.as_object(), working_dir)
     }
 
-    #[test]
-    fn resolve_to_parent_dir_absolute() {
-        let wd = Path::new("/home/user/project");
-        assert_eq!(
-            resolve_to_parent_dir("/tmp/foo.rs", wd),
-            Some(PathBuf::from("/tmp"))
-        );
-    }
-
-    #[test]
-    fn tracker_records_path_argument() {
+    fn project_with_hints(directories: &[&str]) -> (TempDir, PathBuf) {
         let temp_dir = TempDir::new().unwrap();
-        let wd = temp_dir.path().join("project");
-        let src = wd.join("src");
-        fs::create_dir_all(&src).unwrap();
-        let mut tracker = SubdirectoryHintTracker::new();
-        let args: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(r#"{"path": "src/main.rs"}"#).unwrap();
-        tracker.record_tool_arguments(&Some(args), &wd);
-        let hints = tracker.load_new_hints(&wd);
-        assert!(hints.is_empty());
-        assert!(tracker.loaded_dirs.contains(&src.canonicalize().unwrap()));
-    }
-
-    #[test]
-    fn tracker_records_command_argument() {
-        let temp_dir = TempDir::new().unwrap();
-        let wd = temp_dir.path().join("project");
-        let nested = wd.join("nested");
-        fs::create_dir_all(&nested).unwrap();
-        let mut tracker = SubdirectoryHintTracker::new();
-        let args: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(r#"{"command": "cat nested/doc.md"}"#).unwrap();
-        tracker.record_tool_arguments(&Some(args), &wd);
-        let hints = tracker.load_new_hints(&wd);
-        assert!(hints.is_empty());
-        assert!(tracker
-            .loaded_dirs
-            .contains(&nested.canonicalize().unwrap()));
-    }
-
-    #[test]
-    fn tracker_skips_flags_in_command() {
-        let temp_dir = TempDir::new().unwrap();
-        let wd = temp_dir.path().join("project");
-        let src = wd.join("src");
-        fs::create_dir_all(&src).unwrap();
-        let mut tracker = SubdirectoryHintTracker::new();
-        let args: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(r#"{"command": "grep -rn pattern src/lib.rs"}"#).unwrap();
-        tracker.record_tool_arguments(&Some(args), &wd);
-        let _ = tracker.load_new_hints(&wd);
-        assert!(tracker.loaded_dirs.contains(&src.canonicalize().unwrap()));
-        assert_eq!(tracker.loaded_dirs.len(), 1);
-    }
-
-    #[test]
-    fn tracker_loads_subdirectory_hints() {
-        let temp_dir = TempDir::new().unwrap();
-        let project_root = temp_dir.path().to_path_buf();
-        let subdir = project_root.join("nested");
-        fs::create_dir_all(&subdir).unwrap();
-        fs::write(
-            subdir.join(GOOSE_HINTS_FILENAME),
-            "nested subdirectory hints",
-        )
-        .unwrap();
-
-        let mut tracker = SubdirectoryHintTracker::new();
-        let args: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(r#"{"path": "nested/foo.rs"}"#).unwrap();
-        tracker.record_tool_arguments(&Some(args), &project_root);
-        let hints = tracker.load_new_hints(&project_root);
-        assert_eq!(hints.len(), 1);
-        assert!(hints[0].0.ends_with("nested"));
-        assert!(hints[0].1.contains("nested subdirectory hints"));
-    }
-
-    #[test]
-    fn tracker_does_not_reload_shared_parent_hints_for_siblings() {
-        let temp_dir = TempDir::new().unwrap();
-        let project_root = temp_dir.path().to_path_buf();
-        let parent = project_root.join("parent");
-        let first = parent.join("first");
-        let second = parent.join("second");
-        fs::create_dir_all(&first).unwrap();
-        fs::create_dir_all(&second).unwrap();
-        fs::write(parent.join(GOOSE_HINTS_FILENAME), "shared parent hints").unwrap();
-        fs::write(first.join(GOOSE_HINTS_FILENAME), "first hints").unwrap();
-        fs::write(second.join(GOOSE_HINTS_FILENAME), "second hints").unwrap();
-
-        let mut tracker = SubdirectoryHintTracker::new();
-        for path in ["parent/first/file.rs", "parent/second/file.rs"] {
-            let args: serde_json::Map<String, serde_json::Value> =
-                serde_json::from_value(serde_json::json!({ "path": path })).unwrap();
-            tracker.record_tool_arguments(&Some(args), &project_root);
+        let project = temp_dir.path().join("project");
+        fs::create_dir_all(&project).unwrap();
+        for directory in directories {
+            fs::create_dir_all(project.join(directory)).unwrap();
+            fs::write(
+                project.join(directory).join(GOOSE_HINTS_FILENAME),
+                directory,
+            )
+            .unwrap();
         }
+        let project = project.canonicalize().unwrap();
+        (temp_dir, project)
+    }
 
-        let hints = tracker.load_new_hints(&project_root);
-        assert_eq!(hints.len(), 2);
-        assert!(hints[0].1.contains("shared parent hints"));
-        assert!(hints[0].1.contains("first hints"));
-        assert!(hints[1].1.contains("second hints"));
-        assert!(!hints[1].1.contains("shared parent hints"));
+    #[test]
+    fn hint_files_come_from_path_and_command_arguments() {
+        let (_temp_dir, project) = project_with_hints(&["nested", "src"]);
+        let nested = project.join("nested").join(GOOSE_HINTS_FILENAME);
+        let src = project.join("src").join(GOOSE_HINTS_FILENAME);
+
+        assert_eq!(
+            hint_files(serde_json::json!({ "path": "nested/foo.rs" }), &project),
+            std::slice::from_ref(&nested)
+        );
+        assert_eq!(
+            hint_files(
+                serde_json::json!({ "command": "grep -rn pattern src/lib.rs nested/doc.md" }),
+                &project
+            ),
+            [src, nested.clone()]
+        );
+        assert_eq!(
+            read_subdirectory_hints(&[nested], &project),
+            format!(
+                "### Subdirectory Hints ({})\nnested",
+                project.join("nested").display()
+            )
+        );
+    }
+
+    #[test]
+    fn hint_files_list_ancestors_first() {
+        let (_temp_dir, project) = project_with_hints(&["parent", "parent/first"]);
+
+        assert_eq!(
+            hint_files(
+                serde_json::json!({ "path": "parent/first/file.rs" }),
+                &project
+            ),
+            [
+                project.join("parent").join(GOOSE_HINTS_FILENAME),
+                project.join("parent/first").join(GOOSE_HINTS_FILENAME),
+            ]
+        );
     }
 
     #[test]
     #[serial_test::serial]
-    fn tracker_does_not_reload_global_hints_inside_working_directory() {
+    fn hint_files_exclude_global_hints_inside_working_directory() {
         let root = TempDir::new().unwrap();
         std::env::set_var("GOOSE_PATH_ROOT", root.path());
 
@@ -919,126 +761,49 @@ End of hints"#;
             &[AGENTS_MD_FILENAME.to_string()],
             &Gitignore::empty(),
         );
-
-        let mut tracker = SubdirectoryHintTracker::new();
-        let args: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_value(serde_json::json!({ "path": "config/nested/file.rs" })).unwrap();
-        tracker.record_tool_arguments(&Some(args), root.path());
-        let hints = tracker.load_new_hints(root.path());
+        let files = hint_files(
+            serde_json::json!({ "path": "config/nested/file.rs" }),
+            root.path(),
+        );
 
         std::env::remove_var("GOOSE_PATH_ROOT");
 
         assert!(initial_hints.contains("global instructions"));
-        assert!(hints.is_empty());
+        assert!(files.is_empty());
     }
 
     #[test]
-    fn tracker_deduplicates_directories() {
-        let temp_dir = TempDir::new().unwrap();
-        let project_root = temp_dir.path().to_path_buf();
-        let subdir = project_root.join("nested");
-        fs::create_dir_all(&subdir).unwrap();
-        fs::write(subdir.join(GOOSE_HINTS_FILENAME), "nested hints").unwrap();
+    fn hint_files_stay_inside_working_directory() {
+        let (_temp_dir, project) = project_with_hints(&["nested", "../outside"]);
 
-        let mut tracker = SubdirectoryHintTracker::new();
-        let args: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(r#"{"path": "nested/foo.rs"}"#).unwrap();
-        tracker.record_tool_arguments(&Some(args.clone()), &project_root);
-        let hints = tracker.load_new_hints(&project_root);
-        assert_eq!(hints.len(), 1);
-
-        tracker.record_tool_arguments(&Some(args), &project_root);
-        let hints = tracker.load_new_hints(&project_root);
-        assert!(hints.is_empty());
-    }
-
-    #[test]
-    fn tracker_rejects_parent_traversal_outside_working_directory() {
-        let temp_dir = TempDir::new().unwrap();
-        let project_root = temp_dir.path().join("project");
-        let nested = project_root.join("nested");
-        let outside = temp_dir.path().join("outside");
-        fs::create_dir_all(&nested).unwrap();
-        fs::create_dir_all(&outside).unwrap();
-        fs::write(outside.join(GOOSE_HINTS_FILENAME), "outside hints").unwrap();
-
-        let mut tracker = SubdirectoryHintTracker::new();
-        let args: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(r#"{"path": "nested/../../outside/file.rs"}"#).unwrap();
-        tracker.record_tool_arguments(&Some(args), &project_root);
-
-        assert!(tracker.load_new_hints(&project_root).is_empty());
+        assert!(hint_files(
+            serde_json::json!({ "path": "nested/../../outside/file.rs" }),
+            &project
+        )
+        .is_empty());
     }
 
     #[cfg(unix)]
     #[test]
-    fn tracker_rejects_directory_symlink_outside_working_directory() {
+    fn hint_files_resolve_symlinks() {
         use std::os::unix::fs::symlink;
 
-        let temp_dir = TempDir::new().unwrap();
-        let project_root = temp_dir.path().join("project");
-        let outside = temp_dir.path().join("outside");
-        fs::create_dir_all(&project_root).unwrap();
-        fs::create_dir_all(&outside).unwrap();
-        fs::write(outside.join(GOOSE_HINTS_FILENAME), "outside hints").unwrap();
-        symlink(&outside, project_root.join("alias")).unwrap();
+        let (_temp_dir, project) = project_with_hints(&["real", "../outside"]);
+        symlink(project.join("real"), project.join("alias")).unwrap();
+        symlink(project.join("../outside"), project.join("escape")).unwrap();
 
-        let mut tracker = SubdirectoryHintTracker::new();
-        let args: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(r#"{"path": "alias/file.rs"}"#).unwrap();
-        tracker.record_tool_arguments(&Some(args), &project_root);
-
-        assert!(tracker.load_new_hints(&project_root).is_empty());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn tracker_preserves_in_boundary_symlinks_and_deduplicates_aliases() {
-        use std::os::unix::fs::symlink;
-
-        let temp_dir = TempDir::new().unwrap();
-        let project_root = temp_dir.path().join("project");
-        let real = project_root.join("real");
-        fs::create_dir_all(&real).unwrap();
-        fs::write(real.join(GOOSE_HINTS_FILENAME), "real hints").unwrap();
-        symlink(&real, project_root.join("alias")).unwrap();
-
-        let mut tracker = SubdirectoryHintTracker::new();
-        let alias_args: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(r#"{"path": "alias/file.rs"}"#).unwrap();
-        tracker.record_tool_arguments(&Some(alias_args), &project_root);
-        let hints = tracker.load_new_hints(&project_root);
-        assert_eq!(hints.len(), 1);
-        assert!(hints[0].1.contains("real hints"));
-
-        let real_args: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(r#"{"path": "real/file.rs"}"#).unwrap();
-        tracker.record_tool_arguments(&Some(real_args), &project_root);
-        assert!(tracker.load_new_hints(&project_root).is_empty());
-        assert_eq!(tracker.loaded_dirs.len(), 1);
+        assert_eq!(
+            hint_files(serde_json::json!({ "path": "alias/file.rs" }), &project),
+            hint_files(serde_json::json!({ "path": "real/file.rs" }), &project)
+        );
+        assert!(hint_files(serde_json::json!({ "path": "escape/file.rs" }), &project).is_empty());
     }
 
     #[test]
-    fn tracker_retries_directory_after_parent_is_created() {
-        let temp_dir = TempDir::new().unwrap();
-        let project_root = temp_dir.path().join("project");
-        fs::create_dir_all(&project_root).unwrap();
+    fn hint_files_ignore_directories_that_do_not_exist() {
+        let (_temp_dir, project) = project_with_hints(&[]);
 
-        let mut tracker = SubdirectoryHintTracker::new();
-        let args: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(r#"{"path": "future/file.rs"}"#).unwrap();
-        tracker.record_tool_arguments(&Some(args.clone()), &project_root);
-        assert!(tracker.load_new_hints(&project_root).is_empty());
-        assert!(tracker.loaded_dirs.is_empty());
-
-        let future = project_root.join("future");
-        fs::create_dir_all(&future).unwrap();
-        fs::write(future.join(GOOSE_HINTS_FILENAME), "future hints").unwrap();
-        tracker.record_tool_arguments(&Some(args), &project_root);
-
-        let hints = tracker.load_new_hints(&project_root);
-        assert_eq!(hints.len(), 1);
-        assert!(hints[0].1.contains("future hints"));
+        assert!(hint_files(serde_json::json!({ "path": "future/file.rs" }), &project).is_empty());
     }
 }
 
