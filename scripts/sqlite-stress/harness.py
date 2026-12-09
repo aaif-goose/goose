@@ -28,7 +28,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 BUSY_RE = re.compile(r"database is locked|database table is locked|SQLITE_BUSY|\(code: 5\)", re.I)
-SCENARIOS = ("writers", "readers", "external", "all")
+SLOW_ACQUIRE_RE = re.compile(r"time to acquire exceeded slow threshold")
+SCENARIOS = ("writers", "readers", "external", "all", "lockholder")
 
 
 # --------------------------------------------------------------------------
@@ -255,6 +256,28 @@ def reader_loop(db_path, hold_s, stop, stats):
     conn.close()
 
 
+def lockholder_loop(db_path, hold_s, interval_s, stop, stats):
+    """Hold the write lock for hold_s seconds every interval_s seconds, like a slow writer in another process."""
+    while not stop.is_set() and not db_path.exists():
+        time.sleep(0.1)
+    conn = sqlite3.connect(str(db_path), timeout=60, isolation_level=None)
+    conn.execute("CREATE TABLE IF NOT EXISTS harness_lockholder (id INTEGER PRIMARY KEY, t REAL)")
+    while not stop.wait(interval_s):
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("INSERT INTO harness_lockholder (t) VALUES (?)", (time.time(),))
+            stats["lock_holds"] += 1
+            stop.wait(hold_s)
+            conn.execute("COMMIT")
+        except sqlite3.OperationalError:
+            stats["lock_hold_errors"] += 1
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.OperationalError:
+                pass
+    conn.close()
+
+
 def external_loop(goose_cmd, env, interval_s, stop, stats):
     """Run other goose CLI processes against the same database, like a second client would."""
     while not stop.wait(interval_s):
@@ -353,12 +376,12 @@ def pct(values, p):
     return values[lo] + (values[hi] - values[lo]) * (k - lo)
 
 
-def scan_busy(paths):
+def scan_busy(paths, pattern=BUSY_RE):
     hits = 0
     for p in paths:
         try:
             with open(p, errors="replace") as f:
-                hits += sum(1 for line in f if BUSY_RE.search(line))
+                hits += sum(1 for line in f if pattern.search(line))
         except OSError:
             pass
     return hits
@@ -404,13 +427,17 @@ def run_once(args, n_sessions, llm_url):
     stop, sampler_stop = threading.Event(), threading.Event()
     records, samples = [], []
     side = {"reader_snapshots": 0, "reader_errors": 0, "reader_busy": 0, "external_runs": 0,
-            "external_failures": 0, "external_busy": 0, "external_latency_s": []}
+            "external_failures": 0, "external_busy": 0, "external_latency_s": [],
+            "lock_holds": 0, "lock_hold_errors": 0}
     threads = [threading.Thread(target=sampler_loop, daemon=True,
                                 args=(db_path, lambda: [c.proc.pid for c in conns], args, sampler_stop, samples))]
     if args.scenario in ("readers", "all"):
         for _ in range(args.readers):
             threads.append(threading.Thread(target=reader_loop, daemon=True,
                                             args=(db_path, args.reader_hold, stop, side)))
+    if args.scenario == "lockholder":
+        threads.append(threading.Thread(target=lockholder_loop, daemon=True,
+                                        args=(db_path, args.lock_hold, args.lock_interval, stop, side)))
     if args.scenario in ("external", "all"):
         threads.append(threading.Thread(target=external_loop, daemon=True,
                                         args=(goose_cmd, env, args.external_interval, stop, side)))
@@ -463,6 +490,7 @@ def run_once(args, n_sessions, llm_url):
         "probe_busy": sum(1 for s in samples if s.get("probe_busy")),
         "probe_samples": len([s for s in samples if "probe_commit_s" in s or "probe_error" in s]),
         "busy_lines_in_goose_logs": scan_busy(stderr_paths + log_files),
+        "slow_acquire_logs": scan_busy(stderr_paths + log_files, SLOW_ACQUIRE_RE),
         "wal_max_bytes": max((s["wal_bytes"] for s in samples), default=0),
         "wal_final_bytes": samples[-1]["wal_bytes"] if samples else 0,
         "db_handles_max": max(handles, default=None),
@@ -492,7 +520,8 @@ COLUMNS = [
     ("turns_ok", "ok", "{}"), ("turns_failed", "fail", "{}"), ("turn_p50_s", "turn p50", "{:.2f}s"),
     ("turn_p95_s", "turn p95", "{:.2f}s"), ("probe_commit_p50_s", "commit p50", "{:.1f}ms"),
     ("probe_commit_p95_s", "commit p95", "{:.1f}ms"), ("probe_busy", "probe busy", "{}"),
-    ("busy_lines_in_goose_logs", "busy logs", "{}"), ("wal_max_bytes", "WAL max", "{:.1f}MB"),
+    ("busy_lines_in_goose_logs", "busy logs", "{}"), ("slow_acquire_logs", "slow acquire", "{}"),
+    ("wal_max_bytes", "WAL max", "{:.1f}MB"),
     ("ckpt_busy_fraction", "ckpt busy", "{:.0%}"), ("db_handles_max", "db fds", "{}"),
 ]
 
@@ -571,6 +600,8 @@ def main():
     r.add_argument("--readers", type=int, default=2, help="long-lived reader connections (readers/all)")
     r.add_argument("--reader-hold", type=float, default=10, help="seconds each reader holds its snapshot")
     r.add_argument("--external-interval", type=float, default=1.0, help="seconds between external CLI runs")
+    r.add_argument("--lock-hold", type=float, default=10, help="seconds the lockholder keeps the write lock")
+    r.add_argument("--lock-interval", type=float, default=20, help="seconds between lockholder write locks")
     r.add_argument("--sample-interval", type=float, default=1.0)
     r.add_argument("--probe-timeout", type=float, default=5.0, help="busy timeout for the probe writer")
     r.add_argument("--no-checkpoint-probe", dest="checkpoint_probe", action="store_false",

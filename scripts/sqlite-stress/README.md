@@ -42,6 +42,7 @@ The issue asks to keep the kinds of pressure apart, so each is its own scenario:
 | `readers` | `--readers` connections that each hold a read transaction open for `--reader-hold` seconds, over and over. Old snapshots stop checkpoints from finishing, so this is the "does the WAL grow because of readers" test. |
 | `external` | Runs `goose session list --format json` every `--external-interval` seconds, like a second client (desktop, CLI) touching the same database. |
 | `all` | All of the above together. |
+| `lockholder` | Another connection takes the write lock (`BEGIN IMMEDIATE`) and keeps it for `--lock-hold` seconds every `--lock-interval` seconds, like a slow writer elsewhere. Shows how goose behaves when the lock is held for a long time: pool waits below goose's 30 s busy timeout, `database is locked` above it. Not part of `all`. |
 
 `--topology processes` (default) starts one `goose acp` per session, like
 several editor windows. `--topology shared` starts one `goose acp` that hosts
@@ -57,6 +58,7 @@ cross-process locking versus one process's connection pool.
 | `commit p50/p95` | Every sample, the harness times a tiny `BEGIN IMMEDIATE; INSERT; COMMIT` in its own `harness_probe` table. This is how long any writer waits for the write lock right now. It is a proxy measured from outside; goose's own commit latency would need tracing inside goose. |
 | `probe busy` | Probe writes that got `database is locked` within `--probe-timeout`. |
 | `busy logs` | Lines matching `database is locked` / `SQLITE_BUSY` in goose's stderr and log files. |
+| `slow acquire` | sqlx warnings that getting a connection from goose's pool took longer than 2 s, from the same files. |
 | `WAL max` | Largest size of `sessions.db-wal` seen. |
 | `ckpt busy` | Share of samples where `PRAGMA wal_checkpoint(PASSIVE)` reported busy. The JSON also has `log` and `checkpointed` frame counts per sample. |
 | `db fds` | Most file handles on `sessions.db` held by the goose processes at once, which is roughly the number of open pooled connections. Uses `/proc` on Linux and `lsof` on macOS. |
