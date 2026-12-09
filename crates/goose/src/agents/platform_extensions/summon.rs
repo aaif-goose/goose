@@ -501,7 +501,7 @@ impl SummonClient {
                 },
                 "model": {
                     "type": "string",
-                    "description": "Override model."
+                    "description": "Override model. Must be a model served by the resolved provider."
                 },
                 "temperature": {
                     "type": "number",
@@ -1307,6 +1307,7 @@ impl SummonClient {
         session: &crate::session::Session,
         provider_name: &str,
         provider_default_model: Option<&str>,
+        provider_known_models: &[&str],
     ) -> Result<oi_kit_providers::model::ModelConfig, anyhow::Error> {
         let env_model = std::env::var("GOOSE_SUBAGENT_MODEL").ok();
         let env_provider = std::env::var("GOOSE_SUBAGENT_PROVIDER").ok();
@@ -1322,40 +1323,43 @@ impl SummonClient {
             .and_then(serde_json::Value::as_str);
         let matches_provider =
             |candidate: Option<&str>| candidate.is_none() || candidate == Some(provider_name);
-        let model = recipe_settings
+        let (model, from_params) = recipe_settings
             .and_then(|settings| settings.goose_model.clone())
             .filter(|_| {
                 matches_provider(
                     recipe_settings.and_then(|settings| settings.goose_provider.as_deref()),
                 )
             })
+            .map(|model| (model, false))
             .or_else(|| {
                 env_model
                     .clone()
                     .filter(|_| matches_provider(env_provider.as_deref()))
+                    .map(|model| (model, false))
             })
             .or_else(|| {
                 params
                     .model
                     .clone()
                     .filter(|_| matches_provider(params.provider.as_deref()))
+                    .map(|model| (model, true))
             })
             .or_else(|| {
                 configured_model
                     .filter(|_| matches_provider(configured_provider))
-                    .map(str::to_string)
+                    .map(|model| (model.to_string(), false))
             })
             .or_else(|| {
                 session
                     .model_config
                     .as_ref()
                     .filter(|_| matches_provider(session.provider_name.as_deref()))
-                    .map(|config| config.model_name.clone())
+                    .map(|config| (config.model_name.clone(), false))
             })
             .or_else(|| {
                 provider_default_model
                     .filter(|model| !model.is_empty())
-                    .map(str::to_string)
+                    .map(|model| (model.to_string(), false))
             })
             .ok_or_else(|| {
                 anyhow::anyhow!(
@@ -1363,6 +1367,18 @@ impl SummonClient {
                     provider_name
                 )
             })?;
+
+        if from_params
+            && !provider_known_models.is_empty()
+            && !provider_known_models.contains(&model.as_str())
+        {
+            anyhow::bail!(
+                "Model '{}' is not served by provider '{}'. Available models: {}",
+                model,
+                provider_name,
+                provider_known_models.join(", ")
+            );
+        }
 
         let parent = session.model_config.as_ref();
         let mut model_config = if parent.is_some_and(|config| {
@@ -1420,12 +1436,25 @@ impl SummonClient {
             .as_ref()
             .ok()
             .map(|entry| entry.metadata().default_model.as_str());
+        let provider_known_models: Vec<&str> = provider_entry
+            .as_ref()
+            .ok()
+            .map(|entry| {
+                entry
+                    .metadata()
+                    .known_models
+                    .iter()
+                    .map(|model| model.name.as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
         let model_config = self.resolve_model_config(
             params,
             recipe,
             session,
             &provider_name,
             provider_default_model,
+            &provider_known_models,
         )?;
         Ok((provider_name, model_config))
     }
@@ -1621,12 +1650,11 @@ mod tests {
             )
             .await
             .unwrap();
+        let model = oi_kit_providers::openai::OPEN_AI_DEFAULT_MODEL;
         manager
             .update(&parent.id)
             .provider_name("openai")
-            .model_config(
-                oi_kit_providers::model::ModelConfig::new("test-model").with_cache_ttl("1h"),
-            )
+            .model_config(oi_kit_providers::model::ModelConfig::new(model).with_cache_ttl("1h"))
             .apply()
             .await
             .unwrap();
@@ -1635,7 +1663,7 @@ mod tests {
         let args = serde_json::json!({
             "instructions": "Review the change",
             "provider": "openai",
-            "model": "test-model",
+            "model": model,
             "extensions": [],
             "working_dir": "child",
             "max_turns": 3
@@ -1673,10 +1701,7 @@ mod tests {
         assert_eq!(child.parent_session_id.as_deref(), Some(parent.id.as_str()));
         assert_eq!(child.working_dir, child_dir.canonicalize().unwrap());
         assert_eq!(child.provider_name.as_deref(), Some("openai"));
-        assert_eq!(
-            child.model_config.as_ref().unwrap().model_name,
-            "test-model"
-        );
+        assert_eq!(child.model_config.as_ref().unwrap().model_name, model);
         assert_eq!(
             child.model_config.as_ref().unwrap().cache_ttl().as_deref(),
             Some("5m")
@@ -2655,6 +2680,7 @@ You review code."#;
                 &session_with(parent),
                 PROVIDER,
                 None,
+                &[],
             )
             .expect("resolve_model_config")
     }
@@ -2785,6 +2811,7 @@ You review code."#;
                 &session_with(parent_config()),
                 PROVIDER,
                 None,
+                &[],
             )
             .expect("resolve_model_config");
         assert_eq!(
@@ -2817,6 +2844,7 @@ You review code."#;
                 &session_with(parent_config()),
                 PROVIDER,
                 None,
+                &[],
             )
             .expect("resolve_model_config");
         assert_eq!(
@@ -2979,11 +3007,167 @@ You review code."#;
                 &session,
                 "lmstudio",
                 Some(&default_model),
+                &[],
             )
             .unwrap_err();
 
         assert!(error
             .to_string()
             .contains("No model configured for provider 'lmstudio'"));
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_model_config_accepts_declared_model_override() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            model: Some(OVERRIDE_MODEL.to_string()),
+            ..Default::default()
+        };
+        let result = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                PROVIDER,
+                None,
+                &[PARENT_MODEL, OVERRIDE_MODEL],
+            )
+            .expect("declared model override should be accepted");
+
+        assert_eq!(result.model_name, OVERRIDE_MODEL);
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_model_config_rejects_undeclared_model_override() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            model: Some("gpt-5.2".to_string()),
+            ..Default::default()
+        };
+        let error = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                PROVIDER,
+                None,
+                &[PARENT_MODEL, OVERRIDE_MODEL],
+            )
+            .unwrap_err();
+        let message = error.to_string();
+
+        assert!(message.contains("gpt-5.2"), "missing model name: {message}");
+        assert!(message.contains(PROVIDER), "missing provider: {message}");
+        assert!(
+            message.contains(PARENT_MODEL) && message.contains(OVERRIDE_MODEL),
+            "missing served models list: {message}"
+        );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_model_config_allows_arbitrary_override_when_known_models_empty() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            model: Some("custom-local-model".to_string()),
+            ..Default::default()
+        };
+        let result = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                "lmstudio",
+                None,
+                &[],
+            )
+            .expect("empty known_models should allow arbitrary model override");
+
+        assert_eq!(result.model_name, "custom-local-model");
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_model_config_does_not_validate_non_params_model() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", Some("custom-env-model")),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            model: Some("undeclared-params-model".to_string()),
+            ..Default::default()
+        };
+        let result = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                PROVIDER,
+                None,
+                &[PARENT_MODEL, OVERRIDE_MODEL],
+            )
+            .expect("higher-priority env model should bypass params validation");
+
+        assert_eq!(result.model_name, "custom-env-model");
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_provider_config_rejects_undeclared_model_override() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            provider: Some(PROVIDER.to_string()),
+            model: Some("not-an-anthropic-model".to_string()),
+            ..Default::default()
+        };
+        let error = client
+            .resolve_provider_config(&params, &empty_recipe(), &session_with(parent_config()))
+            .await
+            .unwrap_err();
+        let message = error.to_string();
+
+        assert!(
+            message.contains("not-an-anthropic-model"),
+            "missing model name: {message}"
+        );
+        assert!(message.contains(PROVIDER), "missing provider: {message}");
+        assert!(
+            message.contains(OVERRIDE_MODEL),
+            "missing served model in error: {message}"
+        );
     }
 }
