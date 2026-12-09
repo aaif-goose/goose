@@ -3470,4 +3470,152 @@ You review code."#;
             assert_eq!(result.model_name, model);
         }
     }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_provider_config_allows_avian_and_gondola_unlisted_models() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        for (provider, model) in [
+            ("avian", "custom/avian-live-model"),
+            ("gondola", "custom-gondola-live-model"),
+        ] {
+            let entry = providers::get_from_registry(provider)
+                .await
+                .unwrap_or_else(|e| panic!("{provider} should be registered: {e}"));
+            assert!(!entry.supports_inventory_refresh());
+            assert!(entry.non_exhaustive_known_models());
+            assert!(!entry
+                .metadata()
+                .known_models
+                .iter()
+                .any(|m| m.name == model));
+
+            let params = DelegateParams {
+                provider: Some(provider.to_string()),
+                model: Some(model.to_string()),
+                ..Default::default()
+            };
+            let (provider_name, result) = client
+                .resolve_provider_config(&params, &empty_recipe(), &session_with(parent_config()))
+                .await
+                .unwrap_or_else(|e| panic!("{provider} should allow unlisted model {model}: {e}"));
+
+            assert_eq!(provider_name, provider);
+            assert_eq!(result.model_name, model);
+        }
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_declarative_default_dynamic_allows_unlisted_model_while_static_only_rejects() {
+        use crate::config::declarative_providers::{
+            register_declarative_provider, DeclarativeProviderConfig, ProviderEngine,
+        };
+        use crate::providers::base::{ModelInfo, ProviderType};
+        use crate::providers::provider_registry::ProviderRegistry;
+
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let make_config = |name: &str, dynamic_models: Option<bool>| DeclarativeProviderConfig {
+            name: name.to_string(),
+            engine: ProviderEngine::OpenAI,
+            display_name: name.to_string(),
+            description: None,
+            api_key_env: String::new(),
+            base_url: "https://example.invalid/v1".to_string(),
+            models: vec![ModelInfo::new("fallback-model").with_context_limit(128_000)],
+            headers: None,
+            session_id_header_override: None,
+            timeout_seconds: None,
+            supports_streaming: Some(true),
+            requires_auth: false,
+            catalog_provider_id: None,
+            base_path: None,
+            env_vars: None,
+            auth: None,
+            dynamic_models,
+            skip_canonical_filtering: false,
+            model_doc_link: None,
+            setup_steps: vec![],
+            toolshim: false,
+            preserves_thinking: false,
+            emit_clear_thinking: false,
+            setup: None,
+        };
+
+        let mut registry = ProviderRegistry::new(None);
+        register_declarative_provider(
+            &mut registry,
+            make_config("custom_default_dynamic", None),
+            ProviderType::Custom,
+        );
+        register_declarative_provider(
+            &mut registry,
+            make_config("custom_static_only", Some(false)),
+            ProviderType::Custom,
+        );
+
+        let default_dynamic = &registry.entries["custom_default_dynamic"];
+        assert!(!default_dynamic.supports_inventory_refresh());
+        assert!(default_dynamic.non_exhaustive_known_models());
+        let default_dynamic_models = validation_known_models(default_dynamic);
+        assert!(default_dynamic_models.is_empty());
+
+        let static_only = &registry.entries["custom_static_only"];
+        assert!(!static_only.supports_inventory_refresh());
+        assert!(!static_only.non_exhaustive_known_models());
+        let static_only_models = validation_known_models(static_only);
+        assert_eq!(static_only_models, vec!["fallback-model"]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            model: Some("live-api-model".to_string()),
+            ..Default::default()
+        };
+
+        let allowed = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                "custom_default_dynamic",
+                Some("fallback-model"),
+                &default_dynamic_models,
+            )
+            .expect("default-dynamic declarative provider should allow unlisted live model");
+        assert_eq!(allowed.model_name, "live-api-model");
+
+        let err = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                "custom_static_only",
+                Some("fallback-model"),
+                &static_only_models,
+            )
+            .unwrap_err();
+        let message = err.to_string();
+        assert!(
+            message.contains("live-api-model"),
+            "missing model name: {message}"
+        );
+        assert!(
+            message.contains("fallback-model"),
+            "missing available model in error: {message}"
+        );
+    }
 }

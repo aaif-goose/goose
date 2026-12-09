@@ -351,7 +351,9 @@ impl ProviderRegistry {
                 toolshim: config.toolshim,
                 session_bound: false,
                 runs_own_tool_loop: false,
-                non_exhaustive_known_models: false,
+                // Omitted dynamic_models still fetches from the live API at runtime;
+                // only explicit dynamic_models = Some(false) is static-only.
+                non_exhaustive_known_models: config.dynamic_models != Some(false),
             },
         );
     }
@@ -614,5 +616,36 @@ mod tests {
         assert_eq!(vision.supports_vision, Some(true));
         assert_eq!(text.supports_vision, Some(false));
         assert_eq!(undeclared.supports_vision, None);
+    }
+
+    #[test]
+    fn declarative_provider_non_exhaustive_follows_effective_dynamic_models() {
+        let mut registry = ProviderRegistry::new(None);
+        for (name, dynamic_models) in [
+            ("custom_default_dynamic", None),
+            ("custom_explicit_dynamic", Some(true)),
+            ("custom_static_only", Some(false)),
+        ] {
+            let mut config = test_config();
+            config.name = name.to_string();
+            config.dynamic_models = dynamic_models;
+            crate::config::declarative_providers::register_declarative_provider(
+                &mut registry,
+                config,
+                ProviderType::Custom,
+            );
+        }
+
+        let default_dynamic = &registry.entries["custom_default_dynamic"];
+        assert!(!default_dynamic.supports_inventory_refresh());
+        assert!(default_dynamic.non_exhaustive_known_models());
+
+        let explicit_dynamic = &registry.entries["custom_explicit_dynamic"];
+        assert!(explicit_dynamic.supports_inventory_refresh());
+        assert!(explicit_dynamic.non_exhaustive_known_models());
+
+        let static_only = &registry.entries["custom_static_only"];
+        assert!(!static_only.supports_inventory_refresh());
+        assert!(!static_only.non_exhaustive_known_models());
     }
 }
