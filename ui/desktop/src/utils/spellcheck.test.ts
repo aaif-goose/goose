@@ -98,13 +98,26 @@ describe('resolveSpellCheckerLanguages', () => {
     expect(resolveSpellCheckerLanguages('vi', ELECTRON_AVAILABLE_LANGUAGES)).toEqual(['vi']);
   });
 
-  it('normalizes underscores, script subtags, and POSIX modifiers', () => {
+  it('normalizes underscores, script subtags, Unicode extensions, and POSIX modifiers', () => {
     expect(resolveSpellCheckerLanguages('es_MX', ELECTRON_AVAILABLE_LANGUAGES)).toEqual(['es-MX']);
     expect(resolveSpellCheckerLanguages('es-Latn-ES', ELECTRON_AVAILABLE_LANGUAGES)).toEqual([
       'es-ES',
     ]);
     expect(resolveSpellCheckerLanguages('es_ES@euro', ELECTRON_AVAILABLE_LANGUAGES)).toEqual([
       'es-ES',
+    ]);
+    expect(resolveSpellCheckerLanguages('en-GB-u-hc-h23', ELECTRON_AVAILABLE_LANGUAGES)).toEqual([
+      'en-GB',
+    ]);
+    expect(
+      resolveSpellCheckerLanguages('es-Latn-ES-u-ca-gregory', ELECTRON_AVAILABLE_LANGUAGES)
+    ).toEqual(['es-ES']);
+    expect(
+      resolveSpellCheckerLanguages('en-GB-oxendict-u-hc-h23', ELECTRON_AVAILABLE_LANGUAGES)
+    ).toEqual(['en-GB-oxendict']);
+    expect(resolveSpellCheckerLanguages('en-u-hc-h23', ELECTRON_AVAILABLE_LANGUAGES)).toEqual([
+      'en-US',
+      'en-GB',
     ]);
   });
 
