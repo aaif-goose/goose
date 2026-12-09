@@ -87,7 +87,13 @@ impl SubdirectoryHintTracker {
         }
     }
 
-    pub fn load_new_hints(&mut self, working_dir: &Path) -> Vec<(String, String)> {
+    /// Treats a directory as touched, as a tool call naming a file in it would.
+    pub fn record_directory(&mut self, directory: PathBuf) {
+        self.pending_dirs.push(directory);
+    }
+
+    /// Returns each newly touched directory with its hints.
+    pub fn load_new_hints(&mut self, working_dir: &Path) -> Vec<(PathBuf, String)> {
         let pending = std::mem::take(&mut self.pending_dirs);
         if pending.is_empty() {
             return Vec::new();
@@ -114,8 +120,7 @@ impl SubdirectoryHintTracker {
                 &self.hints_filenames,
                 &mut self.loaded_files,
             ) {
-                let key = format!("subdir_hints:{}", dir.display());
-                results.push((key, content));
+                results.push((dir.clone(), content));
             }
             self.loaded_dirs.insert(dir);
         }
@@ -866,7 +871,7 @@ End of hints"#;
         tracker.record_tool_arguments(&Some(args), &project_root);
         let hints = tracker.load_new_hints(&project_root);
         assert_eq!(hints.len(), 1);
-        assert!(hints[0].0.contains("nested"));
+        assert!(hints[0].0.ends_with("nested"));
         assert!(hints[0].1.contains("nested subdirectory hints"));
     }
 

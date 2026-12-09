@@ -213,6 +213,13 @@ where
                     tracing::debug!(step = name, "applied step");
                     result.applied_step = Some(name);
                     for effect in &mut result.effects {
+                        if let Some(results) = effect.tool_results_mut() {
+                            for operation in self.steps.iter().map(|step| step.operation()) {
+                                operation
+                                    .amend_tool_results(session, conversation, results)
+                                    .await?;
+                            }
+                        }
                         effect.ensure_message_ids();
                     }
                     if self.cancel.is_cancelled() {
