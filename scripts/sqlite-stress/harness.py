@@ -167,6 +167,12 @@ class AcpConnection:
             self._write({"jsonrpc": "2.0", "id": msg["id"],
                          "error": {"code": -32601, "message": "not supported by harness"}})
 
+    def notify(self, method, params):
+        try:
+            self._write({"jsonrpc": "2.0", "method": method, "params": params})
+        except (BrokenPipeError, OSError):
+            pass
+
     def request(self, method, params, timeout):
         with self.lock:
             self.next_id += 1
@@ -226,8 +232,13 @@ def session_worker(conn, idx, args, cwd, stop, records):
             records.append({"worker": idx, "kind": "turn", "turn": turn, "ok": stop_reason == "end_turn",
                             "stop_reason": stop_reason, "latency_s": dt, "t": t0})
         else:
+            error = json.dumps(resp.get("error"))
             records.append({"worker": idx, "kind": "turn", "turn": turn, "ok": False,
-                            "latency_s": dt, "t": t0, "error": json.dumps(resp.get("error"))})
+                            "latency_s": dt, "t": t0, "error": error})
+            if "timeout after" in error:
+                # goose rejects a new prompt while the timed-out one is still running, so stop this session.
+                conn.notify("session/cancel", {"sessionId": sid})
+                break
         if args.think_ms:
             time.sleep(args.think_ms / 1000)
 
@@ -256,13 +267,16 @@ def reader_loop(db_path, hold_s, stop, stats):
     conn.close()
 
 
-def lockholder_loop(db_path, hold_s, interval_s, stop, stats):
+def lockholder_loop(db_path, hold_s, interval_s, stop, stats, records):
     """Hold the write lock for hold_s seconds every interval_s seconds, like a slow writer in another process."""
-    while not stop.is_set() and not db_path.exists():
-        time.sleep(0.1)
+    # Start once the first turn has finished, so the sessions exist and even a short run gets a hold.
+    while not stop.is_set() and not any(r["kind"] == "turn" for r in records):
+        time.sleep(0.05)
+    if stop.is_set():
+        return
     conn = sqlite3.connect(str(db_path), timeout=60, isolation_level=None)
     conn.execute("CREATE TABLE IF NOT EXISTS harness_lockholder (id INTEGER PRIMARY KEY, t REAL)")
-    while not stop.wait(interval_s):
+    while not stop.is_set():
         try:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("INSERT INTO harness_lockholder (t) VALUES (?)", (time.time(),))
@@ -275,6 +289,7 @@ def lockholder_loop(db_path, hold_s, interval_s, stop, stats):
                 conn.execute("ROLLBACK")
             except sqlite3.OperationalError:
                 pass
+        stop.wait(interval_s)
     conn.close()
 
 
@@ -428,7 +443,7 @@ def run_once(args, n_sessions, llm_url):
     records, samples = [], []
     side = {"reader_snapshots": 0, "reader_errors": 0, "reader_busy": 0, "external_runs": 0,
             "external_failures": 0, "external_busy": 0, "external_latency_s": [],
-            "lock_holds": 0, "lock_hold_errors": 0}
+            "lock_holds": 0 if args.scenario == "lockholder" else None, "lock_hold_errors": 0}
     threads = [threading.Thread(target=sampler_loop, daemon=True,
                                 args=(db_path, lambda: [c.proc.pid for c in conns], args, sampler_stop, samples))]
     if args.scenario in ("readers", "all"):
@@ -437,7 +452,7 @@ def run_once(args, n_sessions, llm_url):
                                             args=(db_path, args.reader_hold, stop, side)))
     if args.scenario == "lockholder":
         threads.append(threading.Thread(target=lockholder_loop, daemon=True,
-                                        args=(db_path, args.lock_hold, args.lock_interval, stop, side)))
+                                        args=(db_path, args.lock_hold, args.lock_interval, stop, side, records)))
     if args.scenario in ("external", "all"):
         threads.append(threading.Thread(target=external_loop, daemon=True,
                                         args=(goose_cmd, env, args.external_interval, stop, side)))
@@ -471,6 +486,7 @@ def run_once(args, n_sessions, llm_url):
     ckpt = [s for s in samples if "ckpt_busy" in s]
     handles = [s["db_handles"] for s in samples if s.get("db_handles") is not None]
     failed = [r for r in turns if not r["ok"]]
+    new_failed = [r for r in records if r["kind"] == "session_new" and not r["ok"]]
     summary = {
         "label": args.label,
         "scenario": args.scenario,
@@ -482,7 +498,7 @@ def run_once(args, n_sessions, llm_url):
         "turns_ok": len(ok_lat),
         "turns_failed": len(failed),
         "turns_failed_busy": sum(1 for r in failed if BUSY_RE.search(r.get("error") or "")),
-        "session_new_failed": sum(1 for r in records if r["kind"] == "session_new" and not r["ok"]),
+        "session_new_failed": len(new_failed),
         "turn_p50_s": pct(ok_lat, 50),
         "turn_p95_s": pct(ok_lat, 95),
         "probe_commit_p50_s": pct(probe, 50),
@@ -503,7 +519,8 @@ def run_once(args, n_sessions, llm_url):
     }
     result = {"summary": summary, "config": {k: v for k, v in vars(args).items() if k != "func"},
               "records": records, "samples": samples, "goose_root": str(root),
-              "failure_examples": [r.get("error") for r in failed[:5]]}
+              "failure_examples": [r.get("error") or f"stop_reason={r.get('stop_reason')}"
+                                   for r in new_failed + failed][:5]}
     if not args.keep:
         shutil.rmtree(root, ignore_errors=True)
         result["goose_root"] = None
@@ -517,10 +534,12 @@ def run_once(args, n_sessions, llm_url):
 COLUMNS = [
     ("label", "label", "{}"), ("scenario", "scenario", "{}"), ("topology", "topology", "{}"),
     ("sessions", "N", "{}"),
+    ("session_new_failed", "new fail", "{}"),
     ("turns_ok", "ok", "{}"), ("turns_failed", "fail", "{}"), ("turn_p50_s", "turn p50", "{:.2f}s"),
     ("turn_p95_s", "turn p95", "{:.2f}s"), ("probe_commit_p50_s", "commit p50", "{:.1f}ms"),
     ("probe_commit_p95_s", "commit p95", "{:.1f}ms"), ("probe_busy", "probe busy", "{}"),
     ("busy_lines_in_goose_logs", "busy logs", "{}"), ("slow_acquire_logs", "slow acquire", "{}"),
+    ("lock_holds", "holds", "{}"),
     ("wal_max_bytes", "WAL max", "{:.1f}MB"),
     ("ckpt_busy_fraction", "ckpt busy", "{:.0%}"), ("db_handles_max", "db fds", "{}"),
 ]
@@ -561,6 +580,8 @@ def cmd_run(args):
         print(f"  {s['turns_ok']}/{s['turns_total']} turns ok, turn p95 "
               f"{fmt('turn_p95_s', '{:.2f}s', s['turn_p95_s'])}, WAL max "
               f"{fmt('wal_max_bytes', '{:.1f}MB', s['wal_max_bytes'])} -> {path}", flush=True)
+        if s["lock_holds"] == 0:
+            print("    warning: the run ended before the lockholder took the write lock")
         for e in res["failure_examples"]:
             print(f"    failure: {e[:300]}")
         if res["goose_root"]:
@@ -601,7 +622,7 @@ def main():
     r.add_argument("--reader-hold", type=float, default=10, help="seconds each reader holds its snapshot")
     r.add_argument("--external-interval", type=float, default=1.0, help="seconds between external CLI runs")
     r.add_argument("--lock-hold", type=float, default=10, help="seconds the lockholder keeps the write lock")
-    r.add_argument("--lock-interval", type=float, default=20, help="seconds between lockholder write locks")
+    r.add_argument("--lock-interval", type=float, default=20, help="seconds between the end of one lockholder hold and the next")
     r.add_argument("--sample-interval", type=float, default=1.0)
     r.add_argument("--probe-timeout", type=float, default=5.0, help="busy timeout for the probe writer")
     r.add_argument("--no-checkpoint-probe", dest="checkpoint_probe", action="store_false",
