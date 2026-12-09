@@ -1369,13 +1369,18 @@ impl SummonClient {
             })?;
 
         if from_params && !provider_known_models.is_empty() {
-            let candidate_model =
-                if provider_name == oi_kit_providers::azure_foundry::AZURE_FOUNDRY_PROVIDER_NAME {
-                    model.clone()
-                } else {
-                    oi_kit_providers::model::ModelConfig::new(&model).model_name
-                };
-            if !provider_known_models.contains(&candidate_model.as_str()) {
+            let is_known = provider_known_models.contains(&model.as_str())
+                || (provider_name != oi_kit_providers::azure_foundry::AZURE_FOUNDRY_PROVIDER_NAME
+                    && {
+                        let candidate_model =
+                            oi_kit_providers::model::ModelConfig::new(&model).model_name;
+                        provider_known_models.iter().any(|known| {
+                            *known == candidate_model
+                                || oi_kit_providers::model::ModelConfig::new(known).model_name
+                                    == candidate_model
+                        })
+                    });
+            if !is_known {
                 anyhow::bail!(
                     "Model '{}' is not served by provider '{}'. Available models: {}",
                     model,
@@ -3617,5 +3622,162 @@ You review code."#;
             message.contains("fallback-model"),
             "missing available model in error: {message}"
         );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_declarative_static_provider_accepts_declared_effort_selector() {
+        use crate::config::declarative_providers::{
+            register_declarative_provider, DeclarativeProviderConfig, ProviderEngine,
+        };
+        use crate::providers::base::{ModelInfo, ProviderType};
+        use crate::providers::provider_registry::ProviderRegistry;
+
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let config = DeclarativeProviderConfig {
+            name: "custom_static_selector".to_string(),
+            engine: ProviderEngine::OpenAI,
+            display_name: "Custom Static Selector".to_string(),
+            description: None,
+            api_key_env: String::new(),
+            base_url: "https://example.invalid/v1".to_string(),
+            models: vec![ModelInfo::new("gpt-5.4-high").with_context_limit(128_000)],
+            headers: None,
+            session_id_header_override: None,
+            timeout_seconds: None,
+            supports_streaming: Some(true),
+            requires_auth: false,
+            catalog_provider_id: None,
+            base_path: None,
+            env_vars: None,
+            auth: None,
+            dynamic_models: Some(false),
+            skip_canonical_filtering: false,
+            model_doc_link: None,
+            setup_steps: vec![],
+            toolshim: false,
+            preserves_thinking: false,
+            emit_clear_thinking: false,
+            setup: None,
+        };
+
+        let mut registry = ProviderRegistry::new(None);
+        register_declarative_provider(&mut registry, config, ProviderType::Custom);
+
+        let entry = &registry.entries["custom_static_selector"];
+        assert!(!entry.supports_inventory_refresh());
+        assert!(!entry.non_exhaustive_known_models());
+        let known_models = validation_known_models(entry);
+        assert_eq!(known_models, vec!["gpt-5.4-high"]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let session = session_with(oi_kit_providers::model::ModelConfig::new("claude-sonnet-4"));
+
+        for (requested, expected_effort) in [
+            (
+                "gpt-5.4-high",
+                Some(oi_kit_providers::thinking::ThinkingEffort::High),
+            ),
+            (
+                "gpt-5.4-low",
+                Some(oi_kit_providers::thinking::ThinkingEffort::Low),
+            ),
+            ("gpt-5.4", None),
+        ] {
+            let params = DelegateParams {
+                model: Some(requested.to_string()),
+                ..Default::default()
+            };
+            let result = client
+                .resolve_model_config(
+                    &params,
+                    &empty_recipe(),
+                    &session,
+                    "custom_static_selector",
+                    Some("gpt-5.4-high"),
+                    &known_models,
+                )
+                .unwrap_or_else(|e| panic!("selector {requested} should be accepted: {e}"));
+
+            assert_eq!(result.model_name, "gpt-5.4");
+            assert_eq!(result.thinking_effort(), expected_effort);
+        }
+
+        for undeclared in ["undeclared-model", "gpt-5.4-bogus"] {
+            let params = DelegateParams {
+                model: Some(undeclared.to_string()),
+                ..Default::default()
+            };
+            let err = client
+                .resolve_model_config(
+                    &params,
+                    &empty_recipe(),
+                    &session,
+                    "custom_static_selector",
+                    Some("gpt-5.4-high"),
+                    &known_models,
+                )
+                .unwrap_err();
+            let message = err.to_string();
+            assert!(
+                message.contains(undeclared),
+                "missing original candidate name {undeclared}: {message}"
+            );
+            assert!(
+                message.contains("gpt-5.4-high"),
+                "missing available model in error: {message}"
+            );
+        }
+    }
+
+    #[cfg(feature = "aws-providers")]
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_provider_config_allows_sagemaker_unlisted_model() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let model = "my-custom-sagemaker-model";
+        let entry = providers::get_from_registry("sagemaker_tgi")
+            .await
+            .expect("sagemaker_tgi should be registered with aws-providers enabled");
+        assert!(!entry.supports_inventory_refresh());
+        assert!(entry.non_exhaustive_known_models());
+        assert!(entry
+            .metadata()
+            .known_models
+            .iter()
+            .any(|m| m.name == "sagemaker-tgi-endpoint"));
+        assert!(!entry
+            .metadata()
+            .known_models
+            .iter()
+            .any(|m| m.name == model));
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            provider: Some("sagemaker_tgi".to_string()),
+            model: Some(model.to_string()),
+            ..Default::default()
+        };
+        let (provider_name, result) = client
+            .resolve_provider_config(&params, &empty_recipe(), &session_with(parent_config()))
+            .await
+            .expect("sagemaker_tgi should allow unlisted model labels");
+
+        assert_eq!(provider_name, "sagemaker_tgi");
+        assert_eq!(result.model_name, model);
     }
 }
