@@ -2,6 +2,7 @@ import { app } from 'electron';
 import { compareVersions } from 'compare-versions';
 import { z } from 'zod';
 import { spawn } from 'child_process';
+import { randomUUID } from 'crypto';
 import * as fs from 'fs/promises';
 import { constants as fsConstants, existsSync } from 'fs';
 import * as path from 'path';
@@ -856,10 +857,16 @@ export class GitHubUpdater {
       log.info(`GitHubUpdater: Writing file to ${downloadPath}...`);
       // Writing exclusively and renaming into place never follows an entry already at either
       // path, and a crash mid-write cannot leave a truncated archive under the cached name.
-      const partialPath = `${downloadPath}.partial`;
-      await fs.rm(partialPath, { force: true });
-      await fs.writeFile(partialPath, buffer, { flag: 'wx', mode: 0o600 });
-      await fs.rename(partialPath, downloadPath);
+      // Each download gets its own partial file, so overlapping downloads of the same version
+      // cannot publish each other's unfinished writes.
+      const partialPath = `${downloadPath}.${randomUUID()}.partial`;
+      try {
+        await fs.writeFile(partialPath, buffer, { flag: 'wx', mode: 0o600 });
+        await fs.rename(partialPath, downloadPath);
+      } catch (error) {
+        await fs.rm(partialPath, { force: true });
+        throw error;
+      }
       await pruneCache(cacheDir).catch((error) =>
         log.warn('GitHubUpdater: Could not prune update cache:', error)
       );

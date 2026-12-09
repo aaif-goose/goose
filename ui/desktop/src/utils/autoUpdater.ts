@@ -35,8 +35,9 @@ let githubUpdateInfo: {
 } = {};
 
 // Both the settings button and the Restart-now notification can start an install. A second swap
-// script racing the first would move the freshly installed app aside, so only one may start.
-let githubInstallStarted = false;
+// script racing the first would move the freshly installed app aside, so later callers wait on the
+// install already under way and receive its outcome instead of starting another.
+let githubInstall: Promise<void> | null = null;
 
 // Electron stops delivering a notification's click once the object is garbage collected, so the
 // latest Restart-now notification is kept alive until the user acts on it.
@@ -679,45 +680,44 @@ async function reportFailedGithubInstall() {
   }).show();
 }
 
-async function installGithubUpdate(): Promise<void> {
-  if (githubInstallStarted) {
-    log.info('GitHub update install already started');
-    return;
+function installGithubUpdate(): Promise<void> {
+  if (!githubInstall) {
+    githubInstall = runGithubInstall().catch((error) => {
+      githubInstall = null;
+      throw error;
+    });
+  }
+  return githubInstall;
+}
+
+async function runGithubInstall(): Promise<void> {
+  log.info('Installing update from GitHub fallback...');
+
+  const downloadPath = githubUpdateInfo.downloadPath;
+  if (!downloadPath) {
+    throw new Error('Update file path not found. Please download the update first.');
   }
 
-  githubInstallStarted = true;
   try {
-    log.info('Installing update from GitHub fallback...');
+    await fs.access(downloadPath);
+  } catch {
+    throw new Error('Update file not found. Please download the update first.');
+  }
 
-    const downloadPath = githubUpdateInfo.downloadPath;
-    if (!downloadPath) {
-      throw new Error('Update file path not found. Please download the update first.');
+  trackUpdateInstallInitiated(
+    githubUpdateInfo.latestVersion || 'unknown',
+    'github-fallback',
+    'auto_swap_and_relaunch'
+  );
+
+  const result = await githubUpdater.installUpdate(downloadPath);
+  if (!result.success) {
+    const message = result.error || 'Failed to install update';
+    if (result.needsPermission) {
+      new Notification({ title: 'Update needs permission', body: message }).show();
+      throw new UpdateNeedsPermissionError(message);
     }
-
-    try {
-      await fs.access(downloadPath);
-    } catch {
-      throw new Error('Update file not found. Please download the update first.');
-    }
-
-    trackUpdateInstallInitiated(
-      githubUpdateInfo.latestVersion || 'unknown',
-      'github-fallback',
-      'auto_swap_and_relaunch'
-    );
-
-    const result = await githubUpdater.installUpdate(downloadPath);
-    if (!result.success) {
-      const message = result.error || 'Failed to install update';
-      if (result.needsPermission) {
-        new Notification({ title: 'Update needs permission', body: message }).show();
-        throw new UpdateNeedsPermissionError(message);
-      }
-      throw new Error(message);
-    }
-  } catch (error) {
-    githubInstallStarted = false;
-    throw error;
+    throw new Error(message);
   }
 
   log.info('Quitting app so the update swap can complete...');
