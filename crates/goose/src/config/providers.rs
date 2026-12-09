@@ -111,6 +111,28 @@ pub fn set_active_provider(config: &Config, name: &str, model: &str) -> Result<(
     set_provider_entry(config, name, &entry)
 }
 
+pub fn provider_is_set_up(config: &Config, name: &str) -> bool {
+    get_provider_entry(config, name).is_some_and(|entry| entry.enabled && entry.configured)
+        || get_active_provider(config).as_deref() == Some(name)
+}
+
+pub fn mark_provider_set_up(
+    config: &Config,
+    name: &str,
+    default_model: &str,
+) -> Result<(), ConfigError> {
+    let existing = get_provider_entry(config, name);
+    let entry = ProviderEntry {
+        enabled: true,
+        model: existing
+            .as_ref()
+            .map_or_else(|| default_model.to_string(), |entry| entry.model.clone()),
+        configured: true,
+        domain: existing.and_then(|entry| entry.domain),
+    };
+    set_provider_entry(config, name, &entry)
+}
+
 pub fn clear_active_provider(config: &Config) -> Result<(), ConfigError> {
     for key in [ACTIVE_PROVIDER_KEY, "GOOSE_PROVIDER", "GOOSE_MODEL"] {
         match config.delete(key) {

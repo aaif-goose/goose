@@ -724,12 +724,8 @@ impl ProviderInventoryService {
         };
         let metadata = entry.metadata().clone();
         let available = entry.inventory_configured();
-        let configured = if metadata.setup.as_ref().is_some_and(|setup| setup.acp) {
-            crate::config::get_provider_entry(Config::global(), provider_id)
-                .is_some_and(|entry| entry.enabled && entry.configured)
-        } else {
-            available
-        };
+        let configured = crate::config::provider_is_set_up(Config::global(), provider_id)
+            && (available || metadata.setup.as_ref().is_some_and(|setup| setup.acp));
         let identity = if configured {
             entry
                 .inventory_identity()
