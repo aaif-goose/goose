@@ -391,8 +391,8 @@ mod tests {
 
     #[test]
     fn cloud_provider_retains_cost() {
-        let canonical = maybe_get_canonical_model("anthropic", "claude-sonnet-4-5-20250929")
-            .expect("claude-sonnet-4.5 should resolve");
+        let canonical = maybe_get_canonical_model("anthropic", "claude-opus-4-5-20251101")
+            .expect("claude-opus-4.5 should resolve");
         assert!(canonical.cost.input.is_some());
         assert!(canonical.cost.output.is_some());
     }
