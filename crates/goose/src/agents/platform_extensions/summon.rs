@@ -1442,20 +1442,13 @@ impl SummonClient {
             .ok()
             .map(|entry| entry.metadata().default_model.as_str());
         // Providers with dynamic inventory refresh (e.g. Ollama's static known_models vs
-        // /api/tags) have non-exhaustive metadata, so pass an empty list for pass-through;
-        // static providers still validate against known_models.
-        let provider_known_models: Vec<&str> = provider_entry
+        // /api/tags) or non-exhaustive static metadata (e.g. Bedrock's bare aliases,
+        // inference profiles, and ARNs) pass through; exhaustive static providers still
+        // validate against known_models.
+        let provider_known_models = provider_entry
             .as_ref()
             .ok()
-            .filter(|entry| !entry.supports_inventory_refresh())
-            .map(|entry| {
-                entry
-                    .metadata()
-                    .known_models
-                    .iter()
-                    .map(|model| model.name.as_str())
-                    .collect()
-            })
+            .map(validation_known_models)
             .unwrap_or_default();
         let model_config = self.resolve_model_config(
             params,
@@ -1474,6 +1467,19 @@ impl SummonClient {
             .or_else(|| recipe.settings.as_ref().and_then(|s| s.max_turns))
             .or_else(|| config.get_param::<usize>("GOOSE_SUBAGENT_MAX_TURNS").ok())
             .unwrap_or_else(|| config.default_max_turns() as usize)
+    }
+}
+
+fn validation_known_models(entry: &providers::provider_registry::ProviderEntry) -> Vec<&str> {
+    if entry.supports_inventory_refresh() || entry.non_exhaustive_known_models() {
+        Vec::new()
+    } else {
+        entry
+            .metadata()
+            .known_models
+            .iter()
+            .map(|model| model.name.as_str())
+            .collect()
     }
 }
 
@@ -3257,6 +3263,169 @@ You review code."#;
 
             assert_eq!(result.model_name, "gpt-5.4");
             assert_eq!(result.thinking_effort(), Some(expected_effort));
+        }
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_non_exhaustive_static_provider_allows_unlisted_model_while_exhaustive_rejects() {
+        use crate::providers::base::{ProviderDef, ProviderDescriptor, ProviderMetadata};
+        use crate::providers::provider_registry::ProviderRegistry;
+
+        struct NonExhaustiveStaticProvider;
+        impl ProviderDescriptor for NonExhaustiveStaticProvider {
+            fn metadata() -> ProviderMetadata {
+                ProviderMetadata::new(
+                    "non_exhaustive_static",
+                    "Non-Exhaustive Static",
+                    "",
+                    "openai.gpt-5.5",
+                    vec!["openai.gpt-5.5"],
+                    "",
+                    vec![],
+                )
+            }
+        }
+        impl ProviderDef for NonExhaustiveStaticProvider {
+            type Provider = oi_kit_providers::openai::OpenAiProvider;
+            const NON_EXHAUSTIVE_KNOWN_MODELS: bool = true;
+
+            fn from_env(
+                _extensions: Vec<crate::config::ExtensionConfig>,
+                _tls_config: Option<crate::providers::api_client::TlsConfig>,
+            ) -> futures::future::BoxFuture<'static, Result<Self::Provider>> {
+                unreachable!("constructor is not used by this test")
+            }
+        }
+
+        struct ExhaustiveStaticProvider;
+        impl ProviderDescriptor for ExhaustiveStaticProvider {
+            fn metadata() -> ProviderMetadata {
+                ProviderMetadata::new(
+                    "exhaustive_static",
+                    "Exhaustive Static",
+                    "",
+                    "openai.gpt-5.5",
+                    vec!["openai.gpt-5.5"],
+                    "",
+                    vec![],
+                )
+            }
+        }
+        impl ProviderDef for ExhaustiveStaticProvider {
+            type Provider = oi_kit_providers::openai::OpenAiProvider;
+
+            fn from_env(
+                _extensions: Vec<crate::config::ExtensionConfig>,
+                _tls_config: Option<crate::providers::api_client::TlsConfig>,
+            ) -> futures::future::BoxFuture<'static, Result<Self::Provider>> {
+                unreachable!("constructor is not used by this test")
+            }
+        }
+
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let mut registry = ProviderRegistry::new(None);
+        registry.register::<NonExhaustiveStaticProvider>(false);
+        registry.register::<ExhaustiveStaticProvider>(false);
+
+        let non_exhaustive_models =
+            validation_known_models(&registry.entries["non_exhaustive_static"]);
+        assert!(non_exhaustive_models.is_empty());
+
+        let exhaustive_models = validation_known_models(&registry.entries["exhaustive_static"]);
+        assert_eq!(exhaustive_models, vec!["openai.gpt-5.5"]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            model: Some("gpt-5.5".to_string()),
+            ..Default::default()
+        };
+
+        let allowed = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                "non_exhaustive_static",
+                Some("openai.gpt-5.5"),
+                &non_exhaustive_models,
+            )
+            .expect("non-exhaustive static provider should pass through unlisted aliases");
+        assert_eq!(allowed.model_name, "gpt-5.5");
+
+        let err = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                "exhaustive_static",
+                Some("openai.gpt-5.5"),
+                &exhaustive_models,
+            )
+            .unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("gpt-5.5"), "missing model name: {message}");
+        assert!(
+            message.contains("openai.gpt-5.5"),
+            "missing available model in error: {message}"
+        );
+    }
+
+    #[cfg(feature = "aws-providers")]
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_provider_config_allows_bedrock_bare_model_alias() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let entry = providers::get_from_registry("aws_bedrock")
+            .await
+            .expect("aws_bedrock should be registered with aws-providers enabled");
+        assert!(!entry.supports_inventory_refresh());
+        assert!(entry.non_exhaustive_known_models());
+        assert!(entry
+            .metadata()
+            .known_models
+            .iter()
+            .any(|m| m.name == "openai.gpt-5.5"));
+        assert!(!entry
+            .metadata()
+            .known_models
+            .iter()
+            .any(|m| m.name == "gpt-5.5"));
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        for (requested, expected_effort) in [
+            ("gpt-5.5", None),
+            (
+                "gpt-5.5-high",
+                Some(oi_kit_providers::thinking::ThinkingEffort::High),
+            ),
+        ] {
+            let params = DelegateParams {
+                provider: Some("aws_bedrock".to_string()),
+                model: Some(requested.to_string()),
+                ..Default::default()
+            };
+            let (provider_name, result) = client
+                .resolve_provider_config(&params, &empty_recipe(), &session_with(parent_config()))
+                .await
+                .expect("Bedrock should allow bare GPT aliases outside static known_models");
+
+            assert_eq!(provider_name, "aws_bedrock");
+            assert_eq!(result.model_name, "gpt-5.5");
+            assert_eq!(result.thinking_effort(), expected_effort);
         }
     }
 }

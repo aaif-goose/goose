@@ -36,6 +36,7 @@ pub struct ProviderEntry {
     toolshim: bool,
     session_bound: bool,
     runs_own_tool_loop: bool,
+    non_exhaustive_known_models: bool,
 }
 
 impl ProviderEntry {
@@ -57,6 +58,10 @@ impl ProviderEntry {
 
     pub fn supports_inventory_refresh(&self) -> bool {
         self.supports_inventory_refresh
+    }
+
+    pub fn non_exhaustive_known_models(&self) -> bool {
+        self.non_exhaustive_known_models
     }
 
     pub fn inventory_identity(&self) -> Result<InventoryIdentityInput> {
@@ -177,6 +182,7 @@ impl ProviderRegistry {
                 toolshim: false,
                 session_bound: F::SESSION_BOUND,
                 runs_own_tool_loop: F::RUNS_OWN_TOOL_LOOP,
+                non_exhaustive_known_models: F::NON_EXHAUSTIVE_KNOWN_MODELS,
             },
         );
     }
@@ -345,6 +351,7 @@ impl ProviderRegistry {
                 toolshim: config.toolshim,
                 session_bound: false,
                 runs_own_tool_loop: false,
+                non_exhaustive_known_models: false,
             },
         );
     }
