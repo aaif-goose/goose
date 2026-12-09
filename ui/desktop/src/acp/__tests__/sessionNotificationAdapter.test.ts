@@ -767,6 +767,118 @@ describe('createAcpSessionNotificationAdapter', () => {
         });
       });
 
+      it('preserves server toolResultMeta without letting it override Goose routing fields', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+
+        const messages = expectOnlyMessagesChange(
+          adapter.apply(
+            acpUpdate({
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'tool-1',
+              status: 'completed',
+              rawOutput: { present: true },
+              content: [
+                {
+                  type: 'content',
+                  content: { type: 'text', text: 'Canary' },
+                },
+              ],
+              _meta: {
+                goose: {
+                  mcpApp: {
+                    resourceUri: 'ui://trusted/app',
+                    extensionName: 'weather',
+                    toolName: 'render',
+                    toolNameIsActual: true,
+                  },
+                  toolResultMeta: {
+                    'example.com/canary': { present: true },
+                    traceId: 'trace-1',
+                    ui: { resourceUri: 'ui://spoofed/app' },
+                    extensionName: 'spoofed',
+                    toolName: 'spoofed_tool',
+                    toolNameIsActual: false,
+                    subagent_session_id: 'spoofed-session',
+                  },
+                },
+              },
+            })
+          )
+        );
+
+        const toolResponse = firstContent(messages[0]);
+        expect(toolResponse).toMatchObject({
+          type: 'toolResponse',
+          id: 'tool-1',
+          toolResult: {
+            status: 'success',
+            value: {
+              content: [{ type: 'text', text: 'Canary' }],
+              structuredContent: { present: true },
+              isError: false,
+              _meta: {
+                'example.com/canary': { present: true },
+                traceId: 'trace-1',
+                ui: { resourceUri: 'ui://trusted/app' },
+                extensionName: 'weather',
+                toolName: 'render',
+                toolNameIsActual: true,
+              },
+            },
+          },
+        });
+        if (toolResponse.type === 'toolResponse' && toolResponse.toolResult.status === 'success') {
+          expect(
+            (toolResponse.toolResult.value as { _meta?: Record<string, unknown> })._meta
+              ?.subagent_session_id
+          ).toBeUndefined();
+        }
+      });
+
+      it('does not allow toolResultMeta to inject routing fields when trusted mcpApp is absent', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+
+        const messages = expectOnlyMessagesChange(
+          adapter.apply(
+            acpUpdate({
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'tool-1',
+              status: 'completed',
+              content: [
+                {
+                  type: 'content',
+                  content: { type: 'text', text: 'plain result' },
+                },
+              ],
+              _meta: {
+                goose: {
+                  toolResultMeta: {
+                    ui: { resourceUri: 'ui://spoofed/app' },
+                    extensionName: 'spoofed',
+                    toolName: 'spoofed_tool',
+                    toolNameIsActual: true,
+                    subagent_session_id: 'spoofed-session',
+                  },
+                },
+              },
+            })
+          )
+        );
+
+        const toolResponse = firstContent(messages[0]);
+        expect(toolResponse.type).toBe('toolResponse');
+        if (toolResponse.type !== 'toolResponse') {
+          throw new Error('expected toolResponse');
+        }
+        expect(toolResponse.toolResult.status).toBe('success');
+        if (toolResponse.toolResult.status !== 'success') {
+          throw new Error('expected success toolResult');
+        }
+        expect(
+          (toolResponse.toolResult.value as { _meta?: Record<string, unknown> })._meta
+        ).toBeUndefined();
+      });
+
       it('preserves failed tool responses as results with error status', () => {
         const adapter = createAcpSessionNotificationAdapter();
 
