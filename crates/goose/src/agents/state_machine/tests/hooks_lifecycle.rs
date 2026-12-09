@@ -154,6 +154,39 @@ async fn stop_hooks_allow_block_and_skip_non_stop_exits() -> Result<()> {
 }
 
 #[tokio::test]
+async fn stop_hooks_do_not_fire_when_response_recovery_exhausts() -> Result<()> {
+    let thinking_blocked = HookTestEnv::new("Stop", LOG_AND_BLOCK_SCRIPT);
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline
+        .with_hook_manager(thinking_blocked.hook_manager())
+        .with_stop_hook_block_cap(2);
+    api.on("keep thinking").reasoning("just thinking");
+
+    let result = pipeline.run(["keep thinking"]).await?;
+    assert_eq!(api.call_count(), 4);
+    assert_eq!(thinking_blocked.invocations(), 0);
+    result.assert_message(
+        -1,
+        Agent,
+        "The model finished thinking but did not produce an answer",
+    );
+
+    let empty_blocked = HookTestEnv::new("Stop", LOG_AND_BLOCK_SCRIPT);
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline
+        .with_hook_manager(empty_blocked.hook_manager())
+        .with_stop_hook_block_cap(2);
+    api.on("stay silent").reply("");
+
+    let result = pipeline.run(["stay silent"]).await?;
+    assert_eq!(api.call_count(), 4);
+    assert_eq!(empty_blocked.invocations(), 0);
+    result.assert_message(-1, Agent, "The model returned an empty response");
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn stop_hook_receives_complete_user_visible_assistant_response() -> Result<()> {
     let same_id = HookTestEnv::new("Stop", RECORD_AND_ALLOW_SCRIPT);
     let (pipeline, api) = test_pipeline().await?;
