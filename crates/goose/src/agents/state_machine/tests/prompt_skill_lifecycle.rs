@@ -27,8 +27,13 @@ async fn prompt_and_skill_lifecycle() -> Result<()> {
     api.on("result: 1").reply("nested work complete");
     pipeline.run(["work in nested"]).await?;
     let calls = api.calls();
+    // Subdirectory hints ride as agent-visible conversation carriers (#10330):
+    // the system prompt stays byte-stable for KV prompt caching, and the
+    // nested instructions reach the model as an agent-only message on the
+    // request that follows the tool result.
     assert!(!calls[calls.len() - 2].system_contains("NESTED_PROJECT_INSTRUCTION"));
-    assert!(calls[calls.len() - 1].system_contains("NESTED_PROJECT_INSTRUCTION"));
+    assert!(!calls[calls.len() - 1].system_contains("NESTED_PROJECT_INSTRUCTION"));
+    assert!(calls[calls.len() - 1].input_contains("NESTED_PROJECT_INSTRUCTION"));
 
     api.on("Please summarize the conversation history")
         .reply("summary");
@@ -37,7 +42,10 @@ async fn prompt_and_skill_lifecycle() -> Result<()> {
     pipeline.run(["after compaction"]).await?;
     let after_compaction = api.calls().pop().unwrap();
     assert!(after_compaction.system_contains("ROOT_PROJECT_INSTRUCTION"));
+    // The nested carrier was archived with the compacted history, and the
+    // operation-note dedup means it is not re-injected after compaction.
     assert!(!after_compaction.system_contains("NESTED_PROJECT_INSTRUCTION"));
+    assert!(!after_compaction.input_contains("NESTED_PROJECT_INSTRUCTION"));
 
     let skill_dir = pipeline.working_dir().join(".agents/skills/review");
     std::fs::create_dir_all(&skill_dir)?;
