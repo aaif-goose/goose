@@ -4418,9 +4418,6 @@
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Désactivé - Pas de réflexion approfondie"
   },
-  "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "Activé"
-  },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Niveau de réflexion"
   },

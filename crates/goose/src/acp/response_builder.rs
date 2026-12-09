@@ -304,18 +304,15 @@ pub(super) async fn provider_thinking_effort_support(
 }
 
 fn responses_effort_support(efforts: Vec<ResponsesReasoningEffort>) -> ThinkingEffortSupport {
-    let binary = efforts.len() == 2 && efforts.contains(&ResponsesReasoningEffort::None);
     let values = efforts
         .into_iter()
         .map(|effort| {
             let effort = ThinkingEffort::from(effort);
             let value = effort.to_string();
-            let label = match (binary, effort) {
-                (true, ThinkingEffort::Off) => "Off".to_string(),
-                (true, _) => "On".to_string(),
-                (false, _) => value.clone(),
-            };
-            ThinkingEffortOption { value, label }
+            ThinkingEffortOption {
+                label: value.clone(),
+                value,
+            }
         })
         .collect::<Vec<_>>();
     if values.is_empty() {
@@ -637,10 +634,10 @@ mod tests {
     }
 
     #[test]
-    fn binary_responses_effort_uses_off_and_on_labels() {
+    fn responses_effort_preserves_off_and_high_labels() {
         let support = responses_effort_support(vec![
             ResponsesReasoningEffort::None,
-            ResponsesReasoningEffort::Medium,
+            ResponsesReasoningEffort::High,
         ]);
         let ThinkingEffortSupport::Options(capability) = support else {
             panic!("expected reasoning effort options");
@@ -650,7 +647,7 @@ mod tests {
             .iter()
             .map(|option| (option.value.as_str(), option.label.as_str()))
             .collect();
-        assert_eq!(choices, [("off", "Off"), ("medium", "On")]);
+        assert_eq!(choices, [("off", "off"), ("high", "high")]);
     }
 
     fn model_selection(current: &str, models: &[&str]) -> ModelSelection {

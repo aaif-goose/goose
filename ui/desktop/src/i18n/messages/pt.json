@@ -4418,9 +4418,6 @@
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Desligado - Sem raciocínio prolongado"
   },
-  "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "Ativado"
-  },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Nível de Raciocínio"
   },

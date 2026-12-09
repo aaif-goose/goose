@@ -584,11 +584,11 @@ model entry. Explicit values take precedence over discovery.
 ```
 
 Use the Open Responses values `none`, `low`, `medium`, `high`, and `xhigh`.
-Goose displays `none` as Off and `xhigh` as Max. Include `none` only if the
-model supports turning reasoning off. If `none` and a single enabled level
-are advertised, the selector displays Off and On and sends those effort
-values. Custom Responses providers can opt
-into summaries and encrypted reasoning through model `request_params`.
+goose displays `none` as Off and `xhigh` as Max. Include `none` only if the
+model supports turning reasoning off. A model advertising `none` and `high`
+offers Off and High, sending the corresponding `reasoning.effort` value.
+Custom Responses providers can opt into summaries and encrypted reasoning
+through model `request_params`.
 
 ### Custom Model Prices
 

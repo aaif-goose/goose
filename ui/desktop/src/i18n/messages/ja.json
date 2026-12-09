@@ -4418,9 +4418,6 @@
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "オフ - 拡張思考なし"
   },
-  "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "オン"
-  },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "思考レベル"
   },

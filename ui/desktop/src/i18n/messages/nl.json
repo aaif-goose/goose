@@ -4613,9 +4613,6 @@
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Uit - Niet extra nadenken"
   },
-  "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "Aan"
-  },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Hoe diep nadenken"
   },

@@ -4418,9 +4418,6 @@
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Выкл. - без расширенного размышления"
   },
-  "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "Вкл."
-  },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Уровень размышления"
   },

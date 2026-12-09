@@ -4418,9 +4418,6 @@
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Aus - Kein erweitertes Nachdenken"
   },
-  "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "An"
-  },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Denkstufe"
   },

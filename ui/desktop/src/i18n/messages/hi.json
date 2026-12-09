@@ -4418,9 +4418,6 @@
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "बंद - कोई विस्तारित सोच नहीं"
   },
-  "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "चालू"
-  },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "सोच का स्तर"
   },

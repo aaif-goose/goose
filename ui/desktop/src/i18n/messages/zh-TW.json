@@ -4418,9 +4418,6 @@
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "關閉 - 不進行延伸思考"
   },
-  "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "開啟"
-  },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "思考層級"
   },

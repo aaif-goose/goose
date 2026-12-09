@@ -4418,9 +4418,6 @@
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Mati - Tanpa pemikiran lanjutan"
   },
-  "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "Aktif"
-  },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Tingkat Pemikiran"
   },

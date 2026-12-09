@@ -4418,9 +4418,6 @@
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "끔 — 확장 추론 없음"
   },
-  "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "켜짐"
-  },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "추론 수준"
   },

@@ -4418,9 +4418,6 @@
   "switchModelModal.thinkingEffortOff": {
     "defaultMessage": "Tắt - Không có suy nghĩ mở rộng"
   },
-  "switchModelModal.thinkingEffortOn": {
-    "defaultMessage": "Bật"
-  },
   "switchModelModal.thinkingLevel": {
     "defaultMessage": "Mức độ suy nghĩ"
   },

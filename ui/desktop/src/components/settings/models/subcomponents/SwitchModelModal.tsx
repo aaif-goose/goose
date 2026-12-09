@@ -37,10 +37,6 @@ const i18n = defineMessages({
     id: 'switchModelModal.thinkingEffortOff',
     defaultMessage: 'Off - No extended thinking',
   },
-  thinkingEffortOn: {
-    id: 'switchModelModal.thinkingEffortOn',
-    defaultMessage: 'On',
-  },
   thinkingLevelLow: {
     id: 'switchModelModal.thinkingLevelLow',
     defaultMessage: 'Low - Better latency, lighter reasoning',
@@ -319,16 +315,10 @@ export const SwitchModelModal = ({
   const [modelEfforts, setModelEfforts] = useState<string[] | null>(null);
 
   const modelReasoning = selectedModelReasoning ?? selectedPredefinedModel?.reasoning;
-  const binaryEffort = modelEfforts?.length === 2 && modelEfforts.includes('off');
   const effortOptions =
     modelEfforts === null
       ? THINKING_EFFORT_OPTIONS
-      : THINKING_EFFORT_OPTIONS.filter((option) => modelEfforts.includes(option.value)).map(
-          (option) =>
-            binaryEffort && option.value !== 'off'
-              ? { ...option, label: intl.formatMessage(i18n.thinkingEffortOn) }
-              : option
-        );
+      : THINKING_EFFORT_OPTIONS.filter((option) => modelEfforts.includes(option.value));
   const showThinkingControl =
     modelEfforts === null ? modelReasoning === true : effortOptions.length > 0;
   const selectedEffort =
