@@ -1368,16 +1368,21 @@ impl SummonClient {
                 )
             })?;
 
-        if from_params
-            && !provider_known_models.is_empty()
-            && !provider_known_models.contains(&model.as_str())
-        {
-            anyhow::bail!(
-                "Model '{}' is not served by provider '{}'. Available models: {}",
-                model,
-                provider_name,
-                provider_known_models.join(", ")
-            );
+        if from_params && !provider_known_models.is_empty() {
+            let candidate_model =
+                if provider_name == oi_kit_providers::azure_foundry::AZURE_FOUNDRY_PROVIDER_NAME {
+                    model.clone()
+                } else {
+                    oi_kit_providers::model::ModelConfig::new(&model).model_name
+                };
+            if !provider_known_models.contains(&candidate_model.as_str()) {
+                anyhow::bail!(
+                    "Model '{}' is not served by provider '{}'. Available models: {}",
+                    model,
+                    provider_name,
+                    provider_known_models.join(", ")
+                );
+            }
         }
 
         let parent = session.model_config.as_ref();
@@ -1436,9 +1441,13 @@ impl SummonClient {
             .as_ref()
             .ok()
             .map(|entry| entry.metadata().default_model.as_str());
+        // Providers with dynamic inventory refresh (e.g. Ollama's static known_models vs
+        // /api/tags) have non-exhaustive metadata, so pass an empty list for pass-through;
+        // static providers still validate against known_models.
         let provider_known_models: Vec<&str> = provider_entry
             .as_ref()
             .ok()
+            .filter(|entry| !entry.supports_inventory_refresh())
             .map(|entry| {
                 entry
                     .metadata()
@@ -3150,8 +3159,8 @@ You review code."#;
 
         let client = SummonClient::new(create_test_context()).unwrap();
         let params = DelegateParams {
-            provider: Some(PROVIDER.to_string()),
-            model: Some("not-an-anthropic-model".to_string()),
+            provider: Some("chatgpt_codex".to_string()),
+            model: Some("not-a-codex-model".to_string()),
             ..Default::default()
         };
         let error = client
@@ -3161,13 +3170,93 @@ You review code."#;
         let message = error.to_string();
 
         assert!(
-            message.contains("not-an-anthropic-model"),
+            message.contains("not-a-codex-model"),
             "missing model name: {message}"
         );
-        assert!(message.contains(PROVIDER), "missing provider: {message}");
         assert!(
-            message.contains(OVERRIDE_MODEL),
+            message.contains("chatgpt_codex"),
+            "missing provider: {message}"
+        );
+        assert!(
+            message.contains("gpt-5.4"),
             "missing served model in error: {message}"
         );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_provider_config_allows_unlisted_model_for_dynamic_inventory_provider() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            provider: Some("ollama".to_string()),
+            model: Some("qwen3:8b".to_string()),
+            ..Default::default()
+        };
+        let (provider_name, result) = client
+            .resolve_provider_config(&params, &empty_recipe(), &session_with(parent_config()))
+            .await
+            .expect("dynamic inventory provider should allow models outside static known_models");
+
+        assert_eq!(provider_name, "ollama");
+        assert_eq!(result.model_name, "qwen3:8b");
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_model_config_accepts_reasoning_effort_selector_override() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let session = crate::session::Session {
+            provider_name: Some("openai".to_string()),
+            model_config: Some(oi_kit_providers::model::ModelConfig::new("gpt-5.4")),
+            ..Default::default()
+        };
+
+        for (requested, expected_effort) in [
+            (
+                "gpt-5.4-low",
+                oi_kit_providers::thinking::ThinkingEffort::Low,
+            ),
+            (
+                "gpt-5.4-high",
+                oi_kit_providers::thinking::ThinkingEffort::High,
+            ),
+            (
+                "gpt-5.4-xhigh",
+                oi_kit_providers::thinking::ThinkingEffort::Max,
+            ),
+        ] {
+            let params = DelegateParams {
+                model: Some(requested.to_string()),
+                ..Default::default()
+            };
+            let result = client
+                .resolve_model_config(
+                    &params,
+                    &empty_recipe(),
+                    &session,
+                    "openai",
+                    None,
+                    &["gpt-5.4"],
+                )
+                .expect("reasoning-effort selector should normalize before known_models check");
+
+            assert_eq!(result.model_name, "gpt-5.4");
+            assert_eq!(result.thinking_effort(), Some(expected_effort));
+        }
     }
 }
