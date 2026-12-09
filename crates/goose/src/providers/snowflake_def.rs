@@ -36,6 +36,8 @@ impl ProviderDescriptor for SnowflakeProviderDef {
 impl ProviderDef for SnowflakeProviderDef {
     type Provider = SnowflakeProvider;
 
+    const NON_EXHAUSTIVE_KNOWN_MODELS: bool = true;
+
     fn from_env(
         _extensions: Vec<ExtensionConfig>,
         tls_config: Option<TlsConfig>,

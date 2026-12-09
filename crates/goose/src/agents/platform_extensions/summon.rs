@@ -3780,4 +3780,47 @@ You review code."#;
         assert_eq!(provider_name, "sagemaker_tgi");
         assert_eq!(result.model_name, model);
     }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_provider_config_allows_snowflake_unlisted_model() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let model = "openai-gpt-5";
+        let entry = providers::get_from_registry("snowflake")
+            .await
+            .expect("snowflake should be registered");
+        assert!(!entry.supports_inventory_refresh());
+        assert!(entry.non_exhaustive_known_models());
+        assert!(entry
+            .metadata()
+            .known_models
+            .iter()
+            .any(|m| m.name == "claude-sonnet-4-5"));
+        assert!(!entry
+            .metadata()
+            .known_models
+            .iter()
+            .any(|m| m.name == model));
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            provider: Some("snowflake".to_string()),
+            model: Some(model.to_string()),
+            ..Default::default()
+        };
+        let (provider_name, result) = client
+            .resolve_provider_config(&params, &empty_recipe(), &session_with(parent_config()))
+            .await
+            .expect("snowflake should allow unlisted models");
+
+        assert_eq!(provider_name, "snowflake");
+        assert_eq!(result.model_name, model);
+    }
 }
