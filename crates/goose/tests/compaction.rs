@@ -194,6 +194,7 @@ impl goose::providers::base::ProviderDescriptor for MockCompactionProvider {
             setup: None,
             deprecated: None,
             catalog_provider_id: None,
+            featured: false,
         }
     }
 }

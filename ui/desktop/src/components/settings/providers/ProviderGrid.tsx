@@ -250,7 +250,7 @@ function ProviderCards({
             provider.metadata.display_name.toLowerCase().includes(query) ||
             provider.metadata.description.toLowerCase().includes(query)
         )
-      : sortedProviders;
+      : sortedProviders.filter((provider) => provider.featured || provider.is_configured);
     const cards = filteredProviders.map((provider) => (
       <ProviderCard
         key={provider.name}

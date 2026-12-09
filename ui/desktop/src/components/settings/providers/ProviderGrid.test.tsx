@@ -12,6 +12,7 @@ const provider = (name: string, displayName: string, overrides = {}): ProviderDe
   visible_in_setup: true,
   deprecated: false,
   provider_type: 'Builtin',
+  featured: false,
   uses_acp: false,
   metadata: {
     name,
@@ -44,7 +45,7 @@ vi.mock('./modal/ProviderConfigurationModal', () => ({
 vi.mock('../models/subcomponents/SwitchModelModal', () => ({ SwitchModelModal: () => null }));
 
 describe('ProviderGrid', () => {
-  it('offers catalog providers in search results only and sets them up from backend details', async () => {
+  it('lists featured and configured providers and finds the rest, catalog included, through search', async () => {
     const acme = provider('catalog_acme', 'Acme AI', { provider_type: 'Catalog' });
     const alreadySetUp = provider('catalog_zenith', 'Zenith AI', { provider_type: 'Catalog' });
     acp.acpListCatalogProviderDetails.mockResolvedValue([acme, alreadySetUp]);
@@ -60,7 +61,11 @@ describe('ProviderGrid', () => {
     const user = userEvent.setup();
     render(
       <ProviderGrid
-        providers={[provider('openai', 'OpenAI'), { ...alreadySetUp, is_configured: true }]}
+        providers={[
+          provider('openai', 'OpenAI', { featured: true }),
+          provider('fairway', 'Fairway AI'),
+          { ...alreadySetUp, is_configured: true },
+        ]}
         isOnboarding={false}
         refreshProviders={vi.fn()}
         setView={vi.fn()}
@@ -70,10 +75,13 @@ describe('ProviderGrid', () => {
 
     await vi.waitFor(() => expect(acp.acpListCatalogProviderDetails).toHaveBeenCalled());
     expect(screen.getByTestId('provider-card-openai')).toBeInTheDocument();
+    expect(screen.getByTestId('provider-card-catalog_zenith')).toBeInTheDocument();
+    expect(screen.queryByTestId('provider-card-fairway')).not.toBeInTheDocument();
     expect(screen.queryByTestId('provider-card-catalog_acme')).not.toBeInTheDocument();
 
     await user.type(screen.getByTestId('provider-search-input'), 'ai');
     expect(screen.getByTestId('provider-card-openai')).toBeInTheDocument();
+    expect(screen.getByTestId('provider-card-fairway')).toBeInTheDocument();
     expect(screen.getAllByTestId('provider-card-catalog_zenith')).toHaveLength(1);
 
     await user.click(await screen.findByTestId('provider-card-catalog_acme'));

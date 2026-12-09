@@ -240,6 +240,7 @@ pub fn create_custom_provider(
         preserves_thinking,
         emit_clear_thinking: false,
         reasoning_format: Default::default(),
+        featured: false,
         setup: None,
     };
 
@@ -363,6 +364,7 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()> 
             preserves_thinking,
             emit_clear_thinking: existing_config.emit_clear_thinking,
             reasoning_format: existing_config.reasoning_format,
+            featured: existing_config.featured,
             setup: existing_config.setup,
         };
 
@@ -703,6 +705,7 @@ mod tests {
             preserves_thinking: true,
             emit_clear_thinking: false,
             reasoning_format: Default::default(),
+            featured: false,
             setup: None,
         }
     }

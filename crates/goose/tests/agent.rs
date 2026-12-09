@@ -496,6 +496,7 @@ mod tests {
                     setup: None,
                     deprecated: None,
                     catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }
@@ -663,6 +664,7 @@ mod tests {
                     setup: None,
                     deprecated: None,
                     catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }
@@ -1017,6 +1019,7 @@ mod tests {
                     setup: None,
                     deprecated: None,
                     catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }
@@ -1293,6 +1296,7 @@ mod tests {
                     setup: None,
                     deprecated: None,
                     catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }
@@ -1493,6 +1497,7 @@ mod tests {
                     setup: None,
                     deprecated: None,
                     catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }
@@ -1660,6 +1665,7 @@ mod tests {
                     setup: None,
                     deprecated: None,
                     catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }
@@ -2339,6 +2345,7 @@ mod tests {
                     setup: None,
                     deprecated: None,
                     catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }
@@ -2411,6 +2418,7 @@ mod tests {
                     setup: None,
                     deprecated: None,
                     catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }

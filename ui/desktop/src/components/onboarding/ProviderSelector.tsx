@@ -85,9 +85,7 @@ export default function ProviderSelector({
   const options: ProviderOption[] = useMemo(() => {
     return [...providerList]
       .sort((a, b) => {
-        const aPreferred = a.provider_type === 'Preferred' ? 0 : 1;
-        const bPreferred = b.provider_type === 'Preferred' ? 0 : 1;
-        if (aPreferred !== bPreferred) return aPreferred - bPreferred;
+        if (a.featured !== b.featured) return Number(b.featured) - Number(a.featured);
         return a.metadata.display_name.localeCompare(b.metadata.display_name);
       })
       .map((provider) => ({

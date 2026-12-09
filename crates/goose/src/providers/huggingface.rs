@@ -590,6 +590,7 @@ mod tests {
             preserves_thinking: true,
             emit_clear_thinking: false,
             reasoning_format: Default::default(),
+            featured: false,
             setup: None,
         }
     }

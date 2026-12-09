@@ -76,9 +76,9 @@ fn init_registry() -> RwLock<ProviderRegistry> {
             Some(registrations::azure_foundry_inventory()),
         );
         #[cfg(feature = "aws-providers")]
-        registry.register::<BedrockProvider>(false);
+        registry.register::<BedrockProvider>(true);
         #[cfg(feature = "local-inference")]
-        registry.register::<LocalInferenceProvider>(false);
+        registry.register::<LocalInferenceProvider>(true);
         registry.register_with_inventory::<ChatGptCodexProvider>(
             true,
             Some(registrations::chatgpt_codex_inventory()),
@@ -87,7 +87,7 @@ fn init_registry() -> RwLock<ProviderRegistry> {
             false,
             Some(registrations::claude_acp_inventory()),
         );
-        registry.register::<ClaudeCodeProvider>(true);
+        registry.register::<ClaudeCodeProvider>(false);
         registry.register_with_inventory::<CodexAcpProvider>(
             false,
             Some(registrations::codex_acp_inventory()),
@@ -96,7 +96,7 @@ fn init_registry() -> RwLock<ProviderRegistry> {
             false,
             Some(registrations::copilot_acp_inventory()),
         );
-        registry.register::<CodexProvider>(true);
+        registry.register::<CodexProvider>(false);
         registry.register_with_inventory::<CursorAgentProvider>(
             false,
             Some(registrations::refresh_only()),
@@ -119,7 +119,7 @@ fn init_registry() -> RwLock<ProviderRegistry> {
             Some(registrations::gemini_oauth_inventory()),
         );
         registry.register_with_inventory::<GithubCopilotProvider>(
-            false,
+            true,
             Some(registrations::refresh_only()),
         );
         registry.register::<GondolaProvider>(false);
@@ -132,7 +132,7 @@ fn init_registry() -> RwLock<ProviderRegistry> {
             Some(registrations::huggingface_inventory()),
         );
         registry.register_with_inventory::<KimiCodeProvider>(
-            true,
+            false,
             Some(registrations::kimi_code_inventory()),
         );
         registry.register_with_inventory::<LiteLLMProvider>(
@@ -148,9 +148,9 @@ fn init_registry() -> RwLock<ProviderRegistry> {
             })),
         );
         registry
-            .register_with_inventory::<NanoGptProvider>(true, Some(registrations::refresh_only()));
+            .register_with_inventory::<NanoGptProvider>(false, Some(registrations::refresh_only()));
         registry.register_with_inventory::<MuseCodeProviderDef>(
-            true,
+            false,
             Some(registrations::muse_code_inventory()),
         );
         registry.register_with_inventory::<OllamaProviderDef>(
@@ -335,13 +335,28 @@ mod tests {
     use std::fs;
 
     #[tokio::test]
+    async fn featured_providers_stay_a_short_list() {
+        let featured: Vec<String> = providers()
+            .await
+            .into_iter()
+            .filter(|(metadata, _)| metadata.featured)
+            .map(|(metadata, _)| metadata.name)
+            .collect();
+
+        assert!(
+            featured.len() <= 14,
+            "setup shows every featured provider at once; check with a maintainer before featuring another: {featured:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn test_huggingface_provider_registry_wiring() {
         let huggingface = get_from_registry("huggingface")
             .await
             .expect("huggingface provider should be registered");
         let meta = huggingface.metadata();
 
-        assert_eq!(huggingface.provider_type(), ProviderType::Preferred);
+        assert!(meta.featured);
         assert_eq!(meta.display_name, "Hugging Face");
         assert_eq!(meta.default_model, "Qwen/Qwen3-Coder-480B-A35B-Instruct");
         assert!(meta

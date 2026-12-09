@@ -48,6 +48,7 @@ function providerEntryToDetails(entry: ProviderInventoryEntryDto): ProviderDetai
     deprecated: entry.deprecated,
     replacement: entry.replacement ?? null,
     provider_type: entry.providerType as ProviderDetails['provider_type'],
+    featured: entry.featured,
     uses_acp: entry.acp ?? false,
     metadata: {
       name: entry.providerId,
@@ -212,6 +213,7 @@ export async function acpListCatalogProviderDetails(): Promise<ProviderDetails[]
       visible_in_setup: true,
       deprecated: false,
       provider_type: 'Catalog',
+      featured: false,
       uses_acp: false,
       metadata: {
         name,

@@ -37,7 +37,7 @@ use std::io::{IsTerminal, Write};
 // useful for light themes where there is no discernible colour contrast between
 // cursor-selected and cursor-unselected items.
 const MULTISELECT_VISIBILITY_HINT: &str = "<";
-const MAX_PROVIDER_ROWS: usize = 10;
+const MAX_SEARCH_RESULT_ROWS: usize = 10;
 const SHOW_CURSOR: &[u8] = b"\x1b[?25h";
 
 type ProviderItem = (String, String, String);
@@ -60,17 +60,6 @@ fn provider_choice_items(items: &[ProviderItem]) -> Vec<(ProviderChoice, String,
             )
         })
         .collect()
-}
-
-fn move_selected_item_into_view<T>(
-    items: &mut Vec<T>,
-    selected_index: Option<usize>,
-    visible_rows: usize,
-) {
-    if let Some(index) = selected_index.filter(|&index| index >= visible_rows) {
-        let selected = items.remove(index);
-        items.insert(0, selected);
-    }
 }
 
 fn fuzzy_filter_provider_items(items: &[ProviderItem], query: &str) -> Vec<ProviderItem> {
@@ -124,7 +113,7 @@ fn search_provider_dialog(provider_items: &[ProviderItem]) -> anyhow::Result<Str
 
         match cliclack::select("Which model provider should we use?")
             .items(&items)
-            .max_rows(MAX_PROVIDER_ROWS)
+            .max_rows(MAX_SEARCH_RESULT_ROWS)
             .interact()?
         {
             ProviderChoice::SearchAgain => continue,
@@ -844,26 +833,7 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
     });
 
     available_providers.sort_by(|a, b| a.0.display_name.cmp(&b.0.display_name));
-    available_providers.sort_by_key(|(_, provider_type)| *provider_type != ProviderType::Preferred);
 
-    // Get current default provider if it exists
-    let current_provider_index = current_provider.as_ref().and_then(|current_provider| {
-        available_providers
-            .iter()
-            .position(|(provider, _)| &provider.name == current_provider)
-    });
-    let visible_provider_rows = if available_providers.len() > MAX_PROVIDER_ROWS {
-        MAX_PROVIDER_ROWS - 1
-    } else {
-        MAX_PROVIDER_ROWS
-    };
-    move_selected_item_into_view(
-        &mut available_providers,
-        current_provider_index,
-        visible_provider_rows,
-    );
-
-    // Create selection items from provider metadata
     let provider_items: Vec<ProviderItem> = available_providers
         .iter()
         .map(|(p, _)| {
@@ -889,49 +859,42 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
         })
         .unwrap_or_default();
 
-    // cliclack 0.5.5 does not reset its private list offset when filtering a
-    // paginated select, so use a separate fuzzy-search step for long lists.
-    let provider_name = if provider_items.len() > MAX_PROVIDER_ROWS {
-        let mut paginated_items = provider_choice_items(&provider_items);
-        paginated_items.insert(
-            MAX_PROVIDER_ROWS - 1,
-            (
-                ProviderChoice::Search,
-                "Search all providers...".to_string(),
-                "Filter the complete provider list".to_string(),
-            ),
-        );
+    let mut listed_items: Vec<_> = available_providers
+        .iter()
+        .zip(provider_choice_items(&provider_items))
+        .filter(|((provider, _), _)| provider.featured || provider.name == default_provider)
+        .map(|(_, item)| item)
+        .collect();
+    listed_items.push((
+        ProviderChoice::Search,
+        "Search all providers...".to_string(),
+        "Filter the complete provider list".to_string(),
+    ));
 
-        match cliclack::select("Which model provider should we use?")
-            .initial_value(ProviderChoice::Provider(default_provider.clone()))
-            .items(&paginated_items)
-            .max_rows(MAX_PROVIDER_ROWS)
-            .interact()?
-        {
-            ProviderChoice::Search => {
-                let mut search_items = provider_items.clone();
-                for entry in catalog_directory().await {
-                    let name = format!("{CATALOG_PROVIDER_PREFIX}{}", entry.id);
-                    if !search_items
-                        .iter()
-                        .any(|(existing, _, _)| *existing == name)
-                    {
-                        search_items.push((name, entry.name, entry.api_url));
-                    }
+    // cliclack 0.5.5 does not reset its private list offset when filtering a
+    // paginated select, so searching is a separate step.
+    let provider_name = match cliclack::select("Which model provider should we use?")
+        .initial_value(ProviderChoice::Provider(default_provider.clone()))
+        .items(&listed_items)
+        .interact()?
+    {
+        ProviderChoice::Search => {
+            let mut search_items = provider_items.clone();
+            for entry in catalog_directory().await {
+                let name = format!("{CATALOG_PROVIDER_PREFIX}{}", entry.id);
+                if !search_items
+                    .iter()
+                    .any(|(existing, _, _)| *existing == name)
+                {
+                    search_items.push((name, entry.name, entry.api_url));
                 }
-                search_provider_dialog(&search_items)?
             }
-            ProviderChoice::Provider(name) => name,
-            ProviderChoice::SearchAgain => {
-                unreachable!("SearchAgain entry is not added to the paginated list")
-            }
+            search_provider_dialog(&search_items)?
         }
-    } else {
-        cliclack::select("Which model provider should we use?")
-            .initial_value(default_provider.clone())
-            .items(&provider_items)
-            .filter_mode()
-            .interact()?
+        ProviderChoice::Provider(name) => name,
+        ProviderChoice::SearchAgain => {
+            unreachable!("SearchAgain entry is not added to the featured list")
+        }
     };
 
     let provider_entry = get_from_registry(&provider_name).await?;
@@ -2512,37 +2475,6 @@ mod tests {
         configure_first_time_goose_mode(&config, no_prompt).unwrap();
 
         assert_eq!(config.get_goose_mode().unwrap(), GooseMode::SmartApprove);
-    }
-
-    #[test]
-    fn selected_item_inside_visible_window_keeps_order() {
-        let mut items: Vec<_> = (0..MAX_PROVIDER_ROWS + 1).collect();
-        let expected = items.clone();
-
-        move_selected_item_into_view(
-            &mut items,
-            Some(MAX_PROVIDER_ROWS - 2),
-            MAX_PROVIDER_ROWS - 1,
-        );
-
-        assert_eq!(items, expected);
-    }
-
-    #[test]
-    fn selected_item_outside_visible_window_moves_to_front() {
-        let mut items: Vec<_> = (0..MAX_PROVIDER_ROWS + 2).collect();
-
-        move_selected_item_into_view(
-            &mut items,
-            Some(MAX_PROVIDER_ROWS - 1),
-            MAX_PROVIDER_ROWS - 1,
-        );
-
-        assert_eq!(items[0], MAX_PROVIDER_ROWS - 1);
-        assert_eq!(
-            items[1..MAX_PROVIDER_ROWS],
-            (0..MAX_PROVIDER_ROWS - 1).collect::<Vec<_>>()
-        );
     }
 
     #[test]

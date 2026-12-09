@@ -37,6 +37,7 @@ const oauthProvider: ProviderDetails = {
   visible_in_setup: true,
   deprecated: false,
   provider_type: 'Builtin',
+  featured: false,
   uses_acp: false,
   metadata: {
     name: 'github_copilot',

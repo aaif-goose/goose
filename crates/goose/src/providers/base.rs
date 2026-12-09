@@ -18,7 +18,6 @@ pub use oi_kit_providers::base::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProviderType {
-    Preferred,
     Builtin,
     Declarative,
     Custom,

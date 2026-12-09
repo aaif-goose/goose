@@ -254,6 +254,8 @@ pub struct DeclarativeProviderConfig {
     #[serde(default)]
     pub reasoning_format: oi_kit_provider_types::base::ReasoningFormat,
     #[serde(default)]
+    pub featured: bool,
+    #[serde(default)]
     pub setup: Option<oi_kit_provider_types::canonical::catalog::ProviderSetupMetadata>,
 }
 
@@ -483,6 +485,7 @@ pub fn catalog_provider_config(provider_id: &str) -> Option<DeclarativeProviderC
         toolshim: false,
         emit_clear_thinking: false,
         reasoning_format: Default::default(),
+        featured: false,
         setup: None,
     })
 }

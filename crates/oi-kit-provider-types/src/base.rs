@@ -54,6 +54,9 @@ pub struct ProviderMetadata {
     /// The models.dev provider this provider is, when its name differs from that id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalog_provider_id: Option<String>,
+    /// Listed before the user searches for a provider.
+    #[serde(default)]
+    pub featured: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,6 +89,7 @@ impl ProviderMetadata {
             setup: None,
             deprecated: None,
             catalog_provider_id: None,
+            featured: false,
         }
     }
 
@@ -110,6 +114,7 @@ impl ProviderMetadata {
             setup: None,
             deprecated: None,
             catalog_provider_id: None,
+            featured: false,
         }
     }
 
@@ -126,6 +131,7 @@ impl ProviderMetadata {
             setup: None,
             deprecated: None,
             catalog_provider_id: None,
+            featured: false,
         }
     }
 

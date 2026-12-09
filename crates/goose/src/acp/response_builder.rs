@@ -595,6 +595,7 @@ mod tests {
             configured: true,
             available: true,
             provider_type: crate::providers::base::ProviderType::Builtin,
+            featured: false,
             acp: false,
             visible_in_setup: true,
             deprecated: false,

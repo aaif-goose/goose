@@ -129,21 +129,24 @@ impl ProviderRegistry {
         }
     }
 
-    pub fn register<F>(&mut self, preferred: bool)
+    pub fn register<F>(&mut self, featured: bool)
     where
         F: ProviderDef + 'static,
     {
-        self.register_with_inventory::<F>(preferred, None);
+        self.register_with_inventory::<F>(featured, None);
     }
 
     pub fn register_with_inventory<F>(
         &mut self,
-        preferred: bool,
+        featured: bool,
         inventory_registration: Option<InventoryRegistration>,
     ) where
         F: ProviderDef + 'static,
     {
-        let metadata = F::metadata();
+        let metadata = ProviderMetadata {
+            featured,
+            ..F::metadata()
+        };
         let name = metadata.name.clone();
 
         let catalog_provider_id = metadata
@@ -172,11 +175,7 @@ impl ProviderRegistry {
                 inventory_identity: inventory.identity,
                 inventory_configured: inventory.configured,
                 cleanup: None,
-                provider_type: if preferred {
-                    ProviderType::Preferred
-                } else {
-                    ProviderType::Builtin
-                },
+                provider_type: ProviderType::Builtin,
                 catalog_provider_id,
                 supports_inventory_refresh: inventory.supports_refresh,
                 tls_config: self.tls_config.clone(),
@@ -325,6 +324,7 @@ impl ProviderRegistry {
             setup: config.setup.clone(),
             deprecated: None,
             catalog_provider_id: None,
+            featured: config.featured,
         };
         let inventory_config_keys = custom_metadata.config_keys.clone();
         let default_inventory_configured = Arc::new(move || {
@@ -438,6 +438,7 @@ mod tests {
             preserves_thinking: false,
             emit_clear_thinking: false,
             reasoning_format: Default::default(),
+            featured: false,
             setup: None,
         }
     }
