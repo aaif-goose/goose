@@ -1,5 +1,16 @@
 [
   {
+    "id": "aeogeo",
+    "name": "aeogeo",
+    "description": "Deterministic AEO/GEO checks and a source-cited rulebook for AI search, for your coding agent",
+    "command": "npx -y mcp-remote https://mcp.aeogeo.site",
+    "link": "https://aeogeo.site/",
+    "installation_notes": "Requires Node.js. Free tools need no key; Pro tools need an API key.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": []
+  },
+  {
     "id": "agentql-mcp",
     "name": "AgentQL",
     "description": "Transform unstructured web content into structured data",
