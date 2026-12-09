@@ -213,13 +213,6 @@ where
                     tracing::debug!(step = name, "applied step");
                     result.applied_step = Some(name);
                     for effect in &mut result.effects {
-                        if let Some(results) = effect.tool_results_mut() {
-                            for operation in self.steps.iter().map(|step| step.operation()) {
-                                operation
-                                    .amend_tool_results(session, conversation, results)
-                                    .await?;
-                            }
-                        }
                         effect.ensure_message_ids();
                     }
                     if self.cancel.is_cancelled() {
@@ -246,7 +239,17 @@ where
         if effects.is_empty() {
             return Ok(());
         }
+        let conversation = session
+            .conversation()
+            .ok_or_else(|| anyhow!("state-machine session loaded without conversation"))?;
         for effect in effects.iter_mut() {
+            if let Some(results) = effect.tool_results_mut() {
+                for operation in self.steps.iter().map(|step| step.operation()) {
+                    operation
+                        .amend_tool_results(session, conversation, results)
+                        .await?;
+                }
+            }
             effect.ensure_message_ids();
         }
         runtime.apply_effects(session, effects, emit).await
