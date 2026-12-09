@@ -239,11 +239,10 @@ where
         if effects.is_empty() {
             return Ok(());
         }
-        let conversation = session
-            .conversation()
-            .ok_or_else(|| anyhow!("state-machine session loaded without conversation"))?;
         for effect in effects.iter_mut() {
-            if let Some(results) = effect.tool_results_mut() {
+            if let (Some(results), Some(conversation)) =
+                (effect.tool_results_mut(), session.conversation())
+            {
                 for operation in self.steps.iter().map(|step| step.operation()) {
                     operation
                         .amend_tool_results(session, conversation, results)
