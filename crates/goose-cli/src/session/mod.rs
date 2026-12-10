@@ -599,7 +599,16 @@ impl CliSession {
 
     /// Start an interactive session, optionally with an initial message
     pub async fn interactive(&mut self, prompt: Option<String>) -> Result<()> {
-        let banners = self.services.emit_session_start(&self.session_id).await?;
+        // SessionStart runs before the per-turn Ctrl+C task exists. Race the
+        // signal here so an interrupt drops the hook and kills its process group.
+        let interruptible = self
+            .services
+            .has_lifecycle_hooks(goose::hooks::HookEvent::SessionStart);
+        let banners = emit_interruptible(
+            interruptible,
+            self.services.emit_session_start(&self.session_id),
+        )
+        .await??;
         if !banners.is_empty() {
             output::display_banner(&banners);
         }
@@ -607,9 +616,16 @@ impl CliSession {
 
         let result = self.run_interactive(prompt).await;
 
-        self.services
-            .emit_hook(goose::hooks::HookEvent::SessionEnd, &self.session_id)
-            .await;
+        let interruptible = self
+            .services
+            .has_lifecycle_hooks(goose::hooks::HookEvent::SessionEnd);
+        let session_end = emit_interruptible(
+            interruptible,
+            self.services
+                .emit_hook(goose::hooks::HookEvent::SessionEnd, &self.session_id),
+        )
+        .await;
+        let result = result.and(session_end);
 
         if result.is_ok() {
             program_status::report(ProgramStatus::Clear, None);
@@ -1175,11 +1191,22 @@ impl CliSession {
             .await?
             .is_empty();
 
-        self.services
-            .emit_hook(goose::hooks::HookEvent::SessionEnd, &self.session_id)
-            .await;
+        let interruptible = self
+            .services
+            .has_lifecycle_hooks(goose::hooks::HookEvent::SessionEnd);
+        let session_end = emit_interruptible(
+            interruptible,
+            self.services
+                .emit_hook(goose::hooks::HookEvent::SessionEnd, &self.session_id),
+        )
+        .await;
 
         self.services.release_session(&self.session_id).await;
+        // Ctrl+C cancels the hook, then /new still switches sessions. Returning
+        // the error would leave the loop and fire SessionEnd a second time.
+        if let Err(err) = session_end {
+            output::render_error(&err.to_string());
+        }
 
         self.session_id = new_session_id;
         self.messages.clear();
@@ -1349,10 +1376,16 @@ impl CliSession {
         let result = self
             .process_message(message, CancellationToken::default(), false)
             .await;
-        self.services
-            .emit_hook(goose::hooks::HookEvent::SessionEnd, &self.session_id)
-            .await;
-        result?;
+        let interruptible = self
+            .services
+            .has_lifecycle_hooks(goose::hooks::HookEvent::SessionEnd);
+        let session_end = emit_interruptible(
+            interruptible,
+            self.services
+                .emit_hook(goose::hooks::HookEvent::SessionEnd, &self.session_id),
+        )
+        .await;
+        result.and(session_end)?;
         Ok(())
     }
 
@@ -2130,6 +2163,37 @@ async fn create_successor_session(
     Ok(new_session.id)
 }
 
+/// Await `work` until Ctrl+C when a lifecycle hook is actually configured.
+///
+/// Command hooks run in their own process group, so the terminal's SIGINT no
+/// longer reaches them. Dropping `work` on Ctrl+C runs the hook's process-group
+/// guard. `ctrl_c()` is polled only while a hook can run, and that listener is
+/// dropped with this call, so a later `ctrl_c()` still receives the next signal.
+async fn emit_interruptible<T>(
+    interruptible: bool,
+    work: impl std::future::Future<Output = T>,
+) -> Result<T> {
+    if !interruptible {
+        return Ok(work.await);
+    }
+    select_until_interrupt(work, ctrl_c()).await
+}
+
+/// Await `work` until `interrupt` reports Ctrl+C.
+///
+/// The listener future is dropped with this select. A disabled branch (the
+/// signal future returned an error) leaves `work` running.
+async fn select_until_interrupt<T>(
+    work: impl std::future::Future<Output = T>,
+    interrupt: impl std::future::Future<Output = std::io::Result<()>>,
+) -> Result<T> {
+    tokio::select! {
+        biased;
+        value = work => Ok(value),
+        Ok(()) = interrupt => Err(anyhow::anyhow!("Interrupted")),
+    }
+}
+
 async fn drain_stopped_run(
     stream: &mut (impl futures::Stream<Item = Result<AgentEvent>> + Unpin),
     messages: &mut Conversation,
@@ -2875,6 +2939,40 @@ mod tests {
     use std::collections::HashMap;
     use std::time::Duration;
     use test_case::test_case;
+
+    #[tokio::test]
+    async fn interrupt_drops_the_in_flight_lifecycle_hook() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        struct DropFlag(Arc<AtomicBool>);
+        impl Drop for DropFlag {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let dropped = Arc::new(AtomicBool::new(false));
+        let flag = DropFlag(dropped.clone());
+        let work = async move {
+            let _flag = flag;
+            std::future::pending::<()>().await;
+        };
+        let err = select_until_interrupt(work, async { Ok::<(), std::io::Error>(()) })
+            .await
+            .expect_err("interrupt should cancel the hook");
+        assert_eq!(err.to_string(), "Interrupted");
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "cancelling the hook future must drop it"
+        );
+
+        let value =
+            select_until_interrupt(async { 7 }, std::future::pending::<std::io::Result<()>>())
+                .await
+                .expect("a finished hook should win over a pending interrupt");
+        assert_eq!(value, 7);
+    }
 
     #[test]
     fn json_output_keeps_a_separate_output_limit_marker() {

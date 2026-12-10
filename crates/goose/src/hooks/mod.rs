@@ -2367,4 +2367,40 @@ mod tests {
             marker.display()
         );
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancelled_command_hook_kills_process_group() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let started = root.join("started.txt");
+        let survived = root.join("survived.txt");
+        let hook_root = root.clone();
+        let task = tokio::spawn(async move {
+            // `started` is the handshake that the shell is in its own group.
+            // The background command writes `survived` unless the group is killed
+            // when the hook future is aborted.
+            let command = r#"touch "$PLUGIN_ROOT/started.txt"; (sleep 3; touch "$PLUGIN_ROOT/survived.txt") & sleep 30"#;
+            let _ = run_command_hook(command, &hook_root, "{}", Duration::from_secs(30)).await;
+        });
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !started.exists() {
+            if tokio::time::Instant::now() >= deadline {
+                task.abort();
+                let _ = task.await;
+                panic!("hook did not start");
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        task.abort();
+        let _ = task.await;
+        tokio::time::sleep(Duration::from_millis(4000)).await;
+        assert!(
+            !survived.exists(),
+            "cancelled hook descendant survived and wrote {}",
+            survived.display()
+        );
+    }
 }

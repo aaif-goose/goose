@@ -34,6 +34,14 @@ fn is_user_prompt(message: &Message) -> bool {
 }
 
 impl StateMachineServices {
+    /// Whether any command hook is configured for `event`.
+    ///
+    /// Callers that race Ctrl+C use this so a session with no hooks does not
+    /// install a signal listener.
+    pub fn has_lifecycle_hooks(&self, event: HookEvent) -> bool {
+        self.hook_manager.has_hooks(event)
+    }
+
     /// Emit a lifecycle hook event with no extra context. Useful for events
     /// that have no matcher (e.g. `SessionStart`, `SessionEnd`).
     pub async fn emit_hook(&self, event: HookEvent, session_id: &str) {
