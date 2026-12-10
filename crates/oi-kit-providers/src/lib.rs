@@ -7,6 +7,8 @@ compile_error!("feature `live-websocket` requires either `rustls-tls` or `native
 pub mod anthropic;
 pub mod api_client;
 pub mod azure_foundry;
+#[cfg(feature = "bedrock")]
+pub mod bedrock;
 pub mod databricks;
 pub mod databricks_auth;
 pub mod databricks_v2;
