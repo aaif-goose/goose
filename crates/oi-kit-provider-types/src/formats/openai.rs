@@ -464,9 +464,9 @@ pub fn format_messages_with_options(
                                     ContentBlock::Resource(resource) => {
                                         match document_from_resource(resource) {
                                             Some(document) => {
-                                                // Mirror the image path: the tool message
-                                                // says where the document went, a follow-up
-                                                // user message carries the file part.
+                                                // Tool messages only accept text parts, so
+                                                // the file part rides a deferred user
+                                                // message, like images.
                                                 tool_content.push(ContentBlock::text(
                                                     "This tool result included a document that is uploaded in the next message.",
                                                 ));
