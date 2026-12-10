@@ -235,14 +235,14 @@ These variables allow you to override the default context window size (token lim
 | Variable | Purpose | Values | Default |
 |----------|---------|---------|---------|
 | `GOOSE_CONTEXT_LIMIT` | Override context limit for the main model | Integer (number of tokens) | Model-specific default or 128,000 |
-| `GOOSE_INPUT_LIMIT` | Override input prompt limit for ollama requests (maps to `num_ctx`) | Integer (number of tokens) | Unset; Ollama uses its model default |
+| `GOOSE_INPUT_LIMIT` | Cap the context limit goose uses for Ollama requests; does not change the window Ollama loads (set `OLLAMA_CONTEXT_LENGTH` or a Modelfile `num_ctx`) | Integer (number of tokens) | Unset; the window Ollama reports for a loaded model, else the model default |
 
 **Examples**
 
 ```bash
 # Set context limit for main model (useful for LiteLLM proxies)
 export GOOSE_CONTEXT_LIMIT=200000
-# Override ollama input prompt limit
+# Cap the context limit goose uses for ollama requests
 export GOOSE_INPUT_LIMIT=32000
 ```
 

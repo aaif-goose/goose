@@ -64,9 +64,10 @@ struct OllamaCapabilities {
 /// explicit at the construction boundary.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct OllamaOptions {
-    /// Explicit context window override from `GOOSE_INPUT_LIMIT`.
-    /// `None` when unset, zero, or invalid; `num_ctx` is then omitted so Ollama
-    /// uses its model default.
+    /// Context cap from `GOOSE_INPUT_LIMIT`: limits what goose sends to
+    /// Ollama. `None` when unset, zero, or invalid. It never changes the
+    /// context window Ollama loads; set `OLLAMA_CONTEXT_LENGTH` or a Modelfile
+    /// `num_ctx` for that.
     pub input_limit: Option<usize>,
     /// Whether to keep `stream_options` in the request (`OLLAMA_STREAM_USAGE`,
     /// default `true`).
@@ -290,6 +291,43 @@ impl OllamaProvider {
             .as_u64()
             .map(|limit| limit as usize)
     }
+
+    /// Context window Ollama currently serves for `model`, from `/api/ps`.
+    ///
+    /// `/api/show` reports the trained maximum, which can be larger than the
+    /// window the daemon actually loads. `/api/ps` reports the loaded window,
+    /// so it is the only trustworthy source once the model is running.
+    async fn loaded_context_limit(&self, model: &str) -> Option<usize> {
+        let response = tokio::time::timeout(
+            SHOW_INFO_TIMEOUT,
+            self.api_client.request("api/ps").response_get(),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let json: Value = response.json().await.ok()?;
+        Self::parse_loaded_context_limit(&json, model)
+    }
+
+    fn parse_loaded_context_limit(json: &Value, model: &str) -> Option<usize> {
+        let models = json.get("models")?.as_array()?;
+        models.iter().find_map(|entry| {
+            let name = entry.get("name").or_else(|| entry.get("model"))?.as_str()?;
+            let matches =
+                name == model || (!model.contains(':') && name == format!("{model}:latest"));
+            if !matches {
+                return None;
+            }
+            entry
+                .get("context_length")?
+                .as_u64()
+                .filter(|limit| *limit > 0)
+                .map(|limit| limit as usize)
+        })
+    }
 }
 
 fn cached<T: Copy>(cache: &Mutex<HashMap<String, T>>, model: &str) -> Option<T> {
@@ -336,8 +374,15 @@ pub async fn fetch_ollama_model_names(
     Ok(Some(names))
 }
 
-fn resolve_ollama_num_ctx(options: &OllamaOptions) -> Option<usize> {
-    options.input_limit
+fn warn_input_limit_does_not_set_ollama_context_once() {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        tracing::warn!(
+            "GOOSE_INPUT_LIMIT limits what goose sends, but Ollama's OpenAI-compatible \
+             endpoint cannot change the context window Ollama loads. Set \
+             OLLAMA_CONTEXT_LENGTH or a Modelfile num_ctx to configure the daemon window."
+        );
+    });
 }
 
 fn apply_ollama_options(
@@ -360,24 +405,21 @@ fn apply_ollama_options(
             obj.remove("stream_options");
         }
 
-        // Convert max_completion_tokens / max_tokens to Ollama's options.num_predict.
-        // Reasoning models emit max_completion_tokens; non-reasoning models emit max_tokens.
-        let max_tokens = obj
-            .remove("max_completion_tokens")
-            .or_else(|| obj.remove("max_tokens"));
-        if let Some(max_tokens) = max_tokens {
-            let options_value = obj.entry("options").or_insert_with(|| json!({}));
-            if let Some(options_obj) = options_value.as_object_mut() {
-                options_obj.entry("num_predict").or_insert(max_tokens);
-            }
+        // Ollama's OpenAI-compatible endpoint honours `max_tokens` at the top
+        // level, but ignores the `options` object, so keep the output limit
+        // where it is read. Reasoning models emit `max_completion_tokens`;
+        // normalize it to `max_tokens` (an explicit `max_tokens` wins, as in
+        // the OpenAI compatibility sanitizer).
+        if let Some(max_completion_tokens) = obj.remove("max_completion_tokens") {
+            obj.entry("max_tokens").or_insert(max_completion_tokens);
         }
 
-        // Only an explicit GOOSE_INPUT_LIMIT overrides Ollama's num_ctx.
-        if let Some(limit) = resolve_ollama_num_ctx(options) {
-            let options_value = obj.entry("options").or_insert_with(|| json!({}));
-            if let Some(options_obj) = options_value.as_object_mut() {
-                options_obj.insert("num_ctx".to_string(), json!(limit));
-            }
+        // GOOSE_INPUT_LIMIT only limits what goose sends. The OpenAI-compatible
+        // endpoint cannot change the context window Ollama loads, so do not
+        // send `options.num_ctx` here: OLLAMA_CONTEXT_LENGTH or a Modelfile
+        // `num_ctx` sets the daemon-side window.
+        if options.input_limit.is_some() {
+            warn_input_limit_does_not_set_ollama_context_once();
         }
     }
 }
@@ -566,15 +608,22 @@ impl Provider for OllamaProvider {
         crate::context_limit::ContextLimitResolver::new(&self.name)
             .with_configured_limits(configured_limits)
             .resolve(model, override_limit, || async {
-                if let Some(limit) = self.options.input_limit {
-                    return Ok(Some(limit));
-                }
-                // For a local model the daemon reports its trained maximum, not
-                // the window it serves (`num_ctx`), so only trust cloud models.
-                if crate::canonical::strip_ollama_cloud_tag(model).is_some() {
-                    return Ok(self.model_context_limit(model).await);
-                }
-                Ok(None)
+                let input_limit = self.options.input_limit;
+                // For a local model /api/show reports its trained maximum, not
+                // the window the daemon serves, so only trust it for cloud
+                // models. A loaded local model reports its served window in
+                // /api/ps; before it loads, keep the previous fallback.
+                let discovered = if crate::canonical::strip_ollama_cloud_tag(model).is_some() {
+                    self.model_context_limit(model).await
+                } else {
+                    self.loaded_context_limit(model).await
+                };
+                // GOOSE_INPUT_LIMIT caps what goose sends; it never widens a
+                // window the daemon reports.
+                Ok(match (discovered, input_limit) {
+                    (Some(window), Some(cap)) => Some(window.min(cap)),
+                    (window, cap) => window.or(cap),
+                })
             })
             .await
     }
@@ -822,14 +871,42 @@ mod tests {
     }
 
     #[test]
-    fn test_apply_ollama_options_uses_input_limit() {
+    fn test_apply_ollama_options_does_not_send_input_limit_as_num_ctx() {
         let options = OllamaOptions {
             input_limit: Some(8192),
             ..Default::default()
         };
         let mut payload = json!({});
         apply_ollama_options(&mut payload, &options, None);
-        assert_eq!(payload["options"]["num_ctx"], 8192);
+        assert!(
+            payload.get("options").is_none(),
+            "GOOSE_INPUT_LIMIT must not be sent as options.num_ctx"
+        );
+    }
+
+    #[test]
+    fn test_apply_ollama_options_keeps_max_tokens_at_top_level() {
+        let mut payload = json!({ "max_tokens": 512 });
+        apply_ollama_options(&mut payload, &OllamaOptions::default(), None);
+        assert_eq!(payload["max_tokens"], 512);
+        assert!(payload.get("options").is_none());
+    }
+
+    #[test]
+    fn test_apply_ollama_options_maps_max_completion_tokens_to_max_tokens() {
+        let mut payload = json!({ "max_completion_tokens": 512 });
+        apply_ollama_options(&mut payload, &OllamaOptions::default(), None);
+        assert_eq!(payload["max_tokens"], 512);
+        assert!(payload.get("max_completion_tokens").is_none());
+        assert!(payload.get("options").is_none());
+    }
+
+    #[test]
+    fn test_apply_ollama_options_keeps_explicit_max_tokens_when_both_present() {
+        let mut payload = json!({ "max_tokens": 256, "max_completion_tokens": 512 });
+        apply_ollama_options(&mut payload, &OllamaOptions::default(), None);
+        assert_eq!(payload["max_tokens"], 256);
+        assert!(payload.get("max_completion_tokens").is_none());
     }
 
     #[test]
@@ -884,15 +961,67 @@ mod tests {
         );
     }
 
+    async fn mock_ps_server(models: Value) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/ps"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "models": models })))
+            .mount(&server)
+            .await;
+        server
+    }
+
     #[tokio::test]
-    async fn local_model_context_limit_does_not_query_the_daemon() {
-        let server = mock_show_server(show_context_length(1_048_576), 0).await;
+    async fn local_model_context_limit_comes_from_the_served_window() {
+        let server = mock_ps_server(json!([
+            { "name": "qwen3:0.6b", "model": "qwen3:0.6b", "context_length": 16_384 }
+        ]))
+        .await;
+        let provider = provider_for(&server);
+
+        assert_eq!(provider.get_context_limit("qwen3:0.6b", None).await, 16_384);
+    }
+
+    #[tokio::test]
+    async fn local_model_context_limit_matches_the_default_tag() {
+        let server = mock_ps_server(json!([
+            { "name": "qwen3:latest", "model": "qwen3:latest", "context_length": 8_192 }
+        ]))
+        .await;
+        let provider = provider_for(&server);
+
+        assert_eq!(provider.get_context_limit("qwen3", None).await, 8_192);
+    }
+
+    #[tokio::test]
+    async fn local_model_context_limit_falls_back_when_not_loaded() {
+        let server = mock_ps_server(json!([])).await;
         let provider = provider_for(&server);
 
         assert_eq!(
             provider.get_context_limit("qwen3", None).await,
             crate::model::DEFAULT_CONTEXT_LIMIT
         );
+    }
+
+    #[tokio::test]
+    async fn input_limit_caps_the_served_window() {
+        let server = mock_ps_server(json!([
+            { "name": "qwen3:0.6b", "context_length": 16_384 }
+        ]))
+        .await;
+
+        let wider = provider_for(&server).with_options(OllamaOptions {
+            input_limit: Some(32_768),
+            ..Default::default()
+        });
+        assert_eq!(wider.get_context_limit("qwen3:0.6b", None).await, 16_384);
+
+        let narrower = provider_for(&server).with_options(OllamaOptions {
+            input_limit: Some(4_096),
+            ..Default::default()
+        });
+        assert_eq!(narrower.get_context_limit("qwen3:0.6b", None).await, 4_096);
     }
 
     #[tokio::test]
@@ -1069,17 +1198,17 @@ mod tests {
             payload.get("stream_options").is_some(),
             "stream_options should be preserved by default for usage tracking"
         );
-        assert!(
-            payload.get("max_tokens").is_none(),
-            "max_tokens should be removed for Ollama"
+        assert_eq!(
+            payload["max_tokens"], 4096,
+            "max_tokens should stay at the top level for Ollama's OpenAI-compatible endpoint"
         );
         assert!(
             payload.get("max_completion_tokens").is_none(),
-            "max_completion_tokens should be removed for Ollama"
+            "max_completion_tokens should be normalized to max_tokens for Ollama"
         );
-        assert_eq!(
-            payload["options"]["num_predict"], 4096,
-            "max_tokens should be moved to options.num_predict"
+        assert!(
+            payload.get("options").is_none(),
+            "Ollama's OpenAI-compatible endpoint ignores options"
         );
         assert_eq!(payload["stream"], true, "stream field should be preserved");
     }
