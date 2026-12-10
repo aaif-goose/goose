@@ -33,8 +33,8 @@ use anyhow::{Context, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::process::{Child, Command};
 use tracing::{debug, info, warn};
 use tracing_futures::Instrument;
 
@@ -1060,12 +1060,15 @@ async fn run_command_hook_inner(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = process
+    let child = process
         .spawn()
         .with_context(|| format!("spawning hook `{command}`"))?;
+    // `hook` owns the process group. Dropping this future on timeout or
+    // cancellation kills that group before `kill_on_drop` reaps the leader.
+    let mut hook = HookChild::new(child);
 
     let mut stdin_delivered = true;
-    if let Some(mut stdin) = child.stdin.take() {
+    if let Some(mut stdin) = hook.child.stdin.take() {
         if let Err(err) = stdin.write_all(payload.as_bytes()).await {
             stdin_delivered = false;
             warn!(command = %command, error = %err, "Could not deliver the hook payload");
@@ -1075,7 +1078,7 @@ async fn run_command_hook_inner(
         }
     }
 
-    let output = child
+    let output = hook
         .wait_with_output()
         .await
         .with_context(|| format!("waiting on hook `{command}`"))?;
@@ -1089,7 +1092,9 @@ async fn hook_command(command: &str, plugin_root: &Path) -> Command {
     #[cfg(not(windows))]
     {
         if crate::agents::platform_extensions::developer::shell::is_flatpak() {
-            return flatpak_hook_command(command, plugin_root).await;
+            let mut process = flatpak_hook_command(command, plugin_root).await;
+            isolate_hook_process_group(&mut process);
+            return process;
         }
     }
 
@@ -1098,7 +1103,121 @@ async fn hook_command(command: &str, plugin_root: &Path) -> Command {
         .arg("-c")
         .arg(command)
         .env("PLUGIN_ROOT", plugin_root);
+    isolate_hook_process_group(&mut process);
     process
+}
+
+fn isolate_hook_process_group(process: &mut Command) {
+    // Own group, matching `shell_process`: a later group kill must not signal
+    // Goose itself, which shares the parent's group with an ungrouped `sh`.
+    #[cfg(unix)]
+    process.process_group(0);
+    #[cfg(not(unix))]
+    {
+        let _ = process;
+    }
+}
+
+/// Command-hook child plus the Unix process group it leads.
+///
+/// `group` is the first field so it is dropped first. That SIGKILLs the whole
+/// group while the leader is still unreaped; `child`'s `kill_on_drop` then
+/// reaps the leader. `Child::wait_with_output` cannot be used directly because
+/// it consumes the child and would let that reap happen before the group kill.
+struct HookChild {
+    group: HookGroupGuard,
+    child: Child,
+}
+
+impl HookChild {
+    fn new(child: Child) -> Self {
+        let group = HookGroupGuard::from_child(&child);
+        Self { group, child }
+    }
+
+    async fn wait_with_output(&mut self) -> std::io::Result<std::process::Output> {
+        let mut stdout_pipe = self.child.stdout.take();
+        let mut stderr_pipe = self.child.stderr.take();
+        let stdout_fut = read_optional_pipe(&mut stdout_pipe);
+        let stderr_fut = read_optional_pipe(&mut stderr_pipe);
+        // Split the two fields so the group can be disarmed after `wait`
+        // without overlapping the child borrow across the await.
+        let child = &mut self.child;
+        let group = &mut self.group;
+        let wait_fut = async move {
+            let status = child.wait().await?;
+            // The leader has been reaped. Disarm before the next await so a
+            // drop cannot signal a recycled process-group id.
+            group.disarm();
+            Ok::<_, std::io::Error>(status)
+        };
+
+        let (status, stdout, stderr) = tokio::try_join!(wait_fut, stdout_fut, stderr_fut)?;
+        // Drop happens after `try_join` due to tokio-rs/tokio#4309.
+        drop(stdout_pipe);
+        drop(stderr_pipe);
+        Ok(std::process::Output {
+            status,
+            stdout,
+            stderr,
+        })
+    }
+}
+
+async fn read_optional_pipe(pipe: &mut Option<impl AsyncRead + Unpin>) -> std::io::Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    if let Some(pipe) = pipe.as_mut() {
+        pipe.read_to_end(&mut buf).await?;
+    }
+    Ok(buf)
+}
+
+struct HookGroupGuard {
+    #[cfg(unix)]
+    pgid: Option<libc::pid_t>,
+}
+
+impl HookGroupGuard {
+    fn from_child(child: &Child) -> Self {
+        #[cfg(unix)]
+        {
+            Self {
+                pgid: child.id().and_then(positive_pgid),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = child;
+            Self {}
+        }
+    }
+
+    fn disarm(&mut self) {
+        #[cfg(unix)]
+        {
+            self.pgid = None;
+        }
+    }
+}
+
+#[cfg(unix)]
+fn positive_pgid(pid: u32) -> Option<libc::pid_t> {
+    let pgid = libc::pid_t::try_from(pid).ok()?;
+    (pgid > 0).then_some(pgid)
+}
+
+#[cfg(unix)]
+impl Drop for HookGroupGuard {
+    fn drop(&mut self) {
+        let Some(pgid) = self.pgid.take() else {
+            return;
+        };
+        // `positive_pgid` only keeps a strictly positive id, so `-pgid` names
+        // this hook's group and cannot be `0` or `-1`.
+        // SAFETY: `pgid` is the process group created for this hook via
+        // `process_group(0)`, not Goose's own group.
+        let _ = unsafe { libc::kill(-pgid, libc::SIGKILL) };
+    }
 }
 
 #[cfg(not(windows))]
@@ -2223,5 +2342,29 @@ mod tests {
             .await;
 
         assert!(banners.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timed_out_command_hook_kills_process_group() {
+        let tmp = tempfile::tempdir().unwrap();
+        let marker = tmp.path().join("survived.txt");
+        // The background command outlives `sh` if only the direct PID is
+        // killed. The outer sleep holds the hook open until the timeout.
+        let command = r#"(sleep 1; touch "$PLUGIN_ROOT/survived.txt") & sleep 10"#;
+        let err = run_command_hook(command, tmp.path(), "{}", Duration::from_millis(250))
+            .await
+            .expect_err("hook should time out");
+        let message = format!("{err:#}");
+        assert!(
+            message.contains("timed out"),
+            "expected a timeout error, got {message}"
+        );
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(
+            !marker.exists(),
+            "hook descendant survived the timeout and wrote {}",
+            marker.display()
+        );
     }
 }
