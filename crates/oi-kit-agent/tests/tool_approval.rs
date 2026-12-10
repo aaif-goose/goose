@@ -6,8 +6,8 @@ use oi_kit_agent::{
     events::AgentEvent,
     operation::{ConversationEffect, Emitter, Operation, OperationResult, RunStatus},
     tool_approval::{
-        confirmation_response_message, ApprovalDecision, ToolApproval, ToolApprovalOperation,
-        DEFAULT_DECLINED_MESSAGE,
+        confirmation_response_message, ApprovalDecision, ApprovalGate, ToolApproval,
+        ToolApprovalOperation, DEFAULT_DECLINED_MESSAGE,
     },
     tool_call_state::EXECUTABLE_KEY,
 };
@@ -528,4 +528,105 @@ async fn a_decision_count_that_does_not_match_the_calls_ends_the_run() {
         error.to_string(),
         "tool approval returned 1 decisions for 2 tool calls"
     );
+}
+
+/// Gates the calls whose ids it was given, with a prompt naming the call.
+struct FakeGate(&'static [&'static str]);
+
+#[async_trait]
+impl ApprovalGate<()> for FakeGate {
+    async fn gate(
+        &self,
+        _session: &(),
+        _conversation: &Conversation,
+        requests: &[&ToolRequest],
+    ) -> Result<Vec<Option<String>>> {
+        Ok(requests
+            .iter()
+            .map(|request| {
+                self.0
+                    .contains(&request.id.as_str())
+                    .then(|| format!("gated {}", request.id))
+            })
+            .collect())
+    }
+}
+
+#[tokio::test]
+async fn a_gate_asks_for_calls_the_host_would_allow() -> Result<()> {
+    let approval = FakeApproval::new(&[
+        ("allowed", Reply::Allow),
+        ("asked", Reply::Ask(Some("host prompt"))),
+        ("denied", Reply::Deny("no")),
+    ]);
+    let operation = ToolApprovalOperation::new(approval.clone())
+        .with_gate(Arc::new(FakeGate(&["allowed", "asked", "denied"])));
+
+    let outcome = run(
+        &operation,
+        vec![kickoff(), calls(&["allowed", "asked", "denied", "free"])],
+    )
+    .await?;
+
+    let prompts: Vec<_> = outcome
+        .confirmation_requests()
+        .into_iter()
+        .filter_map(confirmation_request_of)
+        .map(|(id, _, prompt)| (id, prompt.unwrap()))
+        .collect();
+    assert_eq!(
+        prompts,
+        vec![
+            ("allowed".to_string(), "gated allowed".to_string()),
+            (
+                "asked".to_string(),
+                "gated asked\n\nhost prompt".to_string()
+            ),
+        ]
+    );
+    assert_eq!(
+        outcome.responses(),
+        vec![("denied".to_string(), "no".to_string())]
+    );
+    assert_eq!(approval.checked().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn always_allowing_a_gated_call_allows_it_once_after_a_reload() -> Result<()> {
+    let approval = FakeApproval::new(&[]);
+    let gated = ToolApprovalOperation::new(approval.clone()).with_gate(Arc::new(FakeGate(&["c"])));
+    let mut messages = vec![kickoff(), calls(&["c"])];
+    let outcome = run(&gated, messages.clone()).await?;
+    messages.extend(outcome.appended);
+    messages.push(click("c", Permission::AlwaysAllow));
+
+    let reloaded = ToolApprovalOperation::new(approval.clone());
+    let outcome = run(&reloaded, messages).await?;
+
+    assert_eq!(outcome.status, Some(RunStatus::Continuing));
+    assert_eq!(
+        approval.told(),
+        vec![("c".to_string(), Permission::AllowOnce)]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn always_allowing_an_ungated_confirmation_still_reaches_the_host() -> Result<()> {
+    let approval = FakeApproval::new(&[("c", Reply::Ask(None))]);
+    let operation =
+        ToolApprovalOperation::new(approval.clone()).with_gate(Arc::new(FakeGate(&["other"])));
+    let mut messages = vec![kickoff(), calls(&["c"])];
+    let outcome = run(&operation, messages.clone()).await?;
+    messages.extend(outcome.appended);
+    messages.push(click("c", Permission::AlwaysAllow));
+
+    run(&operation, messages).await?;
+
+    assert_eq!(
+        approval.told(),
+        vec![("c".to_string(), Permission::AlwaysAllow)]
+    );
+    Ok(())
 }
