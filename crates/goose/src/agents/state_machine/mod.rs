@@ -68,7 +68,7 @@ pub(super) use ops_platform_extensions::PlatformExtensionOperation;
 pub(super) use ops_project::ProjectOperation;
 pub(super) use ops_recipe::RecipeOperation;
 pub(super) use ops_retry::RetryOperation;
-pub(super) use ops_skills::{GooseSkillSource, NO_SKILLS_HELP};
+pub(super) use ops_skills::{GooseMcpSkills, GooseSkillSource, NO_SKILLS_HELP};
 pub(super) use ops_status::StatusOperation;
 pub(super) use ops_stop_hook::{StopHookOperation, DEFAULT_BLOCK_CAP};
 pub(super) use ops_subagent::DELEGATED_META_KEY;
