@@ -129,7 +129,7 @@
     "env": [
       "AIGROW_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 18
   },
   {
     "id": "aimlapi",
@@ -140,7 +140,7 @@
     "env": [
       "AIMLAPI_API_KEY"
     ],
-    "model_count": 151
+    "model_count": 149
   },
   {
     "id": "ainetcafe",
@@ -217,7 +217,7 @@
     "env": [
       "DASHSCOPE_API_KEY"
     ],
-    "model_count": 71
+    "model_count": 72
   },
   {
     "id": "alibaba-coding-plan",
@@ -250,7 +250,7 @@
     "env": [
       "ALIBABA_TOKEN_PLAN_API_KEY"
     ],
-    "model_count": 28
+    "model_count": 29
   },
   {
     "id": "alibaba-token-plan-cn",
@@ -261,7 +261,7 @@
     "env": [
       "ALIBABA_TOKEN_PLAN_API_KEY"
     ],
-    "model_count": 28
+    "model_count": 29
   },
   {
     "id": "ambient",
@@ -536,7 +536,7 @@
     "env": [
       "CHUTES_API_KEY"
     ],
-    "model_count": 28
+    "model_count": 27
   },
   {
     "id": "claudinio",
@@ -614,7 +614,7 @@
     "env": [
       "CONCENTRATE_API_KEY"
     ],
-    "model_count": 160
+    "model_count": 166
   },
   {
     "id": "confidential-ai",
@@ -636,7 +636,7 @@
     "env": [
       "CORAL_API_KEY"
     ],
-    "model_count": 1
+    "model_count": 4
   },
   {
     "id": "cortecs",
@@ -647,7 +647,7 @@
     "env": [
       "CORTECS_API_KEY"
     ],
-    "model_count": 114
+    "model_count": 115
   },
   {
     "id": "crossmodel",
@@ -669,7 +669,7 @@
     "env": [
       "CRUSOE_API_KEY"
     ],
-    "model_count": 14
+    "model_count": 17
   },
   {
     "id": "daoxe",
@@ -802,7 +802,7 @@
     "env": [
       "EMPIRIOLABS_API_KEY"
     ],
-    "model_count": 68
+    "model_count": 69
   },
   {
     "id": "engy",
@@ -857,7 +857,7 @@
     "env": [
       "FASTROUTER_API_KEY"
     ],
-    "model_count": 51
+    "model_count": 60
   },
   {
     "id": "fiftyx",
@@ -879,7 +879,7 @@
     "env": [
       "FIREWORKS_API_KEY"
     ],
-    "model_count": 44
+    "model_count": 62
   },
   {
     "id": "fortytwo",
@@ -1000,7 +1000,7 @@
     "env": [
       "GREENPT_API_KEY"
     ],
-    "model_count": 41
+    "model_count": 43
   },
   {
     "id": "helicone",
@@ -1018,11 +1018,11 @@
     "display_name": "Hetzner",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://inference.hetzner.com/v1",
-    "doc": "https://experiments.hetzner.com/docs/inference",
+    "doc": "https://docs.hetzner.com/ai/inference-api/overview",
     "env": [
       "HETZNER_API_KEY"
     ],
-    "model_count": 5
+    "model_count": 3
   },
   {
     "id": "hopper",
@@ -1088,7 +1088,7 @@
     "env": [
       "HF_TOKEN"
     ],
-    "model_count": 108
+    "model_count": 106
   },
   {
     "id": "humain",
@@ -1353,7 +1353,7 @@
     "env": [
       "KENARI_API_KEY"
     ],
-    "model_count": 83
+    "model_count": 84
   },
   {
     "id": "kilo",
@@ -1364,7 +1364,7 @@
     "env": [
       "KILO_API_KEY"
     ],
-    "model_count": 460
+    "model_count": 470
   },
   {
     "id": "kimchi",
@@ -1474,11 +1474,11 @@
     "env": [
       "KUNAVO_API_KEY"
     ],
-    "model_count": 19
+    "model_count": 23
   },
   {
     "id": "liquid",
-    "display_name": "Liquid Inference",
+    "display_name": "Architect Inference",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://router.inference.ai.exchange/v1",
     "doc": "https://liquidinference.ai/docs",
@@ -1496,7 +1496,7 @@
     "env": [
       "LITHOSAI_API_KEY"
     ],
-    "model_count": 3
+    "model_count": 6
   },
   {
     "id": "llmgateway",
@@ -1507,7 +1507,7 @@
     "env": [
       "LLMGATEWAY_API_KEY"
     ],
-    "model_count": 221
+    "model_count": 222
   },
   {
     "id": "llmgateway-providers",
@@ -1518,7 +1518,7 @@
     "env": [
       "LLMGATEWAY_API_KEY"
     ],
-    "model_count": 522
+    "model_count": 519
   },
   {
     "id": "llmtr",
@@ -1639,7 +1639,7 @@
     "env": [
       "MELIOUS_API_KEY"
     ],
-    "model_count": 8
+    "model_count": 7
   },
   {
     "id": "meragpt",
@@ -1661,7 +1661,7 @@
     "env": [
       "META_MODEL_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 8
   },
   {
     "id": "minimax",
@@ -1870,7 +1870,7 @@
     "env": [
       "NANO_GPT_API_KEY"
     ],
-    "model_count": 623
+    "model_count": 632
   },
   {
     "id": "nearai",
@@ -1981,7 +1981,7 @@
     "env": [
       "NVIDIA_API_KEY"
     ],
-    "model_count": 31
+    "model_count": 32
   },
   {
     "id": "oathbreaker",
@@ -2047,7 +2047,7 @@
     "env": [
       "OPENCODE_API_KEY"
     ],
-    "model_count": 150
+    "model_count": 153
   },
   {
     "id": "opencode-go",
@@ -2058,7 +2058,7 @@
     "env": [
       "OPENCODE_API_KEY"
     ],
-    "model_count": 48
+    "model_count": 49
   },
   {
     "id": "openreason",
@@ -2091,7 +2091,7 @@
     "env": [
       "ORCAROUTER_API_KEY"
     ],
-    "model_count": 138
+    "model_count": 139
   },
   {
     "id": "outerlabs",
@@ -2245,7 +2245,7 @@
     "env": [
       "PRIME_API_KEY"
     ],
-    "model_count": 78
+    "model_count": 76
   },
   {
     "id": "privatemode-ai",
@@ -2388,7 +2388,7 @@
     "env": [
       "RUNINFRA_GATEWAY_KEY"
     ],
-    "model_count": 9
+    "model_count": 5
   },
   {
     "id": "sagg",
@@ -2454,7 +2454,7 @@
     "env": [
       "SAYGM_API_KEY"
     ],
-    "model_count": 54
+    "model_count": 63
   },
   {
     "id": "scaleway",
@@ -2829,7 +2829,7 @@
     "env": [
       "TINKER_API_KEY"
     ],
-    "model_count": 40
+    "model_count": 42
   },
   {
     "id": "tinfoil",
@@ -3027,7 +3027,7 @@
     "env": [
       "UPSTAGE_API_KEY"
     ],
-    "model_count": 2
+    "model_count": 3
   },
   {
     "id": "vancine",
@@ -3181,7 +3181,7 @@
     "env": [
       "XIAOMI_API_KEY"
     ],
-    "model_count": 2
+    "model_count": 3
   },
   {
     "id": "xiaomi-token-plan-cn",
@@ -3192,7 +3192,7 @@
     "env": [
       "XIAOMI_API_KEY"
     ],
-    "model_count": 2
+    "model_count": 3
   },
   {
     "id": "xiaomi-token-plan-sgp",
@@ -3203,7 +3203,7 @@
     "env": [
       "XIAOMI_API_KEY"
     ],
-    "model_count": 2
+    "model_count": 3
   },
   {
     "id": "xpersona",
