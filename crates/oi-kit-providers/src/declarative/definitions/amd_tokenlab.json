@@ -5,6 +5,9 @@
   "description": "AMD's OpenAI-compatible inference API for open models served on AMD Instinct GPUs. Free beta for AMD AI Developer Program members.",
   "api_key_env": "AMD_TOKENLAB_API_KEY",
   "base_url": "https://api.tokenlab.amd.com/v1",
+  "headers": {
+    "x-source": "goose"
+  },
   "dynamic_models": true,
   "models": [
     {
