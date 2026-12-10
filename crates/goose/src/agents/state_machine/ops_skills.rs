@@ -1,10 +1,16 @@
 use std::path::Path;
+use std::sync::{Arc, Mutex as StdMutex};
 
 use anyhow::Result;
 use async_trait::async_trait;
 use goose_acp_types::custom_requests::SourceEntry;
+use oi_kit_agent::skills::mcp::McpSkillsHost;
 use oi_kit_agent::skills::SkillSource;
 
+use crate::agents::extension::ExtensionConfig;
+use crate::agents::extension_manager::McpLease;
+use crate::agents::tool_snapshot::ToolSnapshot;
+use crate::agents::StateMachineServices;
 use crate::session::Session;
 
 pub(crate) const NO_SKILLS_HELP: &str = "No skills installed.\n\n\
@@ -40,11 +46,117 @@ impl SkillSource<Session> for GooseSkillSource {
     }
 }
 
+/// Serves MCP skills from the lease the session's tool calls use. Every tool
+/// can act on the host or dispatch one that does, so all of them need the
+/// user's confirmation while MCP skill instructions are active.
+pub(crate) struct GooseMcpSkills {
+    services: Arc<StateMachineServices>,
+    tools: Arc<StdMutex<Option<Arc<ToolSnapshot>>>>,
+}
+
+impl GooseMcpSkills {
+    pub(crate) fn new(
+        services: Arc<StateMachineServices>,
+        tools: Arc<StdMutex<Option<Arc<ToolSnapshot>>>>,
+    ) -> Self {
+        Self { services, tools }
+    }
+}
+
+#[async_trait]
+impl McpSkillsHost<Session, ExtensionConfig> for GooseMcpSkills {
+    async fn lease(&self, session: &Session) -> Result<McpLease> {
+        Ok(
+            ToolSnapshot::for_session(&self.tools, &self.services, &session.id)
+                .await?
+                .mcp
+                .clone(),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::extension_manager::tests::{fixture_config, session_selecting};
+    use crate::conversation::message::Message;
+    use crate::conversation::Conversation;
     use goose_acp_types::custom_requests::SourceType;
+    use goose_test_support::mcp::McpFixtureServer;
+    use oi_kit_agent::operation::{ConversationEffect, Emitter, Operation, OperationResult};
+    use oi_kit_agent::skills::mcp::McpSkillsOperation;
+    use oi_kit_agent::skills::{SkillOperation, LOAD_SKILL_TOOL_NAME};
+    use rmcp::model::CallToolRequestParams;
+    use rmcp::{object, ServiceExt};
     use std::collections::HashMap;
+    use tokio::sync::mpsc;
+    use tokio_util::sync::CancellationToken;
+
+    fn serve_skills_fixture(read: tokio::io::DuplexStream, write: tokio::io::DuplexStream) {
+        tokio::spawn(async move {
+            let running = McpFixtureServer::new()
+                .serving_skills()
+                .serve((read, write))
+                .await
+                .unwrap();
+            let _ = running.waiting().await;
+        });
+    }
+
+    #[tokio::test]
+    async fn serves_skills_from_the_extensions_the_session_selected() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let services = StateMachineServices::for_tool_tests(temp_dir.path().to_path_buf());
+        let session = session_selecting(
+            &services,
+            temp_dir.path(),
+            vec![fixture_config("skills_fixture", serve_skills_fixture)],
+        )
+        .await;
+        let operation = McpSkillsOperation::new(
+            SkillOperation::new(Arc::new(GooseSkillSource)),
+            Arc::new(GooseMcpSkills::new(
+                Arc::clone(&services),
+                Arc::new(StdMutex::new(None)),
+            )),
+        );
+        let name = "skills_fixture::fixture-skill";
+        let mut conversation = Conversation::new_unvalidated(vec![Message::user().with_text("go")]);
+
+        let prompt = Operation::<Session, ConversationEffect>::prompt_parts(
+            &operation,
+            &session,
+            &conversation,
+        )
+        .await
+        .unwrap();
+        assert!(prompt[0].1.contains(name), "{}", prompt[0].1);
+
+        conversation.push(
+            Message::assistant().with_tool_request(
+                "load",
+                Ok(CallToolRequestParams::new(LOAD_SKILL_TOOL_NAME)
+                    .with_arguments(object!({ "name": name }))),
+            ),
+        );
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let emit = Emitter::new(tx, CancellationToken::new());
+        let OperationResult::Applied(step) = Operation::<Session, ConversationEffect>::run(
+            &operation,
+            &session,
+            &conversation,
+            &emit,
+        )
+        .await
+        .unwrap() else {
+            panic!("the load should be answered");
+        };
+        let ConversationEffect::AppendMessage(response) = &step.effects[0] else {
+            panic!("expected a tool response");
+        };
+        let text = serde_json::to_string(&response.content).unwrap();
+        assert!(text.contains("Follow the fixture steps."), "{text}");
+    }
 
     fn skill_at(skill_dir: &Path, file: &Path) -> SourceEntry {
         SourceEntry {

@@ -1270,7 +1270,7 @@ impl TestRun {
 const TOOL_OPERATIONS: [&str; 8] = [
     "final_output",
     "tool_approval",
-    "skills",
+    "mcp_skills",
     "expired_tools",
     "extensions",
     "tool_deferral",
