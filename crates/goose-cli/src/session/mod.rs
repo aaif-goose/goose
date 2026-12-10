@@ -589,7 +589,10 @@ impl CliSession {
         cancel_token: CancellationToken,
         interactive: bool,
     ) -> Result<()> {
-        self.ensure_extensions_loaded(interactive).await?;
+        // The per-turn Ctrl+C task is created in `process_agent_response`,
+        // after this await. Race the signal so Tokio's installed handler
+        // cannot swallow Ctrl+C while extensions are still loading.
+        race_ctrl_c(self.ensure_extensions_loaded(interactive)).await?;
         let cancel_token = cancel_token.clone();
         self.push_message(message);
         self.process_agent_response(interactive, cancel_token)
@@ -670,10 +673,10 @@ impl CliSession {
                 .as_ref()
                 .is_some_and(|h| h.is_finished())
             {
-                self.ensure_extensions_loaded(true).await?;
+                race_ctrl_c(self.ensure_extensions_loaded(true)).await?;
             }
 
-            self.display_context_usage().await?;
+            race_ctrl_c(self.display_context_usage()).await?;
 
             let conversation_strings: Vec<String> = self
                 .messages
@@ -728,8 +731,9 @@ impl CliSession {
         conversation_messages: &[String],
     ) -> Result<()> {
         // The REPL's loading gate: every command, including future ones, waits
-        // here until background extension loading has finished.
-        self.ensure_extensions_loaded(true).await?;
+        // here until background extension loading has finished. This await sits
+        // before the per-turn Ctrl+C task, so it races the signal itself.
+        race_ctrl_c(self.ensure_extensions_loaded(true)).await?;
         match input {
             InputResult::Message(content) => {
                 self.handle_message_input(&content, history, editor).await?;
@@ -1372,6 +1376,8 @@ impl CliSession {
 
     /// Process a single message and exit
     pub async fn headless(&mut self, prompt: String) -> Result<()> {
+        // Headless SessionStart runs inside `reply` via `emit_pre_turn_hooks`,
+        // after `process_agent_response` has armed Ctrl+C on the turn token.
         let message = Message::user().with_text(&prompt);
         let result = self
             .process_message(message, CancellationToken::default(), false)
@@ -2192,6 +2198,15 @@ async fn select_until_interrupt<T>(
         value = work => Ok(value),
         Ok(()) = interrupt => Err(anyhow::anyhow!("Interrupted")),
     }
+}
+
+/// Await `work`, or abort it when Ctrl+C arrives.
+///
+/// After the first `ctrl_c()` poll, Tokio leaves its process-wide SIGINT
+/// handler installed. Startup awaits before the per-turn listener (extension
+/// load, context refresh) must keep a consumer of their own.
+async fn race_ctrl_c<T>(work: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    select_until_interrupt(work, ctrl_c()).await?
 }
 
 async fn drain_stopped_run(

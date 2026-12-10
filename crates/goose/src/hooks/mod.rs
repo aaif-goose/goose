@@ -1138,24 +1138,23 @@ impl HookChild {
     async fn wait_with_output(&mut self) -> std::io::Result<std::process::Output> {
         let mut stdout_pipe = self.child.stdout.take();
         let mut stderr_pipe = self.child.stderr.take();
-        let stdout_fut = read_optional_pipe(&mut stdout_pipe);
-        let stderr_fut = read_optional_pipe(&mut stderr_pipe);
-        // Split the two fields so the group can be disarmed after `wait`
-        // without overlapping the child borrow across the await.
-        let child = &mut self.child;
-        let group = &mut self.group;
-        let wait_fut = async move {
-            let status = child.wait().await?;
-            // The leader has been reaped. Disarm before the next await so a
-            // drop cannot signal a recycled process-group id.
-            group.disarm();
-            Ok::<_, std::io::Error>(status)
-        };
-
-        let (status, stdout, stderr) = tokio::try_join!(wait_fut, stdout_fut, stderr_fut)?;
-        // Drop happens after `try_join` due to tokio-rs/tokio#4309.
+        // Drain first. A descendant that inherited the pipes (for example
+        // `subprocess.Popen`) keeps them open after the leader exits. The
+        // leader stays an unreaped zombie until `wait` below, so its pid and
+        // process-group id cannot be reused while we are blocked here. The
+        // guard is still armed: dropping this future SIGKILLs that group.
+        let (stdout, stderr) = tokio::try_join!(
+            read_optional_pipe(&mut stdout_pipe),
+            read_optional_pipe(&mut stderr_pipe),
+        )?;
+        // tokio-rs/tokio#4309: drop the pipes ourselves after `try_join`.
         drop(stdout_pipe);
         drop(stderr_pipe);
+
+        let status = self.child.wait().await?;
+        // Both pipes hit EOF and the leader is reaped. Disarm before returning
+        // so a later drop cannot signal a recycled process-group id.
+        self.group.disarm();
         Ok(std::process::Output {
             status,
             stdout,
@@ -2400,6 +2399,37 @@ mod tests {
         assert!(
             !survived.exists(),
             "cancelled hook descendant survived and wrote {}",
+            survived.display()
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timed_out_hook_kills_descendant_after_leader_exits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let leader_exited = tmp.path().join("leader-exited.txt");
+        let survived = tmp.path().join("survived.txt");
+        // The leader exits immediately. The descendant inherits stdout/stderr,
+        // so pipe draining cannot finish until it exits. Timeout drops the
+        // hook future while the leader is already a zombie; the guard must
+        // still kill the group.
+        let command = r#"(sleep 3; touch "$PLUGIN_ROOT/survived.txt") & touch "$PLUGIN_ROOT/leader-exited.txt"; exit 0"#;
+        let err = run_command_hook(command, tmp.path(), "{}", Duration::from_millis(800))
+            .await
+            .expect_err("hook should time out while the descendant holds the pipes");
+        let message = format!("{err:#}");
+        assert!(
+            message.contains("timed out"),
+            "expected a timeout error, got {message}"
+        );
+        assert!(
+            leader_exited.exists(),
+            "leader had not exited before the timeout"
+        );
+        tokio::time::sleep(Duration::from_millis(4000)).await;
+        assert!(
+            !survived.exists(),
+            "descendant survived after the leader exited and wrote {}",
             survived.display()
         );
     }
