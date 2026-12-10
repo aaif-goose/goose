@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use rmcp::model::{
-    CallToolResult, ErrorCode, ErrorData, GetPromptResult, ProtocolVersion, ServerConfig,
-    ServerNotification,
+    CallToolResult, ErrorCode, ErrorData, GetPromptResult, GetSkillResult, ListSkillsResult,
+    ProtocolVersion, ServerConfig, ServerNotification,
 };
 use rmcp::service::{ClientInitializeError, ServiceError};
 use rmcp::transport::auth::{AuthClient, CredentialStore};
@@ -540,6 +540,43 @@ impl McpClientTrait for OAuthStepUpClient {
                     .get_prompt(&session_id, &name, arguments, cancel_token)
                     .await
             })
+        })
+        .await
+    }
+
+    async fn list_skills(
+        &self,
+        session_id: &str,
+        next_cursor: Option<String>,
+        cancel_token: CancellationToken,
+    ) -> Result<ListSkillsResult, crate::mcp::client::Error> {
+        let session_id = session_id.to_string();
+        self.with_step_up_retry(move |client| {
+            let session_id = session_id.clone();
+            let next_cursor = next_cursor.clone();
+            let cancel_token = cancel_token.clone();
+            Box::pin(async move {
+                client
+                    .list_skills(&session_id, next_cursor, cancel_token)
+                    .await
+            })
+        })
+        .await
+    }
+
+    async fn get_skill(
+        &self,
+        session_id: &str,
+        uri: &str,
+        cancel_token: CancellationToken,
+    ) -> Result<GetSkillResult, crate::mcp::client::Error> {
+        let session_id = session_id.to_string();
+        let uri = uri.to_string();
+        self.with_step_up_retry(move |client| {
+            let session_id = session_id.clone();
+            let uri = uri.clone();
+            let cancel_token = cancel_token.clone();
+            Box::pin(async move { client.get_skill(&session_id, &uri, cancel_token).await })
         })
         .await
     }
