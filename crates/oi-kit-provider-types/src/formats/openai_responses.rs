@@ -694,13 +694,22 @@ fn add_message_items(
                                                 }),
                                             }
                                         }
-                                        ContentBlock::Image(image) => json!({
-                                            "type": "input_image",
-                                            "image_url": format!(
-                                                "data:{};base64,{}",
-                                                image.mime_type, image.data
-                                            )
-                                        }),
+                                        ContentBlock::Image(image) => {
+                                            if supports_vision {
+                                                json!({
+                                                    "type": "input_image",
+                                                    "image_url": format!(
+                                                        "data:{};base64,{}",
+                                                        image.mime_type, image.data
+                                                    )
+                                                })
+                                            } else {
+                                                json!({
+                                                    "type": "input_text",
+                                                    "text": "[image omitted: model does not support vision]"
+                                                })
+                                            }
+                                        }
                                         ContentBlock::Audio(_) => json!({
                                             "type": "input_text", "text": "[Audio content]"
                                         }),
@@ -1587,6 +1596,31 @@ mod document_tests {
 
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["output"][0]["type"], "input_file");
+    }
+
+    #[test]
+    fn tool_result_pdf_with_image_keeps_vision_filtering() {
+        let response = Message::user().with_tool_response(
+            "call_1",
+            Ok(rmcp::model::CallToolResult::success(vec![
+                rmcp::model::ContentBlock::Resource(pdf_resource("https://example.com/doc.pdf")),
+                rmcp::model::ContentBlock::image("aW1hZ2VkYXRhYQ==", "image/png"),
+            ])),
+        );
+        let mut items = Vec::new();
+        add_message_items(&mut items, &[response], false, "gpt-5.6");
+
+        assert_eq!(items.len(), 1);
+        let output = items[0]["output"].as_array().unwrap();
+        assert_eq!(output.len(), 2);
+        assert_eq!(output[0]["type"], "input_file");
+        assert_eq!(
+            output[1],
+            json!({
+                "type": "input_text",
+                "text": "[image omitted: model does not support vision]"
+            })
+        );
     }
 
     #[test]

@@ -2943,12 +2943,10 @@ mod tests {
             },
         );
         let serialized = serde_json::to_value(&spec).unwrap().to_string();
-        // The tool message keeps only the placeholder text ...
         assert!(serialized.contains(
             "This tool result included a document that is uploaded in the next message."
         ));
         assert!(!serialized.contains("[Binary content"));
-        // ... and the follow-up user message carries the file part.
         assert_eq!(spec.len(), 2);
         assert_eq!(spec[0]["role"], "tool");
         assert_eq!(
@@ -3100,7 +3098,6 @@ mod tests {
         assert_eq!(roles, vec!["assistant", "tool", "tool", "user", "user"]);
         assert_eq!(spec[1]["tool_call_id"], "call_a");
         assert_eq!(spec[2]["tool_call_id"], "call_b");
-        // The deferred messages carry the file part and the image, in that order.
         assert_eq!(spec[3]["content"][0]["type"], "file");
         assert_eq!(spec[4]["content"][0]["type"], "image_url");
     }
