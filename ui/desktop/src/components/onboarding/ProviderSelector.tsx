@@ -1,6 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import {
   acpCreateCustomProviderFromRequest,
+  acpGetProviderDetails,
+  acpListCatalogProviderDetails,
   acpListSetupProviderDetails,
 } from '../../acp/providers';
 import type { ProviderDetails, UpdateCustomProviderRequest } from '../../types/providers';
@@ -74,7 +76,12 @@ export default function ProviderSelector({
   useEffect(() => {
     const load = async () => {
       try {
-        setProviderList(await acpListSetupProviderDetails());
+        const [listed, catalog] = await Promise.all([
+          acpListSetupProviderDetails(),
+          acpListCatalogProviderDetails(),
+        ]);
+        const names = new Set(listed.map((provider) => provider.name));
+        setProviderList([...listed, ...catalog.filter((provider) => !names.has(provider.name))]);
       } catch (err) {
         console.error('Failed to fetch providers:', err);
       }
@@ -114,7 +121,10 @@ export default function ProviderSelector({
     onFirstSelection?.();
   };
 
-  const handleProviderSelect = (option: ProviderOption | null) => {
+  const handleProviderSelect = async (option: ProviderOption | null) => {
+    if (option?.provider.provider_type === 'Catalog') {
+      option = { ...option, provider: await acpGetProviderDetails(option.value) };
+    }
     setSelectedOption(option);
     if (option) onFirstSelection?.();
   };

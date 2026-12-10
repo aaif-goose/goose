@@ -431,12 +431,25 @@ impl DeclarativeProviderConfig {
     }
 }
 
+fn catalog_key_part(part: &str) -> String {
+    part.to_uppercase()
+        .replace('.', "_DOT_")
+        .replace('-', "_DASH_")
+}
+
+pub fn catalog_provider_api_key_prefix(provider_id: &str) -> String {
+    format!("{}_AT_", catalog_key_part(provider_id))
+}
+
 /// The domain is part of the name so a key is never sent to a domain it was
-/// not entered for.
+/// not entered for. Dots and dashes are spelled out so two domains never
+/// share a name.
 pub fn catalog_provider_api_key_name(provider_id: &str, domain: &str) -> String {
-    format!("{provider_id}_{domain}_API_KEY")
-        .to_uppercase()
-        .replace(|c: char| !c.is_ascii_alphanumeric(), "_")
+    format!(
+        "{}{}_API_KEY",
+        catalog_provider_api_key_prefix(provider_id),
+        catalog_key_part(domain)
+    )
 }
 
 pub fn catalog_provider_config(provider_id: &str) -> Option<DeclarativeProviderConfig> {

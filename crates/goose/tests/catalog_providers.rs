@@ -11,8 +11,8 @@ use goose::session::session_manager::SessionStorage;
 use std::sync::Arc;
 
 const PROVIDER: &str = "catalog_302ai";
-const API_KEY: &str = "CATALOG_302AI_302_AI_API_KEY";
-const KEY_FOR_ANOTHER_DOMAIN: &str = "CATALOG_302AI_EXAMPLE_COM_API_KEY";
+const API_KEY: &str = "CATALOG_302AI_AT_302_DOT_AI_API_KEY";
+const KEY_FOR_ANOTHER_DOMAIN: &str = "CATALOG_302AI_AT_EXAMPLE_DOT_COM_API_KEY";
 
 async fn listed(inventory: &ProviderInventoryService) -> Vec<ProviderInventoryEntry> {
     inventory.entries(&[]).await.unwrap()
@@ -135,7 +135,9 @@ async fn a_catalog_provider_is_set_up_used_and_removed_like_any_other_provider()
     assert!(!provider_entry_ids(config)
         .iter()
         .any(|id| id.starts_with("catalog_")));
-    assert!(config.get_secret::<String>(API_KEY).is_err());
+    for key in [API_KEY, KEY_FOR_ANOTHER_DOMAIN] {
+        assert!(config.get_secret::<String>(key).is_err(), "{key}");
+    }
     assert!(!listed(&inventory)
         .await
         .iter()

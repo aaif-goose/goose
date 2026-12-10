@@ -37,10 +37,14 @@ impl KeyResolver for TestKey {
 fn a_catalog_key_belongs_to_one_provider_on_one_domain() {
     let key = catalog_provider_api_key_name("catalog_acme", "acme.ai");
 
-    assert_eq!(key, "CATALOG_ACME_ACME_AI_API_KEY");
+    assert_eq!(key, "CATALOG_ACME_AT_ACME_DOT_AI_API_KEY");
     assert_ne!(
-        key,
-        catalog_provider_api_key_name("catalog_acme", "example.com")
+        catalog_provider_api_key_name("catalog_acme", "acme.co.uk"),
+        catalog_provider_api_key_name("catalog_acme", "acme-co.uk")
+    );
+    assert_ne!(
+        catalog_provider_api_key_name("catalog_acme", "plan.ai"),
+        catalog_provider_api_key_name("catalog_acme-plan", "ai")
     );
     assert_ne!(
         key,
@@ -70,6 +74,13 @@ async fn every_catalog_provider_is_called_at_the_url_models_dev_documents() {
         };
 
         let api = reqwest::Url::parse(provider["api"].as_str().unwrap()).unwrap();
+        let domain = oi_kit_providers::canonical::catalog::provider_domain(id).unwrap();
+        assert!(
+            format!("{id}{domain}")
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-'),
+            "{id} or {domain} has a character the key name does not spell out"
+        );
         assert!(
             oi_kit_providers::canonical::catalog::is_on_provider_domain(id, api.as_str()),
             "{id} is not served from the domain its key is named for"
@@ -116,6 +127,29 @@ async fn every_catalog_provider_is_called_at_the_url_models_dev_documents() {
         offered > 250,
         "only {offered} catalog providers are offered"
     );
+}
+
+#[tokio::test]
+async fn a_catalog_url_whose_path_names_another_host_is_not_called() {
+    let elsewhere = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&elsewhere)
+        .await;
+
+    let mut config = catalog_provider_config("catalog_deepseek").unwrap();
+    config.base_url = format!(
+        "https://api.deepseek.com/{}/v1/chat/completions",
+        elsewhere.uri()
+    );
+    let model = ModelConfig::new(&config.models[0].name);
+
+    let provider = from_json(&serde_json::to_string(&config).unwrap(), None, TestKey).unwrap();
+    let messages = [Message::user().with_text("hello")];
+    let reply = provider.complete(&model, "system", &messages, &[]).await;
+
+    assert!(reply.is_err());
+    assert!(elsewhere.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]

@@ -1080,7 +1080,7 @@ impl AcpConnection {
                 .internal_err_ctx("Failed to disable provider")?;
         }
         if entry.provider_type() == crate::providers::base::ProviderType::Catalog {
-            crate::config::remove_provider_entry(config, &req.provider_id)
+            crate::providers::catalog::remove_catalog_provider(config, &req.provider_id)
                 .internal_err_ctx("Failed to remove catalog provider")?;
         }
         crate::providers::cleanup_provider(&req.provider_id)

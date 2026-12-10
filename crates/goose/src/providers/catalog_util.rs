@@ -29,9 +29,13 @@ pub fn catalog_provider_definition(provider_id: &str) -> Option<DeclarativeProvi
 }
 
 pub fn remove_catalog_provider(config: &Config, provider_id: &str) -> Result<()> {
-    if let Some(definition) = oi_kit_providers::declarative::catalog_provider_config(provider_id) {
-        config.delete_secret(&definition.api_key_env)?;
-    }
+    let prefix = oi_kit_providers::declarative::catalog_provider_api_key_prefix(provider_id);
+    let keys: Vec<String> = config
+        .all_secrets()?
+        .into_keys()
+        .filter(|key| key.starts_with(&prefix))
+        .collect();
+    config.delete_secret_values(&keys)?;
     crate::config::remove_provider_entry(config, provider_id)?;
     Ok(())
 }
