@@ -151,19 +151,19 @@ $env.config.hooks.command_not_found = {|command_name|
 
 static POWERSHELL_CONFIG: ShellConfig = ShellConfig {
     script_template: r#"$env:AGENT_SESSION_ID = "{session_id}"
-function @goose {{ & '{goose_bin}' term run @args }}
-function @g {{ & '{goose_bin}' term run @args }}{history_hook}"#,
+function @goose { & '{goose_bin}' term run @args }
+function @g { & '{goose_bin}' term run @args }{history_hook}"#,
     history_hook_template: Some(
         r#"
 
-Set-PSReadLineKeyHandler -Chord Enter -ScriptBlock {{
+Set-PSReadLineKeyHandler -Chord Enter -ScriptBlock {
     $line = $null
     [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$null)
-    if ($line -notmatch '^goose term' -and $line -notmatch '^(@goose|@g)($|\s)') {{
-        Start-Job -ScriptBlock {{ & '{goose_bin}' term log $using:line }} | Out-Null
-    }}
+    if ($line -notmatch '^goose term' -and $line -notmatch '^(@goose|@g)($|\s)') {
+        Start-Job -ScriptBlock { & '{goose_bin}' term log $using:line } | Out-Null
+    }
     [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
-}}"#,
+}"#,
     ),
     command_not_found: None,
 };
@@ -514,5 +514,34 @@ mod tests {
 
         assert!(script.contains("('/tmp/goose' term log \"$1\" &) 2>/dev/null"));
         assert!(script.contains("add-zsh-hook preexec goose_preexec"));
+    }
+
+    #[test]
+    fn render_term_init_script_powershell_uses_single_braces() {
+        let script =
+            render_term_init_script(Shell::Powershell, "session-123", "/tmp/goose", false, false);
+
+        assert!(
+            !script.contains("{{") && !script.contains("}}"),
+            "format escapes must not leak into the PowerShell script: {script}"
+        );
+        assert!(script.contains("$env:AGENT_SESSION_ID = \"session-123\""));
+        assert!(script.contains("function @goose { & '/tmp/goose' term run @args }"));
+        assert!(script.contains("function @g { & '/tmp/goose' term run @args }"));
+    }
+
+    #[test]
+    fn render_term_init_script_powershell_history_hook_uses_single_braces() {
+        let script =
+            render_term_init_script(Shell::Powershell, "session-123", "/tmp/goose", false, true);
+
+        assert!(
+            !script.contains("{{") && !script.contains("}}"),
+            "format escapes must not leak into the PowerShell history hook: {script}"
+        );
+        assert!(script.contains("Set-PSReadLineKeyHandler -Chord Enter -ScriptBlock {"));
+        assert!(script
+            .contains("Start-Job -ScriptBlock { & '/tmp/goose' term log $using:line } | Out-Null"));
+        assert!(script.contains("[Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()\n}"));
     }
 }
