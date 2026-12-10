@@ -22,7 +22,9 @@ use goose::agents::{StateMachineServices, StateMachineServicesConfig};
 use goose::config::GooseMode;
 use goose::conversation::message::ActionRequiredData;
 use goose::session::SessionType;
-use goose_test_support::mcp::{ContextReport, APP_CARD_HTML, APP_CARD_RESOURCE_URI};
+use goose_test_support::mcp::{
+    ContextReport, APP_CARD_HTML, APP_CARD_RESOURCE_URI, FIXTURE_SKILL_MARKDOWN, FIXTURE_SKILL_URI,
+};
 use goose_test_support::{McpFixture, FAKE_CODE};
 use oi_kit_agent::mcp::client::GooseMcpClientCapabilities;
 
@@ -798,6 +800,40 @@ async fn extension_protocol_traffic_through_a_lease() {
     .await
     .unwrap();
     assert_eq!(text_of(&first_result.await.unwrap().unwrap()), "Linus");
+}
+
+/// Streamable HTTP clients sit behind the OAuth step-up wrapper, which has to
+/// pass the skills methods through like every other request.
+#[tokio::test]
+async fn skills_are_served_over_streamable_http() {
+    let http_server = McpFixture::serving_skills().await;
+    let fx = fixture(false, None).await;
+    let user = fx.session(SessionType::User).await;
+    let http = http_fixture("fixture_http", &http_server.url);
+    fx.add(&user, &http).await;
+    let lease = fx.resolve(&user, std::slice::from_ref(&http)).await;
+
+    let listed = lease.mcp.skills().await;
+    assert_eq!(listed.len(), 1, "skills/list over HTTP returned nothing");
+    assert_eq!(listed[0].extension_name, "fixture_http");
+    assert_eq!(listed[0].skills[0].uri, FIXTURE_SKILL_URI);
+
+    let got = lease
+        .mcp
+        .get_skill("fixture_http", FIXTURE_SKILL_URI, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(got.skill.uri, FIXTURE_SKILL_URI);
+
+    let rmcp::model::ResourceContents::TextResourceContents { text, .. } = lease
+        .mcp
+        .read_skill_resource("fixture_http", FIXTURE_SKILL_URI, CancellationToken::new())
+        .await
+        .unwrap()
+    else {
+        panic!("expected SKILL.md as text");
+    };
+    assert_eq!(text, FIXTURE_SKILL_MARKDOWN);
 }
 
 #[tokio::test]

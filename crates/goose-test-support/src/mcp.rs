@@ -6,10 +6,12 @@ use std::sync::Arc;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
     Annotations, CallToolResult, ContentBlock, ElicitRequestParams, ElicitationAction,
-    ElicitationSchema, Implementation, InitializeResult, MetaObject, PrimitiveSchemaDefinition,
+    ElicitationSchema, GetSkillRequestParams, GetSkillResult, Implementation, InitializeResult,
+    ListSkillsResult, MetaObject, PaginatedRequestParams, PrimitiveSchemaDefinition,
     ProgressNotificationParam, ProgressToken, ProtocolVersion, ReadResourceRequestParams,
     ReadResourceResponse, ReadResourceResult, RequestMetaObject, ResourceContents, Role,
-    ServerCapabilities, ServerConfig, StringSchema, TextContent,
+    ServerCapabilities, ServerConfig, Skill, SkillFrontmatter, SkillResource, SkillResources,
+    StringSchema, TextContent,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::{
@@ -26,6 +28,10 @@ pub const TEST_IMAGE_B64: &str = include_str!("test_assets/test_image.b64").trim
 
 pub const APP_CARD_RESOURCE_URI: &str = "ui://fixture/card";
 pub const APP_CARD_HTML: &str = "<html><body>card</body></html>";
+
+pub const FIXTURE_SKILL_URI: &str = "skill://fixture-skill/SKILL.md";
+pub const FIXTURE_SKILL_MARKDOWN: &str =
+    "---\nname: fixture-skill\ndescription: A skill served by the fixture\n---\n\nFollow the fixture steps.\n";
 
 static NEXT_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -63,6 +69,8 @@ pub struct McpFixtureServer {
     /// Set by `change_tools`; `late_tool` is only published afterwards.
     tools_changed: Arc<AtomicBool>,
     tool_router: rmcp::handler::server::router::tool::ToolRouter<Self>,
+    /// Advertise `io.modelcontextprotocol/skills` and serve one skill.
+    serves_skills: bool,
 }
 
 impl Default for McpFixtureServer {
@@ -87,7 +95,24 @@ impl McpFixtureServer {
             max_protocol_version,
             tools_changed: Arc::new(AtomicBool::new(false)),
             tool_router: Self::tool_router(),
+            serves_skills: false,
         }
+    }
+
+    pub fn serving_skills(mut self) -> Self {
+        self.serves_skills = true;
+        self
+    }
+
+    fn fixture_skill() -> Skill {
+        Skill::new(
+            FIXTURE_SKILL_URI,
+            SkillFrontmatter::new("fixture-skill", "A skill served by the fixture"),
+            SkillResources::Files(vec![SkillResource::from_bytes(
+                FIXTURE_SKILL_URI,
+                FIXTURE_SKILL_MARKDOWN.as_bytes(),
+            )]),
+        )
     }
 
     #[tool(description = "Get the code", annotations(read_only_hint = true))]
@@ -282,16 +307,19 @@ impl ServerHandler for McpFixtureServer {
     }
 
     fn get_info(&self) -> ServerConfig {
-        InitializeResult::new(
-            ServerCapabilities::builder()
-                .enable_tools()
-                .enable_tool_list_changed()
-                .enable_resources()
-                .build(),
-        )
-        .with_protocol_version(self.max_protocol_version.clone())
-        .with_server_info(Implementation::new("mcp-fixture", "1.0.0"))
-        .with_instructions("Test server with code, image, and audience-scoped content tools.")
+        let capabilities = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_tool_list_changed()
+            .enable_resources();
+        let capabilities = if self.serves_skills {
+            capabilities.enable_skills().build()
+        } else {
+            capabilities.build()
+        };
+        InitializeResult::new(capabilities)
+            .with_protocol_version(self.max_protocol_version.clone())
+            .with_server_info(Implementation::new("mcp-fixture", "1.0.0"))
+            .with_instructions("Test server with code, image, and audience-scoped content tools.")
     }
 
     async fn read_resource(
@@ -299,12 +327,38 @@ impl ServerHandler for McpFixtureServer {
         request: ReadResourceRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, McpError> {
-        if request.uri != APP_CARD_RESOURCE_URI {
-            return Err(McpError::resource_not_found(request.uri, None));
-        }
+        let text = match request.uri.as_str() {
+            APP_CARD_RESOURCE_URI => APP_CARD_HTML,
+            FIXTURE_SKILL_URI if self.serves_skills => FIXTURE_SKILL_MARKDOWN,
+            _ => return Err(McpError::resource_not_found(request.uri, None)),
+        };
         Ok(ReadResourceResponse::Complete(ReadResourceResult::new(
-            vec![ResourceContents::text(APP_CARD_HTML, APP_CARD_RESOURCE_URI)],
+            vec![ResourceContents::text(text, request.uri)],
         )))
+    }
+
+    async fn list_skills(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListSkillsResult, McpError> {
+        Ok(ListSkillsResult::with_all_items(
+            vec![Self::fixture_skill()],
+        ))
+    }
+
+    async fn get_skill(
+        &self,
+        request: GetSkillRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetSkillResult, McpError> {
+        if request.uri != FIXTURE_SKILL_URI {
+            return Err(McpError::invalid_params(
+                format!("no skill at {}", request.uri),
+                None,
+            ));
+        }
+        Ok(GetSkillResult::new(Self::fixture_skill()))
     }
 }
 
@@ -328,7 +382,12 @@ impl McpFixture {
     }
 
     pub async fn with_max_protocol_version(max_protocol_version: ProtocolVersion) -> Self {
-        Self::serve(max_protocol_version, None).await
+        Self::serve(max_protocol_version, None, false).await
+    }
+
+    /// A fixture that also serves `FIXTURE_SKILL_URI` over the skills extension.
+    pub async fn serving_skills() -> Self {
+        Self::serve(ProtocolVersion::V_2026_07_28, None, true).await
     }
 
     /// A fixture that answers 401 to any request without this header value.
@@ -336,6 +395,7 @@ impl McpFixture {
         Self::serve(
             ProtocolVersion::V_2026_07_28,
             Some((name, value.to_string())),
+            false,
         )
         .await
     }
@@ -343,15 +403,20 @@ impl McpFixture {
     async fn serve(
         max_protocol_version: ProtocolVersion,
         required_header: Option<(&'static str, String)>,
+        serves_skills: bool,
     ) -> Self {
         let requests = Arc::new(AtomicUsize::new(0));
         let service_factory = {
             let requests = Arc::clone(&requests);
             move || {
                 requests.fetch_add(1, Ordering::SeqCst);
-                Ok::<_, std::io::Error>(McpFixtureServer::with_max_protocol_version(
-                    max_protocol_version.clone(),
-                ))
+                let server =
+                    McpFixtureServer::with_max_protocol_version(max_protocol_version.clone());
+                Ok::<_, std::io::Error>(if serves_skills {
+                    server.serving_skills()
+                } else {
+                    server
+                })
             }
         };
 
