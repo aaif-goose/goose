@@ -363,4 +363,4 @@ fn selection(session: &Session) -> Vec<ExtensionConfig> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
