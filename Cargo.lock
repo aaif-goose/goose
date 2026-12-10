@@ -6747,6 +6747,7 @@ dependencies = [
  "getrandom 0.4.3",
  "gloo-timers 0.4.1",
  "once_cell",
+ "percent-encoding",
  "rand 0.10.4",
  "regex",
  "reqwest",

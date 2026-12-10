@@ -1,4 +1,6 @@
-use crate::conversation::message::{Message, MessageContentBlock, ThinkingContentBlock};
+use crate::conversation::message::{
+    DocumentContent, Message, MessageContentBlock, ThinkingContentBlock,
+};
 use crate::conversation::token_usage::{ProviderUsage, Usage};
 use crate::documents::{
     convert_document, document_media_type_is_supported, unsupported_document_text, DocumentFormat,
@@ -7,7 +9,8 @@ use crate::documents::{
 use crate::errors::ProviderError;
 use crate::formats::anthropic::thinking_block_is_stale;
 use crate::formats::openai::{
-    extract_reasoning_effort, openai_reasoning_effort_for_thinking, sanitize_function_name,
+    document_from_resource, extract_reasoning_effort, openai_reasoning_effort_for_thinking,
+    sanitize_function_name,
 };
 use crate::maybe_send::MaybeSend;
 use crate::mcp_utils::extract_text_from_resource;
@@ -539,6 +542,13 @@ pub enum ContentBlockPart {
     },
 }
 
+fn input_file_item(document: &DocumentContent) -> Value {
+    let mut converted = convert_document(document, &DocumentFormat::OpenAi);
+    let mut file = converted["file"].take();
+    file["type"] = json!("input_file");
+    file
+}
+
 fn add_message_items(
     input_items: &mut Vec<Value>,
     messages: &[Message],
@@ -638,10 +648,7 @@ fn add_message_items(
                             "annotations": []
                         }));
                     } else if document_media_type_is_supported(&document.mime_type) {
-                        let mut converted = convert_document(document, &DocumentFormat::OpenAi);
-                        let mut file = converted["file"].take();
-                        file["type"] = json!("input_file");
-                        text_items.push(file);
+                        text_items.push(input_file_item(document));
                     } else {
                         text_items.push(json!({
                             "type": "input_text",
@@ -666,8 +673,11 @@ fn add_message_items(
                                     .content
                                     .iter()
                                     .any(|c| matches!(c, ContentBlock::Image(_)));
+                            let has_documents = contents.content.iter().any(|c| {
+                                matches!(c, ContentBlock::Resource(r) if document_from_resource(r).is_some())
+                            });
 
-                            let output = if has_images {
+                            let output = if has_images || has_documents {
                                 json!(contents
                                     .content
                                     .iter()
@@ -675,17 +685,31 @@ fn add_message_items(
                                         ContentBlock::Text(t) => json!({
                                             "type": "input_text", "text": t.text
                                         }),
-                                        ContentBlock::Resource(r) => json!({
-                                            "type": "input_text",
-                                            "text": extract_text_from_resource(&r.resource)
-                                        }),
-                                        ContentBlock::Image(image) => json!({
-                                            "type": "input_image",
-                                            "image_url": format!(
-                                                "data:{};base64,{}",
-                                                image.mime_type, image.data
-                                            )
-                                        }),
+                                        ContentBlock::Resource(r) => {
+                                            match document_from_resource(r) {
+                                                Some(document) => input_file_item(&document),
+                                                None => json!({
+                                                    "type": "input_text",
+                                                    "text": extract_text_from_resource(&r.resource)
+                                                }),
+                                            }
+                                        }
+                                        ContentBlock::Image(image) => {
+                                            if supports_vision {
+                                                json!({
+                                                    "type": "input_image",
+                                                    "image_url": format!(
+                                                        "data:{};base64,{}",
+                                                        image.mime_type, image.data
+                                                    )
+                                                })
+                                            } else {
+                                                json!({
+                                                    "type": "input_text",
+                                                    "text": "[image omitted: model does not support vision]"
+                                                })
+                                            }
+                                        }
                                         ContentBlock::Audio(_) => json!({
                                             "type": "input_text", "text": "[Audio content]"
                                         }),
@@ -1523,6 +1547,161 @@ mod document_tests {
         assert!(text.contains("q3-report.pdf"), "{text}");
         assert!(text.contains("user messages"), "{text}");
         assert!(!text.contains("cGRmLWJ5dGVz"), "{text}");
+    }
+
+    fn pdf_resource(uri: &str) -> rmcp::model::EmbeddedResource {
+        rmcp::model::EmbeddedResource::new(rmcp::model::ResourceContents::BlobResourceContents {
+            uri: uri.to_string(),
+            mime_type: Some("application/pdf".to_string()),
+            blob: "JVBERi0xLjQ=".to_string(), // base64 of "%PDF-1.4"
+            meta: None,
+        })
+    }
+
+    fn pdf_tool_response(id: &str, uri: &str) -> Message {
+        Message::user().with_tool_response(
+            id,
+            Ok(rmcp::model::CallToolResult::success(vec![
+                rmcp::model::ContentBlock::Resource(pdf_resource(uri)),
+            ])),
+        )
+    }
+
+    #[test]
+    fn tool_result_pdf_becomes_input_file_output() {
+        let items = format(&[pdf_tool_response("call_1", "https://example.com/doc.pdf")]);
+
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["type"], "function_call_output");
+        assert_eq!(items[0]["call_id"], "call_1");
+        assert_eq!(
+            items[0]["output"][0],
+            json!({
+                "type": "input_file",
+                "filename": "doc.pdf",
+                "file_data": "data:application/pdf;base64,JVBERi0xLjQ=",
+            })
+        );
+    }
+
+    #[test]
+    fn tool_result_pdf_does_not_depend_on_vision() {
+        let mut items = Vec::new();
+        add_message_items(
+            &mut items,
+            &[pdf_tool_response("call_1", "https://example.com/doc.pdf")],
+            false,
+            "gpt-5.6",
+        );
+
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["output"][0]["type"], "input_file");
+    }
+
+    #[test]
+    fn tool_result_pdf_with_image_keeps_vision_filtering() {
+        let response = Message::user().with_tool_response(
+            "call_1",
+            Ok(rmcp::model::CallToolResult::success(vec![
+                rmcp::model::ContentBlock::Resource(pdf_resource("https://example.com/doc.pdf")),
+                rmcp::model::ContentBlock::image("aW1hZ2VkYXRhYQ==", "image/png"),
+            ])),
+        );
+        let mut items = Vec::new();
+        add_message_items(&mut items, &[response], false, "gpt-5.6");
+
+        assert_eq!(items.len(), 1);
+        let output = items[0]["output"].as_array().unwrap();
+        assert_eq!(output.len(), 2);
+        assert_eq!(output[0]["type"], "input_file");
+        assert_eq!(
+            output[1],
+            json!({
+                "type": "input_text",
+                "text": "[image omitted: model does not support vision]"
+            })
+        );
+    }
+
+    #[test]
+    fn tool_result_text_and_pdf_keep_their_order() {
+        let response = Message::user().with_tool_response(
+            "call_1",
+            Ok(rmcp::model::CallToolResult::success(vec![
+                rmcp::model::ContentBlock::text("summary"),
+                rmcp::model::ContentBlock::Resource(pdf_resource("https://example.com/doc.pdf")),
+            ])),
+        );
+        let items = format(&[response]);
+
+        assert_eq!(items.len(), 1);
+        let output = items[0]["output"].as_array().unwrap();
+        assert_eq!(output.len(), 2);
+        assert_eq!(output[0], json!({"type": "input_text", "text": "summary"}));
+        assert_eq!(output[1]["type"], "input_file");
+    }
+
+    #[test]
+    fn tool_result_non_pdf_resource_keeps_the_text_placeholder() {
+        let resource = rmcp::model::ResourceContents::BlobResourceContents {
+            uri: "https://example.com/report.docx".to_string(),
+            mime_type: Some("application/octet-stream".to_string()),
+            blob: "//4A".to_string(), // base64 of 3 non-UTF-8 bytes
+            meta: None,
+        };
+        let response = Message::user().with_tool_response(
+            "call_1",
+            Ok(rmcp::model::CallToolResult::success(vec![
+                rmcp::model::ContentBlock::Resource(rmcp::model::EmbeddedResource::new(resource)),
+            ])),
+        );
+        let items = format(&[response]);
+
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0]["output"],
+            "[Binary content (application/octet-stream) - 3 bytes]"
+        );
+    }
+
+    #[test]
+    fn parallel_tool_outputs_with_pdf_stay_paired() {
+        let messages = vec![
+            Message::assistant()
+                .with_tool_request("call_a", Ok(CallToolRequestParams::new("download_pdf")))
+                .with_tool_request("call_b", Ok(CallToolRequestParams::new("read_text"))),
+            Message::user()
+                .with_tool_response(
+                    "call_a",
+                    Ok(rmcp::model::CallToolResult::success(vec![
+                        rmcp::model::ContentBlock::Resource(pdf_resource(
+                            "https://example.com/doc.pdf",
+                        )),
+                    ])),
+                )
+                .with_tool_response(
+                    "call_b",
+                    Ok(rmcp::model::CallToolResult::success(vec![
+                        rmcp::model::ContentBlock::text("result_b"),
+                    ])),
+                ),
+        ];
+        let items = format(&messages);
+
+        let types: Vec<&str> = items.iter().map(|i| i["type"].as_str().unwrap()).collect();
+        assert_eq!(
+            types,
+            vec![
+                "function_call",
+                "function_call",
+                "function_call_output",
+                "function_call_output"
+            ]
+        );
+        assert_eq!(items[2]["call_id"], "call_a");
+        assert_eq!(items[2]["output"][0]["type"], "input_file");
+        assert_eq!(items[3]["call_id"], "call_b");
+        assert_eq!(items[3]["output"], "result_b");
     }
 }
 
