@@ -315,6 +315,9 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()> 
                         .or(existing.supports_cache_control);
                     model.supports_vision = model.supports_vision.or(existing.supports_vision);
                     model.reasoning |= existing.reasoning;
+                    model.responses_reasoning_efforts = model
+                        .responses_reasoning_efforts
+                        .or_else(|| existing.responses_reasoning_efforts.clone());
                     model.thinking_preservation_format = model
                         .thinking_preservation_format
                         .or(existing.thinking_preservation_format);
@@ -620,6 +623,7 @@ mod tests {
                 currency: None,
                 supports_cache_control: None,
                 reasoning: false,
+                responses_reasoning_efforts: None,
                 supports_vision: None,
                 thinking_preservation_format: None,
                 request_params: None,

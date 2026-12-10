@@ -1,3 +1,4 @@
+use http::Method;
 use oi_kit_providers::{
     api_client::{ApiClient, AuthMethod},
     base::{ModelInfo, Provider},
@@ -14,6 +15,7 @@ use wiremock::{
 
 async fn image_request(models: Vec<ModelInfo>, model: ModelConfig, endpoint: &str) -> Value {
     let server = MockServer::start().await;
+    let request_path = format!("/v1/{endpoint}");
     let response = if endpoint == "responses" {
         json!({
             "id": "response-1", "object": "response", "created_at": 0,
@@ -30,7 +32,7 @@ async fn image_request(models: Vec<ModelInfo>, model: ModelConfig, endpoint: &st
         })
     };
     Mock::given(method("POST"))
-        .and(path(format!("/v1/{endpoint}")))
+        .and(path(&request_path))
         .respond_with(ResponseTemplate::new(200).set_body_json(response))
         .expect(1)
         .mount(&server)
@@ -64,9 +66,14 @@ async fn image_request(models: Vec<ModelInfo>, model: ModelConfig, endpoint: &st
         .complete(&model, "Describe images", &messages, &[])
         .await
         .unwrap();
-    let requests = server.received_requests().await.unwrap();
-    assert_eq!(requests.len(), 1);
-    let body: Value = requests[0].body_json().unwrap();
+    let request = server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|request| request.method == Method::POST && request.url.path() == request_path)
+        .expect("expected a completion request");
+    let body: Value = request.body_json().unwrap();
     assert_eq!(body["model"], model.model_name);
     body
 }

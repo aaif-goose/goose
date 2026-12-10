@@ -3250,6 +3250,10 @@
         },
         "model": {
           "type": "string"
+        },
+        "includeReasoningEfforts": {
+          "type": "boolean",
+          "description": "Resolve live custom Responses effort options when the client needs a picker."
         }
       },
       "required": [
@@ -3272,6 +3276,16 @@
               "type": "null"
             }
           ]
+        },
+        "reasoningEfforts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Goose selector values for a custom Responses model, in display order."
         }
       },
       "x-side": "agent",

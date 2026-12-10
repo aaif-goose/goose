@@ -25,7 +25,7 @@ use crate::openai_compatible::{
     stream_responses_compat,
 };
 use crate::request_log::{start_log, LoggerHandleExt};
-use crate::thinking::ThinkingEffort;
+use crate::thinking::{ResponsesReasoningEffort, ThinkingEffort};
 use anyhow::Result;
 use async_trait::async_trait;
 use reqwest::StatusCode;
@@ -144,6 +144,8 @@ pub struct OpenAiProvider {
     session_id_provider: Option<OpenAiSessionIdProvider>,
     #[serde(skip)]
     n_ctx_cache: Arc<Mutex<HashMap<String, CachedContextLimit>>>,
+    #[serde(skip)]
+    responses_reasoning: tokio::sync::OnceCell<HashMap<String, Vec<ResponsesReasoningEffort>>>,
 }
 
 impl std::fmt::Debug for OpenAiProvider {
@@ -289,6 +291,7 @@ impl OpenAiProviderBuilder {
             session_id_provider: self.session_id_provider,
             native_openai: self.native_openai,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
+            responses_reasoning: Default::default(),
         }
     }
 }
@@ -305,6 +308,23 @@ impl OpenAiProvider {
     ) -> Result<MessageStream, ProviderError> {
         let mut request_config = model_config.clone();
         request_config.supports_vision = self.vision_support(model_config);
+        let custom_responses = self.has_custom_responses_path();
+        if custom_responses {
+            if let Some(declared) = self
+                .declared_model(wire_model)
+                .and_then(|model| model.request_params.as_ref())
+            {
+                for key in ["reasoning", "include"] {
+                    if let Some(value) = declared.get(key) {
+                        request_config
+                            .request_params
+                            .get_or_insert_with(HashMap::new)
+                            .entry(key.into())
+                            .or_insert_with(|| value.clone());
+                    }
+                }
+            }
+        }
         if self.native_openai && request_config.reasoning.is_none() {
             let canonical = oi_kit_provider_types::canonical::maybe_get_canonical_model(
                 "openai",
@@ -322,7 +342,12 @@ impl OpenAiProvider {
             tools,
         )?;
         payload["stream"] = serde_json::Value::Bool(self.supports_streaming);
-        self.insert_responses_reasoning_effort(&mut payload, model_config);
+        if custom_responses {
+            let efforts = self.responses_reasoning_efforts(wire_model).await;
+            apply_custom_responses_reasoning(&mut payload, &request_config, efforts.as_deref());
+        } else {
+            self.insert_responses_reasoning_effort(&mut payload, model_config);
+        }
         self.stream_responses_payload(model_config, payload).await
     }
 
@@ -468,6 +493,7 @@ impl OpenAiProvider {
             session_id_provider: None,
             native_openai: false,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
+            responses_reasoning: Default::default(),
         }
     }
 
@@ -484,9 +510,15 @@ impl OpenAiProvider {
         normalized.contains("chat/completions")
     }
 
-    fn is_responses_path(base_path: &str) -> bool {
+    pub fn is_responses_path(base_path: &str) -> bool {
         let normalized = Self::normalize_base_path(base_path).to_ascii_lowercase();
         normalized.ends_with("responses") || normalized.contains("/responses")
+    }
+
+    fn has_custom_responses_path(&self) -> bool {
+        !self.native_openai
+            && Self::is_responses_path(&self.base_path)
+            && !Self::maps_all_responses_thinking_efforts(&self.name)
     }
 
     fn is_responses_model(model_name: &str) -> bool {
@@ -678,6 +710,10 @@ impl OpenAiProvider {
     }
 
     async fn fetch_models_from_api(&self) -> Result<Vec<String>, ProviderError> {
+        parse_model_ids(&self.fetch_models_document().await?)
+    }
+
+    async fn fetch_models_document(&self) -> Result<serde_json::Value, ProviderError> {
         let models_path =
             Self::map_base_path(&self.base_path, "models", OPEN_AI_DEFAULT_MODELS_PATH);
         let response = self.api_client.request(&models_path).response_get().await?;
@@ -704,7 +740,7 @@ impl OpenAiProvider {
             return Err(ProviderError::Authentication(msg.to_string()));
         }
 
-        parse_model_ids(&json)
+        Ok(json)
     }
 
     /// llama.cpp and Ollama expose the actual allocated context window in the
@@ -742,6 +778,75 @@ fn parse_model_ids(json: &serde_json::Value) -> Result<Vec<String>, ProviderErro
         .collect();
     model_ids.sort();
     Ok(model_ids)
+}
+
+fn parse_responses_reasoning(
+    document: &serde_json::Value,
+) -> HashMap<String, Vec<ResponsesReasoningEffort>> {
+    document
+        .get("data")
+        .and_then(serde_json::Value::as_array)
+        .or_else(|| document.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|model| {
+            let id = model.get("id")?.as_str()?;
+            let reasoning = &model["reasoning"];
+            let efforts = reasoning["supported_efforts"]
+                .as_array()
+                .or_else(|| model.pointer("/thinking/efforts")?.as_array())?;
+            let mandatory = reasoning["mandatory"].as_bool() == Some(true);
+            let mut efforts: Vec<_> = efforts
+                .iter()
+                .filter_map(|value| serde_json::from_value(value.clone()).ok())
+                .filter(|effort| !mandatory || *effort != ResponsesReasoningEffort::None)
+                .collect();
+            efforts.sort_unstable();
+            efforts.dedup();
+            Some((id.to_string(), efforts))
+        })
+        .collect()
+}
+
+fn apply_custom_responses_reasoning(
+    payload: &mut serde_json::Value,
+    model: &ModelConfig,
+    efforts: Option<&[ResponsesReasoningEffort]>,
+) {
+    let Some(object) = payload.as_object_mut() else {
+        return;
+    };
+    let explicit = model.request_params.as_ref();
+    let explicit_reasoning = explicit.and_then(|params| params.get("reasoning"));
+    let explicit_effort = explicit_reasoning
+        .and_then(|reasoning| reasoning.get("effort"))
+        .is_some()
+        || explicit.is_some_and(|params| params.contains_key("reasoning_effort"));
+    let explicit_summary = explicit_reasoning
+        .and_then(|reasoning| reasoning.get("summary"))
+        .is_some();
+    let reasoning = object.entry("reasoning").or_insert_with(|| json!({}));
+    if let Some(reasoning) = reasoning.as_object_mut() {
+        if let Some(efforts) = efforts.filter(|_| !explicit_effort) {
+            reasoning.remove("effort");
+            if let Some(effort) = model
+                .thinking_effort()
+                .map(ResponsesReasoningEffort::from)
+                .filter(|effort| efforts.contains(effort))
+            {
+                reasoning.insert("effort".into(), json!(effort));
+            }
+        }
+        if !explicit_summary {
+            reasoning.remove("summary");
+        }
+        if reasoning.is_empty() && explicit_reasoning.is_none() {
+            object.remove("reasoning");
+        }
+    }
+    if !explicit.is_some_and(|params| params.contains_key("include")) {
+        object.remove("include");
+    }
 }
 
 /// Extract `meta.n_ctx` for `model_name` from a `/v1/models` response body.
@@ -901,6 +1006,40 @@ impl Provider for OpenAiProvider {
             &names,
             self.custom_models.as_deref().unwrap_or_default(),
         ))
+    }
+
+    async fn responses_reasoning_efforts(
+        &self,
+        model_name: &str,
+    ) -> Option<Vec<ResponsesReasoningEffort>> {
+        if !self.has_custom_responses_path()
+            || !self.should_use_responses_api_for_provider(model_name)
+        {
+            return None;
+        }
+        if let Some(explicit) = self
+            .declared_model(model_name)
+            .and_then(|model| model.responses_reasoning_efforts.as_ref())
+        {
+            let mut efforts = explicit.clone();
+            efforts.sort_unstable();
+            efforts.dedup();
+            return Some(efforts);
+        }
+        if self.dynamic_models == Some(false) {
+            return None;
+        }
+        self.responses_reasoning
+            .get_or_init(|| async {
+                match tokio::time::timeout(N_CTX_PROBE_TIMEOUT, self.fetch_models_document()).await
+                {
+                    Ok(Ok(document)) => parse_responses_reasoning(&document),
+                    _ => HashMap::new(),
+                }
+            })
+            .await
+            .get(model_name)
+            .cloned()
     }
 
     async fn stream(
@@ -1122,7 +1261,9 @@ pub fn derive_base_path(url_path: &str) -> String {
     let normalized = stripped.trim_end_matches('/');
     if normalized.is_empty() {
         "v1/chat/completions".to_string()
-    } else if normalized.ends_with("chat/completions") {
+    } else if normalized.ends_with("chat/completions")
+        || OpenAiProvider::is_responses_path(normalized)
+    {
         stripped.to_string()
     } else if ends_with_version_segment(normalized) {
         format!("{}/chat/completions", normalized)
@@ -1164,6 +1305,7 @@ mod tests {
             session_id_provider: None,
             native_openai: false,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
+            responses_reasoning: Default::default(),
         }
     }
 
@@ -1686,6 +1828,12 @@ mod tests {
     }
 
     #[test]
+    fn derive_base_path_preserves_the_responses_endpoint() {
+        assert_eq!(derive_base_path("/api/v1/responses"), "api/v1/responses");
+        assert_eq!(derive_base_path("/responses"), "responses");
+    }
+
+    #[test]
     fn derive_base_path_does_not_treat_v_word_as_version() {
         let r = derive_base_path("/api/voice");
         assert_eq!(r, "api/voice/v1/chat/completions");
@@ -1717,6 +1865,7 @@ mod tests {
             session_id_provider: None,
             native_openai: false,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
+            responses_reasoning: Default::default(),
         }
     }
 
@@ -2039,6 +2188,133 @@ mod tests {
     }
 
     use crate::base::ThinkingPreservationFormat;
+
+    #[tokio::test]
+    async fn custom_responses_discovery_drives_effort_without_optional_fields() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let model = "test/local-reasoner";
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [{
+                "id": model,
+                "reasoning": {"supported_efforts": ["high", "none", "low"], "mandatory": true}
+            }]})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/responses"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+
+        let provider = make_provider_with_custom_models(&server.uri(), "v1/responses", vec![]);
+        assert_eq!(
+            provider.responses_reasoning_efforts(model).await,
+            Some(vec![
+                ResponsesReasoningEffort::Low,
+                ResponsesReasoningEffort::High
+            ])
+        );
+        for effort in [ThinkingEffort::High, ThinkingEffort::Off] {
+            let _ = provider
+                .stream(
+                    &ModelConfig::new(model).with_thinking_effort(effort),
+                    "system",
+                    &[Message::user().with_text("hello")],
+                    &[],
+                )
+                .await;
+        }
+        let payloads: Vec<serde_json::Value> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == "/v1/responses")
+            .map(|request| request.body_json().unwrap())
+            .collect();
+        assert_eq!(payloads.len(), 2);
+        assert_eq!(payloads[0]["reasoning"], json!({"effort":"high"}));
+        assert!(payloads[1].get("reasoning").is_none());
+        assert!(payloads
+            .iter()
+            .all(|payload| payload.get("include").is_none()));
+    }
+
+    #[tokio::test]
+    async fn custom_responses_explicit_efforts_work_with_id_only_models() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let model = "test/local-reasoner";
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data": [{"id": model}]})),
+            )
+            .mount(&server)
+            .await;
+        let mut provider =
+            make_provider_with_custom_models(&server.uri(), "v1/responses", vec![model.into()]);
+        assert_eq!(provider.responses_reasoning_efforts(model).await, None);
+        provider.custom_models.as_mut().unwrap()[0].responses_reasoning_efforts = Some(vec![
+            ResponsesReasoningEffort::None,
+            ResponsesReasoningEffort::Xhigh,
+        ]);
+        assert_eq!(
+            provider.responses_reasoning_efforts(model).await,
+            Some(vec![
+                ResponsesReasoningEffort::None,
+                ResponsesReasoningEffort::Xhigh
+            ])
+        );
+        let model_config = ModelConfig::new(model)
+            .with_thinking_effort(ThinkingEffort::Max)
+            .with_merged_request_params(HashMap::from([
+                ("reasoning".into(), json!({"summary":"detailed"})),
+                ("include".into(), json!(["reasoning.encrypted_content"])),
+            ]));
+        let mut payload =
+            create_responses_request_for_model(&model_config, model, model, "", &[], &[]).unwrap();
+        let efforts = provider.responses_reasoning_efforts(model).await;
+        apply_custom_responses_reasoning(&mut payload, &model_config, efforts.as_deref());
+        assert_eq!(
+            payload["reasoning"],
+            json!({"effort":"xhigh","summary":"detailed"})
+        );
+        assert_eq!(payload["include"], json!(["reasoning.encrypted_content"]));
+    }
+
+    #[test]
+    fn local_binary_model_uses_standard_responses_effort_on_the_wire() {
+        let model = "test/local-reasoner";
+        let efforts = parse_responses_reasoning(&json!({"data": [{
+            "id":model,"thinking":{"efforts":["none","medium","unsupported"]}
+        }]}));
+        assert_eq!(
+            efforts[model],
+            vec![
+                ResponsesReasoningEffort::None,
+                ResponsesReasoningEffort::Medium
+            ]
+        );
+        for (selection, wire_value) in [
+            (ThinkingEffort::Off, "none"),
+            (ThinkingEffort::Medium, "medium"),
+        ] {
+            let config = ModelConfig::new(model).with_thinking_effort(selection);
+            let mut payload =
+                create_responses_request_for_model(&config, model, model, "", &[], &[]).unwrap();
+            apply_custom_responses_reasoning(&mut payload, &config, Some(&efforts[model]));
+            assert_eq!(payload["reasoning"], json!({"effort": wire_value}));
+            assert!(payload.get("chat_template_kwargs").is_none());
+        }
+    }
 
     fn cerebras_config() -> DeclarativeProviderConfig {
         crate::declarative::fixed_provider_configs()
