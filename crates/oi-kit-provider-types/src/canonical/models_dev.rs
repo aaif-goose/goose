@@ -121,6 +121,8 @@ fn process_model(
 
     let canonical_model = CanonicalModel {
         id: canonical_id.clone(),
+        wire_id: (canonical_id.split_once('/').map(|(_, id)| id) != Some(model_id))
+            .then(|| model_id.to_string()),
         name: name.to_string(),
         family: get_string(model_data, "family"),
         attachment: model_data.get("attachment").and_then(|v| v.as_bool()),
@@ -228,6 +230,7 @@ mod tests {
             id.to_string(),
             CanonicalModel {
                 id: format!("openai/{id}"),
+                wire_id: None,
                 name: id.to_string(),
                 family: None,
                 attachment: None,

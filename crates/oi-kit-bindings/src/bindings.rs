@@ -794,8 +794,13 @@ impl ProviderHandle {
 
     async fn list_models(&self) -> Result<Vec<ProviderModelInfo>, OiKitError> {
         let provider = Arc::clone(&self.provider);
-        let models =
-            run_on_runtime(async move { provider.fetch_supported_model_info().await }).await??;
+        let models = run_on_runtime(async move {
+            oi_kit_providers::base::with_catalog_fallback(
+                provider.fetch_supported_model_info().await,
+                || oi_kit_providers::base::catalog_model_info(provider.catalog_provider_id()),
+            )
+        })
+        .await??;
         Ok(models.into_iter().map(ProviderModelInfo::from).collect())
     }
 
@@ -1282,7 +1287,10 @@ pub fn default_compaction_templates() -> CompactionTemplates {
 pub fn declarative_provider_from_json(json: String) -> Result<Arc<Provider>, OiKitError> {
     let provider = oi_kit_providers::declarative::from_json(&json, None, EnvKeyResolver {})?;
     let config = oi_kit_providers::declarative::deserialize_provider_config(&json)?;
-    Ok(Provider::new_declarative(provider, config.models))
+    Ok(Provider::new_declarative(
+        provider,
+        config.declared_models().cloned().collect(),
+    ))
 }
 
 fn decision_provider(provider: impl GooseDecisionProvider + 'static) -> Arc<DecisionProvider> {

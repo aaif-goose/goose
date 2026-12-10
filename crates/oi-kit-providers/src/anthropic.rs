@@ -15,9 +15,7 @@ use tokio::pin;
 use tokio_util::io::StreamReader;
 
 use super::api_client::ApiClient;
-use super::base::{
-    known_models_from_registry, ConfigKey, MessageStream, ModelInfo, Provider, ProviderMetadata,
-};
+use super::base::{ConfigKey, MessageStream, ModelInfo, Provider, ProviderMetadata};
 pub use super::formats::anthropic::AnthropicFormatOptions;
 use super::formats::anthropic::{
     block_binding_behavior, create_request_for_model, error_for_type,
@@ -337,12 +335,11 @@ impl AnthropicProvider {
 
 impl ProviderDescriptor for AnthropicProvider {
     fn metadata() -> ProviderMetadata {
-        ProviderMetadata::with_models(
+        ProviderMetadata::new(
             ANTHROPIC_PROVIDER_NAME,
             "Anthropic",
             "Claude and other models from Anthropic",
             ANTHROPIC_DEFAULT_MODEL,
-            known_models_from_registry(ANTHROPIC_PROVIDER_NAME, ANTHROPIC_PROVIDER_NAME),
             ANTHROPIC_DOC_URL,
             vec![
                 ConfigKey::new("ANTHROPIC_API_KEY", true, true, None, true),
@@ -397,30 +394,12 @@ impl Provider for AnthropicProvider {
     }
 
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        if let Some(custom_models) = &self.custom_models {
-            if self.dynamic_models == Some(false) {
-                return Ok(custom_models
-                    .iter()
-                    .map(|model| model.name.clone())
-                    .collect());
-            }
-            match self.fetch_models_from_api().await {
-                Ok(models) => return Ok(models),
-                Err(e) if e.is_endpoint_not_found() => {
-                    tracing::debug!(
-                        "Models endpoint not implemented for provider '{}' ({}), using predefined list",
-                        self.name,
-                        e
-                    );
-                    return Ok(custom_models
-                        .iter()
-                        .map(|model| model.name.clone())
-                        .collect());
-                }
-                Err(e) => return Err(e),
-            }
+        if self.dynamic_models == Some(false) {
+            return Ok(match &self.custom_models {
+                Some(models) => models.iter().map(|model| model.name.clone()).collect(),
+                None => crate::canonical::catalog_model_names(self.catalog_provider_id()),
+            });
         }
-
         self.fetch_models_from_api().await
     }
 
@@ -517,14 +496,6 @@ pub fn from_declarative_config(
     } else {
         None
     };
-
-    if config.dynamic_models == Some(false) && custom_models.is_none() {
-        return Err(anyhow::anyhow!(
-            "Provider '{}' has dynamic_models: false but no static models listed; \
-             at least one entry in `models` is required.",
-            config.name
-        ));
-    }
 
     config.validate_auth()?;
 
@@ -734,7 +705,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_supported_models_falls_back_on_invalid_payload() {
+    async fn fetch_supported_models_uses_catalog_when_endpoint_returns_non_json() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -745,17 +716,17 @@ mod tests {
             .mount(&server)
             .await;
 
-        let predefined = vec![
-            "claude-sonnet-4-5".to_string(),
-            "claude-haiku-4-5".to_string(),
-        ];
-        let provider = make_provider_with_custom_models(&server.uri(), predefined.clone());
-
-        let models = provider
-            .fetch_supported_models()
-            .await
-            .expect("should fall back to predefined list on invalid payload");
-        assert_eq!(models, predefined);
+        let mut provider =
+            make_provider_with_custom_models(&server.uri(), vec!["manual-model".into()]);
+        provider.catalog_provider_id = Some("anthropic".into());
+        let found = provider.fetch_supported_models().await;
+        assert!(matches!(found, Err(ProviderError::EndpointNotFound(_))));
+        let models = crate::base::with_catalog_fallback(found, || {
+            crate::canonical::catalog_model_names(provider.catalog_provider_id())
+        })
+        .unwrap();
+        assert!(!models.is_empty());
+        assert!(!models.iter().any(|model| model == "manual-model"));
     }
 
     #[tokio::test]
@@ -907,19 +878,15 @@ mod tests {
     }
 
     #[test]
-    fn metadata_comes_from_the_registry() {
-        let metadata = AnthropicProvider::metadata();
-        let sonnet = metadata
-            .known_models
+    fn fallback_models_come_from_the_registry() {
+        let models = crate::base::catalog_model_info("anthropic");
+        let sonnet = models
             .iter()
             .find(|model| model.name == "claude-sonnet-5-5")
             .expect("claude-sonnet-5-5 should come from the catalog");
         assert_eq!(sonnet.context_limit, Some(1_000_000));
         assert!(
-            metadata
-                .known_models
-                .iter()
-                .all(|model| !model.name.contains('.')),
+            models.iter().all(|model| !model.name.contains('.')),
             "Anthropic picker ids must be dashed wire names, not dotted catalog names"
         );
     }

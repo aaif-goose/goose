@@ -14,7 +14,7 @@ import ModelsBottomBar from './settings/models/bottom_bar/ModelsBottomBar';
 import { BottomMenuExtensionSelection } from './bottom_menu/BottomMenuExtensionSelection';
 import { cn } from '../utils';
 import { useModelAndProvider } from './ModelAndProviderContext';
-import { acpGetProviderDetails } from '../acp/providers';
+import { acpListProviderModels } from '../acp/providers';
 import { useAudioRecorder } from '../hooks/useAudioRecorder';
 import { useFocusOnTyping } from '../hooks/useFocusOnTyping';
 import { toastError } from '../toasts';
@@ -71,10 +71,7 @@ interface PastedImage {
   error?: string;
 }
 
-type ChatInputLiveVoice = Pick<
-  LiveVoiceController,
-  'phase' | 'muted' | 'stop' | 'toggleMute'
-> & {
+type ChatInputLiveVoice = Pick<LiveVoiceController, 'phase' | 'muted' | 'stop' | 'toggleMute'> & {
   availability: LiveVoiceAvailabilityResponse_unstable | null;
   activeInAnotherSession: boolean;
   start: () => Promise<void>;
@@ -658,17 +655,14 @@ export default function ChatInput({
         return;
       }
 
-      // Priority 3: Fall back to provider metadata known_models (may be outdated)
-      const currentProvider = await acpGetProviderDetails(provider);
-      if (currentProvider?.metadata?.known_models) {
-        const modelConfig = currentProvider.metadata.known_models.find((m) => m.name === model);
-        if (modelConfig?.context_limit) {
-          setTokenLimit(modelConfig.context_limit);
-          return;
-        }
+      const inventory = await acpListProviderModels(provider);
+      const contextLimit = inventory.find((entry) => entry.id === model)?.contextLimit;
+      if (contextLimit) {
+        setTokenLimit(contextLimit);
+        return;
       }
 
-      // Priority 4: Use default if nothing else found
+      // Use default if nothing else found
       setTokenLimit(TOKEN_LIMIT_DEFAULT);
     } catch (err) {
       console.error('Error loading providers or token limit:', err);

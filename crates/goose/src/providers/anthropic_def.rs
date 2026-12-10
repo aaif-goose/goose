@@ -150,6 +150,8 @@ mod tests {
             description: None,
             api_key_env: String::new(),
             base_url: "http://localhost:1".to_string(),
+            model_overrides: vec![],
+            default_model: None,
             models,
             headers: None,
             session_id_header_override: None,
@@ -189,19 +191,6 @@ mod tests {
 
         let models = provider.fetch_supported_models().await.unwrap();
         assert_eq!(models, vec!["m1".to_string(), "m2".to_string()]);
-    }
-
-    #[test]
-    fn from_custom_config_rejects_static_only_without_models() {
-        let config = base_declarative_config(vec![], Some(false));
-        let err = from_custom_config(config, None)
-            .err()
-            .expect("expected construction error for dynamic_models: false with empty models");
-        let msg = err.to_string();
-        assert!(
-            msg.contains("dynamic_models: false"),
-            "error message should mention dynamic_models: false; got: {msg}"
-        );
     }
 
     // Capture the built client's request timeout without exposing a builder

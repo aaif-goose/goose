@@ -10,15 +10,7 @@
     "http-referer": "https://goose-docs.ai",
     "x-title": "goose"
   },
-  "models": [
-    { "name": "anthropic/claude-sonnet-4.6", "context_limit": 200000 },
-    { "name": "openai/gpt-5.5", "context_limit": 400000 },
-    { "name": "google/gemini-3-flash-preview", "context_limit": 1000000 },
-    { "name": "anthropic/claude-opus-4.7", "context_limit": 200000 },
-    { "name": "grok/grok-4.3", "context_limit": 256000 },
-    { "name": "deepseek/deepseek-v4-pro", "context_limit": 163840 },
-    { "name": "orcarouter/auto", "context_limit": 128000 }
-  ],
+  "default_model": "anthropic/claude-sonnet-4.6",
   "dynamic_models": true,
   "supports_streaming": true,
   "preserves_thinking": true,

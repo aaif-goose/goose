@@ -13,18 +13,13 @@ pub const XAI_DOC_URL: &str = "https://docs.x.ai/docs/overview";
 
 pub struct XaiProvider;
 
-pub fn xai_known_model_info() -> Vec<oi_kit_providers::base::ModelInfo> {
-    oi_kit_providers::base::known_models_from_registry(XAI_PROVIDER_NAME, XAI_CATALOG_PROVIDER_ID)
-}
-
 impl oi_kit_providers::base::ProviderDescriptor for XaiProvider {
     fn metadata() -> ProviderMetadata {
-        ProviderMetadata::with_models(
+        ProviderMetadata::new(
             XAI_PROVIDER_NAME,
             "xAI",
             "Grok models from xAI, including reasoning and multimodal capabilities",
             XAI_DEFAULT_MODEL,
-            xai_known_model_info(),
             XAI_DOC_URL,
             vec![
                 ConfigKey::new("XAI_API_KEY", true, true, None, true),
@@ -63,31 +58,5 @@ impl ProviderDef for XaiProvider {
             )
             .with_catalog_provider_id(XAI_CATALOG_PROVIDER_ID))
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use oi_kit_providers::base::ProviderDescriptor;
-
-    #[test]
-    fn current_xai_models_use_canonical_metadata() {
-        let metadata = XaiProvider::metadata();
-
-        let grok_4_5 = metadata
-            .known_models
-            .iter()
-            .find(|model| model.name == "grok-4.5")
-            .expect("grok-4.5 should be a known xAI model");
-        assert_eq!(grok_4_5.context_limit, Some(500_000));
-        assert!(grok_4_5.reasoning);
-
-        let grok_4_20_non_reasoning = metadata
-            .known_models
-            .iter()
-            .find(|model| model.name == "grok-4.20-0309-non-reasoning")
-            .expect("grok-4.20 non-reasoning should be a known xAI model");
-        assert!(!grok_4_20_non_reasoning.reasoning);
     }
 }

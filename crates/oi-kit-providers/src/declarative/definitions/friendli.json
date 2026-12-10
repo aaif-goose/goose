@@ -10,9 +10,5 @@
   "preserves_thinking": true,
   "supports_streaming": true,
   "dynamic_models": true,
-  "models": [
-    {"name": "zai-org/GLM-5.3", "context_limit": 1048576},
-    {"name": "zai-org/GLM-5.3-Flash", "context_limit": 1048576},
-    {"name": "google/gemma-4-31B-it", "context_limit": 262144}
-  ]
+  "default_model": "zai-org/GLM-5.3"
 }

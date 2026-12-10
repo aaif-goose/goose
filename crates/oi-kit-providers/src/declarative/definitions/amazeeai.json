@@ -15,7 +15,7 @@
   ],
   "dynamic_models": true,
   "skip_canonical_filtering": true,
-  "models": [
+  "model_overrides": [
     {
       "name": "chat",
       "context_limit": 200000,
@@ -27,6 +27,7 @@
       "supports_vision": true
     }
   ],
+  "default_model": "chat",
   "supports_streaming": true,
   "model_doc_link": "https://docs.amazee.ai/getting-started/models/",
   "setup_steps": [

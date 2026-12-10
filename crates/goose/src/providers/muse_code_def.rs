@@ -7,8 +7,7 @@ use oi_kit_providers::anthropic::{
 };
 use oi_kit_providers::api_client::{ApiClient, AuthMethod, AuthProvider, TlsConfig};
 use oi_kit_providers::base::{
-    model_info_for_provider_model, ConfigKey, MessageStream, ModelInfo, Provider,
-    ProviderDescriptor, ProviderMetadata,
+    ConfigKey, MessageStream, Provider, ProviderDescriptor, ProviderMetadata,
 };
 use oi_kit_providers::errors::ProviderError;
 use oi_kit_providers::model::ModelConfig;
@@ -38,14 +37,6 @@ pub const MUSE_CODE_AUTH_HOST: &str = "https://auth.meta.com";
 pub const MUSE_CODE_CLIENT_ID: &str = "1031625952748946";
 const MUSE_CODE_DOC_URL: &str = "https://ai.developer.meta.com/docs/muse-code/subscriptions";
 const MUSE_CODE_USER_AGENT: &str = "goose-muse-code";
-
-const MUSE_CODE_KNOWN_MODELS: &[&str] = &[
-    "muse-spark-1.3",
-    "muse-spark-1.2",
-    "muse-spark-1.1",
-    "muse-spark-1.2-contributor",
-    "muse-spark-1.3-contributor",
-];
 
 const REFRESH_THRESHOLD_SECS: i64 = 300;
 /// Minted Model API keys are valid for about a day. The identity token is not
@@ -97,13 +88,6 @@ struct MuseCodeAuth {
 }
 
 struct SharedAuthProvider(Arc<MuseCodeAuth>);
-
-fn known_models() -> Vec<ModelInfo> {
-    MUSE_CODE_KNOWN_MODELS
-        .iter()
-        .map(|&name| model_info_for_provider_model(MUSE_CODE_CATALOG_PROVIDER_ID, name))
-        .collect()
-}
 
 fn tokens_to_muse(tokens: DeviceFlowTokens) -> MuseToken {
     MuseToken {
@@ -539,7 +523,6 @@ async fn from_env(tls_config: Option<TlsConfig>) -> Result<MuseCodeProvider> {
         inner: AnthropicProviderBuilder::new(api_client)
             .name(MUSE_CODE_PROVIDER_NAME)
             .catalog_provider_id(MUSE_CODE_CATALOG_PROVIDER_ID)
-            .custom_models(Some(known_models()))
             .format_options(AnthropicFormatOptions {
                 // Meta's Messages adapter is stateless. Replay thinking so
                 // multi-turn tool loops keep the chain of thought.
@@ -554,12 +537,11 @@ async fn from_env(tls_config: Option<TlsConfig>) -> Result<MuseCodeProvider> {
 
 impl ProviderDescriptor for MuseCodeProviderDef {
     fn metadata() -> ProviderMetadata {
-        ProviderMetadata::with_models(
+        ProviderMetadata::new(
             MUSE_CODE_PROVIDER_NAME,
             "Meta Muse Code",
             "Muse Spark models from a Meta Muse Code subscription",
             "muse-spark-1.3",
-            known_models(),
             MUSE_CODE_DOC_URL,
             vec![
                 ConfigKey::new_oauth_device_code("MUSE_CODE_TOKEN", true, true, None, false),
@@ -673,36 +655,10 @@ mod tests {
     }
 
     #[test]
-    fn metadata_declares_subscription_models_and_oauth() {
+    fn metadata_declares_subscription_default_and_oauth() {
         let metadata = MuseCodeProviderDef::metadata();
         assert_eq!(metadata.name, "muse_code");
         assert_eq!(metadata.default_model, "muse-spark-1.3");
-        assert_eq!(
-            metadata
-                .known_models
-                .iter()
-                .map(|model| model.name.as_str())
-                .collect::<Vec<_>>(),
-            vec![
-                "muse-spark-1.3",
-                "muse-spark-1.2",
-                "muse-spark-1.1",
-                "muse-spark-1.2-contributor",
-                "muse-spark-1.3-contributor"
-            ]
-        );
-        assert_eq!(
-            metadata
-                .known_models
-                .iter()
-                .map(|model| model.context_limit)
-                .collect::<Vec<_>>(),
-            vec![Some(1_048_576); 5]
-        );
-        assert!(
-            metadata.known_models.iter().all(|model| model.reasoning),
-            "muse-spark models should resolve as reasoning models via the canonical registry"
-        );
         let key = metadata
             .config_keys
             .iter()

@@ -13,58 +13,5 @@
     "Create an API key in the dashboard, optionally with a USD budget",
     "Paste the key above as ROUTERPLEX_API_KEY"
   ],
-  "models": [
-    {
-      "name": "claude-sonnet-4-6",
-      "context_limit": 1000000
-    },
-    {
-      "name": "claude-opus-5",
-      "context_limit": 1000000
-    },
-    {
-      "name": "claude-opus-5-5",
-      "context_limit": 1000000
-    },
-    {
-      "name": "claude-haiku-4-5",
-      "context_limit": 256000
-    },
-    {
-      "name": "gpt-6-sol",
-      "context_limit": 922000
-    },
-    {
-      "name": "gpt-6.1-sol",
-      "context_limit": 922000
-    },
-    {
-      "name": "gemini-4-argon",
-      "context_limit": 1048576
-    },
-    {
-      "name": "deepseek-v4-pro",
-      "context_limit": 1000000
-    },
-    {
-      "name": "deepseek-v4-flash",
-      "context_limit": 1000000
-    },
-    {
-      "name": "kimi-k3",
-      "context_limit": 1048576
-    },
-    {
-      "name": "glm-5.3",
-      "context_limit": 1000000
-    },
-    {
-      "name": "qwen3.8-max",
-      "context_limit": 1000000
-    },
-    {
-      "name": "grok-4.7",
-      "context_limit": 500000
-    }
-  ]
+  "default_model": "claude-sonnet-4-6"
 }

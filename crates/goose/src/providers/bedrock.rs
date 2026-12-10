@@ -3,8 +3,8 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::base::{
-    model_info_for_provider_model, ConfigKey, MessageStream, ModelInfo, Provider, ProviderDef,
-    ProviderMetadata, DEFAULT_CONNECT_TIMEOUT_SECS, DEFAULT_PROVIDER_TIMEOUT_SECS,
+    ConfigKey, MessageStream, Provider, ProviderDef, ProviderMetadata,
+    DEFAULT_CONNECT_TIMEOUT_SECS, DEFAULT_PROVIDER_TIMEOUT_SECS,
 };
 use super::openai_compatible::{handle_status, stream_responses_compat};
 use super::retry::{ProviderRetry, RetryConfig};
@@ -43,143 +43,18 @@ pub const BEDROCK_DOC_LINK: &str =
     "https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html";
 
 pub const BEDROCK_DEFAULT_MODEL: &str = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BedrockEndpoint {
-    Converse,
-    MantleResponses,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct BedrockModelEntry {
-    name: &'static str,
-    wire_model_id: &'static str,
-    endpoint: BedrockEndpoint,
-    context_limit: Option<u32>,
-}
-
-const BEDROCK_MODEL_TABLE: &[BedrockModelEntry] = &[
-    BedrockModelEntry {
-        name: "global.anthropic.claude-sonnet-5",
-        wire_model_id: "global.anthropic.claude-sonnet-5",
-        endpoint: BedrockEndpoint::Converse,
-        context_limit: None,
-    },
-    BedrockModelEntry {
-        name: "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-        wire_model_id: "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-        endpoint: BedrockEndpoint::Converse,
-        context_limit: None,
-    },
-    BedrockModelEntry {
-        name: "us.anthropic.claude-sonnet-4-20250514-v1:0",
-        wire_model_id: "us.anthropic.claude-sonnet-4-20250514-v1:0",
-        endpoint: BedrockEndpoint::Converse,
-        context_limit: None,
-    },
-    BedrockModelEntry {
-        name: "us.anthropic.claude-3-7-sonnet-20250219-v1:0",
-        wire_model_id: "us.anthropic.claude-3-7-sonnet-20250219-v1:0",
-        endpoint: BedrockEndpoint::Converse,
-        context_limit: None,
-    },
-    BedrockModelEntry {
-        name: "us.anthropic.claude-opus-4-20250514-v1:0",
-        wire_model_id: "us.anthropic.claude-opus-4-20250514-v1:0",
-        endpoint: BedrockEndpoint::Converse,
-        context_limit: None,
-    },
-    BedrockModelEntry {
-        name: "us.anthropic.claude-opus-4-1-20250805-v1:0",
-        wire_model_id: "us.anthropic.claude-opus-4-1-20250805-v1:0",
-        endpoint: BedrockEndpoint::Converse,
-        context_limit: None,
-    },
-    BedrockModelEntry {
-        name: "openai.gpt-5.5",
-        wire_model_id: "openai.gpt-5.5",
-        endpoint: BedrockEndpoint::MantleResponses,
-        context_limit: None,
-    },
-    BedrockModelEntry {
-        name: "openai.gpt-5.4",
-        wire_model_id: "openai.gpt-5.4",
-        endpoint: BedrockEndpoint::MantleResponses,
-        context_limit: None,
-    },
-    BedrockModelEntry {
-        name: "openai.gpt-5.6-sol",
-        wire_model_id: "openai.gpt-5.6-sol",
-        endpoint: BedrockEndpoint::MantleResponses,
-        context_limit: None,
-    },
-    BedrockModelEntry {
-        name: "openai.gpt-5.6-terra",
-        wire_model_id: "openai.gpt-5.6-terra",
-        endpoint: BedrockEndpoint::MantleResponses,
-        context_limit: None,
-    },
-    BedrockModelEntry {
-        name: "openai.gpt-5.6-luna",
-        wire_model_id: "openai.gpt-5.6-luna",
-        endpoint: BedrockEndpoint::MantleResponses,
-        context_limit: None,
-    },
-    BedrockModelEntry {
-        name: "google.gemma-4-31b",
-        wire_model_id: "google.gemma-4-31b",
-        endpoint: BedrockEndpoint::MantleResponses,
-        context_limit: Some(262144),
-    },
-    BedrockModelEntry {
-        name: "google.gemma-4-26b-a4b",
-        wire_model_id: "google.gemma-4-26b-a4b",
-        endpoint: BedrockEndpoint::MantleResponses,
-        context_limit: Some(262144),
-    },
-    BedrockModelEntry {
-        name: "google.gemma-4-e2b",
-        wire_model_id: "google.gemma-4-e2b",
-        endpoint: BedrockEndpoint::MantleResponses,
-        context_limit: None,
-    },
-];
 
 pub(crate) fn local_context_limit(model: &str) -> Option<usize> {
-    BEDROCK_MODEL_TABLE
-        .iter()
-        .find(|entry| entry.name.eq_ignore_ascii_case(model))
-        .and_then(|entry| entry.context_limit)
-        .map(|limit| limit as usize)
+    (model.eq_ignore_ascii_case("google.gemma-4-31b")
+        || model.eq_ignore_ascii_case("google.gemma-4-26b-a4b"))
+    .then_some(262_144)
 }
 
-fn find_model_entry(name: &str) -> Option<&'static BedrockModelEntry> {
-    // Direct lookup first (handles exact names like "google.gemma-4-31b")
-    if let Some(entry) = BEDROCK_MODEL_TABLE.iter().find(|e| e.name == name) {
-        return Some(entry);
-    }
-    // For openai.* names, strip the prefix, extract effort suffix, then reconstruct
-    if let Some(without_prefix) = name.strip_prefix("openai.") {
-        let (base, _) = extract_reasoning_effort(without_prefix);
-        let candidate = format!("openai.{}", base);
-        return BEDROCK_MODEL_TABLE.iter().find(|e| e.name == candidate);
-    }
-    // For other names, try stripping effort suffix directly
-    let (base_name, _) = extract_reasoning_effort(name);
-    if let Some(entry) = BEDROCK_MODEL_TABLE.iter().find(|e| e.name == base_name) {
-        return Some(entry);
-    }
-    let candidate = format!("openai.{}", base_name);
-    BEDROCK_MODEL_TABLE.iter().find(|e| e.name == candidate)
-}
-
-/// Model ID to send to Mantle, or `None` for Converse. Bedrock serves the
-/// closed-weight OpenAI GPT models by bare ID only on Mantle (Converse needs a
-/// `us.`/`global.` inference profile), so those route by ID shape without a
-/// table row. GPT OSS, inference profiles and ARNs stay on Converse.
+/// Closed-weight GPT models by bare ID and Gemma 4 use Mantle. GPT OSS,
+/// inference profiles and ARNs stay on Converse.
 fn mantle_model_id(name: &str) -> Option<String> {
-    if let Some(entry) = find_model_entry(name) {
-        return (entry.endpoint == BedrockEndpoint::MantleResponses)
-            .then(|| entry.wire_model_id.to_string());
+    if name.starts_with("google.gemma-4-") && !name.contains(':') {
+        return Some(name.to_string());
     }
     let (base, _) = extract_reasoning_effort(name.strip_prefix("openai.").unwrap_or(name));
     base.strip_prefix("gpt-")?
@@ -966,21 +841,11 @@ fn output_token_limit_marker(
 
 impl oi_kit_providers::base::ProviderDescriptor for BedrockProvider {
     fn metadata() -> ProviderMetadata {
-        let models = BEDROCK_MODEL_TABLE
-            .iter()
-            .map(|entry| {
-                entry.context_limit.map_or_else(
-                    || model_info_for_provider_model(BEDROCK_CATALOG_PROVIDER_ID, entry.name),
-                    |limit| ModelInfo::new(entry.name).with_context_limit(limit as usize),
-                )
-            })
-            .collect();
-        ProviderMetadata::with_models(
+        ProviderMetadata::new(
             BEDROCK_PROVIDER_NAME,
             "Amazon Bedrock",
             "Run models through Amazon Bedrock. Supports AWS SSO profiles - run 'aws sso login --profile <profile-name>' before using. Configure with AWS_PROFILE and AWS_REGION, use environment variables/credentials, or use AWS_BEARER_TOKEN_BEDROCK for bearer token authentication. Region is required for bearer token auth (can be set via AWS_REGION, AWS_DEFAULT_REGION, or AWS profile). Prompt caching can be enabled for Anthropic Claude models by setting BEDROCK_ENABLE_CACHING=true. Responses stream via the ConverseStream API; set BEDROCK_DISABLE_STREAMING=true to fall back to blocking Converse calls.",
             BEDROCK_DEFAULT_MODEL,
-            models,
             BEDROCK_DOC_LINK,
             vec![
                 ConfigKey::new("AWS_PROFILE", false, false, Some("default"), true),
@@ -1034,22 +899,11 @@ impl Provider for BedrockProvider {
     }
 
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
-        let configured_limits = BEDROCK_MODEL_TABLE.iter().filter_map(|entry| {
-            entry
-                .context_limit
-                .map(|limit| (entry.name.to_string(), limit as usize))
-        });
+        let configured_limit = local_context_limit(model).map(|limit| (model.to_string(), limit));
         oi_kit_providers::context_limit::ContextLimitResolver::new(self.catalog_provider_id())
-            .with_configured_limits(configured_limits)
+            .with_configured_limits(configured_limit)
             .resolve(model, override_limit, || async { Ok(None) })
             .await
-    }
-
-    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        Ok(BEDROCK_MODEL_TABLE
-            .iter()
-            .map(|e| e.name.to_string())
-            .collect())
     }
 
     async fn stream(
@@ -2249,36 +2103,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_gemma_no_reasoning_effort() {
-        let entry = find_model_entry("google.gemma-4-31b").unwrap();
-        assert_eq!(entry.endpoint, BedrockEndpoint::MantleResponses);
-
-        let entry_26b = find_model_entry("google.gemma-4-26b-a4b").unwrap();
-        assert_eq!(entry_26b.endpoint, BedrockEndpoint::MantleResponses);
-
-        let entry_e2b = find_model_entry("google.gemma-4-e2b").unwrap();
-        assert_eq!(entry_e2b.endpoint, BedrockEndpoint::MantleResponses);
-    }
-
-    #[test]
-    fn test_metadata_includes_gemma_models() {
-        let meta = BedrockProvider::metadata();
-        let model_names: Vec<&str> = meta.known_models.iter().map(|m| m.name.as_str()).collect();
-        assert!(
-            model_names.contains(&"google.gemma-4-31b"),
-            "metadata should include google.gemma-4-31b"
-        );
-        assert!(
-            model_names.contains(&"google.gemma-4-26b-a4b"),
-            "metadata should include google.gemma-4-26b-a4b"
-        );
-        assert!(
-            model_names.contains(&"google.gemma-4-e2b"),
-            "metadata should include google.gemma-4-e2b"
-        );
-    }
-
     #[tokio::test]
     async fn test_mantle_stream_gemma_4_31b() {
         use futures::StreamExt;
@@ -2362,24 +2186,14 @@ mod tests {
     }
 
     #[test]
-    fn test_gpt_routing_entry_with_effort_suffix() {
-        let entry = find_model_entry("openai.gpt-5.5-high").unwrap();
-        assert_eq!(entry.endpoint, BedrockEndpoint::MantleResponses);
-        assert_eq!(entry.wire_model_id, "openai.gpt-5.5");
-    }
-
-    #[test]
-    fn test_bare_gpt_name_routes_to_mantle() {
-        for model in ["gpt-5.5", "gpt-5.5-high"] {
-            let entry = find_model_entry(model).unwrap();
-            assert_eq!(entry.endpoint, BedrockEndpoint::MantleResponses);
-        }
-    }
-
-    #[test]
     fn test_gpt_routes_to_mantle_by_id_shape() {
         for (model, expected) in [
             ("openai.gpt-6-sol", Some("openai.gpt-6-sol")),
+            ("openai.gpt-5.5-high", Some("openai.gpt-5.5")),
+            ("gpt-5.5", Some("openai.gpt-5.5")),
+            ("gpt-5.5-high", Some("openai.gpt-5.5")),
+            ("google.gemma-4-e2b", Some("google.gemma-4-e2b")),
+            ("google.gemma-4-26b-a4b", Some("google.gemma-4-26b-a4b")),
             ("openai.gpt-6.1-sol-high", Some("openai.gpt-6.1-sol")),
             ("gpt-6-astra", Some("openai.gpt-6-astra")),
             ("openai.gpt-5.6-sol", Some("openai.gpt-5.6-sol")),
@@ -2397,17 +2211,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_gemma_context_limit_in_metadata() {
-        let metadata = BedrockProvider::metadata();
-        let model = metadata
-            .known_models
-            .iter()
-            .find(|model| model.name == "google.gemma-4-31b")
-            .unwrap();
-        assert!(model.context_limit.is_some_and(|limit| limit >= 262144));
-    }
-
     #[tokio::test]
     async fn test_gemma_context_limit_resolution() {
         let (provider, _) = create_mock_provider_and_model("google.gemma-4-31b");
@@ -2422,12 +2225,6 @@ mod tests {
             64_000
         );
     }
-    #[test]
-    fn test_converse_model_not_mantle() {
-        let entry = find_model_entry("us.anthropic.claude-sonnet-4-5-20250929-v1:0").unwrap();
-        assert_eq!(entry.endpoint, BedrockEndpoint::Converse);
-    }
-
     fn stream_tool_call(state: &mut StreamBlockState, input: &str) {
         process_stream_event(
             bedrock::ConverseStreamOutput::ContentBlockStart(

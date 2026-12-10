@@ -734,7 +734,6 @@ impl ProviderDescriptor for LocalInferenceProvider {
             "Local Inference",
             "Local inference using GGUF (llama.cpp) and MLX models",
             "",
-            vec![],
             "https://github.com/utilityai/llama-cpp-rs",
             vec![],
         )

@@ -7,36 +7,7 @@
   "base_url": "https://cloud-api.near.ai/v1",
   "catalog_provider_id": "nearai",
   "dynamic_models": true,
-  "models": [
-    {
-      "name": "zai-org/GLM-5.2",
-      "context_limit": 1000000,
-      "reasoning": true
-    },
-    {
-      "name": "zai-org/GLM-5.1-FP8",
-      "context_limit": 202752,
-      "reasoning": true
-    },
-    {
-      "name": "Qwen/Qwen3.6-35B-A3B-FP8",
-      "context_limit": 262144,
-      "reasoning": true
-    },
-    {
-      "name": "Qwen/Qwen3.5-122B-A10B",
-      "context_limit": 131072,
-      "reasoning": true
-    },
-    {
-      "name": "Qwen/Qwen3-VL-30B-A3B-Instruct",
-      "context_limit": 256000
-    },
-    {
-      "name": "google/gemma-4-31B-it",
-      "context_limit": 262144
-    }
-  ],
+  "default_model": "zai-org/GLM-5.2",
   "preserves_thinking": true,
   "supports_streaming": true,
   "model_doc_link": "https://docs.near.ai/",

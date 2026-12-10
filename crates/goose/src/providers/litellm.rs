@@ -222,7 +222,6 @@ impl oi_kit_providers::base::ProviderDescriptor for LiteLLMProvider {
             "LiteLLM",
             "LiteLLM proxy supporting multiple models with automatic prompt caching",
             LITELLM_DEFAULT_MODEL,
-            vec![],
             LITELLM_DOC_URL,
             vec![
                 ConfigKey::new("LITELLM_API_KEY", true, true, None, true),

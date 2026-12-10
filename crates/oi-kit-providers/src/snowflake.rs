@@ -19,18 +19,8 @@ use crate::request_log::{start_log, LoggerHandleExt};
 use rmcp::model::Tool;
 
 const SNOWFLAKE_PROVIDER_NAME: &str = "snowflake";
+const SNOWFLAKE_CATALOG_PROVIDER_ID: &str = "snowflake-cortex";
 pub const SNOWFLAKE_DEFAULT_MODEL: &str = "claude-sonnet-4-5";
-pub const SNOWFLAKE_KNOWN_MODELS: &[&str] = &[
-    // Claude 4.5 series
-    "claude-sonnet-4-5",
-    "claude-haiku-4-5",
-    // Claude 4 series
-    "claude-4-sonnet",
-    "claude-4-opus",
-    // Claude 3 series
-    "claude-3-7-sonnet",
-    "claude-3-5-sonnet",
-];
 
 pub const SNOWFLAKE_DOC_URL: &str =
     "https://docs.snowflake.com/user-guide/snowflake-cortex/aisql#choosing-a-model";
@@ -297,27 +287,24 @@ impl crate::base::ProviderDescriptor for SnowflakeProvider {
             "Snowflake",
             "Access the latest models using Snowflake Cortex services.",
             SNOWFLAKE_DEFAULT_MODEL,
-            SNOWFLAKE_KNOWN_MODELS.to_vec(),
             SNOWFLAKE_DOC_URL,
             vec![
                 ConfigKey::new("SNOWFLAKE_HOST", true, false, None, true),
                 ConfigKey::new("SNOWFLAKE_TOKEN", true, true, None, true),
             ],
         )
+        .with_catalog_provider_id(SNOWFLAKE_CATALOG_PROVIDER_ID)
     }
 }
 
 #[async_trait]
 impl Provider for SnowflakeProvider {
-    fn get_name(&self) -> &str {
-        &self.name
+    fn catalog_provider_id(&self) -> &str {
+        SNOWFLAKE_CATALOG_PROVIDER_ID
     }
 
-    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        Ok(SNOWFLAKE_KNOWN_MODELS
-            .iter()
-            .map(|s| s.to_string())
-            .collect())
+    fn get_name(&self) -> &str {
+        &self.name
     }
 
     async fn stream(

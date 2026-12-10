@@ -94,7 +94,6 @@ impl oi_kit_providers::base::ProviderDescriptor for NanoGptProvider {
             "NanoGPT",
             "Access multiple AI models through NanoGPT's unified API",
             NANOGPT_DEFAULT_MODEL,
-            vec![NANOGPT_DEFAULT_MODEL],
             NANOGPT_DOC_URL,
             vec![ConfigKey::new(NANOGPT_API_KEY, true, true, None, true)],
         )

@@ -1,8 +1,5 @@
 use super::api_client::ApiClient;
-use super::base::{
-    find_declared_model, known_models_from_registry, ConfigKey, ModelInfo, Provider,
-    ProviderMetadata,
-};
+use super::base::{find_declared_model, ConfigKey, ModelInfo, Provider, ProviderMetadata};
 use super::retry::ProviderRetry;
 use crate::api_client::{AuthMethod, TlsConfig};
 use crate::canonical::{maybe_get_canonical_model, CanonicalModel};
@@ -134,6 +131,7 @@ pub struct OpenAiProvider {
     name: String,
     catalog_provider_id: Option<String>,
     custom_models: Option<Vec<ModelInfo>>,
+    model_overrides: Vec<ModelInfo>,
     dynamic_models: Option<bool>,
     skip_canonical_filtering: bool,
     preserve_thinking_context: bool,
@@ -164,6 +162,7 @@ pub struct OpenAiProviderBuilder {
     name: String,
     catalog_provider_id: Option<String>,
     custom_models: Option<Vec<ModelInfo>>,
+    model_overrides: Vec<ModelInfo>,
     dynamic_models: Option<bool>,
     skip_canonical_filtering: bool,
     preserve_thinking_context: bool,
@@ -184,6 +183,7 @@ impl OpenAiProviderBuilder {
             name: OPEN_AI_PROVIDER_NAME.to_string(),
             catalog_provider_id: None,
             custom_models: None,
+            model_overrides: vec![],
             dynamic_models: None,
             skip_canonical_filtering: false,
             preserve_thinking_context: false,
@@ -246,6 +246,11 @@ impl OpenAiProviderBuilder {
         self
     }
 
+    fn model_overrides(mut self, model_overrides: Vec<ModelInfo>) -> Self {
+        self.model_overrides = model_overrides;
+        self
+    }
+
     pub fn custom_models(mut self, custom_models: Option<Vec<ModelInfo>>) -> Self {
         self.custom_models = custom_models;
         self
@@ -292,6 +297,7 @@ impl OpenAiProviderBuilder {
             name: self.name,
             catalog_provider_id: self.catalog_provider_id,
             custom_models: self.custom_models,
+            model_overrides: self.model_overrides,
             dynamic_models: self.dynamic_models,
             skip_canonical_filtering: self.skip_canonical_filtering,
             preserve_thinking_context: self.preserve_thinking_context,
@@ -525,6 +531,7 @@ impl OpenAiProvider {
             name: OPEN_AI_PROVIDER_NAME.to_string(),
             catalog_provider_id: None,
             custom_models: None,
+            model_overrides: vec![],
             dynamic_models: None,
             skip_canonical_filtering: false,
             preserve_thinking_context: false,
@@ -613,7 +620,12 @@ impl OpenAiProvider {
     }
 
     fn declared_model(&self, model_name: &str) -> Option<&ModelInfo> {
-        find_declared_model(self.custom_models.as_deref()?, model_name)
+        find_declared_model(&self.model_overrides, model_name).or_else(|| {
+            find_declared_model(
+                self.custom_models.as_deref().unwrap_or_default(),
+                model_name,
+            )
+        })
     }
 
     fn vision_support(&self, model_config: &ModelConfig) -> Option<bool> {
@@ -803,12 +815,11 @@ fn parse_n_ctx_from_models(json: &serde_json::Value, model_name: &str) -> Option
 
 impl ProviderDescriptor for OpenAiProvider {
     fn metadata() -> ProviderMetadata {
-        ProviderMetadata::with_models(
+        ProviderMetadata::new(
             OPEN_AI_PROVIDER_NAME,
             "OpenAI",
             "OpenAI models, including OpenAI compatible ones",
             OPEN_AI_DEFAULT_MODEL,
-            known_models_from_registry(OPEN_AI_PROVIDER_NAME, OPEN_AI_PROVIDER_NAME),
             OPEN_AI_DOC_URL,
             vec![
                 ConfigKey::new("OPENAI_API_KEY", false, true, None, true),
@@ -859,14 +870,18 @@ impl Provider for OpenAiProvider {
 
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
         let configured_limits = self
-            .custom_models
+            .model_overrides
             .iter()
-            .flatten()
+            .chain(self.custom_models.iter().flatten())
             .filter_map(|model| model.context_limit.map(|limit| (model.name.clone(), limit)));
         let resolver = oi_kit_provider_types::context_limit::ContextLimitResolver::new(
             self.catalog_provider_id(),
         )
         .with_configured_limits(configured_limits);
+
+        if self.dynamic_models == Some(false) {
+            return resolver.resolve_local(model, override_limit);
+        }
 
         resolver
             .resolve(model, override_limit, || async {
@@ -907,25 +922,12 @@ impl Provider for OpenAiProvider {
     }
 
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        if let Some(custom_models) = &self.custom_models {
-            let names: Vec<String> = custom_models.iter().map(|m| m.name.clone()).collect();
-            if self.dynamic_models == Some(false) {
-                return Ok(names);
-            }
-            match self.fetch_models_from_api().await {
-                Ok(models) => return Ok(models),
-                Err(e) if e.is_endpoint_not_found() => {
-                    tracing::debug!(
-                        "Models endpoint not implemented for provider '{}' ({}), using predefined list",
-                        self.name,
-                        e
-                    );
-                    return Ok(names);
-                }
-                Err(e) => return Err(e),
-            }
+        if self.dynamic_models == Some(false) {
+            return Ok(match &self.custom_models {
+                Some(models) => models.iter().map(|model| model.name.clone()).collect(),
+                None => crate::canonical::catalog_model_names(self.catalog_provider_id()),
+            });
         }
-
         self.fetch_models_from_api().await
     }
 
@@ -1064,14 +1066,6 @@ pub fn from_declarative_config(
         None
     };
 
-    if config.dynamic_models == Some(false) && custom_models.is_none() {
-        return Err(anyhow::anyhow!(
-            "Provider '{}' has dynamic_models: false but no static models listed; \
-             at least one entry in `models` is required.",
-            config.name
-        ));
-    }
-
     config.validate_auth()?;
 
     let api_key = if config.api_key_env.is_empty() {
@@ -1143,6 +1137,7 @@ pub fn from_declarative_config(
         .catalog_provider_id(catalog_provider_id)
         .name(config.name.clone())
         .custom_models(custom_models)
+        .model_overrides(config.model_overrides)
         .dynamic_models(config.dynamic_models)
         .skip_canonical_filtering(config.skip_canonical_filtering)
         .preserve_thinking_context(config.preserves_thinking)
@@ -1202,6 +1197,7 @@ mod tests {
             name: name.to_string(),
             catalog_provider_id: None,
             custom_models: None,
+            model_overrides: vec![],
             dynamic_models: None,
             skip_canonical_filtering: false,
             preserve_thinking_context: false,
@@ -1546,6 +1542,8 @@ mod tests {
             description: None,
             api_key_env: String::new(),
             base_url: base_url.to_string(),
+            model_overrides: vec![],
+            default_model: None,
             models: vec![crate::base::ModelInfo::new("test-model").with_context_limit(4096)],
             headers: None,
             session_id_header_override: None,
@@ -1684,6 +1682,7 @@ mod tests {
             supports_streaming: true,
             name: "test-provider".to_string(),
             catalog_provider_id: None,
+            model_overrides: vec![],
             custom_models: Some(
                 custom_models
                     .into_iter()
@@ -1841,7 +1840,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_supported_models_falls_back_on_invalid_payload() {
+    async fn fetch_supported_models_uses_catalog_when_endpoint_returns_non_json() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1852,18 +1851,20 @@ mod tests {
             .mount(&server)
             .await;
 
-        let predefined = vec!["glm-4.5".to_string(), "glm-5".to_string()];
-        let provider = make_provider_with_custom_models(
+        let mut provider = make_provider_with_custom_models(
             &server.uri(),
             "v1/chat/completions",
-            predefined.clone(),
+            vec!["manual-model".into()],
         );
-
-        let models = provider
-            .fetch_supported_models()
-            .await
-            .expect("should fall back");
-        assert_eq!(models, predefined);
+        provider.catalog_provider_id = Some("openai".into());
+        let found = provider.fetch_supported_models().await;
+        assert!(matches!(found, Err(ProviderError::EndpointNotFound(_))));
+        let models = crate::base::with_catalog_fallback(found, || {
+            crate::canonical::catalog_model_names(provider.catalog_provider_id())
+        })
+        .unwrap();
+        assert!(!models.is_empty());
+        assert!(!models.iter().any(|model| model == "manual-model"));
     }
 
     #[tokio::test]
@@ -2125,14 +2126,14 @@ mod tests {
     }
 
     #[test]
-    fn perplexity_lists_agent_api_model_ids() {
+    fn perplexity_defaults_to_an_agent_api_model_id() {
         let config = perplexity_config();
 
         assert_eq!(config.dynamic_models, None);
-        let names: Vec<&str> = config.models.iter().map(|m| m.name.as_str()).collect();
-        // The registry uses the first entry as the provider default model.
-        assert_eq!(names[0], "anthropic/claude-opus-5-5");
-        assert!(names.iter().all(|name| name.contains('/')));
+        assert_eq!(
+            config.default_model.as_deref(),
+            Some("anthropic/claude-opus-5-5")
+        );
     }
 
     async fn perplexity_payload(model_config: &ModelConfig) -> serde_json::Value {
@@ -2316,19 +2317,15 @@ mod tests {
     }
 
     #[test]
-    fn metadata_comes_from_the_registry() {
-        let metadata = OpenAiProvider::metadata();
-        let gpt_4o = metadata
-            .known_models
+    fn fallback_models_come_from_the_registry() {
+        let models = crate::base::catalog_model_info("openai");
+        let gpt_4o = models
             .iter()
             .find(|model| model.name == "gpt-4o")
             .expect("gpt-4o should come from the catalog");
         assert_eq!(gpt_4o.context_limit, Some(128_000));
         assert!(
-            metadata
-                .known_models
-                .iter()
-                .any(|model| model.name == "gpt-6-sol"),
+            models.iter().any(|model| model.name == "gpt-6-sol"),
             "registry-only list should include models the old hardcoded list had drifted past"
         );
     }

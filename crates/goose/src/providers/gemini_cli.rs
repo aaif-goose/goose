@@ -25,11 +25,6 @@ use rmcp::model::Tool;
 
 const GEMINI_CLI_PROVIDER_NAME: &str = "gemini-cli";
 pub const GEMINI_CLI_DEFAULT_MODEL: &str = "gemini-2.5-pro";
-pub const GEMINI_CLI_KNOWN_MODELS: &[&str] = &[
-    "gemini-2.5-pro",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-];
 
 pub const GEMINI_CLI_DOC_URL: &str = "https://ai.google.dev/gemini-api/docs";
 
@@ -167,7 +162,6 @@ impl oi_kit_providers::base::ProviderDescriptor for GeminiCliProvider {
             "Gemini CLI",
             "[Deprecated: use the Google or Vertex AI provider instead] Execute Gemini models via gemini CLI tool. Requires gemini CLI installed.",
             GEMINI_CLI_DEFAULT_MODEL,
-            GEMINI_CLI_KNOWN_MODELS.to_vec(),
             GEMINI_CLI_DOC_URL,
             vec![ConfigKey::new(
                 "GEMINI_CLI_COMMAND",
@@ -177,6 +171,7 @@ impl oi_kit_providers::base::ProviderDescriptor for GeminiCliProvider {
                 true,
             )],
         )
+        .with_catalog_provider_id("google")
         .deprecated(Some("gemini_oauth"))
     }
 }
@@ -196,19 +191,16 @@ impl ProviderDef for GeminiCliProvider {
 
 #[async_trait]
 impl Provider for GeminiCliProvider {
+    fn catalog_provider_id(&self) -> &str {
+        "google"
+    }
+
     fn get_name(&self) -> &str {
         &self.name
     }
 
     fn manages_own_context(&self) -> bool {
         true
-    }
-
-    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        Ok(GEMINI_CLI_KNOWN_MODELS
-            .iter()
-            .map(|s| s.to_string())
-            .collect())
     }
 
     async fn stream(

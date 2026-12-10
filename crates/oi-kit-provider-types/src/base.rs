@@ -9,7 +9,7 @@ use tokio::sync::watch;
 
 use crate::{
     canonical::{
-        catalog::ProviderSetupMetadata, map_to_canonical_model, recommended_models_from_registry,
+        catalog::ProviderSetupMetadata, catalog_model_names, map_to_canonical_model,
         CanonicalModelRegistry,
     },
     conversation::{
@@ -36,8 +36,6 @@ pub struct ProviderMetadata {
     pub description: String,
     /// The default/recommended model for this provider
     pub default_model: String,
-    /// A list of currently known models with their capabilities
-    pub known_models: Vec<ModelInfo>,
     /// Link to the docs where models can be found
     pub model_doc_link: String,
     /// Required configuration keys
@@ -70,7 +68,6 @@ impl ProviderMetadata {
         display_name: &str,
         description: &str,
         default_model: &str,
-        model_names: Vec<&str>,
         model_doc_link: &str,
         config_keys: Vec<ConfigKey>,
     ) -> Self {
@@ -79,35 +76,6 @@ impl ProviderMetadata {
             display_name: display_name.to_string(),
             description: description.to_string(),
             default_model: default_model.to_string(),
-            known_models: model_names
-                .iter()
-                .map(|&model_name| model_info_for_provider_model(name, model_name))
-                .collect(),
-            model_doc_link: model_doc_link.to_string(),
-            config_keys,
-            setup_steps: vec![],
-            setup: None,
-            deprecated: None,
-            catalog_provider_id: None,
-            featured: false,
-        }
-    }
-
-    pub fn with_models(
-        name: &str,
-        display_name: &str,
-        description: &str,
-        default_model: &str,
-        models: Vec<ModelInfo>,
-        model_doc_link: &str,
-        config_keys: Vec<ConfigKey>,
-    ) -> Self {
-        Self {
-            name: name.to_string(),
-            display_name: display_name.to_string(),
-            description: description.to_string(),
-            default_model: default_model.to_string(),
-            known_models: models,
             model_doc_link: model_doc_link.to_string(),
             config_keys,
             setup_steps: vec![],
@@ -124,7 +92,6 @@ impl ProviderMetadata {
             display_name: "".to_string(),
             description: "".to_string(),
             default_model: "".to_string(),
-            known_models: vec![],
             model_doc_link: "".to_string(),
             config_keys: vec![],
             setup_steps: vec![],
@@ -146,11 +113,6 @@ impl ProviderMetadata {
     }
 
     pub fn with_catalog_provider_id(mut self, catalog_provider_id: &str) -> Self {
-        for model in &mut self.known_models {
-            if model.context_limit.is_none() {
-                *model = model_info_for_provider_model(catalog_provider_id, &model.name);
-            }
-        }
         self.catalog_provider_id = Some(catalog_provider_id.to_string());
         self
     }
@@ -456,11 +418,32 @@ pub fn merge_configured_model_info(
         .collect()
 }
 
-pub fn known_models_from_registry(provider: &str, catalog_provider_id: &str) -> Vec<ModelInfo> {
-    recommended_models_from_registry(provider, catalog_provider_id)
+pub fn catalog_model_info(catalog_provider_id: &str) -> Vec<ModelInfo> {
+    catalog_model_names(catalog_provider_id)
         .into_iter()
         .map(|name| model_info_for_provider_model(catalog_provider_id, &name))
         .collect()
+}
+
+/// Use catalog models if discovery fails, without masking credential errors or a successful empty list.
+pub fn with_catalog_fallback<T>(
+    discovered: Result<Vec<T>, ProviderError>,
+    fallback: impl FnOnce() -> Vec<T>,
+) -> Result<Vec<T>, ProviderError> {
+    match discovered {
+        Ok(models) => Ok(models),
+        Err(error @ (ProviderError::Authentication(_) | ProviderError::NotConfigured)) => {
+            Err(error)
+        }
+        Err(error) => {
+            let models = fallback();
+            if models.is_empty() && !error.is_endpoint_not_found() {
+                Err(error)
+            } else {
+                Ok(models)
+            }
+        }
+    }
 }
 
 /// Collect all chunks from a MessageStream into a single Message and ProviderUsage
@@ -617,7 +600,7 @@ pub trait Provider: MaybeSend + MaybeSync {
     }
 
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        Ok(vec![])
+        Ok(catalog_model_names(self.catalog_provider_id()))
     }
 
     async fn fetch_supported_model_info(&self) -> Result<Vec<ModelInfo>, ProviderError> {
@@ -850,6 +833,30 @@ mod tests {
         assert_eq!(
             merged[1].context_limit,
             model_info_for_provider_model("openai", "gpt-4o").context_limit
+        );
+    }
+
+    #[test]
+    fn catalog_fallback_does_not_replace_a_successful_empty_list_or_auth_error() {
+        let no_fallback = || -> Vec<String> { panic!("catalog fallback should not run") };
+        assert_eq!(with_catalog_fallback(Ok(vec![]), no_fallback), Ok(vec![]));
+        let error = ProviderError::Authentication("expired key".into());
+        assert_eq!(
+            with_catalog_fallback(Err(error.clone()), no_fallback),
+            Err(error)
+        );
+    }
+
+    #[test]
+    fn catalog_fallback_uses_catalog_after_discovery_failure() {
+        let error = ProviderError::RequestFailed("model discovery failed".into());
+        assert_eq!(
+            with_catalog_fallback(Err(error.clone()), || vec!["catalog-model"]),
+            Ok(vec!["catalog-model"])
+        );
+        assert_eq!(
+            with_catalog_fallback::<String>(Err(error.clone()), Vec::new),
+            Err(error)
         );
     }
 

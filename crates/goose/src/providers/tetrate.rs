@@ -23,15 +23,6 @@ pub const TETRATE_DEFAULT_MODEL: &str = "claude-haiku-5-5";
 pub const TETRATE_DOC_URL: &str = "https://router.tetrate.ai";
 pub const TETRATE_BILLING_URL: &str = "https://router.tetrate.ai/billing";
 
-pub const TETRATE_KNOWN_MODELS: &[&str] = &[
-    TETRATE_DEFAULT_MODEL,
-    "claude-sonnet-5-5",
-    "claude-opus-5-5",
-    "gpt-6.1-sol",
-    "gemini-3.5-flash",
-    "xai/grok-4.7",
-];
-
 #[derive(serde::Serialize)]
 pub struct TetrateProvider {
     #[serde(skip)]
@@ -93,7 +84,6 @@ impl oi_kit_providers::base::ProviderDescriptor for TetrateProvider {
             "Tetrate Agent Router Service",
             "Enterprise router for AI models",
             TETRATE_DEFAULT_MODEL,
-            TETRATE_KNOWN_MODELS.to_vec(),
             TETRATE_DOC_URL,
             vec![
                 ConfigKey::new("TETRATE_API_KEY", true, true, None, true),

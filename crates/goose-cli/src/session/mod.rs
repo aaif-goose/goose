@@ -995,13 +995,18 @@ impl CliSession {
                 if target_provider_name == current_provider_name {
                     current_model_name.clone()
                 } else {
-                    let known: Vec<&str> = target_entry
-                        .metadata()
-                        .known_models
-                        .iter()
-                        .map(|m| m.name.as_str())
-                        .collect();
-                    if known.contains(&current_model_name.as_str()) {
+                    let inventory =
+                        ProviderInventoryService::new(SessionManager::instance().storage().clone());
+                    if inventory
+                        .find_entry_for_provider(target_provider_name)
+                        .await
+                        .is_some_and(|entry| {
+                            entry
+                                .models
+                                .iter()
+                                .any(|model| model.id == current_model_name)
+                        })
+                    {
                         current_model_name.clone()
                     } else {
                         target_entry.metadata().default_model.clone()
@@ -1885,19 +1890,10 @@ impl CliSession {
         cache.current_session_provider = session_provider;
         cache.provider_models.clear();
         for (metadata, _) in &all_providers {
-            let mut models: Vec<String> = metadata
-                .known_models
-                .iter()
-                .map(|m| m.name.clone())
-                .collect();
-
-            if let Some(inv_models) = inventory_models.get(&metadata.name) {
-                for model_id in inv_models {
-                    if !models.contains(model_id) {
-                        models.push(model_id.clone());
-                    }
-                }
-            }
+            let mut models = inventory_models
+                .get(&metadata.name)
+                .cloned()
+                .unwrap_or_default();
 
             if let Some(model) = configured_models.get(&metadata.name) {
                 if !models.contains(model) {

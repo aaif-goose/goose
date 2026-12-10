@@ -28,137 +28,52 @@ impl ModelMapping {
     }
 }
 
-/// Return recommended model names for a provider using only the bundled canonical registry.
-///
-/// This avoids network calls by looking up all known models for the provider,
-/// filtering to text-input + tool-calling models, and sorting by release date.
-/// The returned names are the canonical short names (e.g. "claude-sonnet-4.5").
-///
-/// TODO: This trades speed for correctness — the canonical registry may not perfectly
-/// match what the provider API returns (new models not yet in the registry, deprecated
-/// models still listed, or locally-installed models for providers like Ollama). Consider
-/// whether to reconcile with a live API call in the background.
-pub fn recommended_models_from_registry(provider: &str, catalog_provider_id: &str) -> Vec<String> {
-    let registry = match CanonicalModelRegistry::bundled() {
-        Ok(r) => r,
-        Err(_) => return vec![],
+/// Return provider-facing model IDs from the active models.dev catalog, newest first.
+/// The active registry starts with the bundled snapshot and may be replaced by a refresh.
+pub fn catalog_model_names(catalog_provider_id: &str) -> Vec<String> {
+    let Ok(registry) = CanonicalModelRegistry::bundled() else {
+        return vec![];
     };
-
-    let registry_provider = catalog_provider_id;
-    let all = registry.get_all_models_for_provider(registry_provider);
-
-    let mut models_with_dates: Vec<(String, Option<String>)> = all
-        .iter()
-        .filter(|m| m.modalities.input.contains(&Modality::Text) && m.tool_call)
-        .filter(|m| match registry_provider {
-            "openai" => !m.id.contains("realtime"),
-            "google" => !m.id.contains("deep-research") && !m.id.contains("live"),
-            _ => true,
-        })
-        .filter_map(|m| {
-            let (_, name) = m.id.split_once('/')?;
-            Some((
-                provider_wire_name(provider, &m.id, name),
-                m.release_date.clone(),
-            ))
-        })
-        .collect();
-
-    if matches!(provider, "google" | "xai") {
-        models_with_dates.extend(
-            mapping_report()["all_mappings"][provider]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|mapping| mapping["provider_model"].as_str())
-                .filter(|name| provider != "google" || google_generate_content_model(name))
-                .map(|name| (name.to_string(), None)),
-        );
-    }
-
-    models_with_dates.sort_by(|a, b| {
-        let date_order = match (&a.1, &b.1) {
-            (Some(date_a), Some(date_b)) => date_b.cmp(date_a),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        };
-        date_order.then_with(|| a.0.cmp(&b.0))
-    });
-
-    let mut seen = std::collections::HashSet::new();
-    models_with_dates.retain(|(name, _)| seen.insert(name.clone()));
-    models_with_dates
-        .into_iter()
-        .map(|(name, _)| name)
-        .collect()
+    model_names_from_catalog(&registry, catalog_provider_id)
 }
 
-fn google_generate_content_model(name: &str) -> bool {
-    !name.contains("deep-research")
-        && !name.contains("live")
-        && !name.contains("image")
-        && !name.contains("tts")
-        && !name.contains("embedding")
+fn model_names_from_catalog(registry: &CanonicalModelRegistry, provider: &str) -> Vec<String> {
+    sorted_wire_names(registry.get_all_models_for_provider(provider))
+}
+
+/// Catalog models suitable for interactive use with the provider's chat API.
+pub fn recommended_models_from_catalog(provider: &str, toolshim: bool) -> Vec<String> {
+    let Ok(registry) = CanonicalModelRegistry::bundled() else {
+        return vec![];
+    };
+    let mut models = registry.get_all_models_for_provider(provider);
+    models.retain(|model| {
+        model.modalities.input.contains(&Modality::Text)
+            && (model.tool_call || toolshim)
+            && match provider {
+                "openai" => !model.id.contains("realtime"),
+                "google" => !model.id.contains("deep-research") && !model.id.contains("live"),
+                _ => true,
+            }
+    });
+    sorted_wire_names(models)
+}
+
+fn sorted_wire_names(mut models: Vec<CanonicalModel>) -> Vec<String> {
+    models.sort_by(|a, b| {
+        b.release_date
+            .cmp(&a.release_date)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    models
+        .into_iter()
+        .map(|model| model.wire_id().to_string())
+        .collect()
 }
 
 fn decode_bundled_json<T: serde::de::DeserializeOwned>(data: &[u8]) -> anyhow::Result<T> {
     let json = zstd::decode_all(data)?;
     Ok(serde_json::from_slice(&json)?)
-}
-
-fn mapping_report() -> &'static serde_json::Value {
-    static REPORT: once_cell::sync::Lazy<serde_json::Value> = once_cell::sync::Lazy::new(|| {
-        decode_bundled_json(include_bytes!(concat!(
-            env!("OUT_DIR"),
-            "/canonical_mapping_report.json.zst"
-        )))
-        .expect("bundled canonical mapping report must be valid")
-    });
-    &REPORT
-}
-
-pub fn provider_wire_name(provider: &str, canonical_id: &str, canonical_name: &str) -> String {
-    if provider == "anthropic" {
-        return dotted_version_to_dash(canonical_name);
-    }
-
-    let mapped = mapping_report()["all_mappings"][provider]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|mapping| mapping["canonical_model"].as_str() == Some(canonical_id))
-        .filter_map(|mapping| mapping["provider_model"].as_str())
-        .min_by_key(|name| (!name.ends_with("-latest"), name.len(), *name));
-    mapped
-        .or_else(|| {
-            mapping_report()["unmapped_models"]
-                .as_array()?
-                .iter()
-                .filter(|model| model["provider"].as_str() == Some(provider))
-                .filter_map(|model| model["model"].as_str())
-                .find(|name| name.strip_suffix("-latest") == Some(canonical_name))
-        })
-        .unwrap_or(canonical_name)
-        .to_string()
-}
-
-fn dotted_version_to_dash(name: &str) -> String {
-    let bytes = name.as_bytes();
-    let mut out = String::with_capacity(name.len());
-    for (i, &b) in bytes.iter().enumerate() {
-        if b == b'.'
-            && i > 0
-            && i + 1 < bytes.len()
-            && bytes[i - 1].is_ascii_digit()
-            && bytes[i + 1].is_ascii_digit()
-        {
-            out.push('-');
-        } else {
-            out.push(b as char);
-        }
-    }
-    out
 }
 
 /// Catalog pricing is not valid for local inference: models served via ollama or a
@@ -457,50 +372,17 @@ mod tests {
     }
 
     #[test]
-    fn recommended_google_models_use_generate_content() {
-        let models = recommended_models_from_registry("google", "google");
-        assert!(!models.iter().any(|model| model.contains("deep-research")));
-        assert!(!models.iter().any(|model| model.contains("live")));
-        assert!(models.iter().any(|model| model == "gemini-2.5-pro"));
-        assert!(models.iter().any(|model| model == "gemini-2.0-flash"));
-        assert!(models.iter().any(|model| model == "gemini-2.0-flash-lite"));
-        assert!(models.iter().any(|model| model == "gemini-3-pro-preview"));
-    }
-
-    #[test]
-    fn anthropic_wire_name_uses_dashed_versions() {
+    fn fallback_uses_provider_ids_from_the_active_catalog() {
+        let registry = models_dev::from_models_dev(
+            r#"{
+            "example": {"models": {"claude-opus-4-6-20260101": {"name": "Opus"}}}
+        }"#,
+        )
+        .unwrap();
         assert_eq!(
-            provider_wire_name(
-                "anthropic",
-                "anthropic/claude-sonnet-4.5",
-                "claude-sonnet-4.5"
-            ),
-            "claude-sonnet-4-5"
+            model_names_from_catalog(&registry, "example"),
+            ["claude-opus-4-6-20260101"]
         );
-        assert_eq!(
-            provider_wire_name("anthropic", "anthropic/claude-opus-5", "claude-opus-5"),
-            "claude-opus-5"
-        );
-        assert_eq!(
-            provider_wire_name("openai", "openai/gpt-5.2", "gpt-5.2"),
-            "gpt-5.2"
-        );
-        assert_eq!(
-            provider_wire_name("openai", "openai/gpt-5.2-chat", "gpt-5.2-chat"),
-            "gpt-5.2-chat-latest"
-        );
-        assert_eq!(
-            provider_wire_name("openai", "openai/gpt-5.3-chat", "gpt-5.3-chat"),
-            "gpt-5.3-chat-latest"
-        );
-    }
-
-    #[test]
-    fn xai_models_include_provider_inventory_aliases() {
-        let models = recommended_models_from_registry("xai", "x-ai");
-        assert!(models.iter().any(|model| model == "grok-3"));
-        assert!(models.iter().any(|model| model == "grok-3-mini"));
-        assert!(models.iter().any(|model| model == "grok-4-0709"));
-        assert!(models.iter().any(|model| model == "grok-code-fast-1"));
+        assert!(model_names_from_catalog(&registry, "unlisted").is_empty());
     }
 }

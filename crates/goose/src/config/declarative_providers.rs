@@ -222,6 +222,8 @@ pub fn create_custom_provider(
         description: Some(format!("Custom {} provider", params.display_name)),
         api_key_env,
         base_url: params.api_url,
+        model_overrides: vec![],
+        default_model: None,
         models: model_infos,
         headers: params.headers,
         session_id_header_override: None,
@@ -342,6 +344,8 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()> 
             description: existing_config.description,
             api_key_env,
             base_url: params.api_url,
+            model_overrides: existing_config.model_overrides,
+            default_model: existing_config.default_model,
             models: model_infos,
             headers: match params.headers {
                 Some(h) if h.is_empty() => None,
@@ -486,7 +490,7 @@ pub fn register_declarative_provider(
                     .register_with_name_and_inventory_configured::<HuggingFaceProvider, _, _, _>(
                         &config,
                         provider_type,
-                        config.dynamic_models.unwrap_or(false),
+                        config.dynamic_models != Some(false),
                         move |tls_config| {
                             let mut cfg = captured.clone();
                             resolve_config(&mut cfg)?;
@@ -509,7 +513,7 @@ pub fn register_declarative_provider(
                 registry.register_with_name::<crate::providers::ollama_cloud::OllamaCloudProvider, _, _>(
                     &config,
                     provider_type,
-                    config.dynamic_models.unwrap_or(false),
+                    config.dynamic_models != Some(false),
                     move |tls_config| {
                         let mut cfg = captured.clone();
                         resolve_config(&mut cfg)?;
@@ -525,7 +529,7 @@ pub fn register_declarative_provider(
                 registry.register_with_name::<OpenAiProviderDef, _, _>(
                     &config,
                     provider_type,
-                    config.dynamic_models.unwrap_or(false),
+                    config.dynamic_models != Some(false),
                     move |tls_config| {
                         let mut cfg = captured.clone();
                         resolve_config(&mut cfg)?;
@@ -545,7 +549,7 @@ pub fn register_declarative_provider(
             registry.register_with_name::<OllamaProviderDef, _, _>(
                 &config,
                 provider_type,
-                config.dynamic_models.unwrap_or(false),
+                config.dynamic_models != Some(false),
                 move |tls_config| {
                     let mut cfg = captured.clone();
                     resolve_config(&mut cfg)?;
@@ -564,7 +568,7 @@ pub fn register_declarative_provider(
             registry.register_with_name::<AnthropicProviderDef, _, _>(
                 &config,
                 provider_type,
-                config.dynamic_models.unwrap_or(false),
+                config.dynamic_models != Some(false),
                 move |tls_config| {
                     let mut cfg = captured.clone();
                     resolve_config(&mut cfg)?;
@@ -670,6 +674,8 @@ mod tests {
             description: None,
             api_key_env: String::new(),
             base_url: "https://router.huggingface.co/v1".to_string(),
+            model_overrides: vec![],
+            default_model: None,
             models: vec![ModelInfo {
                 name: "test/model".to_string(),
                 resolved_model: None,

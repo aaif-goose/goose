@@ -25,14 +25,6 @@ use rmcp::model::Tool;
 
 const CURSOR_AGENT_PROVIDER_NAME: &str = "cursor-agent";
 pub const CURSOR_AGENT_DEFAULT_MODEL: &str = "auto";
-// Fallback when `cursor-agent models` cannot be queried.
-pub const CURSOR_AGENT_KNOWN_MODELS: &[&str] = &[
-    "auto",
-    "composer-2",
-    "composer-2-fast",
-    "composer-2.5",
-    "composer-2.5-fast",
-];
 
 pub const CURSOR_AGENT_DOC_URL: &str = "https://docs.cursor.com/en/cli/overview";
 
@@ -374,13 +366,6 @@ impl CursorAgentProvider {
     }
 }
 
-fn static_known_models() -> Vec<String> {
-    CURSOR_AGENT_KNOWN_MODELS
-        .iter()
-        .map(|s| s.to_string())
-        .collect()
-}
-
 // Parse `cursor-agent models` / `--list-models` human-readable output.
 fn parse_cursor_agent_models_output(stdout: &str) -> Vec<String> {
     let mut models = Vec::new();
@@ -466,7 +451,6 @@ impl oi_kit_providers::base::ProviderDescriptor for CursorAgentProvider {
             "Cursor Agent",
             "Execute AI models via cursor-agent CLI tool",
             CURSOR_AGENT_DEFAULT_MODEL,
-            CURSOR_AGENT_KNOWN_MODELS.to_vec(),
             CURSOR_AGENT_DOC_URL,
             vec![ConfigKey::new(
                 "CURSOR_AGENT_COMMAND",
@@ -515,22 +499,7 @@ impl Provider for CursorAgentProvider {
     }
 
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        match self.list_models_from_cli().await {
-            Ok(models) if !models.is_empty() => Ok(models),
-            Ok(_) => {
-                tracing::debug!(
-                    "cursor-agent returned no models; falling back to known static models"
-                );
-                Ok(static_known_models())
-            }
-            Err(error) => {
-                tracing::debug!(
-                    error = %error,
-                    "failed to list models via cursor-agent; falling back to known static models"
-                );
-                Ok(static_known_models())
-            }
-        }
+        self.list_models_from_cli().await
     }
 
     async fn stream(

@@ -9,18 +9,7 @@
   "model_doc_link": "https://docs.z.ai/devpack/overview",
   "preserves_thinking": true,
   "dynamic_models": true,
-  "models": [
-    {
-      "name": "glm-5.3",
-      "context_limit": 1000000,
-      "reasoning": true
-    },
-    {
-      "name": "glm-5.3-flash",
-      "context_limit": 1000000,
-      "reasoning": true
-    }
-  ],
+  "default_model": "glm-5.3",
   "supports_streaming": true,
   "setup": {
     "category": "model",

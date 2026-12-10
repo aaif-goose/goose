@@ -134,6 +134,8 @@ impl InventoryIdentityInput {
             secret_inputs,
         } = self;
         let payload = serde_json::json!({
+            // Older snapshots could contain configured lists returned as discovery results.
+            "discovery_version": 2,
             "provider_family": provider_family,
             "public_inputs": public_inputs,
             "secret_inputs": secret_inputs,
@@ -277,7 +279,8 @@ struct ProviderDescriptor {
     setup_steps: Vec<String>,
     supports_refresh: bool,
     toolshim: bool,
-    static_models: Vec<ModelInfo>,
+    catalog_provider_id: String,
+    configured_models: Vec<ModelInfo>,
 }
 
 impl ProviderInventoryService {
@@ -307,9 +310,10 @@ impl ProviderInventoryService {
             .contains(&descriptor.identity.inventory_key);
         let models = inventory_models_from_snapshot(
             snapshot.as_ref(),
-            &descriptor.identity.provider_family,
-            &descriptor.static_models,
+            &descriptor.catalog_provider_id,
+            &descriptor.configured_models,
             descriptor.supports_refresh,
+            descriptor.toolshim,
         );
 
         Ok(Some(ProviderInventoryEntry {
@@ -756,7 +760,8 @@ impl ProviderInventoryService {
             setup_steps: metadata.setup_steps.clone(),
             supports_refresh: entry.supports_inventory_refresh(),
             toolshim: entry.toolshim_enabled(crate::model_config::global_toolshim()),
-            static_models: metadata.known_models,
+            catalog_provider_id: entry.catalog_provider_id().to_string(),
+            configured_models: entry.configured_model_list().to_vec(),
         }))
     }
 
@@ -1171,20 +1176,23 @@ fn configured_models_to_inventory(
 
 fn inventory_models_from_snapshot(
     snapshot: Option<&InventorySnapshot>,
-    provider_family: &str,
+    catalog_provider_id: &str,
     configured_models: &[ModelInfo],
     supports_refresh: bool,
+    toolshim: bool,
 ) -> Vec<InventoryModel> {
-    if !supports_refresh {
-        return configured_models_to_inventory(provider_family, configured_models);
+    if !supports_refresh && !configured_models.is_empty() {
+        return configured_models_to_inventory(catalog_provider_id, configured_models);
     }
-
-    match snapshot {
-        Some(snapshot) if !snapshot.models.is_empty() || snapshot.last_updated_at.is_some() => {
-            snapshot.models.clone()
-        }
-        _ => configured_models_to_inventory(provider_family, configured_models),
+    if let Some(snapshot) = snapshot.filter(|snapshot| {
+        supports_refresh
+            && snapshot.last_updated_at.is_some()
+            && snapshot.last_refresh_error.is_none()
+    }) {
+        return snapshot.models.clone();
     }
+    let names = super::canonical::recommended_models_from_catalog(catalog_provider_id, toolshim);
+    enrich_model_ids_with_canonical(catalog_provider_id, &names)
 }
 
 fn enriched_model(
@@ -1458,20 +1466,27 @@ mod tests {
     }
 
     #[test]
-    fn inventory_uses_configured_models_before_first_successful_refresh() {
-        let configured_models = [ModelInfo::new("claude-sonnet-4-5").with_context_limit(0)];
+    fn inventory_uses_catalog_when_refresh_fails() {
+        let configured_models = [ModelInfo::new("manual-model")];
         let snapshot = InventorySnapshot {
-            models: vec![],
-            last_updated_at: None,
+            models: vec![enriched_model("anthropic", "last-discovered-model", None)],
+            last_updated_at: Some(Utc::now()),
             last_refresh_attempt_at: Some(Utc::now()),
-            last_refresh_error: Some("auth failed".to_string()),
+            last_refresh_error: Some("model discovery failed".to_string()),
         };
 
-        let models =
-            inventory_models_from_snapshot(Some(&snapshot), "anthropic", &configured_models, true);
+        let models = inventory_models_from_snapshot(
+            Some(&snapshot),
+            "anthropic",
+            &configured_models,
+            true,
+            false,
+        );
 
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0].id, "claude-sonnet-4-5");
+        assert!(models.iter().any(|model| model.id == "claude-sonnet-5-5"));
+        assert!(!models
+            .iter()
+            .any(|model| model.id == "last-discovered-model" || model.id == "manual-model"));
     }
 
     #[test]
@@ -1484,10 +1499,22 @@ mod tests {
             last_refresh_error: None,
         };
 
-        let models =
-            inventory_models_from_snapshot(Some(&snapshot), "anthropic", &configured_models, true);
+        let models = inventory_models_from_snapshot(
+            Some(&snapshot),
+            "anthropic",
+            &configured_models,
+            true,
+            false,
+        );
 
         assert!(models.is_empty());
+    }
+
+    #[test]
+    fn inventory_without_catalog_identity_does_not_use_the_engines_models() {
+        assert!(
+            inventory_models_from_snapshot(None, "custom_no_catalog", &[], true, false).is_empty()
+        );
     }
 
     #[test]
@@ -1509,8 +1536,9 @@ mod tests {
 
         let models = inventory_models_from_snapshot(
             Some(&snapshot),
-            "chatgpt_codex",
+            "openai",
             &configured_models,
+            false,
             false,
         );
 

@@ -21,29 +21,6 @@ use rmcp::model::Tool;
 pub const HUGGINGFACE_API_HOST: &str = "https://router.huggingface.co/v1";
 pub const HUGGINGFACE_DOC_URL: &str = "https://huggingface.co/docs/inference-providers";
 pub const HUGGINGFACE_DEFAULT_MODEL: &str = "Qwen/Qwen3-Coder-480B-A35B-Instruct";
-pub const HUGGINGFACE_KNOWN_MODELS: &[&str] = &[
-    "MiniMaxAI/MiniMax-M2.1",
-    "MiniMaxAI/MiniMax-M2.5",
-    "MiniMaxAI/MiniMax-M2.7",
-    "Qwen/Qwen3-235B-A22B-Thinking",
-    "Qwen/Qwen3-Coder-480B-A35B-Instruct",
-    "Qwen/Qwen3-Coder-Next",
-    "Qwen/Qwen3-Embedding-4B",
-    "Qwen/Qwen3-Embedding-8B",
-    "Qwen/Qwen3-Next-80B-A3B-Instruct",
-    "Qwen/Qwen3.5-397B-A17B",
-    "deepseek-ai/DeepSeek-R1",
-    "deepseek-ai/DeepSeek-V3.2",
-    "deepseek-ai/DeepSeek-V4-Pro",
-    "moonshotai/Kimi-K2-Instruct",
-    "moonshotai/Kimi-K2-Thinking",
-    "moonshotai/Kimi-K2.5",
-    "moonshotai/Kimi-K2.6",
-    "zai-org/GLM-4.7",
-    "zai-org/GLM-4.7-Flash",
-    "zai-org/GLM-5",
-    "zai-org/GLM-5.1",
-];
 
 type QueryParams = Vec<(String, String)>;
 type EndpointParts = (String, String, QueryParams);
@@ -78,13 +55,7 @@ impl HuggingFaceProvider {
         tls_config: Option<crate::providers::api_client::TlsConfig>,
     ) -> Result<Self> {
         let custom_models = static_models(&config);
-        if config.dynamic_models == Some(false) && custom_models.is_none() {
-            return Err(anyhow!(
-                "Provider '{}' has dynamic_models: false but no static models listed; \
-                 at least one entry in `models` is required.",
-                config.name
-            ));
-        }
+        let catalog_provider_id = config.catalog_id().to_string();
 
         config.validate_auth()?;
         let auth_method = match config.auth.as_ref() {
@@ -129,6 +100,7 @@ impl HuggingFaceProvider {
                 api_client,
                 completions_prefix,
             )
+            .with_catalog_provider_id(&catalog_provider_id)
             .with_supports_streaming(config.supports_streaming.unwrap_or(true)),
             custom_models,
             dynamic_models: config.dynamic_models,
@@ -146,6 +118,10 @@ impl Provider for HuggingFaceProvider {
         self.inner.get_name()
     }
 
+    fn catalog_provider_id(&self) -> &str {
+        self.inner.catalog_provider_id()
+    }
+
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
         let configured_limits = self
             .custom_models
@@ -159,31 +135,14 @@ impl Provider for HuggingFaceProvider {
     }
 
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        if let Some(custom_models) = &self.custom_models {
-            if self.dynamic_models == Some(false) {
-                return Ok(custom_models
-                    .iter()
-                    .map(|model| model.name.clone())
-                    .collect());
-            }
-
-            match self.inner.fetch_supported_models().await {
-                Ok(models) => return Ok(models),
-                Err(e) if e.is_endpoint_not_found() => {
-                    tracing::debug!(
-                        "Models endpoint not implemented for Hugging Face provider '{}' ({}), using predefined list",
-                        self.inner.get_name(),
-                        e
-                    );
-                    return Ok(custom_models
-                        .iter()
-                        .map(|model| model.name.clone())
-                        .collect());
+        if self.dynamic_models == Some(false) {
+            return Ok(match &self.custom_models {
+                Some(models) => models.iter().map(|model| model.name.clone()).collect(),
+                None => {
+                    oi_kit_providers::canonical::catalog_model_names(self.catalog_provider_id())
                 }
-                Err(e) => return Err(e),
-            }
+            });
         }
-
         self.inner.fetch_supported_models().await
     }
 
@@ -207,7 +166,6 @@ impl oi_kit_providers::base::ProviderDescriptor for HuggingFaceProvider {
             huggingface_auth::HUGGINGFACE_DISPLAY_NAME,
             "Hugging Face Inference Providers via the Hugging Face Router",
             HUGGINGFACE_DEFAULT_MODEL,
-            HUGGINGFACE_KNOWN_MODELS.to_vec(),
             HUGGINGFACE_DOC_URL,
             vec![
                 ConfigKey::new(
@@ -493,23 +451,6 @@ mod tests {
     }
 
     #[test]
-    fn custom_provider_requires_static_models_when_dynamic_models_disabled() {
-        let mut config = test_config();
-        config.requires_auth = false;
-        config.dynamic_models = Some(false);
-
-        let error = match HuggingFaceProvider::from_custom_config(config, None) {
-            Ok(_) => panic!("expected dynamic_models: false without static models to fail"),
-            Err(error) => error,
-        };
-
-        assert_eq!(
-            error.to_string(),
-            "Provider 'custom_provider' has dynamic_models: false but no static models listed; at least one entry in `models` is required."
-        );
-    }
-
-    #[test]
     fn custom_auth_method_respects_no_auth_config() {
         let auth_method =
             custom_auth_method_with_provider_token(false, Some("provider-token".to_string()))
@@ -572,6 +513,8 @@ mod tests {
             description: None,
             api_key_env: "CUSTOM_API_KEY".to_string(),
             base_url: HUGGINGFACE_API_HOST.to_string(),
+            model_overrides: vec![],
+            default_model: None,
             models: Vec::new(),
             headers: None,
             session_id_header_override: None,

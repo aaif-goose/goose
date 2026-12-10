@@ -600,16 +600,20 @@ fn select_model_from_list(
     provider_meta: &goose::providers::base::ProviderMetadata,
 ) -> anyhow::Result<String> {
     const MAX_MODELS: usize = 10;
+    let catalog_id = goose::providers::catalog_provider_id(&provider_meta.name);
 
     // Smart model selection:
     // If we have more than MAX_MODELS models, show the recommended models with additional search option.
     // Otherwise, show all models without search.
     if models.len() > MAX_MODELS {
-        let recommended_models: Vec<String> = provider_meta
-            .known_models
-            .iter()
-            .map(|m| m.name.clone())
+        let recommended_models: Vec<String> =
+            goose::providers::canonical::recommended_models_from_catalog(
+                &catalog_id,
+                goose::model_config::global_toolshim(),
+            )
+            .into_iter()
             .filter(|name| models.contains(name))
+            .take(MAX_MODELS)
             .collect();
 
         if !recommended_models.is_empty() {
@@ -941,6 +945,12 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
             .await
     })
     .await;
+    let models_res = oi_kit_providers::base::with_catalog_fallback(models_res, || {
+        goose::providers::canonical::recommended_models_from_catalog(
+            temp_provider.catalog_provider_id(),
+            goose::model_config::global_toolshim(),
+        )
+    });
     spin.stop(style("Model fetch complete").green());
 
     // Select a model: on fetch error show styled error and abort; if models available, show list; otherwise free-text input

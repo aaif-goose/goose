@@ -487,7 +487,6 @@ mod tests {
             "OpenAI",
             "OpenAI provider",
             "gpt-4o",
-            vec![],
             "https://example.com",
             vec![
                 ConfigKey::new("OPENAI_API_KEY", true, true, None, true),
@@ -527,7 +526,6 @@ mod tests {
             "OpenAI",
             "OpenAI provider",
             "gpt-4o",
-            vec![],
             "https://example.com",
             vec![
                 ConfigKey::new("OPENAI_API_KEY", true, true, None, true),

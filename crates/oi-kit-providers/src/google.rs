@@ -5,7 +5,7 @@ use crate::errors::ProviderError;
 use crate::openai_compatible::handle_status;
 use crate::retry::ProviderRetry;
 
-use crate::base::{known_models_from_registry, ConfigKey, Provider, ProviderMetadata};
+use crate::base::{ConfigKey, Provider, ProviderMetadata};
 use crate::formats::google::{create_request_with_thinking_budget, response_to_streaming_message};
 use crate::model::ModelConfig;
 use crate::request_log::{start_log, LoggerHandleExt};
@@ -86,12 +86,11 @@ impl GoogleProvider {
 
 impl crate::base::ProviderDescriptor for GoogleProvider {
     fn metadata() -> ProviderMetadata {
-        ProviderMetadata::with_models(
+        ProviderMetadata::new(
             GOOGLE_PROVIDER_NAME,
             "Google Gemini (API Key)",
             "Gemini models from Google AI",
             GOOGLE_DEFAULT_MODEL,
-            known_models_from_registry(GOOGLE_PROVIDER_NAME, GOOGLE_PROVIDER_NAME),
             GOOGLE_DOC_URL,
             vec![
                 ConfigKey::new("GOOGLE_API_KEY", true, true, None, true),
@@ -196,29 +195,5 @@ impl Provider for GoogleProvider {
                 yield (message, usage);
             }
         }))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::base::ProviderDescriptor;
-
-    #[test]
-    fn metadata_comes_from_the_registry() {
-        let metadata = GoogleProvider::metadata();
-        assert!(
-            metadata
-                .known_models
-                .iter()
-                .any(|model| model.name == GOOGLE_DEFAULT_MODEL),
-            "default model should be in the catalog-backed picker"
-        );
-        let pro = metadata
-            .known_models
-            .iter()
-            .find(|model| model.name == "gemini-2.5-pro")
-            .unwrap();
-        assert_eq!(pro.context_limit, Some(1_048_576));
     }
 }

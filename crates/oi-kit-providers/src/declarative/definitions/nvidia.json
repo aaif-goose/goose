@@ -7,12 +7,7 @@
   "base_url": "https://integrate.api.nvidia.com/v1",
   "catalog_provider_id": "nvidia",
   "dynamic_models": true,
-  "models": [
-    {
-      "name": "z-ai/glm-4.7",
-      "context_limit": 131072
-    }
-  ],
+  "default_model": "z-ai/glm-4.7",
   "preserves_thinking": true,
   "supports_streaming": true,
   "model_doc_link": "https://build.nvidia.com/models",
