@@ -1192,17 +1192,18 @@ fn enriched_model(
     model_id: &str,
     fallback_context_limit: Option<usize>,
 ) -> InventoryModel {
+    let catalog_provider = super::catalog_provider_id(provider_family);
     // The registry guard is dropped inside the closure: the fallback below takes its own
     // read lock, and a nested read can block behind a queued catalog refresh.
     let canonical = CanonicalModelRegistry::bundled().ok().and_then(|registry| {
-        let canonical_id = map_to_canonical_model(provider_family, model_id, &registry)?;
+        let canonical_id = map_to_canonical_model(&catalog_provider, model_id, &registry)?;
         let (provider, model) = canonical_id.split_once('/')?;
         registry.get(provider, model).cloned()
     });
     // A variant borrows its base row's metadata but keeps its own id as the name,
     // so the picker still lists it next to the base model.
     let metadata = canonical.clone().or_else(|| {
-        maybe_get_canonical_model_with_variant_fallback(provider_family, model_id)
+        maybe_get_canonical_model_with_variant_fallback(&catalog_provider, model_id)
             .filter(|(_, is_variant_fallback)| *is_variant_fallback)
             .map(|(model, _)| model)
     });
@@ -1391,6 +1392,14 @@ mod tests {
 
         assert_eq!(models.len(), 1);
         assert!(models[0].name.contains("Claude"));
+    }
+
+    #[test]
+    fn refreshed_models_get_catalog_facts_under_the_providers_catalog_id() {
+        let models = enrich_model_ids_with_canonical("kimi_code", &["k3".to_string()]);
+
+        assert_eq!(models[0].name, "Kimi K3");
+        assert!(models[0].context_limit.is_some());
     }
 
     #[test]

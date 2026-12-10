@@ -109,8 +109,10 @@ pub fn set_active_provider(config: &Config, name: &str, model: &str) -> Result<(
 }
 
 pub fn provider_is_set_up(config: &Config, name: &str) -> bool {
-    get_provider_entry(config, name).is_some_and(|entry| entry.enabled && entry.configured)
-        || get_active_provider(config).as_deref() == Some(name)
+    match get_provider_entry(config, name) {
+        Some(entry) => entry.enabled && entry.configured,
+        None => get_active_provider(config).as_deref() == Some(name),
+    }
 }
 
 pub fn mark_provider_set_up(
@@ -162,6 +164,24 @@ mod tests {
         assert!(loaded.enabled);
         assert_eq!(loaded.model, "gpt-4o");
         assert!(loaded.configured);
+    }
+
+    #[test]
+    fn a_removed_provider_is_not_set_up_even_while_it_is_active() {
+        let config = new_test_config();
+        config.set_param(ACTIVE_PROVIDER_KEY, "claude-acp").unwrap();
+        assert!(provider_is_set_up(&config, "claude-acp"));
+
+        set_active_provider(&config, "claude-acp", "current").unwrap();
+        assert!(provider_is_set_up(&config, "claude-acp"));
+
+        let removed = ProviderEntry {
+            enabled: false,
+            model: "current".to_string(),
+            configured: false,
+        };
+        set_provider_entry(&config, "claude-acp", &removed).unwrap();
+        assert!(!provider_is_set_up(&config, "claude-acp"));
     }
 
     #[test]
