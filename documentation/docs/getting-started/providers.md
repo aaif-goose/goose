@@ -1014,6 +1014,26 @@ To set up SayGM with goose, follow these steps:
   </TabItem>
 </Tabs>
 
+### Vuto
+
+[Vuto](https://vuto.ai/developers) serves `vuto-2` (524,288 context window, 16,384 max output, vision, prompt caching, and tool calling) through an OpenAI-compatible API at `https://vuto.ai/v2`.
+
+1. Create an API key in the [Vuto Console](https://vuto.ai/console/keys).
+2. Add a custom OpenAI-compatible provider in Goose using:
+   - **Base URL**: `https://vuto.ai/v2`
+   - **API Key**: `VUTO_API_KEY`
+   - **Model**: `vuto-2`
+
+Or configure via environment variables:
+
+```bash
+export OPENAI_HOST="https://vuto.ai"
+export OPENAI_BASE_PATH="v2/chat/completions"
+export OPENAI_API_KEY="your-vuto-api-key"
+export GOOSE_PROVIDER="openai"
+export GOOSE_MODEL="vuto-2"
+```
+
 ### Google Gemini
 Google Gemini provides a free tier. To start using the Gemini API with goose, you need an API Key from [Google AI studio](https://aistudio.google.com/app/apikey).
 
