@@ -1538,6 +1538,45 @@ mod tests {
         );
     }
 
+    struct StaticKeyResolver;
+
+    impl KeyResolver for StaticKeyResolver {
+        type Error = std::convert::Infallible;
+
+        fn resolve_key(&self, _key: &str) -> std::result::Result<String, Self::Error> {
+            Ok("test-key".to_string())
+        }
+    }
+
+    #[test]
+    fn dothoosh_routes_gpt_6_models_to_responses_and_the_rest_to_chat_completions() {
+        let config = crate::declarative::fixed_provider_configs()
+            .unwrap()
+            .into_iter()
+            .find(|config| config.name == "dothoosh")
+            .expect("dothoosh should be bundled");
+
+        let provider = from_declarative_config(config, None, StaticKeyResolver)
+            .unwrap()
+            .build();
+
+        assert_eq!(provider.base_path, "v1/chat/completions");
+        for (model_name, expected) in [
+            ("gpt-6.2-sol", true),
+            ("gpt-6.1-terra", true),
+            ("gpt-6-astra", true),
+            ("deepseek-v4-pro", false),
+            ("kimi-k3.1-pro", false),
+            ("gemini-3.8-flash", false),
+        ] {
+            assert_eq!(
+                provider.should_use_responses_api_for_provider(model_name),
+                expected,
+                "unexpected routing for {model_name}"
+            );
+        }
+    }
+
     fn custom_config(base_url: &str) -> DeclarativeProviderConfig {
         DeclarativeProviderConfig {
             name: "test-openai".to_string(),

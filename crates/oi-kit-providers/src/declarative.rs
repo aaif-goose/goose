@@ -21,6 +21,7 @@ pub(crate) mod declarative_providers {
         cerebras,
         cortecs,
         deepseek,
+        dothoosh,
         empiriolabs,
         eurouter,
         fireworks,
@@ -753,6 +754,24 @@ mod tests {
         }
 
         assert!(!seen_ids.is_empty(), "no bundled providers were found");
+    }
+
+    #[test]
+    fn dothoosh_reads_models_live_and_declares_no_limits_or_prices() {
+        let config = fixed_provider_configs()
+            .expect("bundled providers should load")
+            .into_iter()
+            .find(|config| config.name == "dothoosh")
+            .expect("dothoosh should be bundled");
+
+        assert_eq!(config.engine, ProviderEngine::OpenAI);
+        assert_eq!(config.api_key_env, "DOTHOOSH_API_KEY");
+        assert_eq!(config.base_url, "https://gateway.dothoosh.com/v1");
+        assert_eq!(config.dynamic_models, Some(true));
+        assert!(
+            config.models.is_empty(),
+            "models, limits and prices come from the live listing and the canonical registry"
+        );
     }
 
     #[test]

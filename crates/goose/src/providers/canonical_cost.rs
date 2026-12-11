@@ -297,6 +297,15 @@ mod tests {
     }
 
     #[test]
+    fn dothoosh_prices_come_from_the_canonical_registry() {
+        assert!(configured_model_info("dothoosh", "gpt-6.1-sol").is_none());
+        let pricing = resolve_pricing("dothoosh", "gpt-6.1-sol")
+            .expect("registry should price dothoosh models");
+        assert!(pricing.input.is_some_and(|price| price > 0.0));
+        assert!(pricing.output.is_some_and(|price| price > 0.0));
+    }
+
+    #[test]
     fn declared_currency_is_rendered_as_a_symbol() {
         let mut info = ModelInfo::with_cost("m", 1_000, 0.000001, 0.000004);
         info.currency = Some("EUR".to_string());
