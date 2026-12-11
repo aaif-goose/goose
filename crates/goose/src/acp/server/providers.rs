@@ -680,7 +680,7 @@ impl AcpConnection {
             .internal_err_ctx("Failed to refresh custom providers")?;
 
         let provider_id = config.name;
-        crate::config::mark_provider_set_up(Config::global(), &provider_id, "")
+        crate::config::mark_provider_set_up(Config::global(), &provider_id)
             .internal_err_ctx("Failed to record provider setup")?;
         let provider_ids = [provider_id.clone()];
         let status = Self::provider_config_status(provider_id.clone()).await;
@@ -1040,7 +1040,7 @@ impl AcpConnection {
             .set_secret_values(&secret_updates)
             .internal_err_ctx("Failed to save provider secret fields")?;
 
-        crate::config::mark_provider_set_up(config, &req.provider_id, &metadata.default_model)
+        crate::config::mark_provider_set_up(config, &req.provider_id)
             .internal_err_ctx("Failed to record provider setup")?;
 
         let provider_ids = [req.provider_id.clone()];
@@ -1156,12 +1156,8 @@ impl AcpConnection {
             }
         }
         Config::global().invalidate_secrets_cache();
-        crate::config::mark_provider_set_up(
-            Config::global(),
-            &req.provider_id,
-            &entry.metadata().default_model,
-        )
-        .internal_err_ctx("Failed to record provider setup")?;
+        crate::config::mark_provider_set_up(Config::global(), &req.provider_id)
+            .internal_err_ctx("Failed to record provider setup")?;
 
         let provider_ids = [req.provider_id.clone()];
         let status = Self::provider_config_status(req.provider_id.clone()).await;

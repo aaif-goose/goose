@@ -115,15 +115,15 @@ pub fn provider_is_set_up(config: &Config, name: &str) -> bool {
     }
 }
 
-pub fn mark_provider_set_up(
-    config: &Config,
-    name: &str,
-    default_model: &str,
-) -> Result<(), ConfigError> {
+pub fn mark_provider_set_up(config: &Config, name: &str) -> Result<(), ConfigError> {
+    let model = if get_active_provider(config).as_deref() == Some(name) {
+        get_active_model(config)
+    } else {
+        get_provider_entry(config, name).map(|entry| entry.model)
+    };
     let entry = ProviderEntry {
         enabled: true,
-        model: get_provider_entry(config, name)
-            .map_or_else(|| default_model.to_string(), |entry| entry.model),
+        model: model.unwrap_or_default(),
         configured: true,
     };
     set_provider_entry(config, name, &entry)
@@ -182,6 +182,22 @@ mod tests {
         };
         set_provider_entry(&config, "claude-acp", &removed).unwrap();
         assert!(!provider_is_set_up(&config, "claude-acp"));
+    }
+
+    #[test]
+    fn recording_setup_keeps_the_active_model() {
+        let config = new_test_config();
+        config.set_param("GOOSE_PROVIDER", "openai").unwrap();
+        config
+            .set_param("GOOSE_MODEL", "my-existing-model")
+            .unwrap();
+
+        mark_provider_set_up(&config, "openai").unwrap();
+
+        assert_eq!(
+            get_active_model(&config).as_deref(),
+            Some("my-existing-model")
+        );
     }
 
     #[test]
