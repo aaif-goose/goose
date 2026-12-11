@@ -32,9 +32,9 @@ use serde_json::Value;
 use smithy_transport_reqwest::ReqwestHttpClient;
 
 use super::formats::bedrock::{
-    bedrock_anthropic_thinking_fields, bedrock_inference_config, from_bedrock_message,
-    from_bedrock_usage, sanitize_json_unicode_tags, to_bedrock_message_with_caching,
-    to_bedrock_tool_config,
+    bedrock_anthropic_thinking_fields, bedrock_inference_config, canonicalize_json_bytes,
+    from_bedrock_message, from_bedrock_usage, sanitize_json_unicode_tags,
+    to_bedrock_message_with_caching, to_bedrock_tool_config,
 };
 
 pub(crate) const BEDROCK_PROVIDER_NAME: &str = "aws_bedrock";
@@ -565,16 +565,12 @@ impl BedrockProvider {
             request = request.tool_config(tool_config);
         }
 
-        let mut request = request.customize();
-
-        if let Some(session_id) = session_id.filter(|id| !id.is_empty()) {
-            let session_id = session_id.to_string();
-            request = request.mutate_request(move |req| {
-                if let Ok(value) = HeaderValue::from_str(&session_id) {
-                    req.headers_mut().insert(SESSION_ID_HEADER, value);
-                }
-            });
-        }
+        let session_id = session_id
+            .filter(|id| !id.is_empty())
+            .map(ToOwned::to_owned);
+        let request = request.customize().mutate_request(move |req| {
+            mutate_bedrock_request(req, session_id.as_deref());
+        });
 
         let response = request
             .send()
@@ -662,16 +658,12 @@ impl BedrockProvider {
             request = request.tool_config(tool_config);
         }
 
-        let mut request = request.customize();
-
-        if let Some(session_id) = session_id.filter(|id| !id.is_empty()) {
-            let session_id = session_id.to_string();
-            request = request.mutate_request(move |req| {
-                if let Ok(value) = HeaderValue::from_str(&session_id) {
-                    req.headers_mut().insert(SESSION_ID_HEADER, value);
-                }
-            });
-        }
+        let session_id = session_id
+            .filter(|id| !id.is_empty())
+            .map(ToOwned::to_owned);
+        let request = request.customize().mutate_request(move |req| {
+            mutate_bedrock_request(req, session_id.as_deref());
+        });
 
         request
             .send()
@@ -1232,6 +1224,24 @@ impl Provider for BedrockProvider {
             );
             yield (None, Some(usage));
         }))
+    }
+}
+
+// Canonicalize before SigV4 signing because aws_smithy_types::Document::Object
+// uses std::collections::HashMap with randomized RandomState, so tool schemas
+// and historical toolUse inputs otherwise serialize in different key orders on
+// every request and defeat Bedrock prompt caching.
+fn mutate_bedrock_request(
+    req: &mut aws_smithy_runtime_api::client::orchestrator::HttpRequest,
+    session_id: Option<&str>,
+) {
+    if let Some(canonical) = req.body().bytes().and_then(canonicalize_json_bytes) {
+        *req.body_mut() = aws_smithy_types::body::SdkBody::from(canonical);
+    }
+    if let Some(session_id) = session_id {
+        if let Ok(value) = HeaderValue::from_str(session_id) {
+            req.headers_mut().insert(SESSION_ID_HEADER, value);
+        }
     }
 }
 
@@ -2541,5 +2551,174 @@ mod tests {
             &stopped[0].content[0],
             MessageContent::ToolRequest(req) if req.tool_call.is_ok()
         ));
+    }
+
+    fn provider_for_mock_server(endpoint_url: String) -> (BedrockProvider, ModelConfig) {
+        let sdk_config = aws_config::SdkConfig::builder()
+            .behavior_version(aws_config::BehaviorVersion::latest())
+            .region(aws_config::Region::new("us-east-1"))
+            .http_client(ReqwestHttpClient::new())
+            .endpoint_url(endpoint_url)
+            .build();
+        let bedrock_config = aws_sdk_bedrockruntime::Config::new(&sdk_config)
+            .to_builder()
+            .bearer_token(aws_sdk_bedrockruntime::config::Token::new(
+                "test-token",
+                None,
+            ))
+            .auth_scheme_preference([
+                aws_smithy_runtime_api::client::auth::http::HTTP_BEARER_AUTH_SCHEME_ID,
+            ])
+            .build();
+        let (mut provider, model) =
+            create_mock_provider_and_model("us.anthropic.claude-sonnet-4-5-20250929-v1:0");
+        provider.client = Client::from_conf(bedrock_config);
+        (provider, model)
+    }
+
+    fn multi_key_messages_and_tools() -> (Vec<Message>, Vec<Tool>) {
+        let schema = serde_json::json!({
+            "type": "object",
+            "required": ["alpha", "zeta"],
+            "properties": {
+                "zeta": {"type": "string", "description": "last key"},
+                "mu": {"type": "integer", "description": "middle key"},
+                "beta": {"type": "boolean", "description": "second key"},
+                "alpha": {"type": "string", "description": "first key"},
+                "epsilon": {"type": "number", "description": "fifth key"},
+                "omega": {"type": "string", "description": "final key"}
+            }
+        });
+        let tool = Tool::new(
+            "complex_tool",
+            "A tool with many schema keys",
+            object(schema),
+        );
+
+        let tool_args = serde_json::json!({
+            "zeta": "z",
+            "mu": 42,
+            "beta": true,
+            "alpha": "a",
+            "epsilon": 1.5,
+            "omega": "o",
+            "nested": {"z": 1, "m": 2, "a": 3, "d": 4, "b": 5}
+        });
+        let messages = vec![
+            Message::user().with_text("run tool"),
+            Message::assistant().with_tool_request(
+                "tooluse_1",
+                Ok(CallToolRequestParams::new("complex_tool").with_arguments(object(tool_args))),
+            ),
+            Message::user().with_tool_response(
+                "tooluse_1",
+                Ok(rmcp::model::CallToolResult::success(vec![
+                    rmcp::model::ContentBlock::text("ok"),
+                ])),
+            ),
+        ];
+
+        (messages, vec![tool])
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_converse_emits_byte_identical_sorted_json_and_preserves_session_header() {
+        use wiremock::matchers::{method, path_regex};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let response_body = serde_json::json!({
+            "output": {"message": {"role": "assistant", "content": [{"text": "done"}]}},
+            "stopReason": "end_turn",
+            "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
+            "metrics": {"latencyMs": 1}
+        });
+        Mock::given(method("POST"))
+            .and(path_regex(r"^/model/.+/converse$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response_body))
+            .mount(&server)
+            .await;
+
+        let (provider, model) = provider_for_mock_server(server.uri());
+        let (messages, tools) = multi_key_messages_and_tools();
+
+        for i in 0..10 {
+            let sid = if i == 0 { Some("sess-123") } else { None };
+            provider
+                .converse(&model, sid, "sys", &messages, &tools)
+                .await
+                .unwrap();
+        }
+
+        let received = server.received_requests().await.unwrap();
+        assert_eq!(received.len(), 10);
+        let first_body = &received[0].body;
+        assert_eq!(
+            canonicalize_json_bytes(first_body).as_deref(),
+            Some(first_body.as_slice())
+        );
+        for req in &received[1..] {
+            assert_eq!(&req.body, first_body);
+        }
+        assert_eq!(
+            received[0]
+                .headers
+                .get(SESSION_ID_HEADER)
+                .and_then(|v| v.to_str().ok()),
+            Some("sess-123")
+        );
+        assert!(received[1].headers.get(SESSION_ID_HEADER).is_none());
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_converse_stream_emits_byte_identical_sorted_json_and_preserves_session_header() {
+        use wiremock::matchers::{method, path_regex};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path_regex(r"^/model/.+/converse-stream$"))
+            .respond_with(
+                ResponseTemplate::new(400)
+                    .insert_header("x-amzn-errortype", "ValidationException")
+                    .set_body_json(serde_json::json!({"message": "stop after capture"})),
+            )
+            .mount(&server)
+            .await;
+
+        let (provider, model) = provider_for_mock_server(server.uri());
+        let (messages, tools) = multi_key_messages_and_tools();
+
+        for i in 0..10 {
+            let sid = if i == 0 {
+                Some("stream-sess-456")
+            } else {
+                None
+            };
+            let _ = provider
+                .converse_stream(&model, sid, "sys", &messages, &tools)
+                .await;
+        }
+
+        let received = server.received_requests().await.unwrap();
+        assert_eq!(received.len(), 10);
+        let first_body = &received[0].body;
+        assert_eq!(
+            canonicalize_json_bytes(first_body).as_deref(),
+            Some(first_body.as_slice())
+        );
+        for req in &received[1..] {
+            assert_eq!(&req.body, first_body);
+        }
+        assert_eq!(
+            received[0]
+                .headers
+                .get(SESSION_ID_HEADER)
+                .and_then(|v| v.to_str().ok()),
+            Some("stream-sess-456")
+        );
+        assert!(received[1].headers.get(SESSION_ID_HEADER).is_none());
     }
 }

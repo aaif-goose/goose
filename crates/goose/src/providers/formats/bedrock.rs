@@ -674,6 +674,264 @@ pub fn from_bedrock_json(document: &Document) -> Result<Value> {
     })
 }
 
+const MAX_JSON_CANONICALIZE_DEPTH: usize = 128;
+
+/// Canonicalize JSON bytes by recursively sorting object entries while
+/// preserving scalar, string, and whitespace tokens byte-for-byte so total
+/// byte length stays identical (keeping Content-Length valid). Returns `None`
+/// on malformed JSON or excessive nesting so callers fail open.
+pub(crate) fn canonicalize_json_bytes(input: &[u8]) -> Option<Vec<u8>> {
+    std::str::from_utf8(input).ok()?;
+    let mut parser = JsonCanonicalizer { input, pos: 0 };
+    let mut out = Vec::with_capacity(input.len());
+    out.extend_from_slice(parser.take_ws());
+    parser.write_value(0, &mut out)?;
+    out.extend_from_slice(parser.take_ws());
+    if parser.pos != input.len() {
+        return None;
+    }
+    Some(out)
+}
+
+struct JsonCanonicalizer<'a> {
+    input: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsonCanonicalizer<'a> {
+    fn peek(&self) -> Option<u8> {
+        self.input.get(self.pos).copied()
+    }
+
+    fn take_ws(&mut self) -> &'a [u8] {
+        let start = self.pos;
+        while let Some(b) = self.peek() {
+            if matches!(b, b' ' | b'\t' | b'\n' | b'\r') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        &self.input[start..self.pos]
+    }
+
+    fn write_value(&mut self, depth: usize, out: &mut Vec<u8>) -> Option<()> {
+        match self.peek()? {
+            b'{' => self.write_object(depth, out),
+            b'[' => self.write_array(depth, out),
+            b'"' => {
+                let raw = self.scan_string()?;
+                out.extend_from_slice(raw);
+                Some(())
+            }
+            b't' => self.expect_literal(b"true", out),
+            b'f' => self.expect_literal(b"false", out),
+            b'n' => self.expect_literal(b"null", out),
+            b'-' | b'0'..=b'9' => {
+                let raw = self.scan_number()?;
+                out.extend_from_slice(raw);
+                Some(())
+            }
+            _ => None,
+        }
+    }
+
+    fn write_array(&mut self, depth: usize, out: &mut Vec<u8>) -> Option<()> {
+        if depth >= MAX_JSON_CANONICALIZE_DEPTH {
+            return None;
+        }
+        self.pos += 1;
+        out.push(b'[');
+        out.extend_from_slice(self.take_ws());
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            out.push(b']');
+            return Some(());
+        }
+        loop {
+            self.write_value(depth + 1, out)?;
+            out.extend_from_slice(self.take_ws());
+            match self.peek()? {
+                b',' => {
+                    self.pos += 1;
+                    out.push(b',');
+                    out.extend_from_slice(self.take_ws());
+                }
+                b']' => {
+                    self.pos += 1;
+                    out.push(b']');
+                    return Some(());
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn write_object(&mut self, depth: usize, out: &mut Vec<u8>) -> Option<()> {
+        if depth >= MAX_JSON_CANONICALIZE_DEPTH {
+            return None;
+        }
+        self.pos += 1;
+        out.push(b'{');
+        out.extend_from_slice(self.take_ws());
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            out.push(b'}');
+            return Some(());
+        }
+
+        let body_start = out.len();
+        let mut entries: Vec<(Cow<'a, str>, std::ops::Range<usize>)> = Vec::new();
+        let mut separators: Vec<std::ops::Range<usize>> = Vec::new();
+
+        loop {
+            let entry_start = out.len() - body_start;
+            let raw_key = self.scan_string()?;
+            let key = decode_json_key(raw_key)?;
+            out.extend_from_slice(raw_key);
+            out.extend_from_slice(self.take_ws());
+            if self.peek()? != b':' {
+                return None;
+            }
+            self.pos += 1;
+            out.push(b':');
+            out.extend_from_slice(self.take_ws());
+            self.write_value(depth + 1, out)?;
+            let entry_end = out.len() - body_start;
+            entries.push((key, entry_start..entry_end));
+
+            let ws_after_value = self.take_ws();
+            match self.peek()? {
+                b',' => {
+                    let sep_start = out.len() - body_start;
+                    out.extend_from_slice(ws_after_value);
+                    self.pos += 1;
+                    out.push(b',');
+                    out.extend_from_slice(self.take_ws());
+                    let sep_end = out.len() - body_start;
+                    separators.push(sep_start..sep_end);
+                }
+                b'}' => {
+                    self.pos += 1;
+                    if !entries.windows(2).all(|w| w[0].0 <= w[1].0) {
+                        let original = out[body_start..].to_vec();
+                        out.truncate(body_start);
+                        entries.sort_by(|a, b| a.0.cmp(&b.0));
+                        for (i, (_, range)) in entries.into_iter().enumerate() {
+                            if i > 0 {
+                                out.extend_from_slice(&original[separators[i - 1].clone()]);
+                            }
+                            out.extend_from_slice(&original[range]);
+                        }
+                    }
+                    out.extend_from_slice(ws_after_value);
+                    out.push(b'}');
+                    return Some(());
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn scan_string(&mut self) -> Option<&'a [u8]> {
+        if self.peek()? != b'"' {
+            return None;
+        }
+        let start = self.pos;
+        self.pos += 1;
+        while let Some(b) = self.peek() {
+            match b {
+                b'"' => {
+                    self.pos += 1;
+                    return Some(&self.input[start..self.pos]);
+                }
+                b'\\' => {
+                    self.pos += 1;
+                    match self.peek()? {
+                        b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => {
+                            self.pos += 1;
+                        }
+                        b'u' => {
+                            self.pos += 1;
+                            let end = self.pos.checked_add(4)?;
+                            let hex = self.input.get(self.pos..end)?;
+                            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                                return None;
+                            }
+                            self.pos = end;
+                        }
+                        _ => return None,
+                    }
+                }
+                0x00..=0x1F => return None,
+                _ => self.pos += 1,
+            }
+        }
+        None
+    }
+
+    fn scan_number(&mut self) -> Option<&'a [u8]> {
+        let start = self.pos;
+        if self.peek() == Some(b'-') {
+            self.pos += 1;
+        }
+        match self.peek()? {
+            b'0' => self.pos += 1,
+            b'1'..=b'9' => {
+                self.pos += 1;
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.pos += 1;
+                }
+            }
+            _ => return None,
+        }
+        if self.peek() == Some(b'.') {
+            self.pos += 1;
+            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+                return None;
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.pos += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+                return None;
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        Some(&self.input[start..self.pos])
+    }
+
+    fn expect_literal(&mut self, literal: &[u8], out: &mut Vec<u8>) -> Option<()> {
+        if self.input.get(self.pos..)?.starts_with(literal) {
+            self.pos += literal.len();
+            out.extend_from_slice(literal);
+            Some(())
+        } else {
+            None
+        }
+    }
+}
+
+// Sort by decoded key string rather than raw bytes so semantically identical
+// keys order consistently with BTreeMap<String, _> regardless of escaping,
+// while emitting the original raw key bytes untouched.
+fn decode_json_key(raw: &[u8]) -> Option<Cow<'_, str>> {
+    let inner = raw.get(1..raw.len().checked_sub(1)?)?;
+    if !inner.contains(&b'\\') {
+        Some(Cow::Borrowed(std::str::from_utf8(inner).ok()?))
+    } else {
+        serde_json::from_slice::<String>(raw).ok().map(Cow::Owned)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1806,5 +2064,145 @@ mod tests {
 
         assert!(request_result.content().is_empty());
         assert!(response_result.content().is_empty());
+    }
+
+    #[test]
+    fn test_canonicalize_json_sorts_nested_tool_schema_and_tool_use_keys() {
+        let a = br#"{"toolConfig":{"tools":[{"toolSpec":{"inputSchema":{"json":{"type":"object","required":["path","content"],"properties":{"path":{"description":"file path","type":"string"},"content":{"type":"string","description":"file body"}}}},"name":"write_file","description":"Write a file"}}]},"messages":[{"role":"assistant","content":[{"toolUse":{"toolUseId":"t1","name":"write_file","input":{"path":"a.txt","content":"hello","meta":{"z":1,"a":2}}}}]}]}"#;
+        let b = br#"{"messages":[{"content":[{"toolUse":{"input":{"meta":{"a":2,"z":1},"content":"hello","path":"a.txt"},"name":"write_file","toolUseId":"t1"}}],"role":"assistant"}],"toolConfig":{"tools":[{"toolSpec":{"description":"Write a file","name":"write_file","inputSchema":{"json":{"properties":{"content":{"description":"file body","type":"string"},"path":{"type":"string","description":"file path"}},"type":"object","required":["path","content"]}}}}]}}"#;
+
+        let ca = canonicalize_json_bytes(a).expect("valid json a");
+        let cb = canonicalize_json_bytes(b).expect("valid json b");
+
+        assert_eq!(ca, cb);
+        assert_eq!(ca.len(), a.len());
+        assert_eq!(cb.len(), b.len());
+        assert_eq!(
+            String::from_utf8(ca).unwrap(),
+            r#"{"messages":[{"content":[{"toolUse":{"input":{"content":"hello","meta":{"a":2,"z":1},"path":"a.txt"},"name":"write_file","toolUseId":"t1"}}],"role":"assistant"}],"toolConfig":{"tools":[{"toolSpec":{"description":"Write a file","inputSchema":{"json":{"properties":{"content":{"description":"file body","type":"string"},"path":{"description":"file path","type":"string"}},"required":["path","content"],"type":"object"}},"name":"write_file"}}]}}"#
+        );
+    }
+
+    #[test]
+    fn test_canonicalize_json_is_idempotent() {
+        let inputs: &[&[u8]] = &[
+            br#"{"z":1,"a":{"d":true,"c":[3,{"b":2,"a":1},null]}}"#,
+            b"{\n  \"b\": 1,\n  \"a\": 2\n}",
+            br#"{"b":1,"a":2,"b":3}"#,
+            br#"{}"#,
+            br#"[]"#,
+        ];
+
+        for input in inputs {
+            let once = canonicalize_json_bytes(input).expect("first pass");
+            let twice = canonicalize_json_bytes(&once).expect("second pass");
+            assert_eq!(once, twice);
+            assert_eq!(once.len(), input.len());
+        }
+    }
+
+    #[test]
+    fn test_canonicalize_json_preserves_scalars_and_strings_byte_for_byte() {
+        let input = br#"{"z":"braces { } [ ] \"quoted\" \\ \/ \b\f\n\r\t \u0041 \uD83D\uDE00","sci":1e2,"sci_upper":1E+02,"trailing_zero":1.50,"neg_zero":-0.00,"bigint":123456789012345678901234567890,"flag":false,"empty":null}"#;
+        let canonical = canonicalize_json_bytes(input).expect("valid json");
+
+        assert_eq!(canonical.len(), input.len());
+        assert_eq!(
+            String::from_utf8(canonical).unwrap(),
+            r#"{"bigint":123456789012345678901234567890,"empty":null,"flag":false,"neg_zero":-0.00,"sci":1e2,"sci_upper":1E+02,"trailing_zero":1.50,"z":"braces { } [ ] \"quoted\" \\ \/ \b\f\n\r\t \u0041 \uD83D\uDE00"}"#
+        );
+    }
+
+    #[test]
+    fn test_canonicalize_json_preserves_array_order_and_sorts_nested_objects() {
+        let input =
+            br#"{"items":[{"b":1,"a":2},3,"first",{"d":4,"c":5},[{"y":9,"x":8},{"q":7,"p":6}]]}"#;
+        let canonical = canonicalize_json_bytes(input).expect("valid json");
+
+        assert_eq!(
+            String::from_utf8(canonical).unwrap(),
+            r#"{"items":[{"a":2,"b":1},3,"first",{"c":5,"d":4},[{"x":8,"y":9},{"p":6,"q":7}]]}"#
+        );
+    }
+
+    #[test]
+    fn test_canonicalize_json_sorts_escaped_keys_and_keeps_duplicates_stable() {
+        let escaped = br#"{"\u0062":1,"a":2}"#;
+        assert_eq!(
+            String::from_utf8(canonicalize_json_bytes(escaped).unwrap()).unwrap(),
+            r#"{"a":2,"\u0062":1}"#
+        );
+
+        let dupes = br#"{"b":1,"a":2,"b":3}"#;
+        assert_eq!(
+            String::from_utf8(canonicalize_json_bytes(dupes).unwrap()).unwrap(),
+            r#"{"a":2,"b":1,"b":3}"#
+        );
+    }
+
+    #[test]
+    fn test_canonicalize_json_handles_empty_and_top_level_non_objects() {
+        for (input, expected) in [
+            (b"{}" as &[u8], b"{}" as &[u8]),
+            (b"[]", b"[]"),
+            (b"[{\"b\":1,\"a\":2}]", b"[{\"a\":2,\"b\":1}]"),
+            (b"\"plain string\"", b"\"plain string\""),
+            (b"1e2", b"1e2"),
+            (b"true", b"true"),
+            (b"null", b"null"),
+            (
+                b"  { \"b\" : 1 , \"a\" : 2 }  ",
+                b"  { \"a\" : 2 , \"b\" : 1 }  ",
+            ),
+        ] {
+            let out = canonicalize_json_bytes(input).expect("valid json");
+            assert_eq!(out, expected);
+            assert_eq!(out.len(), input.len());
+        }
+    }
+
+    #[test]
+    fn test_canonicalize_json_fails_open_on_malformed_input() {
+        let invalid: &[&[u8]] = &[
+            b"",
+            b"   ",
+            b"{",
+            b"{\"a\":1,}",
+            b"[1,]",
+            b"{\"a\":1} trailing",
+            b"{\"a\":01}",
+            b"{\"a\":1.}",
+            b"{\"a\":1e}",
+            b"{\"a\":\"unterminated}",
+            b"{\"a\":\"bad\\xescape\"}",
+            b"{\"a\":\"bad\\u123\"}",
+            b"{\"a\":\"raw\nnewline\"}",
+            b"{\"\\uD800\":1}",
+            b"{'a':1}",
+            b"{\"a\":undefined}",
+            b"{\"\xff\":1}",
+        ];
+
+        for case in invalid {
+            assert_eq!(
+                canonicalize_json_bytes(case),
+                None,
+                "expected None for malformed input {:?}",
+                String::from_utf8_lossy(case)
+            );
+        }
+    }
+
+    #[test]
+    fn test_canonicalize_json_depth_cap_fails_open() {
+        let mut at_limit = vec![b'['; MAX_JSON_CANONICALIZE_DEPTH];
+        at_limit.push(b'1');
+        at_limit.extend(std::iter::repeat_n(b']', MAX_JSON_CANONICALIZE_DEPTH));
+        assert_eq!(canonicalize_json_bytes(&at_limit), Some(at_limit));
+
+        let mut over_limit = vec![b'['; MAX_JSON_CANONICALIZE_DEPTH + 1];
+        over_limit.push(b'1');
+        over_limit.extend(std::iter::repeat_n(b']', MAX_JSON_CANONICALIZE_DEPTH + 1));
+        assert_eq!(canonicalize_json_bytes(&over_limit), None);
     }
 }
