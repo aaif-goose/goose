@@ -469,6 +469,26 @@ pub fn to_bedrock_json(value: &Value) -> Document {
     }
 }
 
+/// Bedrock accepts only alphanumerics, single spaces, hyphens, parentheses and
+/// square brackets in a document name (at most 200 characters), so map every
+/// other character to a hyphen and collapse whitespace.
+fn bedrock_document_name(raw: &str) -> String {
+    let mut name = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        if c.is_whitespace() {
+            if !name.is_empty() && !name.ends_with(' ') {
+                name.push(' ');
+            }
+        } else if c.is_ascii_alphanumeric() || matches!(c, '-' | '(' | ')' | '[' | ']') {
+            name.push(c);
+        } else {
+            name.push('-');
+        }
+    }
+    name.truncate(200);
+    name.trim_end().to_string()
+}
+
 fn to_bedrock_document(
     tool_use_id: &str,
     content: &ResourceContents,
@@ -499,7 +519,7 @@ fn to_bedrock_document(
     // Since we can't use the full path (due to character limit and also Bedrock does not accept `/` etc.),
     // and Bedrock wants document names to be unique, we're adding `tool_use_id` as a prefix to make
     // document names unique
-    let name = format!("{tool_use_id}-{name}");
+    let name = bedrock_document_name(&format!("{tool_use_id}-{name}"));
 
     Ok(Some(
         bedrock::DocumentBlock::builder()
@@ -1112,6 +1132,41 @@ mod tests {
         assert_eq!(bytes.as_ref(), b"visibletext");
 
         Ok(())
+    }
+
+    #[test]
+    fn test_to_bedrock_tool_result_document_name_uses_allowed_characters() -> Result<()> {
+        // Bedrock rejects the names main builds for these files with a ValidationException.
+        for (uri, expected) in [
+            (
+                "file:///work/my%20notes.md",
+                "tooluse-kZJMlvQmRJ6eAyJE5GIl7Q-my-20notes",
+            ),
+            (
+                "file:///work/\u{d68c}\u{c758}\u{b85d}.md",
+                "tooluse-kZJMlvQmRJ6eAyJE5GIl7Q----",
+            ),
+        ] {
+            let content = ContentBlock::embedded_text(uri, "notes");
+            let result = to_bedrock_tool_result_content_block(
+                "tooluse_kZJMlvQmRJ6eAyJE5GIl7Q",
+                content,
+                true,
+            )?;
+
+            let bedrock::ToolResultContentBlock::Document(document) = result else {
+                panic!("expected document");
+            };
+            assert_eq!(document.name(), expected);
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_bedrock_document_name_collapses_whitespace_and_truncates() {
+        assert_eq!(bedrock_document_name("a  b\u{3000}c "), "a b c");
+        assert_eq!(bedrock_document_name(&"x".repeat(300)).len(), 200);
     }
 
     #[test]
