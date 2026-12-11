@@ -14,7 +14,7 @@ use std::sync::Arc;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use oi_kit_context_management::{
-    summarize, summary_message, CompactionModel, Templates, TokenEstimator,
+    summarize, summary_message, CompactionModel, EmptySummaryError, Templates, TokenEstimator,
 };
 use oi_kit_provider_types::conversation::message::{
     Message, MessageContent, MessageErrorKind, MessageMetadata, SystemNotificationType,
@@ -354,6 +354,9 @@ impl CompactionOperation {
                 )
             }
             Err(error) => {
+                if let Some(empty) = error.downcast_ref::<EmptySummaryError>() {
+                    effects.push(E::record_usage(empty.usage.clone()));
+                }
                 if let Some(request_index) = request_index {
                     effects.extend(Self::abandon(messages, request_index)?);
                 }
@@ -605,5 +608,133 @@ impl<S: MachineSession, E: CompactionEffect> Operation<S, E> for CompactionOpera
                 .await
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machine::MachineSession;
+    use crate::operation::{ConversationEffect, Emitter, Operation, OperationResult, RunStatus};
+    use async_trait::async_trait;
+    use oi_kit_provider_types::conversation::token_usage::{ProviderUsage, Usage};
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+    use tokio_util::sync::CancellationToken;
+
+    struct Session;
+
+    impl MachineSession for Session {
+        fn id(&self) -> &str {
+            "session"
+        }
+
+        fn conversation(&self) -> Option<&Conversation> {
+            None
+        }
+    }
+
+    struct EmptyModel;
+
+    #[async_trait]
+    impl CompactionModel for EmptyModel {
+        async fn complete(
+            &self,
+            _system: &str,
+            _messages: &[Message],
+        ) -> Result<(Message, ProviderUsage), ProviderError> {
+            Ok((
+                Message::assistant().with_text("  "),
+                ProviderUsage::new("fake-model".to_string(), Usage::default()),
+            ))
+        }
+    }
+
+    struct FixedEstimator;
+
+    #[async_trait]
+    impl TokenEstimator for FixedEstimator {
+        async fn count_chat_tokens(&self, _system: &str, _messages: &[Message]) -> usize {
+            9
+        }
+
+        async fn count_text_tokens(&self, _text: &str) -> usize {
+            4
+        }
+    }
+
+    enum TestEffect {
+        Usage(Box<ProviderUsage>),
+        Message(Box<Message>),
+        Conversation(Box<ConversationEffect>),
+    }
+
+    impl From<Message> for TestEffect {
+        fn from(message: Message) -> Self {
+            TestEffect::Message(Box::new(message))
+        }
+    }
+
+    impl From<ConversationEffect> for TestEffect {
+        fn from(effect: ConversationEffect) -> Self {
+            TestEffect::Conversation(Box::new(effect))
+        }
+    }
+
+    impl InferenceEffect for TestEffect {
+        fn record_usage(usage: ProviderUsage) -> Self {
+            TestEffect::Usage(Box::new(usage))
+        }
+    }
+
+    impl CompactionEffect for TestEffect {}
+
+    #[tokio::test]
+    async fn standalone_empty_summary_records_usage_and_keeps_history() {
+        let operation =
+            CompactionOperation::new(Arc::new(EmptyModel), Arc::new(FixedEstimator), 100_000, 0.8);
+        let conversation = Conversation::new_unvalidated([
+            Message::user().with_text("please read the file"),
+            Message::assistant().with_error(
+                MessageErrorKind::ContextLengthExceeded,
+                "context length exceeded",
+            ),
+        ]);
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let emit = Emitter::new(tx, CancellationToken::new());
+
+        let result = operation.run(&Session, &conversation, &emit).await.unwrap();
+        let OperationResult::Applied(step) = result else {
+            panic!("expected standalone compaction to run");
+        };
+        assert_eq!(step.status, RunStatus::Yielded);
+
+        let usage = step
+            .effects
+            .iter()
+            .find_map(|effect| match effect {
+                TestEffect::Usage(usage) => Some(usage.as_ref()),
+                _ => None,
+            })
+            .expect("empty summary should still record provider usage");
+        assert_eq!(usage.usage.input_tokens, Some(9));
+        assert_eq!(usage.usage.output_tokens, Some(4));
+        assert_eq!(usage.usage.total_tokens, Some(13));
+
+        assert!(step.effects.iter().any(|effect| match effect {
+            TestEffect::Message(message) => message.content.iter().any(|content| {
+                content
+                    .as_error()
+                    .is_some_and(|error| error.message.contains("empty summary"))
+            }),
+            _ => false,
+        }));
+        assert!(step.effects.iter().all(|effect| {
+            !matches!(
+                effect,
+                TestEffect::Conversation(effect)
+                    if matches!(effect.as_ref(), ConversationEffect::ReplaceConversation(_))
+            )
+        }));
     }
 }

@@ -26,6 +26,21 @@ pub struct Summary {
     pub usage: ProviderUsage,
 }
 
+/// The summary request completed, but the reply had no text. Callers keep the
+/// conversation and can still record the billed provider usage.
+#[derive(Debug)]
+pub struct EmptySummaryError {
+    pub usage: ProviderUsage,
+}
+
+impl std::fmt::Display for EmptySummaryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Failed to compact: the model returned an empty summary")
+    }
+}
+
+impl std::error::Error for EmptySummaryError {}
+
 fn has_tool_response(msg: &Message) -> bool {
     msg.content
         .iter()
@@ -153,8 +168,13 @@ pub async fn summarize(
                         .await;
                 }
 
+                let summary_text = response.as_concat_text();
+                if summary_text.trim().is_empty() {
+                    return Err(EmptySummaryError { usage }.into());
+                }
+
                 return Ok(Summary {
-                    message: summary_message(&response.as_concat_text(), &templates.summary),
+                    message: summary_message(&summary_text, &templates.summary),
                     usage,
                 });
             }
@@ -185,6 +205,7 @@ mod tests {
     use crate::model::CompactionModel;
     use crate::templates::Templates;
     use async_trait::async_trait;
+    use oi_kit_provider_types::conversation::token_usage::Usage;
     use rmcp::model::CallToolResult;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -258,5 +279,59 @@ mod tests {
             error.to_string(),
             "Failed to compact: context limit exceeded even after removing all tool responses"
         );
+    }
+
+    struct FixedReplyModel {
+        text: &'static str,
+    }
+
+    #[async_trait]
+    impl CompactionModel for FixedReplyModel {
+        async fn complete(
+            &self,
+            _system: &str,
+            _messages: &[Message],
+        ) -> Result<(Message, ProviderUsage), ProviderError> {
+            Ok((
+                Message::assistant().with_text(self.text),
+                ProviderUsage::new(
+                    "fake-model".to_string(),
+                    Usage {
+                        output_tokens: Some(5),
+                        ..Usage::default()
+                    },
+                ),
+            ))
+        }
+    }
+
+    async fn assert_rejects_summary(text: &'static str) {
+        let messages = vec![Message::user().with_text("please read the file")];
+        let error = summarize(
+            &FixedReplyModel { text },
+            None,
+            &Templates::default(),
+            &messages,
+        )
+        .await
+        .expect_err("empty model reply was accepted as a summary");
+        assert!(
+            error.to_string().contains("empty summary"),
+            "unexpected error: {error}"
+        );
+        let empty = error
+            .downcast_ref::<EmptySummaryError>()
+            .expect("empty summary should keep the provider usage");
+        assert_eq!(empty.usage.usage.output_tokens, Some(5));
+    }
+
+    #[tokio::test]
+    async fn summarize_rejects_empty_reply() {
+        assert_rejects_summary("").await;
+    }
+
+    #[tokio::test]
+    async fn summarize_rejects_whitespace_reply() {
+        assert_rejects_summary(" \n\t").await;
     }
 }
