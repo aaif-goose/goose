@@ -245,6 +245,25 @@
     "type": "streamable-http"
   },
   {
+    "id": "dramapilot",
+    "name": "DramaPilot",
+    "description": "Create short dramas with DramaPilot: go from a script to storyboards and finished video",
+    "url": "https://dramapilot.com/api/mcp",
+    "link": "https://github.com/ppwawaw/dramapilot-mcp",
+    "installation_notes": "This is a remote extension that requires your own DramaPilot API key as a Request Header e.g Authorization: Bearer <YOUR_DRAMAPILOT_API_KEY>. Get a key at https://dramapilot.com.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [],
+    "headers": [
+      {
+        "name": "Authorization",
+        "description": "Bearer <YOUR_DRAMAPILOT_API_KEY>",
+        "required": true
+      }
+    ],
+    "type": "streamable-http"
+  },
+  {
     "id": "elevenlabs-mcp",
     "name": "ElevenLabs",
     "description": "Text-to-speech and voice synthesis",
