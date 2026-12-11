@@ -5,13 +5,22 @@ use std::{fs, path::Path};
 use goose::agents::platform_extensions::developer::shell::{ShellOutput, ShellParams, ShellTool};
 use rmcp::model::{CallToolResult, ContentBlock};
 
+const LARGE_OUTPUT: &str = "python3 -c 'import sys; \
+    sys.stdout.write(\"x\" * 60_000 + \"tail-marker\"); \
+    sys.stderr.write(\"stderr-marker\\n\")'";
+
 async fn run_with_capture_limit(
     limit: usize,
     command: &str,
 ) -> (ShellTool, CallToolResult, ShellOutput) {
     let limit = limit.to_string();
     let _env = env_lock::lock_env([("GOOSE_SHELL_CAPTURE_LIMIT_BYTES", Some(limit.as_str()))]);
-    let tool = ShellTool::new().unwrap();
+    let tool = ShellTool::new();
+    let (result, output) = run_shell(&tool, command).await;
+    (tool, result, output)
+}
+
+async fn run_shell(tool: &ShellTool, command: &str) -> (CallToolResult, ShellOutput) {
     let result = tool
         .shell(ShellParams {
             command: command.to_string(),
@@ -19,7 +28,7 @@ async fn run_with_capture_limit(
         })
         .await;
     let output = serde_json::from_value(result.structured_content.clone().unwrap()).unwrap();
-    (tool, result, output)
+    (result, output)
 }
 
 fn text(result: &CallToolResult) -> &str {
@@ -101,8 +110,8 @@ async fn tiny_capture_limit_is_raised_so_small_output_is_kept_whole() {
     }
 }
 
-fn read_saved_output_within_limit(result: &CallToolResult, limit: usize) -> String {
-    let path = result
+fn saved_output_path(result: &CallToolResult) -> &Path {
+    result
         .content
         .iter()
         .filter_map(|content| match content {
@@ -116,7 +125,11 @@ fn read_saved_output_within_limit(result: &CallToolResult, limit: usize) -> Stri
                 .or_else(|| notice.split_once(". Read it with "))?;
             Some(Path::new(path))
         })
-        .expect("expected a saved output path");
+        .expect("expected a saved output path")
+}
+
+fn read_saved_output_within_limit(result: &CallToolResult, limit: usize) -> String {
+    let path = saved_output_path(result);
     let sizes: Vec<_> = fs::read_dir(path.parent().unwrap())
         .unwrap()
         .map(|entry| entry.unwrap().metadata().unwrap().len())
@@ -164,4 +177,57 @@ async fn saved_mixed_output_fits_the_capture_budget() {
     let saved = read_saved_output_within_limit(&result, limit);
     assert_eq!(saved.matches('x').count(), 20 * 1024);
     assert_eq!(saved.matches('y').count(), 60 * 1024);
+}
+
+#[tokio::test]
+async fn shell_keeps_preview_when_log_directory_cannot_be_created() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let missing = root.path().join("missing");
+    let _env = env_lock::lock_env([
+        ("TMPDIR", Some(missing.to_str().unwrap())),
+        ("GOOSE_SHELL_CAPTURE_LIMIT_BYTES", Some("98304")),
+    ]);
+    let tool = ShellTool::new();
+
+    let (result, output) = run_shell(&tool, LARGE_OUTPUT).await;
+    assert_eq!(result.is_error, Some(false));
+    assert_eq!(output.exit_code, Some(0));
+    assert!(output.stdout.ends_with("tail-marker"));
+    assert_eq!(output.stderr, "stderr-marker");
+    assert!(text(&result).contains("tail-marker"));
+    assert!(text(&result).len() <= 10_000);
+    assert!(result.content[1]
+        .as_text()
+        .unwrap()
+        .text
+        .contains("could not create a shell output directory"));
+
+    fs::create_dir(missing)?;
+    let (result, _) = run_shell(&tool, LARGE_OUTPUT).await;
+    assert!(saved_output_path(&result).is_file());
+    Ok(())
+}
+
+#[tokio::test]
+async fn shell_keeps_preview_and_exit_code_when_log_cannot_be_saved() -> anyhow::Result<()> {
+    let _env = env_lock::lock_env([("GOOSE_SHELL_CAPTURE_LIMIT_BYTES", Some("98304"))]);
+    let tool = ShellTool::new();
+    let (first_result, _) = run_shell(&tool, LARGE_OUTPUT).await;
+    let existing_log = saved_output_path(&first_result);
+    let log_dir = existing_log.parent().unwrap();
+    fs::create_dir(log_dir.join("output-1"))?;
+
+    let (result, output) = run_shell(&tool, &format!("{LARGE_OUTPUT}; exit 7")).await;
+    assert_eq!(result.is_error, Some(true));
+    assert_eq!(output.exit_code, Some(7));
+    assert!(output.stdout.ends_with("tail-marker"));
+    assert_eq!(output.stderr, "stderr-marker");
+    assert!(text(&result).contains("tail-marker"));
+    assert!(text(&result).contains("Command exited with code 7"));
+    let notice = &result.content[1].as_text().unwrap().text;
+    assert!(notice.contains("Only the preview is available"));
+    assert!(notice.contains("could not replace the shell output file"));
+    assert!(fs::read_to_string(existing_log)?.contains("tail-marker"));
+    assert_eq!(fs::read_dir(log_dir)?.count(), 2);
+    Ok(())
 }
