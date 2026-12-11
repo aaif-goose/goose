@@ -63,7 +63,7 @@ pub enum OiKitError {
 }
 
 impl OiKitError {
-    fn generic(error: impl ToString) -> Self {
+    pub(crate) fn generic(error: impl ToString) -> Self {
         Self::Generic {
             details: error.to_string(),
         }
@@ -124,6 +124,12 @@ impl From<oi_kit_providers::errors::ProviderError> for OiKitError {
             }
             other => Self::generic(other),
         }
+    }
+}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for OiKitError {
+    fn from(error: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::generic(error.reason)
     }
 }
 
@@ -453,7 +459,7 @@ pub struct ProviderTool {
 }
 
 impl ProviderTool {
-    fn to_goose_tool(&self) -> Result<Tool, OiKitError> {
+    pub(crate) fn to_goose_tool(&self) -> Result<Tool, OiKitError> {
         let schema = parse_json_object(&self.input_schema_json)?;
         let mut tool = Tool::new(self.name.clone(), self.description.clone(), schema);
         if let Some(annotations_json) = &self.annotations_json {
@@ -709,7 +715,7 @@ pub enum Feature {
 
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
-fn runtime() -> Result<&'static tokio::runtime::Runtime, OiKitError> {
+pub(crate) fn runtime() -> Result<&'static tokio::runtime::Runtime, OiKitError> {
     if let Some(runtime) = RUNTIME.get() {
         return Ok(runtime);
     }
@@ -757,8 +763,8 @@ where
     })
 }
 
-struct ProviderHandle {
-    provider: Arc<dyn GooseProvider>,
+pub(crate) struct ProviderHandle {
+    pub(crate) provider: Arc<dyn GooseProvider>,
     declared_models: Vec<ModelInfo>,
 }
 
@@ -774,7 +780,10 @@ impl ProviderHandle {
         self.provider.get_name().to_string()
     }
 
-    fn model_config(&self, model: &ProviderModelConfig) -> Result<ModelConfig, OiKitError> {
+    pub(crate) fn model_config(
+        &self,
+        model: &ProviderModelConfig,
+    ) -> Result<ModelConfig, OiKitError> {
         model.to_goose_model_config(self.provider.catalog_provider_id(), &self.declared_models)
     }
 
@@ -1105,11 +1114,11 @@ impl DecisionProvider {
 
 #[derive(uniffi::Object)]
 pub struct Provider {
-    handle: ProviderHandle,
+    pub(crate) handle: ProviderHandle,
 }
 
 impl Provider {
-    fn new(provider: Box<dyn GooseProvider>) -> Arc<Self> {
+    pub(crate) fn new(provider: Box<dyn GooseProvider>) -> Arc<Self> {
         Self::new_declarative(provider, vec![])
     }
 

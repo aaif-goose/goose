@@ -14,3 +14,6 @@ pub mod bindings;
 
 #[cfg(feature = "uniffi")]
 pub mod observability;
+
+#[cfg(feature = "uniffi")]
+pub mod session;

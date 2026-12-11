@@ -30,6 +30,9 @@ uniffi = [
     "dep:tokio",
     "dep:rmcp",
     "dep:base64",
+    "dep:oi-kit-agent",
+    "dep:async-trait",
+    "dep:tokio-util",
 ]
 
 [dependencies]
@@ -43,3 +46,13 @@ tokio = { workspace = true, features = ["rt-multi-thread", "sync"], optional = t
 anyhow = { workspace = true, optional = true }
 rmcp = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
+oi-kit-agent = { version = "0.1.0-alpha.17", path = "../oi-kit-agent", optional = true }
+async-trait = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[[test]]
+name = "session"
+required-features = ["uniffi"]
