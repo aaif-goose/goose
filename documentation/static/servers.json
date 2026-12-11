@@ -804,6 +804,17 @@
       "required": false
     }
   ]
-}
-
+},
+  {
+    "id": "domandata",
+    "name": "Domandata",
+    "description": "Build, preview, deploy, and export academic research surveys, including experiments, flow logic, quotas, and translations",
+    "type": "streamable-http",
+    "url": "https://www.domandata.net/mcp",
+    "link": "https://www.domandata.net/help/connect-ai-assistants-mcp",
+    "installation_notes": "Streamable HTTP extension with OAuth browser sign-in to your Domandata account (a free account works).",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": []
+  }
 ]
