@@ -26,6 +26,21 @@ pub struct Summary {
     pub usage: ProviderUsage,
 }
 
+/// The summary request completed, but the reply had no text. Callers keep the
+/// conversation and can still record the billed provider usage.
+#[derive(Debug)]
+pub struct EmptySummaryError {
+    pub usage: ProviderUsage,
+}
+
+impl std::fmt::Display for EmptySummaryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Failed to compact: the model returned an empty summary")
+    }
+}
+
+impl std::error::Error for EmptySummaryError {}
+
 fn has_tool_response(msg: &Message) -> bool {
     msg.content
         .iter()
@@ -146,18 +161,16 @@ pub async fn summarize(
 
         match model.complete(&system_prompt, &request).await {
             Ok((response, mut usage)) => {
-                let summary_text = response.as_concat_text();
-                if summary_text.trim().is_empty() {
-                    return Err(anyhow::anyhow!(
-                        "Failed to compact: the model returned an empty summary"
-                    ));
-                }
-
                 // Usage must reflect the raw model output (billable tokens),
                 // not the smaller rendered summary.
                 if let Some(estimator) = estimator {
                     ensure_usage_tokens(&mut usage, estimator, &system_prompt, &request, &response)
                         .await;
+                }
+
+                let summary_text = response.as_concat_text();
+                if summary_text.trim().is_empty() {
+                    return Err(EmptySummaryError { usage }.into());
                 }
 
                 return Ok(Summary {
@@ -192,6 +205,7 @@ mod tests {
     use crate::model::CompactionModel;
     use crate::templates::Templates;
     use async_trait::async_trait;
+    use oi_kit_provider_types::conversation::token_usage::Usage;
     use rmcp::model::CallToolResult;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -280,7 +294,13 @@ mod tests {
         ) -> Result<(Message, ProviderUsage), ProviderError> {
             Ok((
                 Message::assistant().with_text(self.text),
-                ProviderUsage::new("fake-model".to_string(), Default::default()),
+                ProviderUsage::new(
+                    "fake-model".to_string(),
+                    Usage {
+                        output_tokens: Some(5),
+                        ..Usage::default()
+                    },
+                ),
             ))
         }
     }
@@ -299,6 +319,10 @@ mod tests {
             error.to_string().contains("empty summary"),
             "unexpected error: {error}"
         );
+        let empty = error
+            .downcast_ref::<EmptySummaryError>()
+            .expect("empty summary should keep the provider usage");
+        assert_eq!(empty.usage.usage.output_tokens, Some(5));
     }
 
     #[tokio::test]
