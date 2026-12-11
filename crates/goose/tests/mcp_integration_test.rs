@@ -863,6 +863,260 @@ async fn overlapping_elicitations_keep_configured_requesters_and_answers() {
     }
 }
 
+fn exited(name: &str) -> String {
+    format!("extension '{name}' exited; it will be restarted on the next call")
+}
+
+fn not_restarted(name: &str) -> String {
+    format!("extension '{name}' exited and could not be restarted: ")
+}
+
+fn out_of_restarts(name: &str) -> String {
+    format!(
+        "{}it was already restarted 3 times in the last 60s",
+        not_restarted(name)
+    )
+}
+
+/// The fixture's instance id starts with its process id ("<pid>-<n>").
+fn kill_server(report: &ContextReport) {
+    let pid = report.instance_id.split('-').next().unwrap();
+    assert!(Command::new("kill")
+        .args(["-9", pid])
+        .status()
+        .unwrap()
+        .success());
+}
+
+/// A call made right after the kill may still reach the dead process and be
+/// told it exited; the one after that restarts it.
+async fn call_until_restarted(fx: &Fixture, lease: &ToolSnapshot, name: &str) -> ContextReport {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            match call(
+                &fx.manager,
+                lease,
+                &format!("{name}__inspect_context"),
+                None,
+            )
+            .await
+            {
+                Ok(result) => return serde_json::from_str(&text_of(&result)).unwrap(),
+                Err(error) => assert_eq!(error.message, exited(name)),
+            }
+        }
+    })
+    .await
+    .expect("the stdio extension was not restarted")
+}
+
+/// The first error after the kill that is not the in-flight "exited" one.
+async fn first_error_after_exit(fx: &Fixture, lease: &ToolSnapshot, name: &str) -> String {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let error = call(
+                &fx.manager,
+                lease,
+                &format!("{name}__inspect_context"),
+                None,
+            )
+            .await
+            .unwrap_err();
+            if error.message != exited(name) {
+                return error.message.to_string();
+            }
+        }
+    })
+    .await
+    .unwrap()
+}
+
+async fn restartable(fx: &Fixture, config: ExtensionConfig) -> ToolSnapshot {
+    let user = fx.session(SessionType::User).await;
+    fx.add(&user, &config).await;
+    fx.resolve(&user, &[config]).await
+}
+
+fn restartable_fixture(name: &str) -> ExtensionConfig {
+    stdio_fixture(
+        name,
+        Some(ProtocolVersion::V_2025_11_25.as_str()),
+        &["elicit", "inspect_context", "notify"],
+    )
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stdio_extension_that_exits_is_restarted_on_its_next_call() {
+    let fx = fixture(false, Some(ProtocolVersion::V_2025_11_25)).await;
+    let lease = restartable(&fx, restartable_fixture("restarting")).await;
+    let first = inspect_context(&fx.manager, &lease, "restarting__inspect_context").await;
+
+    let in_flight = lease
+        .mcp
+        .call(
+            request("restarting__elicit", Some(object!({"echo_meta": false}))),
+            CallRequest::new("elicit"),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let mut events = in_flight.action_required_stream.unwrap();
+    let result = tokio::spawn(in_flight.result);
+    tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+        .await
+        .unwrap()
+        .unwrap();
+    kill_server(&first);
+    assert_eq!(
+        result.await.unwrap().unwrap_err().message,
+        exited("restarting")
+    );
+
+    let restarted = call_until_restarted(&fx, &lease, "restarting").await;
+    assert_ne!(restarted.instance_id, first.instance_id);
+
+    let notify = lease
+        .mcp
+        .call(
+            request("restarting__notify", None),
+            CallRequest::new("notify"),
+            CancellationToken::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(text_of(&notify.result.await.unwrap()), "notified");
+    let mut notifications = notify.notification_stream.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Some(rmcp::model::ServerNotification::ProgressNotification(_)) =
+                notifications.next().await
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the restarted server's progress notification");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stdio_extension_that_keeps_exiting_is_not_restarted_again() {
+    let fx = fixture(false, Some(ProtocolVersion::V_2025_11_25)).await;
+    let lease = restartable(&fx, restartable_fixture("crash_loop")).await;
+    let mut running = inspect_context(&fx.manager, &lease, "crash_loop__inspect_context").await;
+    for _ in 0..3 {
+        kill_server(&running);
+        running = call_until_restarted(&fx, &lease, "crash_loop").await;
+    }
+
+    kill_server(&running);
+    let error = call(&fx.manager, &lease, "crash_loop__inspect_context", None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.message, out_of_restarts("crash_loop"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_restart_reports_why_and_counts_once_per_call() {
+    let fx = fixture(false, Some(ProtocolVersion::V_2025_11_25)).await;
+    let binary = fx._temp_dir.path().join("fixture-server");
+    fs::copy(&*FIXTURE_BINARY_PATH, &binary).unwrap();
+    let mut config = restartable_fixture("respawn_fails");
+    if let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
+        cmd, ..
+    }) = &mut config
+    {
+        *cmd = binary.display().to_string();
+    }
+    let lease = restartable(&fx, config).await;
+    let running = inspect_context(&fx.manager, &lease, "respawn_fails__inspect_context").await;
+
+    fs::remove_file(&binary).unwrap();
+    kill_server(&running);
+    let failed = first_error_after_exit(&fx, &lease, "respawn_fails").await;
+    assert!(
+        failed.starts_with(&not_restarted("respawn_fails")),
+        "{failed}"
+    );
+    assert_ne!(failed, out_of_restarts("respawn_fails"));
+    for _ in 0..2 {
+        let error = call(&fx.manager, &lease, "respawn_fails__inspect_context", None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.message, failed);
+    }
+    let error = call(&fx.manager, &lease, "respawn_fails__inspect_context", None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.message, out_of_restarts("respawn_fails"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_request_waiting_on_another_restart_can_be_cancelled() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = fixture(false, Some(ProtocolVersion::V_2025_11_25)).await;
+    let slow = fx._temp_dir.path().join("slow");
+    let script = fx._temp_dir.path().join("fixture-server.sh");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n[ -f '{}' ] && sleep 5\nexec '{}' \"$@\"\n",
+            slow.display(),
+            FIXTURE_BINARY_PATH.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut config = restartable_fixture("slow_restart");
+    if let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
+        cmd, ..
+    }) = &mut config
+    {
+        *cmd = script.display().to_string();
+    }
+    let lease = restartable(&fx, config).await;
+    let running = inspect_context(&fx.manager, &lease, "slow_restart__inspect_context").await;
+
+    File::create(&slow).unwrap();
+    kill_server(&running);
+    let restarting = {
+        let (manager, lease) = (Arc::clone(&fx.manager), lease.clone());
+        tokio::spawn(async move {
+            loop {
+                if let Ok(result) =
+                    call(&manager, &lease, "slow_restart__inspect_context", None).await
+                {
+                    return result;
+                }
+            }
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+    let cancel = CancellationToken::new();
+    let waiting = lease
+        .mcp
+        .call(
+            request("slow_restart__inspect_context", None),
+            CallRequest::new("cancelled"),
+            cancel.clone(),
+        )
+        .await
+        .unwrap();
+    cancel.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(2), waiting.result)
+        .await
+        .expect("a cancelled request kept waiting for the restart")
+        .unwrap_err();
+    assert!(!restarting.is_finished());
+    restarting.await.unwrap();
+}
+
 enum TestMode {
     Record,
     Playback,

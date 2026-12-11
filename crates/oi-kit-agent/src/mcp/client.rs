@@ -352,7 +352,7 @@ fn working_dir_roots(dir: &std::path::Path) -> ListRootsResult {
 }
 
 /// Fan out a notification to all subscribers, dropping senders whose receivers are gone.
-fn fan_out_notification(
+pub(crate) fn fan_out_notification(
     handlers: &mut Vec<Sender<ServerNotification>>,
     notification: ServerNotification,
 ) {
@@ -615,6 +615,11 @@ impl McpClient {
 
     pub fn docker_container(&self) -> Option<&str> {
         self.docker_container.as_deref()
+    }
+
+    /// Whether the connection is gone for good, e.g. because the server process exited.
+    pub(crate) async fn is_closed(&self) -> bool {
+        self.client.lock().await.is_transport_closed()
     }
 
     async fn send_request_with_context(

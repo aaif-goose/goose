@@ -1520,6 +1520,67 @@ async fn tool_list_changed_during_fetch_prevents_stale_cache() {
     assert_eq!(tools_client.calls.load(Ordering::SeqCst), 2);
 }
 
+/// Fails its first tools/list, like a stdio server that is out of restarts
+/// until its restart window passes.
+struct RecoveringToolsClient {
+    calls: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl McpClientTrait for RecoveringToolsClient {
+    fn get_info(&self) -> Option<&InitializeResult> {
+        None
+    }
+
+    async fn list_tools(
+        &self,
+        session_id: &str,
+        next_cursor: Option<String>,
+        cancellation_token: CancellationToken,
+    ) -> Result<ListToolsResult, Error> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err(Error::TransportClosed);
+        }
+        MockClient {}
+            .list_tools(session_id, next_cursor, cancellation_token)
+            .await
+    }
+
+    async fn call_tool(
+        &self,
+        _ctx: &ToolCallContext,
+        _name: &str,
+        _arguments: Option<JsonObject>,
+        _cancellation_token: CancellationToken,
+    ) -> Result<CallToolResult, Error> {
+        Err(Error::TransportClosed)
+    }
+}
+
+#[tokio::test]
+async fn a_failed_tool_listing_is_fetched_again_by_the_next_lease() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let manager = StateMachineServices::for_tool_tests(temp_dir.path().to_path_buf());
+    manager
+        .extension_manager
+        .add_mock_extension(
+            "recovering".to_string(),
+            Arc::new(RecoveringToolsClient {
+                calls: AtomicUsize::new(0),
+            }),
+        )
+        .await;
+
+    assert!(manager
+        .scope_tools("session")
+        .await
+        .tools()
+        .await
+        .is_empty());
+    let tools = manager.scope_tools("session").await.tools().await;
+    assert!(tools.iter().any(|tool| tool.name == "recovering__tool"));
+}
+
 #[tokio::test]
 async fn successful_mutation_is_persisted_when_another_mutation_fails() {
     let temp_dir = tempfile::tempdir().unwrap();
