@@ -19,9 +19,7 @@ use crate::extension::{ExtensionError, ExtensionResult, ProcessExit};
 use crate::mcp::client::{ConnectContext, McpClient};
 use crate::mcp::container::Container;
 use crate::mcp::malware_check;
-use crate::subprocess::spawn_long_lived_mcp_subprocess;
-#[cfg(unix)]
-use crate::subprocess::spawn_mcp_subprocess;
+use crate::subprocess::{spawn_long_lived_mcp_subprocess, spawn_mcp_subprocess};
 
 pub(super) async fn connect<C: super::ExtensionSpec>(
     host: &dyn ExtensionHost<C>,
@@ -146,18 +144,17 @@ async fn spawn_command(
         );
     }
 
-    if probe {
-        // The probe runtime can exit before rmcp's asynchronous reap runs.
-        command.kill_on_drop(true);
-    }
+    let (transport, stderr) = if probe {
+        // Attach process-tree cleanup before a timeout can drop the connection future.
+        spawn_mcp_subprocess(command, true)?
+    } else {
+        spawn_long_lived_mcp_subprocess(command).await?
+    };
     #[cfg(unix)]
-    if probe {
-        // The probe owns its runtime thread, so spawn and attach cleanup there
-        // before a timeout can drop the connection future.
-        let (child, stderr) = spawn_mcp_subprocess(command)?;
-        return connect_transport(ProbeTransport(child), stderr, ctx).await;
-    }
-    let (transport, stderr) = spawn_long_lived_mcp_subprocess(command).await?;
+    let transport = StdioTransport {
+        child: transport,
+        kill_group_on_drop: probe,
+    };
     connect_transport(transport, stderr, ctx).await
 }
 
@@ -186,12 +183,18 @@ async fn connect_transport(
 }
 
 #[cfg(unix)]
-struct ProbeTransport(TokioChildProcess);
+struct StdioTransport {
+    child: TokioChildProcess,
+    kill_group_on_drop: bool,
+}
 
 #[cfg(unix)]
-impl ProbeTransport {
-    fn terminate_group(&self) {
-        if let Some(pid) = self.0.id() {
+impl Drop for StdioTransport {
+    fn drop(&mut self) {
+        if !self.kill_group_on_drop {
+            return;
+        }
+        if let Some(pid) = self.child.id() {
             // SAFETY: the unreaped child owns the group created by configure_subprocess.
             unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
         }
@@ -199,30 +202,23 @@ impl ProbeTransport {
 }
 
 #[cfg(unix)]
-impl Drop for ProbeTransport {
-    fn drop(&mut self) {
-        self.terminate_group();
-    }
-}
-
-#[cfg(unix)]
-impl Transport<RoleClient> for ProbeTransport {
+impl Transport<RoleClient> for StdioTransport {
     type Error = io::Error;
 
     fn send(
         &mut self,
         item: TxJsonRpcMessage<RoleClient>,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send + 'static {
-        self.0.send(item)
+        self.child.send(item)
     }
 
     fn receive(&mut self) -> impl Future<Output = Option<RxJsonRpcMessage<RoleClient>>> + Send {
-        self.0.receive()
+        self.child.receive()
     }
 
     fn close(&mut self) -> impl Future<Output = Result<(), Self::Error>> + Send {
         // The probe's shutdown deadline leaves Drop to kill a stalled group
         // before rmcp falls back to terminating the launcher.
-        self.0.close()
+        self.child.close()
     }
 }

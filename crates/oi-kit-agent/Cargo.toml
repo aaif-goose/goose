@@ -78,6 +78,10 @@ wiremock.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.189"
 
+[target."cfg(windows)".dependencies]
+process-wrap = { version = "10", default-features = false, features = ["creation-flags", "job-object", "kill-on-drop", "tokio1"] }
+windows = { version = "0.62", default-features = false, features = ["Win32_System_Threading"] }
+
 [[test]]
 name = "mcp_extension"
 # The test binary also serves as the stdio MCP server it starts.

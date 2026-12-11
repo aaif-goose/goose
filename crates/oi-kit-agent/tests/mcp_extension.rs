@@ -47,6 +47,10 @@ use tokio_util::sync::CancellationToken;
 
 const SERVER_FLAG: &str = "--mcp-server";
 const HANDSHAKE_SERVER_FLAG: &str = "--handshake-server";
+#[cfg(windows)]
+const PROBE_LAUNCHER_FLAG: &str = "--probe-launcher";
+#[cfg(windows)]
+const PROBE_SERVER_FLAG: &str = "--probe-server";
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct AddParams {
@@ -422,12 +426,72 @@ async fn retries_legacy_stdio_handshake_in_probe() -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+async fn stops_windows_probe_tree_on_timeout() -> Result<()> {
+    use anyhow::Context;
+    use tokio::io::AsyncReadExt;
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+    let address = listener.local_addr()?.to_string();
+    let config = ExtensionConfig::stdio(
+        "fixture".to_owned(),
+        std::env::current_exe()?.to_string_lossy().into_owned(),
+        String::new(),
+        3u64,
+    )
+    .with_args([PROBE_LAUNCHER_FLAG, &address]);
+    let client = ClientContext::new("oi-kit-agent-test", "1.0.0");
+    let manager = Arc::new(ExtensionManager::new(
+        Arc::new(Host),
+        Arc::new(ActionRequiredManager::new()),
+        client.clone(),
+    ));
+    let probe = tokio::spawn(async move { manager.test_connection(&config, &client, false).await });
+
+    // Only the descendant holds this connection. Its closure proves the
+    // launcher did not leave it running after the probe timed out.
+    let (mut server, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+        .await
+        .context("probe descendant did not start")??;
+    let error = probe.await?.expect_err("the probe must time out");
+    assert!(error.to_string().contains("timed out"), "{error}");
+    let closed = tokio::time::timeout(Duration::from_secs(3), server.read(&mut [0]))
+        .await
+        .context("probe descendant survived the timeout")?;
+    match closed {
+        Ok(0) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::ConnectionReset => Ok(()),
+        _ => anyhow::bail!("expected the descendant's connection to close, got {closed:?}"),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     match args.first().map(String::as_str) {
         Some(SERVER_FLAG) => return serve().await,
         Some(HANDSHAKE_SERVER_FLAG) => return serve_handshake(&args[1], Path::new(&args[2])),
+        #[cfg(windows)]
+        Some(PROBE_LAUNCHER_FLAG) => {
+            use std::process::{Command, Stdio};
+
+            Command::new(std::env::current_exe()?)
+                .args([PROBE_SERVER_FLAG, &args[1]])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()?;
+            return Ok(());
+        }
+        #[cfg(windows)]
+        Some(PROBE_SERVER_FLAG) => {
+            use std::io::Read;
+
+            let mut connection = std::net::TcpStream::connect(&args[1])?;
+            connection.set_read_timeout(Some(Duration::from_secs(15)))?;
+            connection.read(&mut [0])?;
+            return Ok(());
+        }
         _ => {}
     }
     runs_a_turn_against_a_stdio_server().await?;
@@ -453,5 +517,10 @@ async fn main() -> Result<()> {
         Ok::<(), anyhow::Error>(())
     })
     .await??;
+    #[cfg(windows)]
+    {
+        stops_windows_probe_tree_on_timeout().await?;
+        println!("test stops_windows_probe_tree_on_timeout ... ok");
+    }
     Ok(())
 }

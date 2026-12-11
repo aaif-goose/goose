@@ -6632,6 +6632,7 @@ dependencies = [
  "oi-kit-context-management",
  "oi-kit-provider-types",
  "once_cell",
+ "process-wrap 10.0.0",
  "regex",
  "reqwest",
  "rmcp",
@@ -6654,6 +6655,7 @@ dependencies = [
  "uuid",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
+ "windows 0.62.2",
  "wiremock",
 ]
 
