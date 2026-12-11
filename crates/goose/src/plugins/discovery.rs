@@ -124,31 +124,37 @@ fn filter_by_config(plugins: Vec<DiscoveredPlugin>, config: &Config) -> Vec<Disc
     let mut entries: HashMap<String, PluginConfigEntry> =
         config.get_param(PLUGINS_CONFIG_KEY).unwrap_or_default();
 
-    let mut dirty = false;
-    let mut enabled = Vec::new();
-    for plugin in plugins {
-        let key = plugin.root.to_string_lossy().to_string();
-        match entries.get(&key) {
-            Some(entry) => {
-                if entry.enabled {
-                    enabled.push(plugin);
-                }
+    if plugins
+        .iter()
+        .any(|plugin| !entries.contains_key(plugin.root.to_string_lossy().as_ref()))
+    {
+        if let Err(error) = config.update_write_config(|values| {
+            let mut persisted: HashMap<String, PluginConfigEntry> =
+                config.param_for_update(values, PLUGINS_CONFIG_KEY);
+            let original_len = persisted.len();
+            for plugin in &plugins {
+                persisted
+                    .entry(plugin.root.to_string_lossy().into_owned())
+                    .or_insert(PluginConfigEntry { enabled: true });
             }
-            None => {
-                entries.insert(key, PluginConfigEntry { enabled: true });
-                dirty = true;
-                enabled.push(plugin);
+            if persisted.len() != original_len {
+                values.insert(PLUGINS_CONFIG_KEY.into(), serde_yaml::to_value(persisted)?);
             }
+            Ok(())
+        }) {
+            tracing::warn!(%error, "Failed to persist plugin config entries");
         }
+        entries = config.get_param(PLUGINS_CONFIG_KEY).unwrap_or_default();
     }
 
-    if dirty {
-        if let Err(e) = config.set_param(PLUGINS_CONFIG_KEY, entries) {
-            tracing::warn!(error = %e, "Failed to persist plugin config entries");
-        }
-    }
-
-    enabled
+    plugins
+        .into_iter()
+        .filter(|plugin| {
+            entries
+                .get(plugin.root.to_string_lossy().as_ref())
+                .is_none_or(|entry| entry.enabled)
+        })
+        .collect()
 }
 
 fn is_enabled(plugin_name: &str, scoped_settings: &[(SettingsScope, PluginSettings)]) -> bool {

@@ -143,6 +143,12 @@ enum SecretMutation<T> {
     Unchanged(T),
 }
 
+struct ConfigWriteLock {
+    target: PathBuf,
+    _target_lock: std::fs::File,
+    _alias_lock: Option<std::fs::File>,
+}
+
 pub(crate) enum SecretUpdate<V, R> {
     Write(V, R),
     Unchanged(R),
@@ -494,6 +500,8 @@ impl Config {
     }
 
     pub fn clear(&self) -> Result<(), ConfigError> {
+        let _guard = self.guard.lock().unwrap();
+        let _config_lock = Self::lock_config_path(self.write_path())?;
         Ok(std::fs::remove_file(self.write_path())?)
     }
 
@@ -503,11 +511,11 @@ impl Config {
 
     /// Load only the writable config file for read-modify-write operations.
     /// Returns an empty mapping if the file doesn't exist or can't be parsed.
-    fn load_write_config(&self) -> Result<Mapping, ConfigError> {
-        if !self.write_path().exists() {
+    fn load_write_config(&self, target: &Path) -> Result<Mapping, ConfigError> {
+        if !target.exists() {
             return Ok(Mapping::new());
         }
-        let content = std::fs::read_to_string(self.write_path())?;
+        let content = std::fs::read_to_string(target)?;
         let mut values = parse_yaml_content(&content).unwrap_or_else(|e| {
             tracing::warn!(
                 "Config file {:?} is corrupt: {}. Starting fresh.",
@@ -518,7 +526,7 @@ impl Config {
         });
 
         if crate::config::migrations::run_migrations(&mut values) {
-            if let Err(e) = self.save_values(&values) {
+            if let Err(e) = self.save_values(target, &values) {
                 tracing::warn!("Failed to save migrated config: {}", e);
             }
         }
@@ -636,40 +644,70 @@ impl Config {
         }
     }
 
-    fn save_values(&self, values: &Mapping) -> Result<(), ConfigError> {
-        let target_path = self.config_write_target_path()?;
-
-        // Convert to YAML for storage
-        let yaml_value = serde_yaml::to_string(values)?;
-
-        if let Some(parent) = target_path.parent() {
+    fn lock_config_path(path: &Path) -> Result<std::fs::File, ConfigError> {
+        let mut lock_path = path.as_os_str().to_os_string();
+        lock_path.push(".lock");
+        let lock_path = PathBuf::from(lock_path);
+        if let Some(parent) = lock_path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)
                 .map_err(|e| ConfigError::DirectoryError(e.to_string()))?;
         }
+        let lock_file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path)?;
+        lock_file
+            .lock_exclusive()
+            .map_err(|e| ConfigError::LockError(e.to_string()))?;
+        Ok(lock_file)
+    }
 
-        // Write to a temporary file first for atomic operation
-        let temp_path = target_path.with_extension("tmp");
+    fn lock_config_for_mutation(&self) -> Result<ConfigWriteLock, ConfigError> {
+        let path_lock = Self::lock_config_path(self.write_path());
+        let target = self.config_write_target_path()?;
+        let (target_lock, alias_lock) = if target == *self.write_path() {
+            (path_lock?, None)
+        } else {
+            // clear() also requires the alias lock. A read-only alias can still be
+            // used to write to its target, which is locked for the whole update.
+            let alias_lock = match path_lock {
+                Ok(lock) => Some(lock),
+                Err(ConfigError::FileError(error))
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::PermissionDenied
+                            | std::io::ErrorKind::ReadOnlyFilesystem
+                    ) =>
+                {
+                    None
+                }
+                Err(error) => return Err(error),
+            };
+            (Self::lock_config_path(&target)?, alias_lock)
+        };
+        Ok(ConfigWriteLock {
+            target,
+            _target_lock: target_lock,
+            _alias_lock: alias_lock,
+        })
+    }
 
-        {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open(&temp_path)?;
+    fn save_values(&self, target_path: &Path, values: &Mapping) -> Result<(), ConfigError> {
+        let yaml_value = serde_yaml::to_string(values)?;
 
-            // Acquire an exclusive lock
-            file.lock_exclusive()
-                .map_err(|e| ConfigError::LockError(e.to_string()))?;
+        let parent = target_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(parent).map_err(|e| ConfigError::DirectoryError(e.to_string()))?;
 
-            // Write the contents using the same file handle
-            file.write_all(yaml_value.as_bytes())?;
-            file.sync_all()?;
+        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+        temp.write_all(yaml_value.as_bytes())?;
+        temp.as_file().sync_all()?;
+        temp.persist(target_path).map_err(|e| e.error)?;
 
-            // Unlock is handled automatically when file is dropped
-        }
-
-        // Atomically replace the original file
-        std::fs::rename(&temp_path, &target_path)?;
         self.generation.fetch_add(1, Ordering::Relaxed);
 
         Ok(())
@@ -677,8 +715,16 @@ impl Config {
 
     pub fn initialize_if_empty(&self, values: Mapping) -> Result<(), ConfigError> {
         let _guard = self.guard.lock().unwrap();
-        if !self.exists() {
-            self.save_values(&values)
+        let lock = self.lock_config_for_mutation()?;
+        if !lock.target.exists()
+            && !self
+                .config_paths
+                .iter()
+                .rev()
+                .skip(1)
+                .any(|path| path.exists())
+        {
+            self.save_values(&lock.target, &values)
         } else {
             Ok(())
         }
@@ -856,29 +902,47 @@ impl Config {
         F: FnOnce(T) -> V,
     {
         let _guard = self.guard.lock().unwrap();
-        let mut values = self.load_write_config()?;
+        let lock = self.lock_config_for_mutation()?;
+        let mut values = self.load_write_config(&lock.target)?;
         let current: T = values
             .get(key)
             .and_then(|v| serde_yaml::from_value(v.clone()).ok())
             .unwrap_or_default();
         let updated = f(current);
         values.insert(serde_yaml::to_value(key)?, serde_yaml::to_value(updated)?);
-        self.save_values(&values)
+        self.save_values(&lock.target, &values)
     }
 
-    pub(crate) fn update_write_config(
+    pub(crate) fn update_write_config<T>(
         &self,
-        update: impl FnOnce(&mut Mapping) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
+        update: impl FnOnce(&mut Mapping) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
         let _guard = self.guard.lock().unwrap();
-        let mut values = match std::fs::read_to_string(self.write_path()) {
+        let lock = self.lock_config_for_mutation()?;
+        let mut values = match std::fs::read_to_string(&lock.target) {
             Ok(content) => parse_yaml_content(&content)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Mapping::new(),
             Err(error) => return Err(error.into()),
         };
-        update(&mut values)?;
-        self.save_values(&values)?;
-        Ok(())
+        let previous = values.clone();
+        let result = update(&mut values)?;
+        if values != previous {
+            self.save_values(&lock.target, &values)?;
+        }
+        Ok(result)
+    }
+
+    // Prefer the writable snapshot so overlays cannot mask another writer's changes.
+    pub(crate) fn param_for_update<T: for<'de> Deserialize<'de> + Default>(
+        &self,
+        values: &Mapping,
+        key: &str,
+    ) -> T {
+        values
+            .get(key)
+            .and_then(|value| serde_yaml::from_value(value.clone()).ok())
+            .or_else(|| self.get_param(key).ok())
+            .unwrap_or_default()
     }
 
     /// Set a configuration value in the config file (non-secret).
@@ -896,9 +960,10 @@ impl Config {
     /// - There is an error serializing the value
     pub fn set_param<V: Serialize>(&self, key: &str, value: V) -> Result<(), ConfigError> {
         let _guard = self.guard.lock().unwrap();
-        let mut values = self.load_write_config()?;
+        let lock = self.lock_config_for_mutation()?;
+        let mut values = self.load_write_config(&lock.target)?;
         values.insert(serde_yaml::to_value(key)?, serde_yaml::to_value(value)?);
-        self.save_values(&values)
+        self.save_values(&lock.target, &values)
     }
 
     /// Set multiple configuration values in the config file with one read and one write.
@@ -908,11 +973,12 @@ impl Config {
         }
 
         let _guard = self.guard.lock().unwrap();
-        let mut values = self.load_write_config()?;
+        let lock = self.lock_config_for_mutation()?;
+        let mut values = self.load_write_config(&lock.target)?;
         for (key, value) in updates {
             values.insert(serde_yaml::to_value(key)?, serde_yaml::to_value(value)?);
         }
-        self.save_values(&values)
+        self.save_values(&lock.target, &values)
     }
 
     /// Delete a configuration value in the config file.
@@ -929,13 +995,11 @@ impl Config {
     /// - There is an error reading or writing the config file
     /// - There is an error serializing the value
     pub fn delete(&self, key: &str) -> Result<(), ConfigError> {
-        // Lock before reading to prevent race condition.
         let _guard = self.guard.lock().unwrap();
-
-        let mut values = self.load_write_config()?;
+        let lock = self.lock_config_for_mutation()?;
+        let mut values = self.load_write_config(&lock.target)?;
         values.shift_remove(key);
-
-        self.save_values(&values)
+        self.save_values(&lock.target, &values)
     }
 
     /// Get a secret value.
@@ -1883,7 +1947,7 @@ mod tests {
         let mut handles = vec![];
 
         // Initialize with empty values
-        config.save_values(&Default::default())?;
+        config.save_values(config.write_path(), &Default::default())?;
 
         // Spawn 3 threads that will try to write simultaneously
         for i in 0..3 {
@@ -1902,7 +1966,7 @@ mod tests {
                 );
 
                 // Write all values
-                config.save_values(&values)?;
+                config.save_values(config.write_path(), &values)?;
                 Ok(())
             });
             handles.push(handle);
@@ -1954,7 +2018,19 @@ mod tests {
         let secrets_file = NamedTempFile::new().unwrap();
         let config = Config::new_with_file_secrets(&symlink_path, secrets_file.path())?;
 
-        config.set_param("key1", "value1")?;
+        config.update_param::<String, _, _>("key1", |_| {
+            for name in ["config.yaml.lock", "real_config.yaml.lock"] {
+                let lock = OpenOptions::new()
+                    .write(true)
+                    .open(dir.path().join(name))
+                    .unwrap();
+                assert_eq!(
+                    FileExt::try_lock_exclusive(&lock).unwrap_err().kind(),
+                    std::io::ErrorKind::WouldBlock
+                );
+            }
+            "value1"
+        })?;
 
         let meta = std::fs::symlink_metadata(&symlink_path)?;
         assert!(

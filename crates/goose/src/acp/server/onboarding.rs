@@ -388,30 +388,45 @@ fn import_goose_config_extensions(
         return Ok(ImportPairCount::default());
     };
 
-    let mut target_extensions = load_target_extensions(target_config)?;
-    let mut counts = ImportPairCount::default();
-    for (key, value) in source_extensions {
-        if target_extensions.contains_key(key) {
-            counts.skipped += 1;
-            continue;
-        }
-        target_extensions.insert(key.clone(), value.clone());
-        counts.imported += 1;
-    }
-
-    if counts.imported > 0 {
-        target_config.set_param("extensions", target_extensions)?;
-    }
-
-    Ok(counts)
+    merge_imported_extensions(target_config, source_extensions.clone())
 }
 
-fn load_target_extensions(target_config: &Config) -> anyhow::Result<Mapping> {
-    match target_config.get_param::<Mapping>("extensions") {
-        Ok(extensions) => Ok(extensions),
-        Err(crate::config::ConfigError::NotFound(_)) => Ok(Mapping::new()),
-        Err(error) => Err(error.into()),
-    }
+fn merge_imported_extensions(
+    config: &Config,
+    entries: impl IntoIterator<Item = (serde_yaml::Value, serde_yaml::Value)>,
+) -> anyhow::Result<ImportPairCount> {
+    config.update_write_config(|values| {
+        let existing = match config.get_param::<Mapping>("extensions") {
+            Ok(extensions) => extensions,
+            Err(crate::config::ConfigError::NotFound(_)) => Mapping::new(),
+            Err(error) => return Err(error.into()),
+        };
+        let writable = values
+            .get("extensions")
+            .and_then(serde_yaml::Value::as_mapping);
+        let mut additions = Mapping::new();
+        let mut counts = ImportPairCount::default();
+        for (key, value) in entries {
+            if existing.contains_key(&key)
+                || writable.is_some_and(|mapping| mapping.contains_key(&key))
+                || additions.contains_key(&key)
+            {
+                counts.skipped += 1;
+            } else {
+                additions.insert(key, value);
+                counts.imported += 1;
+            }
+        }
+        if counts.imported > 0 {
+            let target = values
+                .entry("extensions".into())
+                .or_insert_with(|| Mapping::new().into())
+                .as_mapping_mut()
+                .ok_or_else(|| anyhow::anyhow!("invalid extensions mapping"))?;
+            target.extend(additions);
+        }
+        Ok(counts)
+    })
 }
 
 fn import_file_secrets(target_config: &Config, source_path: &Path) -> anyhow::Result<u32> {
@@ -488,7 +503,7 @@ fn apply_claude_desktop_candidate(
     enable_imported_extensions: bool,
 ) -> anyhow::Result<ApplyResult> {
     let (servers, mut warnings) = read_claude_servers(source_path)?;
-    let mut target_extensions = load_target_extensions(target_config)?;
+    let mut entries = Vec::new();
     let mut result = ApplyResult::default();
 
     for (name, server) in servers {
@@ -504,11 +519,6 @@ fn apply_claude_desktop_candidate(
         };
 
         let key = serde_yaml::Value::String(name_to_key(&name));
-        if target_extensions.contains_key(&key) {
-            result.skipped.extensions += 1;
-            continue;
-        }
-
         let entry = crate::config::extensions::ExtensionEntry {
             enabled: enable_imported_extensions,
             config: ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
@@ -524,13 +534,12 @@ fn apply_claude_desktop_candidate(
                 available_tools: Vec::new(),
             }),
         };
-        target_extensions.insert(key, serde_yaml::to_value(entry)?);
-        result.imported.extensions += 1;
+        entries.push((key, serde_yaml::to_value(entry)?));
     }
 
-    if result.imported.extensions > 0 {
-        target_config.set_param("extensions", target_extensions)?;
-    }
+    let counts = merge_imported_extensions(target_config, entries)?;
+    result.imported.extensions += counts.imported;
+    result.skipped.extensions += counts.skipped;
 
     result.warnings.extend(warnings);
     if !enable_imported_extensions && result.imported.extensions > 0 {
@@ -687,6 +696,44 @@ extensions:
 
         assert_eq!(result.imported.providers, 0);
         assert!(target_config.get_goose_provider().is_err());
+    }
+
+    #[test]
+    fn extension_imports_merge_without_replacing_existing_keys() -> anyhow::Result<()> {
+        let directory = TempDir::new()?;
+        let inherited = directory.path().join("system.yaml");
+        let writable = directory.path().join("config.yaml");
+        fs::write(&inherited, "extensions: {shared: {cmd: inherited}}\n")?;
+        fs::write(&writable, "extensions: {existing: {cmd: saved}}\n")?;
+        let config = Config::new_with_config_paths(
+            vec![inherited, writable.clone()],
+            directory.path().join("secrets.yaml"),
+        )?;
+
+        let goose_source = serde_yaml::from_str(
+            "extensions: {existing: {cmd: duplicate}, from-goose: {cmd: imported}}",
+        )?;
+        let counts = import_goose_config_extensions(&config, &goose_source)?;
+        assert_eq!((counts.imported, counts.skipped), (1, 1));
+
+        let claude_source = directory.path().join("claude.json");
+        fs::write(
+            &claude_source,
+            r#"{"mcpServers":{"shared":{"command":"duplicate"},"from-claude":{"command":"imported"}}}"#,
+        )?;
+        let result = apply_claude_desktop_candidate(&config, &claude_source, false)?;
+        assert_eq!(
+            (result.imported.extensions, result.skipped.extensions),
+            (1, 1)
+        );
+
+        let saved: serde_yaml::Value = serde_yaml::from_str(&fs::read_to_string(writable)?)?;
+        let extensions = &saved["extensions"];
+        assert_eq!(extensions["existing"]["cmd"].as_str(), Some("saved"));
+        assert_eq!(extensions["from-goose"]["cmd"].as_str(), Some("imported"));
+        assert_eq!(extensions["from-claude"]["cmd"].as_str(), Some("imported"));
+        assert!(extensions.get("shared").is_none());
+        Ok(())
     }
 
     #[cfg(unix)]
