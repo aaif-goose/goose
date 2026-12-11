@@ -151,6 +151,26 @@ pub(crate) enum SecretUpdate<V, R> {
 // Global instance
 static GLOBAL_CONFIG: OnceCell<Config> = OnceCell::new();
 
+/// Test-only global configs, one per pinned root, for callers inside a guard.
+///
+/// A single `OnceCell` cannot serve the test suite: the first test to touch
+/// `Config::global()` fixes the config paths for the whole test binary, so a
+/// test that pins a root afterwards still reads whatever the first one resolved
+/// -- the developer's own `~/.config/goose/config.yaml` when that test happened
+/// to run first.
+///
+/// Only threads holding an `IsolatedPathRoot` use this map. Everyone else keeps
+/// the process-wide instance: a test that resolves the global, awaits, and
+/// resolves it again (session import does exactly that) must see the same config
+/// twice, and handing it a per-root entry because some other thread took a guard
+/// in between would change the answer halfway through the test.
+///
+/// The entries are leaked so a `&'static Config` handed out earlier stays valid
+/// for the rest of the run.
+#[cfg(test)]
+static ISOLATED_CONFIGS: once_cell::sync::Lazy<Mutex<HashMap<PathBuf, &'static Config>>> =
+    once_cell::sync::Lazy::new(|| Mutex::new(HashMap::new()));
+
 #[cfg(test)]
 pub(crate) const TEST_SYSTEM_CONFIG_PATH_ENV: &str = "GOOSE_TEST_SYSTEM_CONFIG_PATH";
 
@@ -424,7 +444,28 @@ impl Config {
     /// This will initialize the configuration with the default path (~/.config/goose/config.yaml)
     /// if it hasn't been initialized yet.
     pub fn global() -> &'static Config {
-        GLOBAL_CONFIG.get_or_init(Config::default)
+        #[cfg(not(test))]
+        {
+            GLOBAL_CONFIG.get_or_init(Config::default)
+        }
+        #[cfg(test)]
+        {
+            // Inside a guard: this test pinned its own root, so build (once) the
+            // config that root describes instead of returning whatever the binary
+            // resolved earlier. Outside a guard: the process-wide instance, so a
+            // consumer that resolves the global twice sees one config.
+            if crate::config::paths::is_isolated() {
+                if let Some(root) = Paths::path_root() {
+                    let mut configs = ISOLATED_CONFIGS
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    return configs
+                        .entry(root)
+                        .or_insert_with(|| Box::leak(Box::new(Config::default())));
+                }
+            }
+            GLOBAL_CONFIG.get_or_init(Config::default)
+        }
     }
 
     /// Create a new configuration instance with custom paths
