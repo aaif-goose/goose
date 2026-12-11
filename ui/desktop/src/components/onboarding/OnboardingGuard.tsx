@@ -8,7 +8,7 @@ import { Button } from '../ui/button';
 import BackButton from '../ui/BackButton';
 import { Input } from '../ui/input';
 import type { ProviderDetails } from '../../types/providers';
-import { toastError } from '../toasts';
+import { toastError } from '../../toasts';
 import { errorMessage } from '../../utils/conversionUtils';
 import ProviderSelector from './ProviderSelector';
 import OnboardingSuccess from './OnboardingSuccess';

@@ -380,7 +380,7 @@ mod tests {
 
         assert_eq!(meta.name, "aimlapi");
         assert_eq!(meta.display_name, "AI/ML API");
-        assert_eq!(meta.default_model, "openai/gpt-5-5");
+        assert!(meta.default_model.is_empty());
         assert!(meta
             .config_keys
             .iter()
