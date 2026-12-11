@@ -3,74 +3,64 @@ interface StoredMessage {
   timestamp: number;
 }
 
-const STORAGE_KEY = 'goose-chat-history';
+export const CHAT_HISTORY_KEY = 'goose-chat-history';
 const MAX_MESSAGES = 500;
 const EXPIRY_DAYS = 30;
 
-export class LocalMessageStorage {
-  private static getStoredMessages(): StoredMessage[] {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (!stored) return [];
+function expiryTime(): number {
+  return Date.now() - EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+}
 
-      const messages = JSON.parse(stored) as StoredMessage[];
-      const now = Date.now();
-      const expiryTime = now - EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+function readStoredMessages(stored: string | null): StoredMessage[] {
+  if (!stored) return [];
 
-      // Filter out expired messages and limit to max count
-      const validMessages = messages
-        .filter((msg) => msg.timestamp > expiryTime)
-        .slice(-MAX_MESSAGES);
-
-      // If we filtered any messages, update storage
-      if (validMessages.length !== messages.length) {
-        this.setStoredMessages(validMessages);
-      }
-
-      return validMessages;
-    } catch (error) {
-      console.error('Error reading message history:', error);
-      return [];
-    }
+  try {
+    const messages = JSON.parse(stored) as StoredMessage[];
+    const cutoff = expiryTime();
+    return messages.filter((msg) => msg.timestamp > cutoff).slice(-MAX_MESSAGES);
+  } catch (error) {
+    console.error('Error reading message history:', error);
+    return [];
   }
+}
 
-  private static setStoredMessages(messages: StoredMessage[]) {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(messages));
-    } catch (error) {
-      console.error('Error saving message history:', error);
-    }
+export function appendStoredMessage(stored: string | null, content: string): string | null {
+  if (!content.trim()) return stored;
+
+  const messages = readStoredMessages(stored);
+  if (messages.at(-1)?.content === content) return stored;
+
+  messages.push({ content, timestamp: Date.now() });
+  return JSON.stringify(messages.slice(-MAX_MESSAGES));
+}
+
+export function pruneStoredMessageHistory(stored: string | null): string | null {
+  return stored ? JSON.stringify(readStoredMessages(stored)) : null;
+}
+
+export class LocalMessageStorage {
+  private static initialized = false;
+  private static messages: StoredMessage[] = [];
+
+  static initialize() {
+    if (this.initialized) return;
+
+    window.electron.subscribeMessageHistory((stored) => {
+      this.messages = readStoredMessages(stored).reverse();
+    });
+    this.initialized = true;
   }
 
   static addMessage(content: string) {
-    if (!content.trim()) return;
-
-    const messages = this.getStoredMessages();
-    const now = Date.now();
-
-    // Don't add duplicate of last message
-    if (messages.length > 0 && messages[messages.length - 1].content === content) {
-      return;
-    }
-
-    messages.push({
-      content,
-      timestamp: now,
-    });
-
-    // Keep only the most recent MAX_MESSAGES
-    const validMessages = messages.slice(-MAX_MESSAGES);
-
-    this.setStoredMessages(validMessages);
+    window.electron.appendMessageHistory(content);
   }
 
   static getRecentMessages(): string[] {
-    return this.getStoredMessages()
-      .map((msg) => msg.content)
-      .reverse(); // Most recent first
+    const cutoff = expiryTime();
+    return this.messages.filter((msg) => msg.timestamp > cutoff).map((msg) => msg.content);
   }
 
   static clearHistory() {
-    localStorage.removeItem(STORAGE_KEY);
+    window.electron.clearMessageHistory();
   }
 }
