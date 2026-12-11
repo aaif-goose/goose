@@ -308,6 +308,60 @@ impl ServerHandler for McpFixtureServer {
     }
 }
 
+/// A check a gated fixture runs on each request before the MCP server sees
+/// it. The first gate that refuses a request answers it with a 401.
+#[derive(Clone)]
+pub enum HeaderGate {
+    /// Refuses requests without this header value.
+    Require { name: &'static str, value: String },
+    /// Refuses requests carrying this header value, with this
+    /// `WWW-Authenticate` challenge if any.
+    Refuse {
+        name: &'static str,
+        value: String,
+        challenge: Option<&'static str>,
+    },
+    /// Refuses every request for this MCP method with this challenge.
+    Challenge {
+        method: &'static str,
+        challenge: &'static str,
+    },
+}
+
+impl HeaderGate {
+    fn refusal(&self, headers: &axum::http::HeaderMap) -> Option<axum::response::Response> {
+        use axum::response::IntoResponse;
+
+        let carries = |name: &str, value: &str| {
+            headers
+                .get(name)
+                .is_some_and(|sent| sent.as_bytes() == value.as_bytes())
+        };
+        let unauthorized = |challenge: Option<&'static str>| {
+            let mut response = axum::http::StatusCode::UNAUTHORIZED.into_response();
+            if let Some(challenge) = challenge {
+                response.headers_mut().insert(
+                    axum::http::header::WWW_AUTHENTICATE,
+                    axum::http::HeaderValue::from_static(challenge),
+                );
+            }
+            response
+        };
+        match self {
+            Self::Require { name, value } if !carries(name, value) => Some(unauthorized(None)),
+            Self::Refuse {
+                name,
+                value,
+                challenge,
+            } if carries(name, value) => Some(unauthorized(*challenge)),
+            Self::Challenge { method, challenge } if carries("mcp-method", method) => {
+                Some(unauthorized(Some(challenge)))
+            }
+            _ => None,
+        }
+    }
+}
+
 pub struct McpFixture {
     pub url: String,
     /// Stateless 2026 HTTP builds a fresh server per request, so this counts
@@ -328,22 +382,40 @@ impl McpFixture {
     }
 
     pub async fn with_max_protocol_version(max_protocol_version: ProtocolVersion) -> Self {
-        Self::serve(max_protocol_version, None).await
+        Self::serve(max_protocol_version, Vec::new()).await
     }
 
     /// A fixture that answers 401 to any request without this header value.
     pub async fn requiring_header(name: &'static str, value: &str) -> Self {
         Self::serve(
             ProtocolVersion::V_2026_07_28,
-            Some((name, value.to_string())),
+            vec![HeaderGate::Require {
+                name,
+                value: value.to_string(),
+            }],
         )
         .await
     }
 
-    async fn serve(
-        max_protocol_version: ProtocolVersion,
-        required_header: Option<(&'static str, String)>,
-    ) -> Self {
+    /// A fixture that answers 401 to any request carrying this header value.
+    pub async fn refusing_header(name: &'static str, value: &str) -> Self {
+        Self::serve(
+            ProtocolVersion::V_2026_07_28,
+            vec![HeaderGate::Refuse {
+                name,
+                value: value.to_string(),
+                challenge: None,
+            }],
+        )
+        .await
+    }
+
+    /// A fixture that runs these gates, in order, on every request.
+    pub async fn gated(gates: Vec<HeaderGate>) -> Self {
+        Self::serve(ProtocolVersion::V_2026_07_28, gates).await
+    }
+
+    async fn serve(max_protocol_version: ProtocolVersion, header_gates: Vec<HeaderGate>) -> Self {
         let requests = Arc::new(AtomicUsize::new(0));
         let service_factory = {
             let requests = Arc::clone(&requests);
@@ -361,20 +433,16 @@ impl McpFixture {
             StreamableHttpServerConfig::default(),
         );
         let mut router = axum::Router::new().nest_service("/mcp", service);
-        if let Some((name, value)) = required_header {
+        if !header_gates.is_empty() {
             router = router.layer(axum::middleware::from_fn(
                 move |request: axum::extract::Request, next: axum::middleware::Next| {
-                    let authorized = request
-                        .headers()
-                        .get(name)
-                        .is_some_and(|sent| sent.as_bytes() == value.as_bytes());
+                    let refusal = header_gates
+                        .iter()
+                        .find_map(|gate| gate.refusal(request.headers()));
                     async move {
-                        if authorized {
-                            next.run(request).await
-                        } else {
-                            axum::response::IntoResponse::into_response(
-                                axum::http::StatusCode::UNAUTHORIZED,
-                            )
+                        match refusal {
+                            Some(refusal) => refusal,
+                            None => next.run(request).await,
                         }
                     }
                 },

@@ -25,6 +25,8 @@ const CALLBACK_TEMPLATE: &str = include_str!("oauth_callback.html");
 const CLIENT_METADATA_URL: &str = "https://goose-docs.ai/oauth/client-metadata.json";
 const DEFAULT_OAUTH_CALLBACK_TIMEOUT_SECS: u64 = 300;
 const OAUTH_CALLBACK_TIMEOUT_ENV: &str = "GOOSE_OAUTH_CALLBACK_TIMEOUT_SECONDS";
+/// Room for the discovery and token requests around the browser callback.
+const AUTHORIZATION_LOCK_MARGIN: Duration = Duration::from_secs(60);
 
 /// Pre-registered OAuth client supplied by a probe script, for servers whose
 /// authorization server supports neither Dynamic Client Registration nor
@@ -139,7 +141,9 @@ async fn wait_for_callback(
     }
 }
 
-pub use crate::agents::extension_runtime::StaticOAuthClientConfig;
+pub use crate::agents::extension_runtime::{
+    RejectedRequest, StaticOAuthClientConfig, StoredCredentialsError,
+};
 
 /// Pre-registered client supplied through the environment, used by tools that
 /// drive the flow without an extension config (`goose mcp-probe`, conformance
@@ -183,11 +187,33 @@ fn configured_client_changed(
     static_client.is_some_and(|client| client.client_id != stored_client_id)
 }
 
-fn resolve_refreshed_granted_scopes(
-    token_scopes: Option<Vec<String>>,
-    previous_granted_scopes: &[String],
+/// Whether the stored grant was obtained for a client or scope set the
+/// extension no longer configures.
+fn configuration_changed(
+    stored: &StoredCredentials,
+    static_client: Option<&StaticOAuthClientConfig>,
+    previous_requested_scopes: Option<&[String]>,
+) -> bool {
+    configured_scopes_changed(
+        static_client,
+        previous_requested_scopes,
+        &stored.granted_scopes,
+    ) || configured_client_changed(static_client, &stored.client_id)
+}
+
+/// The scopes a new authorization keeps from the stored grant, so a step-up
+/// does not lose what was already granted. A grant the configuration no longer
+/// matches keeps none: a removed scope would be requested again, and another
+/// client may not accept them.
+fn scopes_to_keep(
+    stored: Option<&StoredCredentials>,
+    static_client: Option<&StaticOAuthClientConfig>,
+    previous_requested_scopes: Option<&[String]>,
 ) -> Vec<String> {
-    token_scopes.unwrap_or_else(|| previous_granted_scopes.to_vec())
+    stored
+        .filter(|stored| !configuration_changed(stored, static_client, previous_requested_scopes))
+        .map(|stored| stored.granted_scopes.clone())
+        .unwrap_or_default()
 }
 
 const REFRESH_BUFFER_SECS: u64 = 30;
@@ -243,7 +269,7 @@ fn restore_omitted_scopes(
 fn build_authorization_request(
     redirect_uri: String,
     static_client: Option<&StaticOAuthClientConfig>,
-    challenge: Option<String>,
+    challenges: &[String],
     mcp_server_url: &str,
     previously_granted_scopes: &[String],
 ) -> AuthorizationRequest {
@@ -263,139 +289,254 @@ fn build_authorization_request(
         }
     }
 
-    if let Some(challenge) = challenge {
-        // SEP-2350: a re-authorization triggered by a scope challenge requests
-        // the union of previously-granted scopes and the newly challenged
-        // scopes. The fresh AuthorizationManager has no scope memory, so seed
-        // the union from the stored grant.
-        let mut scopes = previously_granted_scopes.to_vec();
-        scopes.extend(
-            static_client
-                .into_iter()
-                .flat_map(|client| client.scopes.iter().cloned()),
-        );
-        if let Ok(base_url) = url::Url::parse(mcp_server_url) {
-            if let Some(challenged) = WWWAuthenticateParams::parse(&challenge, &base_url).scope {
+    let Some(first_challenge) = challenges.first() else {
+        return request;
+    };
+    // SEP-2350: a re-authorization triggered by a scope challenge requests
+    // the union of previously-granted scopes and the newly challenged
+    // scopes. The fresh AuthorizationManager has no scope memory, so seed
+    // the union from the stored grant.
+    let mut scopes = previously_granted_scopes.to_vec();
+    scopes.extend(
+        static_client
+            .into_iter()
+            .flat_map(|client| client.scopes.iter().cloned()),
+    );
+    // rmcp finds the authorization server from a single challenge, so it gets
+    // the first one that points at the resource metadata.
+    let mut metadata_challenge = None;
+    if let Ok(base_url) = url::Url::parse(mcp_server_url) {
+        for challenge in challenges {
+            let params = WWWAuthenticateParams::parse(challenge, &base_url);
+            if let Some(challenged) = params.scope {
                 scopes.extend(challenged.split_whitespace().map(str::to_string));
             }
+            if params.resource_metadata_url.is_some() {
+                metadata_challenge.get_or_insert(challenge);
+            }
         }
-        let mut seen = BTreeSet::new();
-        scopes.retain(|scope| seen.insert(scope.clone()));
-        if !scopes.is_empty() {
-            request = request.with_scopes(scopes);
-        }
-        request = request.with_challenge(challenge);
+    }
+    let mut seen = BTreeSet::new();
+    scopes.retain(|scope| seen.insert(scope.clone()));
+    if !scopes.is_empty() {
+        request = request.with_scopes(scopes);
+    }
+    request.with_challenge(metadata_challenge.unwrap_or(first_challenge).clone())
+}
+
+#[derive(Debug, PartialEq)]
+enum StoredGrantUse {
+    AsIs,
+    Refresh,
+    Reauthorize,
+}
+
+fn stored_access_token(stored: &StoredCredentials) -> Option<&str> {
+    stored
+        .token_response
+        .as_ref()
+        .map(|token| token.access_token().secret().as_str())
+}
+
+/// The scopes a challenge says the request needs. An `insufficient_scope`
+/// refusal demands some even when it names none.
+fn challenge_scope_requirement(challenge: &str, mcp_server_url: &str) -> Option<Vec<String>> {
+    let base_url = url::Url::parse(mcp_server_url).ok()?;
+    let params = WWWAuthenticateParams::parse(challenge, &base_url);
+    let scopes: Vec<String> = params
+        .scope
+        .as_deref()
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    (params.is_insufficient_scope() || !scopes.is_empty()).then_some(scopes)
+}
+
+/// Decides, while holding the authorization lock, whether the grant in the
+/// store can serve this request: it may be one another session saved while
+/// this one waited.
+fn stored_grant_use(
+    stored: &StoredCredentials,
+    static_client: Option<&StaticOAuthClientConfig>,
+    previous_requested_scopes: Option<&[String]>,
+    rejected: Option<&RejectedRequest>,
+    mcp_server_url: &str,
+) -> StoredGrantUse {
+    if configuration_changed(stored, static_client, previous_requested_scopes) {
+        return StoredGrantUse::Reauthorize;
     }
 
-    request
+    if let Some(rejected) = rejected {
+        // The transport already refreshed once before passing the refusal on,
+        // so the stored token cannot be the answer if the server refused it.
+        if rejected
+            .refused_tokens
+            .iter()
+            .any(|token| Some(token.as_str()) == stored_access_token(stored))
+        {
+            return StoredGrantUse::Reauthorize;
+        }
+        let granted = scope_set(&stored.granted_scopes);
+        let uncovered = rejected
+            .challenges
+            .iter()
+            .filter_map(|challenge| challenge_scope_requirement(challenge, mcp_server_url))
+            .any(|required| {
+                required.is_empty()
+                    || !required
+                        .iter()
+                        .all(|scope| granted.contains(scope.as_str()))
+            });
+        if uncovered {
+            return StoredGrantUse::Reauthorize;
+        }
+    }
+
+    if access_token_needs_refresh(stored) {
+        StoredGrantUse::Refresh
+    } else {
+        StoredGrantUse::AsIs
+    }
 }
 
+/// Whether a refresh failed because the authorization server is unreachable or
+/// failing, rather than refusing this client or request.
+///
+/// rmcp reports every failure except `invalid_grant` as `TokenRefreshFailed`
+/// with oauth2's message, which drops the HTTP status. A deleted client
+/// (`invalid_client`) is among them and only a new authorization recovers it,
+/// so only messages known to mean a server failure count; anything else keeps
+/// re-authorizing.
+fn is_transient_refresh_failure(error: &AuthError) -> bool {
+    const SERVER_FAILURES: [&str; 5] = [
+        "Request failed",
+        "Failed to parse server response",
+        "Other error: server returned empty error response",
+        "Server returned error response: temporarily_unavailable",
+        "Server returned error response: server_error",
+    ];
+    let AuthError::TokenRefreshFailed(message) = error else {
+        return false;
+    };
+    SERVER_FAILURES
+        .iter()
+        .any(|failure| message.starts_with(failure))
+}
+
+/// Builds a manager over the stored grant, refreshing it when needed. Returns
+/// `None` when the grant cannot be used and a new authorization is required,
+/// and an error when the authorization server is failing.
+async fn reuse_stored_grant(
+    mcp_server_url: &str,
+    name: &str,
+    static_client: Option<&StaticOAuthClientConfig>,
+    credentials: &GooseCredentialStore,
+    stored: &StoredCredentials,
+    stored_use: StoredGrantUse,
+) -> Result<Option<AuthorizationManager>, anyhow::Error> {
+    if stored_use == StoredGrantUse::Reauthorize {
+        return Ok(None);
+    }
+
+    let mut auth_manager = AuthorizationManager::new(mcp_server_url).await?;
+    auth_manager.set_credential_store(credentials.clone());
+    if !auth_manager.initialize_from_store().await? {
+        return Ok(None);
+    }
+    // initialize_from_store configures the client from the stored client_id
+    // alone; a confidential client must present its secret at the token
+    // endpoint for the refresh to succeed.
+    configure_static_client(&mut auth_manager, static_client, mcp_server_url)?;
+    if stored_use == StoredGrantUse::AsIs {
+        return Ok(Some(auth_manager));
+    }
+
+    let mut token_response = match auth_manager.refresh_token().await {
+        Ok(token_response) => token_response,
+        // Keep the credentials and fail this attempt: a browser login could not
+        // finish either, since its code exchange uses the same token endpoint.
+        Err(e) if is_transient_refresh_failure(&e) => {
+            return Err(StoredCredentialsError::AuthorizationServerFailing(Box::new(e)).into());
+        }
+        Err(e) => {
+            warn!("[OAuth:{}] Token refresh failed: {}", name, e);
+            return Ok(None);
+        }
+    };
+    if let Some(client) = static_client {
+        credentials.record_missing_requested_scopes(client.scopes.clone())?;
+    }
+    if !restore_omitted_scopes(&mut token_response, &stored.granted_scopes) {
+        return Ok(Some(auth_manager));
+    }
+
+    credentials.replace_token_response(token_response.clone())?;
+    let mut oauth_state = OAuthState::new(mcp_server_url, None).await?;
+    oauth_state
+        .set_credentials(&stored.client_id, token_response)
+        .await?;
+    let mut restored_manager = oauth_state
+        .into_authorization_manager()
+        .ok_or_else(|| anyhow::anyhow!("Failed to restore OAuth authorization manager"))?;
+    configure_static_client(&mut restored_manager, static_client, mcp_server_url)?;
+    restored_manager.set_credential_store(credentials.clone());
+    Ok(Some(restored_manager))
+}
+
+/// Authorizes an MCP connection. Without `rejected`, only the stored grant is
+/// used (refreshed if needed) and no browser is opened. With it, a grant
+/// another session stored while this one waited is reused when it answers the
+/// refusal; otherwise the browser authorization flow runs. A refresh that fails
+/// because the authorization server is failing never opens the browser.
 pub async fn oauth_flow(
-    mcp_server_url: &String,
-    name: &String,
+    mcp_server_url: &str,
+    name: &str,
     static_client: Option<&StaticOAuthClientConfig>,
-) -> Result<AuthorizationManager, anyhow::Error> {
-    oauth_flow_with_challenge(mcp_server_url, name, static_client, None).await
-}
-
-pub async fn oauth_flow_with_challenge(
-    mcp_server_url: &String,
-    name: &String,
-    static_client: Option<&StaticOAuthClientConfig>,
-    challenge: Option<String>,
+    rejected: Option<RejectedRequest>,
 ) -> Result<AuthorizationManager, anyhow::Error> {
     let env_client = env_static_oauth_client();
     let static_client = static_client.or(env_client.as_ref());
-    let credential_store = GooseCredentialStore::new(name.clone());
-    let mut auth_manager = AuthorizationManager::new(mcp_server_url).await?;
-    auth_manager.set_credential_store(credential_store.clone());
-
+    let credential_store = GooseCredentialStore::new(name.to_string());
+    // One flow per extension at a time, across every goose process: waiters
+    // reuse the grant the first one stores instead of each opening a browser.
+    // A holder may be waiting on the browser callback, so wait at least as long.
+    let _authorization_lock = credential_store
+        .lock_authorization(oauth_callback_timeout() + AUTHORIZATION_LOCK_MARGIN)
+        .await?;
     let stored_credentials = credential_store.load().await?;
     let previous_requested_scopes = credential_store.load_requested_scopes()?;
-    let previously_granted_scopes = stored_credentials
-        .as_ref()
-        .map(|stored| stored.granted_scopes.clone())
-        .unwrap_or_default();
+    let previously_granted_scopes = scopes_to_keep(
+        stored_credentials.as_ref(),
+        static_client,
+        previous_requested_scopes.as_deref(),
+    );
 
-    // With a challenge in hand (e.g. a 403 insufficient_scope after a
-    // previously successful authorization), a refresh cannot satisfy the new
-    // scope requirement: skip straight to a full re-authorization that
-    // requests the union of scopes.
-    if auth_manager.initialize_from_store().await? && challenge.is_none() {
-        let stored_credentials = stored_credentials
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("OAuth credentials disappeared during startup"))?;
-        let previous_granted_scopes = stored_credentials.granted_scopes.as_slice();
-        let scopes_changed = configured_scopes_changed(
+    if let Some(stored) = stored_credentials.as_ref() {
+        let stored_use = stored_grant_use(
+            stored,
             static_client,
             previous_requested_scopes.as_deref(),
-            previous_granted_scopes,
+            rejected.as_ref(),
+            mcp_server_url,
         );
-        let client_changed =
-            configured_client_changed(static_client, &stored_credentials.client_id);
-
-        if !scopes_changed && !client_changed {
-            // initialize_from_store configures the client from the stored
-            // client_id alone; a confidential client must present its secret
-            // at the token endpoint for the refresh to succeed.
-            configure_static_client(&mut auth_manager, static_client, mcp_server_url)?;
-            if !access_token_needs_refresh(stored_credentials) {
-                return Ok(auth_manager);
-            }
-            match auth_manager.refresh_token().await {
-                Ok(mut token_response) => {
-                    let restored_omitted_scopes =
-                        restore_omitted_scopes(&mut token_response, previous_granted_scopes);
-                    let mut refreshed_credentials =
-                        credential_store.load().await?.ok_or_else(|| {
-                            anyhow::anyhow!("OAuth refresh did not persist credentials")
-                        })?;
-                    let refreshed_client_id = refreshed_credentials.client_id.clone();
-                    refreshed_credentials.token_response = Some(token_response.clone());
-                    refreshed_credentials.granted_scopes = resolve_refreshed_granted_scopes(
-                        token_response
-                            .scopes()
-                            .map(|scopes| scopes.iter().map(|scope| scope.to_string()).collect()),
-                        previous_granted_scopes,
-                    );
-                    let requested_scopes = static_client
-                        .map(|client| client.scopes.clone())
-                        .or(previous_requested_scopes);
-                    credential_store
-                        .save_with_requested_scopes(refreshed_credentials, requested_scopes)?;
-
-                    if restored_omitted_scopes {
-                        let mut oauth_state = OAuthState::new(mcp_server_url, None).await?;
-                        oauth_state
-                            .set_credentials(&refreshed_client_id, token_response)
-                            .await?;
-                        let mut restored_manager =
-                            oauth_state.into_authorization_manager().ok_or_else(|| {
-                                anyhow::anyhow!("Failed to restore OAuth authorization manager")
-                            })?;
-                        configure_static_client(
-                            &mut restored_manager,
-                            static_client,
-                            mcp_server_url,
-                        )?;
-                        restored_manager.set_credential_store(credential_store);
-                        return Ok(restored_manager);
-                    }
-                    return Ok(auth_manager);
-                }
-                Err(e) => {
-                    warn!(
-                        "[OAuth:{}] Token refresh failed: {} - clearing stored credentials and falling back to browser auth",
-                        name, e
-                    );
-                }
-            }
-        }
-
-        if let Err(e) = credential_store.clear().await {
-            warn!("[OAuth:{}] error clearing bad credentials: {}", name, e);
+        if let Some(manager) = reuse_stored_grant(
+            mcp_server_url,
+            name,
+            static_client,
+            &credential_store,
+            stored,
+            stored_use,
+        )
+        .await?
+        {
+            return Ok(manager);
         }
     }
+
+    let Some(RejectedRequest { challenges, .. }) = rejected else {
+        return Err(StoredCredentialsError::NeedAuthorization.into());
+    };
 
     let (callback_sender, callback_receiver) = oneshot::channel::<String>();
     let app_state = AppState {
@@ -443,7 +584,7 @@ pub async fn oauth_flow_with_challenge(
         .start_authorization(build_authorization_request(
             redirect_uri.clone(),
             static_client,
-            challenge,
+            &challenges,
             mcp_server_url,
             &previously_granted_scopes,
         ))
@@ -485,20 +626,22 @@ pub async fn oauth_flow_with_challenge(
         Some(scopes) => scopes.iter().map(|scope| scope.to_string()).collect(),
         None => auth_manager.get_current_scopes().await,
     };
-    credential_store.save_with_requested_scopes(
-        StoredCredentials::new(
-            client_id,
-            token_response,
-            granted_scopes,
-            Some(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|duration| duration.as_secs())
-                    .unwrap_or(0),
+    credential_store
+        .save_new_grant(
+            StoredCredentials::new(
+                client_id,
+                token_response,
+                granted_scopes,
+                Some(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|duration| duration.as_secs())
+                        .unwrap_or(0),
+                ),
             ),
-        ),
-        static_client.map(|client| client.scopes.clone()),
-    )?;
+            static_client.map(|client| client.scopes.clone()),
+        )
+        .await?;
 
     auth_manager.set_credential_store(credential_store);
 
@@ -663,6 +806,49 @@ mod tests {
     }
 
     #[test]
+    fn a_new_authorization_keeps_granted_scopes_only_while_the_configuration_matches() {
+        let static_client = StaticOAuthClientConfig {
+            client_id: "registered-client".to_string(),
+            client_secret: None,
+            scopes: vec!["scope.read".to_string()],
+        };
+        let stored = StoredCredentials::new(
+            "registered-client".to_string(),
+            None,
+            vec!["scope.read".to_string(), "scope.write".to_string()],
+            None,
+        );
+        let requested_before = |scopes: &[&str]| -> Vec<String> {
+            scopes.iter().map(|scope| scope.to_string()).collect()
+        };
+
+        assert_eq!(
+            scopes_to_keep(
+                Some(&stored),
+                Some(&static_client),
+                Some(&requested_before(&["scope.read"])),
+            ),
+            ["scope.read", "scope.write"]
+        );
+        assert!(scopes_to_keep(
+            Some(&stored),
+            Some(&static_client),
+            Some(&requested_before(&["scope.read", "scope.write"])),
+        )
+        .is_empty());
+        let other_client = StaticOAuthClientConfig {
+            client_id: "other-client".to_string(),
+            ..static_client.clone()
+        };
+        assert!(scopes_to_keep(
+            Some(&stored),
+            Some(&other_client),
+            Some(&requested_before(&["scope.read"])),
+        )
+        .is_empty());
+    }
+
+    #[test]
     fn removing_static_client_configuration_requires_reauthorization() {
         assert!(configured_scopes_changed(
             None,
@@ -688,7 +874,6 @@ mod tests {
             VendorExtraTokenFields::default(),
         );
 
-        assert_eq!(resolve_refreshed_granted_scopes(None, &previous), previous);
         assert!(restore_omitted_scopes(&mut token_response, &previous));
         assert_eq!(
             token_response
@@ -700,10 +885,6 @@ mod tests {
             vec!["scope.read"]
         );
         assert!(!restore_omitted_scopes(&mut token_response, &previous));
-        assert_eq!(
-            resolve_refreshed_granted_scopes(Some(vec!["scope.other".to_string()]), &previous),
-            vec!["scope.other"]
-        );
     }
 
     #[test]
@@ -711,7 +892,7 @@ mod tests {
         let request = build_authorization_request(
             "http://127.0.0.1:1234/oauth_callback".to_string(),
             None,
-            None,
+            &[],
             "https://mcp.example",
             &[],
         );
@@ -736,7 +917,7 @@ mod tests {
         let request = build_authorization_request(
             "http://127.0.0.1:1234/oauth_callback".to_string(),
             Some(&static_client),
-            None,
+            &[],
             "https://mcp.example",
             &[],
         );
@@ -758,7 +939,7 @@ mod tests {
         let request = build_authorization_request(
             "http://127.0.0.1:1234/oauth_callback".to_string(),
             Some(&static_client),
-            None,
+            &[],
             "https://mcp.example",
             &[],
         );
@@ -774,9 +955,7 @@ mod tests {
         let request = build_authorization_request(
             "http://127.0.0.1:1234/oauth_callback".to_string(),
             None,
-            Some(
-                r#"Bearer error="insufficient_scope", scope="scope.write scope.admin""#.to_string(),
-            ),
+            &[r#"Bearer error="insufficient_scope", scope="scope.write scope.admin""#.to_string()],
             "https://mcp.example",
             &["scope.read".to_string(), "scope.write".to_string()],
         );
@@ -786,6 +965,23 @@ mod tests {
             vec!["scope.read", "scope.write", "scope.admin"]
         );
         assert!(request.challenge.is_some());
+    }
+
+    #[test]
+    fn challenge_request_asks_for_the_scopes_of_every_challenge() {
+        let refusal = r#"Bearer error="invalid_token""#.to_string();
+        let anonymous = r#"Bearer resource_metadata="/meta", scope="files:write""#.to_string();
+
+        let request = build_authorization_request(
+            "http://127.0.0.1:1234/oauth_callback".to_string(),
+            None,
+            &[refusal, anonymous.clone()],
+            "https://mcp.example",
+            &["scope.read".to_string()],
+        );
+
+        assert_eq!(request.scopes, vec!["scope.read", "files:write"]);
+        assert_eq!(request.challenge, Some(anonymous));
     }
 
     #[test]
@@ -799,7 +995,7 @@ mod tests {
         let request = build_authorization_request(
             "http://127.0.0.1:1234/oauth_callback".to_string(),
             Some(&static_client),
-            Some(r#"Bearer error="insufficient_scope", scope="scope.write""#.to_string()),
+            &[r#"Bearer error="insufficient_scope", scope="scope.write""#.to_string()],
             "https://mcp.example",
             &[],
         );
@@ -844,6 +1040,257 @@ mod tests {
             access_token_needs_refresh(&expired),
             "an expired token must still take the refresh path"
         );
+    }
+
+    fn stored_grant(
+        access_token: &str,
+        granted_scopes: &[&str],
+        received_at: u64,
+    ) -> StoredCredentials {
+        let token_response: OAuthTokenResponse = serde_json::from_value(serde_json::json!({
+            "access_token": access_token,
+            "refresh_token": "refresh",
+            "token_type": "bearer",
+            "expires_in": 3600,
+        }))
+        .unwrap();
+        StoredCredentials::new(
+            "client-id".to_string(),
+            Some(token_response),
+            granted_scopes
+                .iter()
+                .map(|scope| scope.to_string())
+                .collect(),
+            Some(received_at),
+        )
+    }
+
+    fn now() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    fn refused(challenges: &[&str], refused_tokens: &[&str]) -> RejectedRequest {
+        RejectedRequest {
+            challenges: challenges
+                .iter()
+                .map(|challenge| challenge.to_string())
+                .collect(),
+            refused_tokens: refused_tokens
+                .iter()
+                .map(|token| token.to_string())
+                .collect(),
+        }
+    }
+
+    fn grant_use(stored: &StoredCredentials, rejected: Option<&RejectedRequest>) -> StoredGrantUse {
+        stored_grant_use(stored, None, None, rejected, "https://mcp.example")
+    }
+
+    #[test]
+    fn stored_grant_is_used_as_is_until_it_needs_a_refresh() {
+        assert_eq!(
+            grant_use(&stored_grant("t1", &[], now()), None),
+            StoredGrantUse::AsIs
+        );
+        assert_eq!(
+            grant_use(&stored_grant("t1", &[], now() - 3600), None),
+            StoredGrantUse::Refresh
+        );
+    }
+
+    #[test]
+    fn refused_token_still_in_the_store_needs_a_new_authorization() {
+        let stored = stored_grant("t1", &[], now());
+        let rejected = refused(&[r#"Bearer error="invalid_token""#], &["t1"]);
+
+        assert_eq!(
+            grant_use(&stored, Some(&rejected)),
+            StoredGrantUse::Reauthorize
+        );
+    }
+
+    #[test]
+    fn grant_saved_by_another_session_answers_a_refused_token() {
+        let stored = stored_grant("t2", &[], now());
+        let rejected = refused(&[r#"Bearer error="invalid_token""#], &["t1"]);
+
+        assert_eq!(grant_use(&stored, Some(&rejected)), StoredGrantUse::AsIs);
+    }
+
+    #[test]
+    fn stored_token_refused_by_an_earlier_request_needs_a_new_authorization() {
+        let stored = stored_grant("t2", &[], now());
+        let rejected = refused(&[r#"Bearer error="invalid_token""#], &["t2", "t1"]);
+
+        assert_eq!(
+            grant_use(&stored, Some(&rejected)),
+            StoredGrantUse::Reauthorize
+        );
+    }
+
+    #[test]
+    fn grant_saved_while_waiting_answers_an_unauthenticated_request() {
+        let stored = stored_grant("t2", &[], now());
+        let rejected = refused(&[r#"Bearer resource_metadata="/meta""#], &[]);
+
+        assert_eq!(grant_use(&stored, Some(&rejected)), StoredGrantUse::AsIs);
+    }
+
+    #[test]
+    fn insufficient_scope_reuses_a_stored_grant_only_when_it_covers_the_scope() {
+        let rejected = refused(
+            &[r#"Bearer error="insufficient_scope", scope="scope.write""#],
+            &["t1"],
+        );
+        let covering = stored_grant("t2", &["scope.read", "scope.write"], now());
+        let narrower = stored_grant("t2", &["scope.read"], now());
+        let unscoped = refused(&[r#"Bearer error="insufficient_scope""#], &["t1"]);
+
+        assert_eq!(grant_use(&covering, Some(&rejected)), StoredGrantUse::AsIs);
+        assert_eq!(
+            grant_use(&narrower, Some(&rejected)),
+            StoredGrantUse::Reauthorize
+        );
+        assert_eq!(
+            grant_use(&covering, Some(&unscoped)),
+            StoredGrantUse::Reauthorize
+        );
+    }
+
+    #[test]
+    fn scopes_a_challenge_advertises_without_an_error_code_must_be_covered() {
+        let rejected = refused(&[r#"Bearer scope="scope.write""#], &[]);
+        let covering = stored_grant("t2", &["scope.read", "scope.write"], now());
+        let narrower = stored_grant("t2", &["scope.read"], now());
+
+        assert_eq!(grant_use(&covering, Some(&rejected)), StoredGrantUse::AsIs);
+        assert_eq!(
+            grant_use(&narrower, Some(&rejected)),
+            StoredGrantUse::Reauthorize
+        );
+    }
+
+    #[test]
+    fn scopes_any_challenge_names_must_be_covered() {
+        let rejected = refused(
+            &[
+                r#"Bearer error="invalid_token""#,
+                r#"Bearer scope="scope.write""#,
+            ],
+            &[],
+        );
+        let covering = stored_grant("t2", &["scope.read", "scope.write"], now());
+        let narrower = stored_grant("t2", &["scope.read"], now());
+
+        assert_eq!(grant_use(&covering, Some(&rejected)), StoredGrantUse::AsIs);
+        assert_eq!(
+            grant_use(&narrower, Some(&rejected)),
+            StoredGrantUse::Reauthorize
+        );
+    }
+
+    #[test]
+    fn changed_client_configuration_needs_a_new_authorization() {
+        let static_client = StaticOAuthClientConfig {
+            client_id: "other-client".to_string(),
+            client_secret: None,
+            scopes: vec![],
+        };
+
+        assert_eq!(
+            stored_grant_use(
+                &stored_grant("t1", &[], now()),
+                Some(&static_client),
+                None,
+                None,
+                "https://mcp.example",
+            ),
+            StoredGrantUse::Reauthorize
+        );
+    }
+
+    async fn refresh_error_from(authorization_server: &str) -> AuthError {
+        use rmcp::transport::auth::{AuthorizationMetadata, InMemoryCredentialStore};
+
+        let store = InMemoryCredentialStore::new();
+        store
+            .save(stored_grant("access", &[], now()))
+            .await
+            .unwrap();
+        let mut manager = AuthorizationManager::new(authorization_server)
+            .await
+            .unwrap();
+        manager.with_client(reqwest::Client::new()).unwrap();
+        let mut metadata = AuthorizationMetadata::default();
+        metadata.authorization_endpoint = format!("{authorization_server}/authorize");
+        metadata.token_endpoint = format!("{authorization_server}/token");
+        manager.set_metadata(metadata);
+        manager.configure_client_id("client-id").unwrap();
+        manager.set_credential_store(store);
+        manager.refresh_token().await.unwrap_err()
+    }
+
+    // Runs the real rmcp + oauth2 stack, so a change in how either words these
+    // failures fails here instead of silently changing which ones re-authorize.
+    #[tokio::test]
+    async fn only_a_failing_authorization_server_makes_a_refresh_failure_transient() {
+        use serde_json::json;
+        use wiremock::{matchers::path, Mock, MockServer, ResponseTemplate};
+
+        let cases = [
+            (
+                "unavailable",
+                ResponseTemplate::new(503)
+                    .set_body_json(json!({ "error": "temporarily_unavailable" })),
+                true,
+            ),
+            (
+                "server error",
+                ResponseTemplate::new(500)
+                    .set_body_json(json!({ "error": "server_error", "error_description": "down" })),
+                true,
+            ),
+            (
+                "proxy error page",
+                ResponseTemplate::new(502).set_body_string("<html>Bad Gateway</html>"),
+                true,
+            ),
+            ("empty error body", ResponseTemplate::new(503), true),
+            (
+                "deleted client",
+                ResponseTemplate::new(401).set_body_json(json!({ "error": "invalid_client" })),
+                false,
+            ),
+            (
+                "unsupported scope",
+                ResponseTemplate::new(400).set_body_json(json!({ "error": "invalid_scope" })),
+                false,
+            ),
+            (
+                "revoked grant",
+                ResponseTemplate::new(400).set_body_json(json!({ "error": "invalid_grant" })),
+                false,
+            ),
+        ];
+        for (case, response, transient) in cases {
+            let server = MockServer::start().await;
+            Mock::given(path("/token"))
+                .respond_with(response)
+                .mount(&server)
+                .await;
+            let error = refresh_error_from(&server.uri()).await;
+            assert_eq!(
+                is_transient_refresh_failure(&error),
+                transient,
+                "{case}: {error}"
+            );
+        }
+
+        let unreachable = refresh_error_from("http://127.0.0.1:1").await;
+        assert!(is_transient_refresh_failure(&unreachable), "{unreachable}");
     }
 
     #[tokio::test]
