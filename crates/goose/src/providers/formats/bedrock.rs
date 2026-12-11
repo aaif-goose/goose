@@ -1083,14 +1083,29 @@ mod tests {
 
     #[test]
     fn test_to_bedrock_tool_result_document_name_uses_allowed_characters() -> Result<()> {
-        let content = ContentBlock::embedded_text("file:///work/my_notes.md", "notes");
-        let result =
-            to_bedrock_tool_result_content_block("tooluse_kZJMlvQmRJ6eAyJE5GIl7Q", content, true)?;
+        // Bedrock rejects the names main builds for these files with a ValidationException.
+        for (uri, expected) in [
+            (
+                "file:///work/my%20notes.md",
+                "tooluse-kZJMlvQmRJ6eAyJE5GIl7Q-my-20notes",
+            ),
+            (
+                "file:///work/\u{d68c}\u{c758}\u{b85d}.md",
+                "tooluse-kZJMlvQmRJ6eAyJE5GIl7Q----",
+            ),
+        ] {
+            let content = ContentBlock::embedded_text(uri, "notes");
+            let result = to_bedrock_tool_result_content_block(
+                "tooluse_kZJMlvQmRJ6eAyJE5GIl7Q",
+                content,
+                true,
+            )?;
 
-        let bedrock::ToolResultContentBlock::Document(document) = result else {
-            panic!("expected document");
-        };
-        assert_eq!(document.name(), "tooluse-kZJMlvQmRJ6eAyJE5GIl7Q-my-notes");
+            let bedrock::ToolResultContentBlock::Document(document) = result else {
+                panic!("expected document");
+            };
+            assert_eq!(document.name(), expected);
+        }
 
         Ok(())
     }
