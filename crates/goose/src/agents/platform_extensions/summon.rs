@@ -501,7 +501,7 @@ impl SummonClient {
                 },
                 "model": {
                     "type": "string",
-                    "description": "Override model."
+                    "description": "Override model. Must be a model served by the resolved provider."
                 },
                 "temperature": {
                     "type": "number",
@@ -1307,6 +1307,7 @@ impl SummonClient {
         session: &crate::session::Session,
         provider_name: &str,
         provider_default_model: Option<&str>,
+        provider_known_models: &[&str],
     ) -> Result<oi_kit_providers::model::ModelConfig, anyhow::Error> {
         let env_model = std::env::var("GOOSE_SUBAGENT_MODEL").ok();
         let env_provider = std::env::var("GOOSE_SUBAGENT_PROVIDER").ok();
@@ -1322,40 +1323,43 @@ impl SummonClient {
             .and_then(serde_json::Value::as_str);
         let matches_provider =
             |candidate: Option<&str>| candidate.is_none() || candidate == Some(provider_name);
-        let model = recipe_settings
+        let (model, from_params) = recipe_settings
             .and_then(|settings| settings.goose_model.clone())
             .filter(|_| {
                 matches_provider(
                     recipe_settings.and_then(|settings| settings.goose_provider.as_deref()),
                 )
             })
+            .map(|model| (model, false))
             .or_else(|| {
                 env_model
                     .clone()
                     .filter(|_| matches_provider(env_provider.as_deref()))
+                    .map(|model| (model, false))
             })
             .or_else(|| {
                 params
                     .model
                     .clone()
                     .filter(|_| matches_provider(params.provider.as_deref()))
+                    .map(|model| (model, true))
             })
             .or_else(|| {
                 configured_model
                     .filter(|_| matches_provider(configured_provider))
-                    .map(str::to_string)
+                    .map(|model| (model.to_string(), false))
             })
             .or_else(|| {
                 session
                     .model_config
                     .as_ref()
                     .filter(|_| matches_provider(session.provider_name.as_deref()))
-                    .map(|config| config.model_name.clone())
+                    .map(|config| (config.model_name.clone(), false))
             })
             .or_else(|| {
                 provider_default_model
                     .filter(|model| !model.is_empty())
-                    .map(str::to_string)
+                    .map(|model| (model.to_string(), false))
             })
             .ok_or_else(|| {
                 anyhow::anyhow!(
@@ -1363,6 +1367,28 @@ impl SummonClient {
                     provider_name
                 )
             })?;
+
+        if from_params && !provider_known_models.is_empty() {
+            let is_known = provider_known_models.contains(&model.as_str())
+                || (provider_name != oi_kit_providers::azure_foundry::AZURE_FOUNDRY_PROVIDER_NAME
+                    && {
+                        let candidate_model =
+                            oi_kit_providers::model::ModelConfig::new(&model).model_name;
+                        provider_known_models.iter().any(|known| {
+                            *known == candidate_model
+                                || oi_kit_providers::model::ModelConfig::new(known).model_name
+                                    == candidate_model
+                        })
+                    });
+            if !is_known {
+                anyhow::bail!(
+                    "Model '{}' is not served by provider '{}'. Available models: {}",
+                    model,
+                    provider_name,
+                    provider_known_models.join(", ")
+                );
+            }
+        }
 
         let parent = session.model_config.as_ref();
         let mut model_config = if parent.is_some_and(|config| {
@@ -1420,12 +1446,22 @@ impl SummonClient {
             .as_ref()
             .ok()
             .map(|entry| entry.metadata().default_model.as_str());
+        // Providers with dynamic inventory refresh (e.g. Ollama's static known_models vs
+        // /api/tags) or non-exhaustive static metadata (e.g. Bedrock's bare aliases,
+        // inference profiles, and ARNs) pass through; exhaustive static providers still
+        // validate against known_models.
+        let provider_known_models = provider_entry
+            .as_ref()
+            .ok()
+            .map(validation_known_models)
+            .unwrap_or_default();
         let model_config = self.resolve_model_config(
             params,
             recipe,
             session,
             &provider_name,
             provider_default_model,
+            &provider_known_models,
         )?;
         Ok((provider_name, model_config))
     }
@@ -1436,6 +1472,19 @@ impl SummonClient {
             .or_else(|| recipe.settings.as_ref().and_then(|s| s.max_turns))
             .or_else(|| config.get_param::<usize>("GOOSE_SUBAGENT_MAX_TURNS").ok())
             .unwrap_or_else(|| config.default_max_turns() as usize)
+    }
+}
+
+fn validation_known_models(entry: &providers::provider_registry::ProviderEntry) -> Vec<&str> {
+    if entry.supports_inventory_refresh() || entry.non_exhaustive_known_models() {
+        Vec::new()
+    } else {
+        entry
+            .metadata()
+            .known_models
+            .iter()
+            .map(|model| model.name.as_str())
+            .collect()
     }
 }
 
@@ -1621,12 +1670,11 @@ mod tests {
             )
             .await
             .unwrap();
+        let model = oi_kit_providers::openai::OPEN_AI_DEFAULT_MODEL;
         manager
             .update(&parent.id)
             .provider_name("openai")
-            .model_config(
-                oi_kit_providers::model::ModelConfig::new("test-model").with_cache_ttl("1h"),
-            )
+            .model_config(oi_kit_providers::model::ModelConfig::new(model).with_cache_ttl("1h"))
             .apply()
             .await
             .unwrap();
@@ -1635,7 +1683,7 @@ mod tests {
         let args = serde_json::json!({
             "instructions": "Review the change",
             "provider": "openai",
-            "model": "test-model",
+            "model": model,
             "extensions": [],
             "working_dir": "child",
             "max_turns": 3
@@ -1673,10 +1721,7 @@ mod tests {
         assert_eq!(child.parent_session_id.as_deref(), Some(parent.id.as_str()));
         assert_eq!(child.working_dir, child_dir.canonicalize().unwrap());
         assert_eq!(child.provider_name.as_deref(), Some("openai"));
-        assert_eq!(
-            child.model_config.as_ref().unwrap().model_name,
-            "test-model"
-        );
+        assert_eq!(child.model_config.as_ref().unwrap().model_name, model);
         assert_eq!(
             child.model_config.as_ref().unwrap().cache_ttl().as_deref(),
             Some("5m")
@@ -2655,6 +2700,7 @@ You review code."#;
                 &session_with(parent),
                 PROVIDER,
                 None,
+                &[],
             )
             .expect("resolve_model_config")
     }
@@ -2785,6 +2831,7 @@ You review code."#;
                 &session_with(parent_config()),
                 PROVIDER,
                 None,
+                &[],
             )
             .expect("resolve_model_config");
         assert_eq!(
@@ -2817,6 +2864,7 @@ You review code."#;
                 &session_with(parent_config()),
                 PROVIDER,
                 None,
+                &[],
             )
             .expect("resolve_model_config");
         assert_eq!(
@@ -2979,11 +3027,915 @@ You review code."#;
                 &session,
                 "lmstudio",
                 Some(&default_model),
+                &[],
             )
             .unwrap_err();
 
         assert!(error
             .to_string()
             .contains("No model configured for provider 'lmstudio'"));
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_model_config_accepts_declared_model_override() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            model: Some(OVERRIDE_MODEL.to_string()),
+            ..Default::default()
+        };
+        let result = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                PROVIDER,
+                None,
+                &[PARENT_MODEL, OVERRIDE_MODEL],
+            )
+            .expect("declared model override should be accepted");
+
+        assert_eq!(result.model_name, OVERRIDE_MODEL);
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_model_config_rejects_undeclared_model_override() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            model: Some("gpt-5.2".to_string()),
+            ..Default::default()
+        };
+        let error = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                PROVIDER,
+                None,
+                &[PARENT_MODEL, OVERRIDE_MODEL],
+            )
+            .unwrap_err();
+        let message = error.to_string();
+
+        assert!(message.contains("gpt-5.2"), "missing model name: {message}");
+        assert!(message.contains(PROVIDER), "missing provider: {message}");
+        assert!(
+            message.contains(PARENT_MODEL) && message.contains(OVERRIDE_MODEL),
+            "missing served models list: {message}"
+        );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_model_config_allows_arbitrary_override_when_known_models_empty() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            model: Some("custom-local-model".to_string()),
+            ..Default::default()
+        };
+        let result = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                "lmstudio",
+                None,
+                &[],
+            )
+            .expect("empty known_models should allow arbitrary model override");
+
+        assert_eq!(result.model_name, "custom-local-model");
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_model_config_does_not_validate_non_params_model() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", Some("custom-env-model")),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            model: Some("undeclared-params-model".to_string()),
+            ..Default::default()
+        };
+        let result = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                PROVIDER,
+                None,
+                &[PARENT_MODEL, OVERRIDE_MODEL],
+            )
+            .expect("higher-priority env model should bypass params validation");
+
+        assert_eq!(result.model_name, "custom-env-model");
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_provider_config_rejects_undeclared_model_override() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            provider: Some("chatgpt_codex".to_string()),
+            model: Some("not-a-codex-model".to_string()),
+            ..Default::default()
+        };
+        let error = client
+            .resolve_provider_config(&params, &empty_recipe(), &session_with(parent_config()))
+            .await
+            .unwrap_err();
+        let message = error.to_string();
+
+        assert!(
+            message.contains("not-a-codex-model"),
+            "missing model name: {message}"
+        );
+        assert!(
+            message.contains("chatgpt_codex"),
+            "missing provider: {message}"
+        );
+        assert!(
+            message.contains("gpt-5.4"),
+            "missing served model in error: {message}"
+        );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_provider_config_allows_unlisted_model_for_dynamic_inventory_provider() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            provider: Some("ollama".to_string()),
+            model: Some("qwen3:8b".to_string()),
+            ..Default::default()
+        };
+        let (provider_name, result) = client
+            .resolve_provider_config(&params, &empty_recipe(), &session_with(parent_config()))
+            .await
+            .expect("dynamic inventory provider should allow models outside static known_models");
+
+        assert_eq!(provider_name, "ollama");
+        assert_eq!(result.model_name, "qwen3:8b");
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_model_config_accepts_reasoning_effort_selector_override() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let session = crate::session::Session {
+            provider_name: Some("openai".to_string()),
+            model_config: Some(oi_kit_providers::model::ModelConfig::new("gpt-5.4")),
+            ..Default::default()
+        };
+
+        for (requested, expected_effort) in [
+            (
+                "gpt-5.4-low",
+                oi_kit_providers::thinking::ThinkingEffort::Low,
+            ),
+            (
+                "gpt-5.4-high",
+                oi_kit_providers::thinking::ThinkingEffort::High,
+            ),
+            (
+                "gpt-5.4-xhigh",
+                oi_kit_providers::thinking::ThinkingEffort::Max,
+            ),
+        ] {
+            let params = DelegateParams {
+                model: Some(requested.to_string()),
+                ..Default::default()
+            };
+            let result = client
+                .resolve_model_config(
+                    &params,
+                    &empty_recipe(),
+                    &session,
+                    "openai",
+                    None,
+                    &["gpt-5.4"],
+                )
+                .expect("reasoning-effort selector should normalize before known_models check");
+
+            assert_eq!(result.model_name, "gpt-5.4");
+            assert_eq!(result.thinking_effort(), Some(expected_effort));
+        }
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_non_exhaustive_static_provider_allows_unlisted_model_while_exhaustive_rejects() {
+        use crate::providers::base::{ProviderDef, ProviderDescriptor, ProviderMetadata};
+        use crate::providers::provider_registry::ProviderRegistry;
+
+        struct NonExhaustiveStaticProvider;
+        impl ProviderDescriptor for NonExhaustiveStaticProvider {
+            fn metadata() -> ProviderMetadata {
+                ProviderMetadata::new(
+                    "non_exhaustive_static",
+                    "Non-Exhaustive Static",
+                    "",
+                    "openai.gpt-5.5",
+                    vec!["openai.gpt-5.5"],
+                    "",
+                    vec![],
+                )
+            }
+        }
+        impl ProviderDef for NonExhaustiveStaticProvider {
+            type Provider = oi_kit_providers::openai::OpenAiProvider;
+            const NON_EXHAUSTIVE_KNOWN_MODELS: bool = true;
+
+            fn from_env(
+                _extensions: Vec<crate::config::ExtensionConfig>,
+                _tls_config: Option<crate::providers::api_client::TlsConfig>,
+            ) -> futures::future::BoxFuture<'static, Result<Self::Provider>> {
+                unreachable!("constructor is not used by this test")
+            }
+        }
+
+        struct ExhaustiveStaticProvider;
+        impl ProviderDescriptor for ExhaustiveStaticProvider {
+            fn metadata() -> ProviderMetadata {
+                ProviderMetadata::new(
+                    "exhaustive_static",
+                    "Exhaustive Static",
+                    "",
+                    "openai.gpt-5.5",
+                    vec!["openai.gpt-5.5"],
+                    "",
+                    vec![],
+                )
+            }
+        }
+        impl ProviderDef for ExhaustiveStaticProvider {
+            type Provider = oi_kit_providers::openai::OpenAiProvider;
+
+            fn from_env(
+                _extensions: Vec<crate::config::ExtensionConfig>,
+                _tls_config: Option<crate::providers::api_client::TlsConfig>,
+            ) -> futures::future::BoxFuture<'static, Result<Self::Provider>> {
+                unreachable!("constructor is not used by this test")
+            }
+        }
+
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let mut registry = ProviderRegistry::new(None);
+        registry.register::<NonExhaustiveStaticProvider>(false);
+        registry.register::<ExhaustiveStaticProvider>(false);
+
+        let non_exhaustive_models =
+            validation_known_models(&registry.entries["non_exhaustive_static"]);
+        assert!(non_exhaustive_models.is_empty());
+
+        let exhaustive_models = validation_known_models(&registry.entries["exhaustive_static"]);
+        assert_eq!(exhaustive_models, vec!["openai.gpt-5.5"]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            model: Some("gpt-5.5".to_string()),
+            ..Default::default()
+        };
+
+        let allowed = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                "non_exhaustive_static",
+                Some("openai.gpt-5.5"),
+                &non_exhaustive_models,
+            )
+            .expect("non-exhaustive static provider should pass through unlisted aliases");
+        assert_eq!(allowed.model_name, "gpt-5.5");
+
+        let err = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                "exhaustive_static",
+                Some("openai.gpt-5.5"),
+                &exhaustive_models,
+            )
+            .unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("gpt-5.5"), "missing model name: {message}");
+        assert!(
+            message.contains("openai.gpt-5.5"),
+            "missing available model in error: {message}"
+        );
+    }
+
+    #[cfg(feature = "aws-providers")]
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_provider_config_allows_bedrock_bare_model_alias() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let entry = providers::get_from_registry("aws_bedrock")
+            .await
+            .expect("aws_bedrock should be registered with aws-providers enabled");
+        assert!(!entry.supports_inventory_refresh());
+        assert!(entry.non_exhaustive_known_models());
+        assert!(entry
+            .metadata()
+            .known_models
+            .iter()
+            .any(|m| m.name == "openai.gpt-5.5"));
+        assert!(!entry
+            .metadata()
+            .known_models
+            .iter()
+            .any(|m| m.name == "gpt-5.5"));
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        for (requested, expected_effort) in [
+            ("gpt-5.5", None),
+            (
+                "gpt-5.5-high",
+                Some(oi_kit_providers::thinking::ThinkingEffort::High),
+            ),
+        ] {
+            let params = DelegateParams {
+                provider: Some("aws_bedrock".to_string()),
+                model: Some(requested.to_string()),
+                ..Default::default()
+            };
+            let (provider_name, result) = client
+                .resolve_provider_config(&params, &empty_recipe(), &session_with(parent_config()))
+                .await
+                .expect("Bedrock should allow bare GPT aliases outside static known_models");
+
+            assert_eq!(provider_name, "aws_bedrock");
+            assert_eq!(result.model_name, "gpt-5.5");
+            assert_eq!(result.thinking_effort(), expected_effort);
+        }
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_provider_config_allows_azure_and_huggingface_unlisted_models() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        for (provider, model) in [
+            ("azure_openai", "my-custom-gpt4o-deployment"),
+            ("huggingface", "meta-llama/Llama-3.3-70B-Instruct"),
+        ] {
+            let entry = providers::get_from_registry(provider)
+                .await
+                .unwrap_or_else(|e| panic!("{provider} should be registered: {e}"));
+            assert!(!entry.supports_inventory_refresh());
+            assert!(entry.non_exhaustive_known_models());
+            assert!(!entry
+                .metadata()
+                .known_models
+                .iter()
+                .any(|m| m.name == model));
+
+            let params = DelegateParams {
+                provider: Some(provider.to_string()),
+                model: Some(model.to_string()),
+                ..Default::default()
+            };
+            let (provider_name, result) = client
+                .resolve_provider_config(&params, &empty_recipe(), &session_with(parent_config()))
+                .await
+                .unwrap_or_else(|e| panic!("{provider} should allow unlisted model {model}: {e}"));
+
+            assert_eq!(provider_name, provider);
+            assert_eq!(result.model_name, model);
+        }
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_provider_config_allows_avian_and_gondola_unlisted_models() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        for (provider, model) in [
+            ("avian", "custom/avian-live-model"),
+            ("gondola", "custom-gondola-live-model"),
+        ] {
+            let entry = providers::get_from_registry(provider)
+                .await
+                .unwrap_or_else(|e| panic!("{provider} should be registered: {e}"));
+            assert!(!entry.supports_inventory_refresh());
+            assert!(entry.non_exhaustive_known_models());
+            assert!(!entry
+                .metadata()
+                .known_models
+                .iter()
+                .any(|m| m.name == model));
+
+            let params = DelegateParams {
+                provider: Some(provider.to_string()),
+                model: Some(model.to_string()),
+                ..Default::default()
+            };
+            let (provider_name, result) = client
+                .resolve_provider_config(&params, &empty_recipe(), &session_with(parent_config()))
+                .await
+                .unwrap_or_else(|e| panic!("{provider} should allow unlisted model {model}: {e}"));
+
+            assert_eq!(provider_name, provider);
+            assert_eq!(result.model_name, model);
+        }
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_declarative_default_dynamic_allows_unlisted_model_while_static_only_rejects() {
+        use crate::config::declarative_providers::{
+            register_declarative_provider, DeclarativeProviderConfig, ProviderEngine,
+        };
+        use crate::providers::base::{ModelInfo, ProviderType};
+        use crate::providers::provider_registry::ProviderRegistry;
+
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+        ]);
+
+        let make_config = |name: &str, dynamic_models: Option<bool>| DeclarativeProviderConfig {
+            name: name.to_string(),
+            engine: ProviderEngine::OpenAI,
+            display_name: name.to_string(),
+            description: None,
+            api_key_env: String::new(),
+            base_url: "https://example.invalid/v1".to_string(),
+            models: vec![ModelInfo::new("fallback-model").with_context_limit(128_000)],
+            headers: None,
+            session_id_header_override: None,
+            timeout_seconds: None,
+            supports_streaming: Some(true),
+            requires_auth: false,
+            catalog_provider_id: None,
+            base_path: None,
+            env_vars: None,
+            auth: None,
+            dynamic_models,
+            non_exhaustive_models: false,
+            skip_canonical_filtering: false,
+            model_doc_link: None,
+            setup_steps: vec![],
+            toolshim: false,
+            preserves_thinking: false,
+            emit_clear_thinking: false,
+            setup: None,
+        };
+
+        let mut registry = ProviderRegistry::new(None);
+        register_declarative_provider(
+            &mut registry,
+            make_config("custom_default_dynamic", None),
+            ProviderType::Custom,
+        );
+        register_declarative_provider(
+            &mut registry,
+            make_config("custom_static_only", Some(false)),
+            ProviderType::Custom,
+        );
+
+        let default_dynamic = &registry.entries["custom_default_dynamic"];
+        assert!(!default_dynamic.supports_inventory_refresh());
+        assert!(default_dynamic.non_exhaustive_known_models());
+        let default_dynamic_models = validation_known_models(default_dynamic);
+        assert!(default_dynamic_models.is_empty());
+
+        let static_only = &registry.entries["custom_static_only"];
+        assert!(!static_only.supports_inventory_refresh());
+        assert!(!static_only.non_exhaustive_known_models());
+        let static_only_models = validation_known_models(static_only);
+        assert_eq!(static_only_models, vec!["fallback-model"]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            model: Some("live-api-model".to_string()),
+            ..Default::default()
+        };
+
+        let allowed = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                "custom_default_dynamic",
+                Some("fallback-model"),
+                &default_dynamic_models,
+            )
+            .expect("default-dynamic declarative provider should allow unlisted live model");
+        assert_eq!(allowed.model_name, "live-api-model");
+
+        let err = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                "custom_static_only",
+                Some("fallback-model"),
+                &static_only_models,
+            )
+            .unwrap_err();
+        let message = err.to_string();
+        assert!(
+            message.contains("live-api-model"),
+            "missing model name: {message}"
+        );
+        assert!(
+            message.contains("fallback-model"),
+            "missing available model in error: {message}"
+        );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_declarative_static_non_exhaustive_allows_unlisted_model() {
+        use crate::config::declarative_providers::{
+            register_declarative_provider, DeclarativeProviderConfig, ProviderEngine,
+        };
+        use crate::providers::base::{ModelInfo, ProviderType};
+        use crate::providers::provider_registry::ProviderRegistry;
+
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let config = DeclarativeProviderConfig {
+            name: "custom_static_non_exhaustive".to_string(),
+            engine: ProviderEngine::OpenAI,
+            display_name: "Custom Static Non-Exhaustive".to_string(),
+            description: None,
+            api_key_env: String::new(),
+            base_url: "https://example.invalid/v1".to_string(),
+            models: vec![ModelInfo::new("picker-model").with_context_limit(128_000)],
+            headers: None,
+            session_id_header_override: None,
+            timeout_seconds: None,
+            supports_streaming: Some(true),
+            requires_auth: false,
+            catalog_provider_id: None,
+            base_path: None,
+            env_vars: None,
+            auth: None,
+            dynamic_models: Some(false),
+            non_exhaustive_models: true,
+            skip_canonical_filtering: false,
+            model_doc_link: None,
+            setup_steps: vec![],
+            toolshim: false,
+            preserves_thinking: false,
+            emit_clear_thinking: false,
+            setup: None,
+        };
+
+        let mut registry = ProviderRegistry::new(None);
+        register_declarative_provider(&mut registry, config, ProviderType::Custom);
+
+        let entry = &registry.entries["custom_static_non_exhaustive"];
+        assert!(!entry.supports_inventory_refresh());
+        assert!(entry.non_exhaustive_known_models());
+        let known_models = validation_known_models(entry);
+        assert!(known_models.is_empty());
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            model: Some("unlisted-backend-model".to_string()),
+            ..Default::default()
+        };
+
+        let allowed = client
+            .resolve_model_config(
+                &params,
+                &empty_recipe(),
+                &session_with(parent_config()),
+                "custom_static_non_exhaustive",
+                Some("picker-model"),
+                &known_models,
+            )
+            .expect(
+                "static declarative provider with non_exhaustive_models should allow unlisted model",
+            );
+        assert_eq!(allowed.model_name, "unlisted-backend-model");
+
+        for (bundled_provider, unlisted_model) in [
+            ("fireworks-ai", "accounts/fireworks/models/kimi-k3"),
+            ("empiriolabs", "kimi-k3"),
+            ("opencode_zen", "big-pickle"),
+        ] {
+            let bundled_entry = providers::get_from_registry(bundled_provider)
+                .await
+                .unwrap_or_else(|e| panic!("{bundled_provider} should be registered: {e}"));
+            assert!(!bundled_entry.supports_inventory_refresh());
+            assert!(bundled_entry.non_exhaustive_known_models());
+            assert!(
+                !bundled_entry
+                    .metadata()
+                    .known_models
+                    .iter()
+                    .any(|m| m.name == unlisted_model),
+                "{unlisted_model} should not be in {bundled_provider} known_models"
+            );
+
+            let bundled_params = DelegateParams {
+                provider: Some(bundled_provider.to_string()),
+                model: Some(unlisted_model.to_string()),
+                ..Default::default()
+            };
+            let (provider_name, resolved) = client
+                .resolve_provider_config(
+                    &bundled_params,
+                    &empty_recipe(),
+                    &session_with(parent_config()),
+                )
+                .await
+                .unwrap_or_else(|e| {
+                    panic!("{bundled_provider} should allow unlisted canonical model: {e}")
+                });
+            assert_eq!(provider_name, bundled_provider);
+            assert_eq!(resolved.model_name, unlisted_model);
+        }
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_declarative_static_provider_accepts_declared_effort_selector() {
+        use crate::config::declarative_providers::{
+            register_declarative_provider, DeclarativeProviderConfig, ProviderEngine,
+        };
+        use crate::providers::base::{ModelInfo, ProviderType};
+        use crate::providers::provider_registry::ProviderRegistry;
+
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let config = DeclarativeProviderConfig {
+            name: "custom_static_selector".to_string(),
+            engine: ProviderEngine::OpenAI,
+            display_name: "Custom Static Selector".to_string(),
+            description: None,
+            api_key_env: String::new(),
+            base_url: "https://example.invalid/v1".to_string(),
+            models: vec![ModelInfo::new("gpt-5.4-high").with_context_limit(128_000)],
+            headers: None,
+            session_id_header_override: None,
+            timeout_seconds: None,
+            supports_streaming: Some(true),
+            requires_auth: false,
+            catalog_provider_id: None,
+            base_path: None,
+            env_vars: None,
+            auth: None,
+            dynamic_models: Some(false),
+            non_exhaustive_models: false,
+            skip_canonical_filtering: false,
+            model_doc_link: None,
+            setup_steps: vec![],
+            toolshim: false,
+            preserves_thinking: false,
+            emit_clear_thinking: false,
+            setup: None,
+        };
+
+        let mut registry = ProviderRegistry::new(None);
+        register_declarative_provider(&mut registry, config, ProviderType::Custom);
+
+        let entry = &registry.entries["custom_static_selector"];
+        assert!(!entry.supports_inventory_refresh());
+        assert!(!entry.non_exhaustive_known_models());
+        let known_models = validation_known_models(entry);
+        assert_eq!(known_models, vec!["gpt-5.4-high"]);
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let session = session_with(oi_kit_providers::model::ModelConfig::new("claude-sonnet-4"));
+
+        for (requested, expected_effort) in [
+            (
+                "gpt-5.4-high",
+                Some(oi_kit_providers::thinking::ThinkingEffort::High),
+            ),
+            (
+                "gpt-5.4-low",
+                Some(oi_kit_providers::thinking::ThinkingEffort::Low),
+            ),
+            ("gpt-5.4", None),
+        ] {
+            let params = DelegateParams {
+                model: Some(requested.to_string()),
+                ..Default::default()
+            };
+            let result = client
+                .resolve_model_config(
+                    &params,
+                    &empty_recipe(),
+                    &session,
+                    "custom_static_selector",
+                    Some("gpt-5.4-high"),
+                    &known_models,
+                )
+                .unwrap_or_else(|e| panic!("selector {requested} should be accepted: {e}"));
+
+            assert_eq!(result.model_name, "gpt-5.4");
+            assert_eq!(result.thinking_effort(), expected_effort);
+        }
+
+        for undeclared in ["undeclared-model", "gpt-5.4-bogus"] {
+            let params = DelegateParams {
+                model: Some(undeclared.to_string()),
+                ..Default::default()
+            };
+            let err = client
+                .resolve_model_config(
+                    &params,
+                    &empty_recipe(),
+                    &session,
+                    "custom_static_selector",
+                    Some("gpt-5.4-high"),
+                    &known_models,
+                )
+                .unwrap_err();
+            let message = err.to_string();
+            assert!(
+                message.contains(undeclared),
+                "missing original candidate name {undeclared}: {message}"
+            );
+            assert!(
+                message.contains("gpt-5.4-high"),
+                "missing available model in error: {message}"
+            );
+        }
+    }
+
+    #[cfg(feature = "aws-providers")]
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_provider_config_allows_sagemaker_unlisted_model() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let model = "my-custom-sagemaker-model";
+        let entry = providers::get_from_registry("sagemaker_tgi")
+            .await
+            .expect("sagemaker_tgi should be registered with aws-providers enabled");
+        assert!(!entry.supports_inventory_refresh());
+        assert!(entry.non_exhaustive_known_models());
+        assert!(entry
+            .metadata()
+            .known_models
+            .iter()
+            .any(|m| m.name == "sagemaker-tgi-endpoint"));
+        assert!(!entry
+            .metadata()
+            .known_models
+            .iter()
+            .any(|m| m.name == model));
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            provider: Some("sagemaker_tgi".to_string()),
+            model: Some(model.to_string()),
+            ..Default::default()
+        };
+        let (provider_name, result) = client
+            .resolve_provider_config(&params, &empty_recipe(), &session_with(parent_config()))
+            .await
+            .expect("sagemaker_tgi should allow unlisted model labels");
+
+        assert_eq!(provider_name, "sagemaker_tgi");
+        assert_eq!(result.model_name, model);
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_resolve_provider_config_allows_snowflake_unlisted_model() {
+        let _env = env_lock::lock_env([
+            ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+            ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_SUBAGENT_MODEL", None::<&str>),
+            ("GOOSE_SUBAGENT_PROVIDER", None::<&str>),
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+        ]);
+
+        let model = "openai-gpt-5";
+        let entry = providers::get_from_registry("snowflake")
+            .await
+            .expect("snowflake should be registered");
+        assert!(!entry.supports_inventory_refresh());
+        assert!(entry.non_exhaustive_known_models());
+        assert!(entry
+            .metadata()
+            .known_models
+            .iter()
+            .any(|m| m.name == "claude-sonnet-4-5"));
+        assert!(!entry
+            .metadata()
+            .known_models
+            .iter()
+            .any(|m| m.name == model));
+
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let params = DelegateParams {
+            provider: Some("snowflake".to_string()),
+            model: Some(model.to_string()),
+            ..Default::default()
+        };
+        let (provider_name, result) = client
+            .resolve_provider_config(&params, &empty_recipe(), &session_with(parent_config()))
+            .await
+            .expect("snowflake should allow unlisted models");
+
+        assert_eq!(provider_name, "snowflake");
+        assert_eq!(result.model_name, model);
     }
 }

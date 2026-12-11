@@ -33,6 +33,7 @@ fn custom_config_with_auth(base_url: &str, auth: AuthConfig) -> DeclarativeProvi
         env_vars: None,
         auth: Some(auth),
         dynamic_models: Some(false),
+        non_exhaustive_models: false,
         skip_canonical_filtering: false,
         model_doc_link: None,
         setup_steps: vec![],

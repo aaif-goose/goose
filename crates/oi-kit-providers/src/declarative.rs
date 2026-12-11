@@ -243,6 +243,12 @@ pub struct DeclarativeProviderConfig {
     /// - `Some(true)` or `None`: try the API; fall back to `models` on 404.
     #[serde(default)]
     pub dynamic_models: Option<bool>,
+    /// Marks the static `models` list as a curated picker subset rather than the
+    /// exhaustive backend inventory, so delegate model validation passes unlisted
+    /// models through. Independent of `dynamic_models`, which only controls API
+    /// discovery.
+    #[serde(default)]
+    pub non_exhaustive_models: bool,
     #[serde(default)]
     pub skip_canonical_filtering: bool,
     #[serde(default, deserialize_with = "deserialize_non_empty_string")]

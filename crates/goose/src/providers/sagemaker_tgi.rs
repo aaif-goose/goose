@@ -301,6 +301,8 @@ impl oi_kit_providers::base::ProviderDescriptor for SageMakerTgiProvider {
 impl ProviderDef for SageMakerTgiProvider {
     type Provider = Self;
 
+    const NON_EXHAUSTIVE_KNOWN_MODELS: bool = true;
+
     fn from_env(
         _extensions: Vec<crate::config::ExtensionConfig>,
         tls_config: Option<crate::providers::api_client::TlsConfig>,

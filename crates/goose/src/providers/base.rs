@@ -39,6 +39,11 @@ pub trait ProviderDef: ProviderDescriptor + Send + Sync {
     /// goose does not start those servers.
     const RUNS_OWN_TOOL_LOOP: bool = false;
 
+    /// Static `metadata().known_models` is not exhaustive (for example, the
+    /// provider accepts bare aliases, regional inference profiles, or arbitrary
+    /// model IDs without dynamic inventory refresh).
+    const NON_EXHAUSTIVE_KNOWN_MODELS: bool = false;
+
     fn from_env(
         extensions: Vec<ExtensionConfig>,
         tls_config: Option<TlsConfig>,

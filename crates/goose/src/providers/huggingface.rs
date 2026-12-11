@@ -233,6 +233,8 @@ impl oi_kit_providers::base::ProviderDescriptor for HuggingFaceProvider {
 impl ProviderDef for HuggingFaceProvider {
     type Provider = Self;
 
+    const NON_EXHAUSTIVE_KNOWN_MODELS: bool = true;
+
     fn from_env(
         _extensions: Vec<crate::config::ExtensionConfig>,
         tls_config: Option<crate::providers::api_client::TlsConfig>,
@@ -583,6 +585,7 @@ mod tests {
             env_vars: None,
             auth: None,
             dynamic_models: None,
+            non_exhaustive_models: false,
             skip_canonical_filtering: false,
             model_doc_link: None,
             setup_steps: vec![],

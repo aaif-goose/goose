@@ -233,6 +233,7 @@ pub fn create_custom_provider(
         env_vars: None,
         auth: params.auth,
         dynamic_models: None,
+        non_exhaustive_models: false,
         skip_canonical_filtering: false,
         model_doc_link: None,
         setup_steps: vec![],
@@ -357,6 +358,7 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()> 
             env_vars: existing_config.env_vars,
             auth: params.auth,
             dynamic_models: existing_config.dynamic_models,
+            non_exhaustive_models: existing_config.non_exhaustive_models,
             skip_canonical_filtering: existing_config.skip_canonical_filtering,
             model_doc_link: existing_config.model_doc_link,
             setup_steps: existing_config.setup_steps,
@@ -695,6 +697,7 @@ mod tests {
             env_vars: None,
             auth: None,
             dynamic_models: Some(false),
+            non_exhaustive_models: false,
             skip_canonical_filtering: false,
             model_doc_link: None,
             setup_steps: Vec::new(),
@@ -863,6 +866,39 @@ mod tests {
                 assert_eq!(key.required, ev.required, "{id}: {} required", ev.name);
                 assert_eq!(key.secret, ev.secret, "{id}: {} secret", ev.name);
             }
+        }
+    }
+
+    #[test]
+    fn bundled_curated_static_providers_have_non_exhaustive_models() {
+        let configs = fixed_provider_configs().expect("bundled providers should load");
+        for (provider_name, unlisted_model) in [
+            ("fireworks-ai", "accounts/fireworks/models/kimi-k3"),
+            ("empiriolabs", "kimi-k3"),
+            ("opencode_zen", "big-pickle"),
+        ] {
+            let config = configs
+                .iter()
+                .find(|c| c.name == provider_name)
+                .cloned()
+                .unwrap_or_else(|| panic!("bundled {provider_name} definition"));
+            assert_eq!(config.dynamic_models, Some(false));
+            assert!(config.non_exhaustive_models);
+
+            let mut registry = crate::providers::provider_registry::ProviderRegistry::new(None);
+            register_declarative_provider(&mut registry, config, ProviderType::Declarative);
+            let entry = &registry.entries[provider_name];
+
+            assert!(
+                !entry
+                    .metadata()
+                    .known_models
+                    .iter()
+                    .any(|m| m.name == unlisted_model),
+                "{unlisted_model} should not be in {provider_name} known_models"
+            );
+            assert!(entry.non_exhaustive_known_models());
+            assert!(!entry.supports_inventory_refresh());
         }
     }
 
@@ -1161,6 +1197,50 @@ mod tests {
             model.request_params.as_ref().unwrap()["temperature"],
             serde_json::json!(0.25)
         );
+    }
+
+    #[test]
+    fn custom_provider_update_preserves_non_exhaustive_models() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let temp_root = temp_dir.path().display().to_string();
+        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(temp_root.as_str()))]);
+
+        let custom_dir = custom_providers_dir();
+        std::fs::create_dir_all(&custom_dir).unwrap();
+        let content = r#"{
+  "name": "custom_picker_subset",
+  "engine": "openai",
+  "display_name": "Picker Subset",
+  "api_key_env": "",
+  "base_url": "https://example.invalid/v1/chat/completions",
+  "models": [{"name": "picker-model", "context_limit": 128000}],
+  "requires_auth": false,
+  "dynamic_models": false,
+  "non_exhaustive_models": true
+}"#;
+        std::fs::write(custom_dir.join("custom_picker_subset.json"), content).unwrap();
+
+        update_custom_provider(UpdateCustomProviderParams {
+            id: "custom_picker_subset".to_string(),
+            engine: "openai".to_string(),
+            display_name: "Picker Subset Updated".to_string(),
+            api_url: "https://updated.example.invalid/v1/chat/completions".to_string(),
+            api_key: None,
+            models: vec![ModelInfo::new("picker-model")],
+            supports_streaming: Some(true),
+            headers: None,
+            requires_auth: false,
+            catalog_provider_id: None,
+            base_path: None,
+            toolshim: false,
+            preserves_thinking: None,
+            auth: None,
+        })
+        .unwrap();
+
+        let loaded = load_provider("custom_picker_subset").unwrap();
+        assert_eq!(loaded.config.dynamic_models, Some(false));
+        assert!(loaded.config.non_exhaustive_models);
     }
 
     #[test]

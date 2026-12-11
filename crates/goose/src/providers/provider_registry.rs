@@ -36,6 +36,7 @@ pub struct ProviderEntry {
     toolshim: bool,
     session_bound: bool,
     runs_own_tool_loop: bool,
+    non_exhaustive_known_models: bool,
 }
 
 impl ProviderEntry {
@@ -61,6 +62,10 @@ impl ProviderEntry {
 
     pub fn supports_inventory_refresh(&self) -> bool {
         self.supports_inventory_refresh
+    }
+
+    pub fn non_exhaustive_known_models(&self) -> bool {
+        self.non_exhaustive_known_models
     }
 
     pub fn inventory_identity(&self) -> Result<InventoryIdentityInput> {
@@ -182,6 +187,7 @@ impl ProviderRegistry {
                 toolshim: false,
                 session_bound: F::SESSION_BOUND,
                 runs_own_tool_loop: F::RUNS_OWN_TOOL_LOOP,
+                non_exhaustive_known_models: F::NON_EXHAUSTIVE_KNOWN_MODELS,
             },
         );
     }
@@ -355,6 +361,12 @@ impl ProviderRegistry {
                 toolshim: config.toolshim,
                 session_bound: false,
                 runs_own_tool_loop: false,
+                // Exhaustiveness is independent of API discovery (`dynamic_models`):
+                // dynamic providers (omitted or `Some(true)`) fetch from the live API at runtime,
+                // while static providers (`Some(false)`) may still set `non_exhaustive_models`
+                // when their static `models` list is only a curated picker subset.
+                non_exhaustive_known_models: config.non_exhaustive_models
+                    || config.dynamic_models != Some(false),
             },
         );
     }
@@ -431,6 +443,7 @@ mod tests {
             env_vars: None,
             auth: None,
             dynamic_models: None,
+            non_exhaustive_models: false,
             skip_canonical_filtering: false,
             model_doc_link: None,
             setup_steps: vec![],
@@ -642,5 +655,42 @@ mod tests {
         assert_eq!(vision.supports_vision, Some(true));
         assert_eq!(text.supports_vision, Some(false));
         assert_eq!(undeclared.supports_vision, None);
+    }
+
+    #[test]
+    fn declarative_provider_non_exhaustive_respects_dynamic_and_explicit_flag() {
+        let mut registry = ProviderRegistry::new(None);
+        for (name, dynamic_models, non_exhaustive_models) in [
+            ("custom_default_dynamic", None, false),
+            ("custom_explicit_dynamic", Some(true), false),
+            ("custom_static_only", Some(false), false),
+            ("custom_static_non_exhaustive", Some(false), true),
+        ] {
+            let mut config = test_config();
+            config.name = name.to_string();
+            config.dynamic_models = dynamic_models;
+            config.non_exhaustive_models = non_exhaustive_models;
+            crate::config::declarative_providers::register_declarative_provider(
+                &mut registry,
+                config,
+                ProviderType::Custom,
+            );
+        }
+
+        let default_dynamic = &registry.entries["custom_default_dynamic"];
+        assert!(!default_dynamic.supports_inventory_refresh());
+        assert!(default_dynamic.non_exhaustive_known_models());
+
+        let explicit_dynamic = &registry.entries["custom_explicit_dynamic"];
+        assert!(explicit_dynamic.supports_inventory_refresh());
+        assert!(explicit_dynamic.non_exhaustive_known_models());
+
+        let static_only = &registry.entries["custom_static_only"];
+        assert!(!static_only.supports_inventory_refresh());
+        assert!(!static_only.non_exhaustive_known_models());
+
+        let static_non_exhaustive = &registry.entries["custom_static_non_exhaustive"];
+        assert!(!static_non_exhaustive.supports_inventory_refresh());
+        assert!(static_non_exhaustive.non_exhaustive_known_models());
     }
 }
