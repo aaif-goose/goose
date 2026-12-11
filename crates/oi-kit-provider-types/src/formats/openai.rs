@@ -1085,10 +1085,54 @@ fn ensure_valid_json_schema(schema: &mut Value) {
             params_obj.insert("type".to_string(), json!("object"));
         }
     }
-    sanitize_schema_node(schema);
+    let mut referenced_branches = Vec::new();
+    collect_local_refs(schema, &mut referenced_branches);
+    sanitize_schema_node(schema, &mut Vec::new(), &referenced_branches);
 }
 
-fn sanitize_schema_node(node: &mut Value) {
+/// Fragment part of every local reference in the schema, without the leading
+/// `#`. `$dynamicRef`/`$recursiveRef` pointer fragments resolve like `$ref`
+/// when the target carries no matching anchor, so they are collected too.
+fn collect_local_refs(node: &Value, refs: &mut Vec<String>) {
+    match node {
+        Value::Object(obj) => {
+            for (key, value) in obj {
+                if matches!(key.as_str(), "$ref" | "$dynamicRef" | "$recursiveRef") {
+                    if let Some(raw) = value.as_str() {
+                        let fragment = raw.split_once('#').map_or(raw, |(_, fragment)| fragment);
+                        refs.push(fragment.to_string());
+                    }
+                }
+                collect_local_refs(value, refs);
+            }
+        }
+        Value::Array(items) => {
+            for value in items {
+                collect_local_refs(value, refs);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn json_pointer(path: &[String]) -> String {
+    path.iter()
+        .map(|token| format!("/{}", token.replace('~', "~0").replace('/', "~1")))
+        .collect()
+}
+
+/// Whether a collected reference points into an `anyOf` branch at `path`.
+/// Collapsing such a union would delete the branch the reference resolves to.
+fn references_any_of_branch(refs: &[String], path: &[String]) -> bool {
+    let pointer = json_pointer(path);
+    refs.iter().any(|reference| {
+        reference
+            .strip_prefix(&pointer)
+            .is_some_and(|rest| rest.starts_with("/anyOf/"))
+    })
+}
+
+fn sanitize_schema_node(node: &mut Value, path: &mut Vec<String>, referenced: &[String]) {
     if let Some(obj) = node.as_object_mut() {
         // Moonshot's walle validator rejects `oneOf` behind a `$ref` as
         // "infinite recursion" because its termination check only traverses
@@ -1101,7 +1145,7 @@ fn sanitize_schema_node(node: &mut Value) {
         }
     }
 
-    normalize_nullable(node);
+    normalize_nullable(node, references_any_of_branch(referenced, path));
 
     let Some(obj) = node.as_object_mut() else {
         return;
@@ -1114,22 +1158,32 @@ fn sanitize_schema_node(node: &mut Value) {
 
     for key in ["properties", "$defs", "definitions"] {
         if let Some(children) = obj.get_mut(key).and_then(Value::as_object_mut) {
-            for child in children.values_mut() {
-                sanitize_schema_node(child);
+            path.push(key.to_string());
+            for (name, child) in children.iter_mut() {
+                path.push(name.clone());
+                sanitize_schema_node(child, path, referenced);
+                path.pop();
             }
+            path.pop();
         }
     }
     for key in ["anyOf", "allOf", "prefixItems"] {
         if let Some(children) = obj.get_mut(key).and_then(Value::as_array_mut) {
-            for child in children.iter_mut() {
-                sanitize_schema_node(child);
+            path.push(key.to_string());
+            for (index, child) in children.iter_mut().enumerate() {
+                path.push(index.to_string());
+                sanitize_schema_node(child, path, referenced);
+                path.pop();
             }
+            path.pop();
         }
     }
     for key in ["items", "additionalProperties"] {
         if let Some(child) = obj.get_mut(key) {
             if child.is_object() {
-                sanitize_schema_node(child);
+                path.push(key.to_string());
+                sanitize_schema_node(child, path, referenced);
+                path.pop();
             }
         }
     }
@@ -1141,7 +1195,9 @@ fn sanitize_schema_node(node: &mut Value) {
 /// - `"anyOf": [T, {"type": "null"}]` → T (unwraps to the non-null schema)
 ///
 /// Optional-ness is already conveyed by the field being absent from `required`.
-fn normalize_nullable(schema: &mut Value) {
+/// A union that a local `$ref` resolves into is left intact: collapsing it would
+/// delete the branch the reference points at.
+fn normalize_nullable(schema: &mut Value, branch_referenced: bool) {
     let Some(obj) = schema.as_object_mut() else {
         return;
     };
@@ -1165,22 +1221,25 @@ fn normalize_nullable(schema: &mut Value) {
     // into the current object (preserving sibling keys like "description" or "default")
     // rather than replacing the whole schema.
     if let Some(any_of) = obj.remove("anyOf") {
-        if let Some(variants) = any_of.as_array() {
-            if variants.len() == 2 {
-                let is_null = |v: &Value| v.get("type").and_then(|t| t.as_str()) == Some("null");
-                let non_null = if is_null(&variants[0]) {
-                    Some(&variants[1])
-                } else if is_null(&variants[1]) {
-                    Some(&variants[0])
-                } else {
-                    None
-                };
-                if let Some(replacement) = non_null {
-                    if let Some(replacement_obj) = replacement.as_object() {
-                        for (k, v) in replacement_obj {
-                            obj.entry(k.clone()).or_insert(v.clone());
+        if !branch_referenced {
+            if let Some(variants) = any_of.as_array() {
+                if variants.len() == 2 {
+                    let is_null =
+                        |v: &Value| v.get("type").and_then(|t| t.as_str()) == Some("null");
+                    let non_null = if is_null(&variants[0]) {
+                        Some(&variants[1])
+                    } else if is_null(&variants[1]) {
+                        Some(&variants[0])
+                    } else {
+                        None
+                    };
+                    if let Some(replacement) = non_null {
+                        if let Some(replacement_obj) = replacement.as_object() {
+                            for (k, v) in replacement_obj {
+                                obj.entry(k.clone()).or_insert(v.clone());
+                            }
+                            return;
                         }
-                        return;
                     }
                 }
             }
@@ -2326,6 +2385,95 @@ mod tests {
         assert!(defs["CacheCommand"].get("oneOf").is_none());
         assert_eq!(defs["CacheCommand"]["anyOf"].as_array().unwrap().len(), 2);
         assert_eq!(defs["TextStyle"]["properties"]["size"]["type"], "integer");
+    }
+
+    fn resolve_local_ref<'a>(root: &'a Value, reference: &str) -> Option<&'a Value> {
+        let pointer = reference.strip_prefix('#').unwrap_or(reference);
+        let mut node = root;
+        for token in pointer.split('/').skip(1) {
+            let token = token.replace("~1", "/").replace("~0", "~");
+            node = match node {
+                Value::Object(obj) => obj.get(&token)?,
+                Value::Array(items) => items.get(token.parse::<usize>().ok()?)?,
+                _ => return None,
+            };
+        }
+        Some(node)
+    }
+
+    #[test]
+    fn test_validate_tool_schemas_keeps_nullable_union_targeted_by_ref() {
+        // hledger-mcp shape: `end` references the non-null branch of `begin`'s
+        // nullable union. Collapsing `begin` would leave that `$ref` dangling,
+        // and validating providers reject the whole request.
+        let mut tools = vec![json!({
+            "type": "function",
+            "function": {
+                "name": "hledger_accounts",
+                "description": "list accounts",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "begin": {
+                            "anyOf": [
+                                { "type": "string", "pattern": "^\\d{4}$" },
+                                { "type": "null" }
+                            ]
+                        },
+                        "end": {
+                            "anyOf": [
+                                { "$ref": "#/properties/begin/anyOf/0" },
+                                { "type": "null" }
+                            ]
+                        }
+                    }
+                }
+            }
+        })];
+
+        validate_tool_schemas(&mut tools);
+
+        let params = &tools[0]["function"]["parameters"];
+        let mut refs = Vec::new();
+        collect_local_refs(params, &mut refs);
+        assert!(
+            !refs.is_empty(),
+            "the ref must survive sanitizing: {params}"
+        );
+        for reference in refs {
+            assert!(
+                resolve_local_ref(params, &reference).is_some(),
+                "dangling $ref {reference} in {params}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_tool_schemas_still_collapses_unreferenced_nullable_union() {
+        let mut tools = vec![json!({
+            "type": "function",
+            "function": {
+                "name": "shell",
+                "description": "run shell",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "timeout_secs": {
+                            "anyOf": [
+                                { "type": "integer" },
+                                { "type": "null" }
+                            ]
+                        }
+                    }
+                }
+            }
+        })];
+
+        validate_tool_schemas(&mut tools);
+
+        let timeout = &tools[0]["function"]["parameters"]["properties"]["timeout_secs"];
+        assert_eq!(timeout["type"], "integer");
+        assert!(timeout.get("anyOf").is_none());
     }
 
     const OPENAI_TOOL_USE_RESPONSE: &str = r#"{
