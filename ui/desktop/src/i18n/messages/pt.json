@@ -4511,6 +4511,9 @@
   "updateSection.downloadingUpdate": {
     "defaultMessage": "A transferir a atualização..."
   },
+  "updateSection.getRelease": {
+    "defaultMessage": "Obter a versão {version}"
+  },
   "updateSection.installAndRestart": {
     "defaultMessage": "Instalar e Reiniciar"
   },
@@ -4519,6 +4522,9 @@
   },
   "updateSection.loading": {
     "defaultMessage": "A carregar..."
+  },
+  "updateSection.manualUpdateNote": {
+    "defaultMessage": "O Goose não consegue se atualizar a partir desta instalação. Reinstale-o da mesma forma que você o instalou para obter a versão {version}."
   },
   "updateSection.upToDate": {
     "defaultMessage": "(atualizado)"

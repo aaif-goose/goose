@@ -4511,6 +4511,9 @@
   "updateSection.downloadingUpdate": {
     "defaultMessage": "업데이트 다운로드 중..."
   },
+  "updateSection.getRelease": {
+    "defaultMessage": "{version} 버전 받기"
+  },
   "updateSection.installAndRestart": {
     "defaultMessage": "설치 및 다시 시작"
   },
@@ -4519,6 +4522,9 @@
   },
   "updateSection.loading": {
     "defaultMessage": "로드 중..."
+  },
+  "updateSection.manualUpdateNote": {
+    "defaultMessage": "이 설치 방식에서는 Goose가 스스로 업데이트할 수 없습니다. {version} 버전을 사용하려면 설치했던 방식과 동일한 방법으로 다시 설치하세요."
   },
   "updateSection.upToDate": {
     "defaultMessage": "(최신 상태)"

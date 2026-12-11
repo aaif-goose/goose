@@ -4511,6 +4511,9 @@
   "updateSection.downloadingUpdate": {
     "defaultMessage": "アップデートをダウンロード中..."
   },
+  "updateSection.getRelease": {
+    "defaultMessage": "バージョン {version} を入手"
+  },
   "updateSection.installAndRestart": {
     "defaultMessage": "インストールして再起動"
   },
@@ -4519,6 +4522,9 @@
   },
   "updateSection.loading": {
     "defaultMessage": "読み込み中..."
+  },
+  "updateSection.manualUpdateNote": {
+    "defaultMessage": "このインストール方法ではGooseは自分自身を更新できません。バージョン {version} を入手するには、インストール時と同じ方法で再インストールしてください。"
   },
   "updateSection.upToDate": {
     "defaultMessage": "(最新)"
