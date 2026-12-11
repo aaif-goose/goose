@@ -146,6 +146,13 @@ pub async fn summarize(
 
         match model.complete(&system_prompt, &request).await {
             Ok((response, mut usage)) => {
+                let summary_text = response.as_concat_text();
+                if summary_text.trim().is_empty() {
+                    return Err(anyhow::anyhow!(
+                        "Failed to compact: the model returned an empty summary"
+                    ));
+                }
+
                 // Usage must reflect the raw model output (billable tokens),
                 // not the smaller rendered summary.
                 if let Some(estimator) = estimator {
@@ -154,7 +161,7 @@ pub async fn summarize(
                 }
 
                 return Ok(Summary {
-                    message: summary_message(&response.as_concat_text(), &templates.summary),
+                    message: summary_message(&summary_text, &templates.summary),
                     usage,
                 });
             }
@@ -258,5 +265,49 @@ mod tests {
             error.to_string(),
             "Failed to compact: context limit exceeded even after removing all tool responses"
         );
+    }
+
+    struct FixedReplyModel {
+        text: &'static str,
+    }
+
+    #[async_trait]
+    impl CompactionModel for FixedReplyModel {
+        async fn complete(
+            &self,
+            _system: &str,
+            _messages: &[Message],
+        ) -> Result<(Message, ProviderUsage), ProviderError> {
+            Ok((
+                Message::assistant().with_text(self.text),
+                ProviderUsage::new("fake-model".to_string(), Default::default()),
+            ))
+        }
+    }
+
+    async fn assert_rejects_summary(text: &'static str) {
+        let messages = vec![Message::user().with_text("please read the file")];
+        let error = summarize(
+            &FixedReplyModel { text },
+            None,
+            &Templates::default(),
+            &messages,
+        )
+        .await
+        .expect_err("empty model reply was accepted as a summary");
+        assert!(
+            error.to_string().contains("empty summary"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn summarize_rejects_empty_reply() {
+        assert_rejects_summary("").await;
+    }
+
+    #[tokio::test]
+    async fn summarize_rejects_whitespace_reply() {
+        assert_rejects_summary(" \n\t").await;
     }
 }
