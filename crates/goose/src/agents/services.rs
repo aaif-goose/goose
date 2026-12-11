@@ -1511,7 +1511,9 @@ impl StateMachineServices {
         // uses this sentinel to indicate it's an ACP provider that manages its model
         if model_config.model_name == crate::acp::ACP_CURRENT_MODEL {
             if let Ok(entry) = crate::providers::get_from_registry(&provider_name).await {
-                if entry.metadata().default_model != crate::acp::ACP_CURRENT_MODEL {
+                if !entry.metadata().default_model.is_empty()
+                    && entry.metadata().default_model != crate::acp::ACP_CURRENT_MODEL
+                {
                     model_config = crate::model_config::model_config_from_user_config(
                         &provider_name,
                         &entry.metadata().default_model,

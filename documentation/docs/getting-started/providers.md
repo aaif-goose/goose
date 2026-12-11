@@ -109,8 +109,8 @@ you send a request.
 
 In the CLI, select **Z.AI Coding Plan** in `goose configure` and supply your Coding Plan API key,
 or set `GOOSE_PROVIDER=zai_coding_plan`, `GOOSE_MODEL=glm-5.3`, and
-`ZAI_CODING_PLAN_API_KEY`. GLM-5.3 and GLM-5.3-Flash are the fallback choices
-when the endpoint does not support model discovery.
+`ZAI_CODING_PLAN_API_KEY`. If discovery fails, goose uses the bundled or refreshed
+[models.dev](https://models.dev) catalog for Z.AI Coding Plan.
 
 This provider uses the dedicated OpenAI-compatible endpoint
 `https://api.z.ai/api/coding/paas/v4`. It enables both `stream` and `tool_stream`
@@ -169,6 +169,8 @@ To configure your chosen provider, see available options, or select a model, vis
   5. Choose from your configured providers in the dropdown, or select `Use other provider` to configure a new one
   6. Select a model from the available options, or choose `Use custom model` to enter a specific model name
   7. Click `Select model` to confirm your choice
+
+  goose uses the provider’s model list when available. If discovery is unavailable, goose uses the bundled or refreshed [models.dev](https://models.dev) catalog. Catalog results aren’t specific to your account. If your model isn’t listed, enter its ID manually.
 
   :::tip Shortcut
   For faster access, click your current model name at the bottom of the app and choose `Change Model`.
@@ -809,7 +811,7 @@ To set up Groq with goose, follow these steps:
 ### EmpirioLabs AI
 [EmpirioLabs AI](https://empiriolabs.ai/) offers specialized AI model hosting for open, proprietary, and custom stacks, with streaming chat models. To use EmpirioLabs AI with goose, you need an API key from [EmpirioLabs AI](https://platform.empiriolabs.ai/dashboard/api-keys).
 
-EmpirioLabs AI serves chat models that support tool calling. The [model catalog](https://empiriolabs.ai/models) lists the current models and their context windows, and the live list is also available at `https://api.empiriolabs.ai/v1/models`. For the EmpirioLabs AI models configured in goose, see [empiriolabs.json](https://github.com/aaif-goose/goose/blob/main/crates/oi-kit-providers/src/declarative/definitions/empiriolabs.json). For more details, see the [EmpirioLabs AI documentation](https://docs.empiriolabs.ai).
+EmpirioLabs AI serves chat models that support tool calling. The [model catalog](https://empiriolabs.ai/models) lists the current models and their context windows, and the live list is also available at `https://api.empiriolabs.ai/v1/models`. For more details, see the [EmpirioLabs AI documentation](https://docs.empiriolabs.ai).
 
 To set up EmpirioLabs AI with goose, follow these steps:
 
@@ -924,7 +926,7 @@ Routstr aggregates models from many upstream providers, including:
 - **deepseek-v4-pro** — DeepSeek V4 Pro
 - **gemini-3.1-pro-preview** — gemini-3.1 Pro Preview
 
-`/v1/models` is queried at configure time, so the full catalogue your Routstr instance exposes is available in the model picker. For the static defaults shipped with goose, see [routstr.json](https://github.com/aaif-goose/goose/blob/main/crates/oi-kit-providers/src/declarative/definitions/routstr.json).
+`/v1/models` is queried at configure time, so the full catalogue your Routstr instance exposes is available in the model picker.
 
 To set up Routstr with goose, follow these steps:
 

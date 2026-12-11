@@ -26,7 +26,6 @@ impl oi_kit_providers::base::ProviderDescriptor for AmpAcpProvider {
             "Amp",
             "Use goose with your Amp subscription via the amp-acp adapter.",
             ACP_CURRENT_MODEL,
-            vec![],
             AMP_ACP_DOC_URL,
             vec![],
         )

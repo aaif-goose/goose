@@ -191,19 +191,6 @@ mod tests {
         assert_eq!(models, vec!["m1".to_string(), "m2".to_string()]);
     }
 
-    #[test]
-    fn from_custom_config_rejects_static_only_without_models() {
-        let config = base_declarative_config(vec![], Some(false));
-        let err = from_custom_config(config, None)
-            .err()
-            .expect("expected construction error for dynamic_models: false with empty models");
-        let msg = err.to_string();
-        assert!(
-            msg.contains("dynamic_models: false"),
-            "error message should mention dynamic_models: false; got: {msg}"
-        );
-    }
-
     // Capture the built client's request timeout without exposing a builder
     // getter: map_api_client sees the ApiClient produced by
     // from_declarative_config before it is replaced/decorated.

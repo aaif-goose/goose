@@ -68,10 +68,42 @@ describe('ACP providers', () => {
     expect(client.goose.providersInventoryRefresh_unstable).toHaveBeenCalledWith({
       providerIds: ['zai_coding_plan'],
     });
-    expect(refreshed.provider.metadata.known_models.map((model) => model.name)).toEqual([
-      'glm-future',
-    ]);
+    expect(refreshed.provider.models?.map((model) => model.id)).toEqual(['glm-future']);
   });
+
+  it.each([
+    { supportsRefresh: true, expected: [], refreshes: true },
+    { supportsRefresh: false, expected: ['catalog-model'], refreshes: false },
+  ])(
+    'discovers models on first picker access only when supported',
+    async ({ supportsRefresh, expected, refreshes }) => {
+      const entry = providerEntry({
+        supportsRefresh,
+        models: [{ id: 'catalog-model', name: 'Catalog model', recommended: false }],
+      });
+      const client = {
+        goose: {
+          providersList_unstable: vi
+            .fn()
+            .mockResolvedValueOnce({ entries: [entry] })
+            .mockResolvedValueOnce({ entries: [{ ...entry, models: [] }] }),
+          providersInventoryRefresh_unstable: vi.fn().mockResolvedValue({
+            refreshed: ['claude-acp'],
+          }),
+        },
+      };
+      vi.mocked(getAcpClient).mockResolvedValue(
+        client as unknown as Awaited<ReturnType<typeof getAcpClient>>
+      );
+
+      const provider = await acpGetProviderDetails('claude-acp', { discoverModels: true });
+
+      expect(provider.models?.map(({ id }) => id)).toEqual(expected);
+      expect(client.goose.providersInventoryRefresh_unstable).toHaveBeenCalledTimes(
+        refreshes ? 1 : 0
+      );
+    }
+  );
 
   it('sets thinking effort after provider and model, then returns the final config response', async () => {
     const client = {
@@ -260,8 +292,8 @@ describe('ACP providers', () => {
     const result = await acpRefreshProviderDetails('claude-acp');
 
     expect(result.connectionChecked).toBe(true);
-    expect(result.provider.metadata.known_models).toEqual([
-      { name: 'claude-sonnet', context_limit: undefined, reasoning: undefined },
+    expect(result.provider.models).toEqual([
+      { id: 'claude-sonnet', name: 'Claude Sonnet', recommended: true },
     ]);
   });
 
@@ -300,7 +332,7 @@ describe('ACP providers', () => {
     const enabled = await acpEnableProvider('claude-acp');
 
     expect(checked.provider.is_configured).toBe(false);
-    expect(checked.provider.metadata.known_models).toEqual([]);
+    expect(checked.provider.models).toEqual([]);
     expect(client.goose.providersConfigSave_unstable).toHaveBeenCalledWith({
       providerId: 'claude-acp',
       fields: [],
@@ -310,8 +342,8 @@ describe('ACP providers', () => {
       providerIds: ['claude-acp'],
     });
     expect(enabled.is_configured).toBe(true);
-    expect(enabled.metadata.known_models).toEqual([
-      { name: 'claude-sonnet', context_limit: undefined, reasoning: undefined },
+    expect(enabled.models).toEqual([
+      { id: 'claude-sonnet', name: 'Claude Sonnet', recommended: true },
     ]);
   });
 

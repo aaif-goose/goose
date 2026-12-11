@@ -93,17 +93,6 @@ const HTML_AUTO_CLOSE_TIMEOUT_MS: u64 = 2000;
 const GEMINI_OAUTH_PROVIDER_NAME: &str = "gemini_oauth";
 const GEMINI_OAUTH_CATALOG_PROVIDER_ID: &str = "google";
 
-// Models available through the Code Assist API
-const GEMINI_OAUTH_KNOWN_MODELS: &[&str] = &[
-    "gemini-3-pro-preview",
-    "gemini-3-flash-preview",
-    "gemini-2.5-pro",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
-    "gemini-2.0-flash-lite",
-];
-
 // ---------------------------------------------------------------------------
 // Auth state (global singleton so concurrent requests serialise the OAuth flow)
 // ---------------------------------------------------------------------------
@@ -936,7 +925,6 @@ impl oi_kit_providers::base::ProviderDescriptor for GeminiOAuthProvider {
             "Gemini",
             "[Deprecated: use the Google provider with a Gemini API key or Vertex AI instead] Sign in with your Google account to use Gemini models — no API key needed",
             GEMINI_OAUTH_DEFAULT_MODEL,
-            GEMINI_OAUTH_KNOWN_MODELS.to_vec(),
             GOOGLE_DOC_URL,
             vec![ConfigKey::new_oauth(
                 "GEMINI_OAUTH_TOKEN",
@@ -977,13 +965,6 @@ impl Provider for GeminiOAuthProvider {
             .await
             .map_err(|e| ProviderError::Authentication(format!("OAuth flow failed: {}", e)))?;
         Ok(())
-    }
-
-    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        Ok(GEMINI_OAUTH_KNOWN_MODELS
-            .iter()
-            .map(|s| s.to_string())
-            .collect())
     }
 
     async fn stream(

@@ -57,6 +57,8 @@ async fn a_catalog_provider_is_set_up_used_and_removed_like_any_other_provider()
     let before_setup = entry(&inventory, PROVIDER).await;
     assert_eq!(before_setup.provider_type, ProviderType::Catalog);
     assert!(!before_setup.configured);
+    assert!(before_setup.default_model.is_empty());
+    assert!(!before_setup.models.is_empty());
     let keys: Vec<_> = before_setup
         .config_keys
         .iter()

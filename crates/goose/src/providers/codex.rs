@@ -28,12 +28,6 @@ use rmcp::model::Tool;
 
 const CODEX_PROVIDER_NAME: &str = "codex";
 pub const CODEX_DEFAULT_MODEL: &str = "gpt-5.2-codex";
-pub const CODEX_KNOWN_MODELS: &[&str] = &[
-    "gpt-5.2-codex",
-    "gpt-5.2",
-    "gpt-5.1-codex-max",
-    "gpt-5.1-codex-mini",
-];
 pub const CODEX_DOC_URL: &str = "https://developers.openai.com/codex/cli";
 
 /// Spawns the Codex CLI (`codex exec`) as a one-shot child process per turn.
@@ -145,9 +139,7 @@ impl CodexProvider {
         // Use 'exec' subcommand for non-interactive mode
         cmd.arg("exec");
 
-        // Only pass model parameter if it's in the known models list
-        // This allows users to set GOOSE_PROVIDER=codex without needing to specify a model
-        if CODEX_KNOWN_MODELS.contains(&model.model_name.as_str()) {
+        if !model.model_name.is_empty() {
             cmd.arg("-m").arg(&model.model_name);
         }
 
@@ -620,13 +612,13 @@ impl oi_kit_providers::base::ProviderDescriptor for CodexProvider {
             "OpenAI Codex CLI",
             "[Deprecated: use chatgpt_codex or codex-acp instead] Execute OpenAI models via Codex CLI tool. Requires codex CLI installed.",
             CODEX_DEFAULT_MODEL,
-            CODEX_KNOWN_MODELS.to_vec(),
             CODEX_DOC_URL,
             vec![
                 ConfigKey::new("CODEX_COMMAND", true, false, Some("codex"), true),
                 ConfigKey::new("CODEX_SKIP_GIT_CHECK", false, false, Some("false"), true),
             ],
         )
+        .with_catalog_provider_id("openai")
         .deprecated(Some("codex-acp"))
     }
 }
@@ -668,6 +660,10 @@ impl ProviderDef for CodexProvider {
 
 #[async_trait]
 impl Provider for CodexProvider {
+    fn catalog_provider_id(&self) -> &str {
+        "openai"
+    }
+
     fn get_name(&self) -> &str {
         &self.name
     }
@@ -728,10 +724,6 @@ impl Provider for CodexProvider {
             .insert(session_id.to_string(), mode);
         Ok(())
     }
-
-    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        Ok(CODEX_KNOWN_MODELS.iter().map(|s| s.to_string()).collect())
-    }
 }
 
 #[cfg(test)]
@@ -768,12 +760,6 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"p
         let metadata = CodexProvider::metadata();
         assert_eq!(metadata.name, "codex");
         assert_eq!(metadata.default_model, CODEX_DEFAULT_MODEL);
-        assert!(!metadata.known_models.is_empty());
-        // Check that the default model is in the known models
-        assert!(metadata
-            .known_models
-            .iter()
-            .any(|m| m.name == CODEX_DEFAULT_MODEL));
     }
 
     #[test_case(
@@ -1034,14 +1020,6 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"p
         let lines: Vec<String> = vec![];
         let result = provider.parse_response(&lines);
         assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_known_models() {
-        assert!(CODEX_KNOWN_MODELS.contains(&"gpt-5.2-codex"));
-        assert!(CODEX_KNOWN_MODELS.contains(&"gpt-5.2"));
-        assert!(CODEX_KNOWN_MODELS.contains(&"gpt-5.1-codex-max"));
-        assert!(CODEX_KNOWN_MODELS.contains(&"gpt-5.1-codex-mini"));
     }
 
     #[test]

@@ -13,7 +13,6 @@ pub const AZURE_DEFAULT_MODEL: &str = "gpt-4o";
 pub const AZURE_DOC_URL: &str =
     "https://learn.microsoft.com/en-us/azure/ai-services/openai/concepts/models";
 const AZURE_DEFAULT_API_VERSION: &str = "2024-10-21";
-pub const AZURE_OPENAI_KNOWN_MODELS: &[&str] = &["gpt-4o", "gpt-4o-mini", "gpt-4"];
 
 /// New-style Azure AI endpoints use `/v1/` paths and reject the `api-version` query param.
 fn is_v1_endpoint(endpoint: &str) -> bool {
@@ -57,7 +56,6 @@ impl oi_kit_providers::base::ProviderDescriptor for AzureProvider {
             "Azure OpenAI",
             "Models through Azure OpenAI Service (supports API key, Entra ID bearer token, and Azure credential chain)",
             "gpt-4o",
-            AZURE_OPENAI_KNOWN_MODELS.to_vec(),
             AZURE_DOC_URL,
             vec![
                 ConfigKey::new("AZURE_OPENAI_ENDPOINT", true, false, None, true),

@@ -486,7 +486,7 @@ pub fn register_declarative_provider(
                     .register_with_name_and_inventory_configured::<HuggingFaceProvider, _, _, _>(
                         &config,
                         provider_type,
-                        config.dynamic_models.unwrap_or(false),
+                        config.dynamic_models != Some(false),
                         move |tls_config| {
                             let mut cfg = captured.clone();
                             resolve_config(&mut cfg)?;
@@ -509,7 +509,7 @@ pub fn register_declarative_provider(
                 registry.register_with_name::<crate::providers::ollama_cloud::OllamaCloudProvider, _, _>(
                     &config,
                     provider_type,
-                    config.dynamic_models.unwrap_or(false),
+                    config.dynamic_models != Some(false),
                     move |tls_config| {
                         let mut cfg = captured.clone();
                         resolve_config(&mut cfg)?;
@@ -525,7 +525,7 @@ pub fn register_declarative_provider(
                 registry.register_with_name::<OpenAiProviderDef, _, _>(
                     &config,
                     provider_type,
-                    config.dynamic_models.unwrap_or(false),
+                    config.dynamic_models != Some(false),
                     move |tls_config| {
                         let mut cfg = captured.clone();
                         resolve_config(&mut cfg)?;
@@ -545,7 +545,7 @@ pub fn register_declarative_provider(
             registry.register_with_name::<OllamaProviderDef, _, _>(
                 &config,
                 provider_type,
-                config.dynamic_models.unwrap_or(false),
+                config.dynamic_models != Some(false),
                 move |tls_config| {
                     let mut cfg = captured.clone();
                     resolve_config(&mut cfg)?;
@@ -564,7 +564,7 @@ pub fn register_declarative_provider(
             registry.register_with_name::<AnthropicProviderDef, _, _>(
                 &config,
                 provider_type,
-                config.dynamic_models.unwrap_or(false),
+                config.dynamic_models != Some(false),
                 move |tls_config| {
                     let mut cfg = captured.clone();
                     resolve_config(&mut cfg)?;

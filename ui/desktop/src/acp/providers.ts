@@ -50,6 +50,7 @@ function providerEntryToDetails(entry: ProviderInventoryEntryDto): ProviderDetai
     provider_type: entry.providerType as ProviderDetails['provider_type'],
     featured: entry.featured,
     uses_acp: entry.acp ?? false,
+    models: entry.models,
     metadata: {
       name: entry.providerId,
       display_name: entry.providerName,
@@ -64,11 +65,6 @@ function providerEntryToDetails(entry: ProviderInventoryEntryDto): ProviderDetai
         oauth_flow: key.oauthFlow ?? false,
         device_code_flow: key.deviceCodeFlow ?? false,
         primary: key.primary ?? false,
-      })),
-      known_models: entry.models.map((model) => ({
-        name: model.id,
-        context_limit: model.contextLimit ?? undefined,
-        reasoning: model.reasoning ?? undefined,
       })),
       setup_steps: entry.setupSteps,
     },
@@ -110,11 +106,25 @@ export async function acpListSettingsProviderDetails(): Promise<ProviderDetails[
   return providers.filter((provider) => provider.visible_in_setup || provider.is_configured);
 }
 
-export async function acpGetProviderDetails(providerId: string): Promise<ProviderDetails> {
+export async function acpGetProviderDetails(
+  providerId: string,
+  { discoverModels = false }: { discoverModels?: boolean } = {}
+): Promise<ProviderDetails> {
   const client = await getAcpClient();
   const { entries } = await client.goose.providersList_unstable({ providerIds: [providerId] });
   const entry = entries.find((candidate) => candidate.providerId === providerId);
   if (!entry) throw new Error(`Unknown provider: ${providerId}`);
+  if (
+    discoverModels &&
+    entry.configured &&
+    entry.supportsRefresh &&
+    (entry.refreshing || (!entry.lastUpdatedAt && !entry.lastRefreshAttemptAt))
+  ) {
+    if (!entry.refreshing) {
+      await client.goose.providersInventoryRefresh_unstable({ providerIds: [providerId] });
+    }
+    return waitForProviderInventoryRefresh(client, providerId, true);
+  }
   return providerEntryToDetails(entry);
 }
 
@@ -222,7 +232,6 @@ export async function acpListCatalogProviderDetails(): Promise<ProviderDetails[]
         default_model: '',
         model_doc_link: entry.docUrl,
         config_keys: [],
-        known_models: [],
       },
     };
   });

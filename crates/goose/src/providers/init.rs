@@ -69,8 +69,10 @@ fn init_registry() -> RwLock<ProviderRegistry> {
             true,
             Some(registrations::anthropic_inventory()),
         );
-        registry.register::<AvianProvider>(false);
-        registry.register::<AzureProvider>(false);
+        registry
+            .register_with_inventory::<AvianProvider>(false, Some(registrations::refresh_only()));
+        registry
+            .register_with_inventory::<AzureProvider>(false, Some(registrations::refresh_only()));
         registry.register_with_inventory::<AzureFoundryProviderDef>(
             true,
             Some(registrations::azure_foundry_inventory()),
@@ -87,7 +89,10 @@ fn init_registry() -> RwLock<ProviderRegistry> {
             false,
             Some(registrations::claude_acp_inventory()),
         );
-        registry.register::<ClaudeCodeProvider>(false);
+        registry.register_with_inventory::<ClaudeCodeProvider>(
+            false,
+            Some(registrations::refresh_only()),
+        );
         registry.register_with_inventory::<CodexAcpProvider>(
             false,
             Some(registrations::codex_acp_inventory()),
@@ -122,7 +127,8 @@ fn init_registry() -> RwLock<ProviderRegistry> {
             true,
             Some(registrations::refresh_only()),
         );
-        registry.register::<GondolaProvider>(false);
+        registry
+            .register_with_inventory::<GondolaProvider>(false, Some(registrations::refresh_only()));
         registry.register_with_inventory::<GoogleProviderDef>(
             true,
             Some(registrations::google_inventory()),
@@ -374,7 +380,7 @@ mod tests {
 
         assert_eq!(meta.name, "aimlapi");
         assert_eq!(meta.display_name, "AI/ML API");
-        assert_eq!(meta.default_model, "openai/gpt-5-5");
+        assert!(meta.default_model.is_empty());
         assert!(meta
             .config_keys
             .iter()
@@ -553,7 +559,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_goose_context_limit_overrides_known_models_and_defaults() {
+    async fn test_goose_context_limit_overrides_catalog_and_defaults() {
         let _guard = env_lock::lock_env([
             ("GOOSE_PATH_ROOT", None::<&str>),
             ("GOOSE_CONTEXT_LIMIT", Some("1000000")),

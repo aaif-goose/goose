@@ -76,8 +76,7 @@ mod tests {
         let metadata = zai.metadata();
         assert_eq!(metadata.display_name, "Z.AI");
         assert!(
-            !metadata.known_models.is_empty(),
-            "z.ai should have known models"
+            !super::super::canonical::catalog_model_names(zai.catalog_provider_id()).is_empty()
         );
         assert!(
             metadata

@@ -21,7 +21,6 @@ const provider = (name: string, displayName: string, overrides = {}): ProviderDe
     default_model: '',
     model_doc_link: '',
     config_keys: [],
-    known_models: [],
   },
   ...overrides,
 });

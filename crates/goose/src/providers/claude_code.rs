@@ -629,8 +629,6 @@ impl oi_kit_providers::base::ProviderDescriptor for ClaudeCodeProvider {
             "Claude Code CLI",
             "[Deprecated: use claude-acp instead] Requires claude CLI installed, no MCPs. Use claude-acp for ACP support with extensions.",
             CLAUDE_CODE_DEFAULT_MODEL,
-            // Only a few agentic choices; fetched dynamically via fetch_supported_models.
-            vec![],
             CLAUDE_CODE_DOC_URL,
             vec![ConfigKey::new(
                 "CLAUDE_CODE_COMMAND",
@@ -695,6 +693,7 @@ impl Provider for ClaudeCodeProvider {
         // but it's unavailable during model listing.
         // See: https://code.claude.com/docs/en/cli-reference#system-prompt-flags
         let mut cmd = self.build_stream_json_command();
+        cmd.kill_on_drop(true);
         let mut child = cmd.spawn().map_err(|e| {
             ProviderError::RequestFailed(format!("Failed to spawn CLI for model listing: {e}"))
         })?;
@@ -717,7 +716,7 @@ impl Provider for ClaudeCodeProvider {
         )
         .await;
         let _ = child.kill().await;
-        Ok(extract_model_aliases(response.ok().flatten().as_ref()))
+        Ok(extract_model_aliases(response?.as_ref()))
     }
 
     async fn update_mode(&self, _session_id: &str, mode: GooseMode) -> Result<(), ProviderError> {

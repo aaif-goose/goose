@@ -1,3 +1,5 @@
+import type { ProviderInventoryModelDto } from '@aaif/goose-acp-client';
+
 export type ProviderType = 'Builtin' | 'Declarative' | 'Custom' | 'Catalog';
 
 export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'max';
@@ -12,25 +14,11 @@ export type ConfigKey = {
   secret: boolean;
 };
 
-export type ModelInfo = {
-  cache_read_token_cost?: number | null;
-  cache_write_token_cost?: number | null;
-  context_limit?: number | null;
-  currency?: string | null;
-  input_token_cost?: number | null;
-  name: string;
-  output_token_cost?: number | null;
-  reasoning?: boolean;
-  resolved_model?: string | null;
-  supports_cache_control?: boolean | null;
-};
-
 export type ProviderMetadata = {
   config_keys: ConfigKey[];
   default_model: string;
   description: string;
   display_name: string;
-  known_models: ModelInfo[];
   model_doc_link: string;
   name: string;
   setup_steps?: string[];
@@ -46,6 +34,7 @@ export type ProviderDetails = {
   deprecated: boolean;
   replacement?: string | null;
   metadata: ProviderMetadata;
+  models?: ProviderInventoryModelDto[];
   name: string;
   provider_type: ProviderType;
   featured: boolean;

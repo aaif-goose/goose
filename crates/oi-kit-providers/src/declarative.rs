@@ -216,6 +216,7 @@ pub struct DeclarativeProviderConfig {
     #[serde(default)]
     pub api_key_env: String,
     pub base_url: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ModelInfo>,
     pub headers: Option<HashMap<String, String>>,
     /// Overrides the default `agent-session-id` header name for session ID propagation.
@@ -235,12 +236,8 @@ pub struct DeclarativeProviderConfig {
     /// instead of reading a static secret. Mutually exclusive with `api_key_env`.
     #[serde(default)]
     pub auth: Option<AuthConfig>,
-    /// Controls whether `fetch_supported_models` calls the provider's `/v1/models`
-    /// endpoint or returns the static `models` list directly.
-    ///
-    /// - `Some(false)` + non-empty `models`: return the static list; no API call.
-    ///   Construction fails if `models` is empty.
-    /// - `Some(true)` or `None`: try the API; fall back to `models` on 404.
+    /// When false, skip provider discovery and use the explicitly declared models
+    /// or the models.dev catalog. Otherwise, discover models from the provider.
     #[serde(default)]
     pub dynamic_models: Option<bool>,
     #[serde(default)]
@@ -482,14 +479,7 @@ pub fn catalog_provider_config(provider_id: &str) -> Option<DeclarativeProviderC
             crate::canonical::catalog::provider_domain(&template.id)?,
         ),
         base_url: template.api_url,
-        models: template
-            .models
-            .iter()
-            .map(|model| ModelInfo {
-                reasoning: model.capabilities.reasoning,
-                ..ModelInfo::new(&model.id).with_context_limit(model.context_limit)
-            })
-            .collect(),
+        models: vec![],
         headers: None,
         session_id_header_override: None,
         timeout_seconds: None,
@@ -720,12 +710,7 @@ mod tests {
             );
             assert!(!config.base_url.is_empty(), "{path} has an empty base_url");
 
-            if config.dynamic_models == Some(false) {
-                assert!(
-                    !config.models.is_empty(),
-                    "{path} disables dynamic_models but lists no static models"
-                );
-            }
+            assert!(config.models.is_empty(), "{path} maintains a model list");
 
             let declared: HashSet<&str> = config
                 .env_vars

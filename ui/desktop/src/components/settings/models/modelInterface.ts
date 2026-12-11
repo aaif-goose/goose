@@ -40,8 +40,8 @@ export async function fetchModelsForProviders(
         return { provider: p, models: downloadedModels, error: null, warning: null };
       }
 
-      const providerModels = await acpListProviderModels(p.name);
-      const models = providerModels.map(
+      const provider = await acpGetProviderDetails(p.name, { discoverModels: true });
+      const models = (provider.models ?? []).map(
         (m) =>
           ({
             name: m.id,
@@ -50,30 +50,13 @@ export async function fetchModelsForProviders(
             reasoning: m.reasoning ?? undefined,
           }) as Model
       );
-      return { provider: p, models, error: null, warning: null };
+      const warning = provider.last_refresh_error
+        ? models.length > 0
+          ? 'Could not fetch models from provider — showing models.dev catalog results.'
+          : 'Could not fetch models from provider, and models.dev has no matching models.'
+        : null;
+      return { provider, models, error: null, warning };
     } catch (e: unknown) {
-      // For custom providers, fall back to the configured model list
-      if (p.provider_type === 'Custom') {
-        const fallbackModels = p.metadata.known_models.map(
-          (m) =>
-            ({
-              name: m.name,
-              provider: p.name,
-              context_limit: m.context_limit,
-              reasoning: m.reasoning ?? undefined,
-            }) as Model
-        );
-        if (fallbackModels.length > 0) {
-          console.warn(`Failed to fetch models for ${p.name}:`, getErrorMessage(e));
-          return {
-            provider: p,
-            models: fallbackModels,
-            error: null,
-            warning: `Could not fetch models from provider — showing configured models instead.`,
-          };
-        }
-      }
-
       const errMsg = getErrorMessage(e);
       const errorMessage = `Failed to fetch models for ${p.name}${errMsg ? `: ${errMsg}` : ''}`;
       return {

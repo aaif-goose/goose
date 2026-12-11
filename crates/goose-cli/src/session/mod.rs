@@ -995,16 +995,28 @@ impl CliSession {
                 if target_provider_name == current_provider_name {
                     current_model_name.clone()
                 } else {
-                    let known: Vec<&str> = target_entry
-                        .metadata()
-                        .known_models
-                        .iter()
-                        .map(|m| m.name.as_str())
-                        .collect();
-                    if known.contains(&current_model_name.as_str()) {
+                    let inventory =
+                        ProviderInventoryService::new(SessionManager::instance().storage().clone());
+                    let saved =
+                        goose::config::get_provider_entry(Config::global(), target_provider_name)
+                            .map(|entry| entry.model)
+                            .filter(|model| !model.is_empty());
+                    let models = inventory
+                        .find_entry_for_provider(target_provider_name)
+                        .await
+                        .map(|entry| entry.models)
+                        .unwrap_or_default();
+                    if let Some(model) = saved {
+                        model
+                    } else if models.iter().any(|model| model.id == current_model_name) {
                         current_model_name.clone()
-                    } else {
+                    } else if let [model] = models.as_slice() {
+                        model.id.clone()
+                    } else if !target_entry.metadata().default_model.is_empty() {
                         target_entry.metadata().default_model.clone()
+                    } else {
+                        output::render_error("Specify a model when switching to this provider.");
+                        return Ok(());
                     }
                 }
             }
@@ -1885,19 +1897,10 @@ impl CliSession {
         cache.current_session_provider = session_provider;
         cache.provider_models.clear();
         for (metadata, _) in &all_providers {
-            let mut models: Vec<String> = metadata
-                .known_models
-                .iter()
-                .map(|m| m.name.clone())
-                .collect();
-
-            if let Some(inv_models) = inventory_models.get(&metadata.name) {
-                for model_id in inv_models {
-                    if !models.contains(model_id) {
-                        models.push(model_id.clone());
-                    }
-                }
-            }
+            let mut models = inventory_models
+                .get(&metadata.name)
+                .cloned()
+                .unwrap_or_default();
 
             if let Some(model) = configured_models.get(&metadata.name) {
                 if !models.contains(model) {

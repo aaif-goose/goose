@@ -96,9 +96,18 @@ async fn every_catalog_provider_is_called_at_the_url_models_dev_documents() {
         let base_url = reqwest::Url::parse(&config.base_url).unwrap();
         assert_eq!(base_url.origin(), api.origin(), "{id}");
         config.base_url = format!("{}{}", server.uri(), base_url.path());
-        let model = config.models[0].name.clone();
+        let model = oi_kit_providers::canonical::catalog_model_names(config.catalog_id()).remove(0);
 
         let provider = from_json(&serde_json::to_string(&config).unwrap(), None, TestKey).unwrap();
+        assert!(provider
+            .fetch_supported_models()
+            .await
+            .unwrap()
+            .contains(&model));
+        let _ = provider
+            .get_context_limit("unlisted-test-model", None)
+            .await;
+        assert!(server.received_requests().await.unwrap().is_empty(), "{id}");
         let _ = provider
             .complete(
                 &ModelConfig::new(&model),
@@ -142,7 +151,8 @@ async fn a_catalog_url_whose_path_names_another_host_is_not_called() {
         "https://api.deepseek.com/{}/v1/chat/completions",
         elsewhere.uri()
     );
-    let model = ModelConfig::new(&config.models[0].name);
+    let model =
+        ModelConfig::new(&oi_kit_providers::canonical::catalog_model_names(config.catalog_id())[0]);
 
     let provider = from_json(&serde_json::to_string(&config).unwrap(), None, TestKey).unwrap();
     let messages = [Message::user().with_text("hello")];
@@ -175,7 +185,7 @@ async fn catalog_providers_do_not_follow_redirects_to_another_origin() {
             .path()
             .to_string();
         config.base_url = format!("{}{path}", server.uri());
-        let model = config.models[0].name.clone();
+        let model = oi_kit_providers::canonical::catalog_model_names(config.catalog_id()).remove(0);
 
         let provider = from_json(&serde_json::to_string(&config).unwrap(), None, TestKey).unwrap();
         let model = ModelConfig::new(&model);

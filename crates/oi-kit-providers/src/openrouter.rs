@@ -30,15 +30,6 @@ const OPENROUTER_PARAMETERS_CONFIG_KEY: &str = "OPENROUTER_PARAMETERS";
 pub const OPENROUTER_DEFAULT_MODEL: &str = "anthropic/claude-sonnet-5.5";
 pub const OPENROUTER_DECISION_DEFAULT_MODEL: &str = "typesafe/jev-1.13";
 
-pub const OPENROUTER_KNOWN_MODELS: &[&str] = &[
-    OPENROUTER_DEFAULT_MODEL,
-    "anthropic/claude-opus-5.5",
-    "google/gemini-3.5-flash",
-    "x-ai/grok-4.7",
-    "deepseek/deepseek-v4-pro",
-    "qwen/qwen3.8-flash",
-    "moonshotai/kimi-k3",
-];
 pub const OPENROUTER_DOC_URL: &str = "https://openrouter.ai/models";
 
 const GEMINI_SCHEMA_REF_KEY: &str = "$ref";
@@ -106,18 +97,14 @@ impl OpenRouterProvider {
                     "Timed out fetching models from OpenRouter API".to_string(),
                 ))
             });
-        let previous = cache.take().and_then(|cached| cached.models.ok());
-        let (models, ttl) = match (fetched, previous) {
-            (Ok(models), _) => (Ok(models), MODELS_SUCCESS_TTL),
-            (Err(error), Some(previous)) => {
-                tracing::warn!(%error, "Failed to refresh OpenRouter models; keeping the previous list");
-                (Ok(previous), MODELS_FAILURE_TTL)
-            }
-            (Err(error), None) => (Err(error), MODELS_FAILURE_TTL),
+        let ttl = if fetched.is_ok() {
+            MODELS_SUCCESS_TTL
+        } else {
+            MODELS_FAILURE_TTL
         };
         cache
             .insert(CachedModels {
-                models,
+                models: fetched,
                 expires_at: Instant::now() + ttl,
             })
             .models
@@ -137,23 +124,7 @@ impl OpenRouterProvider {
                 ))
             })?;
 
-        let json: serde_json::Value = response.json().await.map_err(|e| {
-            ProviderError::RequestFailed(format!(
-                "Failed to parse OpenRouter API response as JSON: {}",
-                e
-            ))
-        })?;
-
-        if let Some(err_obj) = json.get("error") {
-            let msg = err_obj
-                .get("message")
-                .and_then(|v| v.as_str())
-                .unwrap_or("unknown error");
-            return Err(ProviderError::RequestFailed(format!(
-                "OpenRouter API returned an error: {}",
-                msg
-            )));
-        }
+        let json = crate::http_status::handle_response(response).await?;
 
         let data = json.get("data").and_then(|v| v.as_array()).ok_or_else(|| {
             ProviderError::UsageError("Missing data field in JSON response".into())
@@ -485,7 +456,6 @@ impl crate::base::ProviderDescriptor for OpenRouterProvider {
             "OpenRouter",
             "Router for many model providers",
             OPENROUTER_DEFAULT_MODEL,
-            OPENROUTER_KNOWN_MODELS.to_vec(),
             OPENROUTER_DOC_URL,
             vec![
                 ConfigKey::new("OPENROUTER_API_KEY", true, true, None, true),
@@ -584,6 +554,15 @@ impl Provider for OpenRouterProvider {
                     }))
             })
             .await
+    }
+
+    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
+        Ok(self
+            .get_or_fetch_models()
+            .await?
+            .iter()
+            .map(|model| model.id.clone())
+            .collect())
     }
 
     async fn fetch_recommended_models(&self, toolshim: bool) -> Result<Vec<String>, ProviderError> {
@@ -707,38 +686,6 @@ mod tests {
             .config_keys
             .iter()
             .any(|key| key.name == OPENROUTER_PARAMETERS_CONFIG_KEY));
-    }
-
-    #[test]
-    fn metadata_default_and_known_models_are_in_catalog() {
-        let metadata = OpenRouterProvider::metadata();
-        let registry = crate::canonical::CanonicalModelRegistry::bundled().unwrap();
-
-        assert!(metadata
-            .known_models
-            .iter()
-            .any(|model| model.name == metadata.default_model));
-
-        for model in &metadata.known_models {
-            let canonical = registry
-                .get(&metadata.name, &model.name)
-                .unwrap_or_else(|| {
-                    panic!(
-                        "OpenRouter model {} is missing from the catalog",
-                        model.name
-                    )
-                });
-            assert!(canonical.tool_call, "{} must support tools", model.name);
-            assert!(
-                canonical
-                    .modalities
-                    .input
-                    .contains(&crate::canonical::Modality::Text),
-                "{} must support text input",
-                model.name
-            );
-            assert!(canonical.limit.context > 0);
-        }
     }
 
     #[test]
@@ -1078,7 +1025,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn context_limit_keeps_previous_models_when_refetch_fails() {
+    async fn context_limit_does_not_use_stale_models_when_refetch_fails() {
         let server = models_server(wiremock::ResponseTemplate::new(500), 2).await;
         let provider = provider_for(&server);
         seed_expired_cache(&provider, Ok(previous_models(131_072))).await;
@@ -1086,7 +1033,7 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(
                 provider.get_context_limit(MODEL_NOT_IN_CATALOG, None).await,
-                131_072
+                crate::model::DEFAULT_CONTEXT_LIMIT
             );
         }
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
@@ -1108,7 +1055,7 @@ mod tests {
             .expires_at = Instant::now();
         assert_eq!(
             provider.get_context_limit(MODEL_NOT_IN_CATALOG, None).await,
-            131_072
+            crate::model::DEFAULT_CONTEXT_LIMIT
         );
     }
 

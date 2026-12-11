@@ -26,7 +26,6 @@ impl oi_kit_providers::base::ProviderDescriptor for ClaudeAcpProvider {
             "Claude Code ACP",
             "Use goose with your Claude Code subscription via the claude-agent-acp adapter.",
             ACP_CURRENT_MODEL,
-            vec![],
             CLAUDE_ACP_DOC_URL,
             vec![],
         )

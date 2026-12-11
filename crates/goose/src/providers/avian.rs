@@ -7,12 +7,6 @@ use futures::future::BoxFuture;
 const AVIAN_PROVIDER_NAME: &str = "avian";
 pub const AVIAN_API_HOST: &str = "https://api.avian.io/v1";
 pub const AVIAN_DEFAULT_MODEL: &str = "deepseek/deepseek-v3.2";
-pub const AVIAN_KNOWN_MODELS: &[&str] = &[
-    "deepseek/deepseek-v3.2",
-    "moonshotai/kimi-k2.5",
-    "z-ai/glm-5",
-    "minimax/minimax-m2.5",
-];
 pub const AVIAN_DOC_URL: &str = "https://avian.io/docs";
 
 pub struct AvianProvider;
@@ -24,7 +18,6 @@ impl oi_kit_providers::base::ProviderDescriptor for AvianProvider {
             "Avian",
             "Cost-effective inference API with DeepSeek, Kimi, GLM, and MiniMax models",
             AVIAN_DEFAULT_MODEL,
-            AVIAN_KNOWN_MODELS.to_vec(),
             AVIAN_DOC_URL,
             vec![
                 ConfigKey::new("AVIAN_API_KEY", true, true, None, true),

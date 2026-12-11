@@ -794,8 +794,13 @@ impl ProviderHandle {
 
     async fn list_models(&self) -> Result<Vec<ProviderModelInfo>, OiKitError> {
         let provider = Arc::clone(&self.provider);
-        let models =
-            run_on_runtime(async move { provider.fetch_supported_model_info().await }).await??;
+        let models = run_on_runtime(async move {
+            oi_kit_providers::base::with_catalog_fallback(
+                provider.fetch_supported_model_info().await,
+                || oi_kit_providers::base::catalog_model_info(provider.catalog_provider_id()),
+            )
+        })
+        .await??;
         Ok(models.into_iter().map(ProviderModelInfo::from).collect())
     }
 

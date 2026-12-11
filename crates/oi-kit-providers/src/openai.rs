@@ -1,8 +1,5 @@
 use super::api_client::ApiClient;
-use super::base::{
-    find_declared_model, known_models_from_registry, ConfigKey, ModelInfo, Provider,
-    ProviderMetadata,
-};
+use super::base::{find_declared_model, ConfigKey, ModelInfo, Provider, ProviderMetadata};
 use super::retry::ProviderRetry;
 use crate::api_client::{AuthMethod, TlsConfig};
 use crate::canonical::{maybe_get_canonical_model, CanonicalModel};
@@ -36,7 +33,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::base::{MessageStream, ProviderDescriptor, ReasoningFormat};
+use crate::base::{MessageStream, ProviderDescriptor, ReasoningFormat, ThinkingPreservationFormat};
 use crate::model::ModelConfig;
 use rmcp::model::Tool;
 
@@ -613,13 +610,43 @@ impl OpenAiProvider {
     }
 
     fn declared_model(&self, model_name: &str) -> Option<&ModelInfo> {
-        find_declared_model(self.custom_models.as_deref()?, model_name)
+        find_declared_model(
+            self.custom_models.as_deref().unwrap_or_default(),
+            model_name,
+        )
+    }
+
+    fn is_amazee_vision_alias(&self, model: &str) -> bool {
+        self.name == "amazeeai"
+            && ["chat", "chat_with_image_vision"]
+                .iter()
+                .any(|alias| model.eq_ignore_ascii_case(alias))
     }
 
     fn vision_support(&self, model_config: &ModelConfig) -> Option<bool> {
         self.declared_model(&model_config.model_name)
             .and_then(|model| model.supports_vision)
+            .or_else(|| {
+                self.is_amazee_vision_alias(&model_config.model_name)
+                    .then_some(true)
+            })
             .or(model_config.supports_vision)
+    }
+
+    fn cerebras_thinking_format(&self, model: &str) -> Option<ThinkingPreservationFormat> {
+        if self.name != "cerebras" {
+            return None;
+        }
+        if model.eq_ignore_ascii_case("zai-glm-4.7") {
+            Some(ThinkingPreservationFormat::ContentXml)
+        } else if ["gpt-oss-120b", "gemma-4-31b"]
+            .iter()
+            .any(|id| model.eq_ignore_ascii_case(id))
+        {
+            Some(ThinkingPreservationFormat::ContentPrepend)
+        } else {
+            None
+        }
     }
 
     fn sanitize_request_for_compat(
@@ -803,12 +830,11 @@ fn parse_n_ctx_from_models(json: &serde_json::Value, model_name: &str) -> Option
 
 impl ProviderDescriptor for OpenAiProvider {
     fn metadata() -> ProviderMetadata {
-        ProviderMetadata::with_models(
+        ProviderMetadata::new(
             OPEN_AI_PROVIDER_NAME,
             "OpenAI",
             "OpenAI models, including OpenAI compatible ones",
             OPEN_AI_DEFAULT_MODEL,
-            known_models_from_registry(OPEN_AI_PROVIDER_NAME, OPEN_AI_PROVIDER_NAME),
             OPEN_AI_DOC_URL,
             vec![
                 ConfigKey::new("OPENAI_API_KEY", false, true, None, true),
@@ -858,15 +884,25 @@ impl Provider for OpenAiProvider {
     }
 
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
+        let endpoint_limit = match self.name.as_str() {
+            "celeris" => Some(8_192),
+            _ if self.is_amazee_vision_alias(model) => Some(200_000),
+            _ => None,
+        };
         let configured_limits = self
-            .custom_models
-            .iter()
-            .flatten()
-            .filter_map(|model| model.context_limit.map(|limit| (model.name.clone(), limit)));
+            .declared_model(model)
+            .and_then(|declared| declared.context_limit)
+            .filter(|limit| *limit > 0)
+            .or(endpoint_limit)
+            .map(|limit| (model.to_string(), limit));
         let resolver = oi_kit_provider_types::context_limit::ContextLimitResolver::new(
             self.catalog_provider_id(),
         )
         .with_configured_limits(configured_limits);
+
+        if self.dynamic_models == Some(false) {
+            return resolver.resolve_local(model, override_limit);
+        }
 
         resolver
             .resolve(model, override_limit, || async {
@@ -907,25 +943,12 @@ impl Provider for OpenAiProvider {
     }
 
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        if let Some(custom_models) = &self.custom_models {
-            let names: Vec<String> = custom_models.iter().map(|m| m.name.clone()).collect();
-            if self.dynamic_models == Some(false) {
-                return Ok(names);
-            }
-            match self.fetch_models_from_api().await {
-                Ok(models) => return Ok(models),
-                Err(e) if e.is_endpoint_not_found() => {
-                    tracing::debug!(
-                        "Models endpoint not implemented for provider '{}' ({}), using predefined list",
-                        self.name,
-                        e
-                    );
-                    return Ok(names);
-                }
-                Err(e) => return Err(e),
-            }
+        if self.dynamic_models == Some(false) {
+            return Ok(match &self.custom_models {
+                Some(models) => models.iter().map(|model| model.name.clone()).collect(),
+                None => crate::canonical::catalog_model_names(self.catalog_provider_id()),
+            });
         }
-
         self.fetch_models_from_api().await
     }
 
@@ -959,8 +982,10 @@ impl Provider for OpenAiProvider {
             .await
         } else {
             let declared_model = self.declared_model(&model_config.model_name);
-            let thinking_preservation_format =
-                declared_model.and_then(|m| m.thinking_preservation_format);
+            let cerebras_thinking_format = self.cerebras_thinking_format(&model_config.model_name);
+            let thinking_preservation_format = declared_model
+                .and_then(|m| m.thinking_preservation_format)
+                .or(cerebras_thinking_format);
             let supports_vision = self.vision_support(model_config).unwrap_or_default();
 
             let mut payload = create_request_with_options(
@@ -979,6 +1004,13 @@ impl Provider for OpenAiProvider {
                 },
             )?;
 
+            if cerebras_thinking_format.is_some() {
+                payload
+                    .as_object_mut()
+                    .unwrap()
+                    .entry("reasoning_format")
+                    .or_insert_with(|| json!("parsed"));
+            }
             if let Some(params) = declared_model.and_then(|m| m.request_params.as_ref()) {
                 apply_declared_request_params(&mut payload, params);
             }
@@ -1063,14 +1095,6 @@ pub fn from_declarative_config(
     } else {
         None
     };
-
-    if config.dynamic_models == Some(false) && custom_models.is_none() {
-        return Err(anyhow::anyhow!(
-            "Provider '{}' has dynamic_models: false but no static models listed; \
-             at least one entry in `models` is required.",
-            config.name
-        ));
-    }
 
     config.validate_auth()?;
 
@@ -1841,7 +1865,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_supported_models_falls_back_on_invalid_payload() {
+    async fn fetch_supported_models_uses_catalog_when_endpoint_returns_non_json() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1852,18 +1876,20 @@ mod tests {
             .mount(&server)
             .await;
 
-        let predefined = vec!["glm-4.5".to_string(), "glm-5".to_string()];
-        let provider = make_provider_with_custom_models(
+        let mut provider = make_provider_with_custom_models(
             &server.uri(),
             "v1/chat/completions",
-            predefined.clone(),
+            vec!["manual-model".into()],
         );
-
-        let models = provider
-            .fetch_supported_models()
-            .await
-            .expect("should fall back");
-        assert_eq!(models, predefined);
+        provider.catalog_provider_id = Some("openai".into());
+        let found = provider.fetch_supported_models().await;
+        assert!(matches!(found, Err(ProviderError::EndpointNotFound(_))));
+        let models = crate::base::with_catalog_fallback(found, || {
+            crate::canonical::catalog_model_names(provider.catalog_provider_id())
+        })
+        .unwrap();
+        assert!(!models.is_empty());
+        assert!(!models.iter().any(|model| model == "manual-model"));
     }
 
     #[tokio::test]
@@ -2018,8 +2044,6 @@ mod tests {
         assert_eq!(models, vec!["model-a".to_string(), "model-b".to_string()]);
     }
 
-    use crate::base::ThinkingPreservationFormat;
-
     fn cerebras_config() -> DeclarativeProviderConfig {
         crate::declarative::fixed_provider_configs()
             .expect("bundled providers should load")
@@ -2044,7 +2068,7 @@ mod tests {
     }
 
     #[test]
-    fn cerebras_models_declare_thinking_preservation_and_reasoning_format() {
+    fn cerebras_selects_the_wire_thinking_format_for_supported_models() {
         let provider = cerebras_provider();
 
         for (model, expected_format) in [
@@ -2052,24 +2076,55 @@ mod tests {
             ("zai-glm-4.7", ThinkingPreservationFormat::ContentXml),
             ("gemma-4-31b", ThinkingPreservationFormat::ContentPrepend),
         ] {
-            let declared = provider
-                .declared_model(model)
-                .unwrap_or_else(|| panic!("{model} should be declared"));
-
-            assert_eq!(declared.thinking_preservation_format, Some(expected_format));
-
-            let reasoning_format = declared
-                .request_params
-                .as_ref()
-                .and_then(|params| params.get("reasoning_format"));
             assert_eq!(
-                reasoning_format,
-                Some(&json!("parsed")),
-                "{model} must request parsed reasoning"
+                provider.cerebras_thinking_format(model),
+                Some(expected_format)
             );
         }
 
-        assert!(provider.declared_model("not-a-cerebras-model").is_none());
+        assert!(provider
+            .cerebras_thinking_format("not-a-cerebras-model")
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn cerebras_requests_parsed_reasoning_without_declaring_a_model_list() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let mut provider = cerebras_provider();
+        provider.api_client =
+            ApiClient::new_with_tls(server.uri(), AuthMethod::NoAuth, None).unwrap();
+
+        for model in ["gpt-oss-120b", "unlisted-model"] {
+            let _ = provider
+                .stream(
+                    &ModelConfig::new(model),
+                    "system",
+                    &[Message::user().with_text("hello")],
+                    &[],
+                )
+                .await;
+        }
+        let requests = server.received_requests().await.unwrap();
+        let payloads: Vec<serde_json::Value> =
+            requests.iter().map(|r| r.body_json().unwrap()).collect();
+        let reasoning = payloads
+            .iter()
+            .find(|payload| payload["model"] == "gpt-oss-120b")
+            .unwrap();
+        let unlisted = payloads
+            .iter()
+            .find(|payload| payload["model"] == "unlisted-model")
+            .unwrap();
+        assert_eq!(reasoning["reasoning_format"], "parsed");
+        assert!(unlisted.get("reasoning_format").is_none());
     }
 
     #[test]
@@ -2122,17 +2177,6 @@ mod tests {
         .expect("responses payload should build");
         assert!(payload["input"].is_array());
         assert!(payload.get("messages").is_none());
-    }
-
-    #[test]
-    fn perplexity_lists_agent_api_model_ids() {
-        let config = perplexity_config();
-
-        assert_eq!(config.dynamic_models, None);
-        let names: Vec<&str> = config.models.iter().map(|m| m.name.as_str()).collect();
-        // The registry uses the first entry as the provider default model.
-        assert_eq!(names[0], "anthropic/claude-opus-5-5");
-        assert!(names.iter().all(|name| name.contains('/')));
     }
 
     async fn perplexity_payload(model_config: &ModelConfig) -> serde_json::Value {
@@ -2316,19 +2360,15 @@ mod tests {
     }
 
     #[test]
-    fn metadata_comes_from_the_registry() {
-        let metadata = OpenAiProvider::metadata();
-        let gpt_4o = metadata
-            .known_models
+    fn fallback_models_come_from_the_registry() {
+        let models = crate::base::catalog_model_info("openai");
+        let gpt_4o = models
             .iter()
             .find(|model| model.name == "gpt-4o")
             .expect("gpt-4o should come from the catalog");
         assert_eq!(gpt_4o.context_limit, Some(128_000));
         assert!(
-            metadata
-                .known_models
-                .iter()
-                .any(|model| model.name == "gpt-6-sol"),
+            models.iter().any(|model| model.name == "gpt-6-sol"),
             "registry-only list should include models the old hardcoded list had drifted past"
         );
     }
