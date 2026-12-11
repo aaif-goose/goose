@@ -1,4 +1,5 @@
 #![recursion_limit = "256"]
+#[cfg(feature = "mcp-connection-test")]
 #[path = "fixtures/binary.rs"]
 mod binary;
 #[allow(dead_code)]
@@ -414,6 +415,28 @@ fn http_connection_test(name: &str, url: &str, timeout: u64) -> serde_json::Valu
     })
 }
 
+#[cfg(not(feature = "mcp-connection-test"))]
+#[test]
+#[serial]
+fn test_config_extension_connection_unavailable_in_lean_build() {
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async {
+        let conn = connection_test_client().await;
+        let params = http_connection_test("fixture", "http://127.0.0.1:1/mcp", 1);
+        let result = send_custom(conn.cx(), TEST_CONNECTION, params)
+            .await
+            .unwrap();
+        assert_eq!(
+            result,
+            serde_json::json!({
+                "status": "failed",
+                "message": "MCP connection testing is unavailable in this build.",
+            })
+        );
+    });
+}
+
+#[cfg(feature = "mcp-connection-test")]
 #[test]
 #[serial]
 fn test_config_extension_connection_uses_draft_without_persisting_it() {
@@ -518,6 +541,7 @@ fn test_config_extension_connection_uses_draft_without_persisting_it() {
     });
 }
 
+#[cfg(feature = "mcp-connection-test")]
 #[test]
 #[serial]
 fn test_config_extension_connection_preserves_inline_environment_on_save() {
@@ -588,6 +612,7 @@ fn test_config_extension_connection_preserves_inline_environment_on_save() {
     });
 }
 
+#[cfg(feature = "mcp-connection-test")]
 #[test]
 #[serial]
 fn test_config_extension_connection_retains_inline_environment_until_replaced() {
@@ -668,6 +693,7 @@ fn test_config_extension_connection_retains_inline_environment_until_replaced() 
     });
 }
 
+#[cfg(feature = "mcp-connection-test")]
 #[test]
 #[serial]
 fn test_config_extension_connection_does_not_restore_removed_inline_environment() {
@@ -713,6 +739,7 @@ fn test_config_extension_connection_does_not_restore_removed_inline_environment(
     });
 }
 
+#[cfg(feature = "mcp-connection-test")]
 #[test]
 #[serial]
 fn test_config_extension_connection_binds_stored_grant_to_saved_endpoint() {
@@ -814,6 +841,7 @@ fn test_config_extension_connection_binds_stored_grant_to_saved_endpoint() {
     });
 }
 
+#[cfg(feature = "mcp-connection-test")]
 #[test]
 #[cfg(unix)]
 #[serial]
@@ -936,6 +964,7 @@ fn test_config_extension_connection_uses_working_dir_and_redacts_process_errors(
     });
 }
 
+#[cfg(feature = "mcp-connection-test")]
 #[test]
 #[serial]
 fn test_config_extension_connection_keeps_json_rpc_reason_without_credentials() {
@@ -988,6 +1017,7 @@ fn test_config_extension_connection_keeps_json_rpc_reason_without_credentials() 
     });
 }
 
+#[cfg(feature = "mcp-connection-test")]
 #[test]
 #[serial]
 fn test_config_extension_connection_timeout_closes_stalled_transport() {
@@ -1016,6 +1046,7 @@ fn test_config_extension_connection_timeout_closes_stalled_transport() {
     });
 }
 
+#[cfg(feature = "mcp-connection-test")]
 #[test]
 #[serial]
 fn test_config_extension_connection_negotiates_stdio_before_a_session() {
@@ -1050,6 +1081,7 @@ fn test_config_extension_connection_negotiates_stdio_before_a_session() {
     });
 }
 
+#[cfg(feature = "mcp-connection-test")]
 #[test]
 #[cfg(unix)]
 #[serial]
@@ -1072,6 +1104,7 @@ fn test_config_extension_connection_timeout_stops_stdio_process_group() {
     });
 }
 
+#[cfg(feature = "mcp-connection-test")]
 #[test]
 #[cfg(unix)]
 #[serial]
@@ -1104,7 +1137,35 @@ fn test_config_extension_connection_stops_stdio_group_when_shutdown_stalls() {
     });
 }
 
+#[cfg(feature = "mcp-connection-test")]
 #[cfg(unix)]
+#[test]
+#[serial]
+fn test_config_extension_connection_stops_stdio_group_when_launcher_exits() {
+    use serde_json::json;
+    let fixture = binary::build_bin("goose-test-support", "mcp_fixture_server");
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let conn = connection_test_client().await;
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let exit_marker = dir.path().join("closed");
+        let params = json!({"extension":{
+            "type":"mcp", "server":{"name":"exiting-launcher","command":"sh","env":[],
+            "args":["-c", r#"sleep 15 </dev/null >/dev/null 2>&1 & printf '%s\n' "$$" "$!" > "$1"; "$2" stdio 2025-11-25 "$3"; exit"#, "fixture", pid_file, fixture, exit_marker]},
+            "timeout":5
+        }});
+        let result = send_custom(conn.cx(), TEST_CONNECTION, params).await;
+        assert_stdio_process_group_stopped(&pid_file).await;
+        assert_eq!(
+            result.unwrap(),
+            json!({"status":"connected","protocolVersion":"2025-11-25"})
+        );
+        assert_eq!(std::fs::read_to_string(exit_marker).unwrap(), "closed");
+    });
+}
+
+#[cfg(all(unix, feature = "mcp-connection-test"))]
 async fn assert_stdio_process_group_stopped(pid_file: &std::path::Path) {
     let pids = std::fs::read_to_string(pid_file).unwrap();
     let pids: Vec<_> = pids.lines().collect();

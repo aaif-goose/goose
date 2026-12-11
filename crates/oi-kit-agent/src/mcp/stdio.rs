@@ -1,18 +1,11 @@
 use std::collections::HashMap;
-#[cfg(unix)]
-use std::future::Future;
 use std::io::{self, ErrorKind};
 
 use rmcp::model::ProtocolVersion;
 use rmcp::service::ClientInitializeError;
-#[cfg(unix)]
-use rmcp::service::{RxJsonRpcMessage, TxJsonRpcMessage};
-#[cfg(unix)]
-use rmcp::transport::TokioChildProcess;
-use rmcp::transport::{ConfigureCommandExt, Transport};
-use rmcp::RoleClient;
+use rmcp::transport::ConfigureCommandExt;
 use tokio::io::AsyncReadExt;
-use tokio::process::{ChildStderr, Command};
+use tokio::process::Command;
 
 use super::ExtensionHost;
 use crate::extension::{ExtensionError, ExtensionResult, ProcessExit};
@@ -150,19 +143,6 @@ async fn spawn_command(
     } else {
         spawn_long_lived_mcp_subprocess(command).await?
     };
-    #[cfg(unix)]
-    let transport = StdioTransport {
-        child: transport,
-        kill_group_on_drop: probe,
-    };
-    connect_transport(transport, stderr, ctx).await
-}
-
-async fn connect_transport(
-    transport: impl Transport<RoleClient, Error = io::Error> + 'static,
-    stderr: Option<ChildStderr>,
-    ctx: ConnectContext,
-) -> ExtensionResult<McpClient> {
     let mut stderr = stderr.ok_or_else(|| {
         ExtensionError::SetupError("failed to attach child process stderr".to_owned())
     })?;
@@ -179,46 +159,5 @@ async fn connect_transport(
             Ok(stderr_content) => ProcessExit::new(stderr_content, error).into(),
             Err(e) => e.into(),
         }),
-    }
-}
-
-#[cfg(unix)]
-struct StdioTransport {
-    child: TokioChildProcess,
-    kill_group_on_drop: bool,
-}
-
-#[cfg(unix)]
-impl Drop for StdioTransport {
-    fn drop(&mut self) {
-        if !self.kill_group_on_drop {
-            return;
-        }
-        if let Some(pid) = self.child.id() {
-            // SAFETY: the unreaped child owns the group created by configure_subprocess.
-            unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
-        }
-    }
-}
-
-#[cfg(unix)]
-impl Transport<RoleClient> for StdioTransport {
-    type Error = io::Error;
-
-    fn send(
-        &mut self,
-        item: TxJsonRpcMessage<RoleClient>,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send + 'static {
-        self.child.send(item)
-    }
-
-    fn receive(&mut self) -> impl Future<Output = Option<RxJsonRpcMessage<RoleClient>>> + Send {
-        self.child.receive()
-    }
-
-    fn close(&mut self) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        // The probe's shutdown deadline leaves Drop to kill a stalled group
-        // before rmcp falls back to terminating the launcher.
-        self.child.close()
     }
 }

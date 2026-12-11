@@ -219,6 +219,7 @@ impl ExtensionAuth for GooseAuth {
         Box::new(GooseCredentialStore::new(name.to_string()))
     }
 
+    #[cfg(feature = "mcp-connection-test")]
     fn stored_access_token(
         &self,
         name: &str,
@@ -279,6 +280,7 @@ impl ExtensionManager {
         self.runtime.resolve(set).await
     }
 
+    #[cfg(feature = "mcp-connection-test")]
     pub(crate) async fn test_connection(
         &self,
         config: &ExtensionConfig,

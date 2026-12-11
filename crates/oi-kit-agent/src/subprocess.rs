@@ -7,6 +7,9 @@ use tokio::process::Command;
 #[cfg(windows)]
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
+#[cfg(unix)]
+mod probe_group;
+
 #[cfg(target_os = "linux")]
 fn configure_parent_death_signal(command: &mut Command) {
     let parent_pid = unsafe { libc::getpid() };
@@ -89,6 +92,14 @@ pub(crate) fn spawn_mcp_subprocess(
         // The probe runtime can exit before rmcp's asynchronous reap runs.
         command.kill_on_drop(true);
     }
+    #[cfg(unix)]
+    let command = {
+        let mut command = process_wrap::tokio::CommandWrap::from(command);
+        if probe {
+            command.wrap(probe_group::KillProbeGroup);
+        }
+        command
+    };
     #[cfg(windows)]
     let command = {
         use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};

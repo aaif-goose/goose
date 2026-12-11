@@ -1,7 +1,6 @@
 use super::*;
-use crate::agents::extension::{Envs, TransportConfig};
-use crate::config::extensions::{apply_saved_settings_for_edit, ExtensionEntry};
-use crate::oauth::scope_set;
+use crate::agents::extension::Envs;
+use crate::config::extensions::ExtensionEntry;
 use agent_client_protocol::schema::v1::{HttpHeader, McpServer, McpServerHttp, McpServerStdio};
 use std::collections::HashSet;
 
@@ -62,10 +61,14 @@ impl AcpConnection {
         })
     }
 
+    #[cfg(feature = "mcp-connection-test")]
     pub(super) async fn on_test_config_extension(
         &self,
         req: TestConfigExtensionRequest,
     ) -> Result<TestConfigExtensionResponse, agent_client_protocol::Error> {
+        use crate::agents::extension::TransportConfig;
+        use crate::config::extensions::apply_saved_settings_for_edit;
+        use crate::oauth::scope_set;
         use oi_kit_agent::mcp::ConnectionTestError;
 
         let mut config = goose_extension_to_config_without_secrets(req.extension)?;

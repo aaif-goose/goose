@@ -211,6 +211,7 @@ fn access_token_needs_refresh(stored_credentials: &StoredCredentials) -> bool {
 }
 
 /// Read a usable grant for a noninteractive connection test without refreshing or saving it.
+#[cfg(feature = "mcp-connection-test")]
 pub(crate) fn stored_access_token(
     name: &str,
     resource_url: &str,

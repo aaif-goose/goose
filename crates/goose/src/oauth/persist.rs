@@ -39,6 +39,7 @@ impl GooseCredentialStore {
         }
     }
 
+    #[cfg(feature = "mcp-connection-test")]
     pub(super) fn bound_credentials(&self) -> Option<(StoredCredentials, Option<Vec<String>>)> {
         let resource = self.resource_url.as_ref()?;
         let stored = self.load_persisted().ok()??;
