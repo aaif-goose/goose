@@ -214,6 +214,25 @@ impl AcpConnection {
         self.on_get_config_extensions().await
     }
 
+    #[custom_method(TestConfigExtensionRequest)]
+    async fn dispatch_test_config_extension(
+        &self,
+        req: TestConfigExtensionRequest,
+    ) -> Result<TestConfigExtensionResponse, agent_client_protocol::Error> {
+        #[cfg(feature = "mcp-connection-test")]
+        {
+            self.on_test_config_extension(req).await
+        }
+
+        #[cfg(not(feature = "mcp-connection-test"))]
+        {
+            let _ = req;
+            Ok(TestConfigExtensionResponse::Failed {
+                message: "MCP connection testing is unavailable in this build.".into(),
+            })
+        }
+    }
+
     #[custom_method(AddConfigExtensionRequest)]
     async fn dispatch_add_config_extension(
         &self,

@@ -4,9 +4,11 @@ use std::io;
 use std::sync::{mpsc, OnceLock};
 use tokio::process::ChildStderr;
 use tokio::process::Command;
-
 #[cfg(windows)]
-const CREATE_NO_WINDOW_FLAG: u32 = 0x08000000;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+#[cfg(unix)]
+mod probe_group;
 
 #[cfg(target_os = "linux")]
 fn configure_parent_death_signal(command: &mut Command) {
@@ -48,7 +50,7 @@ impl SubprocessExt for Command {
     fn set_no_window(&mut self) -> &mut Self {
         #[cfg(windows)]
         {
-            self.creation_flags(CREATE_NO_WINDOW_FLAG);
+            self.creation_flags(CREATE_NO_WINDOW.0);
         }
         self
     }
@@ -59,7 +61,7 @@ impl SubprocessExt for std::process::Command {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            self.creation_flags(CREATE_NO_WINDOW_FLAG);
+            self.creation_flags(CREATE_NO_WINDOW.0);
         }
         self
     }
@@ -80,6 +82,42 @@ pub fn configure_subprocess(command: &mut Command) {
     configure_parent_death_signal(command);
 }
 
+pub(crate) fn spawn_mcp_subprocess(
+    mut command: Command,
+    probe: bool,
+) -> io::Result<(TokioChildProcess, Option<ChildStderr>)> {
+    configure_subprocess(&mut command);
+    #[cfg(not(windows))]
+    if probe {
+        // The probe runtime can exit before rmcp's asynchronous reap runs.
+        command.kill_on_drop(true);
+    }
+    #[cfg(unix)]
+    let command = {
+        let mut command = process_wrap::tokio::CommandWrap::from(command);
+        if probe {
+            command.wrap(probe_group::KillProbeGroup);
+        }
+        command
+    };
+    #[cfg(windows)]
+    let command = {
+        use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
+
+        let mut command = CommandWrap::from(command);
+        if probe {
+            command
+                .wrap(CreationFlags(CREATE_NO_WINDOW))
+                .wrap(KillOnDrop)
+                .wrap(JobObject);
+        }
+        command
+    };
+    TokioChildProcess::builder(command)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+}
+
 #[cfg(target_os = "linux")]
 struct LongLivedSpawnRequest {
     command: Command,
@@ -96,12 +134,9 @@ fn long_lived_spawn_sender() -> io::Result<mpsc::Sender<LongLivedSpawnRequest>> 
         std::thread::Builder::new()
             .name("goose-extension-spawner".to_owned())
             .spawn(move || {
-                while let Ok(mut request) = receiver.recv() {
+                while let Ok(request) = receiver.recv() {
                     let _runtime_guard = request.runtime.enter();
-                    configure_subprocess(&mut request.command);
-                    let result = TokioChildProcess::builder(request.command)
-                        .stderr(std::process::Stdio::piped())
-                        .spawn();
+                    let result = spawn_mcp_subprocess(request.command, false);
                     let _ = request.response.send(result);
                 }
             })
@@ -134,11 +169,5 @@ pub async fn spawn_long_lived_mcp_subprocess(
     }
 
     #[cfg(not(target_os = "linux"))]
-    {
-        let mut command = command;
-        configure_subprocess(&mut command);
-        TokioChildProcess::builder(command)
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-    }
+    spawn_mcp_subprocess(command, false)
 }

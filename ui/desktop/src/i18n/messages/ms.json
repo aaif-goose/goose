@@ -1004,6 +1004,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "URL titik hujung diperlukan"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Sambungan berjaya (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Salin mesej ralat"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Sambungan gagal"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose tidak dapat menyelesaikan ujian sambungan."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Log masuk diperlukan"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Uji sambungan"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Sedang menguji sambungan…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Penerangan"
   },

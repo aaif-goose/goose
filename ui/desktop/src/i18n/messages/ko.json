@@ -1004,6 +1004,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "엔드포인트 URL이 필요합니다"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "연결 성공 (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "오류 복사"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "연결 실패"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose가 연결 테스트를 완료할 수 없습니다."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "로그인이 필요합니다"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "연결 테스트"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "연결 테스트 중…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "설명"
   },

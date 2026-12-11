@@ -1004,6 +1004,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "La URL del endpoint es obligatoria"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Conexión correcta (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Copiar error"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Error de conexión"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose no pudo completar la prueba de conexión."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Se requiere iniciar sesión"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Probar conexión"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Probando la conexión…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Descripción"
   },

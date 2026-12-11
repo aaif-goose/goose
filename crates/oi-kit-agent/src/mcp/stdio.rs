@@ -12,7 +12,7 @@ use crate::extension::{ExtensionError, ExtensionResult, ProcessExit};
 use crate::mcp::client::{ConnectContext, McpClient};
 use crate::mcp::container::Container;
 use crate::mcp::malware_check;
-use crate::subprocess::spawn_long_lived_mcp_subprocess;
+use crate::subprocess::{spawn_long_lived_mcp_subprocess, spawn_mcp_subprocess};
 
 pub(super) async fn connect<C: super::ExtensionSpec>(
     host: &dyn ExtensionHost<C>,
@@ -20,6 +20,7 @@ pub(super) async fn connect<C: super::ExtensionSpec>(
     args: &[String],
     envs: HashMap<String, String>,
     container: Option<&Container>,
+    probe: bool,
     mut ctx: ConnectContext,
 ) -> ExtensionResult<McpClient> {
     malware_check::deny_if_malicious_cmd_args(cmd, args).await?;
@@ -47,7 +48,7 @@ pub(super) async fn connect<C: super::ExtensionSpec>(
         command
     };
 
-    let result = spawn(make_command(), ctx.clone()).await;
+    let result = spawn_command(make_command(), ctx.clone(), probe).await;
     let Err(ExtensionError::ProcessExit(error)) = &result else {
         return result;
     };
@@ -59,7 +60,12 @@ pub(super) async fn connect<C: super::ExtensionSpec>(
 
     tracing::debug!(%cmd, "MCP stdio closed during discovery, restarting with legacy initialize");
     ctx.capabilities.protocol_version = Some(ProtocolVersion::V_2025_11_25);
-    spawn(make_command(), ctx).await.map_err(|retry| {
+    let retry = spawn_command(make_command(), ctx, probe).await;
+    if probe {
+        // Keep the structured error so the connection test can redact the diagnostic.
+        return retry;
+    }
+    retry.map_err(|retry| {
         ExtensionError::StartFailed(format!(
             "MCP stdio discovery failed ({error}). Restart with legacy initialize failed ({retry})"
         ))
@@ -109,7 +115,15 @@ pub fn docker_exec(
     })
 }
 
-pub async fn spawn(mut command: Command, ctx: ConnectContext) -> ExtensionResult<McpClient> {
+pub async fn spawn(command: Command, ctx: ConnectContext) -> ExtensionResult<McpClient> {
+    spawn_command(command, ctx, false).await
+}
+
+async fn spawn_command(
+    mut command: Command,
+    ctx: ConnectContext,
+    probe: bool,
+) -> ExtensionResult<McpClient> {
     if ctx.working_dir.is_dir() {
         tracing::info!(
             "Setting MCP process working directory: {:?}",
@@ -123,8 +137,13 @@ pub async fn spawn(mut command: Command, ctx: ConnectContext) -> ExtensionResult
         );
     }
 
-    let (transport, mut stderr) = spawn_long_lived_mcp_subprocess(command).await?;
-    let mut stderr = stderr.take().ok_or_else(|| {
+    let (transport, stderr) = if probe {
+        // Attach process-tree cleanup before a timeout can drop the connection future.
+        spawn_mcp_subprocess(command, true)?
+    } else {
+        spawn_long_lived_mcp_subprocess(command).await?
+    };
+    let mut stderr = stderr.ok_or_else(|| {
         ExtensionError::SetupError("failed to attach child process stderr".to_owned())
     })?;
 

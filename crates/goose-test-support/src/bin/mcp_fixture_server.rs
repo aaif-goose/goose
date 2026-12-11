@@ -1,5 +1,6 @@
 use goose_test_support::mcp::McpFixtureServer;
 use rmcp::model::ProtocolVersion;
+use rmcp::service::{QuitReason, ServerInitializeError};
 use rmcp::transport::streamable_http_server::{
     session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
 };
@@ -18,11 +19,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .ok_or_else(|| format!("unknown protocol version {version}"))?,
                 None => ProtocolVersion::V_2026_07_28,
             };
-            McpFixtureServer::with_max_protocol_version(max_version)
+            let exit_marker = args.next();
+            match McpFixtureServer::with_max_protocol_version(max_version)
                 .serve(stdio())
-                .await?
-                .waiting()
-                .await?;
+                .await
+            {
+                Ok(service) => {
+                    let reason = service.waiting().await?;
+                    if exit_marker.is_some() && !matches!(reason, QuitReason::Closed) {
+                        return Err(format!("expected stdin EOF, got {reason:?}").into());
+                    }
+                }
+                // A client can close stdin after discovery without starting a session.
+                Err(ServerInitializeError::ConnectionClosed(_)) if exit_marker.is_some() => {}
+                Err(error) => return Err(error.into()),
+            }
+            if let Some(exit_marker) = exit_marker {
+                std::fs::write(exit_marker, "closed")?;
+            }
         }
         (Some("http") | None, None) => {
             let service = StreamableHttpService::new(
@@ -40,7 +54,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         (transport, mode) => {
             return Err(format!(
-                "unknown fixture mode {transport:?} {mode:?}; use stdio [<max protocol version>] or http"
+                "unknown fixture mode {transport:?} {mode:?}; use stdio [<max protocol version> [<exit marker>]] or http"
             )
             .into())
         }

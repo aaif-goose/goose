@@ -9,8 +9,9 @@ repository.workspace = true
 description.workspace = true
 
 [features]
-default = ["legacy-charsets"]
+default = ["legacy-charsets", "mcp-connection-test"]
 legacy-charsets = ["reqwest/charset"]
+mcp-connection-test = []
 online-model-meta = []
 build-canonical-models = ["dep:psl", "rustls-tls"]
 telemetry = []
@@ -88,6 +89,7 @@ native-tls = [
 system-keyring = ["dep:keyring"]
 portable-default = [
     "legacy-charsets",
+    "mcp-connection-test",
     "rustls-tls",
     "tree-sitter",
     "live-voice",

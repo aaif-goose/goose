@@ -19,6 +19,7 @@ export function nameToKey(name: string): string {
 }
 
 export interface ExtensionFormData {
+  configKey?: string;
   name: string;
   description: string;
   type: 'stdio' | 'streamable_http' | 'builtin';
@@ -108,6 +109,7 @@ export function extensionToFormData(extension: FixedExtensionEntry): ExtensionFo
 
   return {
     name: extension.name || '',
+    ...(extension.configKey ? { configKey: extension.configKey } : {}),
     description: extension.description || '',
     type: extension.type === 'platform' ? 'stdio' : extension.type,
     cmd:

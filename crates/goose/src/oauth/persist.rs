@@ -9,6 +9,8 @@ struct PersistedCredentials {
     credentials: StoredCredentials,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     requested_scopes: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resource_url: Option<String>,
 }
 
 /// Goose-specific credential store that uses the Config system
@@ -19,11 +21,30 @@ struct PersistedCredentials {
 #[derive(Clone)]
 pub struct GooseCredentialStore {
     name: String,
+    resource_url: Option<String>,
 }
 
 impl GooseCredentialStore {
     pub fn new(name: String) -> Self {
-        Self { name }
+        Self {
+            name,
+            resource_url: None,
+        }
+    }
+
+    pub(super) fn for_resource(name: String, url: &str) -> Self {
+        Self {
+            name,
+            resource_url: Some(url.to_owned()),
+        }
+    }
+
+    #[cfg(feature = "mcp-connection-test")]
+    pub(super) fn bound_credentials(&self) -> Option<(StoredCredentials, Option<Vec<String>>)> {
+        let resource = self.resource_url.as_ref()?;
+        let stored = self.load_persisted().ok()??;
+        (stored.resource_url.as_ref() == Some(resource))
+            .then_some((stored.credentials, stored.requested_scopes))
     }
 
     fn secret_key(&self) -> String {
@@ -60,9 +81,28 @@ impl GooseCredentialStore {
         credentials: StoredCredentials,
         requested_scopes: Option<Vec<String>>,
     ) -> Result<(), AuthError> {
+        // A refresh can retain a binding established during authorization. It
+        // cannot establish one for a legacy grant or a different destination.
+        let resource_url = self
+            .load_persisted()?
+            .and_then(|stored| stored.resource_url)
+            .filter(|url| Some(url) == self.resource_url.as_ref());
         self.save_persisted(PersistedCredentials {
             credentials,
             requested_scopes,
+            resource_url,
+        })
+    }
+
+    pub(super) fn save_authorized_grant(
+        &self,
+        credentials: StoredCredentials,
+        requested_scopes: Option<Vec<String>>,
+    ) -> Result<(), AuthError> {
+        self.save_persisted(PersistedCredentials {
+            credentials,
+            requested_scopes,
+            resource_url: self.resource_url.clone(),
         })
     }
 }
@@ -111,6 +151,7 @@ mod tests {
         assert_eq!(persisted.credentials.client_id, "client-id");
         assert_eq!(persisted.credentials.granted_scopes, vec!["scope.read"]);
         assert_eq!(persisted.requested_scopes, None);
+        assert_eq!(persisted.resource_url, None);
     }
 
     #[test]
@@ -118,6 +159,7 @@ mod tests {
         let persisted = PersistedCredentials {
             credentials: credentials(),
             requested_scopes: Some(vec!["scope.read".to_string(), "scope.write".to_string()]),
+            resource_url: Some("https://example.com/mcp".into()),
         };
         let value = serde_json::to_value(persisted).unwrap();
         let credentials: StoredCredentials = serde_json::from_value(value).unwrap();

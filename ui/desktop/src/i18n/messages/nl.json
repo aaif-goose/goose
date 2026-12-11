@@ -1058,6 +1058,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "Een endpoint-URL is verplicht"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Verbinding geslaagd (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Foutmelding kopiëren"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Verbinding mislukt"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose kon de verbindingstest niet voltooien."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Aanmelden vereist"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Verbinding testen"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Verbinding wordt getest…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Omschrijving"
   },

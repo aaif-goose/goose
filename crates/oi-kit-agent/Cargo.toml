@@ -53,6 +53,7 @@ wasm-bindgen-futures = "0.4.78"
 wasm-bindgen-test = "0.3.78"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+base64.workspace = true
 blake3 = { version = "1", default-features = false, features = ["std"] }
 indexmap = { version = "2.9", default-features = false, features = ["std"] }
 oi-kit-context-management = { version = "0.1.0-alpha.17", path = "../oi-kit-context-management", default-features = false }
@@ -65,6 +66,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["process", "io-util", "rt-multi-thread"] }
 tokio-stream.workspace = true
 url.workspace = true
+urlencoding.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 rmcp = { workspace = true, features = ["macros", "transport-io"] }
@@ -73,8 +75,13 @@ tempfile.workspace = true
 test-case.workspace = true
 wiremock.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2.189"
+process-wrap = { version = "10", default-features = false, features = ["tokio1"] }
+
+[target."cfg(windows)".dependencies]
+process-wrap = { version = "10", default-features = false, features = ["creation-flags", "job-object", "kill-on-drop", "tokio1"] }
+windows = { version = "0.62", default-features = false, features = ["Win32_System_Threading"] }
 
 [[test]]
 name = "mcp_extension"

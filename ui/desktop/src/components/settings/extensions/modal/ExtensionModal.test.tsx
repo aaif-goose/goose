@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, type RenderOptions, screen, waitFor } from '@testing-library/react';
+import { act, render, type RenderOptions, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ExtensionModal from './ExtensionModal';
 import { ExtensionFormData } from '../utils';
@@ -17,10 +17,99 @@ vi.mock('../../../../acp/config', async () => {
 
 const mockedUpsertConfig = vi.mocked(acpUpsertConfig);
 
+const { testConnection } = vi.hoisted(() => ({ testConnection: vi.fn() }));
+vi.mock('../../../../acp/acpConnection', () => ({
+  getAcpClient: () => ({ goose: { configExtensionsTest_unstable: testConnection } }),
+}));
+
 const renderWithIntl = (ui: React.ReactElement, options?: RenderOptions) =>
   render(ui, { wrapper: IntlTestWrapper, ...options });
 
 describe('ExtensionModal', () => {
+  describe('Test connection', () => {
+    const saved: ExtensionFormData = {
+      configKey: 'fixture',
+      name: 'Fixture',
+      type: 'stdio',
+      cmd: 'fixture --stdio',
+      description: '',
+      enabled: false,
+      headers: [],
+      envVars: [{ key: 'SAVED', value: '••••••••', isEdited: false }],
+    };
+
+    function open(data: ExtensionFormData = saved) {
+      const onSubmit = vi.fn();
+      const onClose = vi.fn();
+      renderWithIntl(
+        <ExtensionModal
+          title="Edit Extension"
+          initialData={data}
+          onClose={onClose}
+          onSubmit={onSubmit}
+          submitLabel="Save"
+          modalType="edit"
+        />
+      );
+      return { onSubmit, onClose };
+    }
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+    });
+
+    it('tests a pending draft and a stored secret reference without saving or closing', async () => {
+      const user = userEvent.setup();
+      const { onSubmit, onClose } = open();
+      testConnection.mockResolvedValueOnce({ status: 'connected', protocolVersion: '2025-11-25' });
+      const pendingKey = screen.getAllByPlaceholderText('Variable name').at(-1)!;
+      await user.type(pendingKey, 'D RAFT');
+      expect(screen.getByRole('button', { name: 'Test connection' })).toBeDisabled();
+      await user.type(screen.getAllByPlaceholderText('Value').at(-1)!, 'temporary');
+      expect(screen.getByRole('button', { name: 'Test connection' })).toBeDisabled();
+      await user.clear(pendingKey);
+      await user.type(pendingKey, 'DRAFT');
+      await user.click(screen.getByRole('button', { name: 'Test connection' }));
+      expect(await screen.findByText('Connection successful (MCP 2025-11-25)')).toBeVisible();
+      expect(testConnection).toHaveBeenCalledWith({
+        extension: expect.objectContaining({
+          server: { name: 'Fixture', command: 'fixture', args: ['--stdio'], env: [] },
+          envKeys: ['SAVED', 'DRAFT'],
+        }),
+        envOverrides: { DRAFT: 'temporary' },
+        configKey: 'fixture',
+      });
+      expect(mockedUpsertConfig).not.toHaveBeenCalled();
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('hides stale results after editing an endpoint and can copy the current failure', async () => {
+      const user = userEvent.setup();
+      open({ ...saved, type: 'streamable_http', endpoint: 'http://localhost/mcp', envVars: [] });
+      let finishHandshake!: () => void;
+      testConnection.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishHandshake = () => resolve({ status: 'connected', protocolVersion: '2025-11-25' });
+        })
+      );
+      const testButton = screen.getByRole('button', { name: 'Test connection' });
+      await user.click(testButton);
+      expect(testButton).toBeDisabled();
+      await user.type(screen.getByPlaceholderText('Enter endpoint URL...'), '/new');
+      testConnection.mockResolvedValueOnce({ status: 'signInRequired' });
+      await user.click(testButton);
+      await act(finishHandshake);
+      expect(await screen.findByText('Sign-in required')).toBeVisible();
+      expect(screen.queryByText(/Connection successful/)).not.toBeInTheDocument();
+      testConnection.mockResolvedValueOnce({ status: 'failed', message: 'HTTP 503' });
+      await user.click(testButton);
+      await user.click(await screen.findByRole('button', { name: 'Copy error' }));
+      expect(await navigator.clipboard.readText()).toBe('HTTP 503');
+      expect(screen.queryByText('Sign-in required')).not.toBeInTheDocument();
+    });
+  });
+
   it('does not show unsaved changes dialog when closing without modifications', async () => {
     const user = userEvent.setup();
     const mockOnSubmit = vi.fn();

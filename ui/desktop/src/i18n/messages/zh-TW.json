@@ -1004,6 +1004,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "端點 URL 為必填"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "連線成功（MCP {version}）"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "複製錯誤訊息"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "連線失敗"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose 無法完成連線測試。"
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "需要登入"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "測試連線"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "正在測試連線…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "說明"
   },
