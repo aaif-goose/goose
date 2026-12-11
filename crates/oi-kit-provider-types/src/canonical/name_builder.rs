@@ -414,7 +414,7 @@ mod tests {
 
         // 4.x: {version}-{model} → {model}-{version}
         assert_eq!(
-            map_to_canonical_model("databricks", "claude-opus-4-5", &r),
+            map_to_canonical_model("databricks", "claude-4-5-opus", &r),
             Some("anthropic/claude-opus-4.5".to_string())
         );
 
@@ -594,12 +594,12 @@ mod tests {
 
         // === GCP Vertex AI ===
         assert_eq!(
-            map_to_canonical_model("google-vertex", "gemini-3.5-flash", &r),
-            Some("google-vertex/gemini-3.5-flash".to_string())
+            map_to_canonical_model("google-vertex", "gemini-3.8-flash", &r),
+            Some("google-vertex/gemini-3.8-flash".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("google-vertex", "gemini-3.1-pro-preview", &r),
-            Some("google-vertex/gemini-3.1-pro-preview".to_string())
+            map_to_canonical_model("google-vertex", "gemini-3.5-flash-lite", &r),
+            Some("google-vertex/gemini-3.5-flash-lite".to_string())
         );
         assert_eq!(
             map_to_canonical_model("google-vertex", "claude-sonnet-4@20250514", &r),

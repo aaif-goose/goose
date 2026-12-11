@@ -237,6 +237,10 @@ mod tests {
     fn chatgpt_codex_uses_openai_public_rates() {
         let codex = resolve_pricing("chatgpt_codex", "gpt-5.6-sol").unwrap();
         let openai = resolve_pricing("openai", "gpt-5.6-sol").unwrap();
+        let input = openai.input.expect("OpenAI should publish an input rate");
+        let output = openai.output.expect("OpenAI should publish an output rate");
+        assert!(input > 0.0 && output > 0.0);
+        assert_cost("chatgpt_codex", "gpt-5.6-sol", input + output);
         assert_eq!(codex.input, openai.input);
         assert_eq!(codex.output, openai.output);
         assert_eq!(codex.cache_read, openai.cache_read);

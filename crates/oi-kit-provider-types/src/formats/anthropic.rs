@@ -2153,7 +2153,7 @@ mod tests {
 
     #[test]
     fn test_enabled_thinking_without_optin_omits_clear_thinking() -> Result<()> {
-        let mut config = cfg("claude-sonnet-4-5-20250929");
+        let mut config = cfg("claude-opus-4-5-20251101");
         config.max_tokens = Some(64000);
         let messages = vec![
             Message::assistant().with_content(MessageContentBlock::thinking("internal", "")),
@@ -2574,7 +2574,7 @@ mod tests {
         );
         // Non-adaptive Claude with off → disabled
         assert_eq!(
-            thinking_type(&cfg_with_effort("claude-sonnet-4-5-20250929", "off")),
+            thinking_type(&cfg_with_effort("claude-opus-4-5-20251101", "off")),
             ThinkingType::Disabled
         );
     }
@@ -2662,7 +2662,7 @@ mod tests {
             ThinkingType::Disabled
         );
         assert_eq!(
-            thinking_type(&cfg_with_effort("claude-sonnet-4-5-20250929", "off")),
+            thinking_type(&cfg_with_effort("claude-opus-4-5-20251101", "off")),
             ThinkingType::Disabled
         );
     }

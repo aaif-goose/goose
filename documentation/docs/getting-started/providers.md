@@ -261,7 +261,7 @@ To configure your chosen provider, see available options, or select a model, vis
        │
        ◇  Select a model:
        // highlight-start
-       │  claude-sonnet-4-5 (default)
+       │  claude-sonnet-5-5 (default)
        // highlight-end
        │
        ◒  Checking your configuration...
@@ -278,7 +278,7 @@ To configure your chosen provider, see available options, or select a model, vis
   Set the model for an individual session using the [`run` command](/docs/guides/goose-cli-commands#run-options):
 
   ```bash
-  goose run --model claude-sonnet-4-0 -t "initial prompt"
+  goose run --model claude-sonnet-4-6 -t "initial prompt"
   ```
   :::
 

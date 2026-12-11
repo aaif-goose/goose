@@ -43,6 +43,13 @@ impl MachineEffect for GooseEffect {
             _ => {}
         }
     }
+
+    fn tool_results_mut(&mut self) -> Option<&mut Message> {
+        match self {
+            GooseEffect::Conversation(effect) => effect.tool_results_mut(),
+            _ => None,
+        }
+    }
 }
 
 impl From<ConversationEffect> for GooseEffect {

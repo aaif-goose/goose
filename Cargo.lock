@@ -4058,7 +4058,7 @@ dependencies = [
 
 [[package]]
 name = "goose"
-version = "1.62.0"
+version = "1.63.0"
 dependencies = [
  "agent-client-protocol",
  "agent-client-protocol-http",
@@ -4135,7 +4135,6 @@ dependencies = [
  "rcgen",
  "regex",
  "reqwest",
- "ring",
  "rmcp",
  "rubato",
  "rustls",
@@ -4194,7 +4193,7 @@ dependencies = [
 
 [[package]]
 name = "goose-acp-macros"
-version = "1.62.0"
+version = "1.63.0"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -4202,7 +4201,7 @@ dependencies = [
 
 [[package]]
 name = "goose-acp-types"
-version = "0.1.0-alpha.16"
+version = "0.1.0-alpha.17"
 dependencies = [
  "agent-client-protocol",
  "agent-client-protocol-schema",
@@ -4215,7 +4214,7 @@ dependencies = [
 
 [[package]]
 name = "goose-cli"
-version = "1.62.0"
+version = "1.63.0"
 dependencies = [
  "agent-client-protocol",
  "anstream",
@@ -4280,7 +4279,7 @@ dependencies = [
 
 [[package]]
 name = "goose-mcp"
-version = "1.62.0"
+version = "1.63.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4308,7 +4307,7 @@ dependencies = [
 
 [[package]]
 name = "goose-roaming"
-version = "1.62.0"
+version = "1.63.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4316,6 +4315,7 @@ dependencies = [
  "futures",
  "iroh",
  "iroh-relay",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -4328,7 +4328,7 @@ dependencies = [
 
 [[package]]
 name = "goose-test"
-version = "1.62.0"
+version = "1.63.0"
 dependencies = [
  "clap",
  "serde_json",
@@ -4336,7 +4336,7 @@ dependencies = [
 
 [[package]]
 name = "goose-test-support"
-version = "1.62.0"
+version = "1.63.0"
 dependencies = [
  "axum",
  "env-lock",
@@ -6616,7 +6616,7 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-agent"
-version = "0.1.0-alpha.16"
+version = "0.1.0-alpha.17"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6634,6 +6634,7 @@ dependencies = [
  "regex",
  "reqwest",
  "rmcp",
+ "rustls",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -6656,7 +6657,7 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-bindings"
-version = "0.1.0-alpha.16"
+version = "0.1.0-alpha.17"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -6672,7 +6673,7 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-context-management"
-version = "0.1.0-alpha.16"
+version = "0.1.0-alpha.17"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6688,7 +6689,7 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-download-manager"
-version = "0.1.0-alpha.16"
+version = "0.1.0-alpha.17"
 dependencies = [
  "anyhow",
  "once_cell",
@@ -6700,7 +6701,7 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-local-inference"
-version = "0.1.0-alpha.16"
+version = "0.1.0-alpha.17"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -6722,6 +6723,7 @@ dependencies = [
  "pulldown-cmark",
  "regex",
  "rmcp",
+ "rustls",
  "safemlx",
  "safemlx-lm",
  "safemlx-lm-utils",
@@ -6734,7 +6736,7 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-provider-types"
-version = "0.1.0-alpha.16"
+version = "0.1.0-alpha.17"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -6766,7 +6768,7 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-providers"
-version = "0.1.0-alpha.16"
+version = "0.1.0-alpha.17"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -6786,6 +6788,7 @@ dependencies = [
  "reqwest",
  "reqwest-websocket",
  "rmcp",
+ "rustls",
  "sec1",
  "serde",
  "serde_json",
@@ -6801,6 +6804,7 @@ dependencies = [
  "urlencoding",
  "uuid",
  "wiremock",
+ "zstd",
 ]
 
 [[package]]
@@ -8226,9 +8230,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
  "log",

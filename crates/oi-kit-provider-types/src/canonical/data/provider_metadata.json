@@ -153,7 +153,7 @@
     "env": [
       "AIMLAPI_API_KEY"
     ],
-    "model_count": 150
+    "model_count": 149
   },
   {
     "id": "ainetcafe",
@@ -237,7 +237,7 @@
     "env": [
       "DASHSCOPE_API_KEY"
     ],
-    "model_count": 71
+    "model_count": 73
   },
   {
     "id": "alibaba-coding-plan",
@@ -273,7 +273,7 @@
     "env": [
       "ALIBABA_TOKEN_PLAN_API_KEY"
     ],
-    "model_count": 28
+    "model_count": 29
   },
   {
     "id": "alibaba-token-plan-cn",
@@ -285,7 +285,7 @@
     "env": [
       "ALIBABA_TOKEN_PLAN_API_KEY"
     ],
-    "model_count": 28
+    "model_count": 29
   },
   {
     "id": "ambient",
@@ -584,7 +584,7 @@
     "env": [
       "CHUTES_API_KEY"
     ],
-    "model_count": 26
+    "model_count": 27
   },
   {
     "id": "claudinio",
@@ -669,7 +669,7 @@
     "env": [
       "CONCENTRATE_API_KEY"
     ],
-    "model_count": 165
+    "model_count": 164
   },
   {
     "id": "confidential-ai",
@@ -705,7 +705,7 @@
     "env": [
       "CORTECS_API_KEY"
     ],
-    "model_count": 114
+    "model_count": 115
   },
   {
     "id": "crossmodel",
@@ -777,7 +777,7 @@
     "env": [
       "DIGITALOCEAN_ACCESS_TOKEN"
     ],
-    "model_count": 87
+    "model_count": 88
   },
   {
     "id": "dinference",
@@ -957,7 +957,7 @@
     "env": [
       "FIREWORKS_API_KEY"
     ],
-    "model_count": 44
+    "model_count": 62
   },
   {
     "id": "fortytwo",
@@ -1209,7 +1209,7 @@
     "env": [
       "HYPER_API_KEY"
     ],
-    "model_count": 21
+    "model_count": 24
   },
   {
     "id": "impossibl",
@@ -1245,7 +1245,7 @@
     "env": [
       "INCEPTRON_API_KEY"
     ],
-    "model_count": 6
+    "model_count": 5
   },
   {
     "id": "inco",
@@ -1474,7 +1474,7 @@
     "env": [
       "KENARI_API_KEY"
     ],
-    "model_count": 84
+    "model_count": 79
   },
   {
     "id": "kilo",
@@ -1486,7 +1486,7 @@
     "env": [
       "KILO_API_KEY"
     ],
-    "model_count": 471
+    "model_count": 467
   },
   {
     "id": "kimchi",
@@ -1642,7 +1642,7 @@
     "env": [
       "LLMGATEWAY_API_KEY"
     ],
-    "model_count": 223
+    "model_count": 221
   },
   {
     "id": "llmgateway-providers",
@@ -1654,7 +1654,7 @@
     "env": [
       "LLMGATEWAY_API_KEY"
     ],
-    "model_count": 523
+    "model_count": 521
   },
   {
     "id": "llmtr",
@@ -2036,7 +2036,7 @@
     "env": [
       "NANO_GPT_API_KEY"
     ],
-    "model_count": 624
+    "model_count": 628
   },
   {
     "id": "nearai",
@@ -2048,7 +2048,7 @@
     "env": [
       "NEARAI_API_KEY"
     ],
-    "model_count": 59
+    "model_count": 56
   },
   {
     "id": "nebius",
@@ -2156,7 +2156,7 @@
     "env": [
       "NVIDIA_API_KEY"
     ],
-    "model_count": 31
+    "model_count": 32
   },
   {
     "id": "oathbreaker",
@@ -2228,7 +2228,7 @@
     "env": [
       "OPENCODE_API_KEY"
     ],
-    "model_count": 152
+    "model_count": 153
   },
   {
     "id": "opencode-go",
@@ -2276,7 +2276,7 @@
     "env": [
       "ORCAROUTER_API_KEY"
     ],
-    "model_count": 139
+    "model_count": 140
   },
   {
     "id": "outerlabs",
@@ -2554,6 +2554,18 @@
     "model_count": 212
   },
   {
+    "id": "respan",
+    "display_name": "Respan",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://gateway.respan.ai/v1",
+    "domain": "respan.ai",
+    "doc": "https://respan.ai/docs/gateway/overview",
+    "env": [
+      "RESPAN_API_KEY"
+    ],
+    "model_count": 24
+  },
+  {
     "id": "routing-run",
     "display_name": "routing.run",
     "npm": "@ai-sdk/openai-compatible",
@@ -2671,7 +2683,7 @@
     "env": [
       "SAYGM_API_KEY"
     ],
-    "model_count": 54
+    "model_count": 63
   },
   {
     "id": "scaleway",
@@ -3020,7 +3032,7 @@
     "env": [
       "TENCENT_TOKENHUB_API_KEY"
     ],
-    "model_count": 33
+    "model_count": 34
   },
   {
     "id": "tensorx",
@@ -3032,7 +3044,7 @@
     "env": [
       "TENSORX_API_KEY"
     ],
-    "model_count": 25
+    "model_count": 26
   },
   {
     "id": "tenstorrent",
@@ -3344,7 +3356,7 @@
     "env": [
       "VIVGRID_API_KEY"
     ],
-    "model_count": 33
+    "model_count": 34
   },
   {
     "id": "volcengine",

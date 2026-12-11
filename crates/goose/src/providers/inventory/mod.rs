@@ -1387,7 +1387,7 @@ mod tests {
     fn configured_models_use_canonical_enrichment() {
         let models = configured_models_to_inventory(
             "anthropic",
-            &[ModelInfo::new("claude-opus-4-5").with_context_limit(0)],
+            &[ModelInfo::new("claude-sonnet-5-5").with_context_limit(0)],
         );
 
         assert_eq!(models.len(), 1);
@@ -1436,9 +1436,9 @@ mod tests {
     #[test]
     fn databricks_v2_inventory_preserves_distinct_model_service_fqns() {
         let model_ids = [
-            "alpha.prod.claude-opus-4-5",
-            "beta.prod.claude-opus-4-5",
-            "alpha.prod.claude-opus-4-5",
+            "alpha.prod.claude-sonnet-5-5",
+            "beta.prod.claude-sonnet-5-5",
+            "alpha.prod.claude-sonnet-5-5",
         ]
         .map(String::from);
         let models = enrich_model_ids_with_canonical("databricks_v2", &model_ids);
@@ -1449,7 +1449,10 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             ids,
-            ["alpha.prod.claude-opus-4-5", "beta.prod.claude-opus-4-5"]
+            [
+                "alpha.prod.claude-sonnet-5-5",
+                "beta.prod.claude-sonnet-5-5"
+            ]
         );
         assert_eq!(models[0].name, models[1].name);
     }
