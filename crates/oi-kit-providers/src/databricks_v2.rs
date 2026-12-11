@@ -1084,11 +1084,11 @@ mod tests {
             let model = "data_workflow_tools.goose.goose-claude-fable-5-1";
             let body = concat!(
                 r#"data: {"type":"message_start","message":{"id":"msg_1","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}"#,
-                "\n",
+                "\n\n",
                 r#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}"#,
-                "\n",
+                "\n\n",
                 r#"data: {"type":"message_stop"}"#,
-                "\n",
+                "\n\n",
             );
 
             let server = MockServer::start().await;
@@ -1148,11 +1148,11 @@ mod tests {
         async fn claude_drops_thinking_bound_to_another_prefix_and_remembers_the_model() {
             let body = concat!(
                 r#"data: {"type":"message_start","message":{"id":"msg_1","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}"#,
-                "\n",
+                "\n\n",
                 r#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}"#,
-                "\n",
+                "\n\n",
                 r#"data: {"type":"message_stop"}"#,
-                "\n",
+                "\n\n",
             );
 
             let server = MockServer::start().await;
