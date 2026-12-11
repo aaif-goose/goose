@@ -1362,6 +1362,8 @@ where
         let mut last_seen_model: Option<String> = None;
         let mut last_response_id: Option<String> = None;
         let mut last_finish_reason: Option<String> = None;
+        let mut stream_completed = false;
+        let mut saw_chunk = false;
         let mut output_token_limit_reached = false;
         let mut output_token_limit_metadata_emitted = false;
         let mut usage_emitted = false;
@@ -1372,6 +1374,7 @@ where
             let line = strip_data_prefix(&response_str);
 
             if line.is_some_and(|l| l == "[DONE]") {
+                stream_completed = true;
                 break 'outer;
             }
 
@@ -1384,6 +1387,7 @@ where
             )? else {
                 continue  // metadata-only frame
             };
+            saw_chunk = true;
             if let Some(model) = &chunk.model {
                 last_seen_model = Some(model.clone());
             }
@@ -1408,6 +1412,9 @@ where
             }
 
             if let Some(reason) = chunk.choices.first().and_then(|c| c.finish_reason.clone()) {
+                if !reason.is_empty() {
+                    stream_completed = true;
+                }
                 last_finish_reason = Some(reason);
             }
             let mut usage = extract_usage_with_output_tokens(&chunk, last_seen_model.as_deref())
@@ -1450,6 +1457,7 @@ where
                             let response_str = response_chunk?;
                             if let Some(line) = strip_data_prefix(&response_str) {
                                 if line == "[DONE]" {
+                                    stream_completed = true;
                                     stream_done = true;
                                     break;
                                 }
@@ -1467,6 +1475,9 @@ where
                                     last_response_id = Some(id.clone());
                                 }
                                 if let Some(reason) = tool_chunk.choices.first().and_then(|c| c.finish_reason.clone()) {
+                                    if !reason.is_empty() {
+                                        stream_completed = true;
+                                    }
                                     last_finish_reason = Some(reason);
                                 }
 
@@ -1770,6 +1781,16 @@ where
             yield (Some(output_token_limit_marker(last_response_id.clone())), None)
         }
 
+        // A connection that closes after a partial delta, with no finish reason
+        // and no [DONE], is a failed stream — not a short successful answer. It must
+        // fail before the fallback usage below: the retry loop stops at the
+        // first Ok item, so yielding usage first would make it non-retryable.
+        if saw_chunk && !stream_completed {
+            Err(ProviderError::NetworkError(
+                "Provider stream ended before a finish reason or [DONE]".to_string(),
+            ))?;
+        }
+
         if !usage_emitted && (last_response_id.is_some() || last_finish_reason.is_some()) {
             let mut usage = ProviderUsage::new(
                 last_seen_model.unwrap_or_else(|| "unknown".to_string()),
@@ -1780,6 +1801,7 @@ where
             usage.finish_reasons = last_finish_reason.map(|reason| vec![reason]);
             yield (None, Some(usage))
         }
+
     }
 }
 
@@ -5207,6 +5229,54 @@ data: [DONE]"#;
             found_error,
             "expected an error but stream completed successfully"
         );
+    }
+
+    #[tokio::test]
+    async fn test_stream_close_after_delta_without_finish_is_an_error() {
+        let lines = vec![content_chunk("hel")];
+        let response_stream = tokio_stream::iter(lines.into_iter().map(Ok));
+        let mut messages = std::pin::pin!(response_to_streaming_message(response_stream));
+        let mut found_error = false;
+        while let Some(result) = messages.next().await {
+            if let Err(error) = result {
+                assert!(
+                    matches!(
+                        error.downcast_ref::<ProviderError>(),
+                        Some(ProviderError::NetworkError(message))
+                            if message.contains("ended before a finish reason")
+                    ),
+                    "unexpected error: {error}"
+                );
+                found_error = true;
+            }
+        }
+        assert!(
+            found_error,
+            "a closed stream must not look like a short answer"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_stream_close_after_empty_first_chunk_errors_before_usage() {
+        let lines = vec![content_chunk("")];
+        let response_stream = tokio_stream::iter(lines.into_iter().map(Ok));
+        let mut messages = std::pin::pin!(response_to_streaming_message(response_stream));
+        let first = messages.next().await.expect("stream must yield an item");
+        let error = first.expect_err("the first item must be the error, so the turn is retried");
+        assert!(
+            matches!(
+                error.downcast_ref::<ProviderError>(),
+                Some(ProviderError::NetworkError(_))
+            ),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_finish_reason_without_done_is_complete() -> anyhow::Result<()> {
+        let line = r#"data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}"#;
+        assert_eq!(run_streaming_test(line).await?.text, "ok");
+        Ok(())
     }
 
     #[test]
