@@ -285,7 +285,7 @@ async fn output(task: &mut AbortOnDropHandle<CallToolResult>) -> ShellOutput {
 #[tokio::test]
 async fn cancellation_kills_tree_without_affecting_concurrent_or_unrelated_processes() {
     let _env = shell_env();
-    let tool = Arc::new(ShellTool::new().unwrap());
+    let tool = Arc::new(ShellTool::new());
     let mut cancelled = Tree::new();
     let mut concurrent = Tree::new();
     let mut unrelated = Tree::new();
@@ -310,6 +310,8 @@ async fn cancellation_kills_tree_without_affecting_concurrent_or_unrelated_proce
     let result = output(&mut first).await;
     assert_eq!(result.exit_code, None);
     assert!(!result.timed_out);
+    assert!(result.stdout.contains("helper stdout ready"));
+    assert!(result.stderr.contains("helper stderr ready"));
     cancelled.stopped().await;
     concurrent.assert_running();
     unrelated.assert_running();
@@ -326,7 +328,7 @@ async fn cancellation_kills_tree_without_affecting_concurrent_or_unrelated_proce
 #[tokio::test]
 async fn timeout_kills_tree_and_preserves_output_metadata() {
     let _env = shell_env();
-    let tool = Arc::new(ShellTool::new().unwrap());
+    let tool = Arc::new(ShellTool::new());
     let mut tree = Tree::new();
     let mut task = invoke(&tool, &tree, "tree", 5, CancellationToken::new());
     tree.ready().await;
@@ -343,7 +345,7 @@ async fn timeout_kills_tree_and_preserves_output_metadata() {
 #[tokio::test]
 async fn aborting_shell_future_kills_tree() {
     let _env = shell_env();
-    let tool = Arc::new(ShellTool::new().unwrap());
+    let tool = Arc::new(ShellTool::new());
     let mut tree = Tree::new();
     let mut task = invoke(&tool, &tree, "tree", 0, CancellationToken::new());
     tree.ready().await;
@@ -359,7 +361,7 @@ async fn aborting_shell_future_kills_tree() {
 #[tokio::test]
 async fn successful_shell_exit_preserves_background_descendant() {
     let _env = shell_env();
-    let tool = Arc::new(ShellTool::new().unwrap());
+    let tool = Arc::new(ShellTool::new());
     let mut tree = Tree::new();
     let mut task = invoke(&tool, &tree, "background", 0, CancellationToken::new());
     tree.ready().await;

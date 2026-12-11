@@ -1954,7 +1954,11 @@
         },
         "providerType": {
           "type": "string",
-          "description": "Provider classification such as `Preferred`, `Builtin`, `Declarative`, or `Custom`."
+          "description": "Where the provider comes from: `Builtin`, `Declarative`, `Custom`, or `Catalog`."
+        },
+        "featured": {
+          "type": "boolean",
+          "description": "Whether setup UIs list this provider before the user searches."
         },
         "acp": {
           "type": "boolean",
@@ -2039,6 +2043,7 @@
         "configured",
         "available",
         "providerType",
+        "featured",
         "visibleInSetup",
         "deprecated",
         "configKeys",

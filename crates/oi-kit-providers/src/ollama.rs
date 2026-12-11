@@ -92,6 +92,7 @@ pub struct OllamaProvider {
     #[serde(skip)]
     api_client: ApiClient,
     name: String,
+    catalog_provider_id: Option<String>,
     custom_models: Option<Vec<ModelInfo>>,
     dynamic_models: Option<bool>,
     skip_canonical_filtering: bool,
@@ -105,6 +106,7 @@ pub struct OllamaProvider {
 pub struct OllamaProviderBuilder {
     api_client: ApiClient,
     name: String,
+    catalog_provider_id: Option<String>,
     custom_models: Option<Vec<ModelInfo>>,
     dynamic_models: Option<bool>,
     skip_canonical_filtering: bool,
@@ -116,6 +118,7 @@ impl OllamaProviderBuilder {
         Self {
             api_client,
             name: OLLAMA_PROVIDER_NAME.to_string(),
+            catalog_provider_id: None,
             custom_models: None,
             dynamic_models: None,
             skip_canonical_filtering: false,
@@ -146,6 +149,11 @@ impl OllamaProviderBuilder {
         self
     }
 
+    pub fn catalog_provider_id(mut self, catalog_provider_id: impl Into<String>) -> Self {
+        self.catalog_provider_id = Some(catalog_provider_id.into());
+        self
+    }
+
     pub fn custom_models(mut self, custom_models: Option<Vec<ModelInfo>>) -> Self {
         self.custom_models = custom_models;
         self
@@ -170,6 +178,7 @@ impl OllamaProviderBuilder {
         OllamaProvider {
             api_client: self.api_client,
             name: self.name,
+            catalog_provider_id: self.catalog_provider_id,
             custom_models: self.custom_models,
             dynamic_models: self.dynamic_models,
             skip_canonical_filtering: self.skip_canonical_filtering,
@@ -387,6 +396,7 @@ pub fn from_declarative_config(
     tls_config: Option<TlsConfig>,
     key_resolver: impl KeyResolver,
 ) -> Result<OllamaProviderBuilder> {
+    let catalog_provider_id = config.catalog_id().to_string();
     let custom_models = if !config.models.is_empty() {
         Some(config.models.clone())
     } else {
@@ -466,6 +476,7 @@ pub fn from_declarative_config(
     }
 
     Ok(OllamaProviderBuilder::new(api_client)
+        .catalog_provider_id(catalog_provider_id)
         .name(config.name.clone())
         .custom_models(custom_models)
         .dynamic_models(config.dynamic_models)
@@ -499,6 +510,10 @@ impl ProviderDescriptor for OllamaProvider {
 impl Provider for OllamaProvider {
     fn get_name(&self) -> &str {
         &self.name
+    }
+
+    fn catalog_provider_id(&self) -> &str {
+        self.catalog_provider_id.as_deref().unwrap_or(&self.name)
     }
 
     fn skip_canonical_filtering(&self) -> bool {
@@ -563,7 +578,7 @@ impl Provider for OllamaProvider {
             .iter()
             .flatten()
             .filter_map(|model| model.context_limit.map(|limit| (model.name.clone(), limit)));
-        crate::context_limit::ContextLimitResolver::new(&self.name)
+        crate::context_limit::ContextLimitResolver::new(self.catalog_provider_id())
             .with_configured_limits(configured_limits)
             .resolve(model, override_limit, || async {
                 if let Some(limit) = self.options.input_limit {
@@ -611,7 +626,7 @@ impl Provider for OllamaProvider {
     async fn fetch_supported_model_info(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         let names = self.fetch_supported_models().await?;
         Ok(crate::base::merge_configured_model_info(
-            &self.name,
+            self.catalog_provider_id(),
             &names,
             self.custom_models.as_deref().unwrap_or_default(),
         ))
@@ -732,6 +747,8 @@ mod tests {
             toolshim: false,
             preserves_thinking: false,
             emit_clear_thinking: false,
+            reasoning_format: Default::default(),
+            featured: false,
             setup: None,
         }
     }

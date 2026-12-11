@@ -10,8 +10,6 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub static FIXED_PROVIDERS: Dir = include_dir!("$CARGO_MANIFEST_DIR/src/declarative/definitions");
 
 pub(crate) mod declarative_providers {
-    use super::*;
-
     expose_declarative_providers!(
         aigateway,
         aihubmix,
@@ -81,11 +79,65 @@ use crate::{
 };
 
 pub fn fixed_provider_configs() -> anyhow::Result<Vec<DeclarativeProviderConfig>> {
-    declarative_providers::fixed_provider_configs()
+    // Consumers of the whole registry can link just the bundle. The public JSON
+    // constants remain available to callers that need individual definitions.
+    let bundle = zstd::decode_all(
+        include_bytes!(concat!(env!("OUT_DIR"), "/providers.jsonl.zst")).as_slice(),
+    )?;
+    std::str::from_utf8(&bundle)?
+        .lines()
+        .map(deserialize_provider_config)
+        .collect()
 }
 
 pub fn fixed_provider_config_entries() -> Vec<(&'static str, &'static str)> {
     declarative_providers::fixed_provider_config_entries()
+}
+
+const BUNDLED_WITHOUT_CATALOG_ENTRY: &[&str] = &[
+    "aigateway",
+    "amazeeai",
+    "celeris",
+    "custom_tensorix",
+    "eurouter",
+    "futurmix",
+    "iflytek",
+    "iflytek_astron",
+    "lemonade",
+    "llama_swap",
+    "llmman",
+    "omlx",
+    "onysoft",
+    "pleumrouter",
+    "routerplex",
+    "routstr",
+    "tanzu_ai",
+];
+
+pub fn bundled_catalog_mismatches(
+    registry: &crate::canonical::CanonicalModelRegistry,
+) -> anyhow::Result<Vec<String>> {
+    let in_catalog = |id: &str| !registry.get_all_models_for_provider(id).is_empty();
+    let mut mismatches = Vec::new();
+
+    for config in fixed_provider_configs()? {
+        let resolves = in_catalog(config.catalog_id());
+        let listed = BUNDLED_WITHOUT_CATALOG_ENTRY.contains(&config.name.as_str());
+
+        if resolves && listed {
+            mismatches.push(format!(
+                "{} now has a catalog entry; remove it from BUNDLED_WITHOUT_CATALOG_ENTRY",
+                config.name
+            ));
+        } else if !resolves && !listed {
+            mismatches.push(format!(
+                "{} matches no catalog provider; set catalog_provider_id or add it to BUNDLED_WITHOUT_CATALOG_ENTRY",
+                config.name
+            ));
+        }
+    }
+
+    Ok(mismatches)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -204,6 +256,10 @@ pub struct DeclarativeProviderConfig {
     /// Enables Z.AI's `clear_thinking` field, which Anthropic does not support.
     #[serde(default)]
     pub emit_clear_thinking: bool,
+    #[serde(default)]
+    pub reasoning_format: oi_kit_provider_types::base::ReasoningFormat,
+    #[serde(default)]
+    pub featured: bool,
     #[serde(default)]
     pub setup: Option<oi_kit_provider_types::canonical::catalog::ProviderSetupMetadata>,
 }
@@ -361,6 +417,100 @@ pub fn load_custom_providers(dir: &Path) -> Result<Vec<DeclarativeProviderConfig
         .collect()
 }
 
+pub const CATALOG_PROVIDER_PREFIX: &str = "catalog_";
+const CUSTOM_PROVIDER_PREFIX: &str = "custom_";
+
+impl DeclarativeProviderConfig {
+    pub fn catalog_id(&self) -> &str {
+        if let Some(id) = self.name.strip_prefix(CATALOG_PROVIDER_PREFIX) {
+            return id;
+        }
+        match self.catalog_provider_id.as_deref() {
+            Some(id)
+                if !self.name.starts_with(CUSTOM_PROVIDER_PREFIX)
+                    || crate::canonical::catalog::is_on_provider_domain(id, &self.base_url) =>
+            {
+                id
+            }
+            _ => &self.name,
+        }
+    }
+}
+
+fn catalog_key_part(part: &str) -> String {
+    part.to_uppercase()
+        .replace('.', "_DOT_")
+        .replace('-', "_DASH_")
+}
+
+pub fn catalog_provider_api_key_prefix(provider_id: &str) -> String {
+    format!("{}_AT_", catalog_key_part(provider_id))
+}
+
+/// The domain is part of the name so a key is never sent to a domain it was
+/// not entered for. Dots and dashes are spelled out so two domains never
+/// share a name.
+pub fn catalog_provider_api_key_name(provider_id: &str, domain: &str) -> String {
+    format!(
+        "{}{}_API_KEY",
+        catalog_provider_api_key_prefix(provider_id),
+        catalog_key_part(domain)
+    )
+}
+
+pub fn catalog_provider_config(provider_id: &str) -> Option<DeclarativeProviderConfig> {
+    let template = crate::canonical::catalog::get_provider_template(
+        provider_id.strip_prefix(CATALOG_PROVIDER_PREFIX)?,
+    )?;
+    let engine = ProviderEngine::from_str(&template.format).ok()?;
+    let host = reqwest::Url::parse(&template.api_url).ok()?;
+    if template.models.is_empty() {
+        return None;
+    }
+
+    Some(DeclarativeProviderConfig {
+        name: provider_id.to_string(),
+        preserves_thinking: should_preserve_thinking_by_default(&engine),
+        engine,
+        display_name: template.name,
+        description: Some(format!(
+            "From the models.dev catalog, served by {}",
+            host.host_str()?
+        )),
+        api_key_env: catalog_provider_api_key_name(
+            provider_id,
+            crate::canonical::catalog::provider_domain(&template.id)?,
+        ),
+        base_url: template.api_url,
+        models: template
+            .models
+            .iter()
+            .map(|model| ModelInfo {
+                reasoning: model.capabilities.reasoning,
+                ..ModelInfo::new(&model.id).with_context_limit(model.context_limit)
+            })
+            .collect(),
+        headers: None,
+        session_id_header_override: None,
+        timeout_seconds: None,
+        supports_streaming: None,
+        requires_auth: true,
+        catalog_provider_id: Some(template.id),
+        base_path: None,
+        env_vars: None,
+        auth: None,
+        dynamic_models: Some(false),
+        skip_canonical_filtering: false,
+        model_doc_link: Some(template.doc_url).filter(|url| !url.is_empty()),
+        setup_steps: vec![],
+        toolshim: false,
+        emit_clear_thinking: false,
+        reasoning_format: Default::default(),
+        featured: false,
+        setup: None,
+    })
+}
+
 pub fn from_json(
     json: &str,
     tls_config: Option<TlsConfig>,
@@ -385,6 +535,40 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::collections::HashSet;
+
+    #[test]
+    fn every_bundled_provider_resolves_to_the_catalog_or_is_listed_as_absent() {
+        let registry = crate::canonical::CanonicalModelRegistry::bundled().unwrap();
+        assert_eq!(
+            bundled_catalog_mismatches(&registry).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn zai_coding_plan_models_missing_from_the_definition_get_their_catalog_limits() {
+        let config = fixed_provider_configs()
+            .unwrap()
+            .into_iter()
+            .find(|config| config.name == "zai_coding_plan")
+            .unwrap();
+        let registry = crate::canonical::CanonicalModelRegistry::bundled().unwrap();
+        let undeclared: Vec<_> = registry
+            .get_all_models_for_provider("zai-coding-plan")
+            .into_iter()
+            .filter_map(|model| {
+                let name = model.id.strip_prefix("zai-coding-plan/")?.to_string();
+                (!config.models.iter().any(|declared| declared.name == name))
+                    .then_some((name, model.limit.context))
+            })
+            .collect();
+        assert!(!undeclared.is_empty());
+
+        for (name, context_limit) in undeclared {
+            let info = crate::base::model_info_for_provider_model(config.catalog_id(), &name);
+            assert_eq!(info.context_limit, Some(context_limit), "{name}");
+        }
+    }
 
     fn model_json() -> serde_json::Value {
         json!({
@@ -504,6 +688,19 @@ mod tests {
             .collect();
 
         assert_eq!(enumerated, bundled);
+    }
+
+    #[test]
+    fn compressed_configs_match_public_definitions_in_order() {
+        let expected = fixed_provider_config_entries()
+            .into_iter()
+            .map(|(_, json)| deserialize_provider_config(json))
+            .collect::<Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(fixed_provider_configs().unwrap()).unwrap(),
+            serde_json::to_value(expected).unwrap(),
+        );
     }
 
     #[test]

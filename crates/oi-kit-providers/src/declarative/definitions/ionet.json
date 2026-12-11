@@ -1,5 +1,6 @@
 {
   "name": "ionet",
+  "catalog_provider_id": "io-net",
   "engine": "openai",
   "display_name": "IO Intelligence",
   "description": "Inference for open-weight models (DeepSeek, Qwen, Llama, GLM, Kimi, gpt-oss and more) through io.net's OpenAI-compatible API",

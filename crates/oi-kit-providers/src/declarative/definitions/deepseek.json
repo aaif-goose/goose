@@ -1,5 +1,6 @@
 {
   "name": "custom_deepseek",
+  "catalog_provider_id": "deepseek",
   "engine": "openai",
   "display_name": "DeepSeek",
   "description": "DeepSeek chat and reasoning models",

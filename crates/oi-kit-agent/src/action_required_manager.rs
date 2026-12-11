@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, Mutex, OwnedMutexGuard, RwLock};
-use tokio::time::timeout;
+use tokio::time::{sleep_until, Instant};
+use tokio_util::sync::CancellationToken;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -21,9 +22,45 @@ pub enum ElicitationOutcome {
 
 struct PendingRequest {
     session_id: String,
-    requester: Option<String>,
+    elicitation: PendingElicitation,
+    stream: mpsc::WeakSender<Message>,
     response_tx: Option<tokio::sync::oneshot::Sender<ElicitationOutcome>>,
 }
+
+impl PendingRequest {
+    fn is_active(&self) -> bool {
+        self.elicitation.is_active()
+            && self
+                .stream
+                .upgrade()
+                .is_some_and(|sender| !sender.is_closed())
+            && self.response_tx.as_ref().is_some_and(|tx| !tx.is_closed())
+    }
+}
+
+#[derive(Clone)]
+pub struct PendingElicitation {
+    pub requester: Option<String>,
+    closed: CancellationToken,
+    deadline: Instant,
+}
+
+impl PendingElicitation {
+    pub fn is_active(&self) -> bool {
+        !self.closed.is_cancelled() && Instant::now() < self.deadline
+    }
+
+    pub async fn closed(&self) {
+        tokio::select! {
+            _ = self.closed.cancelled() => {}
+            _ = sleep_until(self.deadline) => {}
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Elicitation request is no longer active: {0}")]
+pub struct InactiveElicitation(String);
 
 #[derive(Clone)]
 struct ActionRequiredStreamSender {
@@ -42,11 +79,11 @@ impl PendingResponseClaim {
             .pending
             .response_tx
             .take()
-            .ok_or_else(|| anyhow::anyhow!("Request already completed: {}", self.request_id))?;
+            .ok_or_else(|| InactiveElicitation(self.request_id.clone()))?;
         drop(self.pending);
 
         if tx.send(response).is_err() {
-            return Err(anyhow::anyhow!("Response channel closed"));
+            return Err(InactiveElicitation(self.request_id).into());
         }
 
         Ok(())
@@ -131,13 +168,23 @@ impl ActionRequiredManager {
         session_id: &str,
         request_id: &str,
     ) -> Option<String> {
+        self.pending_elicitation(session_id, request_id)
+            .await?
+            .requester
+    }
+
+    pub async fn pending_elicitation(
+        &self,
+        session_id: &str,
+        request_id: &str,
+    ) -> Option<PendingElicitation> {
         let (session_id, request_id) = self.answered_request(session_id, request_id).ok()?;
         let pending = self.pending_request(&request_id).await.ok()?;
         let pending = pending.lock().await;
-        if pending.session_id != session_id {
+        if pending.session_id != session_id || !pending.is_active() {
             return None;
         }
-        pending.requester.clone()
+        Some(pending.elicitation.clone())
     }
 
     pub async fn request_and_wait(
@@ -147,6 +194,26 @@ impl ActionRequiredManager {
         message: String,
         schema: Value,
         timeout_duration: Duration,
+    ) -> Result<ElicitationOutcome> {
+        self.request_and_wait_with_cancellation(
+            session_id,
+            tool_call_request_id,
+            message,
+            schema,
+            timeout_duration,
+            CancellationToken::new(),
+        )
+        .await
+    }
+
+    pub(crate) async fn request_and_wait_with_cancellation(
+        &self,
+        session_id: String,
+        tool_call_request_id: String,
+        message: String,
+        schema: Value,
+        timeout_duration: Duration,
+        cancellation: CancellationToken,
     ) -> Result<ElicitationOutcome> {
         let sender = self
             .action_required_senders
@@ -163,10 +230,17 @@ impl ActionRequiredManager {
         };
 
         let id = Uuid::new_v4().to_string();
-        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        let elicitation = PendingElicitation {
+            requester,
+            closed: cancellation.child_token(),
+            deadline: Instant::now() + timeout_duration,
+        };
+        let notify_closed = elicitation.closed.clone().drop_guard();
         let pending_request = PendingRequest {
             session_id: session_id.clone(),
-            requester,
+            elicitation: elicitation.clone(),
+            stream: sender.downgrade(),
             response_tx: Some(tx),
         };
         let pending_request = Arc::new(Mutex::new(pending_request));
@@ -190,10 +264,26 @@ impl ActionRequiredManager {
             ));
         }
 
-        let result = self
-            .wait_for_response(&id, pending_request, rx, timeout_duration)
-            .await;
-
+        let response = tokio::select! {
+            biased;
+            response = &mut rx => Ok(response),
+            _ = elicitation.closed.cancelled() => Err("Elicitation was cancelled"),
+            _ = sender.closed() => Err("Tool call action-required stream closed"),
+            _ = sleep_until(elicitation.deadline) => Err("Timeout waiting for user response"),
+        };
+        let result = match response {
+            Ok(response) => Self::finish_waiting(&id, response),
+            Err(error) => {
+                let mut pending = pending_request.lock().await;
+                if pending.response_tx.take().is_some() {
+                    Err(anyhow::anyhow!("{error}"))
+                } else {
+                    drop(pending);
+                    Self::finish_waiting(&id, rx.await)
+                }
+            }
+        };
+        drop(notify_closed);
         self.pending.write().await.remove(&id);
 
         result
@@ -205,7 +295,7 @@ impl ActionRequiredManager {
         request_id: &str,
     ) -> Result<PendingResponseClaim> {
         let pending_arc = self.pending_request(request_id).await?;
-        let mut pending = pending_arc.lock_owned().await;
+        let pending = pending_arc.lock_owned().await;
 
         if pending.session_id != session_id {
             return Err(anyhow::anyhow!(
@@ -216,13 +306,8 @@ impl ActionRequiredManager {
             ));
         }
 
-        let tx = pending
-            .response_tx
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("Request already completed: {}", request_id))?;
-        if tx.is_closed() {
-            pending.response_tx.take();
-            return Err(anyhow::anyhow!("Response channel closed"));
+        if !pending.is_active() {
+            return Err(InactiveElicitation(request_id.to_string()).into());
         }
 
         Ok(PendingResponseClaim {
@@ -236,30 +321,7 @@ impl ActionRequiredManager {
         pending
             .get(request_id)
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!("Request not found: {}", request_id))
-    }
-
-    async fn wait_for_response(
-        &self,
-        request_id: &str,
-        pending_request: Arc<Mutex<PendingRequest>>,
-        mut rx: tokio::sync::oneshot::Receiver<ElicitationOutcome>,
-        timeout_duration: Duration,
-    ) -> Result<ElicitationOutcome> {
-        match timeout(timeout_duration, &mut rx).await {
-            Ok(response) => Self::finish_waiting(request_id, response),
-            Err(_) => {
-                let mut pending = pending_request.lock().await;
-                if pending.response_tx.is_some() {
-                    pending.response_tx.take();
-                    warn!("Timeout waiting for response: {}", request_id);
-                    return Err(anyhow::anyhow!("Timeout waiting for user response"));
-                }
-                drop(pending);
-
-                Self::finish_waiting(request_id, rx.await)
-            }
-        }
+            .ok_or_else(|| InactiveElicitation(request_id.to_string()).into())
     }
 
     fn finish_waiting(
@@ -438,6 +500,83 @@ mod tests {
             response,
             ElicitationOutcome::Accept(json!({ "answer": "right" }))
         );
+    }
+
+    #[tokio::test]
+    async fn queued_requests_stop_being_active_on_expiry_and_peer_cancellation() {
+        let manager = Arc::new(ActionRequiredManager::new());
+        let mut streams = Vec::new();
+        for (tool, requester, timeout) in [
+            ("active", "Calendar", Duration::from_secs(5)),
+            ("cancelled", "Issues", Duration::from_secs(5)),
+            ("expired", "Notes", Duration::ZERO),
+        ] {
+            let receiver = manager
+                .register_action_required_stream_for(
+                    "session".into(),
+                    tool.into(),
+                    Some(requester.into()),
+                )
+                .await;
+            let cancel = CancellationToken::new();
+            let waiter = tokio::spawn({
+                let manager = Arc::clone(&manager);
+                let cancel = cancel.clone();
+                async move {
+                    manager
+                        .request_and_wait_with_cancellation(
+                            "session".into(),
+                            tool.into(),
+                            format!("Requested by: {tool}"),
+                            json!({"type": "object"}),
+                            timeout,
+                            cancel,
+                        )
+                        .await
+                }
+            });
+            streams.push((receiver, cancel, waiter));
+        }
+
+        let [(mut active, _, active_waiter), (mut cancelled, cancel, cancelled_waiter), (mut expired, _, expired_waiter)] =
+            streams.try_into().ok().unwrap();
+        let active_id = elicitation_id(&recv_elicitation_message(&mut active).await);
+        let cancelled_id = elicitation_id(&recv_elicitation_message(&mut cancelled).await);
+        let expired_id = elicitation_id(&recv_elicitation_message(&mut expired).await);
+        let cancelled_prompt = manager
+            .pending_elicitation("session", &cancelled_id)
+            .await
+            .unwrap();
+        assert_eq!(cancelled_prompt.requester.as_deref(), Some("Issues"));
+        cancel.cancel();
+        tokio::time::timeout(Duration::from_secs(1), cancelled_prompt.closed())
+            .await
+            .unwrap();
+        assert!(cancelled_waiter.await.unwrap().is_err());
+        assert!(expired_waiter.await.unwrap().is_err());
+        for stale_id in [&cancelled_id, &expired_id] {
+            assert!(manager
+                .pending_elicitation("session", stale_id)
+                .await
+                .is_none());
+            assert!(manager.claim_response("session", stale_id).await.is_err());
+        }
+
+        assert_eq!(
+            manager
+                .elicitation_requester("session", &active_id)
+                .await
+                .as_deref(),
+            Some("Calendar")
+        );
+        let answer = ElicitationOutcome::Accept(json!({"answer": "first request only"}));
+        manager
+            .claim_response("session", &active_id)
+            .await
+            .unwrap()
+            .submit(answer.clone())
+            .unwrap();
+        assert_eq!(active_waiter.await.unwrap().unwrap(), answer);
     }
 
     #[tokio::test]

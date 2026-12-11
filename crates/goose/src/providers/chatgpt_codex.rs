@@ -47,6 +47,7 @@ const OAUTH_TIMEOUT_SECS: u64 = 300;
 const HTML_AUTO_CLOSE_TIMEOUT_MS: u64 = 2000;
 
 const CHATGPT_CODEX_PROVIDER_NAME: &str = "chatgpt_codex";
+const CHATGPT_CODEX_CATALOG_PROVIDER_ID: &str = "openai";
 pub const CHATGPT_CODEX_DEFAULT_MODEL: &str = "gpt-5.5";
 
 #[derive(Debug)]
@@ -1122,6 +1123,7 @@ impl oi_kit_providers::base::ProviderDescriptor for ChatGptCodexProvider {
                 false,
             )],
         )
+        .with_catalog_provider_id(CHATGPT_CODEX_CATALOG_PROVIDER_ID)
         .with_setup(
             crate::providers::catalog::ProviderSetupMetadata::new(
                 crate::providers::catalog::ProviderSetupCategory::Model,
@@ -1150,6 +1152,10 @@ impl ProviderDef for ChatGptCodexProvider {
 impl Provider for ChatGptCodexProvider {
     fn get_name(&self) -> &str {
         &self.name
+    }
+
+    fn catalog_provider_id(&self) -> &str {
+        CHATGPT_CODEX_CATALOG_PROVIDER_ID
     }
 
     async fn stream(

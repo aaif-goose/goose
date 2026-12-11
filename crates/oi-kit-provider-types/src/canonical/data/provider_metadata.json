@@ -4,6 +4,7 @@
     "display_name": "302.AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.302.ai/v1",
+    "domain": "302.ai",
     "doc": "https://doc.302.ai",
     "env": [
       "302AI_API_KEY"
@@ -15,28 +16,31 @@
     "display_name": "Abacus",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://routellm.abacus.ai/v1",
+    "domain": "abacus.ai",
     "doc": "https://abacus.ai/help/api",
     "env": [
       "ABACUS_API_KEY"
     ],
-    "model_count": 108
+    "model_count": 50
   },
   {
     "id": "abliteratedllm",
     "display_name": "AbliteratedLLM",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.abliteratedllm.dev/v1",
+    "domain": "abliteratedllm.dev",
     "doc": "https://abliteratedllm.dev/docs/models",
     "env": [
       "ABLITERATEDLLM_API_KEY"
     ],
-    "model_count": 15
+    "model_count": 16
   },
   {
     "id": "abliteration-ai",
     "display_name": "abliteration.ai",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.abliteration.ai/v1",
+    "domain": "abliteration.ai",
     "doc": "https://docs.abliteration.ai/models",
     "env": [
       "ABLIT_KEY"
@@ -48,6 +52,7 @@
     "display_name": "above.dev",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.above.dev/v1",
+    "domain": "above.dev",
     "doc": "https://above.dev/docs",
     "env": [
       "ABOVE_API_KEY"
@@ -59,6 +64,7 @@
     "display_name": "Adaption",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.prod.adaptionlabs.ai/api/v1",
+    "domain": "adaptionlabs.ai",
     "doc": "https://docs.adaptionlabs.ai",
     "env": [
       "ADAPTION_API_KEY"
@@ -70,6 +76,7 @@
     "display_name": "Adzuki AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://adzukiai.com/v1",
+    "domain": "adzukiai.com",
     "doc": "https://adzukiai.com/docs",
     "env": [
       "ADZUKI_API_KEY"
@@ -81,6 +88,7 @@
     "display_name": "AgentRouter",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://agentrouter.org/v1",
+    "domain": "agentrouter.org",
     "doc": "https://agentrouter.org/docs/opencode.html",
     "env": [
       "AGENTROUTER_API_KEY"
@@ -92,7 +100,8 @@
     "display_name": "Agnes AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://apihub.agnes-ai.com/v1",
-    "doc": "https://agnes-ai.com/doc",
+    "domain": "agnes-ai.com",
+    "doc": "https://agnes-ai.com/en/docs/overview",
     "env": [
       "AGNES_API_KEY"
     ],
@@ -103,6 +112,7 @@
     "display_name": "AI-ROUTER",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.ai-router.dev/v1",
+    "domain": "ai-router.dev",
     "doc": "https://ai-router.dev/openai-compatible-api-gateway/",
     "env": [
       "AI_ROUTER_API_KEY"
@@ -110,21 +120,11 @@
     "model_count": 5
   },
   {
-    "id": "ai21",
-    "display_name": "AI21 Labs",
-    "npm": "@ai-sdk/openai-compatible",
-    "api": "https://api.ai21.com/studio/v1",
-    "doc": "https://docs.ai21.com/docs/jamba-foundation-models",
-    "env": [
-      "AI21_API_KEY"
-    ],
-    "model_count": 2
-  },
-  {
     "id": "aiand",
     "display_name": "ai&",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.aiand.com/v1",
+    "domain": "aiand.com",
     "doc": "https://docs.aiand.com/",
     "env": [
       "AIAND_API_KEY"
@@ -136,28 +136,31 @@
     "display_name": "AIGROW",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://aigrow.gg/v1",
+    "domain": "aigrow.gg",
     "doc": "https://aigrow.gg/ai-api/guide",
     "env": [
       "AIGROW_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 18
   },
   {
     "id": "aimlapi",
     "display_name": "AI/ML API",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.aimlapi.com/v1",
+    "domain": "aimlapi.com",
     "doc": "https://docs.aimlapi.com",
     "env": [
       "AIMLAPI_API_KEY"
     ],
-    "model_count": 163
+    "model_count": 149
   },
   {
     "id": "ainetcafe",
     "display_name": "ainetcafe",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://microquickjs.com/v1",
+    "domain": "microquickjs.com",
     "doc": "https://ainetcafe.com/k3/guides/",
     "env": [
       "AINETCAFE_API_KEY"
@@ -169,6 +172,7 @@
     "display_name": "AI Power Grid",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.aipowergrid.io/v1",
+    "domain": "aipowergrid.io",
     "doc": "https://aipowergrid.io/docs/integrations",
     "env": [
       "AIPG_API_KEY"
@@ -180,6 +184,7 @@
     "display_name": "AI Stupid Level",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://aistupidlevel.info/v1",
+    "domain": "aistupidlevel.info",
     "doc": "https://aistupidlevel.info/router/docs",
     "env": [
       "AISTUPIDLEVEL_API_KEY"
@@ -191,6 +196,7 @@
     "display_name": "Aixy",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.aixy-gateway.com/v1",
+    "domain": "aixy-gateway.com",
     "doc": "https://docs.aixy-gateway.com/integrations/overview",
     "env": [
       "AIXY_API_KEY"
@@ -202,6 +208,7 @@
     "display_name": "AKI.IO",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://aki.io/openai/v1",
+    "domain": "aki.io",
     "doc": "https://aki.io/docs/",
     "env": [
       "AKI_IO_API_KEY"
@@ -213,50 +220,55 @@
     "display_name": "Alibaba",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    "domain": "aliyuncs.com",
     "doc": "https://www.alibabacloud.com/help/en/model-studio/models",
     "env": [
       "DASHSCOPE_API_KEY"
     ],
-    "model_count": 53
+    "model_count": 49
   },
   {
     "id": "alibaba-cn",
     "display_name": "Alibaba (China)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "domain": "aliyuncs.com",
     "doc": "https://www.alibabacloud.com/help/en/model-studio/models",
     "env": [
       "DASHSCOPE_API_KEY"
     ],
-    "model_count": 80
+    "model_count": 73
   },
   {
     "id": "alibaba-coding-plan",
     "display_name": "Alibaba Coding Plan",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://coding-intl.dashscope.aliyuncs.com/v1",
+    "domain": "aliyuncs.com",
     "doc": "https://www.alibabacloud.com/help/en/model-studio/coding-plan",
     "env": [
       "ALIBABA_CODING_PLAN_API_KEY"
     ],
-    "model_count": 10
+    "model_count": 6
   },
   {
     "id": "alibaba-coding-plan-cn",
     "display_name": "Alibaba Coding Plan (China)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://coding.dashscope.aliyuncs.com/v1",
+    "domain": "aliyuncs.com",
     "doc": "https://help.aliyun.com/zh/model-studio/coding-plan",
     "env": [
       "ALIBABA_CODING_PLAN_API_KEY"
     ],
-    "model_count": 10
+    "model_count": 6
   },
   {
     "id": "alibaba-token-plan",
     "display_name": "Alibaba Token Plan",
     "npm": "@ai-sdk/openai-compatible",
-    "api": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+    "api": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
+    "domain": "qwencloudapi.com",
     "doc": "https://www.alibabacloud.com/help/en/model-studio/token-plan-overview",
     "env": [
       "ALIBABA_TOKEN_PLAN_API_KEY"
@@ -267,7 +279,8 @@
     "id": "alibaba-token-plan-cn",
     "display_name": "Alibaba Token Plan (China)",
     "npm": "@ai-sdk/openai-compatible",
-    "api": "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+    "api": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+    "domain": "qianwenaiapi.com",
     "doc": "https://www.alibabacloud.com/help/zh/model-studio/token-plan-overview",
     "env": [
       "ALIBABA_TOKEN_PLAN_API_KEY"
@@ -279,17 +292,19 @@
     "display_name": "Ambient",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.ambient.xyz/v1",
+    "domain": "ambient.xyz",
     "doc": "https://ambient.xyz",
     "env": [
       "AMBIENT_API_KEY"
     ],
-    "model_count": 11
+    "model_count": 9
   },
   {
     "id": "amd",
-    "display_name": "AMD",
+    "display_name": "AMD Token Factory (China)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://developer.amd.com.cn/radeon/api/v1",
+    "domain": "amd.com.cn",
     "doc": "https://developer.amd.com.cn/radeon/tokenfactory",
     "env": [
       "AMD_API_KEY"
@@ -297,10 +312,23 @@
     "model_count": 11
   },
   {
+    "id": "amd-tokenlab",
+    "display_name": "AMD Token Lab (Global)",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://api.tokenlab.amd.com/v1",
+    "domain": "amd.com",
+    "doc": "https://notebooks.amd.com/tokenlab",
+    "env": [
+      "AMD_TOKENLAB_API_KEY"
+    ],
+    "model_count": 7
+  },
+  {
     "id": "anonrouter",
     "display_name": "AnonRouter",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.anonrouter.ai/v1",
+    "domain": "anonrouter.ai",
     "doc": "https://docs.anonrouter.ai/models",
     "env": [
       "ANONROUTER_API_KEY"
@@ -312,6 +340,7 @@
     "display_name": "AnyAPI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.anyapi.ai/v1",
+    "domain": "anyapi.ai",
     "doc": "https://docs.anyapi.ai",
     "env": [
       "ANYAPI_API_KEY"
@@ -323,6 +352,7 @@
     "display_name": "APIKO",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.apiko.app/v1",
+    "domain": "apiko.app",
     "doc": "https://apiko.app/docs/introduction",
     "env": [
       "APIKO_API_KEY"
@@ -334,6 +364,7 @@
     "display_name": "Arcee",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.arcee.ai/api/v1",
+    "domain": "arcee.ai",
     "doc": "https://docs.arcee.ai",
     "env": [
       "ARCEE_API_KEY"
@@ -356,6 +387,7 @@
     "display_name": "Augure",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.augureai.ca/v1",
+    "domain": "augureai.ca",
     "doc": "https://augureai.ca/docs/api",
     "env": [
       "AUGURE_API_KEY"
@@ -367,6 +399,7 @@
     "display_name": "Auriko",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.auriko.ai/v1",
+    "domain": "auriko.ai",
     "doc": "https://docs.auriko.ai",
     "env": [
       "AURIKO_API_KEY"
@@ -378,6 +411,7 @@
     "display_name": "Autarcho",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.autarcho.com/v1",
+    "domain": "autarcho.com",
     "doc": "https://autarcho.com/use/",
     "env": [
       "AUTARCHO_API_KEY"
@@ -389,6 +423,7 @@
     "display_name": "Bailing",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.ant-ling.com/v1",
+    "domain": "ant-ling.com",
     "doc": "https://developer.ant-ling.com/zh-CN/docs",
     "env": [
       "BAILING_API_TOKEN"
@@ -400,17 +435,19 @@
     "display_name": "Baseten",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://inference.baseten.co/v1",
+    "domain": "baseten.co",
     "doc": "https://docs.baseten.co/inference/model-apis/overview",
     "env": [
       "BASETEN_API_KEY"
     ],
-    "model_count": 15
+    "model_count": 19
   },
   {
     "id": "bee",
     "display_name": "Bee by HEOSSI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.bee.heossi.com/bee",
+    "domain": "heossi.com",
     "doc": "https://bee.heossi.com/docs/sdks",
     "env": [
       "BEE_API_KEY"
@@ -422,17 +459,19 @@
     "display_name": "Berget.AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.berget.ai/v1",
+    "domain": "berget.ai",
     "doc": "https://api.berget.ai",
     "env": [
       "BERGET_API_KEY"
     ],
-    "model_count": 6
+    "model_count": 4
   },
   {
     "id": "blueclaw",
     "display_name": "Blue Claw",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://openai.blueclaw.network/v1",
+    "domain": "blueclaw.network",
     "doc": "https://blueclaw.network",
     "env": [
       "BLUECLAW_API_KEY"
@@ -444,6 +483,7 @@
     "display_name": "Bothub",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://openai.bothub.ru/v1",
+    "domain": "bothub.ru",
     "doc": "https://bothub.ru/models",
     "env": [
       "BOTHUB_API_KEY"
@@ -455,6 +495,7 @@
     "display_name": "Boundless",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.inference.boundless.network/v1",
+    "domain": "boundless.network",
     "doc": "https://inference.boundless.network/models",
     "env": [
       "BOUNDLESS_API_KEY"
@@ -466,6 +507,7 @@
     "display_name": "Bumo Router",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://router.bumo.ai/v1",
+    "domain": "bumo.ai",
     "doc": "https://bumo.ai/docs/api",
     "env": [
       "BUMO_API_KEY"
@@ -477,6 +519,7 @@
     "display_name": "BytePlus ModelArk",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://ark.ap-southeast.bytepluses.com/api/v3",
+    "domain": "bytepluses.com",
     "doc": "https://docs.byteplus.com/en/docs/ModelArk/1529329",
     "env": [
       "BYTEPLUS_API_KEY"
@@ -488,6 +531,7 @@
     "display_name": "CedarLLM",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.cedarllm.com/v1",
+    "domain": "cedarllm.com",
     "doc": "https://cedarllm.com/docs",
     "env": [
       "CEDARLLM_API_KEY"
@@ -499,6 +543,7 @@
     "display_name": "cheapaimodel",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.cheapaimodel.ai/v1",
+    "domain": "cheapaimodel.ai",
     "doc": "https://cheapaimodel.ai/docs",
     "env": [
       "CHEAPAIMODEL_API_KEY"
@@ -510,6 +555,7 @@
     "display_name": "CheapestToken",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.cheapest-token.com/v1",
+    "domain": "cheapest-token.com",
     "doc": "https://cheapest-token.com/docs/opencode",
     "env": [
       "CHEAPEST_TOKEN_API_KEY"
@@ -521,6 +567,7 @@
     "display_name": "cheapllm.shop",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://cheapllm.shop/v1",
+    "domain": "cheapllm.shop",
     "doc": "https://cheapllm.shop/docs",
     "env": [
       "CHEAPLLM_API_KEY"
@@ -532,62 +579,56 @@
     "display_name": "Chutes",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://llm.chutes.ai/v1",
+    "domain": "chutes.ai",
     "doc": "https://llm.chutes.ai/v1/models",
     "env": [
       "CHUTES_API_KEY"
     ],
-    "model_count": 20
-  },
-  {
-    "id": "clarifai",
-    "display_name": "Clarifai",
-    "npm": "@ai-sdk/openai-compatible",
-    "api": "https://api.clarifai.com/v2/ext/openai/v1",
-    "doc": "https://docs.clarifai.com/compute/inference/",
-    "env": [
-      "CLARIFAI_PAT"
-    ],
-    "model_count": 12
+    "model_count": 27
   },
   {
     "id": "claudinio",
     "display_name": "Claudinio",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.claudin.io/v1",
+    "domain": "claudin.io",
     "doc": "https://claudin.io",
     "env": [
       "CLAUDINIO_API_KEY"
     ],
-    "model_count": 2
+    "model_count": 3
   },
   {
     "id": "cline-pass",
     "display_name": "ClinePass",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.cline.bot/api/v1",
+    "domain": "cline.bot",
     "doc": "https://docs.cline.bot/getting-started/clinepass",
     "env": [
       "CLINE_API_KEY"
     ],
-    "model_count": 21
+    "model_count": 19
   },
   {
     "id": "cloudcode",
     "display_name": "CloudCode.ONE",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.cloudcode.one/v1",
+    "domain": "cloudcode.one",
     "doc": "https://cloudcode.one",
     "env": [
       "CLOUDCODE_API_KEY"
     ],
-    "model_count": 6
+    "model_count": 5
   },
   {
     "id": "cloudferro-sherlock",
     "display_name": "CloudFerro Sherlock",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api-sherlock.cloudferro.com/openai/v1/",
-    "doc": "https://docs.sherlock.cloudferro.com/",
+    "domain": "cloudferro.com",
+    "doc": "https://docs.cloudferro.com/en/latest/sherlock/sherlock.html",
     "env": [
       "CLOUDFERRO_SHERLOCK_API_KEY"
     ],
@@ -598,29 +639,32 @@
     "display_name": "Cloudflare Workers AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1",
+    "domain": "cloudflare.com",
     "doc": "https://developers.cloudflare.com/workers-ai/models/",
     "env": [
       "CLOUDFLARE_ACCOUNT_ID",
       "CLOUDFLARE_API_KEY"
     ],
-    "model_count": 30
+    "model_count": 18
   },
   {
     "id": "commandcode",
     "display_name": "CommandCode",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.commandcode.ai/provider/v1",
+    "domain": "commandcode.ai",
     "doc": "https://commandcode.ai/docs/provider",
     "env": [
       "CMD_API_KEY"
     ],
-    "model_count": 93
+    "model_count": 90
   },
   {
     "id": "concentrate",
     "display_name": "Concentrate",
     "npm": "@ai-sdk/openai",
     "api": "https://api.concentrate.ai/v1",
+    "domain": "concentrate.ai",
     "doc": "https://concentrate.ai/docs",
     "env": [
       "CONCENTRATE_API_KEY"
@@ -632,6 +676,7 @@
     "display_name": "Confidential AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.confidential.ai/v1",
+    "domain": "confidential.ai",
     "doc": "https://confidential.ai/docs/inference-api/get-started",
     "env": [
       "CONFIDENTIAL_API_KEY"
@@ -643,50 +688,55 @@
     "display_name": "CoralBricks",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://inference.coralbricks.ai/v1",
+    "domain": "coralbricks.ai",
     "doc": "https://www.coralbricks.ai/docs",
     "env": [
       "CORAL_API_KEY"
     ],
-    "model_count": 1
+    "model_count": 4
   },
   {
     "id": "cortecs",
     "display_name": "Cortecs",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.cortecs.ai/v1",
+    "domain": "cortecs.ai",
     "doc": "https://api.cortecs.ai/v1/models",
     "env": [
       "CORTECS_API_KEY"
     ],
-    "model_count": 110
+    "model_count": 115
   },
   {
     "id": "crossmodel",
     "display_name": "CrossModel",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.crossmodel.ai/v1",
+    "domain": "crossmodel.ai",
     "doc": "https://www.crossmodel.ai/docs",
     "env": [
       "CROSSMODEL_API_KEY"
     ],
-    "model_count": 76
+    "model_count": 78
   },
   {
     "id": "crusoe",
     "display_name": "Crusoe",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.inference.crusoecloud.com/v1",
-    "doc": "https://docs.crusoecloud.com/managed-inference/overview",
+    "domain": "crusoecloud.com",
+    "doc": "https://docs.crusoe.ai/serverless-inference/overview/index.html",
     "env": [
       "CRUSOE_API_KEY"
     ],
-    "model_count": 11
+    "model_count": 17
   },
   {
     "id": "daoxe",
     "display_name": "DaoXE",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://daoxe.com/v1",
+    "domain": "daoxe.com",
     "doc": "https://daoxe.com/pricing",
     "env": [
       "DAOXE_API_KEY"
@@ -703,13 +753,14 @@
       "DATABRICKS_HOST",
       "DATABRICKS_TOKEN"
     ],
-    "model_count": 31
+    "model_count": 62
   },
   {
     "id": "deepseek",
     "display_name": "DeepSeek",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.deepseek.com",
+    "domain": "deepseek.com",
     "doc": "https://api-docs.deepseek.com/quick_start/pricing",
     "env": [
       "DEEPSEEK_API_KEY"
@@ -721,6 +772,7 @@
     "display_name": "DigitalOcean",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://inference.do-ai.run/v1",
+    "domain": "do-ai.run",
     "doc": "https://docs.digitalocean.com/products/gradient-ai-platform/details/models/",
     "env": [
       "DIGITALOCEAN_ACCESS_TOKEN"
@@ -732,17 +784,19 @@
     "display_name": "DInference",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.dinference.com/v1",
+    "domain": "dinference.com",
     "doc": "https://dinference.com",
     "env": [
       "DINFERENCE_API_KEY"
     ],
-    "model_count": 6
+    "model_count": 3
   },
   {
     "id": "dothoosh",
     "display_name": "DotHoosh",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://gateway.dothoosh.com/v1",
+    "domain": "dothoosh.com",
     "doc": "https://gateway.dothoosh.com/docs",
     "env": [
       "DOTHOOSH_API_KEY"
@@ -754,6 +808,7 @@
     "display_name": "Doubleword",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.doubleword.ai/v1",
+    "domain": "doubleword.ai",
     "doc": "https://docs.doubleword.ai/inference-api/models",
     "env": [
       "DOUBLEWORD_API_KEY"
@@ -765,6 +820,7 @@
     "display_name": "D.Run (China)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://chat.d.run/v1",
+    "domain": "d.run",
     "doc": "https://www.d.run",
     "env": [
       "DRUN_API_KEY"
@@ -776,6 +832,7 @@
     "display_name": "EBCloud",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://maas-api.ebcloud.com/v1",
+    "domain": "ebcloud.com",
     "doc": "https://docs.ebtech.com/ai/model-api.html",
     "env": [
       "EBCLOUD_API_KEY"
@@ -787,7 +844,8 @@
     "display_name": "Echo",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://echo.tracerml.ai/v1",
-    "doc": "https://echo.tracerml.ai/docs/api",
+    "domain": "tracerml.ai",
+    "doc": "https://app.tracerml.ai/docs",
     "env": [
       "ECHO_API_KEY"
     ],
@@ -798,39 +856,43 @@
     "display_name": "Eden AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.edenai.run/v3",
+    "domain": "edenai.run",
     "doc": "https://docs.edenai.co",
     "env": [
       "EDENAI_API_KEY"
     ],
-    "model_count": 390
+    "model_count": 263
   },
   {
     "id": "empiriolabs",
     "display_name": "EmpirioLabs AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.empiriolabs.ai/v1",
+    "domain": "empiriolabs.ai",
     "doc": "https://docs.empiriolabs.ai",
     "env": [
       "EMPIRIOLABS_API_KEY"
     ],
-    "model_count": 63
+    "model_count": 69
   },
   {
     "id": "engy",
     "display_name": "engy",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.engy.ai/v1",
+    "domain": "engy.ai",
     "doc": "https://engy.ai/pricing",
     "env": [
       "ENGY_API_KEY"
     ],
-    "model_count": 10
+    "model_count": 12
   },
   {
     "id": "entrim",
     "display_name": "Entrim",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.entrim.ai/v1",
+    "domain": "entrim.ai",
     "doc": "https://docs.entrim.ai/model-api/",
     "env": [
       "ENTRIM_API_KEY"
@@ -842,7 +904,8 @@
     "display_name": "evroc",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://models.think.evroc.com/v1",
-    "doc": "https://docs.evroc.com/products/think/overview.html",
+    "domain": "evroc.com",
+    "doc": "https://docs.evroc.com/products/think/think.html",
     "env": [
       "EVROC_API_KEY"
     ],
@@ -853,6 +916,7 @@
     "display_name": "Ezkielyna",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.ezkielyna.store/v1",
+    "domain": "ezkielyna.store",
     "doc": "https://ezkielyna.store/models",
     "env": [
       "EZKIELYNA_API_KEY"
@@ -864,17 +928,19 @@
     "display_name": "FastRouter",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://go.fastrouter.ai/api/v1",
+    "domain": "fastrouter.ai",
     "doc": "https://fastrouter.ai/models",
     "env": [
       "FASTROUTER_API_KEY"
     ],
-    "model_count": 55
+    "model_count": 60
   },
   {
     "id": "fiftyx",
     "display_name": "50X",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.ai.50x.energy/v1",
+    "domain": "50x.energy",
     "doc": "https://ai.50x.energy/docs",
     "env": [
       "FIFTYX_API_KEY"
@@ -886,39 +952,43 @@
     "display_name": "Fireworks AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.fireworks.ai/inference/v1/",
+    "domain": "fireworks.ai",
     "doc": "https://fireworks.ai/docs/",
     "env": [
       "FIREWORKS_API_KEY"
     ],
-    "model_count": 27
+    "model_count": 62
   },
   {
     "id": "fortytwo",
     "display_name": "Fortytwo",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.fortytwo.network/v1",
+    "domain": "fortytwo.network",
     "doc": "https://docs.fortytwo.network/docs/models",
     "env": [
       "FORTYTWO_API_KEY"
     ],
-    "model_count": 1
+    "model_count": 2
   },
   {
     "id": "freemodel",
     "display_name": "FreeModel",
     "npm": "@ai-sdk/anthropic",
     "api": "https://cc.freemodel.dev/v1",
+    "domain": "freemodel.dev",
     "doc": "https://freemodel.dev",
     "env": [
       "FREEMODEL_API_KEY"
     ],
-    "model_count": 10
+    "model_count": 5
   },
   {
     "id": "frequency",
     "display_name": "Frequency",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://llm.scalefrequency.com/v2",
+    "domain": "scalefrequency.com",
     "doc": "https://docs.miraiminds.co/v2/llm",
     "env": [
       "FREQUENCY_API_KEY"
@@ -930,28 +1000,31 @@
     "display_name": "Friendli",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.friendli.ai/serverless/v1",
+    "domain": "friendli.ai",
     "doc": "https://friendli.ai/docs/guides/serverless_endpoints/introduction",
     "env": [
       "FRIENDLI_TOKEN"
     ],
-    "model_count": 4
+    "model_count": 5
   },
   {
     "id": "frogbot",
     "display_name": "FrogBot",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://app.frogbot.ai/api/v1",
+    "domain": "frogbot.ai",
     "doc": "https://docs.frogbot.ai",
     "env": [
       "FROGBOT_API_KEY"
     ],
-    "model_count": 51
+    "model_count": 46
   },
   {
     "id": "gisoo",
     "display_name": "Gisoo",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://gisoo.pro/api/v1",
+    "domain": "gisoo.pro",
     "doc": "https://gisoo.pro/docs/models",
     "env": [
       "GISOO_API_KEY"
@@ -963,17 +1036,19 @@
     "display_name": "GitHub Copilot",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.githubcopilot.com",
+    "domain": "githubcopilot.com",
     "doc": "https://docs.github.com/en/copilot",
     "env": [
-      "GITHUB_TOKEN"
+      "COPILOT_GITHUB_TOKEN"
     ],
-    "model_count": 44
+    "model_count": 33
   },
   {
     "id": "gmicloud",
     "display_name": "GMI Cloud",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.gmi-serving.com/v1",
+    "domain": "gmi-serving.com",
     "doc": "https://docs.gmicloud.ai/inference-engine/api-reference/llm-api-reference",
     "env": [
       "GMICLOUD_API_KEY"
@@ -981,10 +1056,23 @@
     "model_count": 17
   },
   {
+    "id": "gnani",
+    "display_name": "Gnani AI",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://api.vachana.ai/v1",
+    "domain": "vachana.ai",
+    "doc": "https://docs.gnani.ai/api/LLM/overview",
+    "env": [
+      "GNANI_API_KEY"
+    ],
+    "model_count": 1
+  },
+  {
     "id": "graphn",
     "display_name": "GraphN",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://model.graphn.ai/v1",
+    "domain": "graphn.ai",
     "doc": "https://graphn.ai/docs/getting-started",
     "env": [
       "GRAPHN_API_KEY"
@@ -996,39 +1084,43 @@
     "display_name": "GreenPT",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.greenpt.ai/v1",
+    "domain": "greenpt.ai",
     "doc": "https://docs.greenpt.ai",
     "env": [
       "GREENPT_API_KEY"
     ],
-    "model_count": 41
+    "model_count": 43
   },
   {
     "id": "helicone",
     "display_name": "Helicone",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://ai-gateway.helicone.ai/v1",
+    "domain": "helicone.ai",
     "doc": "https://helicone.ai/models",
     "env": [
       "HELICONE_API_KEY"
     ],
-    "model_count": 90
+    "model_count": 89
   },
   {
     "id": "hetzner",
     "display_name": "Hetzner",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://inference.hetzner.com/v1",
-    "doc": "https://experiments.hetzner.com/docs/inference",
+    "domain": "hetzner.com",
+    "doc": "https://docs.hetzner.com/ai/inference-api/overview",
     "env": [
       "HETZNER_API_KEY"
     ],
-    "model_count": 2
+    "model_count": 3
   },
   {
     "id": "hopper",
     "display_name": "Hopper",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.withhopper.com/v1",
+    "domain": "withhopper.com",
     "doc": "https://withhopper.com/agents/deepseek-v4.1-flash-1017",
     "env": [
       "HOPPER_API_KEY"
@@ -1040,28 +1132,31 @@
     "display_name": "Hostinger Router",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://router.hostinger.com/v1",
+    "domain": "hostinger.com",
     "doc": "https://www.hostinger.com/ai-router",
     "env": [
       "HOSTINGER_ROUTER_API_KEY"
     ],
-    "model_count": 8
+    "model_count": 7
   },
   {
     "id": "hpc-ai",
     "display_name": "HPC-AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.hpc-ai.com/inference/v1",
+    "domain": "hpc-ai.com",
     "doc": "https://www.hpc-ai.com/doc/docs/quickstart/",
     "env": [
       "HPC_AI_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 6
   },
   {
     "id": "huawei-maas",
     "display_name": "Huawei Cloud MAAS",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.modelarts-maas.com/openai/v1",
+    "domain": "modelarts-maas.com",
     "doc": "https://support.huaweicloud.com/model-call-maas/model-call-021.html",
     "env": [
       "MAAS_API_KEY"
@@ -1073,7 +1168,8 @@
     "display_name": "Hubris",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.hubris.pw/v1",
-    "doc": "https://hubris.pw/models",
+    "domain": "hubris.pw",
+    "doc": "https://hubris.pro/models",
     "env": [
       "HUBRIS_API_KEY"
     ],
@@ -1084,17 +1180,19 @@
     "display_name": "Hugging Face",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://router.huggingface.co/v1",
+    "domain": "huggingface.co",
     "doc": "https://huggingface.co/docs/inference-providers",
     "env": [
       "HF_TOKEN"
     ],
-    "model_count": 93
+    "model_count": 106
   },
   {
     "id": "humain",
     "display_name": "HUMAIN",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.node.humainaic.com/v1",
+    "domain": "humainaic.com",
     "doc": "https://platform.node.humain.com",
     "env": [
       "HUMAIN_API_KEY"
@@ -1106,28 +1204,31 @@
     "display_name": "Charm Hyper",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://hyper.charm.land/v1",
+    "domain": "charm.land",
     "doc": "https://hyper.charm.land",
     "env": [
       "HYPER_API_KEY"
     ],
-    "model_count": 20
+    "model_count": 24
   },
   {
     "id": "impossibl",
     "display_name": "Impossibl",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.impossibl.com/v1",
+    "domain": "impossibl.com",
     "doc": "https://impossibl.com/docs/models",
     "env": [
       "IMPOSSIBL_API_KEY"
     ],
-    "model_count": 76
+    "model_count": 67
   },
   {
     "id": "inception",
     "display_name": "Inception",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.inceptionlabs.ai/v1/",
+    "domain": "inceptionlabs.ai",
     "doc": "https://docs.inceptionlabs.ai/get-started/models",
     "env": [
       "INCEPTION_API_KEY"
@@ -1139,28 +1240,31 @@
     "display_name": "Inceptron",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.inceptron.io/v1",
+    "domain": "inceptron.io",
     "doc": "https://docs.inceptron.io",
     "env": [
       "INCEPTRON_API_KEY"
     ],
-    "model_count": 6
+    "model_count": 5
   },
   {
     "id": "inco",
     "display_name": "Inco",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.inco.ai/v1",
+    "domain": "inco.ai",
     "doc": "https://platform.inco.ai/docs",
     "env": [
       "INCO_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 3
   },
   {
     "id": "infer",
     "display_name": "Infer by Flow7",
     "npm": "@ai-sdk/openai",
     "api": "https://infer.flow7.org/v1",
+    "domain": "flow7.org",
     "doc": "https://infer.flow7.org/opencode",
     "env": [
       "INFER_API_KEY"
@@ -1172,28 +1276,31 @@
     "display_name": "InferAll",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.inferall.ai/v1",
+    "domain": "inferall.ai",
     "doc": "https://inferall.ai/docs",
     "env": [
       "INFERALL_API_KEY"
     ],
-    "model_count": 6
+    "model_count": 3
   },
   {
     "id": "inference",
     "display_name": "Inference",
     "npm": "@ai-sdk/openai-compatible",
-    "api": "https://inference.net/v1",
-    "doc": "https://inference.net/models",
+    "api": "https://api.inference.net/v1",
+    "domain": "inference.net",
+    "doc": "https://inference.net/models/",
     "env": [
       "INFERENCE_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 3
   },
   {
     "id": "inference-coop",
     "display_name": "Inference Cooperative",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://gateway.inference.coop/v1",
+    "domain": "inference.coop",
     "doc": "https://inference.coop",
     "env": [
       "INFERENCE_COOP_API_KEY"
@@ -1205,6 +1312,7 @@
     "display_name": "Inference APIs",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.inferenceapis.com/v1",
+    "domain": "inferenceapis.com",
     "doc": "https://inferenceapis.com/models",
     "env": [
       "INFERENCEAPIS_API_KEY"
@@ -1216,6 +1324,7 @@
     "display_name": "Inferris",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.inferris.ai/v1",
+    "domain": "inferris.ai",
     "doc": "https://inferris.ai/developers.md",
     "env": [
       "INFERRIS_API_KEY"
@@ -1227,6 +1336,7 @@
     "display_name": "Infersia",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.infersia.com/v1",
+    "domain": "infersia.com",
     "doc": "https://infersia.com/models",
     "env": [
       "INFERSIA_API_KEY"
@@ -1238,7 +1348,8 @@
     "display_name": "InferX",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://model.inferx.net/endpoints/v1",
-    "doc": "https://model.inferx.net/endpoints",
+    "domain": "inferx.net",
+    "doc": "https://model.inferx.net/catalog/endpoints",
     "env": [
       "INFERX_API_KEY"
     ],
@@ -1249,6 +1360,7 @@
     "display_name": "Infomaniak",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.infomaniak.com/2/ai/${INFOMANIAK_PRODUCT_ID}/openai/v1",
+    "domain": "infomaniak.com",
     "doc": "https://www.infomaniak.com/en/hosting/ai-services/open-source-models",
     "env": [
       "INFOMANIAK_API_KEY",
@@ -1261,17 +1373,19 @@
     "display_name": "IO.NET",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.intelligence.io.solutions/api/v1",
+    "domain": "io.solutions",
     "doc": "https://io.net/docs/guides/intelligence/io-intelligence",
     "env": [
       "IOINTELLIGENCE_API_KEY"
     ],
-    "model_count": 17
+    "model_count": 11
   },
   {
     "id": "isoquant",
     "display_name": "Isoquant",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.isoquant.ai/v1",
+    "domain": "isoquant.ai",
     "doc": "https://isoquant.ai/docs",
     "env": [
       "ISOQUANT_API_KEY"
@@ -1283,28 +1397,19 @@
     "display_name": "IteraCompute",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.iteracompute.com/v1",
+    "domain": "iteracompute.com",
     "doc": "https://iteracompute.com/docs.html",
     "env": [
       "ITERACOMPUTE_API_KEY"
     ],
-    "model_count": 27
-  },
-  {
-    "id": "jad-ai",
-    "display_name": "Jad AI",
-    "npm": "@ai-sdk/openai-compatible",
-    "api": "https://jadai.freesrv.com/v1",
-    "doc": "https://jadai.freesrv.com/docs",
-    "env": [
-      "JAD_API_KEY"
-    ],
-    "model_count": 3
+    "model_count": 22
   },
   {
     "id": "jalapeno",
     "display_name": "Jalapeno Cloud",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.jalapeno-cloud.ai/v1",
+    "domain": "jalapeno-cloud.ai",
     "doc": "https://www.jalapeno-cloud.ai/docs/",
     "env": [
       "JALAPENO_API_KEY"
@@ -1316,17 +1421,19 @@
     "display_name": "Jiekou.AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.jiekou.ai/openai",
+    "domain": "jiekou.ai",
     "doc": "https://docs.jiekou.ai/docs/support/quickstart?utm_source=github_models.dev",
     "env": [
       "JIEKOU_API_KEY"
     ],
-    "model_count": 61
+    "model_count": 38
   },
   {
     "id": "joingonka",
     "display_name": "JoinGonka",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://gate.joingonka.ai/v1",
+    "domain": "joingonka.ai",
     "doc": "https://gate.joingonka.ai/docs/models",
     "env": [
       "JOINGONKA_API_KEY"
@@ -1338,6 +1445,7 @@
     "display_name": "JZSTOKEN",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://jzstoken.com/api/v1",
+    "domain": "jzstoken.com",
     "doc": "https://jzstoken.com",
     "env": [
       "JZSTOKEN_API_KEY"
@@ -1349,6 +1457,7 @@
     "display_name": "Keln",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.keln.ai/v1",
+    "domain": "keln.ai",
     "doc": "https://docs.keln.ai/models-pricing/",
     "env": [
       "KELN_API_KEY"
@@ -1360,28 +1469,43 @@
     "display_name": "Kenari",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://kenari.id/v1",
+    "domain": "kenari.id",
     "doc": "https://kenari.id/docs",
     "env": [
       "KENARI_API_KEY"
     ],
-    "model_count": 83
+    "model_count": 79
   },
   {
     "id": "kilo",
     "display_name": "Kilo Gateway",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.kilo.ai/api/gateway",
+    "domain": "kilo.ai",
     "doc": "https://kilo.ai",
     "env": [
       "KILO_API_KEY"
     ],
-    "model_count": 466
+    "model_count": 467
+  },
+  {
+    "id": "kimchi",
+    "display_name": "Kimchi Inference",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://llm.kimchi.dev/openai/v1",
+    "domain": "kimchi.dev",
+    "doc": "https://docs.kimchi.dev/docs/model-apis-pricing",
+    "env": [
+      "KIMCHI_API_KEY"
+    ],
+    "model_count": 12
   },
   {
     "id": "kimi-code-plan-cn",
     "display_name": "Kimi For Coding (kimi.com)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.kimi.com/coding/v1",
+    "domain": "kimi.com",
     "doc": "https://www.kimi.com/code/docs/en/kimi-code/models.html",
     "env": [
       "KIMI_API_KEY"
@@ -1393,7 +1517,8 @@
     "display_name": "Kimi For Coding (kimi.ai)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.kimi.ai/coding/v1",
-    "doc": "https://www.kimi.ai/code/docs/en/kimi-code/models.html",
+    "domain": "kimi.ai",
+    "doc": "https://www.kimi.com/code/docs/en/kimi-code/models.html",
     "env": [
       "KIMI_API_KEY"
     ],
@@ -1404,6 +1529,7 @@
     "display_name": "Kitani",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.kitani.ai/v1",
+    "domain": "kitani.ai",
     "doc": "https://kitani.ai/docs",
     "env": [
       "KITANI_API_KEY"
@@ -1415,6 +1541,7 @@
     "display_name": "Klavo AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.klavo.ru/v1",
+    "domain": "klavo.ru",
     "doc": "https://ai.klavo.ru/docs",
     "env": [
       "KLAVO_API_KEY"
@@ -1426,6 +1553,7 @@
     "display_name": "klokintegration.se",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api-gw.klok.ipaas.se/proxy/kloker-key/v1",
+    "domain": "ipaas.se",
     "doc": "https://klokintegration.se/docs/ai-api",
     "env": [
       "KLOKINTEGRATION_API_KEY"
@@ -1437,6 +1565,7 @@
     "display_name": "KoRouter",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://korouter.ai/v1",
+    "domain": "korouter.ai",
     "doc": "https://korouter.ai/docs",
     "env": [
       "KOROUTER_API_KEY"
@@ -1448,6 +1577,7 @@
     "display_name": "Kosmik Compute",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.koscompute.com/v1",
+    "domain": "koscompute.com",
     "doc": "https://api.koscompute.com/docs/",
     "env": [
       "KOSMIK_API_KEY"
@@ -1459,6 +1589,7 @@
     "display_name": "KUAE Cloud Coding Plan",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://coding-plan-endpoint.kuaecloud.net/v1",
+    "domain": "kuaecloud.net",
     "doc": "https://docs.mthreads.com/kuaecloud/kuaecloud-doc-online/coding_plan/",
     "env": [
       "KUAE_API_KEY"
@@ -1470,18 +1601,20 @@
     "display_name": "Kunavo",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.kunavo.com/v1",
+    "domain": "kunavo.com",
     "doc": "https://kunavo.com/docs/quickstart?utm_source=models.dev&utm_medium=directory",
     "env": [
       "KUNAVO_API_KEY"
     ],
-    "model_count": 19
+    "model_count": 23
   },
   {
     "id": "liquid",
-    "display_name": "Liquid Inference",
+    "display_name": "Architect Inference",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://router.inference.ai.exchange/v1",
-    "doc": "https://inference.ai.exchange/docs",
+    "domain": "ai.exchange",
+    "doc": "https://liquidinference.ai/docs",
     "env": [
       "LIQUID_API_KEY"
     ],
@@ -1492,55 +1625,48 @@
     "display_name": "LithosAI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.lithosai.cloud/v1",
+    "domain": "lithosai.cloud",
     "doc": "https://docs.lithosai.com",
     "env": [
       "LITHOSAI_API_KEY"
     ],
-    "model_count": 3
+    "model_count": 6
   },
   {
     "id": "llmgateway",
     "display_name": "DevPass (LLM Gateway)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.llmgateway.io/v1",
+    "domain": "llmgateway.io",
     "doc": "https://llmgateway.io/docs",
     "env": [
       "LLMGATEWAY_API_KEY"
     ],
-    "model_count": 218
+    "model_count": 221
   },
   {
     "id": "llmgateway-providers",
     "display_name": "LLM Gateway",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.llmgateway.io/v1",
+    "domain": "llmgateway.io",
     "doc": "https://llmgateway.io/docs",
     "env": [
       "LLMGATEWAY_API_KEY"
     ],
-    "model_count": 508
-  },
-  {
-    "id": "llmtech",
-    "display_name": "LLM Tech",
-    "npm": "@ai-sdk/openai-compatible",
-    "api": "https://api.llmtech.eu/v1",
-    "doc": "https://llmtech.eu/models/qwen3.8-27b",
-    "env": [
-      "LLMTECH_API_KEY"
-    ],
-    "model_count": 1
+    "model_count": 521
   },
   {
     "id": "llmtr",
     "display_name": "LLMTR",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://llmtr.com/v1",
+    "domain": "llmtr.com",
     "doc": "https://llmtr.com/docs",
     "env": [
       "LLMTR_API_KEY"
     ],
-    "model_count": 32
+    "model_count": 23
   },
   {
     "id": "lmstudio",
@@ -1558,6 +1684,7 @@
     "display_name": "Logits",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.logits.com/v1",
+    "domain": "logits.com",
     "doc": "https://logits.com/docs",
     "env": [
       "LOGITS_API_KEY"
@@ -1569,17 +1696,19 @@
     "display_name": "LongCat",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.longcat.chat/openai",
+    "domain": "longcat.chat",
     "doc": "https://longcat.chat/platform/docs/",
     "env": [
       "LONGCAT_API_KEY"
     ],
-    "model_count": 3
+    "model_count": 2
   },
   {
     "id": "lowrouter",
     "display_name": "LowRouter",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.lowrouter.ai/v1",
+    "domain": "lowrouter.ai",
     "doc": "https://lowrouter.ai/docs/models/available",
     "env": [
       "LOWROUTER_API_KEY"
@@ -1591,6 +1720,7 @@
     "display_name": "LucidQuery",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.lucidquery.com/v1",
+    "domain": "lucidquery.com",
     "doc": "https://lucidquery.com/docs",
     "env": [
       "LUCIDQUERY_API_KEY"
@@ -1602,11 +1732,12 @@
     "display_name": "Lyceum",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.lyceum.technology/openai/v1",
+    "domain": "lyceum.technology",
     "doc": "https://docs.lyceum.technology/docs/inference/serverless",
     "env": [
       "LYCEUM_API_KEY"
     ],
-    "model_count": 8
+    "model_count": 9
   },
   {
     "id": "lynkr",
@@ -1624,6 +1755,7 @@
     "display_name": "Mallard AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.mallardai.co.uk/v1",
+    "domain": "mallardai.co.uk",
     "doc": "https://mallardai.co.uk/docs/",
     "env": [
       "MALLARD_API_KEY"
@@ -1635,28 +1767,31 @@
     "display_name": "Meganova",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.meganova.ai/v1",
+    "domain": "meganova.ai",
     "doc": "https://docs.meganova.ai",
     "env": [
       "MEGANOVA_API_KEY"
     ],
-    "model_count": 19
+    "model_count": 18
   },
   {
     "id": "melious",
     "display_name": "Melious",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.melious.ai/v1",
+    "domain": "melious.ai",
     "doc": "https://melious.ai/docs/reference/models",
     "env": [
       "MELIOUS_API_KEY"
     ],
-    "model_count": 8
+    "model_count": 7
   },
   {
     "id": "meragpt",
     "display_name": "meraGPT",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://meragpt.com/v1",
+    "domain": "meragpt.com",
     "doc": "https://meragpt.com/docs/models",
     "env": [
       "MERAGPT_API_KEY"
@@ -1668,61 +1803,67 @@
     "display_name": "Meta",
     "npm": "@ai-sdk/openai",
     "api": "https://api.meta.ai/v1",
+    "domain": "meta.ai",
     "doc": "https://dev.meta.ai/docs",
     "env": [
       "META_MODEL_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 8
   },
   {
     "id": "minimax",
     "display_name": "MiniMax (minimax.io)",
     "npm": "@ai-sdk/anthropic",
     "api": "https://api.minimax.io/anthropic/v1",
+    "domain": "minimax.io",
     "doc": "https://platform.minimax.io/docs/guides/quickstart",
     "env": [
       "MINIMAX_API_KEY"
     ],
-    "model_count": 8
+    "model_count": 9
   },
   {
     "id": "minimax-cn",
     "display_name": "MiniMax (minimax.cn)",
     "npm": "@ai-sdk/anthropic",
     "api": "https://api.minimax.cn/anthropic/v1",
-    "doc": "https://platform.minimaxi.com/docs/guides/quickstart",
+    "domain": "minimax.cn",
+    "doc": "https://platform.minimax.cn/docs/guides/quickstart-preparation",
     "env": [
       "MINIMAX_API_KEY"
     ],
-    "model_count": 8
+    "model_count": 9
   },
   {
     "id": "minimax-cn-coding-plan",
     "display_name": "MiniMax Token Plan (minimax.cn)",
     "npm": "@ai-sdk/anthropic",
     "api": "https://api.minimax.cn/anthropic/v1",
+    "domain": "minimax.cn",
     "doc": "https://platform.minimaxi.com/docs/token-plan/intro",
     "env": [
       "MINIMAX_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 10
   },
   {
     "id": "minimax-coding-plan",
     "display_name": "MiniMax Token Plan (minimax.io)",
     "npm": "@ai-sdk/anthropic",
     "api": "https://api.minimax.io/anthropic/v1",
+    "domain": "minimax.io",
     "doc": "https://platform.minimax.io/docs/token-plan/intro",
     "env": [
       "MINIMAX_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 10
   },
   {
     "id": "mixlayer",
     "display_name": "Mixlayer",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://models.mixlayer.ai/v1",
+    "domain": "mixlayer.ai",
     "doc": "https://docs.mixlayer.com",
     "env": [
       "MIXLAYER_API_KEY"
@@ -1734,17 +1875,19 @@
     "display_name": "Moark",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://moark.com/v1",
+    "domain": "moark.com",
     "doc": "https://moark.com/docs/openapi/v1#tag/%E6%96%87%E6%9C%AC%E7%94%9F%E6%88%90",
     "env": [
       "MOARK_API_KEY"
     ],
-    "model_count": 10
+    "model_count": 8
   },
   {
     "id": "modal",
     "display_name": "Modal",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://inference.us-west.modal.direct/v1",
+    "domain": "modal.direct",
     "doc": "https://modal.com/docs/guide/endpoints",
     "env": [
       "MODAL_PROXY_TOKEN"
@@ -1756,17 +1899,19 @@
     "display_name": "Model Oracle AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.modeloracle.com/api/v1",
+    "domain": "modeloracle.com",
     "doc": "https://modeloracle.com/setup/",
     "env": [
       "MODEL_ORACLE_API_KEY"
     ],
-    "model_count": 15
+    "model_count": 14
   },
   {
     "id": "modelis",
     "display_name": "Modelis",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://modelishub.com/v1",
+    "domain": "modelishub.com",
     "doc": "https://modelishub.com/pricing",
     "env": [
       "MODELIS_API_KEY"
@@ -1778,6 +1923,7 @@
     "display_name": "ModelScope",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api-inference.modelscope.cn/v1",
+    "domain": "modelscope.cn",
     "doc": "https://modelscope.cn/docs/model-service/API-Inference/intro",
     "env": [
       "MODELSCOPE_API_KEY"
@@ -1789,29 +1935,32 @@
     "display_name": "Modular",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.modular.com/v1",
+    "domain": "modular.com",
     "doc": "https://docs.modular.com/models",
     "env": [
       "MODULAR_API_KEY"
     ],
-    "model_count": 4
+    "model_count": 8
   },
   {
     "id": "moneo",
     "display_name": "Moneo",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.moneo.one/v1",
+    "domain": "moneo.one",
     "doc": "https://moneo.one/api.html",
     "env": [
       "MONEO_API_KEY"
     ],
-    "model_count": 12
+    "model_count": 9
   },
   {
     "id": "moonshotai",
     "display_name": "Moonshot AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.moonshot.ai/v1",
-    "doc": "https://platform.moonshot.ai/docs/api/chat",
+    "domain": "moonshot.ai",
+    "doc": "https://platform.kimi.ai/docs/api/chat",
     "env": [
       "MOONSHOT_API_KEY"
     ],
@@ -1822,7 +1971,8 @@
     "display_name": "Moonshot AI (China)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.moonshot.cn/v1",
-    "doc": "https://platform.moonshot.cn/docs/api/chat",
+    "domain": "moonshot.cn",
+    "doc": "https://platform.kimi.com/docs/api/chat",
     "env": [
       "MOONSHOT_API_KEY"
     ],
@@ -1833,17 +1983,19 @@
     "display_name": "Morph",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.morphllm.com/v1",
-    "doc": "https://docs.morphllm.com/api-reference/introduction",
+    "domain": "morphllm.com",
+    "doc": "https://docs.morphllm.com/introduction",
     "env": [
       "MORPH_API_KEY"
     ],
-    "model_count": 12
+    "model_count": 14
   },
   {
     "id": "munito",
     "display_name": "Munito AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.munito.ai/inference/v1",
+    "domain": "munito.ai",
     "doc": "https://docs.munito.ai/models",
     "env": [
       "MUNITO_API_KEY"
@@ -1855,6 +2007,7 @@
     "display_name": "Munito AI (EU)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.eu.munito.ai/inference/v1",
+    "domain": "munito.ai",
     "doc": "https://docs.munito.ai/regions",
     "env": [
       "MUNITO_API_KEY"
@@ -1866,6 +2019,7 @@
     "display_name": "NaN",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.nan.builders/v1",
+    "domain": "nan.builders",
     "doc": "https://nan.builders/docs/models",
     "env": [
       "NAN_API_KEY"
@@ -1877,33 +2031,36 @@
     "display_name": "NanoGPT",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://nano-gpt.com/api/v1",
+    "domain": "nano-gpt.com",
     "doc": "https://docs.nano-gpt.com",
     "env": [
       "NANO_GPT_API_KEY"
     ],
-    "model_count": 606
+    "model_count": 628
   },
   {
     "id": "nearai",
     "display_name": "NEAR AI Cloud",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://cloud-api.near.ai/v1",
+    "domain": "near.ai",
     "doc": "https://docs.near.ai/",
     "env": [
       "NEARAI_API_KEY"
     ],
-    "model_count": 61
+    "model_count": 56
   },
   {
     "id": "nebius",
     "display_name": "Nebius Token Factory",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.tokenfactory.nebius.com/v1",
+    "domain": "nebius.com",
     "doc": "https://docs.tokenfactory.nebius.com/",
     "env": [
       "NEBIUS_API_KEY"
     ],
-    "model_count": 24
+    "model_count": 25
   },
   {
     "id": "neon",
@@ -1922,6 +2079,7 @@
     "display_name": "NeoSmith",
     "npm": "@ai-sdk/openai",
     "api": "https://router.neosmith.ai/v1",
+    "domain": "neosmith.ai",
     "doc": "https://neosmith.ai/docs",
     "env": [
       "NEOSMITH_API_KEY"
@@ -1933,6 +2091,7 @@
     "display_name": "Neuralwatt",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.neuralwatt.com/v1",
+    "domain": "neuralwatt.com",
     "doc": "https://portal.neuralwatt.com/docs",
     "env": [
       "NEURALWATT_API_KEY"
@@ -1944,7 +2103,8 @@
     "display_name": "Nodecode",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.nodecode.ai/v1",
-    "doc": "https://nodecode.ai/docs/models",
+    "domain": "nodecode.ai",
+    "doc": "https://nodecode.ai/docs/cyber",
     "env": [
       "NODECODE_API_KEY"
     ],
@@ -1955,6 +2115,7 @@
     "display_name": "nokeep",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://nokeep.ai/v1",
+    "domain": "nokeep.ai",
     "doc": "https://nokeep.ai/docs",
     "env": [
       "NOKEEP_API_KEY"
@@ -1966,6 +2127,7 @@
     "display_name": "Nova",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.nova.amazon.com/v1",
+    "domain": "amazon.com",
     "doc": "https://nova.amazon.com/dev/documentation",
     "env": [
       "NOVA_API_KEY"
@@ -1977,39 +2139,43 @@
     "display_name": "Novita AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.novita.ai/openai",
+    "domain": "novita.ai",
     "doc": "https://novita.ai/docs/guides/introduction",
     "env": [
       "NOVITA_API_KEY"
     ],
-    "model_count": 97
+    "model_count": 75
   },
   {
     "id": "nvidia",
     "display_name": "Nvidia",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://integrate.api.nvidia.com/v1",
+    "domain": "nvidia.com",
     "doc": "https://docs.api.nvidia.com/nim/",
     "env": [
       "NVIDIA_API_KEY"
     ],
-    "model_count": 52
+    "model_count": 32
   },
   {
     "id": "oathbreaker",
     "display_name": "Oathbreaker AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://oathbreaker.ai/v1",
+    "domain": "oathbreaker.ai",
     "doc": "https://oathbreaker.ai/docs",
     "env": [
       "OATHBREAKER_API_KEY"
     ],
-    "model_count": 2
+    "model_count": 5
   },
   {
     "id": "obscurify",
     "display_name": "Obscurify.ai",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://obscurify.ai/v1",
+    "domain": "obscurify.ai",
     "doc": "https://obscurify.ai/api-docs",
     "env": [
       "OBSCURIFY_API_KEY"
@@ -2021,61 +2187,67 @@
     "display_name": "OCI Generative AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://inference.generativeai.us-chicago-1.oci.oraclecloud.com/openai/v1",
+    "domain": "oraclecloud.com",
     "doc": "https://docs.oracle.com/en-us/iaas/Content/generative-ai/pretrained-models.htm",
     "env": [
       "OCI_GENAI_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 10
   },
   {
     "id": "ofox",
     "display_name": "Ofox",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.ofox.ai/v1",
+    "domain": "ofox.ai",
     "doc": "https://ofox.ai/docs",
     "env": [
       "OFOX_API_KEY"
     ],
-    "model_count": 157
+    "model_count": 103
   },
   {
     "id": "ollama-cloud",
     "display_name": "Ollama Cloud",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://ollama.com/v1",
+    "domain": "ollama.com",
     "doc": "https://docs.ollama.com/cloud",
     "env": [
       "OLLAMA_API_KEY"
     ],
-    "model_count": 28
+    "model_count": 30
   },
   {
     "id": "opencode",
     "display_name": "OpenCode",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://opencode.ai/inference/openai/v1",
+    "domain": "opencode.ai",
     "doc": "https://opencode.ai/v2/docs/console/models/",
     "env": [
       "OPENCODE_API_KEY"
     ],
-    "model_count": 145
+    "model_count": 153
   },
   {
     "id": "opencode-go",
     "display_name": "OpenCode Go",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://opencode.ai/inference/go/openai/v1",
+    "domain": "opencode.ai",
     "doc": "https://opencode.ai/v2/docs/console/go/",
     "env": [
       "OPENCODE_API_KEY"
     ],
-    "model_count": 43
+    "model_count": 49
   },
   {
     "id": "openreason",
     "display_name": "OpenReason",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.openreason.app/v1",
+    "domain": "openreason.app",
     "doc": "https://openreason.app/docs",
     "env": [
       "OPENREASON_API_KEY"
@@ -2087,28 +2259,31 @@
     "display_name": "Opper",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.opper.ai/v3/compat",
+    "domain": "opper.ai",
     "doc": "https://opper.ai/models",
     "env": [
       "OPPER_API_KEY"
     ],
-    "model_count": 56
+    "model_count": 54
   },
   {
     "id": "orcarouter",
     "display_name": "OrcaRouter",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.orcarouter.ai/v1",
+    "domain": "orcarouter.ai",
     "doc": "https://docs.orcarouter.ai",
     "env": [
       "ORCAROUTER_API_KEY"
     ],
-    "model_count": 117
+    "model_count": 140
   },
   {
     "id": "outerlabs",
     "display_name": "Outer Labs",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.outerlabs.ai/v1",
+    "domain": "outerlabs.ai",
     "doc": "https://outerlabs.ai/docs",
     "env": [
       "OUTERLABS_API_KEY"
@@ -2120,17 +2295,19 @@
     "display_name": "OVHcloud AI Endpoints",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+    "domain": "ovh.net",
     "doc": "https://www.ovhcloud.com/en/public-cloud/ai-endpoints/catalog//",
     "env": [
       "OVHCLOUD_API_KEY"
     ],
-    "model_count": 11
+    "model_count": 19
   },
   {
     "id": "paraloncloud",
     "display_name": "ParalonCloud",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://paraloncloud.com/v1",
+    "domain": "paraloncloud.com",
     "doc": "https://paraloncloud.com/docs/inference-api",
     "env": [
       "PARALONCLOUD_API_KEY"
@@ -2142,17 +2319,19 @@
     "display_name": "Pareto Inference",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.paretoinference.com/v1",
+    "domain": "paretoinference.com",
     "doc": "https://docs.paretoinference.com/",
     "env": [
       "PARETO_API_KEY"
     ],
-    "model_count": 3
+    "model_count": 2
   },
   {
     "id": "pendra",
     "display_name": "Pendra",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.pendra.ai/api/v1",
+    "domain": "pendra.ai",
     "doc": "https://pendra.ai/docs/integrations/opencode",
     "env": [
       "PENDRA_API_KEY"
@@ -2164,17 +2343,19 @@
     "display_name": "Perplexity Agent",
     "npm": "@ai-sdk/openai",
     "api": "https://api.perplexity.ai/v1",
+    "domain": "perplexity.ai",
     "doc": "https://docs.perplexity.ai/docs/agent-api/models",
     "env": [
       "PERPLEXITY_API_KEY"
     ],
-    "model_count": 45
+    "model_count": 52
   },
   {
     "id": "phala",
     "display_name": "Phala",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://inference.phala.com/v1",
+    "domain": "phala.com",
     "doc": "https://docs.phala.com/phala-cloud/confidential-ai/confidential-model/confidential-ai-api",
     "env": [
       "PHALA_AI_API_KEY"
@@ -2186,6 +2367,7 @@
     "display_name": "Phase Router",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://router.phase.xyz/v1",
+    "domain": "phase.xyz",
     "doc": "https://router.phase.xyz/models",
     "env": [
       "PHASE_API_KEY"
@@ -2197,17 +2379,19 @@
     "display_name": "Pioneer",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.fastino.ai/v1",
-    "doc": "https://agent.pioneer.ai/llms.txt",
+    "domain": "fastino.ai",
+    "doc": "https://agent.fastino.ai/llms.txt",
     "env": [
       "PIONEER_API_KEY"
     ],
-    "model_count": 25
+    "model_count": 12
   },
   {
     "id": "poe",
     "display_name": "Poe",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.poe.com/v1",
+    "domain": "poe.com",
     "doc": "https://creator.poe.com/docs/external-applications/openai-compatible-api",
     "env": [
       "POE_API_KEY"
@@ -2219,6 +2403,7 @@
     "display_name": "Poolside",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://inference.poolside.ai/v1",
+    "domain": "poolside.ai",
     "doc": "https://platform.poolside.ai",
     "env": [
       "POOLSIDE_API_KEY"
@@ -2230,6 +2415,7 @@
     "display_name": "Powerspring",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.powerspring.eu/v1",
+    "domain": "powerspring.eu",
     "doc": "https://powerspring.eu/models",
     "env": [
       "POWERSPRING_API_KEY"
@@ -2241,6 +2427,7 @@
     "display_name": "PrimaLabs",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.primalabs.ai/v1",
+    "domain": "primalabs.ai",
     "doc": "https://docs.primalabs.ai/inference/models",
     "env": [
       "PRIMALABS_API_KEY"
@@ -2252,28 +2439,30 @@
     "display_name": "Prime Inference",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.pinference.ai/api/v1",
+    "domain": "pinference.ai",
     "doc": "https://docs.primeintellect.ai/inference/overview",
     "env": [
       "PRIME_API_KEY"
     ],
-    "model_count": 69
+    "model_count": 76
   },
   {
     "id": "privatemode-ai",
-    "display_name": "Privatemode AI",
+    "display_name": "Privatemode",
     "npm": "@ai-sdk/openai-compatible",
     "api": "http://localhost:8080/v1",
-    "doc": "https://docs.privatemode.ai/api/overview",
+    "doc": "https://docs.privatemode.ai/models/overview/",
     "env": [
       "PRIVATEMODE_API_KEY"
     ],
-    "model_count": 11
+    "model_count": 9
   },
   {
     "id": "proxystacks",
     "display_name": "ProxyStacks Relay",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://proxystacks.com/v1",
+    "domain": "proxystacks.com",
     "doc": "https://proxystacks.com/en/docs/opencode",
     "env": [
       "RELAY_API_KEY"
@@ -2285,28 +2474,31 @@
     "display_name": "QiHang",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.qhaigc.net/v1",
+    "domain": "qhaigc.net",
     "doc": "https://www.qhaigc.net/docs",
     "env": [
       "QIHANG_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 5
   },
   {
     "id": "qiniu-ai",
     "display_name": "Qiniu",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.qnaigc.com/v1",
+    "domain": "qnaigc.com",
     "doc": "https://developer.qiniu.com/aitokenapi",
     "env": [
       "QINIU_API_KEY"
     ],
-    "model_count": 87
+    "model_count": 45
   },
   {
     "id": "rayline",
     "display_name": "Rayline",
     "npm": "@ai-sdk/anthropic",
     "api": "https://api.rayline.ai/v1",
+    "domain": "rayline.ai",
     "doc": "https://docs.rayline.ai/tools/opencode",
     "env": [
       "RAYLINE_API_KEY"
@@ -2318,6 +2510,7 @@
     "display_name": "Reflection",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.reflection.ai/openai/v1",
+    "domain": "reflection.ai",
     "doc": "https://developers.reflection.ai/models",
     "env": [
       "REFLECTION_API_KEY"
@@ -2329,61 +2522,79 @@
     "display_name": "Refuseless",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.refuseless.com/v1",
+    "domain": "refuseless.com",
     "doc": "https://docs.refuseless.com/models",
     "env": [
       "REFUSELESS_API_KEY"
     ],
-    "model_count": 6
+    "model_count": 5
   },
   {
     "id": "regolo-ai",
     "display_name": "Regolo AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.regolo.ai/v1",
+    "domain": "regolo.ai",
     "doc": "https://docs.regolo.ai/",
     "env": [
       "REGOLO_API_KEY"
     ],
-    "model_count": 18
+    "model_count": 15
   },
   {
     "id": "requesty",
     "display_name": "Requesty",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://router.requesty.ai/v1",
+    "domain": "requesty.ai",
     "doc": "https://requesty.ai/solution/llm-routing/models",
     "env": [
       "REQUESTY_API_KEY"
     ],
-    "model_count": 177
+    "model_count": 212
+  },
+  {
+    "id": "respan",
+    "display_name": "Respan",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://gateway.respan.ai/v1",
+    "domain": "respan.ai",
+    "doc": "https://respan.ai/docs/gateway/overview",
+    "env": [
+      "RESPAN_API_KEY"
+    ],
+    "model_count": 24
   },
   {
     "id": "routing-run",
     "display_name": "routing.run",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.routing.run/v1",
-    "doc": "https://docs.routing.run/api-reference/models",
+    "domain": "routing.run",
+    "doc": "https://app.routing.run/docs",
     "env": [
       "ROUTING_RUN_API_KEY"
     ],
-    "model_count": 15
+    "model_count": 3
   },
   {
     "id": "ruapi",
     "display_name": "RuAPI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://www.ruapi.ai/v1",
+    "domain": "ruapi.ai",
     "doc": "https://www.ruapi.ai/pricing?lng=en",
     "env": [
       "RUAPI_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 10
   },
   {
     "id": "runcrate",
     "display_name": "Runcrate",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.runcrate.ai/v1",
+    "domain": "runcrate.ai",
     "doc": "https://www.runcrate.ai/docs/models/overview",
     "env": [
       "RUNCRATE_API_KEY"
@@ -2395,17 +2606,19 @@
     "display_name": "RunInfra",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.runinfra.ai/v1",
-    "doc": "https://runinfra.ai/docs",
+    "domain": "runinfra.ai",
+    "doc": "https://www.rightnowai.co/docs/open-models",
     "env": [
       "RUNINFRA_GATEWAY_KEY"
     ],
-    "model_count": 9
+    "model_count": 5
   },
   {
     "id": "sagg",
     "display_name": "SAGG",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.privatedeskai.com/v1",
+    "domain": "privatedeskai.com",
     "doc": "https://api.privatedeskai.com/docs",
     "env": [
       "SAGG_API_KEY"
@@ -2417,6 +2630,7 @@
     "display_name": "Sakana AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.sakana.ai/v1",
+    "domain": "sakana.ai",
     "doc": "https://console.sakana.ai/models",
     "env": [
       "SAKANA_API_KEY"
@@ -2428,6 +2642,7 @@
     "display_name": "SambaNova",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.sambanova.ai/v1",
+    "domain": "sambanova.ai",
     "doc": "https://docs.sambanova.ai/cloud/docs/get-started/supported-models",
     "env": [
       "SAMBANOVA_API_KEY"
@@ -2439,6 +2654,7 @@
     "display_name": "SandBase",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.sandbase.ai/v1",
+    "domain": "sandbase.ai",
     "doc": "https://www.sandbase.ai/docs/model-api-reference/llm-models",
     "env": [
       "SANDBASE_API_KEY"
@@ -2450,6 +2666,7 @@
     "display_name": "Sarvam AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.sarvam.ai/v2",
+    "domain": "sarvam.ai",
     "doc": "https://docs.sarvam.ai/api/token-factory/models",
     "env": [
       "SARVAM_API_KEY"
@@ -2457,10 +2674,23 @@
     "model_count": 7
   },
   {
+    "id": "saygm",
+    "display_name": "SayGM",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://api.saygm.com/v1",
+    "domain": "saygm.com",
+    "doc": "https://saygm.com",
+    "env": [
+      "SAYGM_API_KEY"
+    ],
+    "model_count": 63
+  },
+  {
     "id": "scaleway",
     "display_name": "Scaleway",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.scaleway.ai/v1",
+    "domain": "scaleway.ai",
     "doc": "https://www.scaleway.com/en/docs/generative-apis/",
     "env": [
       "SCALEWAY_API_KEY"
@@ -2472,6 +2702,7 @@
     "display_name": "SCNet Token Plan",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.scnet.cn/api/llm/v1",
+    "domain": "scnet.cn",
     "doc": "https://www.scnet.cn/ac/openapi/doc/2.0/moduleapi/plans/token-plan.html",
     "env": [
       "SCNET_API_KEY"
@@ -2483,17 +2714,19 @@
     "display_name": "SCX.ai",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.scx.ai/v1",
+    "domain": "scx.ai",
     "doc": "https://platform.scx.ai/docs",
     "env": [
       "SCX_API_KEY"
     ],
-    "model_count": 14
+    "model_count": 12
   },
   {
     "id": "sensenova",
     "display_name": "SenseNova (China)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://token.sensenova.cn/v1",
+    "domain": "sensenova.cn",
     "doc": "https://platform.sensenova.cn/docs",
     "env": [
       "SENSENOVA_API_KEY"
@@ -2505,6 +2738,7 @@
     "display_name": "SiliconFlow",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.siliconflow.com/v1",
+    "domain": "siliconflow.com",
     "doc": "https://cloud.siliconflow.com/models",
     "env": [
       "SILICONFLOW_API_KEY"
@@ -2516,17 +2750,19 @@
     "display_name": "SiliconFlow (China)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.siliconflow.cn/v1",
+    "domain": "siliconflow.cn",
     "doc": "https://cloud.siliconflow.com/models",
     "env": [
       "SILICONFLOW_CN_API_KEY"
     ],
-    "model_count": 46
+    "model_count": 39
   },
   {
     "id": "snowflake-cortex",
     "display_name": "Snowflake Cortex",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://${SNOWFLAKE_ACCOUNT}.snowflakecomputing.com/api/v2/cortex/v1",
+    "domain": "snowflakecomputing.com",
     "doc": "https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-rest-api",
     "env": [
       "SNOWFLAKE_ACCOUNT",
@@ -2539,17 +2775,19 @@
     "display_name": "SOKKAN Router",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://router.sokkan.ch/v1",
+    "domain": "sokkan.ch",
     "doc": "https://router.sokkan.ch/docs",
     "env": [
       "SOKKAN_API_KEY"
     ],
-    "model_count": 5
+    "model_count": 4
   },
   {
     "id": "sparrowcodes",
     "display_name": "SparrowCodes",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.sparrowcodes.com/v1",
+    "domain": "sparrowcodes.com",
     "doc": "https://sparrowcodes.com/models",
     "env": [
       "SPARROWCODES_API_KEY"
@@ -2561,28 +2799,31 @@
     "display_name": "STACKIT",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.openai-compat.model-serving.eu01.onstackit.cloud/v1",
+    "domain": "onstackit.cloud",
     "doc": "https://docs.stackit.cloud/products/data-and-ai/ai-model-serving/basics/available-shared-models",
     "env": [
       "STACKIT_API_KEY"
     ],
-    "model_count": 8
+    "model_count": 7
   },
   {
     "id": "standardcompute",
     "display_name": "Standard Compute",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.stdcmpt.com/v1",
+    "domain": "stdcmpt.com",
     "doc": "https://docs.standardcompute.com/models",
     "env": [
       "STANDARDCOMPUTE_API_KEY"
     ],
-    "model_count": 40
+    "model_count": 36
   },
   {
     "id": "steadyrouter",
     "display_name": "SteadyRouter",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.steadyrouter.com/v1",
+    "domain": "steadyrouter.com",
     "doc": "https://www.steadyrouter.com/site/docs.html?utm_source=models.dev",
     "env": [
       "STEADYROUTER_API_KEY"
@@ -2594,50 +2835,55 @@
     "display_name": "StepFun (China)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.stepfun.com/v1",
+    "domain": "stepfun.com",
     "doc": "https://platform.stepfun.com/docs/zh/overview/concept",
     "env": [
       "STEPFUN_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 10
   },
   {
     "id": "stepfun-ai",
     "display_name": "StepFun (Global)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.stepfun.ai/v1",
+    "domain": "stepfun.ai",
     "doc": "https://platform.stepfun.ai/docs/en/overview/concept",
     "env": [
       "STEPFUN_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 9
   },
   {
     "id": "stepfun-ai-step-plan",
     "display_name": "StepFun Step Plan (Global)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.stepfun.ai/step_plan/v1",
+    "domain": "stepfun.ai",
     "doc": "https://platform.stepfun.ai/docs/en/step-plan/integrations/reasoning-api",
-    "env": [
-      "STEPFUN_API_KEY"
-    ],
-    "model_count": 4
-  },
-  {
-    "id": "stepfun-step-plan",
-    "display_name": "StepFun Step Plan (China)",
-    "npm": "@ai-sdk/openai-compatible",
-    "api": "https://api.stepfun.com/step_plan/v1",
-    "doc": "https://platform.stepfun.com/docs/zh/step-plan/integrations/reasoning-api",
     "env": [
       "STEPFUN_API_KEY"
     ],
     "model_count": 5
   },
   {
+    "id": "stepfun-step-plan",
+    "display_name": "StepFun Step Plan (China)",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://api.stepfun.com/step_plan/v1",
+    "domain": "stepfun.com",
+    "doc": "https://platform.stepfun.com/docs/zh/step-plan/integrations/reasoning-api",
+    "env": [
+      "STEPFUN_API_KEY"
+    ],
+    "model_count": 7
+  },
+  {
     "id": "stepping-stone",
     "display_name": "stepping stone AG",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://llm.stoney-cloud.com/v1",
+    "domain": "stoney-cloud.com",
     "doc": "https://www.stepping-stone.ch/en/products/artificial-intelligence",
     "env": [
       "STONEY_API_KEY"
@@ -2649,6 +2895,7 @@
     "display_name": "Subconscious",
     "npm": "@ai-sdk/anthropic",
     "api": "https://api.subconscious.dev/v1",
+    "domain": "subconscious.dev",
     "doc": "https://docs.subconscious.dev",
     "env": [
       "SUBCONSCIOUS_API_KEY"
@@ -2660,6 +2907,7 @@
     "display_name": "submodel",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://llm.submodel.ai/v1",
+    "domain": "submodel.ai",
     "doc": "https://submodel.gitbook.io",
     "env": [
       "SUBMODEL_INSTAGEN_ACCESS_KEY"
@@ -2667,10 +2915,23 @@
     "model_count": 9
   },
   {
+    "id": "subq",
+    "display_name": "SubQ",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://api.subq.ai/v1",
+    "domain": "subq.ai",
+    "doc": "https://docs.subq.ai/",
+    "env": [
+      "SUBQ_API_KEY"
+    ],
+    "model_count": 1
+  },
+  {
     "id": "superbot-gg",
     "display_name": "superbot",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.superbot.gg/v1",
+    "domain": "superbot.gg",
     "doc": "https://superbot.gg/api",
     "env": [
       "SUPERBOT_API_KEY"
@@ -2682,17 +2943,19 @@
     "display_name": "Synthetic",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.synthetic.new/openai/v1",
+    "domain": "synthetic.new",
     "doc": "https://synthetic.new/pricing",
     "env": [
       "SYNTHETIC_API_KEY"
     ],
-    "model_count": 8
+    "model_count": 7
   },
   {
     "id": "synthorai",
     "display_name": "Synthorai",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://synthorai.io/v1",
+    "domain": "synthorai.io",
     "doc": "https://synthorai.io/docs/",
     "env": [
       "SYNTHORAI_API_KEY"
@@ -2704,6 +2967,7 @@
     "display_name": "TeamoRouter",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.teamorouter.com/v1",
+    "domain": "teamorouter.com",
     "doc": "https://teamorouter.com/docs/api-integration",
     "env": [
       "TEAMOROUTER_API_KEY"
@@ -2715,6 +2979,7 @@
     "display_name": "Teapot Router",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.teapotrouter.com/v1",
+    "domain": "teapotrouter.com",
     "doc": "https://teapotrouter.com/docs",
     "env": [
       "TEAPOT_ROUTER_API_KEY"
@@ -2726,50 +2991,67 @@
     "display_name": "Tencent Coding Plan (China)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.lkeap.cloud.tencent.com/coding/v3",
+    "domain": "tencent.com",
     "doc": "https://cloud.tencent.com/document/product/1772/128947",
     "env": [
       "TENCENT_CODING_PLAN_API_KEY"
     ],
-    "model_count": 8
+    "model_count": 1
   },
   {
     "id": "tencent-token-plan",
     "display_name": "Tencent Token Plan",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://tokenhub.tencentmaas.com/plan/v3",
+    "domain": "tencentmaas.com",
     "doc": "https://cloud.tencent.com/document/product/1823/130060",
     "env": [
       "TENCENT_TOKEN_PLAN_API_KEY"
     ],
-    "model_count": 15
+    "model_count": 24
+  },
+  {
+    "id": "tencent-token-plan-intl",
+    "display_name": "Tencent Token Plan (International)",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://tokenhub-intl.tencentcloudmaas.com/plan/v3",
+    "domain": "tencentcloudmaas.com",
+    "doc": "https://intl.cloud.tencent.com/document/product/1300/81315",
+    "env": [
+      "TENCENT_TOKEN_PLAN_API_KEY"
+    ],
+    "model_count": 13
   },
   {
     "id": "tencent-tokenhub",
     "display_name": "Tencent TokenHub",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://tokenhub.tencentmaas.com/v1",
+    "domain": "tencentmaas.com",
     "doc": "https://cloud.tencent.com/document/product/1823/130050",
     "env": [
       "TENCENT_TOKENHUB_API_KEY"
     ],
-    "model_count": 4
+    "model_count": 34
   },
   {
     "id": "tensorx",
     "display_name": "TensorX",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.tensorx.ai/v1",
+    "domain": "tensorx.ai",
     "doc": "https://docs.tensorx.ai/",
     "env": [
       "TENSORX_API_KEY"
     ],
-    "model_count": 25
+    "model_count": 26
   },
   {
     "id": "tenstorrent",
     "display_name": "Tenstorrent",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://console.tenstorrent.com/v1",
+    "domain": "tenstorrent.com",
     "doc": "https://console.tenstorrent.com",
     "env": [
       "TENSTORRENT_API_KEY"
@@ -2781,6 +3063,7 @@
     "display_name": "The Grid AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.thegrid.ai/v1",
+    "domain": "thegrid.ai",
     "doc": "https://thegrid.ai/docs",
     "env": [
       "THEGRID_API_KEY"
@@ -2792,6 +3075,7 @@
     "display_name": "TheRouter",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.therouter.ai/v1",
+    "domain": "therouter.ai",
     "doc": "https://therouter.ai/docs/quickstart/",
     "env": [
       "THEROUTER_API_KEY"
@@ -2803,17 +3087,19 @@
     "display_name": "Thinking Machines",
     "npm": "@ai-sdk/anthropic",
     "api": "https://tinker.thinkingmachines.dev/services/tinker-prod/anthropic/api/v1",
+    "domain": "thinkingmachines.dev",
     "doc": "https://tinker-docs.thinkingmachines.ai/tinker/compatible-apis/anthropic/",
     "env": [
       "TINKER_API_KEY"
     ],
-    "model_count": 38
+    "model_count": 42
   },
   {
     "id": "tinfoil",
     "display_name": "Tinfoil",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://inference.tinfoil.sh/v1",
+    "domain": "tinfoil.sh",
     "doc": "https://docs.tinfoil.sh",
     "env": [
       "TINFOIL_API_KEY"
@@ -2825,6 +3111,7 @@
     "display_name": "ToAPIs",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://toapis.com/v1",
+    "domain": "toapis.com",
     "doc": "https://docs.toapis.com",
     "env": [
       "TOAPIS_API_KEY"
@@ -2836,6 +3123,7 @@
     "display_name": "TokenGo",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.tokengo.com/v1",
+    "domain": "tokengo.com",
     "doc": "https://www.tokengo.com/docs",
     "env": [
       "TOKENGO_API_KEY"
@@ -2843,10 +3131,23 @@
     "model_count": 13
   },
   {
+    "id": "tokenharbor",
+    "display_name": "Token Harbor",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://tokenharbor.ai/v1",
+    "domain": "tokenharbor.ai",
+    "doc": "https://tokenharbor.ai/docs",
+    "env": [
+      "TOKENHARBOR_API_KEY"
+    ],
+    "model_count": 91
+  },
+  {
     "id": "tokenify",
     "display_name": "Tokenify",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.tokenify.dev/v1",
+    "domain": "tokenify.dev",
     "doc": "https://www.tokenify.dev/docs/",
     "env": [
       "TOKENIFY_API_KEY"
@@ -2858,6 +3159,7 @@
     "display_name": "TokenLab",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.tokenlab.sh/v1",
+    "domain": "tokenlab.sh",
     "doc": "https://tokenlab.sh/docs",
     "env": [
       "TOKENLAB_API_KEY"
@@ -2869,6 +3171,7 @@
     "display_name": "TokenRouter",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.tokenrouter.com/v1",
+    "domain": "tokenrouter.com",
     "doc": "https://www.tokenrouter.com/docs/tokenrouter-feature-guide/",
     "env": [
       "TOKENROUTER_API_KEY"
@@ -2880,6 +3183,7 @@
     "display_name": "TokenWatt",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.tokenwatt.io/v1",
+    "domain": "tokenwatt.io",
     "doc": "https://www.tokenwatt.io/api.html",
     "env": [
       "TOKENWATT_API_KEY"
@@ -2891,6 +3195,7 @@
     "display_name": "TrustedRouter",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.trustedrouter.com/v1",
+    "domain": "trustedrouter.com",
     "doc": "https://trustedrouter.com/docs",
     "env": [
       "TRUSTEDROUTER_API_KEY"
@@ -2902,6 +3207,7 @@
     "display_name": "TrustedTokens",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.trustedtokens.eu/v1",
+    "domain": "trustedtokens.eu",
     "doc": "https://trustedtokens.eu/docs",
     "env": [
       "TRUSTEDTOKENS_API_KEY"
@@ -2913,6 +3219,7 @@
     "display_name": "Umans AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.code.umans.ai/v1",
+    "domain": "umans.ai",
     "doc": "https://app.umans.ai/offers/code/docs/orgs",
     "env": [
       "UMANS_AI_API_KEY"
@@ -2924,6 +3231,7 @@
     "display_name": "Umans AI Coding Plan",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.code.umans.ai/v1",
+    "domain": "umans.ai",
     "doc": "https://app.umans.ai/offers/code/docs",
     "env": [
       "UMANS_AI_CODING_PLAN_API_KEY"
@@ -2935,6 +3243,7 @@
     "display_name": "Pareto by Unbiased",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.unbiased.ai/v1",
+    "domain": "unbiased.ai",
     "doc": "https://unbiased.ai/developers/",
     "env": [
       "UNBIASED_API_KEY"
@@ -2946,6 +3255,7 @@
     "display_name": "UncensuredAI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://uncensuredai.com/v1",
+    "domain": "uncensuredai.com",
     "doc": "https://uncensuredai.com/en/api/reference",
     "env": [
       "UNCENSURED_API_KEY"
@@ -2957,28 +3267,31 @@
     "display_name": "UnoRouter",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.unorouter.com/v1",
+    "domain": "unorouter.com",
     "doc": "https://unorouter.com/models",
     "env": [
       "UNOROUTER_API_KEY"
     ],
-    "model_count": 23
+    "model_count": 14
   },
   {
     "id": "unrestricted",
     "display_name": "Unrestricted",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.unrestricted.sh/v1",
+    "domain": "unrestricted.sh",
     "doc": "https://unrestricted.sh/reference",
     "env": [
       "UNRESTRICTED_API_KEY"
     ],
-    "model_count": 4
+    "model_count": 3
   },
   {
     "id": "uplinkswitch",
     "display_name": "UplinkSwitch",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.uplinkswitch.com/v1",
+    "domain": "uplinkswitch.com",
     "doc": "https://uplinkswitch.ai/models",
     "env": [
       "UPLINKSWITCH_API_KEY"
@@ -2990,17 +3303,19 @@
     "display_name": "Upstage",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.upstage.ai/v1/solar",
+    "domain": "upstage.ai",
     "doc": "https://developers.upstage.ai/docs/apis/chat",
     "env": [
       "UPSTAGE_API_KEY"
     ],
-    "model_count": 5
+    "model_count": 3
   },
   {
     "id": "vancine",
     "display_name": "Vancine",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://vancine.com/v1",
+    "domain": "vancine.com",
     "doc": "https://vancine.com/docs",
     "env": [
       "VANCINE_API_KEY"
@@ -3012,17 +3327,19 @@
     "display_name": "Verda",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://inference.verda.com/v1",
+    "domain": "verda.com",
     "doc": "https://docs.verda.com/inference/quickstart/",
     "env": [
       "VERDA_INFERENCE_API_KEY"
     ],
-    "model_count": 1
+    "model_count": 3
   },
   {
     "id": "vispark",
     "display_name": "Vispark",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.lab.vispark.in/v1",
+    "domain": "vispark.in",
     "doc": "https://lab.vispark.in/#vision",
     "env": [
       "VISPARK_LAB_API_KEY"
@@ -3034,50 +3351,55 @@
     "display_name": "Vivgrid",
     "npm": "@ai-sdk/openai",
     "api": "https://api.vivgrid.com/v1",
+    "domain": "vivgrid.com",
     "doc": "https://docs.vivgrid.com/models",
     "env": [
       "VIVGRID_API_KEY"
     ],
-    "model_count": 45
+    "model_count": 34
   },
   {
     "id": "volcengine",
     "display_name": "Volcengine Ark",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://ark.cn-beijing.volces.com/api/v3",
+    "domain": "volces.com",
     "doc": "https://www.volcengine.com/docs/82379/1330310",
     "env": [
       "ARK_API_KEY"
     ],
-    "model_count": 16
+    "model_count": 19
   },
   {
     "id": "volcengine-coding-plan",
     "display_name": "Volcengine Ark Coding Plan",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://ark.cn-beijing.volces.com/api/coding/v3",
+    "domain": "volces.com",
     "doc": "https://www.volcengine.com/docs/82379/1928261",
     "env": [
       "ARK_CODING_PLAN_API_KEY"
     ],
-    "model_count": 17
+    "model_count": 14
   },
   {
     "id": "vultr",
     "display_name": "Vultr",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.vultrinference.com/v1",
+    "domain": "vultrinference.com",
     "doc": "https://api.vultrinference.com/",
     "env": [
       "VULTR_API_KEY"
     ],
-    "model_count": 15
+    "model_count": 9
   },
   {
     "id": "wafer.ai",
     "display_name": "Wafer",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://pass.wafer.ai/v1",
+    "domain": "wafer.ai",
     "doc": "https://docs.wafer.ai/serverless/models",
     "env": [
       "WAFER_API_KEY"
@@ -3089,6 +3411,7 @@
     "display_name": "Wallaby",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.wallabytoken.com/v1",
+    "domain": "wallabytoken.com",
     "doc": "https://wallabytoken.com/docs",
     "env": [
       "WALLABY_API_KEY"
@@ -3100,6 +3423,7 @@
     "display_name": "Wally",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://inference.runanywhere.ai/v1",
+    "domain": "runanywhere.ai",
     "doc": "https://docs.runanywhere.ai/wally-cloud/api",
     "env": [
       "WALLY_API_KEY"
@@ -3111,7 +3435,8 @@
     "display_name": "CoreWeave",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.inference.wandb.ai/v1",
-    "doc": "https://docs.wandb.ai/inference",
+    "domain": "wandb.ai",
+    "doc": "https://docs.coreweave.com/products/inference/serverless",
     "env": [
       "WANDB_API_KEY"
     ],
@@ -3122,6 +3447,7 @@
     "display_name": "Watt Cloud",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.watt-cloud.com/v1",
+    "domain": "watt-cloud.com",
     "doc": "https://www.watt-cloud.com/docs/",
     "env": [
       "WATT_API_KEY"
@@ -3133,50 +3459,55 @@
     "display_name": "Xiaomi",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.xiaomimimo.com/v1",
+    "domain": "xiaomimimo.com",
     "doc": "https://platform.xiaomimimo.com/#/docs",
     "env": [
       "XIAOMI_API_KEY"
     ],
-    "model_count": 6
+    "model_count": 3
   },
   {
     "id": "xiaomi-token-plan-ams",
     "display_name": "Xiaomi Token Plan (Europe)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://token-plan-ams.xiaomimimo.com/v1",
+    "domain": "xiaomimimo.com",
     "doc": "https://platform.xiaomimimo.com/#/docs",
     "env": [
       "XIAOMI_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 3
   },
   {
     "id": "xiaomi-token-plan-cn",
     "display_name": "Xiaomi Token Plan (China)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://token-plan-cn.xiaomimimo.com/v1",
+    "domain": "xiaomimimo.com",
     "doc": "https://platform.xiaomimimo.com/#/docs",
     "env": [
       "XIAOMI_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 3
   },
   {
     "id": "xiaomi-token-plan-sgp",
     "display_name": "Xiaomi Token Plan (Singapore)",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://token-plan-sgp.xiaomimimo.com/v1",
+    "domain": "xiaomimimo.com",
     "doc": "https://platform.xiaomimimo.com/#/docs",
     "env": [
       "XIAOMI_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 3
   },
   {
     "id": "xpersona",
     "display_name": "Xpersona",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://www.xpersona.co/v1",
+    "domain": "xpersona.co",
     "doc": "https://www.xpersona.co/docs",
     "env": [
       "XPERSONA_API_KEY"
@@ -3188,6 +3519,7 @@
     "display_name": "xxapi",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://xxapi.ai/v1",
+    "domain": "xxapi.ai",
     "doc": "https://docs.xxapi.ai/opencode",
     "env": [
       "XXAPI_API_KEY"
@@ -3199,17 +3531,19 @@
     "display_name": "Z.AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.z.ai/api/paas/v4",
+    "domain": "z.ai",
     "doc": "https://docs.z.ai/guides/overview/pricing",
     "env": [
       "ZHIPU_API_KEY"
     ],
-    "model_count": 18
+    "model_count": 21
   },
   {
     "id": "zai-coding-plan",
     "display_name": "Z.AI Coding Plan",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.z.ai/api/coding/paas/v4",
+    "domain": "z.ai",
     "doc": "https://docs.z.ai/devpack/overview",
     "env": [
       "ZHIPU_API_KEY"
@@ -3221,6 +3555,7 @@
     "display_name": "Zeldoc",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.zeldoc.ai/v1",
+    "domain": "zeldoc.ai",
     "doc": "https://docs.zeldoc.ai",
     "env": [
       "ZELDOC_API_KEY"
@@ -3232,6 +3567,7 @@
     "display_name": "Zenifra",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://ai.zenifra.com/v1",
+    "domain": "zenifra.com",
     "doc": "https://docs.zenifra.com",
     "env": [
       "ZENIFRA_AI_API_KEY",
@@ -3244,17 +3580,19 @@
     "display_name": "ZenMux",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://zenmux.ai/api/v1",
+    "domain": "zenmux.ai",
     "doc": "https://docs.zenmux.ai",
     "env": [
       "ZENMUX_API_KEY"
     ],
-    "model_count": 110
+    "model_count": 99
   },
   {
     "id": "zerogpu",
     "display_name": "ZeroGPU",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://api.zerogpu.ai/v1",
+    "domain": "zerogpu.ai",
     "doc": "https://docs.zerogpu.ai/docs/model-catalog",
     "env": [
       "ZEROGPU_API_KEY"
@@ -3266,28 +3604,31 @@
     "display_name": "Zhipu AI",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://open.bigmodel.cn/api/paas/v4",
+    "domain": "bigmodel.cn",
     "doc": "https://docs.bigmodel.cn/cn/guide/start/pricing",
     "env": [
       "ZHIPU_API_KEY"
     ],
-    "model_count": 17
+    "model_count": 19
   },
   {
     "id": "zhipuai-coding-plan",
     "display_name": "Zhipu AI Coding Plan",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://open.bigmodel.cn/api/coding/paas/v4",
+    "domain": "bigmodel.cn",
     "doc": "https://docs.bigmodel.cn/cn/coding-plan/overview",
     "env": [
       "ZHIPU_API_KEY"
     ],
-    "model_count": 5
+    "model_count": 3
   },
   {
     "id": "zro",
     "display_name": "Zro",
     "npm": "@ai-sdk/openai-compatible",
     "api": "https://zro.moonmath.ai/v1",
+    "domain": "moonmath.ai",
     "doc": "https://zro.moonmath.ai/",
     "env": [
       "ZRO_API_KEY"

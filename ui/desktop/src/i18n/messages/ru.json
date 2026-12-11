@@ -641,9 +641,6 @@
   "customProviderForm.apiUrlRequired": {
     "defaultMessage": "Требуется URL API"
   },
-  "customProviderForm.attachments": {
-    "defaultMessage": "Вложения"
-  },
   "customProviderForm.authHint": {
     "defaultMessage": "Локальные LLM, такие как Ollama, обычно не требуют API-ключа."
   },
@@ -653,26 +650,11 @@
   "customProviderForm.availableModels": {
     "defaultMessage": "Доступные модели (через запятую)"
   },
-  "customProviderForm.back": {
-    "defaultMessage": "← Назад"
-  },
   "customProviderForm.cancel": {
     "defaultMessage": "Отмена"
   },
   "customProviderForm.cannotDeleteActive": {
     "defaultMessage": "Нельзя удалить этого провайдера, пока он используется. Сначала переключитесь на другую модель."
-  },
-  "customProviderForm.chooseSetup": {
-    "defaultMessage": "Выберите способ настройки провайдера."
-  },
-  "customProviderForm.clear": {
-    "defaultMessage": "Очистить"
-  },
-  "customProviderForm.configureManually": {
-    "defaultMessage": "Настроить вручную"
-  },
-  "customProviderForm.configureManuallyDesc": {
-    "defaultMessage": "Введите все данные провайдера самостоятельно"
   },
   "customProviderForm.confirmDelete": {
     "defaultMessage": "Подтвердить удаление"
@@ -701,9 +683,6 @@
   "customProviderForm.displayNameRequired": {
     "defaultMessage": "Требуется отображаемое имя"
   },
-  "customProviderForm.docs": {
-    "defaultMessage": "Документация"
-  },
   "customProviderForm.headerBothRequired": {
     "defaultMessage": "Необходимо ввести имя и заголовок"
   },
@@ -731,17 +710,8 @@
   "customProviderForm.providerType": {
     "defaultMessage": "Тип провайдера"
   },
-  "customProviderForm.reasoning": {
-    "defaultMessage": "Рассуждение"
-  },
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Этот провайдер требует API-ключ"
-  },
-  "customProviderForm.startFromTemplate": {
-    "defaultMessage": "Начать с шаблона провайдера"
-  },
-  "customProviderForm.startFromTemplateDesc": {
-    "defaultMessage": "Выберите известного провайдера, и мы автоматически заполним конфигурацию"
   },
   "customProviderForm.submitError": {
     "defaultMessage": "Не удалось сохранить провайдера. Проверьте конфигурацию и повторите попытку."
@@ -749,14 +719,8 @@
   "customProviderForm.supportsStreaming": {
     "defaultMessage": "Провайдер поддерживает потоковые ответы"
   },
-  "customProviderForm.toolCalling": {
-    "defaultMessage": "Вызов инструментов"
-  },
   "customProviderForm.updateProvider": {
     "defaultMessage": "Обновить провайдера"
-  },
-  "customProviderForm.usingTemplate": {
-    "defaultMessage": "Используется шаблон: {name}"
   },
   "customProviderForm.valuePlaceholder": {
     "defaultMessage": "Значение"
@@ -2735,42 +2699,6 @@
   "providerCard.unknownProvider": {
     "defaultMessage": "Неизвестный провайдер"
   },
-  "providerCatalogPicker.anthropicCompatible": {
-    "defaultMessage": "Совместимо с Anthropic"
-  },
-  "providerCatalogPicker.apiFormat": {
-    "defaultMessage": "Формат API"
-  },
-  "providerCatalogPicker.chooseProvider": {
-    "defaultMessage": "Выберите провайдера"
-  },
-  "providerCatalogPicker.errorPrefix": {
-    "defaultMessage": "Ошибка: {error}"
-  },
-  "providerCatalogPicker.loadingProviders": {
-    "defaultMessage": "Загрузка провайдеров..."
-  },
-  "providerCatalogPicker.modelsAvailable": {
-    "defaultMessage": "Доступно моделей: {count}"
-  },
-  "providerCatalogPicker.noProvidersAvailable": {
-    "defaultMessage": "Нет доступных провайдеров"
-  },
-  "providerCatalogPicker.noProvidersFound": {
-    "defaultMessage": "Провайдеры по запросу «{query}» не найдены"
-  },
-  "providerCatalogPicker.openaiCompatible": {
-    "defaultMessage": "Совместимо с OpenAI"
-  },
-  "providerCatalogPicker.requiresEnvVar": {
-    "defaultMessage": "• Требуется {envVar}"
-  },
-  "providerCatalogPicker.searchProviders": {
-    "defaultMessage": "Поиск провайдеров..."
-  },
-  "providerCatalogPicker.selectFormatDescription": {
-    "defaultMessage": "Выберите формат API и провайдера. Мы автоматически заполним конфигурацию."
-  },
   "providerConfigForm.browserWindowOpen": {
     "defaultMessage": "Откроется окно браузера для завершения входа."
   },
@@ -2872,9 +2800,6 @@
   },
   "providerGrid.editProvider": {
     "defaultMessage": "Изменить провайдера"
-  },
-  "providerGrid.fromTemplateOrManual": {
-    "defaultMessage": "Из шаблона или вручную"
   },
   "providerGrid.noMatch": {
     "defaultMessage": "Нет провайдеров, соответствующих \"{query}\""

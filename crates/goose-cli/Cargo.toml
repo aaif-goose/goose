@@ -34,6 +34,8 @@ rmcp = { workspace = true }
 clap = { workspace = true }
 cliclack = { version = "0.5", default-features = false }
 console = { version = "0.16", default-features = false, features = ["std"] }
+crossterm = { version = "0.29", default-features = false, features = ["events", "use-dev-tty", "windows"] }
+textwrap = { version = "0.16", default-features = false, features = ["unicode-width"] }
 unicode-segmentation = { version = "1.12", default-features = false }
 bat = { version = "0.26", default-features = false, features = ["regex-onig"] }
 anyhow = { workspace = true }
@@ -76,15 +78,21 @@ axum-server = { workspace = true, optional = true }
 clap_complete_nushell = { version = "4", default-features = false }
 qrcode = { version = "0.15.0", optional = true }
 fs2 = { workspace = true, optional = true }
-oi-kit-agent = { version = "0.1.0-alpha.16", path = "../oi-kit-agent", default-features = false }
+oi-kit-agent = { version = "0.1.0-alpha.17", path = "../oi-kit-agent", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 anstream = { version = "1", default-features = false, features = ["wincon"] }
 winapi = { workspace = true, features = [
     "consoleapi",
+    "fileapi",
+    "ioapiset",
+    "namedpipeapi",
     "processenv",
+    "synchapi",
     "winbase",
     "wincon",
+    "winerror",
+    "winuser",
 ] }
 
 [target."cfg(unix)".dependencies]
@@ -92,6 +100,7 @@ libc = { version = "0.2.182", default-features = false, features = ["std"] }
 
 [features]
 default = [
+    "legacy-charsets",
     "code-mode",
     "tree-sitter",
     "local-inference",
@@ -109,6 +118,7 @@ default = [
     "acp-http",
     "online-model-meta",
 ]
+legacy-charsets = ["goose/legacy-charsets"]
 online-model-meta = ["goose/online-model-meta"]
 roaming = ["dep:goose-roaming", "dep:qrcode", "dep:fs2", "dep:agent-client-protocol"]
 code-mode = ["goose/code-mode"]
@@ -129,6 +139,7 @@ platform-apps = ["goose/platform-apps"]
 chat-recall = ["goose/chat-recall"]
 acp-http = ["goose/acp-http"]
 portable-default = [
+    "legacy-charsets",
     "rustls-tls",
     "tree-sitter",
     "live-voice",

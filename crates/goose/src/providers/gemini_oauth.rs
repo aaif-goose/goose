@@ -91,6 +91,7 @@ const OAUTH_TIMEOUT_SECS: u64 = 300;
 const HTML_AUTO_CLOSE_TIMEOUT_MS: u64 = 2000;
 
 const GEMINI_OAUTH_PROVIDER_NAME: &str = "gemini_oauth";
+const GEMINI_OAUTH_CATALOG_PROVIDER_ID: &str = "google";
 
 // Models available through the Code Assist API
 const GEMINI_OAUTH_KNOWN_MODELS: &[&str] = &[
@@ -945,6 +946,7 @@ impl oi_kit_providers::base::ProviderDescriptor for GeminiOAuthProvider {
                 false,
             )],
         )
+        .with_catalog_provider_id(GEMINI_OAUTH_CATALOG_PROVIDER_ID)
     }
 }
 
@@ -963,6 +965,10 @@ impl ProviderDef for GeminiOAuthProvider {
 impl Provider for GeminiOAuthProvider {
     fn get_name(&self) -> &str {
         &self.name
+    }
+
+    fn catalog_provider_id(&self) -> &str {
+        GEMINI_OAUTH_CATALOG_PROVIDER_ID
     }
 
     async fn configure_oauth(&self) -> Result<(), ProviderError> {
