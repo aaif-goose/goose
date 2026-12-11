@@ -1,6 +1,6 @@
 ---
 name: web-search
-description: Search the web and extract page content using DuckDuckGo (no API key required), Tavily, or SearXNG. Use whenever the task needs current information, facts not in training data, or content from a specific URL.
+description: Search the web and extract page content using DuckDuckGo (no API key required), Tavily, Parallel, or SearXNG. Use whenever the task needs current information, facts not in training data, or content from a specific URL.
 ---
 
 ## Requirements
@@ -28,6 +28,22 @@ for res in r['results']:
 "
 ```
 
+**Parallel (requires `PARALLEL_API_KEY`):**
+```bash
+uvx --from 'parallel-web>=1.0.1' python -c "
+from parallel import Parallel
+r = Parallel().search(
+    objective='Find current, reliable information that answers: your question here',
+    search_queries=['main topic keywords', 'alternate topic keywords'],
+)
+for res in r.results[:5]:
+    print(res.url)
+    for excerpt in res.excerpts:
+        print(excerpt)
+    print()
+"
+```
+
 **SearXNG (self-hosted, requires `SEARXNG_URL`):**
 ```bash
 curl -sG --data-urlencode "q=your query here" --data "format=json" "${SEARXNG_URL}/search" | python3 -c "
@@ -40,7 +56,14 @@ for r in data.get('results', [])[:5]:
 "
 ```
 
-Pick the first available: Tavily if `TAVILY_API_KEY` is set, SearXNG if `SEARXNG_URL` is set, otherwise DuckDuckGo.
+Check which opt-in providers are configured without exposing their values:
+```bash
+[ -n "${TAVILY_API_KEY:-}" ] && echo "Tavily set"
+[ -n "${PARALLEL_API_KEY:-}" ] && echo "Parallel set"
+[ -n "${SEARXNG_URL:-}" ] && echo "SearXNG set"
+```
+
+Pick the first available: Tavily if `TAVILY_API_KEY` is set, Parallel if `PARALLEL_API_KEY` is set, SearXNG if `SEARXNG_URL` is set, otherwise DuckDuckGo.
 
 ## Extract page content
 
@@ -66,6 +89,7 @@ echo "(Full content saved to $tmpfile)"
 ## Rules
 
 - Always quote search queries to avoid shell word-splitting.
+- Never use `env` or `printenv` to select a provider; use the safe checks above.
 - Respect robots.txt for scraping; do not hammer a host with repeated requests.
 - Never send authentication cookies or session tokens to external URLs.
 - If a page returns a login wall or CAPTCHA, report the URL and stop; do not attempt to bypass it.
