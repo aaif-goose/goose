@@ -1019,9 +1019,9 @@ To set up SayGM with goose, follow these steps:
 [Vuto](https://vuto.ai/developers) serves `vuto-2` (524,288 context window, 16,384 max output, vision, prompt caching, and tool calling) through an OpenAI-compatible API at `https://vuto.ai/v2`.
 
 1. Create an API key in the [Vuto Console](https://vuto.ai/console/keys).
-2. Add a custom OpenAI-compatible provider in Goose using:
+2. Add a custom OpenAI-compatible provider in goose using:
    - **Base URL**: `https://vuto.ai/v2`
-   - **API Key**: `VUTO_API_KEY`
+   - **API Key**: Paste the API key you created in step 1
    - **Model**: `vuto-2`
 
 Or configure via environment variables:
