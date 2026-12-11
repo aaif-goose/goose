@@ -188,6 +188,7 @@ impl Connection for AcpServerConnection {
         let (transport, _handle, permission_manager) = spawn_acp_server_in_process(
             openai.uri(),
             &config.builtins,
+            config.no_builtins,
             data_root.as_path(),
             config.goose_mode,
             config.provider_factory.clone(),
@@ -484,6 +485,7 @@ impl AcpServerConnection {
         let server = super::start_test_acp_server(
             openai.uri(),
             &config.builtins,
+            config.no_builtins,
             data_root.as_path(),
             config.goose_mode,
             config.provider_factory.clone(),
@@ -498,6 +500,7 @@ impl AcpServerConnection {
         let watcher_config = TestConnectionConfig {
             mcp_servers: Vec::new(),
             builtins: config.builtins.clone(),
+            no_builtins: config.no_builtins,
             goose_mode: config.goose_mode,
             cwd: None,
             data_root: data_root.clone(),
