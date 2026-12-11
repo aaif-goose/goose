@@ -1,0 +1,26 @@
+{
+  "name": "uncensoredlabs",
+  "engine": "openai",
+  "display_name": "UncensoredLabs",
+  "description": "Privacy-first OpenAI- and Anthropic-compatible API gateway serving abliterated and standard DeepSeek V4.1 Flash, GLM-5.3, Kimi K3.1 Pro, and MiniMax M3.1 Flash models with zero prompt retention",
+  "api_key_env": "UNCENSOREDLABS_API_KEY",
+  "base_url": "https://uncensoredlabs.dev/v1",
+  "dynamic_models": true,
+  "models": [
+    { "name": "deepseek-v4.1-flash-1017-abliterated", "context_limit": 1048576 },
+    { "name": "deepseek-v4.1-flash-abliterated-fast", "context_limit": 1048576 },
+    { "name": "deepseek-v4.1-flash-fast", "context_limit": 1048576 },
+    { "name": "glm-5.3-abliterated", "context_limit": 1048576 },
+    { "name": "glm-5.3-flash-abliterated", "context_limit": 1048576 },
+    { "name": "kimi-k3.1-pro-abliterated", "context_limit": 1048576 },
+    { "name": "kimi-k3.1-pro", "context_limit": 1048576 },
+    { "name": "minimax-m3.1-flash", "context_limit": 1048576 }
+  ],
+  "supports_streaming": true,
+  "model_doc_link": "https://uncensoredlabs.dev/models",
+  "setup_steps": [
+    "Create an account (email, OAuth, or anonymous Account Key) at https://uncensoredlabs.dev/signup",
+    "Open https://uncensoredlabs.dev/dashboard/keys and generate an API key",
+    "Paste the key above as UNCENSOREDLABS_API_KEY"
+  ]
+}
