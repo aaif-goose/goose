@@ -356,11 +356,9 @@ impl<C: ExtensionSpec> ExtensionLease<C> {
         extension_name: &str,
         cancellation_token: CancellationToken,
     ) -> Result<Vec<Prompt>, ErrorData> {
-        self.client(extension_name)
-            .await?
-            .list_prompts(&self.scope_id, None, cancellation_token)
+        let client = self.client(extension_name).await?;
+        list_all_prompts(client.as_ref(), &self.scope_id, cancellation_token)
             .await
-            .map(|result| result.prompts)
             .map_err(|error| {
                 ErrorData::new(
                     ErrorCode::INTERNAL_ERROR,
@@ -415,14 +413,15 @@ impl<C: ExtensionSpec> ExtensionLease<C> {
     pub async fn ui_resources(&self) -> Vec<(String, Resource)> {
         let mut ui_resources = Vec::new();
         for extension in self.start_extensions().await {
-            match extension
-                .client
-                .list_resources(&self.scope_id, None, CancellationToken::default())
-                .await
+            match list_all_resources(
+                extension.client.as_ref(),
+                &self.scope_id,
+                CancellationToken::default(),
+            )
+            .await
             {
                 Ok(listed) => ui_resources.extend(
                     listed
-                        .resources
                         .into_iter()
                         .filter(|resource| resource.uri.starts_with("ui://"))
                         .map(|resource| (extension.key.clone(), resource)),
@@ -438,10 +437,13 @@ impl<C: ExtensionSpec> ExtensionLease<C> {
         extension_name: &str,
         cancellation_token: CancellationToken,
     ) -> Result<ListResourcesResult, ErrorData> {
-        self.client(extension_name)
-            .await?
-            .list_resources(&self.scope_id, None, cancellation_token)
+        let client = self.client(extension_name).await?;
+        list_all_resources(client.as_ref(), &self.scope_id, cancellation_token)
             .await
+            .map(|resources| ListResourcesResult {
+                resources,
+                ..Default::default()
+            })
             .map_err(|error| {
                 ErrorData::new(
                     ErrorCode::INTERNAL_ERROR,
@@ -759,6 +761,44 @@ impl From<&McpCallContext> for CallRequest {
             tool_call_id: context.tool_call_request_id.clone(),
             notification_emitter: context.notification_emitter().cloned(),
             container: None,
+        }
+    }
+}
+
+async fn list_all_resources(
+    client: &dyn McpClientTrait,
+    scope_id: &str,
+    cancellation_token: CancellationToken,
+) -> Result<Vec<Resource>, ServiceError> {
+    let mut resources = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = client
+            .list_resources(scope_id, cursor, cancellation_token.clone())
+            .await?;
+        resources.extend(page.resources);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            return Ok(resources);
+        }
+    }
+}
+
+async fn list_all_prompts(
+    client: &dyn McpClientTrait,
+    scope_id: &str,
+    cancellation_token: CancellationToken,
+) -> Result<Vec<Prompt>, ServiceError> {
+    let mut prompts = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = client
+            .list_prompts(scope_id, cursor, cancellation_token.clone())
+            .await?;
+        prompts.extend(page.prompts);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            return Ok(prompts);
         }
     }
 }

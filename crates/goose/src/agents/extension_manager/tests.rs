@@ -227,6 +227,68 @@ impl McpClientTrait for ResourceClient {
     }
 }
 
+struct PagedClient;
+
+#[async_trait::async_trait]
+impl McpClientTrait for PagedClient {
+    async fn list_resources(
+        &self,
+        _session_id: &str,
+        next_cursor: Option<String>,
+        _cancellation_token: CancellationToken,
+    ) -> Result<ListResourcesResult, Error> {
+        let (name, next_cursor) = match next_cursor.as_deref() {
+            None => ("first", Some("page-2".to_string())),
+            Some(_) => ("second", None),
+        };
+        Ok(ListResourcesResult {
+            resources: vec![Resource::new(format!("resource://{name}"), name)],
+            next_cursor,
+            ..Default::default()
+        })
+    }
+
+    async fn list_prompts(
+        &self,
+        _session_id: &str,
+        next_cursor: Option<String>,
+        _cancellation_token: CancellationToken,
+    ) -> Result<ListPromptsResult, Error> {
+        let (name, next_cursor) = match next_cursor.as_deref() {
+            None => ("first", Some("page-2".to_string())),
+            Some(_) => ("second", None),
+        };
+        Ok(ListPromptsResult {
+            prompts: vec![rmcp::model::Prompt::new(name, None::<String>, None)],
+            next_cursor,
+            ..Default::default()
+        })
+    }
+
+    async fn list_tools(
+        &self,
+        _session_id: &str,
+        _next_cursor: Option<String>,
+        _cancellation_token: CancellationToken,
+    ) -> Result<ListToolsResult, Error> {
+        Ok(ListToolsResult::default())
+    }
+
+    async fn call_tool(
+        &self,
+        _ctx: &ToolCallContext,
+        _name: &str,
+        _arguments: Option<JsonObject>,
+        _cancellation_token: CancellationToken,
+    ) -> Result<CallToolResult, Error> {
+        Err(Error::TransportClosed)
+    }
+
+    fn get_info(&self) -> Option<&InitializeResult> {
+        None
+    }
+}
+
 struct ContextNotificationClient;
 
 #[async_trait::async_trait]
@@ -1479,6 +1541,64 @@ async fn extension_manager_resource_tools_use_the_calling_lease() {
     assert!(read.content.iter().any(|content| content
         .as_text()
         .is_some_and(|text| text.text.ends_with("\n\nold"))));
+}
+
+#[tokio::test]
+async fn resources_and_prompts_follow_next_cursor() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let extension_manager = StateMachineServices::for_tool_tests(temp_dir.path().to_path_buf());
+    let session = session_selecting(&extension_manager, temp_dir.path(), vec![]).await;
+    extension_manager
+        .enable_extension(
+            &session.id,
+            ExtensionConfig::Platform {
+                name: "extensionmanager".to_string(),
+                display_name: None,
+                description: String::new(),
+                bundled: None,
+                available_tools: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    extension_manager
+        .extension_manager
+        .add_test_client(
+            &session.id,
+            builtin_config("paged", vec![]),
+            Arc::new(PagedClient),
+            Some(InitializeResult::new(
+                rmcp::model::ServerCapabilities::builder()
+                    .enable_resources()
+                    .enable_prompts()
+                    .build(),
+            )),
+        )
+        .await;
+    let lease = extension_manager.current_tools(&session.id).await.unwrap();
+
+    let listed = lease
+        .call(
+            CallToolRequestParams::new("extensionmanager__list_resources")
+                .with_arguments(object!({"extension_name": "paged"})),
+            CallRequest::default(),
+            CancellationToken::default(),
+            &extension_manager,
+        )
+        .await
+        .unwrap()
+        .result
+        .await
+        .unwrap();
+    let text = listed.content[0].as_text().unwrap().text.clone();
+    assert_eq!(
+        text,
+        "paged - first, uri: (resource://first)\npaged - second, uri: (resource://second)"
+    );
+
+    let prompts = lease.mcp.list_prompts(CancellationToken::default()).await;
+    let names: Vec<_> = prompts["paged"].iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["first", "second"]);
 }
 
 #[tokio::test]
