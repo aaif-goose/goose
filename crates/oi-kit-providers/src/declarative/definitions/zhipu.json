@@ -16,7 +16,6 @@
   ],
   "catalog_provider_id": "zhipuai",
   "dynamic_models": true,
-  "default_model": "glm-4.5",
   "preserves_thinking": true,
   "supports_streaming": true
 }

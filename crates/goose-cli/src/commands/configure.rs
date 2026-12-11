@@ -953,20 +953,39 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
     });
     spin.stop(style("Model fetch complete").green());
 
-    // Select a model: on fetch error show styled error and abort; if models available, show list; otherwise free-text input
     let model: String = match models_res {
-        Err(e) => {
-            // Provider hook error
+        Err(
+            e @ (oi_kit_providers::errors::ProviderError::Authentication(_)
+            | oi_kit_providers::errors::ProviderError::NotConfigured),
+        ) => {
             cliclack::outro(style(e.to_string()).on_red().white())?;
             return Ok(false);
         }
         Ok(models) if !models.is_empty() => select_model_from_list(&models, provider_meta)?,
-        Ok(_) => {
-            let default_model =
-                std::env::var("GOOSE_MODEL").unwrap_or(provider_meta.default_model.clone());
-            cliclack::input("Enter a model from that provider:")
-                .default_input(&default_model)
-                .interact()?
+        result => {
+            if let Err(error) = result {
+                cliclack::log::warning(format!("Could not fetch models: {error}"))?;
+            }
+            let suggested_model = std::env::var("GOOSE_MODEL")
+                .ok()
+                .filter(|model| !model.trim().is_empty())
+                .or_else(|| {
+                    goose::config::get_provider_entry(config, &provider_name)
+                        .map(|entry| entry.model)
+                        .filter(|model| !model.trim().is_empty())
+                });
+            let mut prompt =
+                cliclack::input("Enter a model from that provider:").validate(|model: &String| {
+                    if model.trim().is_empty() {
+                        Err("Please enter a model name")
+                    } else {
+                        Ok(())
+                    }
+                });
+            if let Some(model) = &suggested_model {
+                prompt = prompt.default_input(model);
+            }
+            prompt.interact()?
         }
     };
 

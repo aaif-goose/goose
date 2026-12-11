@@ -18,7 +18,6 @@
   "model_doc_link": "https://docs.z.ai/devpack/tool/goose",
   "preserves_thinking": true,
   "emit_clear_thinking": true,
-  "default_model": "glm-5.3",
   "supports_streaming": true,
   "setup": {
     "category": "model",

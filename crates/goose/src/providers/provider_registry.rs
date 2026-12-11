@@ -25,7 +25,6 @@ pub type ProviderCleanup = Arc<dyn Fn() -> BoxFuture<'static, Result<()>> + Send
 #[derive(Clone)]
 pub struct ProviderEntry {
     metadata: ProviderMetadata,
-    declared_models: Vec<ModelInfo>,
     configured_model_list: Vec<ModelInfo>,
     pub(crate) constructor: ProviderConstructor,
     pub(crate) inventory_identity: super::inventory::InventoryIdentityResolver,
@@ -87,7 +86,7 @@ impl ProviderEntry {
         }
         // Canonical detection may already have populated supports_vision earlier
         // in materialization, so declared metadata has to overwrite it here.
-        model = model.with_declared_vision_support(&self.declared_models);
+        model = model.with_declared_vision_support(&self.configured_model_list);
         crate::model_config::materialize_catalog_model_config(
             &self.metadata.name,
             &self.catalog_provider_id,
@@ -165,7 +164,6 @@ impl ProviderRegistry {
             name,
             ProviderEntry {
                 metadata,
-                declared_models: vec![],
                 configured_model_list: vec![],
                 constructor: Arc::new(|extensions, working_dir, tls_config, use_default_model| {
                     Box::pin(async move {
@@ -258,11 +256,6 @@ impl ProviderRegistry {
             .description
             .clone()
             .unwrap_or_else(|| format!("Custom {} provider", config.display_name));
-        let default_model = config
-            .default_model
-            .clone()
-            .or_else(|| config.models.first().map(|m| m.name.clone()))
-            .unwrap_or_default();
 
         let mut config_keys = if matches!(
             provider_type,
@@ -312,7 +305,7 @@ impl ProviderRegistry {
             name: config.name.clone(),
             display_name: config.display_name.clone(),
             description,
-            default_model,
+            default_model: String::new(),
             model_doc_link: config
                 .model_doc_link
                 .clone()
@@ -336,7 +329,6 @@ impl ProviderRegistry {
             config.name.clone(),
             ProviderEntry {
                 metadata: custom_metadata,
-                declared_models: config.declared_models().cloned().collect(),
                 configured_model_list: config.models.clone(),
                 constructor: Arc::new(move |_extensions, _working_dir, tls_config, _| {
                     let result = constructor(tls_config);
@@ -420,8 +412,6 @@ mod tests {
             description: None,
             api_key_env: String::new(),
             base_url: "https://router.huggingface.co/v1".to_string(),
-            model_overrides: vec![],
-            default_model: None,
             models: vec![ModelInfo::new("test-model").with_context_limit(128_000)],
             headers: None,
             session_id_header_override: None,

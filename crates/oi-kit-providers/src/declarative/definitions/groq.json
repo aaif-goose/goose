@@ -5,7 +5,6 @@
   "description": "Fast inference with Groq hardware",
   "api_key_env": "GROQ_API_KEY",
   "base_url": "https://api.groq.com/openai/v1/chat/completions",
-  "default_model": "openai/gpt-oss-120b",
   "supports_streaming": true,
   "preserves_thinking": false,
   "setup": {

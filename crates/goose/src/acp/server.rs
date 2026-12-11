@@ -8,7 +8,7 @@ pub(super) use crate::acp::response_builder::{
     session_response_meta, should_refresh_inventory_for_session_init,
 };
 use crate::acp::tool_call_notifier::ToolCallNotifier;
-use crate::acp::{PermissionDecision, ACP_CURRENT_MODEL};
+use crate::acp::PermissionDecision;
 use crate::agents::extension::{Envs, PLATFORM_EXTENSIONS};
 use crate::agents::extension_config::hold_client_secret;
 use crate::agents::extension_manager::client_context;
@@ -2583,11 +2583,29 @@ impl AcpConnection {
                 .get_goose_model()
                 .internal_err_ctx("Failed to resolve default model from config")?
         } else if is_changing_provider {
-            crate::providers::get_from_registry(&resolved_provider_name)
-                .await
-                .ok()
-                .map(|entry| entry.metadata().default_model.clone())
-                .unwrap_or(ACP_CURRENT_MODEL.to_string())
+            let saved = crate::config::get_provider_entry(config, &resolved_provider_name)
+                .map(|entry| entry.model)
+                .filter(|model| !model.is_empty());
+            if let Some(model) = saved {
+                model
+            } else {
+                let entry = self
+                    .provider_inventory
+                    .entry_for_provider(&resolved_provider_name)
+                    .await
+                    .internal_err_ctx("Failed to read provider inventory")?
+                    .ok_or_else(|| {
+                        agent_client_protocol::Error::invalid_params().data("Unknown provider")
+                    })?;
+                if let [model] = entry.models.as_slice() {
+                    model.id.clone()
+                } else if !entry.default_model.is_empty() {
+                    entry.default_model
+                } else {
+                    return Err(agent_client_protocol::Error::invalid_params()
+                        .data("Specify a model when switching to this provider"));
+                }
+            }
         } else {
             current_model
         };

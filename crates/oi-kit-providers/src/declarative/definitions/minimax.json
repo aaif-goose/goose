@@ -6,6 +6,5 @@
   "api_key_env": "MINIMAX_API_KEY",
   "base_url": "https://api.minimax.io/anthropic",
   "dynamic_models": true,
-  "default_model": "MiniMax-M3",
   "supports_streaming": true
 }

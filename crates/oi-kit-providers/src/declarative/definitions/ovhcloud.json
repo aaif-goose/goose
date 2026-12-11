@@ -5,6 +5,5 @@
   "description": "OVHcloud AI-Endpoints is a European cloud provider that offers open-source models",
   "api_key_env": "OVHCLOUD_API_KEY",
   "base_url": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions",
-  "default_model": "Qwen3-32B",
   "supports_streaming": true
 }

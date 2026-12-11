@@ -7,7 +7,6 @@
   "base_url": "https://api.perplexity.ai",
   "base_path": "v1/responses",
   "catalog_provider_id": "perplexity-agent",
-  "default_model": "anthropic/claude-opus-5-5",
   "supports_streaming": true,
   "model_doc_link": "https://docs.perplexity.ai/docs/agent-api/models",
   "setup_steps": [

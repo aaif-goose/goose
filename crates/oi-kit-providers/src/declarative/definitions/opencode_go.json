@@ -10,6 +10,5 @@
   "dynamic_models": true,
   "model_doc_link": "https://opencode.ai/docs/zen",
   "preserves_thinking": true,
-  "default_model": "kimi-k3",
   "supports_streaming": true
 }

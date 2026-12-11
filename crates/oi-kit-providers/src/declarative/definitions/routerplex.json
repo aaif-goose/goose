@@ -12,6 +12,5 @@
     "Sign up at https://routerplex.com and add credit from the billing page",
     "Create an API key in the dashboard, optionally with a USD budget",
     "Paste the key above as ROUTERPLEX_API_KEY"
-  ],
-  "default_model": "claude-sonnet-4-6"
+  ]
 }

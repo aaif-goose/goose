@@ -5,6 +5,5 @@
   "description": "Mercury models from Inception leveraging diffusion for lightning speeds",
   "api_key_env": "INCEPTION_API_KEY",
   "base_url": "https://api.inceptionlabs.ai",
-  "default_model": "mercury-coder",
   "supports_streaming": true
 }

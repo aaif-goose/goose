@@ -11,6 +11,5 @@
   },
   "catalog_provider_id": "vercel",
   "dynamic_models": true,
-  "default_model": "anthropic/claude-sonnet-4.6",
   "supports_streaming": true
 }

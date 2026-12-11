@@ -997,19 +997,26 @@ impl CliSession {
                 } else {
                     let inventory =
                         ProviderInventoryService::new(SessionManager::instance().storage().clone());
-                    if inventory
+                    let saved =
+                        goose::config::get_provider_entry(Config::global(), target_provider_name)
+                            .map(|entry| entry.model)
+                            .filter(|model| !model.is_empty());
+                    let models = inventory
                         .find_entry_for_provider(target_provider_name)
                         .await
-                        .is_some_and(|entry| {
-                            entry
-                                .models
-                                .iter()
-                                .any(|model| model.id == current_model_name)
-                        })
-                    {
+                        .map(|entry| entry.models)
+                        .unwrap_or_default();
+                    if let Some(model) = saved {
+                        model
+                    } else if models.iter().any(|model| model.id == current_model_name) {
                         current_model_name.clone()
-                    } else {
+                    } else if let [model] = models.as_slice() {
+                        model.id.clone()
+                    } else if !target_entry.metadata().default_model.is_empty() {
                         target_entry.metadata().default_model.clone()
+                    } else {
+                        output::render_error("Specify a model when switching to this provider.");
+                        return Ok(());
                     }
                 }
             }

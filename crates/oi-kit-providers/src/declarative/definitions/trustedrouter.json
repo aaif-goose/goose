@@ -6,7 +6,6 @@
   "api_key_env": "TRUSTEDROUTER_API_KEY",
   "base_url": "https://api.trustedrouter.com/v1",
   "dynamic_models": true,
-  "default_model": "trustedrouter/auto",
   "preserves_thinking": true,
   "supports_streaming": true,
   "model_doc_link": "https://api.trustedrouter.com/v1/models",

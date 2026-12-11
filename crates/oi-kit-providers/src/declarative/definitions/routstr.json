@@ -16,7 +16,6 @@
     }
   ],
   "dynamic_models": true,
-  "default_model": "claude-opus-4.7",
   "supports_streaming": true,
   "skip_canonical_filtering": true,
   "model_doc_link": "https://routstr.com/docs",

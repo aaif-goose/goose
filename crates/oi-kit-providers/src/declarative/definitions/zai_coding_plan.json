@@ -9,7 +9,6 @@
   "model_doc_link": "https://docs.z.ai/devpack/overview",
   "preserves_thinking": true,
   "dynamic_models": true,
-  "default_model": "glm-5.3",
   "supports_streaming": true,
   "setup": {
     "category": "model",

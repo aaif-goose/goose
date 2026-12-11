@@ -6,7 +6,6 @@
   "api_key_env": "NOVITA_API_KEY",
   "base_url": "https://api.novita.ai/openai/chat/completions",
   "catalog_provider_id": "novita-ai",
-  "default_model": "moonshotai/kimi-k2.5",
   "preserves_thinking": true,
   "supports_streaming": true
 }

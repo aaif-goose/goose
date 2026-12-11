@@ -6,7 +6,6 @@
   "api_key_env": "OPPER_API_KEY",
   "base_url": "https://api.opper.ai/v3/compat/chat/completions",
   "catalog_provider_id": "opper",
-  "default_model": "anthropic/claude-opus-5",
   "dynamic_models": true,
   "supports_streaming": true,
   "model_doc_link": "https://opper.ai/models",

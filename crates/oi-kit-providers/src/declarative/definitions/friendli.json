@@ -9,6 +9,5 @@
   "model_doc_link": "https://friendli.ai/models?products=SERVERLESS",
   "preserves_thinking": true,
   "supports_streaming": true,
-  "dynamic_models": true,
-  "default_model": "zai-org/GLM-5.3"
+  "dynamic_models": true
 }

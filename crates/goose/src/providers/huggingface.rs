@@ -513,8 +513,6 @@ mod tests {
             description: None,
             api_key_env: "CUSTOM_API_KEY".to_string(),
             base_url: HUGGINGFACE_API_HOST.to_string(),
-            model_overrides: vec![],
-            default_model: None,
             models: Vec::new(),
             headers: None,
             session_id_header_override: None,

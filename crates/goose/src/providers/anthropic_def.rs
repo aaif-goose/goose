@@ -150,8 +150,6 @@ mod tests {
             description: None,
             api_key_env: String::new(),
             base_url: "http://localhost:1".to_string(),
-            model_overrides: vec![],
-            default_model: None,
             models,
             headers: None,
             session_id_header_override: None,

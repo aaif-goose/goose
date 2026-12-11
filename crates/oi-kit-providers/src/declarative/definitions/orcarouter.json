@@ -10,7 +10,6 @@
     "http-referer": "https://goose-docs.ai",
     "x-title": "goose"
   },
-  "default_model": "anthropic/claude-sonnet-4.6",
   "dynamic_models": true,
   "supports_streaming": true,
   "preserves_thinking": true,

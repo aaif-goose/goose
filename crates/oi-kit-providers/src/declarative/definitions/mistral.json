@@ -6,7 +6,6 @@
   "description": "Frontier models from Mistral AI",
   "api_key_env": "MISTRAL_API_KEY",
   "base_url": "https://api.mistral.ai/v1/chat/completions",
-  "default_model": "mistral-medium-latest",
   "supports_streaming": true,
   "setup": {
     "category": "model",

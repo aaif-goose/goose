@@ -16,7 +16,6 @@
   ],
   "dynamic_models": false,
   "skip_canonical_filtering": true,
-  "default_model": "spark-x2.5",
   "supports_streaming": true,
   "preserves_thinking": true,
   "model_doc_link": "https://www.xfyun.cn/doc/spark/TokenPlan.html",

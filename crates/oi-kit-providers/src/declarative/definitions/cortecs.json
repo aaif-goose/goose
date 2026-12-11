@@ -8,7 +8,6 @@
   "headers": {
     "x-cortecs-cost-unit": "USD"
   },
-  "default_model": "deepseek-v4-flash-0731",
   "dynamic_models": true,
   "supports_streaming": true,
   "model_doc_link": "https://cortecs.ai/serverlessModels",

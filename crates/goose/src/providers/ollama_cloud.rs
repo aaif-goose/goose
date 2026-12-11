@@ -456,8 +456,6 @@ mod tests {
             description: None,
             api_key_env: String::new(),
             base_url,
-            model_overrides: vec![],
-            default_model: None,
             models,
             headers: None,
             session_id_header_override: None,

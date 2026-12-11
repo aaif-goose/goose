@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useConfig } from '../ConfigContext';
-import { useModelAndProvider } from '../ModelAndProviderContext';
-import { acpListProviderDetails, acpReadDefaults, acpSaveDefaults } from '../../acp/providers';
+import { modelAndProviderMessages, useModelAndProvider } from '../ModelAndProviderContext';
+import { acpGetProviderDetails, acpReadDefaults, acpSaveDefaults } from '../../acp/providers';
 import { Goose } from '../icons';
 import { Button } from '../ui/button';
+import BackButton from '../ui/BackButton';
+import { Input } from '../ui/input';
+import type { ProviderDetails } from '../../types/providers';
+import { toastError } from '../toasts';
+import { errorMessage } from '../../utils/conversionUtils';
 import ProviderSelector from './ProviderSelector';
 import OnboardingSuccess from './OnboardingSuccess';
 import {
@@ -60,6 +65,9 @@ export default function OnboardingGuard({ children }: OnboardingGuardProps) {
     null
   );
   const [configuredModel, setConfiguredModel] = useState<string | null>(null);
+  const [pendingProvider, setPendingProvider] = useState<ProviderDetails | null>(null);
+  const [modelInput, setModelInput] = useState('');
+  const [savingModel, setSavingModel] = useState(false);
   const hasTrackedOnboardingStart = useRef(false);
 
   const checkProvider = async (retries = 3, delay = 1000) => {
@@ -106,22 +114,37 @@ export default function OnboardingGuard({ children }: OnboardingGuardProps) {
   }, []);
 
   useEffect(() => {
-    if (!isCheckingProvider && !hasProvider && !checkProviderError && !hasTrackedOnboardingStart.current) {
+    if (
+      !isCheckingProvider &&
+      !hasProvider &&
+      !checkProviderError &&
+      !hasTrackedOnboardingStart.current
+    ) {
       trackOnboardingStarted();
       hasTrackedOnboardingStart.current = true;
     }
   }, [isCheckingProvider, hasProvider, checkProviderError]);
 
+  const saveModel = async (provider: ProviderDetails, model: string) => {
+    await acpSaveDefaults(provider.name, model);
+    setConfiguredModel(model);
+    await refreshCurrentModelAndProvider();
+    setConfiguredProvider(provider.name);
+    setConfiguredProviderDisplayName(provider.metadata.display_name || provider.name);
+  };
+
   const handleConfigured = async (providerName: string, modelId?: string) => {
     trackOnboardingProviderSelected({ provider: providerName });
-    const providers = await acpListProviderDetails();
-    const matchedProvider = providers.find((p) => p.name === providerName);
-    const resolvedModel = modelId ?? matchedProvider?.metadata.default_model ?? null;
-    await acpSaveDefaults(providerName, resolvedModel);
-    setConfiguredModel(resolvedModel);
-    await refreshCurrentModelAndProvider();
-    setConfiguredProvider(providerName);
-    setConfiguredProviderDisplayName(matchedProvider?.metadata.display_name || providerName);
+    const provider = await acpGetProviderDetails(providerName, { discoverModels: !modelId });
+    const models = provider.models ?? [];
+    const resolvedModel =
+      modelId ?? (models.length === 1 ? models[0].id : provider.metadata.default_model);
+    if (resolvedModel) {
+      await saveModel(provider, resolvedModel);
+    } else {
+      setModelInput('');
+      setPendingProvider(provider);
+    }
   };
 
   const finishOnboarding = async (telemetryEnabled: boolean) => {
@@ -152,11 +175,13 @@ export default function OnboardingGuard({ children }: OnboardingGuardProps) {
           <div className="mb-4">
             <Goose className="size-8 mx-auto" />
           </div>
-          <h1 className="text-xl font-light mb-3">{intl.formatMessage(i18n.checkProviderErrorTitle)}</h1>
-          <p className="text-text-muted mb-6">{intl.formatMessage(i18n.checkProviderErrorDescription)}</p>
-          <Button onClick={() => checkProvider()}>
-            {intl.formatMessage(i18n.retry)}
-          </Button>
+          <h1 className="text-xl font-light mb-3">
+            {intl.formatMessage(i18n.checkProviderErrorTitle)}
+          </h1>
+          <p className="text-text-muted mb-6">
+            {intl.formatMessage(i18n.checkProviderErrorDescription)}
+          </p>
+          <Button onClick={() => checkProvider()}>{intl.formatMessage(i18n.retry)}</Button>
         </div>
       </div>
     );
@@ -169,6 +194,55 @@ export default function OnboardingGuard({ children }: OnboardingGuardProps) {
   if (configuredProviderDisplayName) {
     return (
       <OnboardingSuccess providerName={configuredProviderDisplayName} onFinish={finishOnboarding} />
+    );
+  }
+
+  if (pendingProvider) {
+    const selectModel = intl.formatMessage(modelAndProviderMessages.selectModel);
+    return (
+      <div className="flex h-screen w-full items-center justify-center bg-background-default p-4">
+        <div className="flex w-full max-w-md flex-col items-start gap-4">
+          <BackButton
+            onClick={() => {
+              if (!savingModel) setPendingProvider(null);
+            }}
+          />
+          <form
+            className="flex w-full flex-col gap-4"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              const model = modelInput.trim();
+              if (!model || savingModel) return;
+              setSavingModel(true);
+              try {
+                await saveModel(pendingProvider, model);
+              } catch (error) {
+                toastError({ title: selectModel, msg: errorMessage(error) });
+              } finally {
+                setSavingModel(false);
+              }
+            }}
+          >
+            <h1 className="text-xl font-medium">{pendingProvider.metadata.display_name}</h1>
+            <label htmlFor="onboarding-model">{selectModel}</label>
+            <Input
+              id="onboarding-model"
+              list="onboarding-models"
+              value={modelInput}
+              onChange={(event) => setModelInput(event.target.value)}
+              required
+            />
+            <datalist id="onboarding-models">
+              {pendingProvider.models?.map((model) => (
+                <option key={model.id} value={model.id} label={model.name} />
+              ))}
+            </datalist>
+            <Button type="submit" disabled={!modelInput.trim() || savingModel}>
+              {selectModel}
+            </Button>
+          </form>
+        </div>
+      </div>
     );
   }
 
@@ -185,7 +259,9 @@ export default function OnboardingGuard({ children }: OnboardingGuardProps) {
               <div className="mb-4">
                 <Goose className="size-8" />
               </div>
-              <h1 className="text-2xl sm:text-4xl font-light mb-3">{intl.formatMessage(i18n.welcomeTitle)}</h1>
+              <h1 className="text-2xl sm:text-4xl font-light mb-3">
+                {intl.formatMessage(i18n.welcomeTitle)}
+              </h1>
               <p className="text-text-muted text-base sm:text-lg">
                 {intl.formatMessage(i18n.welcomeDescription)}
               </p>

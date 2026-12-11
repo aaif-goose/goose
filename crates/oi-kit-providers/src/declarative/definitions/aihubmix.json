@@ -10,7 +10,6 @@
   },
   "catalog_provider_id": "aihubmix",
   "dynamic_models": true,
-  "default_model": "claude-sonnet-5-5",
   "supports_streaming": true,
   "model_doc_link": "https://aihubmix.com/models",
   "setup_steps": [

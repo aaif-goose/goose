@@ -7,7 +7,6 @@
   "api_key_env": "IONET_API_KEY",
   "base_url": "https://api.intelligence.io.solutions/api/v1/chat/completions",
   "dynamic_models": false,
-  "default_model": "deepseek-ai/DeepSeek-V4.1-Flash",
   "supports_streaming": true,
   "model_doc_link": "https://io.net/docs/reference/ai-models/create-chat-completion"
 }

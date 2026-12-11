@@ -5,6 +5,5 @@
   "description": "Scaleway Generative APIs - European cloud provider offering open-source AI models",
   "api_key_env": "SCW_SECRET_KEY",
   "base_url": "https://api.scaleway.ai/v1/chat/completions",
-  "default_model": "qwen/qwen3.5-397b-a17b",
   "supports_streaming": true
 }

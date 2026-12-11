@@ -216,13 +216,8 @@ pub struct DeclarativeProviderConfig {
     #[serde(default)]
     pub api_key_env: String,
     pub base_url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_model: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ModelInfo>,
-    /// Model-specific request and capability overrides, never used for discovery.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub model_overrides: Vec<ModelInfo>,
     pub headers: Option<HashMap<String, String>>,
     /// Overrides the default `agent-session-id` header name for session ID propagation.
     #[serde(default)]
@@ -294,10 +289,6 @@ impl DeclarativeProviderConfig {
 
     pub fn models(&self) -> &[ModelInfo] {
         &self.models
-    }
-
-    pub fn declared_models(&self) -> impl Iterator<Item = &ModelInfo> {
-        self.model_overrides.iter().chain(&self.models)
     }
 
     /// Errors if both `api_key_env` and `auth.command` are set; they're
@@ -488,12 +479,7 @@ pub fn catalog_provider_config(provider_id: &str) -> Option<DeclarativeProviderC
             crate::canonical::catalog::provider_domain(&template.id)?,
         ),
         base_url: template.api_url,
-        default_model: crate::canonical::recommended_models_from_catalog(&template.id, false)
-            .into_iter()
-            .next()
-            .or_else(|| template.models.first().map(|model| model.id.clone())),
         models: vec![],
-        model_overrides: vec![],
         headers: None,
         session_id_header_override: None,
         timeout_seconds: None,

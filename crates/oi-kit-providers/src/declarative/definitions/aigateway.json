@@ -7,6 +7,5 @@
   "base_url": "https://api.aigateway.sh/v1/chat/completions",
   "catalog_provider_id": "aigateway",
   "dynamic_models": true,
-  "default_model": "anthropic/claude-sonnet-4.5",
   "supports_streaming": true
 }

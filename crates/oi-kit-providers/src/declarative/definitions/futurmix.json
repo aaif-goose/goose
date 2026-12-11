@@ -5,6 +5,5 @@
   "description": "Unified AI gateway with OpenAI-compatible API supporting models from Anthropic, Google, and OpenAI",
   "api_key_env": "FUTURMIX_API_KEY",
   "base_url": "https://futurmix.ai/v1/chat/completions",
-  "default_model": "claude-sonnet-4-20250514",
   "supports_streaming": true
 }

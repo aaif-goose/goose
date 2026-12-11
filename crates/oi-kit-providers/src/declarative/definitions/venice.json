@@ -5,7 +5,6 @@
   "description": "Venice.ai models (Llama, DeepSeek, Mistral) with function calling",
   "api_key_env": "VENICE_API_KEY",
   "base_url": "https://api.venice.ai/api/v1/chat/completions",
-  "default_model": "llama-3.3-70b",
   "dynamic_models": true,
   "supports_streaming": true,
   "model_doc_link": "https://docs.venice.ai/"

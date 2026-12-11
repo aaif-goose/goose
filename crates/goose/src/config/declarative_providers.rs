@@ -222,8 +222,6 @@ pub fn create_custom_provider(
         description: Some(format!("Custom {} provider", params.display_name)),
         api_key_env,
         base_url: params.api_url,
-        model_overrides: vec![],
-        default_model: None,
         models: model_infos,
         headers: params.headers,
         session_id_header_override: None,
@@ -344,8 +342,6 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()> 
             description: existing_config.description,
             api_key_env,
             base_url: params.api_url,
-            model_overrides: existing_config.model_overrides,
-            default_model: existing_config.default_model,
             models: model_infos,
             headers: match params.headers {
                 Some(h) if h.is_empty() => None,
@@ -674,8 +670,6 @@ mod tests {
             description: None,
             api_key_env: String::new(),
             base_url: "https://router.huggingface.co/v1".to_string(),
-            model_overrides: vec![],
-            default_model: None,
             models: vec![ModelInfo {
                 name: "test/model".to_string(),
                 resolved_model: None,

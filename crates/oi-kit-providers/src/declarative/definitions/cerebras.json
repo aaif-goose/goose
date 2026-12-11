@@ -5,30 +5,6 @@
   "description": "Fast inference on Cerebras wafer-scale engines",
   "api_key_env": "CEREBRAS_API_KEY",
   "base_url": "https://api.cerebras.ai/v1/chat/completions",
-  "model_overrides": [
-    {
-      "name": "gpt-oss-120b",
-      "thinking_preservation_format": "content_prepend",
-      "request_params": {
-        "reasoning_format": "parsed"
-      }
-    },
-    {
-      "name": "zai-glm-4.7",
-      "thinking_preservation_format": "content_xml",
-      "request_params": {
-        "reasoning_format": "parsed"
-      }
-    },
-    {
-      "name": "gemma-4-31b",
-      "thinking_preservation_format": "content_prepend",
-      "request_params": {
-        "reasoning_format": "parsed"
-      }
-    }
-  ],
-  "default_model": "gpt-oss-120b",
   "supports_streaming": true,
   "setup": {
     "category": "model",

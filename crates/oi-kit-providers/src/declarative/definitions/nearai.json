@@ -7,7 +7,6 @@
   "base_url": "https://cloud-api.near.ai/v1",
   "catalog_provider_id": "nearai",
   "dynamic_models": true,
-  "default_model": "zai-org/GLM-5.2",
   "preserves_thinking": true,
   "supports_streaming": true,
   "model_doc_link": "https://docs.near.ai/",

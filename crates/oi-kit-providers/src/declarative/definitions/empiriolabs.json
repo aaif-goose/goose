@@ -5,7 +5,6 @@
   "description": "Specialized AI model hosting for open, proprietary, and custom stacks, with streaming chat models",
   "api_key_env": "EMPIRIOLABS_API_KEY",
   "base_url": "https://api.empiriolabs.ai/v1/chat/completions",
-  "default_model": "qwen3-7-plus",
   "supports_streaming": true,
   "model_doc_link": "https://docs.empiriolabs.ai",
   "setup_steps": [

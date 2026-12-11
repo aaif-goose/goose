@@ -5,7 +5,6 @@
   "description": "50+ open-source models with EU-hosted inference and zero data retention",
   "api_key_env": "TENSORIX_API_KEY",
   "base_url": "https://api.tensorix.ai/v1",
-  "default_model": "z-ai/glm-5",
   "headers": null,
   "timeout_seconds": null,
   "preserves_thinking": true,

@@ -7,7 +7,6 @@
   "base_url": "https://api.together.xyz/v1",
   "catalog_provider_id": "togetherai",
   "dynamic_models": true,
-  "default_model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
   "preserves_thinking": true,
   "supports_streaming": true,
   "model_doc_link": "https://docs.together.ai/docs/inference-models",

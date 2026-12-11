@@ -15,7 +15,6 @@
       "description": "Moonshot API base URL. Use https://api.moonshot.ai/v1 for international access outside China Mainland."
     }
   ],
-  "default_model": "kimi-k2-0711-preview",
   "preserves_thinking": true,
   "supports_streaming": true
 }

@@ -9,7 +9,6 @@
     "http-referer": "https://goose-docs.ai",
     "x-eurouter-title": "goose"
   },
-  "default_model": "mistral-large-3",
   "dynamic_models": false,
   "supports_streaming": true,
   "preserves_thinking": true,
