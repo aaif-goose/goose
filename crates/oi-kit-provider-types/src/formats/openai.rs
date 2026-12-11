@@ -1,4 +1,4 @@
-use crate::base::ThinkingPreservationFormat;
+use crate::base::{ReasoningFormat, ThinkingPreservationFormat};
 use crate::conversation::message::{Message, MessageContentBlock, ProviderMetadata};
 use crate::conversation::token_usage::{CostSource, ProviderUsage, Usage};
 use crate::documents::{
@@ -73,6 +73,7 @@ pub struct OpenAiFormatOptions {
     pub preserve_thinking_context: bool,
     pub supports_vision: bool,
     pub thinking_preservation_format: Option<ThinkingPreservationFormat>,
+    pub reasoning_format: ReasoningFormat,
 }
 
 fn merge_reasoning_text(prefix: &str, suffix: &str) -> String {
@@ -1800,6 +1801,7 @@ pub fn create_request(
         OpenAiFormatOptions {
             preserve_thinking_context: true,
             supports_vision: model_config.supports_vision.unwrap_or_default(),
+            reasoning_format: ReasoningFormat::OpenAi,
             ..Default::default()
         },
     )
@@ -1842,6 +1844,8 @@ pub fn create_request_for_model_with_options(
 ) -> anyhow::Result<Value, Error> {
     let (model_name, legacy_reasoning_effort) = extract_reasoning_effort(capability_model_name);
     let is_reasoning_model = model_config.openai_reasoning_for_model(&model_name);
+    let openai_shape =
+        model_config.uses_openai_reasoning_shape(&model_name, format_options.reasoning_format);
     let supports_xai_effort = supports_xai_reasoning_effort(&model_name);
     let reasoning_effort = if is_reasoning_model {
         model_config
@@ -1858,12 +1862,7 @@ pub fn create_request_for_model_with_options(
     };
 
     let system_message = serde_json::to_value(OpenAiMessage {
-        role: if is_reasoning_model {
-            "developer"
-        } else {
-            "system"
-        }
-        .to_string(),
+        role: if openai_shape { "developer" } else { "system" }.to_string(),
         content: Some(Value::String(system.to_string())),
         ..Default::default()
     })?;
@@ -1893,7 +1892,7 @@ pub fn create_request_for_model_with_options(
         payload["tool_choice"] = json!("auto");
     }
 
-    if !is_reasoning_model && !supports_xai_effort {
+    if !openai_shape && !supports_xai_effort {
         if let Some(temp) = model_config.temperature {
             payload["temperature"] = json!(temp);
         }
@@ -1905,7 +1904,7 @@ pub fn create_request_for_model_with_options(
     // lmstudio) sending the historic 4096 default truncates non-trivial
     // responses; omitting the field lets the server use its own max.
     if let Some(max_tokens) = model_config.max_tokens {
-        let key = if is_reasoning_model {
+        let key = if openai_shape {
             "max_completion_tokens"
         } else {
             "max_tokens"
@@ -2028,10 +2027,19 @@ pub fn openai_reasoning_effort_for_thinking(
     effort: ThinkingEffort,
 ) -> Option<String> {
     let catalog = crate::canonical::maybe_get_canonical_model("openai", model_name);
-    let catalog_efforts = catalog
+    match catalog
         .as_ref()
-        .and_then(|model| model.reasoning_efforts.as_deref());
+        .and_then(|model| model.reasoning_efforts.as_deref())
+    {
+        Some(values) => closest_reasoning_effort(values, effort),
+        None => closest_reasoning_effort(openai_reasoning_efforts_for_model(model_name), effort),
+    }
+}
 
+pub fn closest_reasoning_effort<S: AsRef<str>>(
+    values: &[S],
+    effort: ThinkingEffort,
+) -> Option<String> {
     let preferred: &[&str] = match effort {
         ThinkingEffort::Off => &["none", "minimal", "low"],
         ThinkingEffort::Low => &["low", "minimal", "medium", "high", "xhigh"],
@@ -2042,10 +2050,7 @@ pub fn openai_reasoning_effort_for_thinking(
 
     preferred
         .iter()
-        .find(|level| match catalog_efforts {
-            Some(values) => values.iter().any(|value| value == **level),
-            None => openai_reasoning_efforts_for_model(model_name).contains(level),
-        })
+        .find(|level| values.iter().any(|value| value.as_ref() == **level))
         .map(|level| (*level).to_string())
 }
 
@@ -6295,6 +6300,7 @@ data: [DONE]"#;
                 preserve_thinking_context: true,
                 supports_vision: false,
                 thinking_preservation_format: Some(format),
+                ..Default::default()
             },
         )
     }

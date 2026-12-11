@@ -1,4 +1,4 @@
-export type ProviderType = 'Preferred' | 'Builtin' | 'Declarative' | 'Custom';
+export type ProviderType = 'Builtin' | 'Declarative' | 'Custom' | 'Catalog';
 
 export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'max';
 
@@ -48,6 +48,7 @@ export type ProviderDetails = {
   metadata: ProviderMetadata;
   name: string;
   provider_type: ProviderType;
+  featured: boolean;
   uses_acp: boolean;
   saved_model?: string | null;
 };

@@ -4,8 +4,8 @@
 /// By default, it also checks which models from top providers are properly mapped.
 ///
 /// Usage:
-///   cargo run --bin build_canonical_models              # Build and check (default)
-///   cargo run --bin build_canonical_models --no-check   # Build only, skip checker
+///   cargo run -p goose --features build-canonical-models --bin build_canonical_models              # Build and check (default)
+///   cargo run -p goose --features build-canonical-models --bin build_canonical_models --no-check   # Build only, skip checker
 ///
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -22,9 +22,20 @@ struct ProviderMetadata {
     pub display_name: String,
     pub npm: Option<String>,
     pub api: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
     pub doc: Option<String>,
     pub env: Vec<String>,
     pub model_count: usize,
+}
+
+fn registrable_domain(url: &str) -> Option<String> {
+    let url = reqwest::Url::parse(url).ok()?;
+    let domain = psl::domain(url.domain()?.as_bytes())?;
+    domain
+        .suffix()
+        .is_known()
+        .then(|| String::from_utf8_lossy(domain.as_bytes()).into_owned())
 }
 
 const MODELS_DEV_API_URL: &str = "https://models.dev/api.json";
@@ -392,6 +403,7 @@ fn collect_provider_metadata(
             id: normalized_provider,
             display_name,
             npm: Some(npm.to_string()),
+            domain: api.as_deref().and_then(registrable_domain),
             api,
             doc,
             env,
@@ -408,6 +420,12 @@ fn collect_provider_metadata(
 async fn build_canonical_models() -> Result<()> {
     let json = fetch_models_dev().await?;
     let registry = oi_kit_providers::canonical::models_dev::from_models_dev(&json.to_string())?;
+    let mismatches = oi_kit_providers::declarative::bundled_catalog_mismatches(&registry)?;
+    anyhow::ensure!(
+        mismatches.is_empty(),
+        "bundled providers do not match the catalog:\n{}",
+        mismatches.join("\n")
+    );
     let output_path = data_file_path("canonical_models.json");
     registry.to_file(&output_path)?;
     println!(

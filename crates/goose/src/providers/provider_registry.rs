@@ -30,7 +30,7 @@ pub struct ProviderEntry {
     pub(crate) inventory_configured: super::inventory::InventoryConfiguredResolver,
     pub(crate) cleanup: Option<ProviderCleanup>,
     provider_type: ProviderType,
-    catalog_provider_id: Option<String>,
+    catalog_provider_id: String,
     supports_inventory_refresh: bool,
     tls_config: Option<TlsConfig>,
     toolshim: bool,
@@ -53,6 +53,10 @@ impl ProviderEntry {
 
     pub fn runs_own_tool_loop(&self) -> bool {
         self.runs_own_tool_loop
+    }
+
+    pub fn catalog_provider_id(&self) -> &str {
+        &self.catalog_provider_id
     }
 
     pub fn supports_inventory_refresh(&self) -> bool {
@@ -78,13 +82,11 @@ impl ProviderEntry {
         // Canonical detection may already have populated supports_vision earlier
         // in materialization, so declared metadata has to overwrite it here.
         model = model.with_declared_vision_support(&self.metadata.known_models);
-        // Without a catalog id the name lookup is left to materialization, which
-        // skips it for providers such as Azure Foundry.
-        if let Some(catalog_provider_id) = self.catalog_provider_id.as_deref() {
-            model =
-                model.with_provider_vision_support(&self.metadata.name, Some(catalog_provider_id));
-        }
-        crate::model_config::materialize_model_config(&self.metadata.name, model)
+        crate::model_config::materialize_catalog_model_config(
+            &self.metadata.name,
+            &self.catalog_provider_id,
+            model,
+        )
     }
 
     pub async fn create_with_default_model(
@@ -127,23 +129,30 @@ impl ProviderRegistry {
         }
     }
 
-    pub fn register<F>(&mut self, preferred: bool)
+    pub fn register<F>(&mut self, featured: bool)
     where
         F: ProviderDef + 'static,
     {
-        self.register_with_inventory::<F>(preferred, None);
+        self.register_with_inventory::<F>(featured, None);
     }
 
     pub fn register_with_inventory<F>(
         &mut self,
-        preferred: bool,
+        featured: bool,
         inventory_registration: Option<InventoryRegistration>,
     ) where
         F: ProviderDef + 'static,
     {
-        let metadata = F::metadata();
+        let metadata = ProviderMetadata {
+            featured,
+            ..F::metadata()
+        };
         let name = metadata.name.clone();
 
+        let catalog_provider_id = metadata
+            .catalog_provider_id
+            .clone()
+            .unwrap_or_else(|| name.clone());
         let inventory = InventoryResolvers::for_metadata(&metadata, inventory_registration);
 
         self.entries.insert(
@@ -166,12 +175,8 @@ impl ProviderRegistry {
                 inventory_identity: inventory.identity,
                 inventory_configured: inventory.configured,
                 cleanup: None,
-                provider_type: if preferred {
-                    ProviderType::Preferred
-                } else {
-                    ProviderType::Builtin
-                },
-                catalog_provider_id: None,
+                provider_type: ProviderType::Builtin,
+                catalog_provider_id,
                 supports_inventory_refresh: inventory.supports_refresh,
                 tls_config: self.tls_config.clone(),
                 toolshim: false,
@@ -260,7 +265,10 @@ impl ProviderRegistry {
             })
             .collect();
 
-        let mut config_keys = if provider_type == ProviderType::Declarative {
+        let mut config_keys = if matches!(
+            provider_type,
+            ProviderType::Declarative | ProviderType::Catalog
+        ) {
             if !config.api_key_env.is_empty() {
                 vec![ConfigKey::new(
                     &config.api_key_env,
@@ -315,6 +323,8 @@ impl ProviderRegistry {
             setup_steps: config.setup_steps.clone(),
             setup: config.setup.clone(),
             deprecated: None,
+            catalog_provider_id: None,
+            featured: config.featured,
         };
         let inventory_config_keys = custom_metadata.config_keys.clone();
         let default_inventory_configured = Arc::new(move || {
@@ -339,7 +349,7 @@ impl ProviderRegistry {
                 inventory_configured: inventory_configured.unwrap_or(default_inventory_configured),
                 cleanup: None,
                 provider_type,
-                catalog_provider_id: config.catalog_provider_id.clone(),
+                catalog_provider_id: config.catalog_id().to_string(),
                 supports_inventory_refresh,
                 tls_config: self.tls_config.clone(),
                 toolshim: config.toolshim,
@@ -383,6 +393,13 @@ impl ProviderRegistry {
             .collect()
     }
 
+    pub fn catalog_entry(&self, name: &str) -> Option<ProviderEntry> {
+        let definition = crate::providers::catalog::catalog_provider_definition(name)?;
+        let mut registry = ProviderRegistry::new(self.tls_config.clone());
+        crate::config::declarative_providers::register_catalog_provider(&mut registry, definition);
+        registry.entries.remove(name)
+    }
+
     pub fn remove_custom_providers(&mut self) {
         self.entries.retain(|name, _| !name.starts_with("custom_"));
     }
@@ -420,6 +437,8 @@ mod tests {
             toolshim: false,
             preserves_thinking: false,
             emit_clear_thinking: false,
+            reasoning_format: Default::default(),
+            featured: false,
             setup: None,
         }
     }
@@ -498,12 +517,26 @@ mod tests {
     fn renamed_provider_keeps_catalog_vision_support() {
         const KIMI: &str = "accounts/fireworks/models/kimi-k3";
         let mut registry = ProviderRegistry::new(None);
-        for (name, catalog_provider_id) in [
-            ("custom_fireworks_live", Some("fireworks-ai")),
-            ("custom_fireworks_plain", None),
+        for (name, catalog_provider_id, base_url) in [
+            (
+                "custom_fireworks_live",
+                Some("fireworks-ai"),
+                "https://api.fireworks.ai/inference/v1",
+            ),
+            (
+                "custom_fireworks_elsewhere",
+                Some("fireworks-ai"),
+                "https://fireworks.example.com/v1",
+            ),
+            (
+                "custom_fireworks_plain",
+                None,
+                "https://api.fireworks.ai/inference/v1",
+            ),
         ] {
             let mut config = test_config();
             config.name = name.to_string();
+            config.base_url = base_url.to_string();
             config.catalog_provider_id = catalog_provider_id.map(str::to_string);
             config.models = vec![ModelInfo::new(KIMI)];
             registry.register_with_name::<OpenAiProviderDef, _, _>(
@@ -525,10 +558,12 @@ mod tests {
             .unwrap();
         assert_eq!(explicit.supports_vision, Some(false));
 
-        let without_catalog = registry.entries["custom_fireworks_plain"]
-            .normalize_model_config(ModelConfig::new(KIMI))
-            .unwrap();
-        assert_eq!(without_catalog.supports_vision, None);
+        for name in ["custom_fireworks_elsewhere", "custom_fireworks_plain"] {
+            let without_catalog = registry.entries[name]
+                .normalize_model_config(ModelConfig::new(KIMI))
+                .unwrap();
+            assert_eq!(without_catalog.supports_vision, None, "{name}");
+        }
     }
 
     #[test]

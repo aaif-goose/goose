@@ -20,6 +20,7 @@ use crate::openai::{OpenAiProvider, OpenAiProviderBuilder};
 use crate::openai_compatible::{handle_response_openai_compat, OpenAiCompatibleProvider};
 
 pub const AZURE_FOUNDRY_PROVIDER_NAME: &str = "azure_foundry";
+const AZURE_FOUNDRY_CATALOG_PROVIDER_ID: &str = "azure";
 pub const AZURE_FOUNDRY_DEFAULT_MODEL: &str = "Phi-4";
 pub const AZURE_FOUNDRY_DOC_URL: &str =
     "https://learn.microsoft.com/azure/ai-foundry/foundry-models/how-to/inference";
@@ -179,6 +180,7 @@ impl ProviderDescriptor for AzureFoundryProvider {
                 ConfigKey::new("AZURE_FOUNDRY_API_VERSION", false, false, None, false),
             ],
         )
+        .with_catalog_provider_id(AZURE_FOUNDRY_CATALOG_PROVIDER_ID)
     }
 }
 
@@ -385,26 +387,29 @@ fn with_api_version(link: &str, api_version: Option<&str>) -> String {
 }
 
 fn model_info_for_deployment(deployment_name: &str, model_name: &str) -> ModelInfo {
-    let canonical = crate::canonical::maybe_get_canonical_model("azure_foundry", model_name)
-        .or_else(|| {
-            crate::canonical::maybe_get_canonical_model(
-                "azure_foundry",
-                &model_name.to_ascii_lowercase(),
-            )
-        })
-        .or_else(|| {
-            let (base_model, effort) = extract_reasoning_effort(model_name);
-            effort.and_then(|_| {
-                crate::canonical::maybe_get_canonical_model("azure_foundry", &base_model).or_else(
-                    || {
-                        crate::canonical::maybe_get_canonical_model(
-                            "azure_foundry",
-                            &base_model.to_ascii_lowercase(),
-                        )
-                    },
+    let canonical =
+        crate::canonical::maybe_get_canonical_model(AZURE_FOUNDRY_CATALOG_PROVIDER_ID, model_name)
+            .or_else(|| {
+                crate::canonical::maybe_get_canonical_model(
+                    AZURE_FOUNDRY_CATALOG_PROVIDER_ID,
+                    &model_name.to_ascii_lowercase(),
                 )
             })
-        });
+            .or_else(|| {
+                let (base_model, effort) = extract_reasoning_effort(model_name);
+                effort.and_then(|_| {
+                    crate::canonical::maybe_get_canonical_model(
+                        AZURE_FOUNDRY_CATALOG_PROVIDER_ID,
+                        &base_model,
+                    )
+                    .or_else(|| {
+                        crate::canonical::maybe_get_canonical_model(
+                            AZURE_FOUNDRY_CATALOG_PROVIDER_ID,
+                            &base_model.to_ascii_lowercase(),
+                        )
+                    })
+                })
+            });
     ModelInfo {
         name: deployment_name.to_string(),
         resolved_model: Some(model_name.to_string()),
@@ -461,6 +466,10 @@ fn retag_usage_model(stream: MessageStream, model: &str) -> MessageStream {
 impl Provider for AzureFoundryProvider {
     fn get_name(&self) -> &str {
         AZURE_FOUNDRY_PROVIDER_NAME
+    }
+
+    fn catalog_provider_id(&self) -> &str {
+        AZURE_FOUNDRY_CATALOG_PROVIDER_ID
     }
 
     fn skip_canonical_filtering(&self) -> bool {
@@ -541,7 +550,7 @@ impl Provider for AzureFoundryProvider {
     }
 
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
-        oi_kit_provider_types::context_limit::ContextLimitResolver::new(self.get_name())
+        oi_kit_provider_types::context_limit::ContextLimitResolver::new(self.catalog_provider_id())
             .resolve(model, override_limit, || async {
                 self.fetch_model_info(model)
                     .await
@@ -589,7 +598,7 @@ impl Provider for AzureFoundryProvider {
         let mut capability_config = model_config.clone();
         capability_config.model_name = capability_model.to_string();
         let capability_config =
-            capability_config.with_canonical_limits(AZURE_FOUNDRY_PROVIDER_NAME);
+            capability_config.with_canonical_limits(AZURE_FOUNDRY_CATALOG_PROVIDER_ID);
         let stream = match route {
             InferenceRoute::ProjectResponses => {
                 self.responses

@@ -422,10 +422,8 @@ fn capability_thinking_effort_value(
         .unwrap_or_default()
 }
 
-// The catalog row only informs the selector: copying it onto the model config
-// would also switch the OpenAI wire format into its reasoning-model shape. Only
-// providers that send every effort consult it, so the menu never offers an
-// effort the request would drop.
+// Only providers that send every effort consult the catalog row, so the menu
+// never offers an effort the request would drop.
 fn is_reasoning_model_for_provider(model_config: &ModelConfig, provider_name: &str) -> bool {
     model_config
         .reasoning
@@ -433,17 +431,11 @@ fn is_reasoning_model_for_provider(model_config: &ModelConfig, provider_name: &s
             if !OpenAiProvider::maps_all_responses_thinking_efforts(provider_name) {
                 return None;
             }
-            crate::config::declarative_providers::load_provider(provider_name)
-                .ok()?
-                .config
-                .catalog_provider_id
-                .and_then(|catalog_provider_id| {
-                    oi_kit_providers::canonical::maybe_get_canonical_model(
-                        &catalog_provider_id,
-                        &model_config.model_name,
-                    )
-                })?
-                .reasoning
+            oi_kit_providers::canonical::maybe_get_canonical_model(
+                &crate::providers::catalog_provider_id(provider_name),
+                &model_config.model_name,
+            )?
+            .reasoning
         })
         .unwrap_or_else(|| model_config.is_reasoning_model())
 }
@@ -603,6 +595,7 @@ mod tests {
             configured: true,
             available: true,
             provider_type: crate::providers::base::ProviderType::Builtin,
+            featured: false,
             acp: false,
             visible_in_setup: true,
             deprecated: false,

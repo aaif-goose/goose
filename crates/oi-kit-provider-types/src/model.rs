@@ -1,4 +1,4 @@
-use crate::base::{find_declared_model, ModelInfo};
+use crate::base::{find_declared_model, ModelInfo, ReasoningFormat};
 use crate::formats::openai::{
     extract_reasoning_effort, is_openai_responses_model, is_xai_reasoning_model,
     supports_xai_reasoning_effort,
@@ -100,6 +100,18 @@ impl<'de> Deserialize<'de> for ModelConfig {
     }
 }
 
+/// `None` when OpenAI's catalog resolves the name to another vendor's model.
+fn openai_model_reasons(model_name: &str) -> Option<bool> {
+    match crate::canonical::maybe_get_canonical_model("openai", model_name) {
+        Some(model) if !model.id.starts_with("openai/") => None,
+        canonical => Some(
+            canonical
+                .and_then(|model| model.reasoning)
+                .unwrap_or_else(|| is_openai_responses_model(model_name)),
+        ),
+    }
+}
+
 impl ModelConfig {
     pub fn new(model_name: impl AsRef<str>) -> Self {
         let mut config = Self {
@@ -152,33 +164,6 @@ impl ModelConfig {
             find_declared_model(declared_models, &self.model_name).and_then(|m| m.supports_vision)
         {
             self.supports_vision = Some(supports_vision);
-        }
-        self
-    }
-
-    /// The catalog identity is tried before the provider name so that a custom
-    /// provider mirroring a catalogued service under another name
-    /// (`fireworks-live` → `fireworks-ai`) keeps that service's vision support.
-    pub fn with_provider_vision_support(
-        self,
-        provider_name: &str,
-        catalog_provider_id: Option<&str>,
-    ) -> Self {
-        let config = match catalog_provider_id {
-            Some(catalog_provider_id) => self.with_canonical_vision_support(catalog_provider_id),
-            None => self,
-        };
-        config.with_canonical_vision_support(provider_name)
-    }
-
-    /// Takes only the output limit, so a catalog identity cannot set
-    /// `reasoning`, which would switch the OpenAI request into its
-    /// reasoning-model shape.
-    pub fn with_canonical_output_limit(mut self, provider_name: &str) -> Self {
-        if self.max_tokens.is_none() {
-            if let Some(canonical) = self.canonical_model(provider_name) {
-                self.max_tokens = canonical_output_limit(&canonical);
-            }
         }
         self
     }
@@ -324,16 +309,12 @@ impl ModelConfig {
     }
 
     pub fn openai_reasoning_for_model(&self, model_name: &str) -> bool {
-        let canonical = crate::canonical::maybe_get_canonical_model("openai", model_name);
-        if canonical
-            .as_ref()
-            .is_some_and(|model| !model.id.starts_with("openai/"))
-        {
-            return false;
-        }
-        self.reasoning
-            .or_else(|| canonical.and_then(|model| model.reasoning))
-            .unwrap_or_else(|| is_openai_responses_model(model_name))
+        openai_model_reasons(model_name).is_some_and(|by_name| self.reasoning.unwrap_or(by_name))
+    }
+
+    pub fn uses_openai_reasoning_shape(&self, model_name: &str, format: ReasoningFormat) -> bool {
+        self.openai_reasoning_for_model(model_name)
+            && (format == ReasoningFormat::OpenAi || openai_model_reasons(model_name) == Some(true))
     }
 
     pub fn is_reasoning_model(&self) -> bool {
@@ -971,7 +952,7 @@ mod tests {
                 ("GOOSE_CONTEXT_LIMIT", None::<&str>),
             ]);
             let config = ModelConfig::new("global.anthropic.claude-sonnet-5")
-                .with_canonical_limits("aws_bedrock");
+                .with_canonical_limits("amazon-bedrock");
             assert_eq!(config.max_tokens, Some(128_000));
             assert_eq!(config.reasoning, Some(true));
         }
@@ -1013,7 +994,7 @@ mod tests {
             assert_eq!(config.max_tokens, Some(128_000));
             assert_eq!(config.reasoning, Some(true));
 
-            let config = ModelConfig::new("gpt-5.6-sol").with_canonical_limits("chatgpt_codex");
+            let config = ModelConfig::new("gpt-5.6-sol").with_canonical_limits("openai");
             assert_eq!(config.max_tokens, Some(128_000));
             assert_eq!(config.reasoning, Some(true));
         }
@@ -1025,10 +1006,10 @@ mod tests {
                 ("GOOSE_CONTEXT_LIMIT", None::<&str>),
             ]);
             let config = ModelConfig::new("data_workflow_tools.goose.goose-gpt-6-astra")
-                .with_canonical_limits("databricks_v2");
+                .with_canonical_limits("databricks");
 
             let canonical = crate::canonical::maybe_get_canonical_model(
-                "databricks_v2",
+                "databricks",
                 "data_workflow_tools.goose.goose-gpt-6-astra",
             )
             .expect("GPT-6 Astra should have canonical metadata");
@@ -1059,81 +1040,6 @@ mod tests {
             let config = ModelConfig::new("gpt-4o")
                 .with_vision_support(false)
                 .with_canonical_limits("openai");
-            assert_eq!(config.supports_vision, Some(false));
-        }
-    }
-
-    mod provider_vision_support {
-        use super::*;
-
-        const KIMI: &str = "accounts/fireworks/models/kimi-k3";
-
-        #[test]
-        fn uses_catalog_provider_id_for_renamed_provider() {
-            let config = ModelConfig::new(KIMI)
-                .with_provider_vision_support("fireworks-live", Some("fireworks-ai"));
-            assert_eq!(config.supports_vision, Some(true));
-        }
-
-        #[test]
-        fn renamed_provider_without_catalog_provider_id_is_unresolved() {
-            let config =
-                ModelConfig::new(KIMI).with_provider_vision_support("fireworks-live", None);
-            assert_eq!(config.supports_vision, None);
-        }
-
-        #[test]
-        fn falls_back_to_provider_name() {
-            let without_catalog =
-                ModelConfig::new("gpt-4o").with_provider_vision_support("openai", None);
-            assert_eq!(without_catalog.supports_vision, Some(true));
-
-            // The catalog has no fireworks-ai/gpt-4o, so the name lookup decides.
-            let catalog_miss = ModelConfig::new("gpt-4o")
-                .with_provider_vision_support("openai", Some("fireworks-ai"));
-            assert_eq!(catalog_miss.supports_vision, Some(true));
-        }
-
-        #[test]
-        fn declared_vision_wins_over_catalog() {
-            let declared = [ModelInfo::new(KIMI).with_vision_support(false)];
-            let config = ModelConfig::new(KIMI)
-                .with_declared_vision_support(&declared)
-                .with_provider_vision_support("fireworks-live", Some("fireworks-ai"));
-            assert_eq!(config.supports_vision, Some(false));
-        }
-
-        #[test]
-        fn undeclared_vision_leaves_lookup_to_catalog() {
-            let declared = [ModelInfo::new(KIMI)];
-            let config = ModelConfig::new(KIMI)
-                .with_declared_vision_support(&declared)
-                .with_provider_vision_support("fireworks-live", Some("fireworks-ai"));
-            assert_eq!(config.supports_vision, Some(true));
-        }
-
-        #[test]
-        fn declared_vision_matches_by_model_name() {
-            let declared = [ModelInfo::new("other-model").with_vision_support(false)];
-            let config = ModelConfig::new(KIMI)
-                .with_declared_vision_support(&declared)
-                .with_provider_vision_support("fireworks-live", Some("fireworks-ai"));
-            assert_eq!(config.supports_vision, Some(true));
-        }
-
-        #[test]
-        fn catalog_entry_wins_over_name_inference() {
-            // Name inference maps this model to an upstream entry that reports vision.
-            let config = ModelConfig::new("deepseek-v4-flash")
-                .with_provider_vision_support("custom_aihubmix", Some("aihubmix"));
-            assert_eq!(config.supports_vision, Some(false));
-        }
-
-        #[test]
-        fn catalog_lookup_keeps_existing_value() {
-            let config = ModelConfig::new(KIMI)
-                .with_vision_support(false)
-                .with_provider_vision_support("fireworks-live", Some("fireworks-ai"));
             assert_eq!(config.supports_vision, Some(false));
         }
     }

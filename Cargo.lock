@@ -4129,6 +4129,7 @@ dependencies = [
  "pastey",
  "pem",
  "pkcs8",
+ "psl",
  "rand 0.10.4",
  "rayon",
  "rcgen",
@@ -7529,6 +7530,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "psl"
+version = "2.1.276"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ba9e896b2b7fc423fa1a62cd6445ff72757bb8aae68aaa27f5ae93624a175a1"
+dependencies = [
+ "psl-types",
 ]
 
 [[package]]

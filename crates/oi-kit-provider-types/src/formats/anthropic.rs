@@ -161,14 +161,14 @@ pub fn thinking_block_is_stale(message: &Message, current_model: Option<&str>) -
 
 fn canonical_thinking_mode(provider_name: &str, model_name: &str) -> Option<ThinkingMode> {
     maybe_get_canonical_model(provider_name, model_name)
-        .and_then(|model| model.thinking_mode)
+        .and_then(|model| model.thinking_mode())
         .or_else(|| provider_thinking_mode(provider_name, model_name))
 }
 
 /// Models that always reason when the canonical entry has no thinking mode.
 /// Muse Spark rejects `thinking: disabled` and ignores `budget_tokens`.
 fn provider_thinking_mode(provider_name: &str, model_name: &str) -> Option<ThinkingMode> {
-    if provider_name == "muse_code" && model_name.starts_with("muse-spark") {
+    if provider_name == "meta" && model_name.starts_with("muse-spark") {
         return Some(ThinkingMode::AlwaysOnAdaptive);
     }
     None
@@ -814,7 +814,7 @@ pub fn thinking_effort(model_config: &ModelConfig) -> ThinkingEffort {
 fn adaptive_effort_wire(provider_name: &str, model_config: &ModelConfig) -> String {
     let effort = adaptive_output_effort(model_config);
     // Meta Messages accepts low, medium, high, and xhigh. goose's max maps to xhigh.
-    if provider_name == "muse_code" && effort == ThinkingEffort::Max {
+    if provider_name == "meta" && effort == ThinkingEffort::Max {
         return "xhigh".to_string();
     }
     effort.to_string()
@@ -1975,6 +1975,30 @@ mod tests {
         Ok(())
     }
 
+    #[test_case::test_case("minimax-coding-plan", "MiniMax-M3.1-Flash-Preview", "adaptive"; "an effort without a switch cannot be turned off")]
+    #[test_case::test_case("anthropic", "claude-haiku-5-5", "disabled"; "an effort with a switch can")]
+    fn turning_thinking_off_follows_the_catalog(provider: &str, model: &str, thinking: &str) {
+        let _guard = env_lock::lock_env([
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+            ("ANTHROPIC_PRESERVE_THINKING_CONTEXT", None::<&str>),
+        ]);
+        let mut config = cfg_with_effort(model, "off");
+        config.max_tokens = Some(4096);
+
+        let payload = create_request_for_model(
+            provider,
+            &config,
+            model,
+            "system",
+            &[Message::user().with_text("Hello")],
+            &[],
+            AnthropicFormatOptions::default(),
+        )
+        .unwrap();
+
+        assert_eq!(payload["thinking"]["type"], thinking, "{payload}");
+    }
+
     #[test]
     fn test_create_request_enabled_thinking_with_budget() -> Result<()> {
         let _guard = env_lock::lock_env([
@@ -2056,7 +2080,7 @@ mod tests {
         config.reasoning = Some(true);
         let messages = vec![Message::user().with_text("Hello")];
         let payload = create_request(
-            "muse_code",
+            "meta",
             &config,
             "system",
             &messages,

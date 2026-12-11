@@ -641,9 +641,6 @@
   "customProviderForm.apiUrlRequired": {
     "defaultMessage": "API 地址为必填项"
   },
-  "customProviderForm.attachments": {
-    "defaultMessage": "附件"
-  },
   "customProviderForm.authHint": {
     "defaultMessage": "像 Ollama 这样的本地大模型通常不需要 API 密钥。"
   },
@@ -653,26 +650,11 @@
   "customProviderForm.availableModels": {
     "defaultMessage": "可用模型（用逗号分隔）"
   },
-  "customProviderForm.back": {
-    "defaultMessage": "← 返回"
-  },
   "customProviderForm.cancel": {
     "defaultMessage": "取消"
   },
   "customProviderForm.cannotDeleteActive": {
     "defaultMessage": "此提供商正在使用中，无法删除。请先切换到其他模型。"
-  },
-  "customProviderForm.chooseSetup": {
-    "defaultMessage": "选择你想如何设置提供商。"
-  },
-  "customProviderForm.clear": {
-    "defaultMessage": "清空"
-  },
-  "customProviderForm.configureManually": {
-    "defaultMessage": "手动配置"
-  },
-  "customProviderForm.configureManuallyDesc": {
-    "defaultMessage": "自己输入所有提供商详情"
   },
   "customProviderForm.confirmDelete": {
     "defaultMessage": "确认删除"
@@ -701,9 +683,6 @@
   "customProviderForm.displayNameRequired": {
     "defaultMessage": "显示名称为必填项"
   },
-  "customProviderForm.docs": {
-    "defaultMessage": "文档"
-  },
   "customProviderForm.headerBothRequired": {
     "defaultMessage": "请求头的名称和值都必须填写"
   },
@@ -731,17 +710,8 @@
   "customProviderForm.providerType": {
     "defaultMessage": "提供商类型"
   },
-  "customProviderForm.reasoning": {
-    "defaultMessage": "推理"
-  },
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "此提供商需要 API 密钥"
-  },
-  "customProviderForm.startFromTemplate": {
-    "defaultMessage": "从提供商模板开始"
-  },
-  "customProviderForm.startFromTemplateDesc": {
-    "defaultMessage": "选择一个已知的提供商，我们会为你自动填充配置"
   },
   "customProviderForm.submitError": {
     "defaultMessage": "保存提供商失败。请检查配置后重试。"
@@ -749,14 +719,8 @@
   "customProviderForm.supportsStreaming": {
     "defaultMessage": "提供商支持流式响应"
   },
-  "customProviderForm.toolCalling": {
-    "defaultMessage": "工具调用"
-  },
   "customProviderForm.updateProvider": {
     "defaultMessage": "更新提供商"
-  },
-  "customProviderForm.usingTemplate": {
-    "defaultMessage": "正在使用模板：{name}"
   },
   "customProviderForm.valuePlaceholder": {
     "defaultMessage": "值"
@@ -2735,42 +2699,6 @@
   "providerCard.unknownProvider": {
     "defaultMessage": "未知提供商"
   },
-  "providerCatalogPicker.anthropicCompatible": {
-    "defaultMessage": "Anthropic 兼容"
-  },
-  "providerCatalogPicker.apiFormat": {
-    "defaultMessage": "API 格式"
-  },
-  "providerCatalogPicker.chooseProvider": {
-    "defaultMessage": "选择提供商"
-  },
-  "providerCatalogPicker.errorPrefix": {
-    "defaultMessage": "错误：{error}"
-  },
-  "providerCatalogPicker.loadingProviders": {
-    "defaultMessage": "正在加载提供商…"
-  },
-  "providerCatalogPicker.modelsAvailable": {
-    "defaultMessage": "{count} 个可用模型"
-  },
-  "providerCatalogPicker.noProvidersAvailable": {
-    "defaultMessage": "暂无可用提供商"
-  },
-  "providerCatalogPicker.noProvidersFound": {
-    "defaultMessage": "未找到匹配“{query}”的提供商"
-  },
-  "providerCatalogPicker.openaiCompatible": {
-    "defaultMessage": "OpenAI 兼容"
-  },
-  "providerCatalogPicker.requiresEnvVar": {
-    "defaultMessage": "• 需要 {envVar}"
-  },
-  "providerCatalogPicker.searchProviders": {
-    "defaultMessage": "搜索提供商…"
-  },
-  "providerCatalogPicker.selectFormatDescription": {
-    "defaultMessage": "选择 API 格式和提供商，我们会为你自动填充配置。"
-  },
   "providerConfigForm.browserWindowOpen": {
     "defaultMessage": "将打开浏览器窗口，请完成登录。"
   },
@@ -2872,9 +2800,6 @@
   },
   "providerGrid.editProvider": {
     "defaultMessage": "编辑提供商"
-  },
-  "providerGrid.fromTemplateOrManual": {
-    "defaultMessage": "使用模板或手动设置"
   },
   "providerGrid.noMatch": {
     "defaultMessage": "没有匹配 \"{query}\" 的提供商"

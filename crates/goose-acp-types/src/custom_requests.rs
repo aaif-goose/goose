@@ -1891,8 +1891,10 @@ pub struct ProviderInventoryEntryDto {
     pub configured: bool,
     /// Whether the provider's external runtime or required configuration is available.
     pub available: bool,
-    /// Provider classification such as `Preferred`, `Builtin`, `Declarative`, or `Custom`.
+    /// Where the provider comes from: `Builtin`, `Declarative`, `Custom`, or `Catalog`.
     pub provider_type: String,
+    /// Whether setup UIs list this provider before the user searches.
+    pub featured: bool,
     /// Whether this provider communicates through ACP.
     #[serde(default)]
     pub acp: bool,

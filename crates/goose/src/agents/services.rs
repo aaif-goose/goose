@@ -104,7 +104,7 @@ pub(super) fn available_auto_efforts(
                 provider_name,
                 &model_config.model_name,
             )
-            .and_then(|model| model.thinking_mode)
+            .and_then(|model| model.thinking_mode())
                 == Some(oi_kit_providers::canonical::ThinkingMode::AlwaysOnAdaptive);
             AUTO_EFFORTS
                 .into_iter()

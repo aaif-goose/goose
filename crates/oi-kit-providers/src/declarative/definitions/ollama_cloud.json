@@ -1,5 +1,6 @@
 {
   "name": "ollama_cloud",
+  "catalog_provider_id": "ollama-cloud",
   "engine": "openai",
   "display_name": "Ollama Cloud",
   "description": "Access hosted models on ollama.com via OpenAI-compatible API",
