@@ -73,6 +73,12 @@ impl SessionToolConfirmationState {
     }
 
     pub(super) fn record_answer(&self, request_id: &str, answer: ConfirmationAnswer) -> Result<()> {
+        let declined = matches!(
+            answer,
+            ConfirmationAnswer::StateMachine(
+                Permission::DenyOnce | Permission::AlwaysDeny | Permission::Cancel
+            )
+        );
         let mut confirmations = self
             .confirmations
             .lock()
@@ -81,6 +87,11 @@ impl SessionToolConfirmationState {
             None => return Err(anyhow!("tool confirmation request is no longer active")),
             Some(Some(_)) => return Err(anyhow!("tool confirmation request was already answered")),
             Some(slot @ None) => *slot = Some(answer),
+        }
+        if declined {
+            if let Some(tools) = self.current_tool_snapshot() {
+                tools.discard_write_approval(request_id);
+            }
         }
         drop(confirmations);
         self.confirmation_answered.notify_waiters();
@@ -115,7 +126,10 @@ impl SessionToolConfirmationState {
 
             tokio::select! {
                 _ = answer_received => {}
-                _ = cancel.cancelled() => return true,
+                _ = cancel.cancelled() => {
+                    self.clear_write_approvals();
+                    return true;
+                }
             }
         }
     }
@@ -125,6 +139,20 @@ impl SessionToolConfirmationState {
             .lock()
             .expect("tool confirmation state unavailable")
             .clear();
+        self.clear_write_approvals();
+    }
+
+    fn current_tool_snapshot(&self) -> Option<Arc<ToolSnapshot>> {
+        self.tool_snapshot
+            .lock()
+            .expect("tool snapshot unavailable")
+            .clone()
+    }
+
+    pub(super) fn clear_write_approvals(&self) {
+        if let Some(tools) = self.current_tool_snapshot() {
+            tools.clear_write_approvals();
+        }
     }
 
     pub(super) fn tool_snapshot(&self) -> Arc<StdMutex<Option<Arc<ToolSnapshot>>>> {
@@ -253,6 +281,49 @@ mod tests {
             .await;
 
         assert!(has_state_machine_answer);
+    }
+
+    #[tokio::test]
+    async fn declined_and_cancelled_writes_release_approval_handles() -> Result<()> {
+        use crate::agents::extension_manager::ExtensionSet;
+        use crate::agents::StateMachineServices;
+        use rmcp::model::CallToolRequestParams;
+        use serde_json::json;
+
+        let dir = tempfile::tempdir()?;
+        std::fs::write(dir.path().join("note.txt"), "original")?;
+        let services = StateMachineServices::for_tool_tests(dir.path().to_path_buf());
+        let developer = serde_json::from_value(json!({"type": "platform", "name": "developer"}))?;
+        let set = ExtensionSet::new("session", Some(dir.path().to_path_buf()), vec![developer])?;
+        let tools = Arc::new(services.resolve_tools(&set).await);
+        let state = SessionToolConfirmationState::new();
+        *state.tool_snapshot.lock().unwrap() = Some(Arc::clone(&tools));
+        let call: CallToolRequestParams = serde_json::from_value(json!({
+            "name": "write",
+            "arguments": {"path": "note.txt", "content": "updated"}
+        }))?;
+
+        for id in ["denied", "always-denied", "cancelled", "pending"] {
+            state.register_request(id.to_string());
+            tools.prepare_write_approval(id, &call).await?;
+            assert!(tools.has_write_approval(id));
+        }
+        for (id, permission) in [
+            ("denied", Permission::DenyOnce),
+            ("always-denied", Permission::AlwaysDeny),
+            ("cancelled", Permission::Cancel),
+        ] {
+            state.record_answer(id, ConfirmationAnswer::StateMachine(permission))?;
+            assert!(!tools.has_write_approval(id));
+            assert!(tools.has_write_approval("pending"));
+        }
+
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        assert!(state.wait_for_all_confirmation_answers(&cancel).await);
+        assert!(!tools.has_write_approval("pending"));
+        assert!(Arc::ptr_eq(&tools, &state.current_tool_snapshot().unwrap()));
+        Ok(())
     }
 
     #[test]

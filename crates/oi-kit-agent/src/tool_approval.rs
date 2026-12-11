@@ -9,7 +9,7 @@ use oi_kit_provider_types::conversation::message::{
 use oi_kit_provider_types::conversation::Conversation;
 use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
 use oi_kit_provider_types::permission::Permission;
-use rmcp::model::CallToolRequestParams;
+use rmcp::model::{CallToolRequestParams, JsonObject};
 
 use crate::operation::{
     applied, messages_since_kickoff, not_applicable, yielded, Emitter, Operation, OperationResult,
@@ -37,6 +37,16 @@ pub trait ToolApproval<S>: MaybeSend + MaybeSync {
         conversation: &Conversation,
         requests: &[&ToolRequest],
     ) -> Result<Vec<ApprovalDecision>>;
+
+    /// The arguments shown to the user. Execution uses the original tool call.
+    fn confirmation_arguments(
+        &self,
+        _session: &S,
+        _request_id: &str,
+        call: &CallToolRequestParams,
+    ) -> JsonObject {
+        call.arguments.clone().unwrap_or_default()
+    }
 
     async fn on_confirmation(
         &self,
@@ -133,7 +143,10 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
                     add_error_response(&mut tool_responses, request, &reason)
                 }
                 ApprovalDecision::Ask { prompt } => {
-                    effects.push(confirmation_request(request, call, prompt));
+                    let arguments =
+                        self.approval
+                            .confirmation_arguments(session, &request.id, call);
+                    effects.push(confirmation_request(request, call, arguments, prompt));
                 }
             }
         }
@@ -150,15 +163,11 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
 fn confirmation_request(
     request: &ToolRequest,
     call: &CallToolRequestParams,
+    arguments: JsonObject,
     prompt: Option<String>,
 ) -> Message {
     Message::assistant()
-        .with_action_required(
-            request.id.clone(),
-            call.name.to_string(),
-            call.arguments.clone().unwrap_or_default(),
-            prompt,
-        )
+        .with_action_required(request.id.clone(), call.name.to_string(), arguments, prompt)
         .user_only()
         .with_generated_id_if_missing()
 }
