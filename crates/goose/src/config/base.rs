@@ -1423,6 +1423,20 @@ impl Config {
         self.get_param::<bool>("OPENAI_DAYBREAK").unwrap_or(false)
     }
 
+    pub fn get_openai_service_tier(&self) -> Option<String> {
+        self.get_param::<String>("OPENAI_SERVICE_TIER")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    }
+
+    pub fn get_google_service_tier(&self) -> Option<String> {
+        self.get_param::<String>("GOOGLE_SERVICE_TIER")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    }
+
     fn legacy_thinking_effort(&self) -> Option<ThinkingEffort> {
         if let Ok(value) = self.get_param::<String>("CLAUDE_THINKING_TYPE") {
             if let Some(effort) = match value.to_lowercase().as_str() {

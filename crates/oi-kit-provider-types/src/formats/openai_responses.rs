@@ -48,6 +48,8 @@ pub struct ResponsesApiResponse {
     pub reasoning: Option<ResponseReasoningInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<ResponseUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -481,6 +483,8 @@ pub struct ResponseMetadata {
     pub reasoning: Option<ResponseReasoningInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub incomplete_details: Option<ResponseIncompleteDetails>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1358,6 +1362,16 @@ where
                     let mut pu = ProviderUsage::new(model.clone(), usage);
                     pu.finish_reasons = Some(vec![response.status.clone()]);
                     pu.response_id = Some(response.id.clone());
+                    if let Some(tier) = response
+                        .service_tier
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|tier| !tier.is_empty())
+                    {
+                        pu.additional_data
+                            .get_or_insert_with(serde_json::Map::new)
+                            .insert("service_tier".to_string(), Value::String(tier.to_string()));
+                    }
                     final_usage = Some(pu);
 
                     // For complete output, use the response output items
@@ -1381,6 +1395,16 @@ where
                         .and_then(|details| details.reason.clone())
                         .unwrap_or_else(|| response.status.clone())]);
                     pu.response_id = Some(response.id.clone());
+                    if let Some(tier) = response
+                        .service_tier
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|tier| !tier.is_empty())
+                    {
+                        pu.additional_data
+                            .get_or_insert_with(serde_json::Map::new)
+                            .insert("service_tier".to_string(), Value::String(tier.to_string()));
+                    }
                     final_usage = Some(pu);
                     response_id = Some(response.id.clone());
                     output_token_limit_reached = response_reached_output_token_limit(
@@ -2195,6 +2219,7 @@ mod tests {
             }],
             reasoning: None,
             usage: None,
+            service_tier: None,
         };
 
         let message = responses_api_to_message(&response).unwrap();
@@ -2237,6 +2262,7 @@ mod tests {
             ],
             reasoning: None,
             usage: None,
+            service_tier: None,
         };
 
         let message = responses_api_to_message(&response).unwrap();
@@ -2286,6 +2312,7 @@ mod tests {
             ],
             reasoning: None,
             usage: None,
+            service_tier: None,
         };
 
         let error = responses_api_to_message(&response).unwrap_err();
@@ -2322,6 +2349,7 @@ mod tests {
                 }],
                 reasoning: None,
                 usage: None,
+                service_tier: None,
             },
             ResponsesApiResponse {
                 id: "resp_2".to_string(),
@@ -2338,6 +2366,7 @@ mod tests {
                 }],
                 reasoning: None,
                 usage: None,
+                service_tier: None,
             },
         ];
 
@@ -3828,5 +3857,31 @@ mod tests {
             None
         );
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_responses_streaming_records_served_service_tier() {
+        use futures::StreamExt;
+        let events = vec![
+            Ok(r#"data: {"type":"response.completed","sequence_number":1,"response":{"id":"resp_1","object":"response","status":"completed","model":"gpt-5.4","service_tier":"priority","output":[],"usage":{"input_tokens":12,"output_tokens":8,"total_tokens":20}}}"#.to_string()),
+        ];
+        let stream = Box::pin(futures::stream::iter(events));
+        let mut msg_stream = std::pin::pin!(responses_api_to_streaming_message(stream));
+        let mut final_usage = None;
+        while let Some(item) = msg_stream.next().await {
+            let (_, usage) = item.unwrap();
+            if usage.is_some() {
+                final_usage = usage;
+            }
+        }
+        let usage = final_usage.expect("expected final usage");
+        assert_eq!(
+            usage
+                .additional_data
+                .as_ref()
+                .and_then(|d| d.get("service_tier"))
+                .and_then(Value::as_str),
+            Some("priority")
+        );
     }
 }
