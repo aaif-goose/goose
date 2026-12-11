@@ -1,9 +1,12 @@
 //! A consumer of oi-kit-agent running a turn against a real stdio MCP server.
 //!
-//! The test binary doubles as the server: run with `--mcp-server`, it serves
-//! MCP over stdio instead of running the test.
+//! The test binary can also serve MCP over stdio for the integration tests.
 
+use std::fs::{self, OpenOptions};
+use std::io::{self, BufRead, Write};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -32,7 +35,8 @@ use oi_kit_provider_types::{
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{
-        CallToolRequestParams, CallToolResult, ContentBlock, ServerCapabilities, ServerConfig, Tool,
+        CallToolRequestParams, CallToolResult, ContentBlock, DiscoverResult, Implementation,
+        InitializeResult, ProtocolVersion, ServerCapabilities, ServerConfig, Tool,
     },
     schemars, tool, tool_handler, tool_router, ErrorData, ServerHandler, ServiceExt,
 };
@@ -42,6 +46,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 const SERVER_FLAG: &str = "--mcp-server";
+const HANDSHAKE_SERVER_FLAG: &str = "--handshake-server";
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct AddParams {
@@ -279,12 +284,142 @@ async fn runs_a_turn_against_a_stdio_server() -> Result<()> {
     Ok(())
 }
 
+fn serve_handshake(mode: &str, trace_path: &Path) -> Result<()> {
+    let mut trace = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(trace_path)?;
+    let mut output = io::stdout().lock();
+    let capabilities = ServerCapabilities::builder().enable_tools().build();
+    for line in io::stdin().lock().lines() {
+        let request: serde_json::Value = serde_json::from_str(&line?)?;
+        let id = &request["id"];
+        if id.is_null() {
+            continue;
+        }
+        let method = request["method"].as_str().unwrap();
+        writeln!(trace, "{} {method}", std::process::id())?;
+
+        let response = match method {
+            "server/discover" => match mode {
+                "exit" | "failed-restart" => return Ok(()),
+                "timeout" => continue,
+                "modern" => json!({"result": DiscoverResult::new(
+                    vec![ProtocolVersion::V_2026_07_28], capabilities.clone()
+                )}),
+                "method-not-found" => json!({"error": {"code": -32601, "message": "unsupported"}}),
+                "invalid-params" | "reply-then-exit" => {
+                    json!({"error": {"code": -32602, "message": "expected initialize"}})
+                }
+                _ => anyhow::bail!("unexpected handshake fixture mode {mode}"),
+            },
+            "initialize" if mode == "failed-restart" => {
+                json!({"error": {"code": -32602, "message": "fixture rejected initialize"}})
+            }
+            "initialize" => {
+                assert_eq!(request["params"]["protocolVersion"], "2025-11-25");
+                json!({"result": InitializeResult::new(capabilities.clone())
+                    .with_protocol_version(ProtocolVersion::V_2025_11_25)
+                    .with_server_info(Implementation::new("handshake-fixture", "1.0.0"))})
+            }
+            "tools/list" => {
+                json!({"result": {"tools": [{"name": "fixture", "inputSchema": {"type": "object"}}]}})
+            }
+            _ => anyhow::bail!("unexpected fixture request {method}"),
+        };
+        let mut response = response;
+        response["jsonrpc"] = json!("2.0");
+        response["id"] = id.clone();
+        writeln!(output, "{response}")?;
+        output.flush()?;
+        if method == "server/discover" && mode == "reply-then-exit" {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+async fn checks_stdio_handshake(mode: &str, expected: &[&str], restarts: bool) -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let trace_path = scratch.path().join("requests.txt");
+    let config = ExtensionConfig::stdio(
+        "fixture".to_owned(),
+        std::env::current_exe()?.to_string_lossy().into_owned(),
+        String::new(),
+        15u64,
+    )
+    .with_args([HANDSHAKE_SERVER_FLAG, mode, trace_path.to_str().unwrap()]);
+    let manager = Arc::new(ExtensionManager::new(
+        Arc::new(Host),
+        Arc::new(ActionRequiredManager::new()),
+        ClientContext::new("oi-kit-agent-test", "1.0.0"),
+    ));
+    let started = manager
+        .enable(mode, config.clone(), scratch.path(), None, async { Ok(()) })
+        .await;
+    if mode == "failed-restart" {
+        let error = started
+            .expect_err("the fresh child refuses initialize")
+            .to_string();
+        assert!(
+            error.contains("Restart with legacy initialize failed"),
+            "{error}"
+        );
+        assert!(error.contains("fixture rejected initialize"), "{error}");
+    } else {
+        started?;
+        let set = ExtensionSet::new(mode, Some(scratch.path().to_path_buf()), vec![config])?;
+        let tools = manager
+            .resolve(&set)
+            .await
+            .list_tools_from_extension("fixture", CancellationToken::new())
+            .await?;
+        assert_eq!(tools.tools[0].name.as_ref(), "fixture");
+    }
+    manager.release(mode).await;
+
+    let trace_text = fs::read_to_string(trace_path)?;
+    let (pids, methods): (Vec<_>, Vec<_>) = trace_text
+        .lines()
+        .map(|line| line.split_once(' ').unwrap())
+        .unzip();
+    assert_eq!(methods, expected, "{mode}");
+    assert_eq!(pids[0] != pids[1], restarts, "{mode} process IDs: {pids:?}");
+    assert!(
+        pids[1..].iter().all(|pid| *pid == pids[1]),
+        "{mode}: {pids:?}"
+    );
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    if std::env::args().any(|arg| arg == SERVER_FLAG) {
-        return serve().await;
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    match args.first().map(String::as_str) {
+        Some(SERVER_FLAG) => return serve().await,
+        Some(HANDSHAKE_SERVER_FLAG) => return serve_handshake(&args[1], Path::new(&args[2])),
+        _ => {}
     }
     runs_a_turn_against_a_stdio_server().await?;
     println!("test runs_a_turn_against_a_stdio_server ... ok");
+    let legacy = ["server/discover", "initialize", "tools/list"];
+    tokio::time::timeout(Duration::from_secs(25), async {
+        for (mode, restarts) in [
+            ("exit", true),
+            ("reply-then-exit", true),
+            ("method-not-found", false),
+            ("invalid-params", false),
+            ("timeout", false),
+        ] {
+            checks_stdio_handshake(mode, &legacy, restarts).await?;
+            println!("test stdio_handshake_{mode} ... ok");
+        }
+        checks_stdio_handshake("modern", &["server/discover", "tools/list"], false).await?;
+        println!("test stdio_handshake_modern ... ok");
+        checks_stdio_handshake("failed-restart", &["server/discover", "initialize"], true).await?;
+        println!("test stdio_handshake_failed-restart ... ok");
+        Ok::<(), anyhow::Error>(())
+    })
+    .await??;
     Ok(())
 }
