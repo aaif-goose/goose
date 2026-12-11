@@ -44,12 +44,6 @@ pub const BEDROCK_DOC_LINK: &str =
 
 pub const BEDROCK_DEFAULT_MODEL: &str = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
 
-pub(crate) fn local_context_limit(model: &str) -> Option<usize> {
-    (model.eq_ignore_ascii_case("google.gemma-4-31b")
-        || model.eq_ignore_ascii_case("google.gemma-4-26b-a4b"))
-    .then_some(262_144)
-}
-
 /// Closed-weight GPT models by bare ID and Gemma 4 use Mantle. GPT OSS,
 /// inference profiles and ARNs stay on Converse.
 fn mantle_model_id(name: &str) -> Option<String> {
@@ -896,14 +890,6 @@ impl Provider for BedrockProvider {
 
     fn retry_config(&self) -> RetryConfig {
         self.retry_config.clone()
-    }
-
-    async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
-        let configured_limit = local_context_limit(model).map(|limit| (model.to_string(), limit));
-        oi_kit_providers::context_limit::ContextLimitResolver::new(self.catalog_provider_id())
-            .with_configured_limits(configured_limit)
-            .resolve(model, override_limit, || async { Ok(None) })
-            .await
     }
 
     async fn stream(
