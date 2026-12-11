@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose đã hoàn thành tác vụ."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "Tối đa {limit} hình ảnh mỗi tin nhắn"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "Không thể lấy đường dẫn cục bộ của các tệp này"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Lỗi đọc chính tả"
   },
