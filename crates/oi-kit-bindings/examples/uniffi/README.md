@@ -56,3 +56,20 @@ just --justfile crates/oi-kit-bindings/justfile kotlin
 The Kotlin example consumes the local Maven artifact `org.oi-kit:oi-kit` from `mavenLocal()` and imports the generated package namespace `org.oi_kit`.
 
 On newer JDKs, the example enables native access with `--enable-native-access=ALL-UNNAMED` because oi-kit uses JNA to load the bundled native library.
+
+## Android arm64 bindings
+
+Install Android NDK r27 or newer and set `ANDROID_NDK_HOME` to its installation directory. From the repository root, run:
+
+```bash
+rustup target add aarch64-linux-android
+just --justfile crates/oi-kit-bindings/justfile android-bindings
+```
+
+The build targets Android API 26. It stages the generated Kotlin sources in `target/android-bindings/kotlin` and the native library in `target/android-bindings/jniLibs/arm64-v8a`. Add those as source directories of an Android module, together with JNA as an Android AAR (`net.java.dev.jna:jna:5.14.0@aar`) and Kotlin coroutines (`org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2`). `examples/uniffi/android` is a module set up this way.
+
+To check that Kotlin can call into the library on a device, connect an arm64 phone or start an arm64 emulator, set `ANDROID_HOME`, and run:
+
+```bash
+just --justfile crates/oi-kit-bindings/justfile android-smoke
+```

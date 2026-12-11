@@ -40,6 +40,12 @@ python: (_generate "python")
 kotlin: maven-package
     cd {{examples_dir}}/kotlin && gradle --no-daemon run
 
+android-bindings:
+    bash crates/oi-kit-bindings/scripts/build-android-bindings.sh
+
+android-smoke: android-bindings
+    cd {{examples_dir}}/android && ./gradlew --no-daemon connectedAndroidTest
+
 python-bindings profile="debug":
     @case "{{profile}}" in \
         debug) cargo build -p oi-kit-bindings --features uniffi -q; bindgen={{debug_bindgen}}; lib_path={{debug_lib_path}} ;; \

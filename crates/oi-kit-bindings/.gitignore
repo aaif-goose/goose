@@ -4,3 +4,5 @@ python/build/
 python/dist/
 python/src/*.egg-info/
 python/src/oi_kit/
+examples/uniffi/android/build/
+examples/uniffi/android/.gradle/
