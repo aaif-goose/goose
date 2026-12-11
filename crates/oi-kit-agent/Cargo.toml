@@ -53,6 +53,7 @@ wasm-bindgen-futures = "0.4.78"
 wasm-bindgen-test = "0.3.78"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+base64.workspace = true
 blake3 = { version = "1", default-features = false, features = ["std"] }
 indexmap = { version = "2.9", default-features = false, features = ["std"] }
 oi-kit-context-management = { version = "0.1.0-alpha.17", path = "../oi-kit-context-management", default-features = false }

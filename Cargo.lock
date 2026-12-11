@@ -6620,6 +6620,7 @@ version = "0.1.0-alpha.17"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.23.1",
  "blake3",
  "futures",
  "goose-acp-types",

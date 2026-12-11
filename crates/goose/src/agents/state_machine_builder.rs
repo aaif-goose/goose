@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use oi_kit_agent::mcp::ExtensionOperation;
+use oi_kit_agent::skills::mcp::McpSkillsOperation;
 use oi_kit_agent::{
     bang_command::BangCommandOperation,
     empty_response::EmptyResponseOperation,
@@ -20,9 +21,9 @@ use crate::agents::state_machine::{
     recipe_unsupported_message, CompactionMode, CompactionOperation, ContextRelevanceOperation,
     DoctorOperation, ExpiredToolsOperation, FinalOutputOperation, GooseEffect, GooseExtensions,
     GooseFinalOutputSchemaSource, GooseInferenceProvider, GooseInferenceRequestPreparer,
-    GooseSkillSource, GooseToolApproval, InferenceRunner, McpPromptOperation, Operation,
-    PlatformExtensionOperation, ProjectOperation, RecipeOperation, RetryOperation, SkillOperation,
-    SlashCommandOperation, StateMachine, StatusOperation, Step, StopHookOperation,
+    GooseMcpSkills, GooseSkillSource, GooseToolApproval, InferenceRunner, McpPromptOperation,
+    Operation, PlatformExtensionOperation, ProjectOperation, RecipeOperation, RetryOperation,
+    SkillOperation, SlashCommandOperation, StateMachine, StatusOperation, Step, StopHookOperation,
     SubagentOperation, SubdirectoryHintOperation, ThinkingRecoveryOperation, ToolApprovalOperation,
     ToolDeferral, ToolDeferralOperation, ToolPairCompactionOperation, UnavailableDecisions,
     UnhandledToolCallsOperation, NO_SKILLS_HELP,
@@ -132,9 +133,14 @@ pub(crate) fn build_state_machine(
     let manages_own_context = provider.manages_own_context();
     let deferral = Arc::new(ToolDeferral::new(defer_tools, always_load_tools));
 
-    let skills: Arc<dyn Operation<Session, GooseEffect> + '_> = Arc::new(
+    let mcp_skills = Arc::new(McpSkillsOperation::new(
         SkillOperation::new(Arc::new(GooseSkillSource)).with_no_skills_help(NO_SKILLS_HELP),
-    );
+        Arc::new(GooseMcpSkills::new(
+            Arc::clone(&services),
+            Arc::clone(&tool_snapshot),
+        )),
+    ));
+    let skills: Arc<dyn Operation<Session, GooseEffect> + '_> = mcp_skills.clone();
     // Compaction precedes everything that reacts to an assistant reply, so it
     // harvests the in-band summary before tool execution, steering, or turn-end
     // logic sees it. Bang-shell turns never reach the model, so they go first.
@@ -178,7 +184,8 @@ pub(crate) fn build_state_machine(
         ) as Arc<dyn Operation<_, _>>,
         Arc::new(
             ToolApprovalOperation::new(Arc::new(GooseToolApproval::new(tool_inspection_manager)))
-                .with_declined_message(DECLINED_RESPONSE),
+                .with_declined_message(DECLINED_RESPONSE)
+                .with_gate(mcp_skills),
         ),
         Arc::clone(&skills),
         Arc::new(RecipeOperation::new(Arc::clone(&services))),
