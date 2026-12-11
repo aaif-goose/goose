@@ -40,6 +40,7 @@ mod operation;
 mod stdio;
 mod streamable_http;
 pub mod tool_schema_normalize;
+pub mod tool_unicode_tags;
 
 pub use batch::{ResultNotification, ToolCallBatch};
 pub use call::{ToolCallNotificationEmitter, ToolCallResult, ToolResult};
@@ -306,7 +307,7 @@ impl<C: ExtensionSpec> Extension<C> {
                     break;
                 }
             };
-            for mut tool in page.tools {
+            for mut tool in tool_unicode_tags::sanitize_tool_definitions(&self.key, page.tools) {
                 if !self.config.is_tool_available(&tool.name) {
                     continue;
                 }
