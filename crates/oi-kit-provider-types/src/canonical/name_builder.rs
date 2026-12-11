@@ -72,7 +72,7 @@ pub fn map_to_canonical_model(
 ) -> Option<String> {
     let registry_provider = provider;
 
-    if provider == "ollama" {
+    if provider == "ollama" || registry_provider == "ollama-cloud" {
         if let Some(base) = strip_ollama_cloud_tag(model) {
             if let Some(canonical) = registry.get("ollama-cloud", base) {
                 return Some(canonical.id.clone());
