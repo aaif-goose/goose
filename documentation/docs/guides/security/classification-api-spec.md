@@ -34,7 +34,7 @@ Analyzes text for prompt injection and returns classification results.
 ```json
 {
   "inputs": "string",
-  "parameters": {}        // optional, reserved for future use
+  "parameters": {}
 }
 ```
 
