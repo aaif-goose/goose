@@ -2378,6 +2378,15 @@
   "navigationPanel.noChats": {
     "defaultMessage": "Tidak ada obrolan terbaru"
   },
+  "navigationPanel.projectCostPartial": {
+    "defaultMessage": "Setidaknya {cost} — {known, number} dari {total, number} sesi memiliki data biaya"
+  },
+  "navigationPanel.projectCostTotal": {
+    "defaultMessage": "Total {cost} untuk {total, number} sesi"
+  },
+  "navigationPanel.projectCostUnavailable": {
+    "defaultMessage": "Biaya tidak tersedia"
+  },
   "navigationPanel.statusError": {
     "defaultMessage": "Kesalahan"
   },

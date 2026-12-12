@@ -2378,6 +2378,15 @@
   "navigationPanel.noChats": {
     "defaultMessage": "Tiada sembang terkini"
   },
+  "navigationPanel.projectCostPartial": {
+    "defaultMessage": "Sekurang-kurangnya {cost} — {known, number} daripada {total, number} sesi mempunyai data kos"
+  },
+  "navigationPanel.projectCostTotal": {
+    "defaultMessage": "Jumlah {cost} untuk {total, number} sesi"
+  },
+  "navigationPanel.projectCostUnavailable": {
+    "defaultMessage": "Kos tidak tersedia"
+  },
   "navigationPanel.statusError": {
     "defaultMessage": "Ralat"
   },

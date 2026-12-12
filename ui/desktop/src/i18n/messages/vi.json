@@ -2378,6 +2378,15 @@
   "navigationPanel.noChats": {
     "defaultMessage": "Không có cuộc trò chuyện gần đây"
   },
+  "navigationPanel.projectCostPartial": {
+    "defaultMessage": "Ít nhất {cost} — có dữ liệu chi phí cho {known, number} trong số {total, number} phiên"
+  },
+  "navigationPanel.projectCostTotal": {
+    "defaultMessage": "Tổng chi phí {cost} cho {total, number} phiên"
+  },
+  "navigationPanel.projectCostUnavailable": {
+    "defaultMessage": "Không có dữ liệu chi phí"
+  },
   "navigationPanel.statusError": {
     "defaultMessage": "Lỗi"
   },
