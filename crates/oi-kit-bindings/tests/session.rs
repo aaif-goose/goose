@@ -57,13 +57,23 @@ fn session(replies: Vec<ScriptedReply>) -> Arc<Session> {
 async fn events(session: &Session) -> Vec<SessionEvent> {
     let mut events = Vec::new();
     while let Some(event) = session.next_event().await.unwrap() {
-        events.push(event);
+        match (events.last_mut(), event) {
+            (
+                Some(SessionEvent::Text { message_id, text }),
+                SessionEvent::Text {
+                    message_id: piece_id,
+                    text: piece,
+                },
+            ) if *message_id == piece_id => text.push_str(&piece),
+            (_, event) => events.push(event),
+        }
     }
     events
 }
 
-fn text(text: &str) -> SessionEvent {
+fn text(message_id: &str, text: &str) -> SessionEvent {
     SessionEvent::Text {
+        message_id: Some(message_id.to_string()),
         text: text.to_string(),
     }
 }
@@ -96,12 +106,12 @@ async fn host_tool_results_reach_the_next_inference() {
                 text: matches.to_string(),
                 is_error: false,
             },
-            text(matches),
+            text("reply-2", matches),
         ]
     );
 
     session.submit("thanks".to_string()).unwrap();
-    assert_eq!(events(&session).await, [text("second turn")]);
+    assert_eq!(events(&session).await, [text("reply-1", "second turn")]);
 }
 
 #[tokio::test]
@@ -130,5 +140,5 @@ async fn cancelling_stops_a_running_tool_and_frees_the_session() {
     ));
 
     session.submit("again".to_string()).unwrap();
-    assert_eq!(events(&session).await, [text("after cancel")]);
+    assert_eq!(events(&session).await, [text("reply-1", "after cancel")]);
 }

@@ -1393,6 +1393,8 @@ pub fn openai_provider(
         } else {
             OPEN_AI_VERSIONLESS_BASE_PATH.to_string()
         }
+    } else if raw.trim_end_matches('/').ends_with("/v1") {
+        OPEN_AI_DEFAULT_BASE_PATH.to_string()
     } else {
         OPEN_AI_VERSIONLESS_BASE_PATH.to_string()
     };

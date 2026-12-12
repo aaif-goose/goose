@@ -15,7 +15,7 @@ use oi_kit_agent::{
         InferenceEffect, InferenceRequestPreparer, InferenceRunner, PreparedInferenceRequest,
     },
     machine::{EffectHandler, MachineSession, SessionLoader, StateMachine, Step},
-    operation::{Emitter, InferenceInput, MachineEffect},
+    operation::{ConversationEffect, Emitter, InferenceInput, MachineEffect},
     tool::{ToolOperation, ToolProvider},
     unhandled_tool_calls::UnhandledToolCallsOperation,
 };
@@ -40,8 +40,10 @@ const SESSION_ID: &str = "session";
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum SessionEvent {
-    /// A piece of the assistant's reply. Replies arrive in pieces as the model streams.
+    /// A piece of the assistant's reply. Replies arrive in pieces as the model
+    /// streams, and pieces with the same message id belong to one message.
     Text {
+        message_id: Option<String>,
         text: String,
     },
     ToolCall {
@@ -113,20 +115,20 @@ impl MachineSession for State {
 }
 
 enum Effect {
-    Message(Box<Message>),
+    Conversation(Box<ConversationEffect>),
     Usage,
 }
 
 impl From<Message> for Effect {
     fn from(message: Message) -> Self {
-        Self::Message(Box::new(message))
+        Self::Conversation(Box::new(message.into()))
     }
 }
 
 impl MachineEffect for Effect {
     fn ensure_message_ids(&mut self) {
-        if let Self::Message(message) = self {
-            **message = message.as_ref().clone().with_generated_id_if_missing();
+        if let Self::Conversation(effect) = self {
+            effect.ensure_message_ids();
         }
     }
 }
@@ -156,8 +158,8 @@ impl EffectHandler<State, Effect> for Store {
     ) -> Result<()> {
         let mut conversation = self.0.lock().unwrap();
         for effect in effects {
-            if let Effect::Message(message) = effect {
-                conversation.push(message.as_ref().clone());
+            if let Effect::Conversation(effect) = effect {
+                effect.apply(&mut conversation)?;
             }
         }
         Ok(())
@@ -197,6 +199,7 @@ fn session_events(message: &Message) -> Vec<SessionEvent> {
         .iter()
         .filter_map(|content| match content {
             MessageContent::Text(text) => Some(SessionEvent::Text {
+                message_id: message.id.clone(),
                 text: text.text.clone(),
             }),
             MessageContent::ToolRequest(request) => {
@@ -378,7 +381,7 @@ impl GooseProvider for ScriptedProvider {
             ProviderError::ExecutionError("the script has no replies left".into())
         })?;
         let message = match reply {
-            ScriptedReply::Text { text } => Message::assistant().with_text(text),
+            ScriptedReply::Text { text } => return Ok(streamed_text(call_number, &text)),
             ScriptedReply::ToolCall {
                 name,
                 arguments_json,
@@ -402,11 +405,23 @@ impl GooseProvider for ScriptedProvider {
                         _ => None,
                     })
                     .collect::<Vec<_>>();
-                Message::assistant().with_text(results.join("\n"))
+                return Ok(streamed_text(call_number, &results.join("\n")));
             }
         };
         Ok(Box::pin(futures::stream::iter([Ok((Some(message), None))])))
     }
+}
+
+/// Text arrives in two pieces of one message, the way a model streams it.
+fn streamed_text(call_number: usize, text: &str) -> MessageStream {
+    let (start, end) = text.split_at(text.floor_char_boundary(text.len() / 2));
+    let pieces = [start, end].map(|piece| {
+        let message = Message::assistant()
+            .with_id(format!("reply-{call_number}"))
+            .with_text(piece);
+        Ok((Some(message), None))
+    });
+    Box::pin(futures::stream::iter(pieces))
 }
 
 /// A provider that plays back fixed replies, for testing a session and its

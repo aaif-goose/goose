@@ -312,9 +312,21 @@ impl ApiClient {
     }
 
     fn client_builder(timeout: Duration) -> reqwest::ClientBuilder {
-        Client::builder()
+        let builder = Client::builder()
             .connect_timeout(Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS))
-            .read_timeout(timeout)
+            .read_timeout(timeout);
+
+        // Android's platform verifier needs JNI setup by the host app and
+        // rejects certificates unless the app allows cleartext revocation
+        // lookups, so trust the bundled Mozilla roots there.
+        #[cfg(all(target_os = "android", feature = "rustls-tls"))]
+        let builder = builder.tls_certs_only(
+            webpki_root_certs::TLS_SERVER_ROOT_CERTS
+                .iter()
+                .map(|cert| reqwest::Certificate::from_der(cert).unwrap()),
+        );
+
+        builder
     }
 
     /// Build a reqwest client that honors the same custom CA and client

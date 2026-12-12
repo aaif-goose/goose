@@ -2,6 +2,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.oi_kit.ProviderModelConfig
@@ -17,8 +18,10 @@ import org.oi_kit.submitFlow
 @RunWith(AndroidJUnit4::class)
 class OiKitSmokeTest {
     @Test
-    fun callsIntoNativeLibrary() {
-        assertEquals("openai", provider("not-a-real-key").name())
+    fun httpsRequestsReachTheProvider() = runBlocking {
+        val rejected = runCatching { provider("not-a-real-key").listModels() }.exceptionOrNull()
+
+        assertTrue("$rejected", rejected!!.message!!.contains("Incorrect API key"))
     }
 
     @Test
@@ -46,8 +49,8 @@ class OiKitSmokeTest {
         val events = session.submitFlow("email Jasper").toList()
 
         assertEquals(
-            SessionEvent.Text("""find_contacts found jasper@example.com for {"name":"Jasper"}"""),
-            events.last(),
+            """find_contacts found jasper@example.com for {"name":"Jasper"}""",
+            events.filterIsInstance<SessionEvent.Text>().joinToString("") { it.text },
         )
     }
 }
