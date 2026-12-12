@@ -6,6 +6,8 @@
 //! Most other lines (attachments, queue operations, internal hooks) are
 //! transcript noise and are skipped.
 
+use std::collections::HashSet;
+
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Utc};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorCode, ErrorData};
@@ -56,6 +58,9 @@ pub fn convert(content: &str) -> Result<String> {
     let mut first_ts: Option<DateTime<Utc>> = None;
     let mut last_ts: Option<DateTime<Utc>> = None;
     let mut first_user_text: Option<String> = None;
+    // Claude Code writes one reply as several lines (one per content block),
+    // each repeating the same message id and the usage of the whole reply.
+    let mut counted_message_ids: HashSet<&str> = HashSet::new();
 
     for line in &lines {
         let line_type = line.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -81,10 +86,16 @@ pub fn convert(content: &str) -> Result<String> {
             }
             "assistant" => {
                 if let Some(msg) = convert_assistant_message(line, timestamp) {
-                    if let Some(usage) = line
-                        .get("message")
+                    let message = line.get("message");
+                    if let Some(usage) = message
                         .and_then(|m| m.get("usage"))
                         .and_then(|u| u.as_object())
+                        .filter(|_| {
+                            message
+                                .and_then(|m| m.get("id"))
+                                .and_then(|v| v.as_str())
+                                .is_none_or(|id| counted_message_ids.insert(id))
+                        })
                     {
                         let cache_write = usage
                             .get("cache_creation_input_tokens")
@@ -395,6 +406,55 @@ mod tests {
         assert_eq!(v["usage"]["cache_write_input_tokens"], 1000);
         assert_eq!(v["accumulated_usage"]["cache_read_input_tokens"], 5000);
         assert_eq!(v["accumulated_usage"]["cache_write_input_tokens"], 1000);
+    }
+
+    #[test]
+    fn counts_usage_of_split_reply_once() {
+        let jsonl = r#"{"type":"user","sessionId":"s","uuid":"u1","timestamp":"2026-01-01T00:00:00Z","cwd":"/tmp","message":{"role":"user","content":"hi"}}
+{"type":"assistant","sessionId":"s","uuid":"u2","timestamp":"2026-01-01T00:00:01Z","message":{"id":"msg_A","role":"assistant","content":[{"type":"text","text":"let me look"}],"usage":{"input_tokens":1000,"output_tokens":100}}}
+{"type":"assistant","sessionId":"s","uuid":"u3","timestamp":"2026-01-01T00:00:02Z","message":{"id":"msg_A","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"bash","input":{"command":"ls"}}],"usage":{"input_tokens":1000,"output_tokens":100}}}
+{"type":"user","sessionId":"s","uuid":"u4","timestamp":"2026-01-01T00:00:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"file.txt"}]}}
+{"type":"assistant","sessionId":"s","uuid":"u5","timestamp":"2026-01-01T00:00:04Z","message":{"id":"msg_B","role":"assistant","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":1200,"output_tokens":50}}}"#;
+        let json = convert(jsonl).unwrap();
+        let v: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["message_count"], 5);
+        assert_eq!(v["usage"]["input_tokens"], 2200);
+        assert_eq!(v["usage"]["output_tokens"], 150);
+    }
+
+    #[test]
+    fn counts_usage_from_first_kept_line_when_first_line_is_dropped() {
+        let jsonl = r#"{"type":"assistant","sessionId":"s","uuid":"u1","timestamp":"2026-01-01T00:00:01Z","message":{"id":"msg_A","role":"assistant","content":[{"type":"thinking","thinking":"","signature":"sig"}],"usage":{"input_tokens":1000,"output_tokens":100}}}
+{"type":"assistant","sessionId":"s","uuid":"u2","timestamp":"2026-01-01T00:00:02Z","message":{"id":"msg_A","role":"assistant","content":[{"type":"text","text":"hello"}],"usage":{"input_tokens":1000,"output_tokens":100}}}
+{"type":"assistant","sessionId":"s","uuid":"u3","timestamp":"2026-01-01T00:00:03Z","message":{"id":"msg_A","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"bash","input":{}}],"usage":{"input_tokens":1000,"output_tokens":100}}}
+{"type":"assistant","sessionId":"s","uuid":"u4","timestamp":"2026-01-01T00:00:04Z","message":{"id":"msg_B","role":"assistant","content":[{"type":"thinking","thinking":"","signature":"sig"}],"usage":{"input_tokens":1200,"output_tokens":50}}}"#;
+        let json = convert(jsonl).unwrap();
+        let v: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["message_count"], 2);
+        assert_eq!(v["usage"]["input_tokens"], 1000);
+        assert_eq!(v["usage"]["output_tokens"], 100);
+    }
+
+    #[test]
+    fn counts_usage_of_each_line_without_message_id() {
+        let jsonl = r#"{"type":"assistant","sessionId":"s","uuid":"u1","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"text","text":"one"}],"usage":{"input_tokens":1000,"output_tokens":100}}}
+{"type":"assistant","sessionId":"s","uuid":"u2","timestamp":"2026-01-01T00:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"two"}],"usage":{"input_tokens":1000,"output_tokens":100}}}"#;
+        let json = convert(jsonl).unwrap();
+        let v: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["usage"]["input_tokens"], 2000);
+        assert_eq!(v["usage"]["output_tokens"], 200);
+    }
+
+    #[test]
+    fn counts_cache_tokens_of_split_reply_once() {
+        let jsonl = r#"{"type":"assistant","sessionId":"s","uuid":"u1","timestamp":"2026-01-01T00:00:01Z","message":{"id":"msg_A","role":"assistant","content":[{"type":"text","text":"hello"}],"usage":{"input_tokens":7,"cache_creation_input_tokens":1000,"cache_read_input_tokens":5000,"output_tokens":50}}}
+{"type":"assistant","sessionId":"s","uuid":"u2","timestamp":"2026-01-01T00:00:02Z","message":{"id":"msg_A","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"bash","input":{}}],"usage":{"input_tokens":7,"cache_creation_input_tokens":1000,"cache_read_input_tokens":5000,"output_tokens":50}}}"#;
+        let json = convert(jsonl).unwrap();
+        let v: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["usage"]["input_tokens"], 6007);
+        assert_eq!(v["usage"]["output_tokens"], 50);
+        assert_eq!(v["usage"]["cache_read_input_tokens"], 5000);
+        assert_eq!(v["usage"]["cache_write_input_tokens"], 1000);
     }
 
     #[test]
