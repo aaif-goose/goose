@@ -307,6 +307,7 @@ mod tests {
             display_name: Some("Developer".to_string()),
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         }])
         .to_extension_data(&mut session.extension_data)
         .unwrap();

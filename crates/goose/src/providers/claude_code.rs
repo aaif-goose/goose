@@ -1252,6 +1252,7 @@ mod tests {
             cwd: None,
             bundled: Some(false),
             available_tools: vec![],
+            max_response_size_mb: None,
         })],
         Some(json!({ "mcpServers": {
             "lookup": {
@@ -1278,6 +1279,7 @@ mod tests {
             scopes: vec![],
             bundled: Some(false),
             available_tools: vec![],
+            max_response_size_mb: None,
         })],
         Some(json!({ "mcpServers": {
             "lookup": {
@@ -1303,6 +1305,7 @@ mod tests {
             scopes: vec![],
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })],
         Some(json!({ "mcpServers": {
             "mcp_kiwi_com": {

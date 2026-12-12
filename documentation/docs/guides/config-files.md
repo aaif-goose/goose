@@ -142,6 +142,7 @@ extensions:
     timeout: 300              # Operation timeout in seconds
     type: "builtin"           # Extension type
     available_tools: []       # Filter to specific tools (empty = all)
+    max_response_size_mb: 20  # Per-extension cap for tool responses, in MB (optional)
 ```
 
 Supported extension types are `builtin`, `platform`, `stdio`, and `streamable_http`. SSE is not supported; migrate old SSE configurations to `streamable_http`.
@@ -173,6 +174,7 @@ extensions:
     env_keys: []
     envs: {}
     timeout: 300
+    max_response_size_mb: 8  # Optional per-extension response cap, in MB (see the 16 MiB transport note below)
 
   remote-tools:
     type: streamable_http
@@ -188,6 +190,11 @@ extensions:
 ### Tool Filtering
 
 Use the `available_tools` field to limit which tools are loaded from an extension. List the tool names you want — only those will be available to goose. Leave it empty (the default) to load all tools. This can help reduce token overhead in sessions where you only need a subset of an extension's capabilities.
+
+### Tool Response Size
+
+By default, tool responses larger than the global limit (`GOOSE_MAX_TOOL_RESPONSE_SIZE`, 200000 bytes) are written to a temporary file and replaced with a short preview. Set `max_response_size_mb` on an individual extension to give it its own cap in megabytes (one megabyte is `1024 * 1024` bytes, matching the byte unit of the global variable); this applies to `builtin`, `platform`, `stdio`, and `streamable_http` extensions. Leaving it unset means that extension keeps using the global limit, which is also what older configurations do. Values are whole megabytes; `0` is a real zero-byte cap (every response would spill), so omit the field when you want the global default. For `stdio` and `streamable_http` extensions a single message over 16 MiB is rejected by the transport (no spill), so values above 16 have no effect for those types. Goose surfaces a startup warning when the value is `0`, above 16 for those external extensions, or unusually large for `builtin`/`platform` extensions.
+
 
 ## Search Path Configuration
 

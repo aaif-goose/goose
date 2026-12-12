@@ -4186,6 +4186,7 @@ mod tests {
             cwd: None,
             bundled: Some(false),
             available_tools: vec![],
+            max_response_size_mb: None,
         }),
         vec![
             McpServer::Stdio(
@@ -4211,6 +4212,7 @@ mod tests {
             scopes: vec![],
             bundled: Some(false),
             available_tools: vec![],
+            max_response_size_mb: None,
         }),
         vec![
             McpServer::Http(
@@ -4258,6 +4260,7 @@ mod tests {
                 scopes: vec![],
                 bundled: Some(false),
                 available_tools: vec![],
+                max_response_size_mb: None,
             });
         let ordinary_http =
             ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
@@ -4274,6 +4277,7 @@ mod tests {
                 scopes: vec![],
                 bundled: Some(false),
                 available_tools: vec![],
+                max_response_size_mb: None,
             });
 
         let result = extension_configs_to_mcp_servers(&[socket_backed, ordinary_http]);
@@ -4308,6 +4312,7 @@ mod tests {
                 scopes: vec![],
                 bundled: Some(false),
                 available_tools: vec![],
+                max_response_size_mb: None,
             });
 
         let servers = extension_configs_to_mcp_servers(&[config]);

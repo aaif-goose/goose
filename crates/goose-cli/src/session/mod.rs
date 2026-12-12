@@ -404,6 +404,7 @@ impl CliSession {
                 cwd: None,
                 bundled: None,
                 available_tools: Vec::new(),
+                max_response_size_mb: None,
             },
         ))
     }
@@ -444,6 +445,7 @@ impl CliSession {
             scopes: vec![],
             bundled: None,
             available_tools: Vec::new(),
+            max_response_size_mb: None,
         })
     }
 
@@ -460,6 +462,7 @@ impl CliSession {
                         display_name: None,
                         bundled: None,
                         available_tools: Vec::new(),
+                        max_response_size_mb: None,
                     }
                 } else {
                     ExtensionConfig::Builtin {
@@ -469,6 +472,7 @@ impl CliSession {
                         bundled: None,
                         description: extension_name.to_string(),
                         available_tools: Vec::new(),
+                        max_response_size_mb: None,
                     }
                 }
             })
@@ -3041,6 +3045,7 @@ mod tests {
             cwd: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
         ; "name_from_cmd_basename"
     )]
@@ -3057,6 +3062,7 @@ mod tests {
             cwd: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
         ; "env_prefix_name_from_cmd"
     )]
@@ -3073,6 +3079,7 @@ mod tests {
             cwd: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
         ; "quoted_path_with_spaces"
     )]
@@ -3250,6 +3257,7 @@ mod tests {
             scopes: vec![],
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
         ; "name_from_host"
     )]
@@ -3269,6 +3277,7 @@ mod tests {
             scopes: vec![],
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
         ; "port_and_path"
     )]
@@ -3288,6 +3297,7 @@ mod tests {
             scopes: vec![],
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
         ; "different_port_and_path"
     )]

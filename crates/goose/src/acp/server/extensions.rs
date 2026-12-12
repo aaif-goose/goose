@@ -155,6 +155,7 @@ fn config_to_goose_extension(
             timeout,
             bundled,
             available_tools,
+            ..
         } => GooseExtension::Builtin {
             name: name.clone(),
             description: empty_string_to_none(description),
@@ -169,6 +170,7 @@ fn config_to_goose_extension(
             display_name,
             bundled,
             available_tools,
+            ..
         } => GooseExtension::Platform {
             name: name.clone(),
             description: empty_string_to_none(description),
@@ -262,6 +264,7 @@ fn goose_extension_to_config(
             timeout,
             bundled,
             available_tools: available_tools.unwrap_or_default(),
+            max_response_size_mb: None,
         },
         GooseExtension::Platform {
             name,
@@ -275,6 +278,7 @@ fn goose_extension_to_config(
             display_name,
             bundled,
             available_tools: available_tools.unwrap_or_default(),
+            max_response_size_mb: None,
         },
         GooseExtension::Mcp {
             server,
@@ -316,6 +320,7 @@ fn goose_extension_to_config(
                     cwd: None,
                     bundled,
                     available_tools: available_tools.unwrap_or_default(),
+                    max_response_size_mb: None,
                 })
             }
             McpServer::Http(http) => ExtensionConfig::External(
@@ -337,6 +342,7 @@ fn goose_extension_to_config(
                     scopes,
                     bundled,
                     available_tools: available_tools.unwrap_or_default(),
+                    max_response_size_mb: None,
                 },
             ),
             McpServer::Sse(_) => {
@@ -422,6 +428,7 @@ mod tests {
             timeout: None,
             bundled: None,
             available_tools: Vec::new(),
+            max_response_size_mb: None,
         }
     }
 
@@ -450,6 +457,7 @@ mod tests {
             display_name: Some("Developer".to_string()),
             timeout: Some(30),
             bundled: Some(true),
+            max_response_size_mb: None,
             available_tools: vec!["shell".to_string()],
         };
 
@@ -485,6 +493,7 @@ mod tests {
             display_name: Some("Todo".to_string()),
             bundled: Some(true),
             available_tools: vec!["write_todos".to_string()],
+            max_response_size_mb: None,
         };
 
         let extension = config_to_goose_extension(&config)
@@ -525,6 +534,7 @@ mod tests {
             cwd: None,
             bundled: None,
             available_tools: vec!["run".to_string()],
+            max_response_size_mb: None,
         });
 
         let extension = config_to_goose_extension(&config)
@@ -590,6 +600,7 @@ mod tests {
                 scopes: vec!["scope.read".to_string()],
                 bundled: None,
                 available_tools: vec!["fetch".to_string()],
+                max_response_size_mb: None,
             });
 
         let extension = config_to_goose_extension(&config)
@@ -778,6 +789,7 @@ mod tests {
             scopes,
             bundled,
             available_tools,
+            ..
         }) = conversion.config
         else {
             panic!("expected streamable http config");
@@ -828,6 +840,7 @@ mod tests {
             timeout,
             bundled,
             available_tools,
+            ..
         } = conversion.config
         else {
             panic!("expected builtin config");
@@ -860,6 +873,7 @@ mod tests {
             display_name,
             bundled,
             available_tools,
+            ..
         } = conversion.config
         else {
             panic!("expected platform config");

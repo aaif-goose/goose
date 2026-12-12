@@ -191,6 +191,7 @@ mod tests {
             timeout: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         }
     }
 
@@ -304,6 +305,7 @@ mod tests {
                 display_name: None,
                 bundled: None,
                 available_tools: Vec::new(),
+                max_response_size_mb: None,
             },
             ExtensionConfig::Builtin {
                 name: "developer".to_string(),
@@ -312,6 +314,7 @@ mod tests {
                 timeout: None,
                 bundled: None,
                 available_tools: Vec::new(),
+                max_response_size_mb: None,
             },
         ]);
 

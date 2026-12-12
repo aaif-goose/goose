@@ -240,6 +240,7 @@ impl Package {
             cwd: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
     }
 
@@ -306,6 +307,7 @@ impl Transport {
             scopes: vec![],
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
     }
 }

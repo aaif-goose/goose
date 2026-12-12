@@ -531,6 +531,7 @@ fn mcp_server_to_extension_config(mcp_server: McpServer) -> Result<ExtensionConf
                     cwd: None,
                     bundled: Some(false),
                     available_tools: vec![],
+                    max_response_size_mb: None,
                 },
             ))
         }
@@ -553,6 +554,7 @@ fn mcp_server_to_extension_config(mcp_server: McpServer) -> Result<ExtensionConf
                     scopes: vec![],
                     bundled: Some(false),
                     available_tools: vec![],
+                    max_response_size_mb: None,
                 },
             ))
         }
@@ -754,6 +756,7 @@ fn builtin_to_extension_config(name: &str) -> ExtensionConfig {
             display_name: Some(def.display_name.into()),
             bundled: Some(true),
             available_tools: vec![],
+            max_response_size_mb: None,
         }
     } else {
         ExtensionConfig::Builtin {
@@ -763,6 +766,7 @@ fn builtin_to_extension_config(name: &str) -> ExtensionConfig {
             bundled: Some(true),
             description: name.into(),
             available_tools: vec![],
+            max_response_size_mb: None,
         }
     }
 }
@@ -3186,6 +3190,7 @@ extensions:
             cwd: None,
             bundled: Some(false),
             available_tools: vec![],
+            max_response_size_mb: None,
         }))
     )]
     #[test_case(
@@ -3206,6 +3211,7 @@ extensions:
             scopes: vec![],
             bundled: Some(false),
             available_tools: vec![],
+            max_response_size_mb: None,
         }))
     )]
     #[test_case(

@@ -105,6 +105,7 @@ fn migrate_platform_extensions(config: &mut Mapping) -> bool {
                     timeout: None,
                     bundled: Some(true),
                     available_tools,
+                    max_response_size_mb: None,
                 }
             } else {
                 ExtensionConfig::Platform {
@@ -113,6 +114,7 @@ fn migrate_platform_extensions(config: &mut Mapping) -> bool {
                     display_name: Some(def.display_name.to_string()),
                     bundled: Some(true),
                     available_tools,
+                    max_response_size_mb: None,
                 }
             };
 
@@ -304,6 +306,7 @@ mod tests {
                 display_name: Some("Old Name".to_string()),
                 bundled: Some(true),
                 available_tools: vec!["todo_read".to_string()],
+                max_response_size_mb: None,
             },
             enabled: false,
         };
@@ -349,6 +352,7 @@ mod tests {
                 timeout: Some(30),
                 bundled: Some(true),
                 available_tools: vec!["todo_read".to_string()],
+                max_response_size_mb: None,
             },
             enabled: true,
         };

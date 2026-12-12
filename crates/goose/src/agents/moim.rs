@@ -204,6 +204,7 @@ mod tests {
             display_name: None,
             bundled: None,
             available_tools: Vec::new(),
+            max_response_size_mb: None,
         }
     }
 

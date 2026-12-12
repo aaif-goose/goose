@@ -78,9 +78,9 @@ enum RecipeExtensionConfigInternal {
 }
 
 macro_rules! make_extension {
-    (Stdio { $($fields:tt)* }) => { ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio { $($fields)* }) };
-    (StreamableHttp { $($fields:tt)* }) => { ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp { $($fields)* }) };
-    ($variant:ident { $($fields:tt)* }) => { ExtensionConfig::$variant { $($fields)* } };
+    (Stdio { $($fields:tt)* }) => { ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio { $($fields)*, max_response_size_mb: None }) };
+    (StreamableHttp { $($fields:tt)* }) => { ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp { $($fields)*, max_response_size_mb: None }) };
+    ($variant:ident { $($fields:tt)* }) => { ExtensionConfig::$variant { $($fields)*, max_response_size_mb: None } };
 }
 
 macro_rules! map_recipe_extensions {
@@ -186,6 +186,7 @@ mod tests {
                 timeout,
                 bundled,
                 available_tools,
+                ..
             } => {
                 assert_eq!(name, "test-builtin");
                 assert_eq!(description, "");
@@ -223,6 +224,7 @@ mod tests {
                 timeout,
                 bundled,
                 available_tools,
+                ..
             } => {
                 assert_eq!(name, "null-description-builtin");
                 assert_eq!(description, "");
