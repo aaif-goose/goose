@@ -57,6 +57,19 @@ fn distinct_value_command() -> (&'static str, Vec<&'static str>) {
     ("cmd", vec!["/C", "echo %RANDOM%%RANDOM%%RANDOM%"])
 }
 
+/// A command whose stdout is a fixed, known credential, so tests can assert
+/// on the exact header value sent. `echo` cannot be used bare because the
+/// auth command is spawned without a shell and `echo` is a shell builtin on
+/// Windows.
+#[cfg(unix)]
+fn fixed_token_command() -> (&'static str, Vec<&'static str>) {
+    ("sh", vec!["-c", "echo test-token-123"])
+}
+#[cfg(windows)]
+fn fixed_token_command() -> (&'static str, Vec<&'static str>) {
+    ("cmd", vec!["/C", "echo test-token-123"])
+}
+
 fn chat_completions_sse() -> String {
     format!(
         "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
@@ -107,18 +120,7 @@ async fn command_auth_credential_is_sent_as_bearer_token() {
         .mount(&server)
         .await;
 
-    let config = custom_config_with_auth(
-        &server.uri(),
-        AuthConfig {
-            command: "echo".to_string(),
-            args: vec!["test-token-123".to_string()],
-            refresh_interval: 3600,
-            timeout_seconds: None,
-            cwd: None,
-            header_name: None,
-            header_value_prefix: None,
-        },
-    );
+    let config = custom_config_with_auth(&server.uri(), fixed_token_auth_config(None, None));
     let provider = openai_def::from_custom_config(config, None).unwrap();
 
     complete(&provider).await.unwrap();
@@ -247,10 +249,14 @@ fn anthropic_config_with_auth(base_url: &str, auth: AuthConfig) -> DeclarativePr
     }
 }
 
-fn echo_auth_config(header_name: Option<&str>, header_value_prefix: Option<&str>) -> AuthConfig {
+fn fixed_token_auth_config(
+    header_name: Option<&str>,
+    header_value_prefix: Option<&str>,
+) -> AuthConfig {
+    let (command, args) = fixed_token_command();
     AuthConfig {
-        command: "echo".to_string(),
-        args: vec!["test-token-123".to_string()],
+        command: command.to_string(),
+        args: args.into_iter().map(str::to_string).collect(),
         refresh_interval: 3600,
         timeout_seconds: None,
         cwd: None,
@@ -263,7 +269,7 @@ fn echo_auth_config(header_name: Option<&str>, header_value_prefix: Option<&str>
 async fn anthropic_command_auth_sends_x_api_key_by_default() {
     let server = MockServer::start().await;
     let captured_headers = mount_anthropic_messages_endpoint(&server).await;
-    let config = anthropic_config_with_auth(&server.uri(), echo_auth_config(None, None));
+    let config = anthropic_config_with_auth(&server.uri(), fixed_token_auth_config(None, None));
     let provider = anthropic_def::from_custom_config(config, None).unwrap();
 
     complete(&provider).await.unwrap();
@@ -283,7 +289,7 @@ async fn anthropic_command_auth_honors_configured_bearer_header() {
     let captured_headers = mount_anthropic_messages_endpoint(&server).await;
     let config = anthropic_config_with_auth(
         &server.uri(),
-        echo_auth_config(Some("Authorization"), Some("Bearer ")),
+        fixed_token_auth_config(Some("Authorization"), Some("Bearer ")),
     );
     let provider = anthropic_def::from_custom_config(config, None).unwrap();
 
