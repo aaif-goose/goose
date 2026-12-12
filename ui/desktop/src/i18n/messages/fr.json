@@ -1421,14 +1421,14 @@
   "imagePreview.altText": {
     "defaultMessage": "image goose"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "Cliquez pour réduire"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "Cliquez pour développer"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "Impossible de charger l'image"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "Visionneuse d’images"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "Annuler"
