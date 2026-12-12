@@ -2,8 +2,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use oi_kit_bindings::{
-    bindings::{OiKitError, ProviderModelConfig, ProviderTool},
-    session::{scripted_provider, ScriptedReply, Session, SessionEvent, ToolHost},
+    bindings::{
+        MessageContent, MessageRole, OiKitError, Provider, ProviderModelConfig, ProviderTool,
+    },
+    conversation::{Conversation, ConversationEffect, ConversationMessage, SessionStore},
+    session::{scripted_provider, ScriptedReply, Session, SessionEvent},
+    step::{default_steps, Step, ToolHost},
 };
 
 struct Contacts;
@@ -31,8 +35,23 @@ impl ToolHost for Contacts {
     }
 }
 
-fn session(replies: Vec<ScriptedReply>) -> Arc<Session> {
-    let model = ProviderModelConfig {
+struct MemoryStore(Arc<Conversation>);
+
+#[async_trait]
+impl SessionStore for MemoryStore {
+    async fn load(&self) -> Result<Arc<Conversation>, OiKitError> {
+        Ok(self.0.clone())
+    }
+
+    async fn apply(&self, effects: Vec<ConversationEffect>) -> Result<(), OiKitError> {
+        effects
+            .into_iter()
+            .try_for_each(|effect| self.0.apply(effect))
+    }
+}
+
+fn model() -> ProviderModelConfig {
+    ProviderModelConfig {
         model_name: "test".to_string(),
         context_limit: None,
         temperature: None,
@@ -44,14 +63,42 @@ fn session(replies: Vec<ScriptedReply>) -> Arc<Session> {
         reasoning: None,
         timeout_ms: None,
         request_headers: None,
-    };
-    Session::new(
-        scripted_provider(replies),
-        model,
+    }
+}
+
+fn steps(provider: Arc<Provider>) -> Vec<Arc<Step>> {
+    default_steps(
+        provider,
+        model(),
         "You are a test.".to_string(),
         Some(Arc::new(Contacts)),
     )
     .unwrap()
+}
+
+fn session(replies: Vec<ScriptedReply>) -> (Arc<Session>, Arc<Conversation>) {
+    let conversation = Conversation::new(Vec::new());
+    let session = Session::new(
+        Arc::new(MemoryStore(conversation.clone())),
+        steps(scripted_provider(replies)),
+    );
+    (session, conversation)
+}
+
+fn texts(messages: impl IntoIterator<Item = Arc<ConversationMessage>>) -> Vec<String> {
+    messages
+        .into_iter()
+        .map(|message| {
+            message
+                .content()
+                .into_iter()
+                .filter_map(|content| match content {
+                    MessageContent::Text { text } => Some(text),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect()
 }
 
 async fn events(session: &Session) -> Vec<SessionEvent> {
@@ -80,7 +127,7 @@ fn text(message_id: &str, text: &str) -> SessionEvent {
 
 #[tokio::test]
 async fn host_tool_results_reach_the_next_inference() {
-    let session = session(vec![
+    let (session, conversation) = session(vec![
         ScriptedReply::ToolCall {
             name: "find_contacts".to_string(),
             arguments_json: r#"{"name":"Jasper"}"#.to_string(),
@@ -112,11 +159,89 @@ async fn host_tool_results_reach_the_next_inference() {
 
     session.submit("thanks".to_string()).unwrap();
     assert_eq!(events(&session).await, [text("reply-1", "second turn")]);
+
+    let roles: Vec<MessageRole> = conversation
+        .messages()
+        .iter()
+        .map(|message| message.role())
+        .collect();
+    assert_eq!(
+        roles,
+        [
+            MessageRole::User,
+            MessageRole::Assistant,
+            MessageRole::Tool,
+            MessageRole::Assistant,
+            MessageRole::User,
+            MessageRole::Assistant,
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_saved_conversation_is_restored_and_compacted() {
+    let (first, saved) = session(vec![ScriptedReply::Text {
+        text: "ducks quack".to_string(),
+    }]);
+    first.submit("what do ducks say".to_string()).unwrap();
+    events(&first).await;
+    let saved: Vec<String> = saved
+        .messages()
+        .iter()
+        .map(|message| message.to_json().unwrap())
+        .collect();
+
+    let restored = Conversation::new(
+        saved
+            .into_iter()
+            .map(|json| ConversationMessage::from_json(json).unwrap())
+            .collect(),
+    );
+    let provider = scripted_provider(vec![
+        ScriptedReply::Text {
+            text: "they asked about ducks".to_string(),
+        },
+        ScriptedReply::Text {
+            text: "geese honk".to_string(),
+        },
+    ]);
+    let mut with_compaction = vec![Step::compaction(provider.clone(), model(), 10, 0.5).unwrap()];
+    with_compaction.extend(steps(provider));
+    let second = Session::new(Arc::new(MemoryStore(restored.clone())), with_compaction);
+
+    second.submit("and geese".to_string()).unwrap();
+    let events = events(&second).await;
+    assert!(events[..events.len() - 1]
+        .iter()
+        .all(|event| matches!(event, SessionEvent::Notice { .. })));
+    assert_eq!(events.last(), Some(&text("reply-1", "geese honk")));
+
+    let visible = |user: bool| {
+        texts(restored.messages().into_iter().filter(|message| {
+            if user {
+                message.is_user_visible()
+            } else {
+                message.is_agent_visible()
+            }
+        }))
+    };
+    assert_eq!(
+        visible(true),
+        [
+            "what do ducks say",
+            "ducks quack",
+            "and geese",
+            "geese honk"
+        ]
+    );
+    let seen_by_model = visible(false);
+    assert_eq!(seen_by_model[0], "they asked about ducks");
+    assert_eq!(seen_by_model[2..], ["and geese", "geese honk"]);
 }
 
 #[tokio::test]
 async fn cancelling_stops_a_running_tool_and_frees_the_session() {
-    let session = session(vec![
+    let (session, _) = session(vec![
         ScriptedReply::ToolCall {
             name: "wait_forever".to_string(),
             arguments_json: "{}".to_string(),

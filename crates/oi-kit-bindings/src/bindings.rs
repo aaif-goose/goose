@@ -209,7 +209,7 @@ pub struct ProviderMessage {
     pub content: Vec<MessageContent>,
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum MessageRole {
     User,
     Assistant,
@@ -352,7 +352,7 @@ impl MessageContent {
     /// an assistant turn without reparsing `message_json`. Thinking signatures
     /// and redacted payloads are carried through verbatim: providers reject
     /// replayed thinking blocks whose signature was dropped or altered.
-    fn from_goose_content(content: &GooseMessageContent) -> Option<Self> {
+    pub(crate) fn from_goose_content(content: &GooseMessageContent) -> Option<Self> {
         match content {
             GooseMessageContent::Text(text) => Some(MessageContent::Text {
                 text: text.text.clone(),
@@ -387,6 +387,20 @@ impl MessageContent {
                         tool_error_json: Some(serde_json::to_string(error).ok()?),
                     }),
                 }
+            }
+            GooseMessageContent::ToolResponse(response) => {
+                let (success, content_json) = match &response.tool_result {
+                    Ok(result) => (
+                        result.is_error != Some(true),
+                        serde_json::to_string(&result.content).ok()?,
+                    ),
+                    Err(error) => (false, serde_json::to_string(&error.message).ok()?),
+                };
+                Some(MessageContent::ToolResult {
+                    id: response.id.clone(),
+                    success,
+                    content_json,
+                })
             }
             GooseMessageContent::Thinking(thinking) => Some(MessageContent::Thinking {
                 thinking: thinking.thinking.clone(),

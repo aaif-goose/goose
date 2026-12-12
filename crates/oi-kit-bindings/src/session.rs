@@ -1,5 +1,5 @@
-//! An agent session: one provider, an in-memory conversation, and tools that
-//! the host application implements.
+//! An agent session: the host application's store and the steps it chose,
+//! run one turn at a time.
 
 use std::{
     collections::VecDeque,
@@ -10,33 +10,25 @@ use anyhow::Result;
 use async_trait::async_trait;
 use oi_kit_agent::{
     events::AgentEvent,
-    exit_on_error::ExitOnErrorOperation,
-    inference::{
-        InferenceEffect, InferenceRequestPreparer, InferenceRunner, PreparedInferenceRequest,
-    },
-    machine::{EffectHandler, MachineSession, SessionLoader, StateMachine, Step},
-    operation::{ConversationEffect, Emitter, InferenceInput, MachineEffect},
-    tool::{ToolOperation, ToolProvider},
-    unhandled_tool_calls::UnhandledToolCallsOperation,
+    machine::{EffectHandler, SessionLoader, StateMachine},
+    operation::{ConversationEffect, Emitter},
 };
 use oi_kit_providers::{
     base::{MessageStream, Provider as GooseProvider},
-    conversation::{
-        message::{Message, MessageContent},
-        token_usage::ProviderUsage,
-        Conversation,
-    },
+    conversation::message::{Message, MessageContent},
     errors::ProviderError,
     model::ModelConfig,
 };
-use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorData, Tool};
+use rmcp::model::{CallToolRequestParams, CallToolResult, Tool};
 use serde_json::Value;
 use tokio::{sync::mpsc, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
-use crate::bindings::{runtime, OiKitError, Provider, ProviderModelConfig, ProviderTool};
-
-const SESSION_ID: &str = "session";
+use crate::{
+    bindings::{runtime, OiKitError, Provider},
+    conversation::SessionStore,
+    step::{Effect, State, Step, SESSION_ID},
+};
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum SessionEvent {
@@ -59,128 +51,55 @@ pub enum SessionEvent {
     Error {
         message: String,
     },
+    /// Progress the session reports on its own work, such as a compaction.
+    Notice {
+        message: String,
+    },
 }
 
-/// The tools the host application offers to the model.
-#[uniffi::export(with_foreign)]
-#[async_trait]
-pub trait ToolHost: Send + Sync {
-    fn tools(&self) -> Vec<ProviderTool>;
-
-    /// Returns the text the model sees as the tool's result. An error is shown
-    /// to the model as a failed call; it does not end the turn.
-    async fn call_tool(&self, name: String, arguments_json: String) -> Result<String, OiKitError>;
+struct HostStore {
+    store: Arc<dyn SessionStore>,
+    reported_context_tokens: Arc<Mutex<Option<i64>>>,
 }
-
-struct HostTools(Arc<dyn ToolHost>);
 
 #[async_trait]
-impl ToolProvider<State> for HostTools {
-    async fn tools(&self, _session: &State) -> Result<Vec<Tool>> {
-        Ok(self
-            .0
-            .tools()
-            .iter()
-            .map(ProviderTool::to_goose_tool)
-            .collect::<Result<_, _>>()?)
-    }
-
-    async fn call(
-        &self,
-        _session: &State,
-        _request_id: &str,
-        call: CallToolRequestParams,
-        _emit: &Emitter,
-    ) -> Result<CallToolResult, ErrorData> {
-        let arguments = Value::Object(call.arguments.unwrap_or_default()).to_string();
-        Ok(
-            match self.0.call_tool(call.name.to_string(), arguments).await {
-                Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
-                Err(error) => CallToolResult::error(vec![ContentBlock::text(error.to_string())]),
-            },
-        )
-    }
-}
-
-struct State(Conversation);
-
-impl MachineSession for State {
-    fn id(&self) -> &str {
-        SESSION_ID
-    }
-
-    fn conversation(&self) -> Option<&Conversation> {
-        Some(&self.0)
-    }
-}
-
-enum Effect {
-    Conversation(Box<ConversationEffect>),
-    Usage,
-}
-
-impl From<Message> for Effect {
-    fn from(message: Message) -> Self {
-        Self::Conversation(Box::new(message.into()))
-    }
-}
-
-impl MachineEffect for Effect {
-    fn ensure_message_ids(&mut self) {
-        if let Self::Conversation(effect) = self {
-            effect.ensure_message_ids();
-        }
-    }
-}
-
-impl InferenceEffect for Effect {
-    fn record_usage(_usage: ProviderUsage) -> Self {
-        Self::Usage
-    }
-}
-
-struct Store(Arc<Mutex<Conversation>>);
-
-#[async_trait]
-impl SessionLoader<State> for Store {
+impl SessionLoader<State> for HostStore {
     async fn load(&self, _session_id: &str) -> Result<State> {
-        Ok(State(self.0.lock().unwrap().clone()))
+        Ok(State {
+            conversation: self.store.load().await?.snapshot(),
+            reported_context_tokens: *self.reported_context_tokens.lock().unwrap(),
+        })
     }
 }
 
 #[async_trait]
-impl EffectHandler<State, Effect> for Store {
+impl EffectHandler<State, Effect> for HostStore {
     async fn apply_effects(
         &self,
         _session: &State,
         effects: &mut [Effect],
         _emit: &Emitter,
     ) -> Result<()> {
-        let mut conversation = self.0.lock().unwrap();
-        for effect in effects {
-            if let Effect::Conversation(effect) = effect {
-                effect.apply(&mut conversation)?;
+        let mut changes = Vec::new();
+        for effect in effects.iter() {
+            match effect {
+                Effect::Conversation(effect) => {
+                    // The size the provider reported was for the conversation
+                    // that has just been replaced.
+                    if matches!(**effect, ConversationEffect::ReplaceConversation(_)) {
+                        *self.reported_context_tokens.lock().unwrap() = None;
+                    }
+                    changes.push(effect.as_ref().into());
+                }
+                Effect::Usage(usage) => {
+                    *self.reported_context_tokens.lock().unwrap() = usage.usage.total_tokens;
+                }
             }
         }
+        if !changes.is_empty() {
+            self.store.apply(changes).await?;
+        }
         Ok(())
-    }
-}
-
-struct SystemPrompt(String);
-
-#[async_trait]
-impl InferenceRequestPreparer<State> for SystemPrompt {
-    async fn prepare(
-        &self,
-        _session: &State,
-        _conversation: &Conversation,
-        input: InferenceInput,
-    ) -> Result<PreparedInferenceRequest> {
-        Ok(PreparedInferenceRequest {
-            system_prompt: self.0.clone(),
-            tools: input.tools,
-            additional_messages: Vec::new(),
-        })
     }
 }
 
@@ -226,7 +145,7 @@ fn session_events(message: &Message) -> Vec<SessionEvent> {
             MessageContent::Error(error) => Some(SessionEvent::Error {
                 message: error.message.clone(),
             }),
-            MessageContent::SystemNotification(notification) => Some(SessionEvent::Error {
+            MessageContent::SystemNotification(notification) => Some(SessionEvent::Notice {
                 message: notification.msg.clone(),
             }),
             _ => None,
@@ -242,33 +161,26 @@ struct Turn {
 
 #[derive(uniffi::Object)]
 pub struct Session {
-    provider: Arc<dyn GooseProvider>,
-    model_config: ModelConfig,
-    system_prompt: String,
-    tool_host: Option<Arc<dyn ToolHost>>,
-    conversation: Arc<Mutex<Conversation>>,
+    store: Arc<dyn SessionStore>,
+    steps: Vec<Arc<Step>>,
+    reported_context_tokens: Arc<Mutex<Option<i64>>>,
     cancel: Mutex<CancellationToken>,
     turn: tokio::sync::Mutex<Option<Turn>>,
 }
 
 #[uniffi::export]
 impl Session {
-    #[uniffi::constructor(default(tool_host = None))]
-    pub fn new(
-        provider: Arc<Provider>,
-        model: ProviderModelConfig,
-        system_prompt: String,
-        tool_host: Option<Arc<dyn ToolHost>>,
-    ) -> Result<Arc<Self>, OiKitError> {
-        Ok(Arc::new(Self {
-            provider: provider.handle.provider.clone(),
-            model_config: provider.handle.model_config(&model)?,
-            system_prompt,
-            tool_host,
-            conversation: Arc::new(Mutex::new(Conversation::new_unvalidated([]))),
+    /// Every turn runs `steps` in order, over and over, until one of them ends
+    /// the turn.
+    #[uniffi::constructor]
+    pub fn new(store: Arc<dyn SessionStore>, steps: Vec<Arc<Step>>) -> Arc<Self> {
+        Arc::new(Self {
+            store,
+            steps,
+            reported_context_tokens: Arc::default(),
             cancel: Mutex::new(CancellationToken::new()),
             turn: tokio::sync::Mutex::new(None),
-        }))
+        })
     }
 
     /// Starts a turn. Read it with `next_event` until that returns nothing.
@@ -279,32 +191,22 @@ impl Session {
             return Err(turn_in_progress());
         }
 
-        self.conversation
-            .lock()
-            .unwrap()
-            .push(Message::user().with_text(prompt));
-
         let cancel = CancellationToken::new();
         *self.cancel.lock().unwrap() = cancel.clone();
         let (tx, events) = mpsc::unbounded_channel();
 
-        let mut steps: Vec<Step<'static, State, Effect>> = Vec::new();
-        if let Some(tool_host) = &self.tool_host {
-            steps.push(Step::Operation(Arc::new(
-                ToolOperation::new().with_provider(Arc::new(HostTools(tool_host.clone()))),
-            )));
-        }
-        steps.push(Step::Operation(
-            Arc::new(UnhandledToolCallsOperation::new()),
-        ));
-        steps.push(Step::Operation(Arc::new(ExitOnErrorOperation)));
-        steps.push(Step::Inference(Arc::new(
-            InferenceRunner::new(self.provider.clone(), self.model_config.clone())
-                .with_request_preparer(Arc::new(SystemPrompt(self.system_prompt.clone()))),
-        )));
-        let store = Store(self.conversation.clone());
+        let steps = self.steps.iter().map(|step| step.machine_step()).collect();
+        let store = HostStore {
+            store: self.store.clone(),
+            reported_context_tokens: self.reported_context_tokens.clone(),
+        };
+        let prompt = Message::user()
+            .with_text(prompt)
+            .with_generated_id_if_missing();
 
         let task = runtime()?.spawn(async move {
+            let prompt = ConversationEffect::AppendMessage(prompt);
+            store.store.apply(vec![(&prompt).into()]).await?;
             let machine = StateMachine::new(steps, cancel.clone());
             let emit = Emitter::new(tx, cancel);
             machine.run(&store, SESSION_ID, &emit).await?;

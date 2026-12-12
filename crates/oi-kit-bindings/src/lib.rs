@@ -13,7 +13,13 @@ uniffi::setup_scaffolding!("oi_kit");
 pub mod bindings;
 
 #[cfg(feature = "uniffi")]
+pub mod conversation;
+
+#[cfg(feature = "uniffi")]
 pub mod observability;
 
 #[cfg(feature = "uniffi")]
 pub mod session;
+
+#[cfg(feature = "uniffi")]
+pub mod step;
