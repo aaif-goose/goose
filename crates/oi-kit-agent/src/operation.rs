@@ -275,7 +275,68 @@ impl MachineEffect for ConversationEffect {
     }
 }
 
+fn message_mut<'a>(conversation: &'a mut Conversation, id: &str) -> Result<&'a mut Message> {
+    conversation
+        .messages_mut()
+        .iter_mut()
+        .find(|message| message.id.as_deref() == Some(id))
+        .ok_or_else(|| anyhow!("conversation has no message {id}"))
+}
+
 impl ConversationEffect {
+    pub fn apply(&self, conversation: &mut Conversation) -> Result<()> {
+        match self {
+            ConversationEffect::AppendMessage(message) => conversation.push(message.clone()),
+            ConversationEffect::ReplaceConversation(replacement) => {
+                *conversation = replacement.clone()
+            }
+            ConversationEffect::PatchToolRequestMeta {
+                tool_call_id,
+                patch,
+            } => {
+                let request = conversation
+                    .messages_mut()
+                    .iter_mut()
+                    .rev()
+                    .flat_map(|message| message.content.iter_mut())
+                    .find_map(|content| match content {
+                        MessageContent::ToolRequest(request) if request.id == *tool_call_id => {
+                            Some(request)
+                        }
+                        _ => None,
+                    })
+                    .ok_or_else(|| anyhow!("conversation has no tool request {tool_call_id}"))?;
+                let patch = patch
+                    .as_object()
+                    .ok_or_else(|| anyhow!("tool request meta patch is not an object"))?;
+                let mut meta = match request.tool_meta.take() {
+                    Some(serde_json::Value::Object(meta)) => meta,
+                    _ => serde_json::Map::new(),
+                };
+                meta.extend(patch.clone());
+                request.tool_meta = Some(serde_json::Value::Object(meta));
+            }
+            ConversationEffect::SetMessageOperationNote {
+                message_id,
+                operation,
+                key,
+                value,
+            } => message_mut(conversation, message_id)?
+                .metadata
+                .set_operation_note(operation, key, value.clone()),
+            ConversationEffect::SetMessageVisibility {
+                message_id,
+                user_visible,
+                agent_visible,
+            } => {
+                let metadata = &mut message_mut(conversation, message_id)?.metadata;
+                metadata.user_visible = *user_visible;
+                metadata.agent_visible = *agent_visible;
+            }
+        }
+        Ok(())
+    }
+
     pub fn tool_results_mut(&mut self) -> Option<&mut Message> {
         match self {
             ConversationEffect::AppendMessage(message)
