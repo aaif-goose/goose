@@ -245,6 +245,7 @@ impl AuthProvider for CommandAuthProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use goose_test_support::fixed_token_command;
 
     fn auth_config(
         command: impl Into<String>,
@@ -272,17 +273,6 @@ mod tests {
     #[cfg(windows)]
     fn distinct_value_command() -> (&'static str, Vec<&'static str>) {
         ("cmd", vec!["/C", "echo %RANDOM%%RANDOM%%RANDOM%"])
-    }
-
-    /// A command whose stdout is a fixed, known credential, so tests can
-    /// assert on the exact header value sent.
-    #[cfg(unix)]
-    fn fixed_token_command() -> (&'static str, Vec<&'static str>) {
-        ("sh", vec!["-c", "echo abc"])
-    }
-    #[cfg(windows)]
-    fn fixed_token_command() -> (&'static str, Vec<&'static str>) {
-        ("cmd", vec!["/C", "echo abc"])
     }
 
     #[cfg(unix)]
@@ -342,7 +332,7 @@ mod tests {
 
     #[tokio::test]
     async fn uses_engine_defaults_when_config_does_not_set_header() {
-        let (command, args) = fixed_token_command();
+        let (command, args) = fixed_token_command("abc");
         let provider = CommandAuthProvider::new(&auth_config(command, args, 3600), "x-api-key", "");
 
         let (header_name, header_value) = provider.get_auth_header().await.unwrap();
@@ -353,7 +343,7 @@ mod tests {
 
     #[tokio::test]
     async fn config_header_name_and_prefix_override_engine_defaults() {
-        let (command, args) = fixed_token_command();
+        let (command, args) = fixed_token_command("abc");
         let mut config = auth_config(command, args, 3600);
         config.header_name = Some("Authorization".to_string());
         config.header_value_prefix = Some("Bearer ".to_string());
@@ -367,7 +357,7 @@ mod tests {
 
     #[tokio::test]
     async fn empty_config_prefix_overrides_engine_default_prefix() {
-        let (command, args) = fixed_token_command();
+        let (command, args) = fixed_token_command("abc");
         let mut config = auth_config(command, args, 3600);
         config.header_value_prefix = Some(String::new());
         let provider = CommandAuthProvider::new(&config, "Authorization", "Bearer ");

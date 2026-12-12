@@ -6,6 +6,7 @@
 use goose::conversation::message::Message;
 use goose::providers::base::Provider;
 use goose::providers::{anthropic_def, openai_def};
+use goose_test_support::fixed_token_command;
 use oi_kit_providers::declarative::{AuthConfig, DeclarativeProviderConfig, ProviderEngine};
 use oi_kit_providers::model::ModelConfig;
 use serde_json::json;
@@ -55,19 +56,6 @@ fn distinct_value_command() -> (&'static str, Vec<&'static str>) {
 #[cfg(windows)]
 fn distinct_value_command() -> (&'static str, Vec<&'static str>) {
     ("cmd", vec!["/C", "echo %RANDOM%%RANDOM%%RANDOM%"])
-}
-
-/// A command whose stdout is a fixed, known credential, so tests can assert
-/// on the exact header value sent. `echo` cannot be used bare because the
-/// auth command is spawned without a shell and `echo` is a shell builtin on
-/// Windows.
-#[cfg(unix)]
-fn fixed_token_command() -> (&'static str, Vec<&'static str>) {
-    ("sh", vec!["-c", "echo test-token-123"])
-}
-#[cfg(windows)]
-fn fixed_token_command() -> (&'static str, Vec<&'static str>) {
-    ("cmd", vec!["/C", "echo test-token-123"])
 }
 
 fn chat_completions_sse() -> String {
@@ -253,10 +241,10 @@ fn fixed_token_auth_config(
     header_name: Option<&str>,
     header_value_prefix: Option<&str>,
 ) -> AuthConfig {
-    let (command, args) = fixed_token_command();
+    let (command, args) = fixed_token_command("test-token-123");
     AuthConfig {
         command: command.to_string(),
-        args: args.into_iter().map(str::to_string).collect(),
+        args,
         refresh_interval: 3600,
         timeout_seconds: None,
         cwd: None,
