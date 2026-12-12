@@ -251,3 +251,59 @@ fn test_prompt_with_invalid_trace_context_is_ignored() {
         );
     });
 }
+
+#[test]
+fn test_prompts_without_trace_meta_do_not_inherit_ambient_context() {
+    exporter();
+    run_test(async {
+        let prompt = "what is 1+1";
+        let openai = OpenAiFixture::new(
+            vec![
+                (
+                    format!("{prompt}{TURN_CONTEXT_OPEN}"),
+                    include_str!("acp_test_data/openai_basic.txt"),
+                ),
+                (
+                    format!("{prompt}{TURN_CONTEXT_OPEN}"),
+                    include_str!("acp_test_data/openai_basic.txt"),
+                ),
+            ],
+            AcpServerConnection::expected_session_id(),
+        )
+        .await;
+        let mut conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
+        let SessionData { session, .. } = conn.new_session().await.unwrap();
+        // Session ids repeat across tests, so only consider spans exported after this point.
+        let earlier_spans = exported_spans().len();
+
+        send_prompt(&conn, &session, prompt, serde_json::Map::new()).await;
+        send_prompt(&conn, &session, prompt, serde_json::Map::new()).await;
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let turns = loop {
+            let turns: Vec<SpanData> = exported_spans()
+                .into_iter()
+                .skip(earlier_spans)
+                .filter(is_turn)
+                .collect();
+            if turns.len() >= 2 {
+                break turns;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for two invoke_agent spans"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let turns = &turns[..2];
+
+        assert_ne!(
+            turns[0].span_context.trace_id(),
+            turns[1].span_context.trace_id(),
+            "prompts without a client-provided traceparent must not share one trace"
+        );
+        // Each turn is a root span, not a child of the span that is ambient on the server.
+        assert_eq!(turns[0].parent_span_id, SpanId::INVALID);
+        assert_eq!(turns[1].parent_span_id, SpanId::INVALID);
+    });
+}
