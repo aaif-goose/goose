@@ -47,6 +47,16 @@ impl ConversationMessage {
             .collect()
     }
 
+    /// The error this message reports, such as a failed request to the model.
+    pub fn error(&self) -> Option<String> {
+        self.0.error().map(|error| error.message.clone())
+    }
+
+    /// Seconds since the Unix epoch.
+    pub fn created(&self) -> i64 {
+        self.0.created
+    }
+
     pub fn is_user_visible(&self) -> bool {
         self.0.is_user_visible()
     }
