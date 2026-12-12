@@ -587,18 +587,22 @@ impl GithubCopilotProvider {
 
             let response = self
                 .with_retry(|| async {
-                    self.post(
-                        model_config,
-                        "chat/completions",
-                        is_user_initiated,
-                        &payload,
-                        has_images,
-                        false,
-                    )
-                    .await
+                    let resp = self
+                        .post(
+                            model_config,
+                            "chat/completions",
+                            is_user_initiated,
+                            &payload,
+                            has_images,
+                            false,
+                        )
+                        .await?;
+                    handle_response_openai_compat(resp).await
                 })
-                .await?;
-            let response = handle_response_openai_compat(response).await?;
+                .await
+                .inspect_err(|e| {
+                    let _ = log.error(e);
+                })?;
 
             let response = promote_tool_choice(response);
 
@@ -1499,6 +1503,115 @@ mod tests {
         assert_eq!(
             urls.copilot_token_url,
             "https://my-enterprise.ghe.com/api/v3/copilot_internal/v2/token"
+        );
+    }
+
+    async fn loopback_provider(server: &MockServer) -> (tempfile::TempDir, GithubCopilotProvider) {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = DiskCache {
+            cache_path: directory.path().join("info.json"),
+        };
+        cache
+            .save(&CopilotState {
+                expires_at: Utc::now() + chrono::Duration::minutes(10),
+                info: CopilotTokenInfo {
+                    token: "copilot-secret".to_string(),
+                    expires_at: 1,
+                    refresh_in: 600,
+                    endpoints: CopilotTokenEndpoints {
+                        api: server.uri(),
+                        _extra: HashMap::new(),
+                    },
+                    _extra: HashMap::new(),
+                },
+            })
+            .await
+            .unwrap();
+        let provider = GithubCopilotProvider {
+            client: Client::new(),
+            cache,
+            mu: tokio::sync::Mutex::new(RefCell::new(None)),
+            urls: GithubCopilotUrls::new("github.com", None),
+            client_id: DEFAULT_GITHUB_COPILOT_CLIENT_ID.to_string(),
+            name: GITHUB_COPILOT_PROVIDER_NAME.to_string(),
+            tls_config: None,
+        };
+        (directory, provider)
+    }
+
+    #[tokio::test]
+    async fn non_streaming_chat_completions_retries_http_408_and_recovers() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(408).set_body_json(json!({
+                "error": {
+                    "message": "Timed out reading request body. Try again, or use a smaller request size.",
+                    "code": "user_request_timeout"
+                }
+            })))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "model": "claude-opus-4.6",
+                "choices": [{
+                    "index": 0,
+                    "message": { "role": "assistant", "content": "OK" },
+                    "finish_reason": "stop"
+                }],
+                "usage": {
+                    "prompt_tokens": 12,
+                    "completion_tokens": 1,
+                    "total_tokens": 13
+                }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let (_directory, provider) = loopback_provider(&server).await;
+        let model_config = ModelConfig::new("claude-opus-4.6");
+        let messages = [Message::user().with_text("Reply only: OK")];
+
+        let (message, _usage) = provider
+            .complete(&model_config, "", &messages, &[])
+            .await
+            .expect("408 should retry and recover on the second attempt");
+
+        assert_eq!(message.as_concat_text(), "OK");
+    }
+
+    #[tokio::test]
+    async fn non_streaming_chat_completions_does_not_retry_context_length_exceeded() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(413).set_body_json(json!({
+                "error": {
+                    "message": "context length exceeded",
+                    "code": "context_length_exceeded"
+                }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let (_directory, provider) = loopback_provider(&server).await;
+        let model_config = ModelConfig::new("claude-opus-4.6");
+        let messages = [Message::user().with_text("Hello")];
+
+        let err = provider
+            .complete(&model_config, "", &messages, &[])
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(err, ProviderError::ContextLengthExceeded(_)),
+            "expected ContextLengthExceeded, got {err:?}"
         );
     }
 }
