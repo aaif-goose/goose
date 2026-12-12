@@ -636,24 +636,39 @@ const MentionPopover = forwardRef<
                 className="space-y-1 overflow-y-auto flex-1 scrollbar-thin scrollbar-thumb-borderStandard scrollbar-track-transparent"
                 style={{ maxHeight: '280px' }}
               >
-                {displayItems.map((item, index) => (
-                  <div
-                    key={`${item.itemType}-${item.relativePath}-${item.extra}-${item.insertText ?? ''}`}
-                    onClick={() => handleItemClick(index)}
-                    data-selected={index === selectedIndex}
-                    className={`flex items-center gap-3 p-2 rounded-md cursor-pointer transition-colors ${
-                      index === selectedIndex ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/50'
-                    }`}
-                  >
-                    <div className="flex-shrink-0 text-text-secondary">
-                      <ItemIcon item={item} />
+                {displayItems.map((item, index) => {
+                  const isSelected = index === selectedIndex;
+                  const showFullDescription = isSlashCommand && isSelected;
+                  return (
+                    <div
+                      key={`${item.itemType}-${item.relativePath}-${item.extra}-${item.insertText ?? ''}`}
+                      onClick={() => handleItemClick(index)}
+                      // onMouseMove rather than onMouseEnter: keyboard scrolling slides items
+                      // under a stationary cursor, which must not steal the selection.
+                      onMouseMove={() => {
+                        if (!isSelected) onSelectedIndexChange(index);
+                      }}
+                      data-selected={isSelected}
+                      className={`flex ${showFullDescription ? 'items-start' : 'items-center'} gap-3 p-2 rounded-md cursor-pointer transition-colors ${
+                        isSelected ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/50'
+                      }`}
+                    >
+                      <div className="flex-shrink-0 text-text-secondary">
+                        <ItemIcon item={item} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm truncate text-text-primary">{item.name}</div>
+                        <div
+                          className={`text-xs text-text-secondary ${
+                            showFullDescription ? 'whitespace-normal break-words' : 'truncate'
+                          }`}
+                        >
+                          {item.extra}
+                        </div>
+                      </div>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm truncate text-text-primary">{item.name}</div>
-                      <div className="text-xs truncate text-text-secondary">{item.extra}</div>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
 
                 {!isLoading && displayItems.length === 0 && query && (
                   <div className="p-4 text-center text-text-secondary text-sm">
