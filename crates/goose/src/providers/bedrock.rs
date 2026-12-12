@@ -8,6 +8,7 @@ use super::base::{
 };
 use super::openai_compatible::{handle_status, stream_responses_compat};
 use super::retry::{ProviderRetry, RetryConfig};
+use crate::config::{Config, ConfigError};
 use crate::conversation::message::{Message, MessageContent};
 use crate::session_context::SESSION_ID_HEADER;
 use anyhow::Result;
@@ -150,6 +151,48 @@ pub(crate) fn local_context_limit(model: &str) -> Option<usize> {
         .find(|entry| entry.name.eq_ignore_ascii_case(model))
         .and_then(|entry| entry.context_limit)
         .map(|limit| limit as usize)
+}
+
+fn should_enable_caching(model: &ModelConfig, config: &Config) -> bool {
+    if model.prompt_cache_disabled() {
+        return false;
+    }
+    // Cross-region profiles and foundation-model ARNs include the same Anthropic model ID.
+    let Some((_, claude_id)) = model.model_name.rsplit_once("anthropic.claude-") else {
+        return false;
+    };
+    match config.get_param::<bool>("BEDROCK_ENABLE_CACHING") {
+        Ok(enabled) => enabled,
+        // Only opt in automatically for models with documented Bedrock cache checkpoint support.
+        // https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
+        Err(ConfigError::NotFound(_)) => matches!(
+            claude_id,
+            "3-5-haiku-20241022-v1:0"
+                | "3-7-sonnet-20250219-v1:0"
+                | "sonnet-4-20250514-v1:0"
+                | "sonnet-4-5-20250929-v1:0"
+                | "sonnet-4-6"
+                | "sonnet-5"
+                | "sonnet-5-5"
+                | "haiku-4-5-20251001-v1:0"
+                | "haiku-5-5"
+                | "opus-4-20250514-v1:0"
+                | "opus-4-1-20250805-v1:0"
+                | "opus-4-5-20251101-v1:0"
+                | "opus-4-6-v1"
+                | "opus-4-7"
+                | "opus-4-8"
+                | "opus-5"
+                | "opus-5-5"
+                | "fable-5"
+                | "fable-5-1"
+                | "fable-5-2"
+                | "mythos-5"
+                | "mythos-5-1"
+                | "mythos-5-2"
+        ),
+        Err(_) => false,
+    }
 }
 
 fn find_model_entry(name: &str) -> Option<&'static BedrockModelEntry> {
@@ -374,15 +417,6 @@ impl BedrockProvider {
         )
     }
 
-    fn should_enable_caching(&self, model: &ModelConfig) -> bool {
-        let config = crate::config::Config::global();
-
-        let enabled = config
-            .get_param::<bool>("BEDROCK_ENABLE_CACHING")
-            .unwrap_or(false);
-        enabled && model.model_name.contains("anthropic.claude") && !model.prompt_cache_disabled()
-    }
-
     async fn post_mantle_streaming(
         &self,
         session_id: Option<&str>,
@@ -441,7 +475,7 @@ impl BedrockProvider {
         messages: &[Message],
         tools: &[Tool],
     ) -> Result<ConverseRequestParts, ProviderError> {
-        let enable_caching = self.should_enable_caching(model);
+        let enable_caching = should_enable_caching(model, Config::global());
 
         let system_blocks = if enable_caching {
             vec![
@@ -978,7 +1012,7 @@ impl oi_kit_providers::base::ProviderDescriptor for BedrockProvider {
         ProviderMetadata::with_models(
             BEDROCK_PROVIDER_NAME,
             "Amazon Bedrock",
-            "Run models through Amazon Bedrock. Supports AWS SSO profiles - run 'aws sso login --profile <profile-name>' before using. Configure with AWS_PROFILE and AWS_REGION, use environment variables/credentials, or use AWS_BEARER_TOKEN_BEDROCK for bearer token authentication. Region is required for bearer token auth (can be set via AWS_REGION, AWS_DEFAULT_REGION, or AWS profile). Prompt caching can be enabled for Anthropic Claude models by setting BEDROCK_ENABLE_CACHING=true. Responses stream via the ConverseStream API; set BEDROCK_DISABLE_STREAMING=true to fall back to blocking Converse calls.",
+            "Run models through Amazon Bedrock. Supports AWS SSO profiles - run 'aws sso login --profile <profile-name>' before using. Configure with AWS_PROFILE and AWS_REGION, use environment variables/credentials, or use AWS_BEARER_TOKEN_BEDROCK for bearer token authentication. Region is required for bearer token auth (can be set via AWS_REGION, AWS_DEFAULT_REGION, or AWS profile). Prompt caching defaults on for supported Anthropic Claude models. Set BEDROCK_ENABLE_CACHING=false to disable it. Responses stream via the ConverseStream API; set BEDROCK_DISABLE_STREAMING=true to fall back to blocking Converse calls.",
             BEDROCK_DEFAULT_MODEL,
             models,
             BEDROCK_DOC_LINK,
@@ -986,7 +1020,7 @@ impl oi_kit_providers::base::ProviderDescriptor for BedrockProvider {
                 ConfigKey::new("AWS_PROFILE", false, false, Some("default"), true),
                 ConfigKey::new("AWS_REGION", true, false, Some("us-east-1"), true),
                 ConfigKey::new("AWS_BEARER_TOKEN_BEDROCK", false, true, None, true),
-                ConfigKey::new("BEDROCK_ENABLE_CACHING", false, false, Some("false"), false),
+                ConfigKey::new("BEDROCK_ENABLE_CACHING", false, false, None, false),
                 ConfigKey::new(
                     "BEDROCK_DISABLE_STREAMING",
                     false,
@@ -1276,7 +1310,6 @@ fn map_converse_stream_error(err: ConverseStreamError) -> ProviderError {
 mod tests {
     use super::*;
     use oi_kit_providers::base::ProviderDescriptor as _;
-    use serial_test::serial;
 
     fn create_mock_provider_and_model(model_name: &str) -> (BedrockProvider, ModelConfig) {
         let sdk_config = aws_config::SdkConfig::builder()
@@ -1560,14 +1593,9 @@ mod tests {
             !caching.secret,
             "BEDROCK_ENABLE_CACHING should not be marked as secret"
         );
-    }
-
-    #[test]
-    fn test_caching_disabled_for_non_claude_models() {
-        let (provider, model) = create_mock_provider_and_model("amazon.titan-text-express-v1");
         assert!(
-            !provider.should_enable_caching(&model),
-            "Caching should be disabled for non-Claude models"
+            caching.default.is_none(),
+            "Setup must leave prompt caching unset to use the per-model default"
         );
     }
 
@@ -1607,27 +1635,39 @@ mod tests {
     }
 
     #[test]
-    #[serial]
-    fn test_caching_enabled_for_claude_model() {
-        std::env::set_var("BEDROCK_ENABLE_CACHING", "true");
+    fn prompt_caching_follows_model_support_and_user_overrides() {
+        let _env = env_lock::lock_env([("BEDROCK_ENABLE_CACHING", None::<&str>)]);
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::new_with_file_secrets(
+            dir.path().join("config.yaml"),
+            dir.path().join("secrets.yaml"),
+        )
+        .unwrap();
+        let supported = ModelConfig::new(BEDROCK_DEFAULT_MODEL);
+        let unknown = ModelConfig::new("us.anthropic.claude-unknown");
+        let non_claude = ModelConfig::new("amazon.titan-text-express-v1");
+        let one_shot = supported
+            .clone()
+            .with_merged_request_params(HashMap::from([(
+                "disable_prompt_cache".to_string(),
+                serde_json::json!(true),
+            )]));
 
-        let (provider, model) =
-            create_mock_provider_and_model("us.anthropic.claude-sonnet-4-5-20250929-v1:0");
-        assert!(
-            provider.should_enable_caching(&model),
-            "Caching should be enabled for Claude models when BEDROCK_ENABLE_CACHING=true"
-        );
+        assert!(should_enable_caching(&supported, &config));
+        assert!(should_enable_caching(
+            &ModelConfig::new("global.anthropic.claude-sonnet-5"),
+            &config
+        ));
+        assert!(!should_enable_caching(&unknown, &config));
+        assert!(!should_enable_caching(&non_claude, &config));
+        assert!(!should_enable_caching(&one_shot, &config));
 
-        let one_shot = model.with_merged_request_params(HashMap::from([(
-            "disable_prompt_cache".to_string(),
-            serde_json::json!(true),
-        )]));
-        assert!(
-            !provider.should_enable_caching(&one_shot),
-            "One-shot requests must not create cache points"
-        );
-
-        std::env::remove_var("BEDROCK_ENABLE_CACHING");
+        config.set_param("BEDROCK_ENABLE_CACHING", false).unwrap();
+        assert!(!should_enable_caching(&supported, &config));
+        config.set_param("BEDROCK_ENABLE_CACHING", true).unwrap();
+        assert!(should_enable_caching(&unknown, &config));
+        assert!(!should_enable_caching(&one_shot, &config));
+        assert!(!should_enable_caching(&non_claude, &config));
     }
 
     #[tokio::test]
