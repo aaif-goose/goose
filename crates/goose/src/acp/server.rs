@@ -2312,11 +2312,9 @@ impl AcpConnection {
         }
 
         let user_message = Self::convert_acp_prompt_to_message(&args.prompt);
-        // A missing or invalid `_meta.traceparent` starts a fresh root trace per prompt
-        // (`Context::new()` / `Context::default()`) rather than adopting the ambient rmcp
-        // serve context; turns still group by `session.id` / `gen_ai.conversation.id`. A
-        // valid client context stays attached while the turn's spans and tool calls are
-        // polled.
+        // Without a valid client traceparent, start a new trace instead of adopting the
+        // ambient span, which every prompt on the connection shares. The client's trace
+        // context must stay attached while the turn's spans and tool calls are polled.
         #[cfg(feature = "otel")]
         let trace_cx =
             crate::otel::trace_context::extract_from_meta(args.meta.as_ref()).unwrap_or_default();

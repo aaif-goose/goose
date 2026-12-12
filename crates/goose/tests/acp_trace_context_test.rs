@@ -15,10 +15,7 @@ use common_tests::fixtures::{
 use common_tests::TURN_CONTEXT_OPEN;
 use goose_test_support::mcp::ContextReport;
 use goose_test_support::McpFixture;
-use opentelemetry::trace::{
-    SpanContext, SpanId, TraceContextExt, TraceFlags, TraceId, TraceState, TracerProvider as _,
-};
-use opentelemetry::Context;
+use opentelemetry::trace::{SpanId, TraceId, TracerProvider as _};
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -258,27 +255,7 @@ fn test_prompt_with_invalid_trace_context_is_ignored() {
 #[test]
 fn test_prompts_without_trace_meta_do_not_inherit_ambient_context() {
     exporter();
-    run_test(async move {
-        // Attach a known ambient context on the test thread and check the
-        // turns don't pick it up. This guards against the context leaking
-        // onto the server's runtime; the shared-trace bug itself is caught
-        // by the distinct-trace assert below.
-        // The guard is thread-local and !Send, and run_test requires a Send
-        // future, so it is forgotten: the ambient context stays attached to
-        // this thread instead of being popped when the guard drops.
-        let (ambient_trace_id, ambient_span_id) = random_remote_parent();
-        std::mem::forget(
-            Context::new()
-                .with_remote_span_context(SpanContext::new(
-                    ambient_trace_id,
-                    ambient_span_id,
-                    TraceFlags::SAMPLED,
-                    true,
-                    TraceState::default(),
-                ))
-                .attach(),
-        );
-
+    run_test(async {
         let prompt = "what is 1+1";
         let openai = OpenAiFixture::new(
             vec![
@@ -325,11 +302,8 @@ fn test_prompts_without_trace_meta_do_not_inherit_ambient_context() {
             turns[1].span_context.trace_id(),
             "prompts without a client-provided traceparent must not share one trace"
         );
-        assert_ne!(turns[0].span_context.trace_id(), ambient_trace_id);
-        assert_ne!(turns[1].span_context.trace_id(), ambient_trace_id);
-        assert_ne!(turns[0].parent_span_id, ambient_span_id);
-        assert_ne!(turns[1].parent_span_id, ambient_span_id);
-        assert!(!turns[0].parent_span_is_remote);
-        assert!(!turns[1].parent_span_is_remote);
+        // Each turn is a root span, not a child of the span that is ambient on the server.
+        assert_eq!(turns[0].parent_span_id, SpanId::INVALID);
+        assert_eq!(turns[1].parent_span_id, SpanId::INVALID);
     });
 }
