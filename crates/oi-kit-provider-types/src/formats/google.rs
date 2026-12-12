@@ -701,6 +701,16 @@ fn supports_thinking_level(model_name: &str, level: &str) -> bool {
     }
 }
 
+pub fn min_thinking_effort(model_name: &str) -> ThinkingEffort {
+    if uses_thinking_level(model_name)
+        && thinking_level_for_effort(model_name, ThinkingEffort::Off).is_none()
+    {
+        ThinkingEffort::Low
+    } else {
+        ThinkingEffort::Off
+    }
+}
+
 fn thinking_level_for_effort(model_name: &str, effort: ThinkingEffort) -> Option<ThinkingLevel> {
     let preferred: &[&str] = match effort {
         ThinkingEffort::Off => &["minimal"],
