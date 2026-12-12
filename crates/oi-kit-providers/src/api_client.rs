@@ -12,12 +12,21 @@ use std::fmt;
 #[cfg(any(feature = "rustls-tls", feature = "native-tls"))]
 use std::fs::read_to_string;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use url::Host;
 
 pub const DEFAULT_PROVIDER_TIMEOUT_SECS: u64 = 600;
 pub const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 30;
+
+static USER_AGENT: OnceLock<HeaderValue> = OnceLock::new();
+
+/// Sets the `User-Agent` that provider HTTP clients send, such as `goose/1.62.0`.
+/// Only the first call takes effect. A `User-Agent` set as a client or request
+/// header still replaces it.
+pub fn set_user_agent(user_agent: HeaderValue) {
+    let _ = USER_AGENT.set(user_agent);
+}
 
 pub type RequestBuilderDecorator =
     Arc<dyn Fn(reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder> + Send + Sync>;
@@ -312,9 +321,13 @@ impl ApiClient {
     }
 
     fn client_builder(timeout: Duration) -> reqwest::ClientBuilder {
-        Client::builder()
+        let builder = Client::builder()
             .connect_timeout(Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS))
-            .read_timeout(timeout)
+            .read_timeout(timeout);
+        match USER_AGENT.get() {
+            Some(user_agent) => builder.user_agent(user_agent.clone()),
+            None => builder,
+        }
     }
 
     /// Build a reqwest client that honors the same custom CA and client
