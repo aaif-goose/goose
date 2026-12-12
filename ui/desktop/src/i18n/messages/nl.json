@@ -1499,14 +1499,14 @@
   "imagePreview.altText": {
     "defaultMessage": "goose-afbeelding"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "Klik om in te klappen"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "Klik om uit te klappen"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "Afbeelding kan niet worden geladen"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "Afbeeldingsviewer"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "Annuleren"

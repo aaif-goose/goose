@@ -1421,14 +1421,14 @@
   "imagePreview.altText": {
     "defaultMessage": "goose 이미지"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "접으려면 클릭하세요."
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "펼치려면 클릭하세요."
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "이미지를 로드할 수 없습니다."
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "이미지 뷰어"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "취소"

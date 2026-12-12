@@ -1421,14 +1421,14 @@
   "imagePreview.altText": {
     "defaultMessage": "hình ảnh goose"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "Nhấp để thu gọn"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "Nhấp để mở rộng"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "Không thể tải hình ảnh"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "Trình xem ảnh"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "Hủy"
