@@ -1,4 +1,5 @@
 use anyhow::Result;
+use tokio_util::sync::CancellationToken;
 
 use crate::agents::StateMachineServices;
 use crate::conversation::message::Message;
@@ -34,6 +35,14 @@ fn is_user_prompt(message: &Message) -> bool {
 }
 
 impl StateMachineServices {
+    /// Whether any command hook is configured for `event`.
+    ///
+    /// Callers that race Ctrl+C use this so a session with no hooks does not
+    /// install a signal listener.
+    pub fn has_lifecycle_hooks(&self, event: HookEvent) -> bool {
+        self.hook_manager.has_hooks(event)
+    }
+
     /// Emit a lifecycle hook event with no extra context. Useful for events
     /// that have no matcher (e.g. `SessionStart`, `SessionEnd`).
     pub async fn emit_hook(&self, event: HookEvent, session_id: &str) {
@@ -60,6 +69,21 @@ impl StateMachineServices {
             .add_message(session_id, &session_start_message(&banners))
             .await?;
         Ok(banners)
+    }
+
+    /// Runs [`Self::emit_hooks_for_saved_prompt`] until `cancel` fires.
+    ///
+    /// `false` means the token won and the hook future was dropped, so its
+    /// process group is killed before a pre-turn `SessionStart` or
+    /// `UserPromptSubmit` can outlive the interrupt.
+    pub(crate) async fn emit_pre_turn_hooks(
+        &self,
+        session_id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<bool> {
+        drive_pre_turn_hook(cancel, self.emit_hooks_for_saved_prompt(session_id))
+            .await
+            .map(|outcome| outcome.is_some())
     }
 
     pub(crate) async fn emit_hooks_for_saved_prompt(&self, session_id: &str) -> Result<()> {
@@ -108,5 +132,57 @@ impl StateMachineServices {
                     .with_working_dir(session.working_dir.to_string_lossy()),
             )
             .await;
+    }
+}
+
+/// Await a pre-turn hook, or drop it when `cancel` fires.
+pub(crate) async fn drive_pre_turn_hook<T>(
+    cancel: &CancellationToken,
+    work: impl std::future::Future<Output = Result<T>>,
+) -> Result<Option<T>> {
+    match cancel.run_until_cancelled(work).await {
+        Some(result) => result.map(Some),
+        None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    struct DropFlag(Arc<AtomicBool>);
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_pre_turn_hook_is_dropped() {
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let dropped = Arc::new(AtomicBool::new(false));
+        let flag = DropFlag(dropped.clone());
+        let work = async move {
+            let _flag = flag;
+            std::future::pending::<Result<()>>().await
+        };
+
+        let outcome = drive_pre_turn_hook(&cancel, work)
+            .await
+            .expect("cancellation is not a hook error");
+        assert!(outcome.is_none());
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "cancelling before the turn stream must drop the hook future"
+        );
+
+        let cancel = CancellationToken::new();
+        let value = drive_pre_turn_hook(&cancel, async { Ok::<_, anyhow::Error>(7) })
+            .await
+            .expect("a finished hook should complete");
+        assert_eq!(value, Some(7));
     }
 }
