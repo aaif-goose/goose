@@ -2,7 +2,9 @@
 //! definition of each provider and every model it supports (operator,
 //! 2026-11-12): each model is one exact API id, versioned within its family,
 //! with its pricing, cost rank and its own published benchmark evidence, from
-//! which its quality is computed. `data/classifier.yaml` defines the
+//! which its quality is computed (a newer version with no evidence yet carries
+//! none and is ranked provisionally on its family's older scored version).
+//! `data/classifier.yaml` defines the
 //! benchmarks and the cost ladder. No shipped example restates a model.
 
 use std::fs;
@@ -35,6 +37,8 @@ struct Model {
     #[serde(default)]
     evidence: Vec<Evidence>,
     default_quality: Option<f64>,
+    #[serde(default)]
+    quality: serde_yaml::Mapping,
 }
 
 #[derive(Debug, Deserialize)]
@@ -135,11 +139,21 @@ fn violations(provider: &str, models: &[(String, Model)], classifier: &Classifie
         {
             errors.push(format!("{name} has incomplete pricing"));
         }
-        // Every model is scored, and only on its own evidence.
-        if model.evidence.is_empty() {
+        // Every model is scored on its own evidence, except a version with none yet whose
+        // family has an older scored version: the router ranks that one provisionally
+        // (decision `dec_ea74fc44fd3e`), and it carries no quality of its own.
+        let provisional = model.evidence.is_empty()
+            && model.default_quality.is_none()
+            && model.quality.is_empty()
+            && models.iter().any(|(other_family, other)| {
+                other_family == family
+                    && !other.evidence.is_empty()
+                    && dotted(&other.version) < dotted(&model.version)
+            });
+        if model.evidence.is_empty() && !provisional {
             errors.push(format!("{name} has no evidence of its own"));
         }
-        if model.default_quality.is_none() {
+        if model.default_quality.is_none() && !provisional {
             errors.push(format!("{name} has no computed quality"));
         }
         for result in &model.evidence {
@@ -165,6 +179,15 @@ fn violations(provider: &str, models: &[(String, Model)], classifier: &Classifie
         }
     }
     errors
+}
+
+fn dotted(version: &Option<serde_yaml::Value>) -> Vec<u32> {
+    let text = match version {
+        Some(serde_yaml::Value::Number(n)) => n.to_string(),
+        Some(serde_yaml::Value::String(s)) => s.clone(),
+        _ => return Vec::new(),
+    };
+    text.split('.').filter_map(|p| p.parse().ok()).collect()
 }
 
 fn flatten(provider: &Provider) -> Vec<(String, Model)> {
@@ -277,4 +300,52 @@ fn an_incomplete_model_fires_every_companion_check() {
             "missing `{required}` in:\n{errors}"
         );
     }
+}
+
+/// A newer version with no evidence and no quality (overall or per class) is provisional when an older version of its
+/// family is scored; with a quality of its own, or no scored predecessor, it is still refused.
+#[test]
+fn a_version_without_evidence_is_provisional_only_above_a_scored_one() {
+    let version = |v: f64| Some(serde_yaml::Value::from(v));
+    let scored = Model {
+        version: version(6.2),
+        id: "gpt-6.2-nova".to_string(),
+        evidence: vec![Evidence {
+            benchmark: "Vibe-Code-Bench-v1.1".to_string(),
+            result: 80.0,
+            source: "https://example.com".to_string(),
+        }],
+        default_quality: Some(3.0),
+        ..Model::default()
+    };
+    let newer = Model {
+        version: version(6.3),
+        id: "gpt-6.3-nova".to_string(),
+        ..Model::default()
+    };
+    let check = |models: &[(String, Model)]| {
+        violations("codex", models, &classifier())
+            .into_iter()
+            .filter(|e| e.starts_with("codex/gpt-6.3-nova") && e.contains("evidence"))
+            .count()
+    };
+    let family = |m: &Model| ("nova".to_string(), m.clone());
+    assert_eq!(check(&[family(&newer), family(&scored)]), 0);
+    assert_eq!(check(&[family(&newer)]), 1, "no scored predecessor");
+    let with_quality = Model {
+        default_quality: Some(3.5),
+        ..newer.clone()
+    };
+    assert_eq!(check(&[family(&with_quality), family(&scored)]), 1);
+    let mut classes = serde_yaml::Mapping::new();
+    classes.insert("BugFix".into(), 3.5.into());
+    let with_class_quality = Model {
+        quality: classes,
+        ..newer.clone()
+    };
+    assert_eq!(
+        check(&[family(&with_class_quality), family(&scored)]),
+        1,
+        "per-class quality is a quality of its own"
+    );
 }

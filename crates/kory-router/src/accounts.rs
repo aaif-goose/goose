@@ -2630,7 +2630,7 @@ async fn publish_added_at(
         .find(|a| a.name == agent.name)
         .ok_or("New account was not registered")?
         .clone();
-    *shared.account_config.lock().unwrap() = cfg;
+    shared.install_runtime_config(cfg);
     register(shared, &saved);
     Ok(())
 }
@@ -2757,7 +2757,7 @@ async fn set_priority(shared: &Arc<Shared>, name: &str, position: usize) -> Resu
         Ok(())
     })
     .await?;
-    *shared.account_config.lock().unwrap() = cfg;
+    shared.install_runtime_config(cfg);
     Ok(())
 }
 
@@ -2816,7 +2816,7 @@ async fn delete_account(shared: &Arc<Shared>, name: &str) -> Result<String, AcpE
     })
     .await
     .map_err(|e| AcpError::invalid_params().data(e))?;
-    *shared.account_config.lock().unwrap() = cfg;
+    shared.install_runtime_config(cfg);
     let mut stopped = Vec::new();
     for key in shared.target_keys_for_agent(name) {
         if let Some(target) = shared.targets.lock().unwrap().remove(&key) {
@@ -3782,7 +3782,7 @@ agents:
         assert_eq!(
             shared.scores_for("new", &candidate).context_window,
             shared
-                .scores
+                .scores()
                 .lookup_exact(&CandidateId::new(&agent.name, "claude-opus-4-6"))
                 .context_window
         );

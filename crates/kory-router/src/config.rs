@@ -925,6 +925,11 @@ pub struct ModelConfig {
     /// `auto_eligible:` key is refused as an unknown field.
     #[serde(skip, default = "default_true")]
     pub auto_eligible: bool,
+    /// Set when the router borrows this model's quality (and, for a discovered model, its
+    /// settings) from an older version of its family. Derived from the catalog and the
+    /// discovery cache, never configured.
+    #[serde(skip)]
+    pub provisional: Option<crate::candidate::Provisional>,
     /// Optional API-equivalent pricing. It prices every interposed provider
     /// request and synthesizes ACP-turn `cost_usd` only when the adapter
     /// reports no authoritative cost of its own.
@@ -2358,14 +2363,14 @@ impl Config {
     /// fields (`data/providers/<provider>.yaml`), never read out of an id. 2026-11-12: implement workers were
     /// routed to gpt-5.6-sol while gpt-6.1-sol shipped beside it.
     ///
-    /// An UNSCORED catalog model (one with no published evidence of its own yet, so no quality
-    /// in `data/providers/<provider>.yaml`) is explicit-selection only too: the router cannot rank a model it
-    /// has no scores for, and it never borrows another model's (operator, 2026-11-12).
+    /// A catalog model with no published evidence of its own takes its family predecessor's
+    /// quality plus a small bump (`candidate::PROVISIONAL_BUMP`, decision `dec_ea74fc44fd3e`).
+    /// Only one with no scored older version to inherit from stays explicit-selection only.
     fn retire_superseded_versions(&mut self) {
         self.retire_superseded_versions_by(&crate::candidate::ScoreTable::builtin());
     }
 
-    fn retire_superseded_versions_by(&mut self, catalog: &crate::candidate::ScoreTable) {
+    pub(crate) fn retire_superseded_versions_by(&mut self, catalog: &crate::candidate::ScoreTable) {
         let chosen: Vec<Vec<Option<String>>> = self
             .agents
             .iter()
@@ -2386,17 +2391,20 @@ impl Config {
                 let superseded = chosen[a][index].as_ref().is_some_and(|id| *id != model.id);
                 // Only the catalog's own model: same id, family and version. A model that merely
                 // shares an id (a test agent's `haiku`) is not that row.
-                let unscored = catalog
+                let row = catalog
                     .row(&CandidateId::new(
                         &agent.name,
                         model.api_model.as_deref().unwrap_or(&model.id),
                     ))
-                    .is_some_and(|row| {
-                        !row.scored
-                            && model.family.is_some()
+                    .filter(|row| {
+                        model.family.is_some()
                             && row.family == model.family
                             && row.version == model.version
                     });
+                let unscored = row.is_some_and(|row| !row.scored);
+                if let Some(row) = row {
+                    model.provisional = row.provisional.clone();
+                }
                 let explicitly_pinned = || {
                     pinned.contains_key(&format!("{}/{}", agent.name, model.id))
                         || crate::presets::gemini_agent_alias(&agent.name).is_some_and(|alias| {
@@ -3306,6 +3314,7 @@ agents:
             "gpt-6-sol",
             "gpt-6.1-sol",
             "gpt-6-astra",
+            "gpt-6.2-astra",
         ] {
             assert!(
                 !eligible("codex@one", old),
@@ -3316,7 +3325,7 @@ agents:
             "gpt-6-luna",
             "gpt-6.2-sol",
             "gpt-5.6-terra",
-            "gpt-6.2-astra",
+            "gpt-6.3-astra",
         ] {
             assert!(
                 eligible("codex@one", latest),

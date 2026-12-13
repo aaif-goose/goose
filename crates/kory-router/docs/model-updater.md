@@ -64,8 +64,13 @@ The rules that make it the single source of truth:
   entry ever takes another model's or another version's numbers (`scored_as`,
   `compressed_behind` and compression pairs are gone; validation rejects them).
   An entry with no evidence of its own is **unscored**: it carries no
-  `quality` / `default_quality`, it is chosen only by an explicit pick, and
-  every run lists it as a warning.
+  `quality` / `default_quality`, and every run lists it as a warning. The
+  router ranks it **provisionally** on its family predecessor's quality plus
+  0.05 per task class, capped at 3.5 (see [Automatic new model
+  versions](#automatic-new-model-versions-in-the-router)); only an unscored
+  entry with no scored older version is left to explicit picks. Those numbers
+  exist only in the loaded table: the updater never writes them, and
+  validation still checks only an entry's own evidence.
 - **Agents inherit their provider's models.** Every agent of `provider: claude`
   routes on the models in `data/providers/claude.yaml`, so a router config's
   `agents.<x>.models` no longer lists them. A config's own `models:` may only
@@ -166,6 +171,47 @@ read as "xAI discontinued everything."
 
 Commented-out entries count as known, so the next run does not propose them
 again.
+
+## Automatic new model versions (in the router)
+
+The updater is a checked-in-catalog tool. The **running router** separately
+routes a newer version of a catalogued family the moment a provider binary
+offers it (`src/model_discovery.rs`, decision `dec_ea74fc44fd3e`):
+
+- **Id shape.** Each family's catalogued ids give its shape, the version
+  joined by `.` or `-`: `gpt-{v}-sol`, `claude-opus-{v}`, `grok-{v}`,
+  `gemini-{v}-neon`, `kimi-k{v}`. Only an id of that shape at a version above
+  the family's newest catalogued one counts. A dated id (a component of four
+  or more digits), a `-preview` or any other variant is logged once and
+  ignored.
+- **Sources**, all fail-open (a failed read never adds or removes a model):
+  the `model` selector of the probe's `session/new` (codex, agy); the
+  Anthropic models list through the router-managed sign-in (claude, whose
+  selector lists only family names); the `grok models` output the auth probe
+  already runs (grok); kimi's selector when `kimi acp` has one, else the
+  model ids kimi-cli saved at login. A successful read that no longer offers
+  a discovered id removes it.
+- **Provisional row.** The family's newest catalogued version with the id,
+  version and display name substituted: its pricing, cost rank and wire
+  fields (the agent's own overrides included), quality +0.05 per class capped
+  at 3.5, no evidence, marked `provisional` with `inherited_from`. It is then
+  the family's newest version, so its predecessor leaves the automatic pool
+  unless `pinned_versions` keeps it.
+- **At once.** Config-option agents (codex, claude, agy) route it as soon as
+  the read lands. Spawn-config agents (grok, kimi) run one process per model:
+  the new process is registered and starts on the next routing decision or
+  explicit pin.
+- **Discovery cache.** `discovered-models.json` beside the state DB, per
+  account. The next router start routes cached models before its first probe.
+  A catalog entry for the same id always wins and clears the cache entry.
+- **Disclosure.** The first pin of a provisional model in a router process
+  adds a notice ("GPT-6.3 Sol is new. The router uses GPT-6.2 Sol's settings
+  until kory-cli learns its own."), `/model` marks it `(provisional)`,
+  `check-config` names what it inherits, and `account-status` lists every
+  provisional model under `provisionalModels`.
+
+None of this writes `data/providers/*.yaml`. When the model's own entry and
+evidence land, the catalog entry wins.
 
 ## Phase 2 — scoring
 
@@ -291,7 +337,8 @@ entries (`releases`, `retires`), so they do not go stale when a model is added.
    (`context_window`, `max_output_tokens`, `effort_levels`, ...). Do not touch
    example configs: agents inherit it.
 2. If it has published results, add them under `evidence:`. If not, leave it
-   unscored — never copy a sibling's quality.
+   unscored — never copy a sibling's quality. The router scores it
+   provisionally from its predecessor until its own evidence lands.
 3. Add `outranks` / `rank_exception` only with a reason in a comment above it.
 4. `scripts/update_models.py --apply && scripts/update_models.py --validate-only && cargo test`.
 

@@ -22090,3 +22090,273 @@ async fn an_idle_session_receives_a_message_from_another_workstation() {
     })
     .await;
 }
+
+/// A provider binary that offers a newer version of a catalogued family routes it in the same
+/// process: the probe adds it on the predecessor's settings, it takes the automatic pool, its
+/// first pin says so, and the discovery cache keeps it for the next start.
+#[tokio::test]
+async fn a_probe_offering_a_new_family_version_makes_it_routeable_at_once() {
+    let state = temp_state_file("discovered-version");
+    let yaml = format!(
+        "state_file: {}\nscore_table: {}\ndelegation: {{ enabled: false }}\nagents:\n{}",
+        state.display(),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("data/providers/codex.yaml")
+            .display(),
+        agent_yaml("codex", &[("gpt-6.2-sol", 5)], &[]).replace(
+            "MOCK_MODELS, value: \"gpt-6.2-sol\"",
+            "MOCK_MODELS, value: \"gpt-6.2-sol,gpt-6.3-sol,gpt-6.3-sol-preview\""
+        )
+        .replace(
+            "{ id: \"gpt-6.2-sol\", cost_rank: 5 }",
+            "{ id: \"gpt-6.2-sol\", family: sol, version: 6.2, display_name: GPT-6.2 Sol, cost_rank: 5 }"
+        )
+    );
+    run_test_shared(yaml, async |cx, observed, shared| {
+        init(&cx).await?;
+        let new = CandidateId::new("codex", "gpt-6.3-sol");
+        let old = CandidateId::new("codex", "gpt-6.2-sol");
+        let status = |id: &CandidateId| {
+            shared
+                .candidates
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|c| &c.id == id)
+                .map(|c| (c.status.clone(), c.auto_eligible))
+        };
+        for _ in 0..100 {
+            if status(&new).is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            status(&new),
+            Some((kory_router::session::CandidateStatus::Routeable, true)),
+            "the offered newer version is routeable and automatic"
+        );
+        assert_eq!(
+            status(&old).map(|(_, auto)| auto),
+            Some(false),
+            "its predecessor leaves the automatic pool"
+        );
+        assert!(
+            status(&CandidateId::new("codex", "gpt-6.3-sol-preview")).is_none(),
+            "a preview id is ignored"
+        );
+        let row = shared.scores().row(&new).cloned().expect("scored");
+        assert_eq!(
+            row.provisional.as_ref().map(|p| p.inherited_from.as_str()),
+            Some("gpt-6.2-sol")
+        );
+        let cache = std::fs::read_to_string(state.parent().unwrap().join("discovered-models.json"))
+            .expect("discovery cache written");
+        assert!(cache.contains("gpt-6.3-sol"), "{cache}");
+
+        let session = new_session(&cx).await?;
+        let sid = session.session_id.0.to_string();
+        prompt_text(&cx, &sid, "[router: candidate=codex/gpt-6.3-sol] hello").await?;
+        let text = agent_text(&observed, &sid);
+        assert!(text.contains("echo:gpt-6.3-sol:hello"), "got: {text}");
+        assert!(
+            text.contains(
+                "GPT-6.3 Sol is new. The router uses GPT-6.2 Sol's settings until kory-cli learns its own."
+            ),
+            "got: {text}"
+        );
+        Ok(())
+    })
+    .await;
+}
+
+/// A discovered spawn-config model the provider stops offering is unregistered: its process
+/// target is gone, its score row is dropped, it cannot be pinned, and its predecessor is
+/// automatic again.
+#[tokio::test]
+async fn a_withdrawn_discovered_model_is_unregistered() {
+    let state = temp_state_file("withdrawn-version");
+    let yaml = format!(
+        r#"state_file: {}
+score_table: {}
+delegation: {{ enabled: false }}
+agents:
+  - name: kimi
+    command:
+      type: stdio
+      command: {}
+      env:
+        - {{ name: MOCK_NAME, value: kimi }}
+        - {{ name: KIMI_API_KEY, value: test }}
+    model_selection:
+      type: spawn-config
+      process_template:
+        env:
+          MOCK_MODELS: "${{model_id}}"
+    models:
+      - {{ id: kimi-k2, family: kimi, version: 2, display_name: Kimi K2, cost_rank: 2 }}
+"#,
+        state.display(),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("data/providers/kimi.yaml")
+            .display(),
+        mock_agent_exe()
+    );
+    run_test_shared(yaml, async |cx, observed, shared| {
+        init(&cx).await?;
+        let new = CandidateId::new("kimi", "kimi-k3");
+        let old = CandidateId::new("kimi", "kimi-k2");
+        let candidate = |id: &CandidateId| {
+            shared
+                .candidates
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|c| &c.id == id)
+                .map(|c| (c.status.clone(), c.auto_eligible))
+        };
+        let target = || {
+            shared
+                .targets
+                .lock()
+                .unwrap()
+                .contains_key(&kory_router::downstream::ProcessKey("kimi#kimi-k3".into()))
+        };
+        for _ in 0..200 {
+            if matches!(
+                candidate(&old),
+                Some((kory_router::session::CandidateStatus::Routeable, _))
+            ) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        kory_router::model_discovery::observe(
+            &shared,
+            "kimi",
+            &["kimi-k2".to_string(), "kimi-k3".to_string()],
+        );
+        assert!(target(), "the new version gets its own process target");
+        assert_eq!(candidate(&old).map(|(_, auto)| auto), Some(false));
+        assert!(shared.scores().row(&new).is_some());
+
+        kory_router::model_discovery::observe(&shared, "kimi", &["kimi-k2".to_string()]);
+        assert!(!target(), "the withdrawn model's process target is removed");
+        assert!(
+            shared.scores().row(&new).is_none(),
+            "its score row is dropped"
+        );
+        assert!(matches!(
+            candidate(&new),
+            Some((kory_router::session::CandidateStatus::Invalid(_), _))
+        ));
+        assert_eq!(
+            candidate(&old).map(|(_, auto)| auto),
+            Some(true),
+            "the predecessor is automatic again"
+        );
+        assert!(shared.runtime_config().model_config(&new).is_none());
+        let cache = std::fs::read_to_string(state.parent().unwrap().join("discovered-models.json"))
+            .unwrap_or_default();
+        assert!(!cache.contains("kimi-k3"), "{cache}");
+
+        let session = new_session(&cx).await?;
+        let sid = session.session_id.0.to_string();
+        let refused = prompt_text(&cx, &sid, "[router: candidate=kimi/kimi-k3] hello")
+            .await
+            .expect_err("an explicit pin to a withdrawn model is refused, not redirected");
+        assert!(
+            format!("{refused:?}").contains("No longer offered by its provider"),
+            "{refused:?}"
+        );
+        let text = agent_text(&observed, &sid);
+        assert!(
+            !text.contains("echo:"),
+            "nothing answered the refused pin: {text}"
+        );
+        Ok(())
+    })
+    .await;
+}
+
+/// Two accounts' listings and a runtime config reload, applied at the same time, keep both
+/// accounts' discoveries everywhere.
+#[tokio::test]
+async fn concurrent_discoveries_and_a_config_reload_keep_every_model() {
+    let state = temp_state_file("concurrent-discovery");
+    let model = |name: &str| {
+        agent_yaml(name, &[("gpt-6.2-sol", 5)], &[]).replace(
+            "{ id: \"gpt-6.2-sol\", cost_rank: 5 }",
+            "{ id: \"gpt-6.2-sol\", family: sol, version: 6.2, display_name: GPT-6.2 Sol, cost_rank: 5 }",
+        )
+    };
+    let yaml = format!(
+        "state_file: {}\nscore_table: {}\ndelegation: {{ enabled: false }}\nagents:\n{}{}",
+        state.display(),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("data/providers/codex.yaml")
+            .display(),
+        model("codex"),
+        model("codex@b")
+    );
+    run_test_shared(yaml, async |cx, _observed, shared| {
+        init(&cx).await?;
+        let reload = shared.runtime_config();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let threads: Vec<_> = [
+            ("codex", "gpt-6.3-sol"),
+            ("codex@b", "gpt-6.4-sol"),
+            ("", ""),
+        ]
+        .into_iter()
+        .map(|(agent, id)| {
+            let shared = shared.clone();
+            let barrier = barrier.clone();
+            let reload = reload.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                if agent.is_empty() {
+                    shared.install_runtime_config(reload);
+                } else {
+                    kory_router::model_discovery::observe(
+                        &shared,
+                        agent,
+                        &["gpt-6.2-sol".to_string(), id.to_string()],
+                    );
+                }
+            })
+        })
+        .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        let cfg = shared.runtime_config();
+        let cache = kory_router::model_discovery::load_cache(&cfg);
+        for (agent, id) in [("codex", "gpt-6.3-sol"), ("codex@b", "gpt-6.4-sol")] {
+            let candidate = CandidateId::new(agent, id);
+            assert!(
+                shared.scores().row(&candidate).is_some(),
+                "{candidate} scored"
+            );
+            assert!(
+                cfg.model_config(&candidate).is_some(),
+                "{candidate} configured"
+            );
+            assert!(
+                shared
+                    .candidates
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c.id == candidate),
+                "{candidate} is a candidate"
+            );
+            assert!(
+                cache.iter().any(|d| d.agent == agent && d.id == id),
+                "{candidate} cached: {cache:?}"
+            );
+        }
+        Ok(())
+    })
+    .await;
+}

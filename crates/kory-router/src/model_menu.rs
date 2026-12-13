@@ -550,7 +550,7 @@ fn apply_automatic_model(shared: &Arc<Shared>, sid: &str) -> Result<(), AcpError
         s.pin_user_pick = false;
         s.version_request = None;
         s.planner_difficulty = None;
-        refresh_pinned_effort(&shared.runtime_config(), &shared.scores, s);
+        refresh_pinned_effort(&shared.runtime_config(), &shared.scores(), s);
     });
     let _ = persist_runtime_context(shared, sid);
     crate::restoration::checkpoint(shared, sid)?;
@@ -621,7 +621,7 @@ fn apply_candidate_selection(
         if pinned_same {
             s.pending_switch = None;
             s.pin_user_pick = true;
-            refresh_pinned_effort(&shared.runtime_config(), &shared.scores, s);
+            refresh_pinned_effort(&shared.runtime_config(), &shared.scores(), s);
         } else if s.pin.is_some() || s.pinning {
             s.pending_switch = Some(SwitchRequest {
                 target: target.clone(),
@@ -664,7 +664,7 @@ fn apply_effort_level(shared: &Arc<Shared>, sid: &str, level: EffortLevel) -> Re
     let supported = effort_choices_for_session(shared, sid);
     shared.with_session(sid, |s| {
         s.effort_request = (level != EffortLevel::Auto).then_some(level);
-        refresh_pinned_effort(&shared.runtime_config(), &shared.scores, s);
+        refresh_pinned_effort(&shared.runtime_config(), &shared.scores(), s);
     });
     let _ = persist_runtime_context(shared, sid);
     crate::restoration::checkpoint(shared, sid)?;
@@ -973,13 +973,16 @@ fn versions_for_family(agent: &AgentConfig, family: &str) -> Vec<VersionChoice> 
         if !model_fam.eq_ignore_ascii_case(family) {
             continue;
         }
-        let label = match model.version.as_deref().filter(|v| !v.is_empty()) {
+        let mut label = match model.version.as_deref().filter(|v| !v.is_empty()) {
             Some(ver) => format!("{family} {ver}"),
             None => model
                 .display_name
                 .clone()
                 .unwrap_or_else(|| model.id.clone()),
         };
+        if model.provisional.is_some() {
+            label.push_str(" (provisional)");
+        }
         let candidate = CandidateId::new(&agent.name, &model.id);
         choices.push(VersionChoice {
             label,

@@ -651,9 +651,23 @@ async fn probe_target_inner(shared: &Arc<Shared>, key: &ProcessKey) -> ProbeOutc
     };
 
     // 3. Model discovery/validation.
+    let provider = shared
+        .agent_configs()
+        .into_iter()
+        .find(|a| a.name == spec.agent_name)
+        .and_then(|a| crate::accounts::provider(&a).map(|p| (p, a)));
     match spec.selection {
         SelectionKind::SpawnConfig => {
             shared.set_models_routeable(key, spec.models.iter().map(|m| m.id.clone()).collect());
+            if let Some(("kimi", agent)) = &provider {
+                let offered =
+                    find_model_option(probe.config_options.as_deref().unwrap_or_default())
+                        .map(|option| select_values(&option))
+                        .or_else(|| crate::model_discovery::kimi_saved_models(agent));
+                if let Some(offered) = offered {
+                    crate::model_discovery::observe(shared, &spec.agent_name, &offered);
+                }
+            }
         }
         SelectionKind::ConfigOption => {
             let options = probe.config_options.clone().unwrap_or_default();
@@ -680,6 +694,16 @@ async fn probe_target_inner(shared: &Arc<Shared>, key: &ProcessKey) -> ProbeOutc
                     }
                     shared.set_target_model_config_id(key, option.id.clone());
                     shared.set_models_routeable(key, routeable);
+                    match provider.as_ref().map(|(p, _)| *p) {
+                        Some("codex" | "gemini") => {
+                            crate::model_discovery::observe(shared, &spec.agent_name, &values)
+                        }
+                        // Claude's selector lists bare family names, never versions.
+                        Some("claude") => {
+                            crate::model_discovery::spawn_anthropic_read(shared, &spec.agent_name)
+                        }
+                        _ => {}
+                    }
                 }
                 None => {
                     let reason = format!(

@@ -835,6 +835,9 @@ pub async fn execute_subcommand(command: RouterSubcommand) -> anyhow::Result<()>
         }
         RouterSubcommand::CheckConfig { config } => {
             let (_, cfg) = load_selected_config(config.as_deref())?;
+            let scores =
+                crate::candidate::ScoreTable::configured(&cfg).map_err(anyhow::Error::msg)?;
+            let cfg = crate::model_discovery::cached_view(cfg, scores);
             println!("configuration OK: {} agent(s)", cfg.agents.len());
             for id in cfg.declared_candidates() {
                 let manual = if cfg.auto_eligible(&id) {
@@ -846,7 +849,11 @@ pub async fn execute_subcommand(command: RouterSubcommand) -> anyhow::Result<()>
                     Some(version) => format!("  → pinned version {}", version.api_model),
                     None => String::new(),
                 };
-                println!("  candidate: {id}{manual}{pinned}");
+                let provisional = match cfg.model_config(&id).and_then(|m| m.provisional.as_ref()) {
+                    Some(p) => format!("  (provisional: {}'s numbers)", p.inherited_from),
+                    None => String::new(),
+                };
+                println!("  candidate: {id}{manual}{pinned}{provisional}");
             }
             Ok(())
         }

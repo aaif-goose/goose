@@ -1982,7 +1982,7 @@ fn confirmed_wire_effort(
             .or_else(|| body.get("reasoning_effort")),
     }
     .and_then(Value::as_str);
-    let scores = shared.scores.lookup_exact(candidate);
+    let scores = shared.scores().lookup_exact(candidate);
     let resolved = value.and_then(|value| {
         EffortLevel::parse(value)
             .filter(|level| *level != EffortLevel::Auto)
@@ -2364,9 +2364,9 @@ fn turn_scores(
 ) -> crate::candidate::ResolvedScores {
     match shared.runtime_config().resolve_version(candidate, version) {
         Some(v) => shared
-            .scores
+            .scores()
             .lookup_exact(&CandidateId::new(&candidate.agent, &v.api_model)),
-        None => shared.scores.lookup_exact(candidate),
+        None => shared.scores().lookup_exact(candidate),
     }
 }
 
@@ -3534,7 +3534,7 @@ agents:
         let mut session = RouterSession::rehydrated(&cfg, &PersistedSession::default(), Vec::new());
         session.resolved_effort = Some(
             shared
-                .scores
+                .scores()
                 .lookup(&CandidateId::new("mock", "parent"))
                 .resolve_effort(EffortLevel::Max),
         );
@@ -3592,7 +3592,7 @@ agents:
         let mut parent = RouterSession::rehydrated(&cfg, &PersistedSession::default(), Vec::new());
         parent.resolved_effort = Some(
             shared
-                .scores
+                .scores()
                 .lookup(&CandidateId::new("mock", "worker"))
                 .resolve_effort(EffortLevel::Max),
         );

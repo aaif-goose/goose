@@ -147,8 +147,7 @@ pub fn document(path: &Path) -> Result<Value, String> {
 }
 
 pub fn reload(shared: &Shared, path: &Path) -> Result<(), String> {
-    *shared.account_config.lock().unwrap() =
-        Config::load_or_default(path).map_err(|e| e.to_string())?;
+    shared.install_runtime_config(Config::load_or_default(path).map_err(|e| e.to_string())?);
     Ok(())
 }
 

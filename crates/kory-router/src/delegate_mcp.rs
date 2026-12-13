@@ -2066,7 +2066,7 @@ async fn run_delegate_task_inner(
                     candidate_delegate_effort(&shared.cfg.delegation, &candidate, effort);
                 let mut resolution = candidate_effort.map(|level| {
                     shared
-                        .scores
+                        .scores()
                         .lookup_exact(&candidate)
                         .resolve_automatic_effort(level)
                 });

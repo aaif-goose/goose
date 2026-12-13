@@ -315,6 +315,20 @@ pub struct ModelRow {
     /// The row's catalog fields, as written ([`CATALOG_FIELDS`] without `provider`).
     pub catalog: serde_yaml::Mapping,
     pub scores: ResolvedScores,
+    /// Set when this row's quality is borrowed from an older version of its family.
+    pub provisional: Option<Provisional>,
+}
+
+/// Where a provisional row's numbers come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Provisional {
+    /// The older version of the family whose quality, plus [`PROVISIONAL_BUMP`], this row uses.
+    pub inherited_from: String,
+    /// The display name of `inherited_from`, for disclosure.
+    pub inherited_name: String,
+    /// True for a model a provider binary offered that the catalog does not list: it borrows
+    /// the predecessor's settings too. False for a catalogued model with no evidence of its own.
+    pub discovered: bool,
 }
 
 /// Resolved scores for one candidate.
@@ -436,6 +450,9 @@ pub const BUILTIN_PROVIDERS: [(&str, &str); 5] = [
 ];
 pub const QUALITY_MIN: f64 = 0.5;
 pub const QUALITY_MAX: f64 = 3.5;
+/// What a provisional row adds to its predecessor's quality on every task class: marginal next
+/// to one tier (1.0), so it mostly breaks ties against other families.
+pub const PROVISIONAL_BUMP: f64 = 0.05;
 
 /// Convert the benchmark capability scale into the 0..1 value used by utility
 /// and confidence math. Raw scores stay visible for ordering and diagnostics.
@@ -646,13 +663,89 @@ impl ScoreTable {
                         .unwrap_or(QUALITY_MIN)
                         .clamp(QUALITY_MIN, QUALITY_MAX),
                 },
+                provisional: None,
             });
         }
+        score_unscored_from_predecessors(&mut parsed);
         Ok(Self {
             rows: parsed,
             pinned: HashMap::new(),
             aliases: HashMap::new(),
         })
+    }
+
+    /// The newest catalogued row of `provider`'s `family` (discovered rows excluded).
+    pub fn newest_in_family(&self, provider: &str, family: &str) -> Option<&ModelRow> {
+        self.rows
+            .iter()
+            .filter(|row| {
+                row.provisional.as_ref().is_none_or(|p| !p.discovered)
+                    && row.family.as_deref() == Some(family)
+                    && row
+                        .provider
+                        .as_deref()
+                        .map(crate::presets::canonical_provider)
+                        == Some(crate::presets::canonical_provider(provider))
+            })
+            .filter_map(|row| Some((row_version(row)?, row)))
+            .max_by(|a, b| a.0.cmp(&b.0))
+            .map(|(_, row)| row)
+    }
+
+    /// The row for a model `provider` offers that the catalog does not list: the family's newest
+    /// catalogued version with the id, version and display name substituted, its quality raised
+    /// by [`PROVISIONAL_BUMP`], and no evidence, outranks claim or alias of its own. `None` when
+    /// the family has no scored version to inherit from.
+    pub fn provisional_row(
+        &self,
+        provider: &str,
+        family: &str,
+        id: &str,
+        version: &str,
+    ) -> Option<ModelRow> {
+        let base = self.newest_in_family(provider, family)?;
+        if !base.scored {
+            return None;
+        }
+        let base_name = display_name(base);
+        let name = match base.version.as_deref() {
+            Some(old) if base_name.contains(old) => base_name.replacen(old, version, 1),
+            _ => id.to_string(),
+        };
+        let mut row = base.clone();
+        row.id = id.to_string();
+        row.api_model = None;
+        row.version = Some(version.to_string());
+        row.outranks.clear();
+        row.evidence.clear();
+        row.catalog.shift_remove("api_model");
+        row.catalog.insert("id".into(), id.into());
+        row.catalog.insert("version".into(), version.into());
+        row.catalog.insert("display_name".into(), name.into());
+        bump(&mut row.scores);
+        row.provisional = Some(Provisional {
+            inherited_from: base.id.clone(),
+            inherited_name: base_name,
+            discovered: true,
+        });
+        Some(row)
+    }
+
+    /// This table with `row` added (replacing any row with the same id).
+    /// This table without the discovered row for `id`; catalogued rows stay.
+    pub fn without_discovered(&self, id: &str) -> Self {
+        let mut table = self.clone();
+        table.rows.retain(|r| {
+            !(r.answers_to(id) && r.provisional.as_ref().is_some_and(|p| p.discovered))
+        });
+        table
+    }
+
+    pub fn with_row(&self, row: ModelRow) -> Self {
+        let mut table = self.clone();
+        table.rows.retain(|r| !r.answers_to(&row.id));
+        table.rows.push(row);
+        table
     }
 
     /// Every row, in file order.
@@ -683,6 +776,16 @@ impl ScoreTable {
         self
     }
 
+    /// The table a router with `cfg` routes by: its `score_table` file, else the built-in
+    /// catalog, with its pinned versions applied.
+    pub fn configured(cfg: &crate::config::Config) -> Result<Self, String> {
+        let table = match &cfg.score_table {
+            Some(path) => Self::from_file(path)?,
+            None => Self::builtin(),
+        };
+        Ok(table.with_pinned_versions(cfg))
+    }
+
     pub fn from_file(path: &Path) -> Result<Self, String> {
         let yaml = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read score table {}: {e}", path.display()))?;
@@ -707,6 +810,72 @@ impl ScoreTable {
     /// account seat scores as the model it runs.
     pub fn row(&self, id: &CandidateId) -> Option<&ModelRow> {
         self.rows.iter().find(|row| row.answers_to(&id.model))
+    }
+}
+
+/// A row's dotted version as numeric components.
+fn row_version(row: &ModelRow) -> Option<Vec<u32>> {
+    crate::config::parse_model_version(row.version.as_deref()?)
+}
+
+/// A row's display name, else its id.
+pub fn display_name(row: &ModelRow) -> String {
+    row.catalog
+        .get("display_name")
+        .and_then(serde_yaml::Value::as_str)
+        .unwrap_or(&row.id)
+        .to_string()
+}
+
+fn bump(scores: &mut ResolvedScores) {
+    for value in scores.quality.values_mut() {
+        *value = (*value + PROVISIONAL_BUMP).min(QUALITY_MAX);
+    }
+    scores.default_quality = (scores.default_quality + PROVISIONAL_BUMP).min(QUALITY_MAX);
+}
+
+/// A catalogued row with no evidence of its own takes the quality of the next older scored
+/// version of its family plus [`PROVISIONAL_BUMP`] (capped), instead of staying unscored.
+/// Rows are filled oldest first, so a run of unscored versions each builds on the one before.
+/// A family with no scored older version leaves the row unscored. The provider file is never
+/// changed: these numbers exist only in the loaded table.
+fn score_unscored_from_predecessors(rows: &mut [ModelRow]) {
+    let mut order: Vec<usize> = (0..rows.len())
+        .filter(|&i| rows[i].family.is_some() && row_version(&rows[i]).is_some())
+        .collect();
+    order.sort_by_key(|&i| row_version(&rows[i]));
+    for position in 0..order.len() {
+        let index = order[position];
+        if rows[index].scored {
+            continue;
+        }
+        let same_family = |other: &ModelRow| {
+            other.family == rows[index].family && other.provider == rows[index].provider
+        };
+        let Some(base) = order[..position]
+            .iter()
+            .rev()
+            .map(|&i| &rows[i])
+            .find(|other| {
+                other.scored
+                    && same_family(other)
+                    && row_version(other).is_some_and(|v| Some(v) < row_version(&rows[index]))
+            })
+        else {
+            continue;
+        };
+        let mut scores = base.scores.clone();
+        bump(&mut scores);
+        let provisional = Provisional {
+            inherited_from: base.id.clone(),
+            inherited_name: display_name(base),
+            discovered: false,
+        };
+        let row = &mut rows[index];
+        row.scores.quality = scores.quality;
+        row.scores.default_quality = scores.default_quality;
+        row.scored = true;
+        row.provisional = Some(provisional);
     }
 }
 
@@ -847,9 +1016,98 @@ mod tests {
     /// carries evidence of its own, and a row without evidence carries no
     /// scores (it is never handed another model's).
     #[test]
-    fn a_row_is_scored_exactly_when_it_has_evidence_of_its_own() {
+    fn a_row_is_scored_from_its_own_evidence_or_provisionally() {
         for row in ScoreTable::builtin().rows() {
-            assert_eq!(row.scored, !row.evidence.is_empty(), "{}", row.id);
+            assert_eq!(
+                row.provisional.is_some(),
+                row.scored && row.evidence.is_empty(),
+                "{}",
+                row.id
+            );
+        }
+    }
+
+    /// A catalogued version with no evidence of its own takes its predecessor's quality plus the
+    /// bump, capped, and is marked provisional; one with no scored predecessor stays unscored.
+    #[test]
+    fn an_unscored_version_inherits_its_predecessor_plus_the_bump() {
+        let table = ScoreTable::from_yaml(
+            "provider: p\nmodels:\n  f:\n  - { version: 3, id: f-3 }\n  - { version: 2, id: f-2 }\n  - { version: 1, id: f-1, default_quality: 3.48, quality: { BugFix: 2.0 } }\n  g:\n  - { version: 1, id: g-1 }\n",
+        )
+        .unwrap();
+        let row = |id: &str| table.rows().iter().find(|r| r.id == id).unwrap();
+        let two = row("f-2");
+        assert!(two.scored);
+        assert_eq!(two.provisional.as_ref().unwrap().inherited_from, "f-1");
+        assert!(!two.provisional.as_ref().unwrap().discovered);
+        assert!((two.scores.quality(TaskClass::BugFix) - 2.05).abs() < 1e-9);
+        assert_eq!(
+            two.scores.quality(TaskClass::Research),
+            QUALITY_MAX,
+            "capped"
+        );
+        let three = row("f-3");
+        assert_eq!(three.provisional.as_ref().unwrap().inherited_from, "f-2");
+        assert!((three.scores.quality(TaskClass::BugFix) - 2.10).abs() < 1e-9);
+        assert!(!row("g-1").scored && row("g-1").provisional.is_none());
+    }
+
+    /// A scored row without a parseable version is never a predecessor; a parsed older one is.
+    #[test]
+    fn an_unversioned_row_is_never_a_predecessor() {
+        let only = ScoreTable::from_yaml(
+            "provider: p\nmodels:\n  f:\n  - { version: 2, id: f-2 }\n  - { version: x, id: f-x, default_quality: 3.0 }\n",
+        )
+        .unwrap();
+        let row = only.rows().iter().find(|r| r.id == "f-2").unwrap();
+        assert!(!row.scored && row.provisional.is_none());
+        let both = ScoreTable::from_yaml(
+            "provider: p\nmodels:\n  f:\n  - { version: 2, id: f-2 }\n  - { version: x, id: f-x, default_quality: 3.0 }\n  - { version: 1, id: f-1, default_quality: 2.0 }\n",
+        )
+        .unwrap();
+        let row = both.rows().iter().find(|r| r.id == "f-2").unwrap();
+        assert_eq!(row.provisional.as_ref().unwrap().inherited_from, "f-1");
+    }
+
+    /// A scored row at the same version is not a predecessor, in either row order.
+    #[test]
+    fn an_unscored_version_never_inherits_from_its_own_version() {
+        for yaml in [
+            "provider: p\nmodels:\n  f:\n  - { version: 2, id: f-2a }\n  - { version: 2, id: f-2b, default_quality: 3.0 }\n",
+            "provider: p\nmodels:\n  f:\n  - { version: 2, id: f-2b, default_quality: 3.0 }\n  - { version: 2, id: f-2a }\n",
+        ] {
+            let table = ScoreTable::from_yaml(yaml).unwrap();
+            let row = table.rows().iter().find(|r| r.id == "f-2a").unwrap();
+            assert!(!row.scored && row.provisional.is_none(), "{yaml}");
+        }
+    }
+
+    /// GPT-6.3 Astra ships without evidence, so it ranks on 6.2 Astra plus the bump in every
+    /// class rather than on a quality of its own.
+    #[test]
+    fn gpt_6_3_astra_ranks_provisionally_on_6_2_astra() {
+        let table = ScoreTable::builtin();
+        let row = |id: &str| {
+            table
+                .rows()
+                .iter()
+                .find(|r| r.provider.as_deref() == Some("codex") && r.id == id)
+                .unwrap()
+        };
+        let (new, old) = (row("gpt-6.3-astra"), row("gpt-6.2-astra"));
+        assert!(new.evidence.is_empty());
+        assert_eq!(
+            new.provisional.as_ref().unwrap().inherited_from,
+            "gpt-6.2-astra"
+        );
+        for class in TaskClass::ALL {
+            let expected = (old.scores.quality(class) + PROVISIONAL_BUMP).min(QUALITY_MAX);
+            assert!(
+                (new.scores.quality(class) - expected).abs() < 1e-9,
+                "{class:?}: {} vs {expected}",
+                new.scores.quality(class)
+            );
+            assert!(new.scores.quality(class) < QUALITY_MAX, "{class:?}");
         }
     }
 

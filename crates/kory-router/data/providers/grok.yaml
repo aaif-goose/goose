@@ -18,7 +18,8 @@
 #   * `evidence`: its own published results on the benchmarks classifier.yaml
 #     defines, each with its source. `quality` and `default_quality` are
 #     computed from it by scripts/update_models.py and nothing else; a model
-#     with no evidence is unscored and chosen only by an explicit pick.
+#     with no evidence carries no quality here, and the router ranks it on its
+#     family predecessor's quality plus 0.05 until it has its own.
 #   * `outranks` (models it must beat on every task class; `provider/id` for
 #     another provider) and `rank_exception` (why its cost_rank breaks price
 #     order).

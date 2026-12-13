@@ -200,21 +200,35 @@ pub async fn refresh_before_selection(shared: &Arc<Shared>) {
             .and_then(|r| r.as_ref())
             .map(|r| r.generation.clone())
             .or(observed);
-        let result = match &runtime {
+        let (result, listing) = match &runtime {
             Ok(_) => {
                 let env = env
                     .into_iter()
                     .map(|(name, value)| crate::config::EnvVarConfig { name, value })
                     .collect::<Vec<_>>();
-                run_probe_isolated(
+                run_probe_with_output(
                     agent.auth_probe.as_ref().unwrap(),
                     &env,
                     crate::accounts::provider(&agent).is_some(),
                 )
                 .await
             }
-            Err(_) => AuthAvailability::Unknown,
+            Err(_) => (AuthAvailability::Unknown, None),
         };
+        // Grok's probe is `grok models`: its listing is the account's model list.
+        let lists_models = agent
+            .auth_probe
+            .as_ref()
+            .is_some_and(|p| p.args.iter().any(|a| a == "models"));
+        if crate::accounts::provider(&agent) == Some("grok")
+            && lists_models
+            && let Some(listing) = listing
+        {
+            let offered = crate::model_discovery::listed_ids(&listing);
+            if !offered.is_empty() {
+                crate::model_discovery::observe(shared, &agent.name, &offered);
+            }
+        }
         if crate::accounts::provider(&agent).is_some() {
             match result {
                 AuthAvailability::Unauthenticated { .. } => {
@@ -244,14 +258,15 @@ async fn run_probe(
     probe: &AuthProbeConfig,
     env: &[crate::config::EnvVarConfig],
 ) -> AuthAvailability {
-    run_probe_isolated(probe, env, false).await
+    run_probe_with_output(probe, env, false).await.0
 }
 
-async fn run_probe_isolated(
+/// The probe's verdict and, when it succeeded, its standard output.
+async fn run_probe_with_output(
     probe: &AuthProbeConfig,
     env: &[crate::config::EnvVarConfig],
     isolated: bool,
-) -> AuthAvailability {
+) -> (AuthAvailability, Option<String>) {
     let mut cmd = tokio::process::Command::new(&probe.command);
     if isolated
         || env
@@ -271,7 +286,7 @@ async fn run_probe_isolated(
     )
     .await;
     let Ok(Ok(output)) = result else {
-        return AuthAvailability::Unknown;
+        return (AuthAvailability::Unknown, None);
     };
     let text = format!(
         "{}\n{}",
@@ -284,14 +299,20 @@ async fn run_probe_isolated(
         .iter()
         .any(|pattern| text.contains(&pattern.to_lowercase()))
     {
-        return AuthAvailability::Unauthenticated {
-            reason: "provider is not signed in".to_string(),
-        };
+        return (
+            AuthAvailability::Unauthenticated {
+                reason: "provider is not signed in".to_string(),
+            },
+            None,
+        );
     }
     if output.status.success() {
-        return AuthAvailability::Authenticated;
+        return (
+            AuthAvailability::Authenticated,
+            Some(String::from_utf8_lossy(&output.stdout).into_owned()),
+        );
     }
-    AuthAvailability::Unknown
+    (AuthAvailability::Unknown, None)
 }
 
 pub fn error_is_auth_rejection(text: &str) -> bool {

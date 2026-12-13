@@ -436,7 +436,7 @@ pub(crate) async fn fetch_anthropic_usage(token: &str) -> Result<Value, String> 
     serde_json::from_str(&body).map_err(|e| format!("bad usage JSON: {e}"))
 }
 
-async fn curl_with_config(config: &str) -> Result<String, String> {
+pub(crate) async fn curl_with_config(config: &str) -> Result<String, String> {
     use tokio::io::AsyncWriteExt;
     let mut child = tokio::process::Command::new("curl")
         .arg("-K")

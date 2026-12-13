@@ -189,8 +189,9 @@ class Validator:
                 "unscored-models",
                 f"{len(unscored)} model(s) have no evidence of their own and are unscored: "
                 + ", ".join(f"`{key}`" for key in unscored),
-                "an unscored model is chosen only by an explicit pick; record its published "
-                "results under `evidence:` to score it",
+                "the router ranks it on its family predecessor's quality plus 0.05 (one with no "
+                "scored predecessor only by an explicit pick); record its published results "
+                "under `evidence:` to score it",
             )
 
     # -- quality ----------------------------------------------------------

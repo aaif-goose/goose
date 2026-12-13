@@ -66,12 +66,45 @@ pub fn status(config: &crate::config::Config) -> Value {
         .and_then(|path| crate::project_config::read(path).ok().flatten())
         .map(|raw| crate::config_admin::revision(raw.as_bytes()));
     let mut status = serde_json::json!({"revision":revision,"accounts":accounts});
+    // Models routed on borrowed numbers (absent when none).
+    let provisional = provisional_models(config);
+    if !provisional.is_empty() {
+        status["provisionalModels"] = provisional.into();
+    }
     // MCP servers the router has signed in to (absent until the first one).
     let mcp = crate::mcp_oauth::status_json(&crate::mcp_oauth::store_root());
     if !mcp.is_empty() {
         status["mcpServers"] = mcp.into();
     }
     status
+}
+
+/// Every model this configuration routes on an older version's numbers: catalogued models with
+/// no evidence of their own, and models a provider binary offered that the catalog lacks (the
+/// discovery cache a router wrote beside the state DB).
+fn provisional_models(config: &crate::config::Config) -> Vec<Value> {
+    let Ok(scores) = crate::candidate::ScoreTable::configured(config) else {
+        return Vec::new();
+    };
+    let config = crate::model_discovery::cached_view(config.clone(), scores);
+    config
+        .agents
+        .iter()
+        .filter(|a| crate::accounts::registered(a))
+        .flat_map(|agent| {
+            agent.models.iter().filter_map(move |model| {
+                let provisional = model.provisional.as_ref()?;
+                Some(serde_json::json!({
+                    "account": agent.name,
+                    "model": model.id,
+                    "displayName": model.display_name,
+                    "inheritedFrom": provisional.inherited_from,
+                    "source": if provisional.discovered { "discovered" } else { "catalog" },
+                    "autoRouted": model.auto_eligible,
+                }))
+            })
+        })
+        .collect()
 }
 
 fn routing_status(
