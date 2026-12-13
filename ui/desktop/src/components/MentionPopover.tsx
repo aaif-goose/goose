@@ -142,11 +142,6 @@ const fuzzyMatch = (pattern: string, text: string): { score: number; matches: nu
     // Less penalty for longer strings to allow nested files to rank well
     score -= text.length * 0.05;
 
-    // Large enough to outrank the depth bonus (up to +50) a shallow partial match can get.
-    if (textLower === patternLower) {
-      score += 100;
-    }
-
     // Bonus for exact substring matches
     if (textLower.includes(patternLower)) {
       score += 20;
@@ -462,6 +457,11 @@ const MentionPopover = forwardRef<
           });
       }
 
+      const queryLower = query.toLowerCase();
+      const isExactPathNameMatch = (item: DisplayItem) =>
+        (item.itemType === 'File' || item.itemType === 'Directory') &&
+        item.name.toLowerCase() === queryLower;
+
       return items
         .map((file) => {
           const matches = [
@@ -491,7 +491,9 @@ const MentionPopover = forwardRef<
         })
         .filter((file) => file.matchScore > 0)
         .sort((a, b) => {
-          // Sort by score first, then prefer items over directories, then alphabetically
+          // Exact file/folder name first, then score, then items over directories, then alphabetically
+          const exactDiff = Number(isExactPathNameMatch(b)) - Number(isExactPathNameMatch(a));
+          if (exactDiff !== 0) return exactDiff;
           const scoreDiff = b.matchScore - a.matchScore;
           if (Math.abs(scoreDiff) >= 1) return scoreDiff;
           const typeComparison = compareByType(a, b);
