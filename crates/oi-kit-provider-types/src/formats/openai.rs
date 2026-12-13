@@ -1352,7 +1352,7 @@ fn merge_tool_call_delta(calls: &mut ToolCallData, delta: &DeltaToolCall) -> any
         },
         // A fragment that carries nothing can't be misattributed, so it is skipped as before.
         (None, None)
-            if delta.function.name.is_none()
+            if delta.function.name.as_deref().is_none_or(str::is_empty)
                 && delta.function.arguments.is_empty()
                 && delta.extra.as_ref().is_none_or(|extra| extra.is_empty()) =>
         {
@@ -5945,6 +5945,8 @@ data: [DONE]"#;
             r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_a","type":"function","function":{"name":"search","arguments":"{\"query\":\"rust\"}"}}]},"finish_reason":null}]}"#,
             "\n",
             r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_b","type":"function","function":{"name":"write","arguments":"{\"path\":\"/tmp/a.md\"}"}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"function":{"name":"","arguments":""}}]},"finish_reason":null}]}"#,
             "\n",
             r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":""}}]},"finish_reason":"tool_calls"}]}"#,
             "\n",
