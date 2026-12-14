@@ -33,7 +33,7 @@ use oi_kit_providers::http_status::{extract_retry_after, read_error_body};
 use oi_kit_providers::request_log::{start_log, LoggerHandleExt};
 use rmcp::model::Tool;
 
-pub(super) const GCP_VERTEX_AI_PROVIDER_NAME: &str = "gcp_vertex_ai";
+const GCP_VERTEX_AI_PROVIDER_NAME: &str = "gcp_vertex_ai";
 const GCP_VERTEX_AI_CATALOG_PROVIDER_ID: &str = "google-vertex";
 /// Base URL for GCP Vertex AI documentation
 const GCP_VERTEX_AI_DOC_URL: &str = "https://cloud.google.com/vertex-ai";
@@ -626,7 +626,7 @@ impl oi_kit_providers::base::ProviderDescriptor for GcpVertexAIProvider {
     }
 }
 
-pub(super) fn has_route(id: &str) -> bool {
+fn has_route(id: &str) -> bool {
     RequestContext::new(id).is_ok()
 }
 

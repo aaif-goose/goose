@@ -309,18 +309,13 @@ impl ProviderInventoryService {
             .read()
             .unwrap_or_else(|poisoned| recover_poisoned_read(poisoned, "refreshing_keys"))
             .contains(&descriptor.identity.inventory_key);
-        let mut models = inventory_models_from_snapshot(
+        let models = inventory_models_from_snapshot(
             snapshot.as_ref(),
             &descriptor.catalog_provider_id,
             &descriptor.configured_models,
             descriptor.supports_refresh,
             descriptor.toolshim,
         );
-
-        // Catalog fallback bypasses discovery, including Vertex's route validation.
-        if descriptor.provider_id == super::gcpvertexai::GCP_VERTEX_AI_PROVIDER_NAME {
-            models.retain(|model| super::gcpvertexai::has_route(&model.id));
-        }
 
         let suggested_model = if descriptor.provider_managed_model.is_none() && !models.is_empty() {
             let available: HashSet<_> = models.iter().map(|model| model.id.as_str()).collect();
