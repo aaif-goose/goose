@@ -33,7 +33,7 @@ use oi_kit_providers::http_status::{extract_retry_after, read_error_body};
 use oi_kit_providers::request_log::{start_log, LoggerHandleExt};
 use rmcp::model::Tool;
 
-pub(super) const GCP_VERTEX_AI_PROVIDER_NAME: &str = "gcp_vertex_ai";
+const GCP_VERTEX_AI_PROVIDER_NAME: &str = "gcp_vertex_ai";
 const GCP_VERTEX_AI_CATALOG_PROVIDER_ID: &str = "google-vertex";
 /// Base URL for GCP Vertex AI documentation
 const GCP_VERTEX_AI_DOC_URL: &str = "https://cloud.google.com/vertex-ai";
@@ -48,10 +48,6 @@ const DEFAULT_MAX_RETRY_INTERVAL_MS: u64 = 320_000;
 /// Status code for Anthropic's API overloaded error (529)
 static STATUS_API_OVERLOADED: Lazy<StatusCode> =
     Lazy::new(|| StatusCode::from_u16(529).expect("Valid status code 529 for API_OVERLOADED"));
-
-pub(super) fn supports_model(id: &str) -> bool {
-    RequestContext::new(id).is_ok()
-}
 
 fn rate_limit_error_message(response_text: &str) -> String {
     let cite = "See https://cloud.google.com/vertex-ai/generative-ai/docs/error-code-429";
@@ -633,6 +629,10 @@ impl oi_kit_providers::base::ProviderDescriptor for GcpVertexAIProvider {
 impl ProviderDef for GcpVertexAIProvider {
     type Provider = Self;
 
+    fn supports_model(id: &str) -> bool {
+        RequestContext::new(id).is_ok()
+    }
+
     fn from_env(
         _extensions: Vec<crate::config::ExtensionConfig>,
         tls_config: Option<crate::providers::api_client::TlsConfig>,
@@ -705,7 +705,7 @@ impl Provider for GcpVertexAIProvider {
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
         let mut models =
             oi_kit_providers::canonical::catalog_model_names(self.catalog_provider_id());
-        models.retain(|id| supports_model(id));
+        models.retain(|id| Self::supports_model(id));
         let filtered = self.filter_by_org_policy(models).await;
         Ok(filtered)
     }

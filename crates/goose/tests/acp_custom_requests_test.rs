@@ -1106,7 +1106,7 @@ fn test_custom_provider_inventory_includes_metadata() {
 
         assert!(openai.get("providerName").is_some(), "missing providerName");
         assert!(openai.get("description").is_some(), "missing description");
-        assert!(openai.get("defaultModel").is_some(), "missing defaultModel");
+        assert!(openai.get("providerManagedModel").is_none());
         assert!(openai.get("providerType").is_some(), "missing providerType");
         assert!(openai.get("configKeys").is_some(), "missing configKeys");
         assert!(openai.get("setupSteps").is_some(), "missing setupSteps");

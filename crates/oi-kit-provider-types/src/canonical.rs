@@ -38,7 +38,7 @@ pub fn catalog_model_names(catalog_provider_id: &str) -> Vec<String> {
 }
 
 fn model_names_from_catalog(registry: &CanonicalModelRegistry, provider: &str) -> Vec<String> {
-    sorted_wire_names(registry.get_all_models_for_provider(provider))
+    sorted_wire_names(registry.provider_models(provider).collect())
 }
 
 pub(crate) fn is_chat_recommendation(
@@ -63,9 +63,34 @@ pub fn recommended_models_from_catalog(provider: &str, toolshim: bool) -> Vec<St
     let Ok(registry) = CanonicalModelRegistry::bundled() else {
         return vec![];
     };
-    let mut models = registry.get_all_models_for_provider(provider);
-    models.retain(|model| is_chat_recommendation(provider, &model.id, Some(model), toolshim));
-    sorted_wire_names(models)
+    sorted_wire_names(
+        registry
+            .provider_models(provider)
+            .filter(|model| is_chat_recommendation(provider, &model.id, Some(model), toolshim))
+            .collect(),
+    )
+}
+
+/// Prefer general-purpose text generation for setup, without hiding specialized models from search.
+pub fn setup_suggestions(
+    provider: &str,
+    toolshim: bool,
+    available: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let Ok(registry) = CanonicalModelRegistry::bundled() else {
+        return vec![];
+    };
+    let mut names = sorted_wire_names(
+        registry
+            .provider_models(provider)
+            .filter(|model| is_chat_recommendation(provider, &model.id, Some(model), toolshim))
+            .filter(|model| model.modalities.output == [Modality::Text])
+            .filter(|model| !model.id.contains("healthcare"))
+            .collect(),
+    );
+    drop(registry);
+    names.retain(|id| available(id));
+    names
 }
 
 /// Newest compatible catalog entry for a setup prompt, never a runtime fallback.
@@ -74,12 +99,12 @@ pub fn default_model_suggestion(
     toolshim: bool,
     available: impl Fn(&str) -> bool,
 ) -> Option<String> {
-    recommended_models_from_catalog(provider, toolshim)
+    setup_suggestions(provider, toolshim, available)
         .into_iter()
-        .find(|id| available(id))
+        .next()
 }
 
-fn sorted_wire_names(mut models: Vec<CanonicalModel>) -> Vec<String> {
+fn sorted_wire_names(mut models: Vec<&CanonicalModel>) -> Vec<String> {
     models.sort_by(|a, b| {
         b.release_date
             .cmp(&a.release_date)

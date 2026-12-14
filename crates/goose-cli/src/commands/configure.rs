@@ -598,17 +598,12 @@ fn select_model_from_list(
     toolshim: bool,
 ) -> anyhow::Result<String> {
     const MAX_MODELS: usize = 10;
-    // Smart model selection:
-    // If we have more than MAX_MODELS models, show the recommended models with additional search option.
-    // Otherwise, show all models without search.
+    let available: std::collections::HashSet<_> = models.iter().map(String::as_str).collect();
+    let suggestions = goose::providers::canonical::setup_suggestions(catalog_id, toolshim, |id| {
+        available.contains(id)
+    });
     if models.len() > MAX_MODELS {
-        let recommended_models: Vec<String> =
-            goose::providers::canonical::recommended_models_from_catalog(catalog_id, toolshim)
-                .into_iter()
-                .filter(|name| models.contains(name))
-                .take(MAX_MODELS)
-                .collect();
-
+        let recommended_models = &suggestions[..suggestions.len().min(MAX_MODELS)];
         if let Some(suggestion) = recommended_models.first() {
             let mut model_items: Vec<(String, String, &str)> = recommended_models
                 .iter()
@@ -647,11 +642,7 @@ fn select_model_from_list(
             interactive_model_search(models, None)
         }
     } else {
-        let suggestion =
-            goose::providers::canonical::default_model_suggestion(catalog_id, toolshim, |id| {
-                models.iter().any(|model| model == id)
-            });
-        let suggestion = suggestion.as_deref();
+        let suggestion = suggestions.first().map(String::as_str);
         let mut model_items: Vec<(String, String, &str)> =
             models.iter().map(|m| (m.clone(), m.clone(), "")).collect();
 

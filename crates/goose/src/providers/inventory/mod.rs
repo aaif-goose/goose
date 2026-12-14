@@ -282,6 +282,7 @@ struct ProviderDescriptor {
     toolshim: bool,
     catalog_provider_id: String,
     configured_models: Vec<ModelInfo>,
+    supports_model: fn(&str) -> bool,
 }
 
 impl ProviderInventoryService {
@@ -317,15 +318,14 @@ impl ProviderInventoryService {
             descriptor.toolshim,
         );
 
-        if descriptor.provider_id == super::gcpvertexai::GCP_VERTEX_AI_PROVIDER_NAME {
-            models.retain(|model| super::gcpvertexai::supports_model(&model.id));
-        }
+        models.retain(|model| (descriptor.supports_model)(&model.id));
 
         let suggested_model = if descriptor.provider_managed_model.is_none() && !models.is_empty() {
+            let available: HashSet<_> = models.iter().map(|model| model.id.as_str()).collect();
             super::canonical::default_model_suggestion(
                 &descriptor.catalog_provider_id,
                 descriptor.toolshim,
-                |id| models.iter().any(|model| model.id == id),
+                |id| available.contains(id),
             )
         } else {
             None
@@ -777,6 +777,7 @@ impl ProviderInventoryService {
             toolshim: entry.toolshim_enabled(crate::model_config::global_toolshim()),
             catalog_provider_id: entry.catalog_provider_id().to_string(),
             configured_models: entry.configured_model_list().to_vec(),
+            supports_model: entry.supports_model,
         }))
     }
 
