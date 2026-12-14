@@ -82,9 +82,11 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                         let cx_clone = cx.clone();
                         cx.spawn(async move {
                             let session_id = req.session_id.0.to_string();
+                            let config = connection.lock_config(&session_id).await;
                             match connection.on_load_session(&cx_clone, req).await {
                                 Ok(response) => {
                                     responder.respond(response)?;
+                                    drop(config);
                                     let session_setup =
                                         connection.prepare_session_setup_by_id(&session_id).await;
                                     if let Err(error) = session_setup.and_then(
@@ -164,6 +166,7 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                             };
                             let session_id = req.session_id.clone();
                             let config_id = req.config_id.0.to_string();
+                            let config = connection.lock_config(&session_id.0).await;
                             match config_id.as_ref() {
                                 "provider" => {
                                     Config::global().invalidate_secrets_cache();
@@ -213,12 +216,14 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                             };
                             cx.send_notification(notification)?;
                             responder.respond(SetSessionConfigOptionResponse::new(config_options))?;
+                            drop(config);
 
                             if config_id == "provider" {
                                 if let Ok(plan) = connection.provider_inventory.plan_refresh_jobs(&[value_id.0.to_string()]).await {
                                     let jobs = connection.spawn_provider_inventory_refresh_jobs(&plan);
                                     if !jobs.is_empty() {
                                         futures::future::join_all(jobs).await;
+                                        let _config = connection.lock_config(&session_id.0).await;
                                         if let Ok((update, _)) = connection.build_config_update(&session_id).await {
                                             let _ = cx.send_notification(update);
                                         }
@@ -241,6 +246,7 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                             let cx = cx_spawn;
                             let session_id = req.session_id.clone();
                             let mode_id = req.mode_id.clone();
+                            let _config = connection.lock_config(&session_id.0).await;
                             match connection.on_set_mode(&session_id.0, &mode_id.0).await {
                                 Ok(resp) => {
                                     // Notify before responding so clients see the mode update before block_task unblocks.
@@ -297,6 +303,7 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                     let cx = cx.clone();
                     |req: CloseSessionRequest, responder: Responder<CloseSessionResponse>| async move {
                         cx.spawn(async move {
+                            let _config = connection.lock_config(&req.session_id.0).await;
                             match connection.on_close_session(&req.session_id.0).await {
                                 Ok(response) => responder.respond(response)?,
                                 Err(e) => responder.respond_with_error(e)?,

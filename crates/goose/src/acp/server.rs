@@ -317,6 +317,7 @@ pub struct AcpConnection {
     live_voice: Arc<LiveVoiceService>,
     closed_session_ids: Arc<Mutex<HashSet<String>>>,
     pending_providers: Mutex<HashMap<String, String>>,
+    config_locks: Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
     services: Arc<StateMachineServices>,
     provider_factory: AcpProviderFactory,
     builtin_selection: AcpBuiltinSelection,
@@ -1022,6 +1023,7 @@ impl AcpConnection {
             live_voice: options.live_voice,
             closed_session_ids: Arc::new(Mutex::new(HashSet::new())),
             pending_providers: Mutex::new(HashMap::new()),
+            config_locks: Mutex::default(),
             services,
             provider_factory: options.provider_factory,
             builtin_selection: options.builtin_selection,
@@ -1258,6 +1260,7 @@ impl AcpConnection {
                 let Some(services) = services.upgrade() else {
                     break;
                 };
+                let _config = services.lock_config(&session_id).await;
                 if services
                     .closed_session_ids
                     .lock()
@@ -2283,9 +2286,12 @@ impl AcpConnection {
         let run_id = format!("run_{}", Uuid::new_v4());
         let cancel_token = CancellationToken::new();
 
-        self.open_session(&session_id).await?;
-        self.start_active_run(&session_id, run_id.clone(), cancel_token.clone())
-            .await?;
+        {
+            let _config = self.lock_config(&session_id).await;
+            self.open_session(&session_id).await?;
+            self.start_active_run(&session_id, run_id.clone(), cancel_token.clone())
+                .await?;
+        }
 
         // Frees the run if this future is dropped mid-prompt (e.g. the roaming
         // connection carrying it is revoked or lost); a normal completion's
@@ -2424,6 +2430,22 @@ impl AcpConnection {
         }
 
         Ok(())
+    }
+
+    // Keep each change and its published snapshot together, but never hold the
+    // session lock while discovering models or running a turn.
+    async fn lock_config(&self, session_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.config_locks.lock().await;
+            locks.retain(|_, lock| lock.strong_count() != 0);
+            let slot = locks.entry(session_id.to_owned()).or_default();
+            slot.upgrade().unwrap_or_else(|| {
+                let lock = Arc::new(Mutex::new(()));
+                *slot = Arc::downgrade(&lock);
+                lock
+            })
+        };
+        lock.lock_owned().await
     }
 
     async fn require_selected_model(
