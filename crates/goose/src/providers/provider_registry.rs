@@ -37,6 +37,7 @@ pub struct ProviderEntry {
     toolshim: bool,
     session_bound: bool,
     runs_own_tool_loop: bool,
+    has_custom_config_check: bool,
 }
 
 impl ProviderEntry {
@@ -74,6 +75,28 @@ impl ProviderEntry {
 
     pub fn inventory_configured(&self) -> bool {
         (self.inventory_configured)()
+    }
+
+    pub(crate) fn is_configured(&self, available: bool) -> bool {
+        let config = crate::config::Config::global();
+        let name = &self.metadata.name;
+        if self.metadata.setup.as_ref().is_some_and(|setup| setup.acp) {
+            return crate::config::provider_is_set_up(config, name);
+        }
+        if !available {
+            return false;
+        }
+        if let Some(entry) = crate::config::get_provider_entry(config, name) {
+            return entry.enabled && entry.configured;
+        }
+        // Older installs saved credentials without a setup entry. Defaults alone aren't evidence of setup.
+        crate::config::get_active_provider(config).as_ref() == Some(name)
+            || self.has_custom_config_check
+            || self
+                .metadata
+                .config_keys
+                .iter()
+                .any(|key| key.required && key.default.is_none())
     }
 
     pub(crate) fn toolshim_enabled(&self, fallback: bool) -> bool {
@@ -158,6 +181,9 @@ impl ProviderRegistry {
             .catalog_provider_id
             .clone()
             .unwrap_or_else(|| name.clone());
+        let has_custom_config_check = inventory_registration
+            .as_ref()
+            .is_some_and(|r| r.configured.is_some());
         let inventory = InventoryResolvers::for_metadata(&metadata, inventory_registration);
 
         self.entries.insert(
@@ -179,6 +205,7 @@ impl ProviderRegistry {
                     })
                 }),
                 inventory_identity: inventory.identity,
+                has_custom_config_check,
                 inventory_configured: inventory.configured,
                 cleanup: None,
                 provider_type: ProviderType::Builtin,
@@ -338,6 +365,7 @@ impl ProviderRegistry {
                     })
                 }),
                 inventory_identity: Arc::new(inventory_identity),
+                has_custom_config_check: inventory_configured.is_some(),
                 inventory_configured: inventory_configured.unwrap_or(default_inventory_configured),
                 cleanup: None,
                 provider_type,

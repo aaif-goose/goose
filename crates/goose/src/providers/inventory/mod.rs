@@ -308,13 +308,17 @@ impl ProviderInventoryService {
             .read()
             .unwrap_or_else(|poisoned| recover_poisoned_read(poisoned, "refreshing_keys"))
             .contains(&descriptor.identity.inventory_key);
-        let models = inventory_models_from_snapshot(
+        let mut models = inventory_models_from_snapshot(
             snapshot.as_ref(),
             &descriptor.catalog_provider_id,
             &descriptor.configured_models,
             descriptor.supports_refresh,
             descriptor.toolshim,
         );
+
+        if descriptor.provider_id == super::gcpvertexai::GCP_VERTEX_AI_PROVIDER_NAME {
+            models.retain(|model| super::gcpvertexai::supports_model(&model.id));
+        }
 
         Ok(Some(ProviderInventoryEntry {
             provider_id: descriptor.provider_id,
@@ -728,8 +732,7 @@ impl ProviderInventoryService {
         };
         let metadata = entry.metadata().clone();
         let available = entry.inventory_configured();
-        let configured = crate::config::provider_is_set_up(Config::global(), provider_id)
-            && (available || metadata.setup.as_ref().is_some_and(|setup| setup.acp));
+        let configured = entry.is_configured(available);
         let identity = if configured {
             entry
                 .inventory_identity()

@@ -815,19 +815,11 @@ impl AcpConnection {
     pub(super) async fn provider_config_status(provider_id: String) -> ProviderConfigStatusDto {
         let is_configured = match crate::providers::get_from_registry(&provider_id).await {
             Ok(entry) => {
-                let set_up = crate::config::provider_is_set_up(Config::global(), &provider_id);
-                let acp = entry
-                    .metadata()
-                    .setup
-                    .as_ref()
-                    .is_some_and(|setup| setup.acp);
-                if !set_up || acp {
-                    return ProviderConfigStatusDto {
-                        provider_id,
-                        is_configured: set_up,
-                    };
-                }
-                match tokio::task::spawn_blocking(move || entry.inventory_configured()).await {
+                match tokio::task::spawn_blocking(move || {
+                    entry.is_configured(entry.inventory_configured())
+                })
+                .await
+                {
                     Ok(is_configured) => is_configured,
                     Err(error) => {
                         warn!(

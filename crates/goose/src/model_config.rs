@@ -1,7 +1,6 @@
 use crate::config::{Config, ConfigError};
 use crate::conversation::message::Message;
 use crate::providers::base::Provider;
-use crate::providers::get_from_registry;
 use crate::recipe::Settings;
 use anyhow::{anyhow, Result};
 use oi_kit_providers::conversation::token_usage::ProviderUsage;
@@ -30,28 +29,22 @@ pub async fn resolve_provider_and_model_config(
         .and_then(|s| s.goose_provider.clone())
         .or(requested_provider);
 
-    let (provider, model) = match explicit_provider {
-        Some(provider) => {
-            let model = match recipe_model {
-                Some(model) => model,
-                None => get_from_registry(&provider)
-                    .await?
-                    .metadata()
-                    .default_model
-                    .clone(),
-            };
-            (provider, model)
-        }
-        None => {
-            let provider = config.get_goose_provider()?;
-            let model = match recipe_model {
-                Some(model) => model,
-                None => config.get_goose_model()?,
-            };
-            (provider, model)
-        }
-    };
-
+    let active_provider = crate::config::get_active_provider(config);
+    let provider = explicit_provider
+        .or_else(|| active_provider.clone())
+        .ok_or_else(|| ConfigError::NotFound("GOOSE_PROVIDER".to_string()))?;
+    let model = recipe_model
+        .or_else(|| {
+            if active_provider.as_ref() == Some(&provider) {
+                crate::config::get_active_model(config)
+            } else {
+                crate::config::get_provider_entry(config, &provider).map(|entry| entry.model)
+            }
+        })
+        .filter(|model| !model.trim().is_empty())
+        .ok_or_else(|| {
+            anyhow!("No model configured for {provider}; specify goose_model in the recipe")
+        })?;
     let mut model_config = model_config_from_user_config(&provider, &model)?;
     if let Some(temperature) = recipe_settings.and_then(|s| s.temperature) {
         model_config = model_config.with_temperature(Some(temperature));
