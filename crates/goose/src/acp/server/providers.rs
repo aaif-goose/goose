@@ -537,7 +537,7 @@ impl AcpConnection {
             .internal_err_ctx("Failed to initialize provider")?;
         let discovered = oi_kit_providers::base::with_catalog_fallback(
             provider.fetch_supported_models().await,
-            || oi_kit_providers::canonical::catalog_model_names(provider.catalog_provider_id()),
+            || provider.fallback_model_names(),
         );
         let models = match discovered {
             Ok(models) => models,

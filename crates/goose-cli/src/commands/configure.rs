@@ -688,10 +688,7 @@ async fn prompt_provider_model(
     })
     .await;
     let models_res = oi_kit_providers::base::with_catalog_fallback(models_res, || {
-        goose::providers::canonical::recommended_models_from_catalog(
-            temp_provider.catalog_provider_id(),
-            toolshim,
-        )
+        temp_provider.fallback_chat_models(toolshim)
     });
 
     spin.stop(style("Model fetch complete").green());
@@ -710,17 +707,7 @@ async fn prompt_provider_model(
             if let Err(error) = result {
                 cliclack::log::warning(format!("Could not fetch models: {error}"))?;
             }
-            let saved_model = std::env::var("GOOSE_MODEL")
-                .ok()
-                .filter(|_| {
-                    goose::config::get_active_provider(config).as_deref() == Some(provider_name)
-                })
-                .filter(|model| !model.trim().is_empty())
-                .or_else(|| {
-                    goose::config::get_provider_entry(config, provider_name)
-                        .map(|entry| entry.model)
-                        .filter(|model| !model.trim().is_empty())
-                });
+            let saved_model = goose::config::configured_model_for_provider(config, provider_name);
             let placeholder = goose::providers::canonical::default_model_suggestion(
                 temp_provider.catalog_provider_id(),
                 toolshim,

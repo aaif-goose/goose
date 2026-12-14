@@ -425,7 +425,27 @@ pub fn catalog_model_info(catalog_provider_id: &str) -> Vec<ModelInfo> {
         .collect()
 }
 
-/// Use catalog models if discovery fails, without masking credential errors or a successful empty list.
+fn configured_names(models: &[ModelInfo]) -> Vec<String> {
+    models.iter().map(|m| m.name.clone()).collect()
+}
+
+/// A successful inventory (even an empty one) outranks user declarations and the catalog.
+pub fn resolve_model_inventory<T>(
+    discovered: Option<Vec<T>>,
+    configured: &[ModelInfo],
+    from_config: impl FnOnce(&[ModelInfo]) -> Vec<T>,
+    from_catalog: impl FnOnce() -> Vec<T>,
+) -> Vec<T> {
+    discovered.unwrap_or_else(|| {
+        if configured.is_empty() {
+            from_catalog()
+        } else {
+            from_config(configured)
+        }
+    })
+}
+
+/// Keep authentication errors visible rather than treating them as unsupported discovery.
 pub fn with_catalog_fallback<T>(
     discovered: Result<Vec<T>, ProviderError>,
     fallback: impl FnOnce() -> Vec<T>,
@@ -599,8 +619,24 @@ pub trait Provider: MaybeSend + MaybeSync {
         RetryConfig::default()
     }
 
+    fn configured_models(&self) -> &[ModelInfo] {
+        &[]
+    }
+
+    fn fallback_model_names(&self) -> Vec<String> {
+        resolve_model_inventory(None, self.configured_models(), configured_names, || {
+            catalog_model_names(self.catalog_provider_id())
+        })
+    }
+
+    fn fallback_chat_models(&self, toolshim: bool) -> Vec<String> {
+        resolve_model_inventory(None, self.configured_models(), configured_names, || {
+            crate::canonical::recommended_models_from_catalog(self.catalog_provider_id(), toolshim)
+        })
+    }
+
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        Ok(catalog_model_names(self.catalog_provider_id()))
+        Ok(self.fallback_model_names())
     }
 
     async fn fetch_supported_model_info(&self) -> Result<Vec<ModelInfo>, ProviderError> {

@@ -391,12 +391,13 @@ impl Provider for AnthropicProvider {
             .await
     }
 
+    fn configured_models(&self) -> &[ModelInfo] {
+        self.custom_models.as_deref().unwrap_or_default()
+    }
+
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
         if self.dynamic_models == Some(false) {
-            return Ok(match &self.custom_models {
-                Some(models) => models.iter().map(|model| model.name.clone()).collect(),
-                None => crate::canonical::catalog_model_names(self.catalog_provider_id()),
-            });
+            return Ok(self.fallback_model_names());
         }
         self.fetch_models_from_api().await
     }
@@ -703,7 +704,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_supported_models_uses_catalog_when_endpoint_returns_non_json() {
+    async fn configured_models_precede_catalog_when_endpoint_returns_non_json() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -719,12 +720,9 @@ mod tests {
         provider.catalog_provider_id = Some("anthropic".into());
         let found = provider.fetch_supported_models().await;
         assert!(matches!(found, Err(ProviderError::EndpointNotFound(_))));
-        let models = crate::base::with_catalog_fallback(found, || {
-            crate::canonical::catalog_model_names(provider.catalog_provider_id())
-        })
-        .unwrap();
-        assert!(!models.is_empty());
-        assert!(!models.iter().any(|model| model == "manual-model"));
+        let models =
+            crate::base::with_catalog_fallback(found, || provider.fallback_model_names()).unwrap();
+        assert_eq!(models, ["manual-model"]);
     }
 
     #[tokio::test]

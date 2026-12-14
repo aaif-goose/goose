@@ -1196,16 +1196,19 @@ fn inventory_models_from_snapshot(
     supports_refresh: bool,
     toolshim: bool,
 ) -> Vec<InventoryModel> {
-    if let Some(snapshot) =
-        snapshot.filter(|snapshot| supports_refresh && snapshot.last_updated_at.is_some())
-    {
-        return snapshot.models.clone();
-    }
-    if !configured_models.is_empty() {
-        return configured_models_to_inventory(catalog_provider_id, configured_models);
-    }
-    let names = super::canonical::recommended_models_from_catalog(catalog_provider_id, toolshim);
-    enrich_model_ids_with_canonical(catalog_provider_id, &names)
+    let cached = snapshot
+        .filter(|snapshot| supports_refresh && snapshot.last_updated_at.is_some())
+        .map(|snapshot| snapshot.models.clone());
+    super::base::resolve_model_inventory(
+        cached,
+        configured_models,
+        |models| configured_models_to_inventory(catalog_provider_id, models),
+        || {
+            let names =
+                super::canonical::recommended_models_from_catalog(catalog_provider_id, toolshim);
+            enrich_model_ids_with_canonical(catalog_provider_id, &names)
+        },
+    )
 }
 
 fn enriched_model(

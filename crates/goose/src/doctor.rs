@@ -238,22 +238,14 @@ async fn try_other_providers(
             Ok(p) => p,
             Err(_) => continue,
         };
-        let model_name = crate::config::get_provider_entry(Config::global(), &meta.name)
-            .map(|entry| entry.model)
-            .filter(|model| !model.is_empty())
-            .or_else(|| (!meta.default_model.is_empty()).then(|| meta.default_model.clone()));
+        let model_name = crate::config::configured_model_for_provider(Config::global(), &meta.name);
         let model_name = match model_name {
             Some(model) => model,
             None => {
                 let toolshim = crate::model_config::global_toolshim();
                 let models = oi_kit_providers::base::with_catalog_fallback(
                     provider.fetch_recommended_models(toolshim).await,
-                    || {
-                        providers::canonical::recommended_models_from_catalog(
-                            entry.catalog_provider_id(),
-                            toolshim,
-                        )
-                    },
+                    || provider.fallback_chat_models(toolshim),
                 );
                 let Some(model) = models.ok().and_then(|models| models.into_iter().next()) else {
                     continue;

@@ -797,7 +797,18 @@ impl ProviderHandle {
         let models = run_on_runtime(async move {
             oi_kit_providers::base::with_catalog_fallback(
                 provider.fetch_supported_model_info().await,
-                || oi_kit_providers::base::catalog_model_info(provider.catalog_provider_id()),
+                || {
+                    oi_kit_providers::base::resolve_model_inventory(
+                        None,
+                        provider.configured_models(),
+                        |models| models.to_vec(),
+                        || {
+                            oi_kit_providers::base::catalog_model_info(
+                                provider.catalog_provider_id(),
+                            )
+                        },
+                    )
+                },
             )
         })
         .await??;

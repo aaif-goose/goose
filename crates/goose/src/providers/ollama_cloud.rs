@@ -181,14 +181,13 @@ impl Provider for OllamaCloudProvider {
         self.inner.retry_config()
     }
 
+    fn configured_models(&self) -> &[ModelInfo] {
+        self.custom_models.as_deref().unwrap_or_default()
+    }
+
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
         if self.dynamic_models == Some(false) {
-            return Ok(match &self.custom_models {
-                Some(models) => models.iter().map(|model| model.name.clone()).collect(),
-                None => {
-                    oi_kit_providers::canonical::catalog_model_names(self.catalog_provider_id())
-                }
-            });
+            return Ok(self.fallback_model_names());
         }
         self.get_or_fetch_model_names().await
     }
