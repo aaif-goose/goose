@@ -950,9 +950,9 @@ export type ProviderInventoryEntryDto = {
      */
     description: string;
     /**
-     * The default/recommended model for this provider.
+     * Token for delegating model selection to the provider.
      */
-    defaultModel: string;
+    providerManagedModel?: string | null;
     /**
      * Setup suggestion only; not a configured model.
      */

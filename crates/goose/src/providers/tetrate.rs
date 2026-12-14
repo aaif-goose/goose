@@ -82,7 +82,6 @@ impl oi_kit_providers::base::ProviderDescriptor for TetrateProvider {
             TETRATE_PROVIDER_NAME,
             "Tetrate Agent Router Service",
             "Enterprise router for AI models",
-            "",
             TETRATE_DOC_URL,
             vec![
                 ConfigKey::new("TETRATE_API_KEY", true, true, None, true),

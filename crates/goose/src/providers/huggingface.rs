@@ -163,7 +163,6 @@ impl oi_kit_providers::base::ProviderDescriptor for HuggingFaceProvider {
             huggingface_auth::HUGGINGFACE_PROVIDER_NAME,
             huggingface_auth::HUGGINGFACE_DISPLAY_NAME,
             "Hugging Face Inference Providers via the Hugging Face Router",
-            "",
             HUGGINGFACE_DOC_URL,
             vec![
                 ConfigKey::new(
@@ -360,7 +359,7 @@ mod tests {
         let metadata = HuggingFaceProvider::metadata();
         assert_eq!(metadata.name, "huggingface");
         assert_eq!(metadata.display_name, "Hugging Face");
-        assert!(metadata.default_model.is_empty());
+        assert!(metadata.provider_managed_model.is_none());
         assert!(metadata
             .config_keys
             .iter()

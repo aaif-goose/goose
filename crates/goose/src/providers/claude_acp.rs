@@ -25,10 +25,10 @@ impl oi_kit_providers::base::ProviderDescriptor for ClaudeAcpProvider {
             CLAUDE_ACP_PROVIDER_NAME,
             "Claude Code ACP",
             "Use goose with your Claude Code subscription via the claude-agent-acp adapter.",
-            ACP_CURRENT_MODEL,
             CLAUDE_ACP_DOC_URL,
             vec![],
         )
+        .with_provider_managed_model(ACP_CURRENT_MODEL)
         .with_setup_steps(vec![
             "Install the ACP adapter: `npm install -g @agentclientprotocol/claude-agent-acp`",
             "Ensure your Claude CLI is authenticated (run `claude` to verify)",

@@ -601,7 +601,6 @@ impl oi_kit_providers::base::ProviderDescriptor for GithubCopilotProvider {
             GITHUB_COPILOT_PROVIDER_NAME,
             "GitHub Copilot",
             "GitHub Copilot. Run `goose configure` and select copilot to set up.",
-            "",
             GITHUB_COPILOT_DOC_URL,
             vec![
                 ConfigKey::new_oauth_device_code("GITHUB_COPILOT_TOKEN", true, true, None, false),

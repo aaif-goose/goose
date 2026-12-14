@@ -454,7 +454,6 @@ impl crate::base::ProviderDescriptor for OpenRouterProvider {
             OPENROUTER_PROVIDER_NAME,
             "OpenRouter",
             "Router for many model providers",
-            "",
             OPENROUTER_DOC_URL,
             vec![
                 ConfigKey::new("OPENROUTER_API_KEY", true, true, None, true),

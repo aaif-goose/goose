@@ -55,7 +55,7 @@ function providerEntryToDetails(entry: ProviderInventoryEntryDto): ProviderDetai
       name: entry.providerId,
       display_name: entry.providerName,
       description: entry.description,
-      default_model: entry.defaultModel,
+      provider_managed_model: entry.providerManagedModel,
       suggested_model: entry.suggestedModel,
       model_doc_link: '',
       config_keys: entry.configKeys.map((key) => ({
@@ -230,7 +230,6 @@ export async function acpListCatalogProviderDetails(): Promise<ProviderDetails[]
         name,
         display_name: entry.name,
         description: new URL(entry.apiUrl).host,
-        default_model: '',
         model_doc_link: entry.docUrl,
         config_keys: [],
       },

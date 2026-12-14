@@ -285,7 +285,6 @@ impl crate::base::ProviderDescriptor for SnowflakeProvider {
             SNOWFLAKE_PROVIDER_NAME,
             "Snowflake",
             "Access the latest models using Snowflake Cortex services.",
-            "",
             SNOWFLAKE_DOC_URL,
             vec![
                 ConfigKey::new("SNOWFLAKE_HOST", true, false, None, true),

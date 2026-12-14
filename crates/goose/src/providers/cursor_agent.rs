@@ -450,7 +450,6 @@ impl oi_kit_providers::base::ProviderDescriptor for CursorAgentProvider {
             CURSOR_AGENT_PROVIDER_NAME,
             "Cursor Agent",
             "Execute AI models via cursor-agent CLI tool",
-            CURSOR_AGENT_DEFAULT_MODEL,
             CURSOR_AGENT_DOC_URL,
             vec![ConfigKey::new(
                 "CURSOR_AGENT_COMMAND",
@@ -460,6 +459,7 @@ impl oi_kit_providers::base::ProviderDescriptor for CursorAgentProvider {
                 true,
             )],
         )
+        .with_provider_managed_model(CURSOR_AGENT_DEFAULT_MODEL)
         .with_setup(
             ProviderSetupMetadata::cli_agent(
                 "cursor-agent",

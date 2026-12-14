@@ -54,7 +54,6 @@ impl oi_kit_providers::base::ProviderDescriptor for AzureProvider {
             AZURE_PROVIDER_NAME,
             "Azure OpenAI",
             "Models through Azure OpenAI Service (supports API key, Entra ID bearer token, and Azure credential chain)",
-            "",
             AZURE_DOC_URL,
             vec![
                 ConfigKey::new("AZURE_OPENAI_ENDPOINT", true, false, None, true),

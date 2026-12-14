@@ -332,7 +332,7 @@ impl ProviderRegistry {
             name: config.name.clone(),
             display_name: config.display_name.clone(),
             description,
-            default_model: String::new(),
+            provider_managed_model: None,
             model_doc_link: config
                 .model_doc_link
                 .clone()

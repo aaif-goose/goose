@@ -24,10 +24,10 @@ impl oi_kit_providers::base::ProviderDescriptor for CodexAcpProvider {
             CODEX_ACP_PROVIDER_NAME,
             "Codex ACP",
             "Use goose with ChatGPT Plus/Pro or OpenAI API credits via the codex-acp adapter.",
-            ACP_CURRENT_MODEL,
             CODEX_ACP_DOC_URL,
             vec![],
         )
+        .with_provider_managed_model(ACP_CURRENT_MODEL)
         .with_setup_steps(vec![
             "Verify `codex-acp --version` shows `@agentclientprotocol/codex-acp`",
             "If `--version` is rejected, remove `@agentclientprotocol/codex-acp`: `npm uninstall -g @agentclientprotocol/codex-acp`",

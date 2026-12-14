@@ -628,7 +628,6 @@ impl oi_kit_providers::base::ProviderDescriptor for ClaudeCodeProvider {
             CLAUDE_CODE_PROVIDER_NAME,
             "Claude Code CLI",
             "[Deprecated: use claude-acp instead] Requires claude CLI installed, no MCPs. Use claude-acp for ACP support with extensions.",
-            CLAUDE_CODE_DEFAULT_MODEL,
             CLAUDE_CODE_DOC_URL,
             vec![ConfigKey::new(
                 "CLAUDE_CODE_COMMAND",
@@ -638,6 +637,7 @@ impl oi_kit_providers::base::ProviderDescriptor for ClaudeCodeProvider {
                 true,
             )],
         )
+        .with_provider_managed_model(CLAUDE_CODE_DEFAULT_MODEL)
         .deprecated(Some("claude-acp"))
     }
 }

@@ -210,8 +210,7 @@ impl AcpConnection {
         // inventory, the Hugging Face cache, or an explicit local path.
         if provider_id == "local" {
             if let Some(model_id) = model_id.as_deref() {
-                let model_exists = entry.default_model == model_id
-                    || entry.models.iter().any(|model| model.id == model_id)
+                let model_exists = entry.models.iter().any(|model| model.id == model_id)
                     || local_inference_model_exists(model_id).await?;
                 if !model_exists {
                     return Err(agent_client_protocol::Error::invalid_params().data(format!(

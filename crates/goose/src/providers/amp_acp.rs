@@ -25,10 +25,10 @@ impl oi_kit_providers::base::ProviderDescriptor for AmpAcpProvider {
             AMP_ACP_PROVIDER_NAME,
             "Amp",
             "Use goose with your Amp subscription via the amp-acp adapter.",
-            ACP_CURRENT_MODEL,
             AMP_ACP_DOC_URL,
             vec![],
         )
+        .with_provider_managed_model(ACP_CURRENT_MODEL)
         .with_setup_steps(vec![
             "Install the Amp CLI: `curl -fsSL https://ampcode.com/install.sh | bash`",
             "Install the ACP adapter: `npm install -g amp-acp`",

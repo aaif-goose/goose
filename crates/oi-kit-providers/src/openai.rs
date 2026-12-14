@@ -833,7 +833,6 @@ impl ProviderDescriptor for OpenAiProvider {
             OPEN_AI_PROVIDER_NAME,
             "OpenAI",
             "OpenAI models, including OpenAI compatible ones",
-            "",
             OPEN_AI_DOC_URL,
             vec![
                 ConfigKey::new("OPENAI_API_KEY", false, true, None, true),

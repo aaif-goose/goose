@@ -1940,9 +1940,12 @@
           "type": "string",
           "description": "Description of the provider's capabilities."
         },
-        "defaultModel": {
-          "type": "string",
-          "description": "The default/recommended model for this provider."
+        "providerManagedModel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Token for delegating model selection to the provider."
         },
         "suggestedModel": {
           "type": [
@@ -2046,7 +2049,6 @@
         "providerId",
         "providerName",
         "description",
-        "defaultModel",
         "configured",
         "available",
         "providerType",

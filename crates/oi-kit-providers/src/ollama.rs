@@ -474,7 +474,6 @@ impl ProviderDescriptor for OllamaProvider {
             OLLAMA_PROVIDER_NAME,
             "Ollama",
             "Local open source models",
-            "",
             OLLAMA_DOC_URL,
             vec![
                 ConfigKey::new("OLLAMA_HOST", true, false, Some(OLLAMA_HOST), true),

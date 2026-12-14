@@ -954,16 +954,16 @@ impl CliSession {
             return Ok(());
         }
 
-        let target_entry = match goose::providers::get_from_registry(target_provider_name).await {
-            Ok(entry) => entry,
-            Err(_) => {
-                output::render_error(&format!(
-                    "Unknown provider '{}'. Use tab-completion to see available providers.",
-                    target_provider_name
-                ));
-                return Ok(());
-            }
-        };
+        if goose::providers::get_from_registry(target_provider_name)
+            .await
+            .is_err()
+        {
+            output::render_error(&format!(
+                "Unknown provider '{}'. Use tab-completion to see available providers.",
+                target_provider_name
+            ));
+            return Ok(());
+        }
 
         if target_provider_name.ends_with("-acp") {
             output::render_error(
@@ -994,26 +994,23 @@ impl CliSession {
             _ => {
                 if target_provider_name == current_provider_name {
                     current_model_name.clone()
+                } else if let Some(model) = goose::config::configured_model_for_provider(
+                    Config::global(),
+                    target_provider_name,
+                ) {
+                    model
                 } else {
                     let inventory =
                         ProviderInventoryService::new(SessionManager::instance().storage().clone());
-                    let saved =
-                        goose::config::get_provider_entry(Config::global(), target_provider_name)
-                            .map(|entry| entry.model)
-                            .filter(|model| !model.is_empty());
                     let models = inventory
                         .find_entry_for_provider(target_provider_name)
                         .await
                         .map(|entry| entry.models)
                         .unwrap_or_default();
-                    if let Some(model) = saved {
-                        model
-                    } else if models.iter().any(|model| model.id == current_model_name) {
+                    if models.iter().any(|model| model.id == current_model_name) {
                         current_model_name.clone()
                     } else if let [model] = models.as_slice() {
                         model.id.clone()
-                    } else if !target_entry.metadata().default_model.is_empty() {
-                        target_entry.metadata().default_model.clone()
                     } else {
                         output::render_error("Specify a model when switching to this provider.");
                         return Ok(());

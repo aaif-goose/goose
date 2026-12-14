@@ -601,7 +601,6 @@ impl crate::base::ProviderDescriptor for DatabricksV2Provider {
             DATABRICKS_V2_PROVIDER_NAME,
             "Databricks AI Gateway",
             "Models on Databricks AI Gateway v2",
-            "",
             DATABRICKS_V2_DOC_URL,
             vec![
                 ConfigKey::new("DATABRICKS_HOST", true, false, None, true),

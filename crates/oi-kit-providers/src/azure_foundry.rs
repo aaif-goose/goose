@@ -152,7 +152,6 @@ impl ProviderDescriptor for AzureFoundryProvider {
             AZURE_FOUNDRY_PROVIDER_NAME,
             "Azure AI Foundry",
             "OpenAI, Anthropic, and partner models deployed through Azure AI Foundry",
-            "",
             AZURE_FOUNDRY_DOC_URL,
             vec![
                 ConfigKey::new("AZURE_FOUNDRY_ENDPOINT", true, false, None, true),

@@ -33,7 +33,7 @@ pub struct ProviderInventoryEntry {
     pub provider_id: String,
     pub provider_name: String,
     pub description: String,
-    pub default_model: String,
+    pub provider_managed_model: Option<String>,
     pub suggested_model: Option<String>,
     pub configured: bool,
     pub available: bool,
@@ -266,7 +266,7 @@ struct ProviderDescriptor {
     provider_id: String,
     provider_name: String,
     description: String,
-    default_model: String,
+    provider_managed_model: Option<String>,
     identity: InventoryIdentity,
     configured: bool,
     available: bool,
@@ -321,7 +321,7 @@ impl ProviderInventoryService {
             models.retain(|model| super::gcpvertexai::supports_model(&model.id));
         }
 
-        let suggested_model = if descriptor.default_model.is_empty() && !models.is_empty() {
+        let suggested_model = if descriptor.provider_managed_model.is_none() && !models.is_empty() {
             super::canonical::default_model_suggestion(
                 &descriptor.catalog_provider_id,
                 descriptor.toolshim,
@@ -336,7 +336,7 @@ impl ProviderInventoryService {
             provider_id: descriptor.provider_id,
             provider_name: descriptor.provider_name,
             description: descriptor.description,
-            default_model: descriptor.default_model,
+            provider_managed_model: descriptor.provider_managed_model,
             configured: descriptor.configured,
             available: descriptor.available,
             provider_type: descriptor.provider_type,
@@ -758,7 +758,7 @@ impl ProviderInventoryService {
             provider_id: metadata.name.clone(),
             provider_name: metadata.display_name.clone(),
             description: metadata.description.clone(),
-            default_model: metadata.default_model.clone(),
+            provider_managed_model: metadata.provider_managed_model.clone(),
             identity,
             configured,
             available,

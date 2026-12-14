@@ -557,7 +557,7 @@ mod tests {
         category: ProviderSetupCategory,
         group: ProviderSetupGroup,
     ) -> ProviderMetadata {
-        ProviderMetadata::new(name, display_name, "", "", "", vec![]).with_setup(
+        ProviderMetadata::new(name, display_name, "", "", vec![]).with_setup(
             ProviderSetupMetadata::new(category, ProviderSetupMethod::ConfigFields, group),
         )
     }
@@ -601,7 +601,6 @@ mod tests {
             "Example",
             "",
             "",
-            "",
             vec![ConfigKey::new("EXAMPLE_TOKEN", true, true, None, true)],
         )
         .with_setup(ProviderSetupMetadata::api_key(ProviderSetupGroup::Default));
@@ -619,7 +618,6 @@ mod tests {
         let metadata = ProviderMetadata::new(
             "example",
             "Example",
-            "",
             "",
             "",
             vec![ConfigKey::new("EXAMPLE_TOKEN", true, true, None, true)],

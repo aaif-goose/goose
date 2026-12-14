@@ -409,7 +409,7 @@ function providerEntry(overrides: Record<string, unknown> = {}) {
     providerId: 'claude-acp',
     providerName: 'Claude Code',
     description: 'Use Claude Code through ACP',
-    defaultModel: 'current',
+    providerManagedModel: 'current',
     configured: true,
     available: true,
     providerType: 'Builtin',

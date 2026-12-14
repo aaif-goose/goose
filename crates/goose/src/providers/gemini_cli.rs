@@ -160,7 +160,6 @@ impl oi_kit_providers::base::ProviderDescriptor for GeminiCliProvider {
             GEMINI_CLI_PROVIDER_NAME,
             "Gemini CLI",
             "[Deprecated: use the Google or Vertex AI provider instead] Execute Gemini models via gemini CLI tool. Requires gemini CLI installed.",
-            "",
             GEMINI_CLI_DOC_URL,
             vec![ConfigKey::new(
                 "GEMINI_CLI_COMMAND",

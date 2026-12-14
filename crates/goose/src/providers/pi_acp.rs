@@ -26,10 +26,10 @@ impl oi_kit_providers::base::ProviderDescriptor for PiAcpProvider {
             PI_ACP_PROVIDER_NAME,
             "Pi",
             "Use goose with Pi via the pi-acp adapter.",
-            ACP_CURRENT_MODEL,
             PI_ACP_DOC_URL,
             vec![],
         )
+        .with_provider_managed_model(ACP_CURRENT_MODEL)
         .with_setup_steps(vec![
             "Install the Pi CLI and the pi-acp adapter",
             "Ensure your Pi CLI is authenticated (run `pi` to verify)",

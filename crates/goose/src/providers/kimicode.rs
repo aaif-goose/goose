@@ -364,7 +364,6 @@ impl oi_kit_providers::base::ProviderDescriptor for KimiCodeProvider {
             KIMI_CODE_PROVIDER_NAME,
             "Kimi Code",
             "Kimi Code AI models optimized for coding tasks",
-            "",
             KIMI_CODE_DOC_URL,
             vec![ConfigKey::new_oauth_device_code(
                 "KIMI_CODE_TOKEN",

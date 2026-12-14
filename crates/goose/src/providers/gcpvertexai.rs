@@ -577,7 +577,6 @@ impl oi_kit_providers::base::ProviderDescriptor for GcpVertexAIProvider {
             GCP_VERTEX_AI_PROVIDER_NAME,
             "GCP Vertex AI",
             "Access variety of AI models such as Claude, Gemini through Vertex AI",
-            "",
             GCP_VERTEX_AI_DOC_URL,
             vec![
                 ConfigKey::new("GCP_PROJECT_ID", true, false, None, true),
@@ -1164,7 +1163,7 @@ mod tests {
     #[test]
     fn test_provider_metadata() {
         let metadata = GcpVertexAIProvider::metadata();
-        assert!(metadata.default_model.is_empty());
+        assert!(metadata.provider_managed_model.is_none());
         assert_eq!(metadata.config_keys.len(), 6);
     }
 }

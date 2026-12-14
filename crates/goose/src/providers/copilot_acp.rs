@@ -28,10 +28,10 @@ impl oi_kit_providers::base::ProviderDescriptor for CopilotAcpProvider {
             COPILOT_ACP_PROVIDER_NAME,
             "GitHub Copilot CLI (ACP)",
             "Use goose with your GitHub Copilot subscription via the Copilot CLI.",
-            ACP_CURRENT_MODEL,
             COPILOT_ACP_DOC_URL,
             vec![],
         )
+        .with_provider_managed_model(ACP_CURRENT_MODEL)
         .with_setup_steps(vec![
             "Install the Copilot CLI: `npm install -g @github/copilot`",
             "Run `copilot login` to authenticate with your GitHub account",

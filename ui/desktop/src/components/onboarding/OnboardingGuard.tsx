@@ -138,7 +138,7 @@ export default function OnboardingGuard({ children }: OnboardingGuardProps) {
     const provider = await acpGetProviderDetails(providerName, { discoverModels: !modelId });
     const models = provider.models ?? [];
     const resolvedModel =
-      modelId ?? (models.length === 1 ? models[0].id : provider.metadata.default_model);
+      modelId ?? (models.length === 1 ? models[0].id : provider.metadata.provider_managed_model);
     if (resolvedModel) {
       await saveModel(provider, resolvedModel);
     } else {

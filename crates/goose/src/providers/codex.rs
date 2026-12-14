@@ -610,7 +610,6 @@ impl oi_kit_providers::base::ProviderDescriptor for CodexProvider {
             CODEX_PROVIDER_NAME,
             "OpenAI Codex CLI",
             "[Deprecated: use chatgpt_codex or codex-acp instead] Execute OpenAI models via Codex CLI tool. Requires codex CLI installed.",
-            "",
             CODEX_DOC_URL,
             vec![
                 ConfigKey::new("CODEX_COMMAND", true, false, Some("codex"), true),
@@ -758,7 +757,7 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"p
     fn test_codex_metadata() {
         let metadata = CodexProvider::metadata();
         assert_eq!(metadata.name, "codex");
-        assert!(metadata.default_model.is_empty());
+        assert!(metadata.provider_managed_model.is_none());
     }
 
     #[test_case(

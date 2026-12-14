@@ -43,7 +43,7 @@ const oauthProvider: ProviderDetails = {
     name: 'github_copilot',
     display_name: 'GitHub Copilot',
     description: 'GitHub Copilot models',
-    default_model: 'current',
+    provider_managed_model: 'current',
     model_doc_link: '',
     config_keys: [
       {
@@ -70,7 +70,7 @@ describe('ProviderConfigurationModal', () => {
         ...oauthProvider.metadata,
         name: 'zai_coding_plan',
         display_name: 'Z.AI Coding Plan',
-        default_model: 'glm-5.3',
+        suggested_model: 'glm-5.3',
         config_keys: [
           { name: 'ZAI_CODING_PLAN_API_KEY', required: true, secret: true, oauth_flow: false },
         ],

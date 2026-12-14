@@ -591,7 +591,7 @@ mod tests {
             provider_id: "mock".to_string(),
             provider_name: "Mock".to_string(),
             description: "Mock".to_string(),
-            default_model: "unused".to_string(),
+            provider_managed_model: None,
             suggested_model: None,
             configured: true,
             available: true,

@@ -92,7 +92,6 @@ impl oi_kit_providers::base::ProviderDescriptor for NanoGptProvider {
             NANOGPT_PROVIDER_NAME,
             "NanoGPT",
             "Access multiple AI models through NanoGPT's unified API",
-            "",
             NANOGPT_DOC_URL,
             vec![ConfigKey::new(NANOGPT_API_KEY, true, true, None, true)],
         )
@@ -219,7 +218,7 @@ mod tests {
     fn test_metadata() {
         let metadata = NanoGptProvider::metadata();
         assert_eq!(metadata.name, "nano-gpt");
-        assert!(metadata.default_model.is_empty());
+        assert!(metadata.provider_managed_model.is_none());
         assert_eq!(metadata.config_keys[0].name, NANOGPT_API_KEY);
         assert!(metadata.config_keys[0].required);
         assert!(metadata.config_keys[0].secret);

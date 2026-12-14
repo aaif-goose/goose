@@ -101,7 +101,7 @@ export default function ModelsBottomBar({
   const pendingModalRef = useRef<ModelMenuModal | null>(null);
   const [isAddModelModalOpen, setIsAddModelModalOpen] = useState(false);
   const [isLocalModelSettingsOpen, setIsLocalModelSettingsOpen] = useState(false);
-  const [providerDefaultModel, setProviderDefaultModel] = useState<string | null>(null);
+  const [managedModel, setManagedModel] = useState<string | null>(null);
   const [recentModels, setRecentModels] = useState<RecentModel[]>([]);
 
   const loadRecentModels = useCallback(async () => {
@@ -116,7 +116,7 @@ export default function ModelsBottomBar({
   // Show a visible loading placeholder while session metadata is still being fetched,
   // rather than flashing the config default or leaving the footer blank.
   const isModelLoading = Boolean(sessionId && !sessionLoaded);
-  const displayModel = currentModel || providerDefaultModel || displayModelName;
+  const displayModel = currentModel || managedModel || displayModelName;
   const resolvedModel = latestInference?.resolvedModel ?? null;
   const shouldShowResolvedModel = Boolean(
     !isModelLoading &&
@@ -128,37 +128,27 @@ export default function ModelsBottomBar({
   const loadingModelLabel = intl.formatMessage(i18n.loadingModel);
   const triggerLabel = isModelLoading ? loadingModelLabel : displayModel;
   const triggerProvider =
-    currentProvider && (currentModel || providerDefaultModel) ? currentProvider : null;
+    currentProvider && (currentModel || managedModel) ? currentProvider : null;
   const triggerTitle = triggerProvider ? `${triggerProvider}/${triggerLabel}` : triggerLabel;
   const menuModelLabel = isModelLoading ? loadingModelLabel : displayModelName;
 
   useEffect(() => {
+    let cancelled = false;
+    setManagedModel(null);
     if (!currentProvider) return;
     getProviderMetadata(currentProvider)
       .then((metadata) => {
+        if (cancelled) return;
         setDisplayProvider(metadata.display_name || currentProvider);
+        setManagedModel(metadata.provider_managed_model ?? null);
       })
       .catch(() => {
-        setDisplayProvider(currentProvider);
+        if (!cancelled) setDisplayProvider(currentProvider);
       });
-  }, [currentProvider, currentModel]);
-
-  // Fetch provider default model when provider changes and no current model
-  useEffect(() => {
-    if (currentProvider && !currentModel) {
-      (async () => {
-        try {
-          const metadata = await getProviderMetadata(currentProvider);
-          setProviderDefaultModel(metadata.default_model);
-        } catch (error) {
-          console.error('Failed to get provider default model:', error);
-          setProviderDefaultModel(null);
-        }
-      })();
-    } else if (currentModel) {
-      setProviderDefaultModel(null);
-    }
-  }, [currentProvider, currentModel]);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentProvider]);
 
   useEffect(() => {
     if (!currentModel) return;

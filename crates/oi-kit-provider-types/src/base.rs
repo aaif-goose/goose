@@ -34,8 +34,9 @@ pub struct ProviderMetadata {
     pub display_name: String,
     /// Description of the provider's capabilities
     pub description: String,
-    /// Provider-managed selection token, or empty when a model must be chosen.
-    pub default_model: String,
+    /// Token for delegating model selection to the provider.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_managed_model: Option<String>,
     /// Link to the docs where models can be found
     pub model_doc_link: String,
     /// Required configuration keys
@@ -67,7 +68,6 @@ impl ProviderMetadata {
         name: &str,
         display_name: &str,
         description: &str,
-        default_model: &str,
         model_doc_link: &str,
         config_keys: Vec<ConfigKey>,
     ) -> Self {
@@ -75,7 +75,7 @@ impl ProviderMetadata {
             name: name.to_string(),
             display_name: display_name.to_string(),
             description: description.to_string(),
-            default_model: default_model.to_string(),
+            provider_managed_model: None,
             model_doc_link: model_doc_link.to_string(),
             config_keys,
             setup_steps: vec![],
@@ -91,7 +91,7 @@ impl ProviderMetadata {
             name: "".to_string(),
             display_name: "".to_string(),
             description: "".to_string(),
-            default_model: "".to_string(),
+            provider_managed_model: None,
             model_doc_link: "".to_string(),
             config_keys: vec![],
             setup_steps: vec![],
@@ -100,6 +100,11 @@ impl ProviderMetadata {
             catalog_provider_id: None,
             featured: false,
         }
+    }
+
+    pub fn with_provider_managed_model(mut self, token: &str) -> Self {
+        self.provider_managed_model = Some(token.to_string());
+        self
     }
 
     pub fn with_setup_steps(mut self, steps: Vec<&str>) -> Self {

@@ -248,12 +248,12 @@ async fn get_registry() -> &'static RwLock<ProviderRegistry> {
 
 pub(crate) fn provider_managed_model(provider_name: &str) -> Option<String> {
     let registry = REGISTRY.read().unwrap();
-    let model = &registry
+    registry
         .entries
         .get(provider_name)?
         .metadata()
-        .default_model;
-    (!model.trim().is_empty()).then(|| model.clone())
+        .provider_managed_model
+        .clone()
 }
 
 pub fn catalog_provider_id(provider_name: &str) -> String {
@@ -377,7 +377,7 @@ mod tests {
 
         assert!(meta.featured);
         assert_eq!(meta.display_name, "Hugging Face");
-        assert!(meta.default_model.is_empty());
+        assert!(meta.provider_managed_model.is_none());
         assert!(meta
             .config_keys
             .iter()
@@ -393,7 +393,7 @@ mod tests {
 
         assert_eq!(meta.name, "aimlapi");
         assert_eq!(meta.display_name, "AI/ML API");
-        assert!(meta.default_model.is_empty());
+        assert!(meta.provider_managed_model.is_none());
         assert!(meta
             .config_keys
             .iter()
@@ -423,7 +423,7 @@ mod tests {
         let meta = gondola.metadata();
 
         assert_eq!(meta.name, "gondola");
-        assert!(meta.default_model.is_empty());
+        assert!(meta.provider_managed_model.is_none());
         assert!(meta
             .config_keys
             .iter()
@@ -439,7 +439,7 @@ mod tests {
 
         assert_eq!(meta.name, "lemonade");
         assert_eq!(meta.display_name, "Lemonade");
-        assert!(meta.default_model.is_empty());
+        assert!(meta.provider_managed_model.is_none());
         assert!(meta
             .config_keys
             .iter()

@@ -16,7 +16,6 @@ impl oi_kit_providers::base::ProviderDescriptor for AvianProvider {
             AVIAN_PROVIDER_NAME,
             "Avian",
             "Cost-effective inference API with DeepSeek, Kimi, GLM, and MiniMax models",
-            "",
             AVIAN_DOC_URL,
             vec![
                 ConfigKey::new("AVIAN_API_KEY", true, true, None, true),

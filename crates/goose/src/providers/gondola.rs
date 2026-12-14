@@ -16,7 +16,6 @@ impl oi_kit_providers::base::ProviderDescriptor for GondolaProvider {
             GONDOLA_PROVIDER_NAME,
             "Gondola",
             "Pay-per-request inference via Venice AI, settled in USDC. Privacy-preserving with TEE model options.",
-            "",
             GONDOLA_DOC_URL,
             vec![
                 ConfigKey::new("GONDOLA_API_KEY", true, true, None, true),

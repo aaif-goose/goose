@@ -2579,13 +2579,15 @@ impl AcpConnection {
         let default_model = if let Some(model_name) = model_name {
             model_name.to_string()
         } else if use_default_provider {
-            config
-                .get_goose_model()
-                .internal_err_ctx("Failed to resolve default model from config")?
+            crate::config::configured_model_for_provider(config, &resolved_provider_name)
+                .ok_or_else(|| {
+                    agent_client_protocol::Error::invalid_params().data(format!(
+                        "No model configured for provider '{resolved_provider_name}'"
+                    ))
+                })?
         } else if is_changing_provider {
-            let saved = crate::config::get_provider_entry(config, &resolved_provider_name)
-                .map(|entry| entry.model)
-                .filter(|model| !model.is_empty());
+            let saved =
+                crate::config::configured_model_for_provider(config, &resolved_provider_name);
             if let Some(model) = saved {
                 model
             } else {
@@ -2599,8 +2601,6 @@ impl AcpConnection {
                     })?;
                 if let [model] = entry.models.as_slice() {
                     model.id.clone()
-                } else if !entry.default_model.is_empty() {
-                    entry.default_model
                 } else {
                     return Err(agent_client_protocol::Error::invalid_params()
                         .data("Specify a model when switching to this provider"));

@@ -18,7 +18,6 @@ impl oi_kit_providers::base::ProviderDescriptor for XaiProvider {
             XAI_PROVIDER_NAME,
             "xAI",
             "Grok models from xAI, including reasoning and multimodal capabilities",
-            "",
             XAI_DOC_URL,
             vec![
                 ConfigKey::new("XAI_API_KEY", true, true, None, true),

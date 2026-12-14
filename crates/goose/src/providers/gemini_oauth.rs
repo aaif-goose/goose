@@ -923,7 +923,6 @@ impl oi_kit_providers::base::ProviderDescriptor for GeminiOAuthProvider {
             GEMINI_OAUTH_PROVIDER_NAME,
             "Gemini",
             "[Deprecated: use the Google provider with a Gemini API key or Vertex AI instead] Sign in with your Google account to use Gemini models — no API key needed",
-            "",
             GOOGLE_DOC_URL,
             vec![ConfigKey::new_oauth(
                 "GEMINI_OAUTH_TOKEN",
