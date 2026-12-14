@@ -72,13 +72,17 @@ describe('ACP providers', () => {
   });
 
   it.each([
-    { supportsRefresh: true, expected: [], refreshes: true },
-    { supportsRefresh: false, expected: ['catalog-model'], refreshes: false },
+    { supportsRefresh: true, elapsed: null, refreshes: true },
+    { supportsRefresh: false, elapsed: null, refreshes: false },
+    { supportsRefresh: true, elapsed: 10_000, refreshes: false },
+    { supportsRefresh: true, elapsed: 61_000, refreshes: true },
   ])(
-    'discovers models on first picker access only when supported',
-    async ({ supportsRefresh, expected, refreshes }) => {
+    'refreshes on picker access: supportsRefresh=$supportsRefresh, ms since first failure=$elapsed',
+    async ({ supportsRefresh, elapsed, refreshes }) => {
       const entry = providerEntry({
         supportsRefresh,
+        lastRefreshAttemptAt: elapsed == null ? null : new Date(Date.now() - elapsed).toISOString(),
+        lastRefreshError: elapsed == null ? null : 'Offline',
         models: [{ id: 'catalog-model', name: 'Catalog model', recommended: false }],
       });
       const client = {
@@ -98,7 +102,7 @@ describe('ACP providers', () => {
 
       const provider = await acpGetProviderDetails('claude-acp', { discoverModels: true });
 
-      expect(provider.models?.map(({ id }) => id)).toEqual(expected);
+      expect(provider.models?.map(({ id }) => id)).toEqual(refreshes ? [] : ['catalog-model']);
       expect(client.goose.providersInventoryRefresh_unstable).toHaveBeenCalledTimes(
         refreshes ? 1 : 0
       );

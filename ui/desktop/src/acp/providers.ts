@@ -17,6 +17,7 @@ export type { CanonicalModelInfoDto, ProviderSecretDto };
 
 const INVENTORY_REFRESH_POLL_INTERVAL_MS = 100;
 const INVENTORY_REFRESH_TIMEOUT_MS = 30_000;
+const INITIAL_DISCOVERY_RETRY_MS = 60_000;
 
 function throwIfAborted(signal?: globalThis.AbortSignal) {
   if (signal?.aborted) throw new DOMException('The operation was aborted', 'AbortError');
@@ -115,11 +116,15 @@ export async function acpGetProviderDetails(
   const { entries } = await client.goose.providersList_unstable({ providerIds: [providerId] });
   const entry = entries.find((candidate) => candidate.providerId === providerId);
   if (!entry) throw new Error(`Unknown provider: ${providerId}`);
+  const discoveryDue =
+    !entry.lastUpdatedAt &&
+    (!entry.lastRefreshAttemptAt ||
+      Date.now() - Date.parse(entry.lastRefreshAttemptAt) >= INITIAL_DISCOVERY_RETRY_MS);
   if (
     discoverModels &&
     entry.configured &&
     entry.supportsRefresh &&
-    (entry.refreshing || (!entry.lastUpdatedAt && !entry.lastRefreshAttemptAt))
+    (entry.refreshing || discoveryDue)
   ) {
     if (!entry.refreshing) {
       await client.goose.providersInventoryRefresh_unstable({ providerIds: [providerId] });

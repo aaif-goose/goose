@@ -52,8 +52,8 @@ export async function fetchModelsForProviders(
       );
       const warning = provider.last_refresh_error
         ? models.length > 0
-          ? 'Could not fetch models from provider — showing models.dev catalog results.'
-          : 'Could not fetch models from provider, and models.dev has no matching models.'
+          ? 'Could not refresh models. Showing the available list.'
+          : 'Could not refresh models. You can enter a model ID manually.'
         : null;
       return { provider, models, error: null, warning };
     } catch (e: unknown) {

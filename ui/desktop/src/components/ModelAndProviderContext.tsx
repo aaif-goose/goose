@@ -47,9 +47,9 @@ interface ModelAndProviderContextType {
   currentModel: string | null;
   currentProvider: string | null;
   changeModel: (sessionId: string | null, model: Model) => Promise<boolean>;
-  getCurrentModelAndProvider: () => Promise<{ model: string; provider: string }>;
+  getCurrentModelAndProvider: () => Promise<{ model: string | null; provider: string }>;
   getFallbackModelAndProvider: () => Promise<{ model: string; provider: string }>;
-  getCurrentModelAndProviderForDisplay: () => Promise<{ model: string; provider: string }>;
+  getCurrentModelAndProviderForDisplay: () => Promise<{ model: string | null; provider: string }>;
   getCurrentModelDisplayName: () => Promise<string>;
   getCurrentProviderDisplayName: () => Promise<string>; // Gets provider display name from subtext
   refreshCurrentModelAndProvider: () => Promise<void>;
@@ -167,7 +167,7 @@ export const ModelAndProviderProvider: React.FC<ModelAndProviderProviderProps> =
       console.error(`Failed to read default model or provider`);
       throw new Error('Failed to read default model or provider');
     }
-    if (!model || !provider) {
+    if (!provider) {
       return getFallbackModelAndProvider();
     }
     return { model: model, provider: provider };
