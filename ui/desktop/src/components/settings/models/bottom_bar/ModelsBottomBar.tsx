@@ -94,9 +94,9 @@ export default function ModelsBottomBar({
 
   const intl = useIntl();
   const [displayProvider, setDisplayProvider] = useState<string | null>(null);
-  const [displayModelName, setDisplayModelName] = useState<string>(
-    intl.formatMessage(i18n.selectModel)
-  );
+  const displayModelName = currentModel
+    ? getModelDisplayName(currentModel)
+    : intl.formatMessage(i18n.selectModel);
   const [isModelMenuOpen, setIsModelMenuOpen] = useState(false);
   const pendingModalRef = useRef<ModelMenuModal | null>(null);
   const [isAddModelModalOpen, setIsAddModelModalOpen] = useState(false);
@@ -116,7 +116,10 @@ export default function ModelsBottomBar({
   // Show a visible loading placeholder while session metadata is still being fetched,
   // rather than flashing the config default or leaving the footer blank.
   const isModelLoading = Boolean(sessionId && !sessionLoaded);
-  const displayModel = currentModel || managedModel || displayModelName;
+  const pending = currentModel === '';
+  const displayModel = pending
+    ? displayModelName
+    : currentModel || managedModel || displayModelName;
   const resolvedModel = latestInference?.resolvedModel ?? null;
   const shouldShowResolvedModel = Boolean(
     !isModelLoading &&
@@ -128,7 +131,7 @@ export default function ModelsBottomBar({
   const loadingModelLabel = intl.formatMessage(i18n.loadingModel);
   const triggerLabel = isModelLoading ? loadingModelLabel : displayModel;
   const triggerProvider =
-    currentProvider && (currentModel || managedModel) ? currentProvider : null;
+    currentProvider && (pending || currentModel || managedModel) ? currentProvider : null;
   const triggerTitle = triggerProvider ? `${triggerProvider}/${triggerLabel}` : triggerLabel;
   const menuModelLabel = isModelLoading ? loadingModelLabel : displayModelName;
 
@@ -149,11 +152,6 @@ export default function ModelsBottomBar({
       cancelled = true;
     };
   }, [currentProvider]);
-
-  useEffect(() => {
-    if (!currentModel) return;
-    setDisplayModelName(getModelDisplayName(currentModel));
-  }, [currentModel]);
 
   const resolvedDisplayModelName = useMemo(
     () => (resolvedModel ? getModelDisplayName(resolvedModel) : null),

@@ -1401,6 +1401,70 @@ fn test_raw_config_and_secret_methods_are_removed() {
 
 #[test]
 #[serial]
+fn provider_switch_waits_for_an_explicit_model() {
+    let _env = env_lock::lock_env([("ANTHROPIC_API_KEY", Some("test-key"))]);
+    let config_dir = write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
+        let mut conn = AcpServerConnection::new(
+            TestConnectionConfig {
+                data_root: config_dir,
+                current_model: "gpt-4o".to_string(),
+                ..Default::default()
+            },
+            openai,
+        )
+        .await;
+        let SessionData { session, .. } = conn.new_session().await.unwrap();
+        let id = session.session_id().0.clone();
+        let set = async |key: &str, value: &str| {
+            let response = send_custom(
+                conn.cx(),
+                "session/set_config_option",
+                serde_json::json!({"sessionId": id, "configId": key, "value": value}),
+            )
+            .await
+            .unwrap();
+            response["configOptions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|o| (o["id"].as_str().unwrap().to_owned(), o.clone()))
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        let pending = set("provider", "anthropic").await;
+        assert_eq!(pending["provider"]["currentValue"], "anthropic");
+        assert_eq!(pending["model"]["currentValue"], "unset");
+        assert_eq!(pending["model"]["options"][0]["name"], "Select a model");
+        assert!(conn.set_config_option(&id, "model", "unset").await.is_err());
+        assert!(!pending.contains_key("thinking_effort"));
+        let choice = pending["model"]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|o| o["value"].as_str())
+            .find(|id| id.starts_with("claude-"))
+            .unwrap();
+        let error = send_custom(
+            conn.cx(),
+            "session/prompt",
+            serde_json::json!({"sessionId": id, "prompt": [{"type": "text", "text": "hello"}]}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("Select a model for anthropic"),
+            "{error}"
+        );
+        let applied = set("model", choice).await;
+        assert_eq!(applied["provider"]["currentValue"], "anthropic");
+        assert_eq!(applied["model"]["currentValue"], choice);
+        assert!(applied.contains_key("thinking_effort"));
+    });
+}
+
+#[test]
+#[serial]
 fn test_provider_switching_updates_session_state() {
     let _env = env_lock::lock_env([("ANTHROPIC_API_KEY", Some("test-key"))]);
     let config_dir = write_acp_global_config(&format!(

@@ -869,6 +869,33 @@ impl AcpConnection {
         statuses
     }
 
+    pub(super) async fn refresh_session_models(
+        &self,
+        cx: &ConnectionTo<Client>,
+        session_id: &SessionId,
+        provider: &str,
+    ) {
+        let Ok(plan) = self
+            .provider_inventory
+            .plan_refresh_jobs(&[provider.to_owned()])
+            .await
+        else {
+            return;
+        };
+        if !plan.started.is_empty() {
+            join_all(self.spawn_provider_inventory_refresh_jobs(&plan)).await;
+        } else if let Some(mut refresh) = plan.in_flight.into_iter().next() {
+            let _ = refresh.changed().await;
+        } else {
+            return;
+        }
+
+        let _config = self.lock_config(&session_id.0).await;
+        if let Ok((update, _)) = self.build_config_update(session_id).await {
+            let _ = cx.send_notification(update);
+        }
+    }
+
     pub(super) fn spawn_provider_inventory_refresh_jobs(
         &self,
         refresh_plan: &RefreshJobPlan,

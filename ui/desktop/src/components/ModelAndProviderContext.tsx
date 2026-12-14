@@ -75,12 +75,12 @@ function patchAcpSessionProviderModel(
   acpChatSessionActions.setSessionMetadata(sessionId, {
     ...currentSession,
     provider_name: providerId ?? currentSession.provider_name,
-    model_config: modelId
-      ? {
-          ...(currentSession.model_config ?? { toolshim: false }),
-          model_name: modelId,
-        }
-      : currentSession.model_config,
+    model_config:
+      modelId === undefined
+        ? currentSession.model_config
+        : modelId === ''
+          ? { toolshim: false, model_name: '' }
+          : { ...(currentSession.model_config ?? { toolshim: false }), model_name: modelId },
   });
 }
 
@@ -101,7 +101,8 @@ export const ModelAndProviderProvider: React.FC<ModelAndProviderProviderProps> =
             sessionId,
             providerName,
             modelName,
-            model.request_params?.thinking_effort ?? null
+            model.request_params?.thinking_effort ?? null,
+            (partial) => patchAcpSessionProviderModel(sessionId, partial)
           );
           patchAcpSessionProviderModel(sessionId, applied);
         }
