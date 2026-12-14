@@ -1114,8 +1114,20 @@ impl View {
             .windows(CLEAR.len())
             .rposition(|window| window == CLEAR.as_bytes())
         {
+            self.feed(&bytes[..pos]);
+            let modes = self.parser.screen().input_mode_formatted();
+            let forward = std::mem::take(&mut self.parser.callbacks_mut().forward);
+            let paste_mode = self.paste_mode;
+            let held = std::mem::take(&mut self.held);
+            let held_since = self.held_since;
             let size = self.size();
             *self = Self::new(size.0, size.1);
+            self.parser.process(&modes);
+            self.parser.callbacks_mut().forward = forward;
+            self.log = modes;
+            self.paste_mode = paste_mode;
+            self.held = held;
+            self.held_since = held_since;
             bytes = &bytes[pos + CLEAR.len()..];
             if bytes.is_empty() {
                 return;
@@ -1225,6 +1237,7 @@ impl View {
     /// the output: lines wrap again at the new width, the way the session wrote them, and none
     /// is cut off by a narrower window and lost when it widens again.
     fn resize(&mut self, (cols, lines): (usize, usize)) {
+        let modes = self.parser.screen().input_mode_formatted();
         let mut parser = vt100::Parser::new_with_callbacks(
             lines.max(2) as u16,
             cols.max(2) as u16,
@@ -1232,6 +1245,8 @@ impl View {
             Sink::default(),
         );
         parser.process(&self.log);
+        // The retained transcript may no longer contain the mode-setting bytes.
+        parser.process(&modes);
         // The tool-call lines and raw markdown spans sit on other rows at the new width.
         let tools = std::mem::take(&mut parser.callbacks_mut().tools);
         let raw_spans = std::mem::take(&mut parser.callbacks_mut().raw_spans);
@@ -2620,6 +2635,45 @@ mod tests {
         let transcript = plain(&view.transcript());
         assert!(!transcript.contains("old splash"), "{transcript:?}");
         assert!(transcript.contains("fresh header line"), "{transcript:?}");
+    }
+
+    #[test]
+    fn clearing_the_transcript_preserves_paste_mode_even_in_the_same_read() {
+        for already_forwarded in [false, true] {
+            let mut view = View::new(60, 8);
+            if already_forwarded {
+                view.output(b"\x1b[?2004h");
+                assert_eq!(view.forwarded(), b"\x1b[?2004h");
+            }
+            view.output(format!("\x1b[?2004h{CLEAR}fresh prompt").as_bytes());
+            assert!(view.parser.screen().bracketed_paste());
+            let forwarded = view.forwarded();
+            assert_eq!(
+                forwarded,
+                if already_forwarded {
+                    b"".as_slice()
+                } else {
+                    b"\x1b[?2004h"
+                }
+            );
+            view.output(b"\x1b[?2004l");
+            assert_eq!(view.forwarded(), b"\x1b[?2004l");
+        }
+    }
+
+    #[test]
+    fn resizing_after_scrollback_trimming_does_not_disable_paste() {
+        let mut view = View::new(60, 8);
+        view.output(b"\x1b[?2004h");
+        assert_eq!(view.forwarded(), b"\x1b[?2004h");
+        view.output(&b"output\r\n".repeat(LOG_LIMIT / 8 + 1));
+        assert!(view.log.len() < LOG_LIMIT);
+        view.resize((80, 12));
+        assert!(view.parser.screen().bracketed_paste());
+        assert!(
+            view.forwarded().is_empty(),
+            "resize must not disable paste on the real terminal"
+        );
     }
 
     #[test]

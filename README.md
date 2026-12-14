@@ -28,6 +28,10 @@ In Kory's CLI, router context handoffs and model failovers append prominent red
 dividers to the transcript. Earlier conversation remains in the session history
 and scrollback; each divider identifies the transition without clearing the screen.
 
+Messages entered during a Kory turn use the adapter's live steering support,
+including Gemini Neon through Antigravity. If steering is unavailable, the
+message stays queued until the current turn finishes; it does not cancel work.
+
 goose works with 15+ providers — Anthropic, OpenAI, Google, Ollama, OpenRouter, Azure, Bedrock, and more. Use API keys or your existing Claude, ChatGPT, or Gemini subscriptions via [ACP](https://goose-docs.ai/docs/guides/acp-providers). Connect to 70+ extensions via the [Model Context Protocol](https://modelcontextprotocol.io/) open standard.
 
 goose is part of the [Agentic AI Foundation (AAIF)](https://aaif.io/) at the Linux Foundation.

@@ -240,8 +240,6 @@ pub struct RouterSession {
     pub pinning: bool,
     /// Per-session activity fence. Idle planner wakes never race a client turn.
     pub prompt_activity: usize,
-    /// Changes at every turn admission so a late steering reply cannot cancel a newer turn.
-    pub prompt_epoch: u64,
     pub planner_wake_active: bool,
     pub cancelled: bool,
     pub delegate_token: Option<String>,
@@ -517,7 +515,6 @@ impl RouterSession {
             pin: None,
             pinning: false,
             prompt_activity: 0,
-            prompt_epoch: 0,
             planner_wake_active: false,
             cancelled: false,
             delegate_token: None,
@@ -629,7 +626,6 @@ impl RouterSession {
             pin: None,
             pinning: false,
             prompt_activity: 0,
-            prompt_epoch: 0,
             planner_wake_active: false,
             cancelled: false,
             delegate_token: None,
@@ -713,6 +709,7 @@ pub(crate) fn meta_marks_worker(meta: Option<&agent_client_protocol::schema::v1:
 /// Router-wide shared state. All mutexes are short-lived and never held
 /// across await points.
 pub struct Shared {
+    pub(crate) steering_turns: crate::steering::Turns,
     pub cfg: Config,
     pub account_config: Mutex<Config>,
     pub account_menus: Mutex<HashMap<String, crate::accounts::Menu>>,
@@ -943,6 +940,7 @@ impl Shared {
         );
         let router_env = crate::transport::build_router_env(cfg.source_path.as_deref());
         Ok(Arc::new(Self {
+            steering_turns: Default::default(),
             mcp_broker,
             agent_network: Default::default(),
             account_config: Mutex::new(cfg.clone()),
@@ -7004,11 +7002,7 @@ async fn send_primary_prompt(
     };
     let down_sid = fwd.session_id.clone();
     let sent_at = std::time::Instant::now();
-    let mut sent = conn.send_request(fwd);
-    if let Some(cancellation) = &cancellation {
-        sent = sent.forward_cancellation_from(cancellation.clone());
-    }
-    let reply = sent.block_task();
+    let reply = crate::steering::prompt(shared, router_sid, &conn, fwd, cancellation.clone());
     tokio::pin!(reply);
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
     let quota_error = || {
@@ -9515,23 +9509,65 @@ fn strip_code_spans(text: &str) -> String {
     out
 }
 
-/// True when the prompt invokes `pattern` — as a whole word, either bare or as
-/// a `/slash-command` (so "ship-pr" matches "run ship-pr" and "then /ship-pr?"
-/// but not "membership-provider"). A word carrying any further `/` is a PATH,
-/// not an invocation: `.claude/skills/ship-pr/SKILL.md` names the skill without
-/// asking for it, and clients that list every skill file must not steer routing.
-/// The caller passes text with code spans already stripped, so a skill name
-/// mentioned inside backticks does not count either.
+/// Recognize a command or an explicit instruction to invoke a skill. Ordinary
+/// descriptions (such as "smokescreen credentials") carry no routing authority.
 fn prompt_mentions_skill(text_lower: &str, pattern: &str) -> bool {
-    let p = pattern.to_lowercase();
-    if p.is_empty() {
+    let pattern = pattern.to_lowercase();
+    if pattern.is_empty() {
         return false;
     }
-    text_lower.split_whitespace().any(|word| {
-        let word =
-            word.trim_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_' | '/'));
-        let bare = word.strip_prefix('/').unwrap_or(word);
-        !bare.contains('/') && bare == p
+    text_lower.lines().any(|line| {
+        let words: Vec<_> = line
+            .split_whitespace()
+            .map(|word| {
+                word.trim_matches(|c: char| {
+                    !c.is_alphanumeric() && !matches!(c, '-' | '_' | '/' | '\'')
+                })
+            })
+            .filter(|word| !word.is_empty())
+            .collect();
+        let mut words = words.as_slice();
+        while matches!(words.first(), Some(&"please" | &"now" | &"then" | &"let's")) {
+            words = &words[1..];
+        }
+        if matches!(words, ["can" | "could" | "would", "you", ..]) {
+            words = &words[2..];
+            if words.first() == Some(&"please") {
+                words = &words[1..];
+            }
+        }
+        let Some(first) = words.first() else {
+            return false;
+        };
+        if first.strip_prefix('/') == Some(pattern.as_str()) || words == [pattern.as_str()] {
+            return true;
+        }
+        let require_skill = match words {
+            ["run" | "invoke" | "execute", ..] => {
+                words = &words[1..];
+                false
+            }
+            ["use" | "follow", ..] => {
+                words = &words[1..];
+                true
+            }
+            ["read", "and", "follow", ..] => {
+                words = &words[3..];
+                true
+            }
+            _ => return false,
+        };
+        if words.first() == Some(&"the") {
+            words = &words[1..];
+        }
+        if words.first() == Some(&"checked-in") {
+            words = &words[1..];
+        }
+        let Some(name) = words.first() else {
+            return false;
+        };
+        name.strip_prefix('/') == Some(pattern.as_str())
+            || (*name == pattern && (!require_skill || words.get(1) == Some(&"skill")))
     })
 }
 
@@ -10452,6 +10488,52 @@ pub(crate) async fn switch_pin(
     handoff_pin(shared, router_sid, target, reason, style, user_pick, false).await
 }
 
+// The watchdog may drop the switch future while the adapter is summarizing.
+struct SummaryCapture<'a> {
+    shared: &'a Shared,
+    sid: &'a str,
+    buffer: Arc<Mutex<String>>,
+}
+
+impl<'a> SummaryCapture<'a> {
+    fn begin(shared: &'a Shared, sid: &'a str) -> Self {
+        let buffer = Arc::new(Mutex::new(String::new()));
+        shared.with_session(sid, |s| s.capturing_summary = Some(buffer.clone()));
+        Self {
+            shared,
+            sid,
+            buffer,
+        }
+    }
+}
+
+// A summary is optional. Leave time for history fallback within the cutover deadline.
+async fn bounded_summary<T>(
+    request: impl std::future::Future<Output = T>,
+    cancel: impl FnOnce(),
+) -> Option<T> {
+    match tokio::time::timeout(std::time::Duration::from_secs(30), request).await {
+        Ok(reply) => Some(reply),
+        Err(_) => {
+            cancel();
+            None
+        }
+    }
+}
+
+impl Drop for SummaryCapture<'_> {
+    fn drop(&mut self) {
+        self.shared.with_session(self.sid, |s| {
+            if s.capturing_summary
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, &self.buffer))
+            {
+                s.capturing_summary = None;
+            }
+        });
+    }
+}
+
 async fn handoff_pin(
     shared: &Arc<Shared>,
     router_sid: &str,
@@ -10537,8 +10619,8 @@ async fn handoff_pin(
         .and_then(|_| shared.route_for(&old_process_key, &old_down_sid))
         .and_then(|_| shared.target_conn(&old_process_key));
     let summary = if let Some(conn) = &live_conn {
-        let buffer = Arc::new(Mutex::new(String::new()));
-        shared.with_session(router_sid, |s| s.capturing_summary = Some(buffer.clone()));
+        let capture = SummaryCapture::begin(shared, router_sid);
+        let buffer = capture.buffer.clone();
         let instruction = match style {
             HandoffStyle::Full => HANDOFF_SUMMARY_INSTRUCTION,
             HandoffStyle::Terse => HANDOFF_TERSE_INSTRUCTION,
@@ -10555,25 +10637,29 @@ async fn handoff_pin(
             old_candidate.clone(),
             class,
         );
-        let (result, _) = send_primary_prompt(
+        let request = send_primary_prompt(
             shared,
             router_sid,
             &old_candidate,
             Some(conn.clone()),
             summary_prompt,
             None,
-        )
+        );
+        let reply = bounded_summary(request, || {
+            let _ = conn.send_notification(CancelNotification::new(old_down_sid.clone()));
+        })
         .await;
-        shared.with_session(router_sid, |s| s.capturing_summary = None);
+        drop(capture);
         // A refused summary is still a real failure of the outgoing model
         // (a spend cap, a usage limit): record it so the model is cordoned.
-        if let Err(err) = &result {
+        if let Some((Err(err), _)) = &reply {
             let failure = crate::limits::classify_failure(err);
             apply_failure(shared, &old_candidate, err, &failure);
         }
+        let ok = matches!(reply, Some((Ok(_), _)));
         let captured = buffer.lock().unwrap().clone();
         // A capacity notice in place of the summary is the same failure.
-        let at_capacity = result.is_ok() && crate::limits::response_is_model_capacity(&captured);
+        let at_capacity = ok && crate::limits::response_is_model_capacity(&captured);
         if at_capacity {
             let err = AcpError::internal_error().data(captured.trim().to_string());
             apply_failure(
@@ -10585,13 +10671,14 @@ async fn handoff_pin(
         }
         // Accept only a real summary; a too-short/empty capture or an error
         // means the model didn't actually summarize.
-        if result.is_ok() && !at_capacity && captured.trim().len() >= 20 {
+        if ok && !at_capacity && captured.trim().len() >= 20 {
             Some(captured)
         } else {
             tracing::warn!(
                 session = router_sid,
                 from = %old_candidate,
-                ok = result.is_ok(),
+                ok,
+                timed_out = reply.is_none(),
                 len = captured.trim().len(),
                 "handoff summary failed; providing SQLite history lookup"
             );
@@ -10996,7 +11083,18 @@ async fn handle_meta_prompt(
     responder.respond(PromptResponse::new(StopReason::EndTurn))
 }
 
+// Only the prompt that acquired the initial route may release it, including
+// when checkpointing fails or the routing future is cancelled.
+struct InitialPin(Arc<Shared>, String);
+
+impl Drop for InitialPin {
+    fn drop(&mut self) {
+        self.0.with_session(&self.1, |s| s.pinning = false);
+    }
+}
+
 async fn route_and_pin(
+    pin: InitialPin,
     shared: Arc<Shared>,
     router_sid: String,
     req: PromptRequest,
@@ -11031,7 +11129,7 @@ async fn route_and_pin(
         }
     };
     end_hold(&shared, &router_sid, &mut guard);
-    shared.with_session(&router_sid, |s| s.pinning = false);
+    drop(pin);
     match outcome {
         Ok(PinOutcome::Pinned) => {
             send_prompt_with_failover(shared, router_sid, req, responder).await
@@ -12071,9 +12169,8 @@ fn on_prompt(
             return responder.respond(PromptResponse::new(StopReason::EndTurn));
         }
     }
-    // Operator input preempts a router-owned planner turn instead of queuing
-    // behind it (`planner_preempt`): steered into it, or it is cancelled and
-    // this prompt runs as the very next turn.
+    // Try live steering first. Ordinary input the adapter cannot take retains
+    // its place ahead of router wakes at the next natural turn boundary.
     if crate::planner_workflow::human_prompt(&req)
         && crate::planner_preempt::router_turn_in_flight(&shared, &router_sid)
         && shared
@@ -12114,7 +12211,8 @@ fn on_prompt(
                 );
                 return responder.respond(PromptResponse::new(StopReason::EndTurn));
             }
-            if crate::planner_preempt::preempt(&shared, &router_sid, crate::planner_preempt::Reason::QueuedInput).await {
+            if (routing_control || crate::planner_workflow::command(&req).is_some())
+                && crate::planner_preempt::preempt(&shared, &router_sid, crate::planner_preempt::Reason::QueuedInput).await {
                 // After the operator's words: a leading command must stay the
                 // first block.
                 if let Some(note) = note {
@@ -12122,7 +12220,8 @@ fn on_prompt(
                 }
                 return continue_prompt(shared, router_sid, req, responder, task_cx);
             }
-            // The router-owned turn ignored its cancel: keep the input safe.
+            // Declined guidance and controls whose cancellation did not settle
+            // retain their original content and priority in the parent queue.
             queue_parent_prompt(&shared, &router_sid, req, responder)
         });
     }
@@ -13077,7 +13176,7 @@ async fn dispatch_prompt(
 
     enum Action {
         Relay,
-        Pin,
+        Pin(InitialPin),
         Unknown,
         Busy,
     }
@@ -13092,7 +13191,7 @@ async fn dispatch_prompt(
                 None => {
                     session.pinning = true;
                     session.cancelled = false;
-                    Action::Pin
+                    Action::Pin(InitialPin(shared.clone(), router_sid.clone()))
                 }
             },
         }
@@ -13109,7 +13208,7 @@ async fn dispatch_prompt(
             shared.with_session(&router_sid, |s| s.cancelled = false);
             send_prompt_with_failover(shared.clone(), router_sid, req, responder).await
         }
-        Action::Pin => route_and_pin(shared.clone(), router_sid, req, responder).await,
+        Action::Pin(pin) => route_and_pin(pin, shared.clone(), router_sid, req, responder).await,
         Action::Busy => responder.respond_with_error(AcpError::invalid_request().data(
             "a routing decision for this session is already in flight; await the first prompt's \
              response",
@@ -13153,6 +13252,14 @@ fn detect_prompt_skill_route<'a>(
                 .iter()
                 .find(|r| prompt_mentions_skill(&format!("/{skill}"), &r.pattern))
         })
+    } else if shared
+        .with_session(router_sid, |s| s.coordinator)
+        .unwrap_or(false)
+        || !crate::planner_workflow::human_prompt(req)
+    {
+        // A coordinator follows its assigned planner role, never arbitrary
+        // skill names in operator guidance, monitor messages, or wake payloads.
+        None
     } else {
         detect_skill_route(&shared.cfg, &req.prompt)
     }
@@ -13605,45 +13712,6 @@ fn log_user_steer(
     })
 }
 
-/// An ACP adapter owns its agent loop. Passing method-not-found upstream makes
-/// Kory queue in its local loop, which cannot run until this prompt ends. Retain
-/// client custody (`declined`) and cancel only the turn that rejected steering.
-fn client_steer_prompt_boundary(
-    shared: &Arc<Shared>,
-    sid: &str,
-    conn: &ConnectionTo<AgentPeer>,
-    down_sid: &str,
-    epoch: Option<u64>,
-) -> Result<(), AcpError> {
-    let interrupted = shared
-        .with_session(sid, |s| -> Result<bool, AcpError> {
-            if s.prompt_activity == 0
-                || s.cancelled
-                || Some(s.prompt_epoch) != epoch
-                || !s.pin.as_ref().is_some_and(|p| p.downstream_sid == down_sid)
-            {
-                return Ok(false);
-            }
-            // Queue cancellation under the same lock as the epoch check: a newer
-            // prompt cannot start between checking its identity and sending cancel.
-            conn.send_notification(CancelNotification::new(down_sid.to_string()))?;
-            s.cancelled = true;
-            s.pending_injects
-                .push(crate::planner_preempt::INTERRUPTED_TOOLS_NOTE.to_string());
-            Ok(true)
-        })
-        .unwrap_or(Ok(false))?;
-    if interrupted {
-        notify_user(
-            shared,
-            sid,
-            "kory · this agent does not support live steering; ending the current turn so your queued message can run next",
-        );
-        flush_pending_disclosure(shared, sid);
-    }
-    Ok(())
-}
-
 fn on_catch_all(shared: Arc<Shared>, message: Dispatch) -> Result<Handled<Dispatch>, AcpError> {
     if let Dispatch::Request(msg, responder) = message {
         // kory's run census and `/shutdown`. Both read the whole planner document under the
@@ -13774,10 +13842,17 @@ fn relay_catch_all(shared: Arc<Shared>, message: Dispatch) -> Result<Handled<Dis
         });
     };
     let Some((conn, down_sid, _)) = shared.pinned_route(&router_sid) else {
-        return Ok(Handled::No {
-            message,
-            retry: false,
-        });
+        // A client may type during first-prompt routing. Method-not-found would
+        // make it cache steering as unsupported for this entire router session.
+        return match message {
+            Dispatch::Request(msg, responder) if msg.method() == "_session/steering" => responder
+                .respond(json!({"outcome": "declined"}))
+                .map(|_| Handled::Yes),
+            message => Ok(Handled::No {
+                message,
+                retry: false,
+            }),
+        };
     };
     match message {
         Dispatch::Request(msg, responder) => {
@@ -13818,22 +13893,30 @@ fn relay_catch_all(shared: Arc<Shared>, message: Dispatch) -> Result<Handled<Dis
                         .map(|_| Handled::Yes);
                 }
                 let task_shared = shared.clone();
-                let prompt_epoch = shared.with_session(&router_sid, |s| s.prompt_epoch);
+                let key = shared
+                    .with_session(&router_sid, |s| {
+                        s.pin
+                            .as_ref()
+                            .filter(|p| p.downstream_sid == down_sid)
+                            .map(|p| p.process_key.clone())
+                    })
+                    .flatten();
                 shared
                     .upstream()
                     .ok_or_else(AcpError::internal_error)?
                     .spawn(async move {
-                        let mut result = conn
-                            .send_request(fwd)
-                            .forward_cancellation_from(responder.cancellation())
-                            .block_task()
-                            .await;
-                        let unsupported = matches!(&result, Err(error) if error.code == agent_client_protocol::ErrorCode::MethodNotFound);
-                        if unsupported {
-                            result = client_steer_prompt_boundary(
-                                &task_shared, &router_sid, &conn, &down_sid, prompt_epoch,
-                            ).map(|()| json!({"outcome": "declined"}));
-                        }
+                        let result = match key {
+                            Some(key) => {
+                                let cancellation = responder.cancellation();
+                                tokio::select! {
+                                    result = crate::steering::send(
+                                        &task_shared, &router_sid, &key, &conn, fwd.params().clone(),
+                                    ) => result,
+                                    _ = cancellation.cancelled() => Ok(json!({"outcome": "declined"})),
+                                }
+                            }
+                            None => Ok(json!({"outcome": "declined"})),
+                        };
                         let injected = result
                             .as_ref()
                             .ok()
@@ -13848,17 +13931,6 @@ fn relay_catch_all(shared: Arc<Shared>, message: Dispatch) -> Result<Handled<Dis
                             return Ok(());
                         }
                         let _ = responder.respond_with_result(result);
-                        // A steer the downstream would not take must not wait
-                        // behind router-owned work: cancel that turn, so the
-                        // client's follow-up prompt runs at once.
-                        if !unsupported && !injected
-                            && crate::planner_preempt::router_turn_in_flight(
-                                &task_shared,
-                                &router_sid,
-                            )
-                        {
-                            crate::planner_preempt::preempt(&task_shared, &router_sid, crate::planner_preempt::Reason::QueuedInput).await;
-                        }
                         Ok(())
                     })?;
             } else {
@@ -14542,6 +14614,85 @@ agents:
             .insert(id.to_string(), session);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn silent_summary_cancels_and_releases_parent_for_history_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = skill_route_shared(dir.path());
+        let sid = "silent";
+        session_for(&shared, sid);
+        let mut cancelled = false;
+        let capture = SummaryCapture::begin(&shared, sid);
+        let reply = bounded_summary(std::future::pending::<()>(), || cancelled = true).await;
+        drop(capture);
+        assert!(reply.is_none() && cancelled);
+        assert_eq!(
+            shared.with_session(sid, |s| s.capturing_summary.is_none()),
+            Some(true)
+        );
+        assert_eq!(
+            bounded_summary(async { 7 }, || panic!("cancelled completed summary")).await,
+            Some(7)
+        );
+    }
+
+    #[tokio::test]
+    async fn initial_pin_released_on_early_return() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = skill_route_shared(dir.path());
+        let sid = "initial";
+        session_for(&shared, sid);
+        shared.with_session(sid, |s| s.pinning = true);
+        let route = async {
+            let _pin = InitialPin(shared.clone(), sid.into());
+            Err::<(), _>("checkpoint")?;
+            Ok::<(), &str>(())
+        };
+        assert_eq!(route.await, Err("checkpoint"));
+        assert_eq!(shared.with_session(sid, |s| s.pinning), Some(false));
+    }
+
+    #[tokio::test]
+    async fn idle_wake_recovers_after_cancelled_summary_and_respects_live_activity() {
+        use crate::planner_wake::PromptActivity;
+        let dir = tempfile::tempdir().unwrap();
+        let shared = skill_route_shared(dir.path());
+        let sid = "wake";
+        let refusal = || PromptActivity::try_idle(&shared, sid).err();
+        assert_eq!(refusal(), Some("missing-session"));
+        session_for(&shared, sid);
+        assert_eq!(refusal(), Some("missing-pin"));
+        shared.with_session(sid, |s| s.pinning = true);
+        assert_eq!(refusal(), Some("pinning"));
+        shared.with_session(sid, |s| {
+            s.pinning = false;
+            s.pin = Some(PinInfo {
+                candidate: CandidateId::new("grok", "grok-4.7"),
+                process_key: ProcessKey("grok".into()),
+                downstream_sid: "down".into(),
+                available_modes: Vec::new(),
+            });
+            s.parent_handoff.cutting_over = true;
+        });
+        assert_eq!(refusal(), Some("context-handoff"));
+        shared.with_session(sid, |s| s.parent_handoff.cutting_over = false);
+        let client = PromptActivity::client(&shared, sid);
+        assert_eq!(refusal(), Some("prompt-activity"));
+        shared.with_session(sid, |s| s.activity_busy = true);
+        assert_eq!(refusal(), Some("protected-turn"));
+        let stale = SummaryCapture::begin(&shared, sid);
+        let current = SummaryCapture::begin(&shared, sid);
+        drop(stale);
+        assert_eq!(refusal(), Some("summary-capture"));
+        drop(current);
+        assert_eq!(refusal(), Some("protected-turn"));
+        shared.with_session(sid, |s| s.activity_busy = false);
+        drop(client);
+        let wake = PromptActivity::try_idle(&shared, sid).unwrap();
+        assert!(PromptActivity::idle(&shared, sid).is_none());
+        drop(wake);
+        assert!(PromptActivity::idle(&shared, sid).is_some());
+    }
+
     #[test]
     fn skill_directive_commit_replaces_a_user_pick_and_switches_off_route() {
         let dir = tempfile::tempdir().unwrap();
@@ -14776,6 +14927,30 @@ agents:
             "read and follow the checked-in ship-pr skill at ",
             "ship-pr"
         ));
+    }
+
+    #[test]
+    fn skill_descriptions_and_negated_commands_do_not_invoke_a_route() {
+        for text in [
+            "the agents.env file has the smokescreen credentials",
+            "smokescreen credentials are missing",
+            "use smokescreen credentials from the file",
+            "do not run smokescreen",
+            "never invoke the smokescreen skill",
+            "the smokescreen skill is available",
+            "document /smokescreen and its arguments",
+            "search smokescreen in plans",
+        ] {
+            assert!(!prompt_mentions_skill(text, "smokescreen"), "{text}");
+        }
+        for text in [
+            "/smokescreen development",
+            "run smokescreen development",
+            "please use the smokescreen skill",
+            "could you invoke smokescreen",
+        ] {
+            assert!(prompt_mentions_skill(text, "smokescreen"), "{text}");
+        }
     }
 
     #[test]

@@ -589,6 +589,35 @@ pub fn process_birth(pid: u32) -> Option<u64> {
         .map(|process| process.birth)
 }
 
+/// The `(pid, birth)` identities of every live descendant of `root`, or
+/// `None` when the process table cannot be read.
+// The standalone `router-resource-run` binary compiles this module without it.
+#[allow(dead_code)]
+pub fn descendant_identities(root: u32) -> Option<std::collections::BTreeSet<(i32, u64)>> {
+    let root = i32::try_from(root).ok()?;
+    let rows = native::processes(&[]).ok()?;
+    Some(descendants_of(&rows, root))
+}
+
+/// The descendants of `root` in one process-table sample, by parent links.
+#[allow(dead_code)]
+fn descendants_of(
+    rows: &BTreeMap<i32, Process>,
+    root: i32,
+) -> std::collections::BTreeSet<(i32, u64)> {
+    let mut found = BTreeMap::new();
+    let mut frontier = vec![root];
+    while let Some(parent) = frontier.pop() {
+        for row in rows.values() {
+            if row.parent == parent && row.pid != root && !found.contains_key(&row.pid) {
+                found.insert(row.pid, row.birth);
+                frontier.push(row.pid);
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
 mod native {
     use super::*;
     use std::ffi::CString;
@@ -1151,6 +1180,24 @@ mod tests {
             group: pid,
             birth,
         }
+    }
+
+    // A command the adapter's shell runs is a grandchild; unrelated processes
+    // and the adapter itself are never its descendants.
+    #[test]
+    fn descendants_follow_parent_links_only() {
+        let rows = BTreeMap::from([
+            (10, p(10, 1, 100)),
+            (11, p(11, 10, 110)),
+            (12, p(12, 11, 120)),
+            (20, p(20, 1, 200)),
+            (21, p(21, 20, 210)),
+        ]);
+        assert_eq!(
+            descendants_of(&rows, 10),
+            std::collections::BTreeSet::from([(11, 110), (12, 120)])
+        );
+        assert!(descendants_of(&rows, 12).is_empty());
     }
 
     #[test]

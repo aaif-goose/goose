@@ -1254,9 +1254,78 @@ async fn park_on_managed_background(
 }
 
 #[tokio::test]
-async fn unsupported_client_steering_ends_only_its_turn_and_followups_reach_the_agent() {
-    let state = temp_state_file("unsupported-client-steer");
-    let log = temp_log("unsupported-client-steer");
+async fn unsupported_client_steering_queues_without_cancelling() {
+    client_steering_waits_for_boundary(true).await;
+}
+
+#[tokio::test]
+async fn declined_client_steering_queues_without_cancelling() {
+    client_steering_waits_for_boundary(false).await;
+}
+
+async fn client_steering_waits_for_boundary(unsupported: bool) {
+    let state = temp_state_file("queued-client-steer");
+    let log = temp_log("queued-client-steer");
+    let release = tempfile::tempdir().unwrap();
+    let gate = release.path().join("finish");
+    let mut env = vec![("MOCK_LOG", log.to_str().unwrap())];
+    if unsupported {
+        env.push(("MOCK_STEERING_UNSUPPORTED", "1"));
+    }
+    let yaml = format!(
+        "state_file: {}\ndelegation: {{ enabled: false }}\nagents:\n{}",
+        state.display(),
+        agent_yaml("mock", &[("m1", 1)], &env)
+    );
+    run_test_shared(yaml, async |cx, observed, shared| {
+        init(&cx).await?;
+        let sid = new_session(&cx).await?.session_id.to_string();
+        let first = format!("first\nWAIT_FILE:{}", gate.display());
+        let running = {
+            let cx = cx.clone();
+            let sid = sid.clone();
+            tokio::spawn(async move { prompt_text(&cx, &sid, &first).await })
+        };
+        wait_for_mock_prompt(&log, "first").await;
+        for text in ["DECLINED-STEER second", "DECLINED-STEER third"] {
+            let steer = agent_client_protocol::UntypedMessage::new(
+                "_session/steering",
+                serde_json::json!({"sessionId": sid, "prompt": [{"type":"text","text":text}]}),
+            )?;
+            assert_eq!(
+                cx.send_request(steer).block_task().await?["outcome"],
+                "declined"
+            );
+            assert!(!running.is_finished());
+            assert!(
+                mock_prompts(&log, text).is_empty(),
+                "the client retains custody"
+            );
+        }
+        assert!(!shared.with_session(&sid, |s| s.cancelled).unwrap());
+        assert!(!read_log(&log).iter().any(|e| e["event"] == "cancel"));
+        std::fs::write(&gate, "").unwrap();
+        assert_eq!(running.await.unwrap()?.stop_reason, StopReason::EndTurn);
+        for text in ["DECLINED-STEER second", "DECLINED-STEER third"] {
+            assert_eq!(
+                prompt_text(&cx, &sid, text).await?.stop_reason,
+                StopReason::EndTurn
+            );
+            assert_eq!(mock_prompts(&log, text).len(), 1);
+            assert!(agent_text(&observed, &sid).contains(text));
+        }
+        assert!(!read_log(&log).iter().any(|e| e["event"] == "cancel"));
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn native_prompt_steering_keeps_the_original_turn_open() {
+    let state = temp_state_file("native-client-steer");
+    let log = temp_log("native-client-steer");
+    let release = tempfile::tempdir().unwrap();
+    let gate = release.path().join("finish");
     let yaml = format!(
         "state_file: {}\ndelegation: {{ enabled: false }}\nagents:\n{}",
         state.display(),
@@ -1265,110 +1334,125 @@ async fn unsupported_client_steering_ends_only_its_turn_and_followups_reach_the_
             &[("m1", 1)],
             &[
                 ("MOCK_LOG", log.to_str().unwrap()),
-                ("MOCK_STEERING_UNSUPPORTED", "1"),
+                ("MOCK_PROMPT_STEERING", "1")
             ]
         )
     );
     run_test_shared(yaml, async |cx, observed, shared| {
         init(&cx).await?;
-        let monitor = new_session(&cx).await?.session_id.0.to_string();
-        let other = new_session(&cx).await?.session_id.0.to_string();
-        let start = |sid: String, text: &'static str| {
-            let cx = cx.clone();
-            tokio::spawn(async move { prompt_text(&cx, &sid, text).await })
-        };
-        let monitor_turn = start(monitor.clone(), "monitor-first\nSLEEP:60000");
-        let other_turn = start(other.clone(), "other-first\nSLEEP:60000");
-        wait_for_mock_prompt(&log, "monitor-first").await;
-        wait_for_mock_prompt(&log, "other-first").await;
-        let steer = |text: &str| {
-            agent_client_protocol::UntypedMessage::new(
-            "_session/steering",
-            serde_json::json!({"sessionId": monitor, "prompt": [{"type": "text", "text": text}]}),
-        ).unwrap()
-        };
-        let answer = cx
-            .send_request(steer("monitor-second"))
-            .block_task()
-            .await?;
-        assert_eq!(
-            answer["outcome"], "declined",
-            "the client must retain its message"
-        );
-        let ended = tokio::time::timeout(Duration::from_secs(5), monitor_turn)
-            .await
-            .unwrap()
-            .unwrap()?;
-        assert_eq!(ended.stop_reason, StopReason::Cancelled);
-        assert!(
-            !other_turn.is_finished(),
-            "another Antigravity session must keep running"
-        );
-        assert!(agent_text(&observed, &monitor).contains("does not support live steering"));
-        assert!(
-            mock_prompts(&log, "monitor-second").is_empty(),
-            "steering did not claim delivery"
-        );
-        // Kory retains a declined steer, then sends it as a fresh prompt at the boundary.
-        assert_eq!(
-            prompt_text(&cx, &monitor, "monitor-second")
-                .await?
-                .stop_reason,
-            StopReason::EndTurn
-        );
-        assert_eq!(
-            prompt_text(&cx, &monitor, "monitor-third")
-                .await?
-                .stop_reason,
-            StopReason::EndTurn
-        );
-        for text in ["monitor-second", "monitor-third"] {
-            assert_eq!(
-                mock_prompts(&log, text).len(),
-                1,
-                "follow-up must arrive exactly once"
-            );
-            assert!(agent_text(&observed, &monitor).contains(text));
+        let sid = new_session(&cx).await?.session_id.to_string();
+        let prepin = agent_client_protocol::UntypedMessage::new("_session/steering", serde_json::json!({
+            "sessionId": sid, "prompt": [{"type":"text", "text":"prepin-input"}]
+        }))?;
+        assert_eq!(cx.send_request(prepin).block_task().await?["outcome"], "declined");
+        assert!(mock_prompts(&log, "prepin-input").is_empty());
+        let first = format!("first\nWAIT_FILE:{}", gate.display());
+        let running = { let cx = cx.clone(); let sid = sid.clone(); tokio::spawn(async move { prompt_text(&cx, &sid, &first).await }) };
+        wait_for_mock_prompt(&log, "first").await;
+        let steer = |text: &str| agent_client_protocol::UntypedMessage::new("_session/steering", serde_json::json!({"sessionId": sid, "prompt": [{"type":"text","text":text}], "_meta":{"test":"preserved"}})).unwrap();
+        assert!(cx.send_request(steer("REJECT_NATIVE_STEER")).block_task().await.is_err());
+        assert!(!running.is_finished());
+        for text in ["second", "third"] {
+            let text = format!("{text}\nWAIT_FILE:{}", gate.display());
+            let answer = tokio::time::timeout(Duration::from_secs(5), cx.send_request(steer(&text)).block_task()).await.unwrap()?;
+            assert_eq!(answer["outcome"], "injected");
+            assert!(!running.is_finished(), "Antigravity's old response must not end the upstream turn");
+            assert_eq!(mock_prompts(&log, &text).len(), 1);
         }
+        assert!(!read_log(&log).iter().any(|e| e["event"] == "cancel" || e["event"] == "steer"));
+        std::fs::write(&gate, "").unwrap();
+        let answer = running.await.unwrap()?;
+        assert_eq!(answer.stop_reason, StopReason::EndTurn);
+        assert_eq!(serde_json::to_value(answer)?["usage"]["totalTokens"], 47);
+        assert!(agent_text(&observed, &sid).contains("native-complete:third"));
+        assert_eq!(cx.send_request(steer("idle-input")).block_task().await?["outcome"], "declined");
+        assert!(mock_prompts(&log, "idle-input").is_empty());
+        let history = shared.state.lock().unwrap().try_log_for(&sid, 100, &["user_steer"]).unwrap().unwrap();
+        assert_eq!(history.len(), 2);
+        let cancel_gate = release.path().join("cancelled-turn");
+        let other = new_session(&cx).await?.session_id.to_string();
+        let start = |target: String, marker: &str| {
+            let cx = cx.clone();
+            let text = format!("{marker}\nWAIT_FILE:{}", cancel_gate.display());
+            tokio::spawn(async move { prompt_text(&cx, &target, &text).await })
+        };
+        let cancelled = start(sid.clone(), "to-cancel");
+        let sibling = start(other, "sibling");
+        wait_for_mock_prompt(&log, "to-cancel").await;
+        wait_for_mock_prompt(&log, "sibling").await;
+        let guidance = format!("cancel-guidance\nWAIT_FILE:{}", cancel_gate.display());
+        assert_eq!(cx.send_request(steer(&guidance)).block_task().await?["outcome"], "injected");
+        cx.send_notification(CancelNotification::new(sid.clone()))?;
+        assert_eq!(cancelled.await.unwrap()?.stop_reason, StopReason::Cancelled);
+        assert!(!sibling.is_finished(), "cancellation remains scoped to its session");
+        std::fs::write(&cancel_gate, "").unwrap();
+        assert_eq!(sibling.await.unwrap()?.stop_reason, StopReason::EndTurn);
+        assert_eq!(cx.send_request(steer("after-cancel")).block_task().await?["outcome"], "declined");
+        assert!(mock_prompts(&log, "after-cancel").is_empty());
+
+        assert!(read_log(&log).iter().filter(|e| e["event"] == "prompt" && e["text"].as_str().unwrap().starts_with("third")).all(|e| e["meta"]["test"] == "preserved"));
+        Ok(())
+    }).await;
+}
+
+#[tokio::test]
+async fn native_prompt_steering_keeps_a_delegate_turn_open() {
+    use kory_router::delegate_mcp::{DelegateTaskArgs, run_delegate_task};
+    let state = temp_state_file("native-delegate-steer");
+    let log = temp_log("native-delegate-steer");
+    let release = tempfile::tempdir().unwrap();
+    let gate = release.path().join("finish");
+    let yaml = format!(
+        "state_file: {}\nauto_upgrade: {{enabled: false}}\ndelegation: {{enabled: true}}\nagents:\n{}{}",
+        state.display(),
+        agent_yaml("parent", &[("opus", 4)], &[]),
+        agent_yaml(
+            "child",
+            &[("haiku", 1)],
+            &[
+                ("MOCK_LOG", log.to_str().unwrap()),
+                ("MOCK_PROMPT_STEERING", "1")
+            ]
+        )
+    );
+    run_test_shared(yaml, async |cx, _observed, shared| {
+        init(&cx).await?;
+        let sid = new_session(&cx).await?.session_id.to_string();
+        prompt_text(&cx, &sid, "[router: candidate=parent/opus] prepare").await?;
+        let task = format!("native-child-first\nWAIT_FILE:{}", gate.display());
+        let args = serde_json::from_value::<DelegateTaskArgs>(
+            serde_json::json!({"task": task, "hints":{"candidate":"child/haiku"}}),
+        )
+        .unwrap();
+        let delegate = {
+            let shared = shared.clone();
+            let sid = sid.clone();
+            tokio::spawn(async move { run_delegate_task(&shared, &sid, args).await })
+        };
+        wait_for_mock_prompt(&log, "native-child-first").await;
         let events = read_log(&log);
-        let first = &events[mock_prompts(&log, "monitor-first")[0]];
-        let second = &events[mock_prompts(&log, "monitor-second")[0]];
+        let down = events[mock_prompts(&log, "native-child-first")[0]]["sessionId"]
+            .as_str()
+            .unwrap();
+        let child = format!("{sid}::delegate-{down}");
+        let text = format!("native-child-guidance\nWAIT_FILE:{}", gate.display());
+        let message = agent_client_protocol::UntypedMessage::new(
+            "_router/delegate_message",
+            serde_json::json!({"sessionId": sid, "delegateSessionId": child, "text": text}),
+        )?;
         assert_eq!(
-            first["sessionId"], second["sessionId"],
-            "keep the same downstream conversation"
+            cx.send_request(message).block_task().await?["delivery"],
+            "steered"
         );
+        assert!(!delegate.is_finished());
+        assert!(!read_log(&log).iter().any(|e| e["event"] == "cancel"));
+        std::fs::write(&gate, "").unwrap();
+        let result = delegate.await.unwrap().unwrap();
         assert!(
-            second["text"]
-                .as_str()
-                .unwrap()
-                .contains("interruption, not an operator refusal")
+            result.contains("native-complete:native-child-guidance"),
+            "{result}"
         );
-        let cancels = events.iter().filter(|e| e["event"] == "cancel").count();
-        assert!(cancels > 0);
-        assert!(
-            events
-                .iter()
-                .filter(|e| e["event"] == "cancel")
-                .all(|e| e["sessionId"] == first["sessionId"])
-        );
-        // An idle unsupported steer also stays with the client, without cancelling a later turn.
-        assert_eq!(
-            cx.send_request(steer("idle-message")).block_task().await?["outcome"],
-            "declined"
-        );
-        assert_eq!(
-            read_log(&log)
-                .iter()
-                .filter(|e| e["event"] == "cancel")
-                .count(),
-            cancels
-        );
-        assert!(!shared.with_session(&monitor, |s| s.cancelled).unwrap());
-        cx.send_notification(CancelNotification::new(other))?;
-        tokio::time::timeout(Duration::from_secs(5), other_turn)
-            .await
-            .unwrap()
-            .unwrap()?;
+        assert_eq!(mock_prompts(&log, "native-child-guidance").len(), 1);
         Ok(())
     })
     .await;
@@ -8078,6 +8162,14 @@ async fn skill_routing_switches_pinned_session_to_required_class() {
         let sid = new_session(&cx).await?.session_id.0.to_string();
         // Pin to a/m1, a model NOT in the skill's required class.
         prompt_text(&cx, &sid, "[router: candidate=a/m1]\nwarm up").await?;
+        for text in [
+            "the ship-pr credentials are already configured",
+            "do not run ship-pr",
+            "document /ship-pr and its arguments",
+        ] {
+            prompt_text(&cx, &sid, text).await?;
+            assert!(!agent_text(&observed, &sid).contains("switched a/m1 → b/m2"));
+        }
         // Invoking ship-pr must steer the session onto the *m2* class.
         let resp = prompt_text(&cx, &sid, "please run ship-pr on this branch").await?;
         assert_eq!(resp.stop_reason, StopReason::EndTurn);
@@ -13709,7 +13801,7 @@ async fn coordinator_role_on_a_prompt_is_sticky_and_pulls_back_to_planning() {
 }
 
 #[tokio::test]
-async fn coordinator_refuses_a_skill_route_to_an_implementation_model() {
+async fn coordinator_ignores_prompt_skill_routes() {
     let yaml = coordinator_yaml(
         "coord-skill",
         PLANNING_PRECLASS,
@@ -13728,8 +13820,8 @@ async fn coordinator_refuses_a_skill_route_to_an_implementation_model() {
             "skill moved the coordinator: {text}"
         );
         assert!(
-            text.contains("coordinator: refused switch to work/opus"),
-            "refusal is disclosed: {text}"
+            !text.contains("skill `ship-pr` requires"),
+            "coordinator prose must not request a skill handoff: {text}"
         );
         assert_eq!(
             shared.with_session(&sid, |s| s.planner_phase).flatten(),
@@ -16766,6 +16858,56 @@ async fn queued_planner_commands_keep_fifo_controls_and_original_images() {
 }
 
 #[tokio::test]
+async fn planner_coordinator_never_routes_incidental_skills_even_within_the_planning_pool() {
+    let state = temp_state_file("planner-incidental-skill");
+    let log = temp_log("planner-incidental-skill");
+    let repo = planner_wire_repository();
+    let yaml = format!(
+        "state_file: {}\nrouter: planner\nauto_upgrade: {{enabled: false}}\nrouters:\n  planner:\n    planning_candidates: ['plan/sol', 'review/opus']\n    implementation_candidates: ['work/sol']\nskill_routing:\n  - pattern: smokescreen\n    candidates: ['review/opus']\nagents:\n{}{}{}",
+        state.display(),
+        agent_yaml(
+            "plan",
+            &[("sol", 2)],
+            &[("MOCK_LOG", log.to_str().unwrap())]
+        ),
+        agent_yaml("work", &[("sol", 2)], &[]),
+        agent_yaml(
+            "review",
+            &[("opus", 3)],
+            &[("MOCK_LOG", log.to_str().unwrap())]
+        ),
+    );
+    run_test_shared(yaml, async |cx, observed, shared| {
+        init(&cx).await?;
+        let sid = cx.send_request(NewSessionRequest::new(repo.path().join("repo"))).block_task().await?.session_id.to_string();
+        prompt_text(&cx, &sid, "[router: candidate=plan/sol] /implement initial scope").await?;
+        assert!(shared.with_session(&sid, |s| s.coordinator).unwrap());
+        let original = shared.with_session(&sid, |s| s.pin.as_ref().unwrap().downstream_sid.clone()).unwrap();
+        for text in [
+            "The NAS mount and agents.env file with the smokescreen credentials are unchanged. Fix the code.",
+            "Please run smokescreen on the child, not on the coordinator.",
+            "/smokescreen development",
+        ] {
+            prompt_text(&cx, &sid, text).await?;
+        }
+        cx.send_request(PromptRequest::new(sid.clone(), vec![ContentBlock::from("run smokescreen")])
+            .meta(serde_json::from_value(serde_json::json!({"router_acp":{"agent_origin":true}})).ok()))
+            .block_task().await?;
+        shared.with_session(&sid, |s| {
+            let pin = s.pin.as_ref().unwrap();
+            assert_eq!(pin.candidate, CandidateId::new("plan", "sol"));
+            assert_eq!(pin.downstream_sid, original);
+            assert!(s.elevation_skill.is_none());
+            assert!(s.pending_switch.is_none());
+        }).unwrap();
+        let text = agent_text(&observed, &sid);
+        assert!(!text.contains("skill `smokescreen` requires"));
+        assert!(!text.contains("switched plan/sol"));
+        Ok(())
+    }).await;
+}
+
+#[tokio::test]
 async fn queued_planner_role_honors_repository_skill_routing() {
     let state = temp_state_file("planner-queued-skill");
     let log = temp_log("planner-queued-skill");
@@ -19537,78 +19679,44 @@ async fn operator_steer_waits_for_running_tools_and_labels_an_interruption() {
     let _ = std::fs::remove_file(&tool_release);
 }
 
-/// An adapter that will not take a steer: the router-owned turn is
-/// cancelled, the operator's prompt runs as the very next turn, and the
-/// cancelled (router-owned) wake is redelivered after it.
+/// Unsupported operator guidance keeps priority over wakes without cancelling work.
 #[tokio::test]
-async fn operator_input_cancels_a_router_owned_turn_and_runs_next_when_steering_is_declined() {
-    let state = temp_state_file("preempt-cancel");
-    let log = temp_log("preempt-cancel");
+async fn operator_input_queues_when_router_owned_turn_declines_steering() {
+    let state = temp_state_file("operator-queue");
+    let log = temp_log("operator-queue");
     let release = std::env::temp_dir().join(format!("release-{}", uuid::Uuid::new_v4().simple()));
     let repo = preempt_repository(&release);
     run_test_shared(
         planner_gate_yaml(&state, &log, ""),
         async |cx, observed, shared| {
             let sid = open_planner_parent(&cx, &repo).await?;
-            // A router-owned prefix: one delivery would normally answer it.
-            insert_wake(&shared, &sid, "audit:preempt-test");
+            insert_wake(&shared, &sid, "audit:before-operator");
             wait_for_mock_prompt(&log, WAKE_MARKER).await;
+            let steer = agent_client_protocol::UntypedMessage::new("_session/steering",
+                serde_json::json!({"sessionId": sid, "prompt": [{"type":"text", "text":"DECLINED-STEER client retains this"}]}))?;
+            assert_eq!(cx.send_request(steer).block_task().await?["outcome"], "declined");
             let answer = prompt_text(&cx, &sid, "DECLINED-STEER\nTEXT:operator-turn-ran").await?;
             assert_eq!(answer.stop_reason, StopReason::EndTurn);
-            let text = agent_text(&observed, &sid);
-            assert!(
-                text.contains("operator-turn-ran"),
-                "the operator's own turn answered: {text}"
-            );
-
-            let events = read_log(&log);
-            let wake = mock_prompts(&log, WAKE_MARKER)[0];
-            let operator = mock_prompts(&log, "operator-turn-ran")[0];
-            let cancel = events
-                .iter()
-                .position(|e| e["event"] == "cancel")
-                .expect("the router-owned turn was cancelled");
-            assert!(wake < cancel && cancel < operator, "{events:?}");
-            let receipts = shared
-                .state
-                .lock()
-                .unwrap()
-                .try_log_for(&sid, 10, &["planner_turn_preemption"])
+            assert!(mock_prompts(&log, "operator-turn-ran").is_empty());
+            assert!(!read_log(&log).iter().any(|e| e["event"] == "cancel"));
+            let run = kory_router::planner_workflow::load(&shared, &sid)
                 .unwrap()
                 .unwrap();
-            let receipt = receipts.iter().find_map(|row| row.detail.as_ref()).unwrap();
-            assert_eq!(receipt["reason"], "queued-input");
-            assert_eq!(receipt["cancel_sent"], true);
-            assert_eq!(receipt["active_tool_call_ids"], serde_json::json!([]));
+            assert_eq!(run.parent_queue.len(), 1);
+            insert_wake(&shared, &sid, "audit:after-operator");
+            std::fs::write(&release, "").unwrap();
+            wait_for_mock_prompt(&log, "operator-turn-ran").await;
+            let events = read_log(&log);
+            let first_wake = mock_prompts(&log, WAKE_MARKER)[0];
+            let operator = mock_prompts(&log, "operator-turn-ran")[0];
+            assert!(first_wake < operator);
             assert!(
                 !mock_prompts(&log, WAKE_MARKER)
                     .iter()
-                    .any(|i| *i > wake && *i < operator),
-                "no further router-owned turn ran first"
+                    .any(|i| *i > first_wake && *i < operator)
             );
-            // The cancelled wake goes again after the operator's turn.
-            std::fs::write(&release, "").unwrap();
-            for _ in 0..150 {
-                if mock_prompts(&log, WAKE_MARKER)
-                    .iter()
-                    .any(|i| *i > operator)
-                {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            assert!(
-                mock_prompts(&log, WAKE_MARKER)
-                    .iter()
-                    .any(|i| *i > operator),
-                "the cancelled wake was redelivered"
-            );
-            assert!(
-                read_log(&log)[mock_prompts(&log, WAKE_MARKER)[1]]["text"]
-                    .as_str()
-                    .unwrap()
-                    .contains("audit:preempt-test")
-            );
+            assert!(!events.iter().any(|e| e["event"] == "cancel"));
+            assert!(agent_text(&observed, &sid).contains("retained for the next parent turn"));
             Ok(())
         },
     )
@@ -19907,9 +20015,9 @@ async fn urgent_parent_wake_respects_operator_turn(
 }
 
 /// A monitor correction is agent-owned even though it uses the durable input
-/// queue. Live operator input can steer it or cancel it without losing it.
+/// queue. Live operator input steers it or waits for its natural boundary.
 #[tokio::test]
-async fn operator_input_preempts_queued_agent_correction_and_preserves_cancelled_delivery() {
+async fn operator_input_steering_preserves_queued_agent_correction() {
     for decline in [false, true] {
         let state = temp_state_file("agent-input-preempt");
         let log = temp_log("agent-input-preempt");
@@ -19959,8 +20067,11 @@ async fn operator_input_preempts_queued_agent_correction_and_preserves_cancelled
                 );
                 let events = read_log(&log);
                 if decline {
-                    assert!(events.iter().any(|e| e["event"] == "cancel"));
-                    assert!(agent_text(&observed, &sid).contains("live-operator-correction"));
+                    assert!(!events.iter().any(|e| e["event"] == "cancel"));
+                    assert!(mock_prompts(&log, "live-operator-correction").is_empty());
+                    assert!(
+                        agent_text(&observed, &sid).contains("retained for the next parent turn")
+                    );
                     let run = kory_router::planner_workflow::load(&shared, &sid)
                         .unwrap()
                         .unwrap();
@@ -19968,7 +20079,7 @@ async fn operator_input_preempts_queued_agent_correction_and_preserves_cancelled
                         run.parent_queue
                             .iter()
                             .any(|q| q.input_id == "monitor-preempt"),
-                        "Ok(Cancelled) must retain the interrupted correction"
+                        "the active correction retains custody until it finishes"
                     );
                 } else {
                     assert!(events.iter().any(|e| e["event"] == "steer"));
@@ -19993,16 +20104,13 @@ async fn operator_input_preempts_queued_agent_correction_and_preserves_cancelled
                     run.parent_queue.is_empty(),
                     "completed delivery retires the queue entry"
                 );
-                assert_eq!(
-                    mock_prompts(&log, "monitor-correction").len(),
-                    if decline { 2 } else { 1 }
-                );
+                assert_eq!(mock_prompts(&log, "monitor-correction").len(), 1);
                 assert!(run.inputs["monitor-preempt"].delivered_to.contains(&sid));
                 if decline {
                     let operator = mock_prompts(&log, "live-operator-correction")[0];
                     assert!(
-                        mock_prompts(&log, "monitor-correction")[1] > operator,
-                        "live operator turn precedes redelivery"
+                        mock_prompts(&log, "monitor-correction")[0] < operator,
+                        "the operator follows the completed correction without replaying it"
                     );
                 }
                 Ok(())
@@ -20278,6 +20386,71 @@ async fn quota_wait_is_not_a_stalled_planner_turn() {
         );
         Ok(())
     })
+    .await;
+}
+
+/// Live 2026-12-11: an Antigravity parent's foreground fold test streamed
+/// nothing for 10 minutes and the watchdog cancelled it and restarted the
+/// adapter, killing the test. A silent tool call whose command still runs
+/// under the adapter outlasts the stuck limit and finishes normally.
+#[tokio::test]
+async fn a_running_foreground_command_is_not_a_stalled_parent_turn() {
+    let state = temp_state_file("silent-command");
+    let log = temp_log("silent-command");
+    let repo = planner_wire_repository();
+    run_test_shared(
+        planner_watchdog_yaml(&state, &log, 1, 1),
+        async |cx, observed, _shared| {
+            let sid = open_planner_parent(&cx, &repo).await?;
+            let resp = tokio::time::timeout(
+                Duration::from_secs(20),
+                prompt_text(&cx, &sid, "RUN_SILENT:3"),
+            )
+            .await
+            .expect("the command's turn finishes")?;
+            assert_eq!(resp.stop_reason, StopReason::EndTurn);
+            let text = agent_text(&observed, &sid);
+            assert!(text.contains("ran-silent"), "{text}");
+            assert!(
+                !text.contains("parent turn stalled"),
+                "a running command is not a stall: {text}"
+            );
+            assert!(
+                !read_log(&log).iter().any(|e| e["event"] == "cancel"),
+                "the running command was not cancelled"
+            );
+            Ok(())
+        },
+    )
+    .await;
+}
+
+/// An open tool call with no command behind it is still silence: the stuck
+/// limit cancels it, releases the turn and restarts the adapter.
+#[tokio::test]
+async fn an_open_tool_call_without_a_command_still_stalls() {
+    let state = temp_state_file("open-tool-stall");
+    let log = temp_log("open-tool-stall");
+    let repo = planner_wire_repository();
+    run_test_shared(
+        planner_watchdog_yaml(&state, &log, 1, 1),
+        async |cx, observed, _shared| {
+            let sid = open_planner_parent(&cx, &repo).await?;
+            let resp = tokio::time::timeout(
+                Duration::from_secs(20),
+                prompt_text(&cx, &sid, "TOOL:pending-edit\nHANG_IGNORING_CANCEL"),
+            )
+            .await
+            .expect("the stalled turn was released")?;
+            assert_eq!(resp.stop_reason, StopReason::Cancelled);
+            let text = agent_text(&observed, &sid);
+            assert!(
+                text.contains("parent turn stalled") && text.contains("restarting its adapter"),
+                "{text}"
+            );
+            Ok(())
+        },
+    )
     .await;
 }
 

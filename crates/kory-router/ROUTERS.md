@@ -494,6 +494,13 @@ While a running parent waits on a managed terminal, eligible planner steering us
 that wait's interrupt channel. Urgent audit findings and queued corrections can therefore
 resume the parent even though its downstream model turn has already ended.
 
+Operator input can steer a running model through its native ACP mechanism:
+the steering extension for Claude/Codex, or concurrent prompts for Antigravity.
+When an adapter declines steering, ordinary operator input waits in the durable
+parent queue and runs before subsequent wakes after the current turn ends.
+Unsupported steering never implies permission to cancel that turn. Explicit
+interrupt commands and model-switch controls still follow their interrupt paths.
+
 After adoption, historical input is replayed to the new parent for receipt
 reconciliation. Once that replay is delivered, an explicit acknowledgment or a
 normally answered parent turn closes its input and wake records while retaining
@@ -687,8 +694,11 @@ Three ways it happens:
    always works regardless of this setting.
 
 3. **A skill demands a model class.** Some skills should always run on capable
-   models. `skill_routing` maps a skill pattern to a preferred set of candidate
-   globs; when a prompt invokes that skill (as `/name` or a standalone token)
+   models. Ordinary mentions never invoke it. Planner coordinators apply only
+   their assigned planner role's skill policy, never a skill named in prompt text.
+   `skill_routing` maps a skill pattern to a preferred set of candidate
+   globs; when a human prompt invokes that skill (a leading `/name`, a bare command,
+   or an instruction such as `run name`)
    and the pinned model is not already acceptable, the session switches to the
    best available match. Before the pin it steers the initial routing instead,
    unless `candidate_override_source` is already `UserPick` (an explicit

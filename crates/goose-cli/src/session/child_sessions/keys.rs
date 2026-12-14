@@ -68,8 +68,8 @@ const CTRL: u16 = 4;
 const ALT: u16 = 2;
 const SHIFT: u16 = 1;
 
-/// Turns raw terminal bytes into keys. Escape sequences may arrive split across reads, so
-/// incomplete input is kept until more bytes arrive or the input goes idle.
+/// Turns raw terminal bytes into keys. Incomplete sequences wait for more bytes;
+/// only a lone Escape key is resolved when input goes idle.
 #[derive(Default)]
 pub struct KeyParser {
     pending: Vec<u8>,
@@ -98,6 +98,9 @@ impl KeyParser {
                 }
                 match rest[0] {
                     b'\r' => {
+                        if rest.len() == 1 {
+                            break;
+                        }
                         keys.push(Key::Newline);
                         // CRLF is one break.
                         i += if rest.get(1) == Some(&b'\n') { 2 } else { 1 };
@@ -142,9 +145,14 @@ impl KeyParser {
 
     /// A lone ESC is only distinguishable from the start of a sequence once input stops.
     pub fn flush_idle(&mut self) -> Option<Key> {
-        let lone_escape = self.pending == [ESC];
-        self.pending.clear();
-        lone_escape.then_some(Key::Escape)
+        if !self.in_paste && self.pending == [ESC] {
+            self.pending.clear();
+            Some(Key::Escape)
+        } else {
+            // Paste markers and UTF-8 can be split by a slow terminal or relay.
+            // Timing out their prefixes would turn pasted newlines into Enter.
+            None
+        }
     }
 }
 
@@ -491,6 +499,48 @@ mod tests {
             [Key::PasteEnd, Key::Enter],
             "after the paste, CR is Enter again"
         );
+    }
+
+    #[test]
+    fn paste_markers_and_unicode_survive_idle_gaps_between_reads() {
+        let mut parser = KeyParser::default();
+        let mut actual = Vec::new();
+        for chunk in [
+            b"\x1b[20".as_slice(),
+            b"0~a\r\n\xc3",
+            b"\xa9\x1b[20",
+            b"1~\r",
+        ] {
+            actual.extend(parser.feed(chunk));
+            assert_eq!(parser.flush_idle(), None);
+        }
+        assert_eq!(
+            actual,
+            [
+                Key::PasteStart,
+                Key::Char('a'),
+                Key::Newline,
+                Key::Char('é'),
+                Key::PasteEnd,
+                Key::Enter
+            ]
+        );
+    }
+
+    #[test]
+    fn pasted_crlf_is_one_newline_at_every_read_boundary() {
+        let bytes = "\x1b[200~\r\nfirst\r\n\té\r\x1b[201~\r".as_bytes();
+        let expected = parse(bytes);
+        assert_eq!(
+            expected.iter().filter(|key| **key == Key::Newline).count(),
+            3
+        );
+        for split in 0..=bytes.len() {
+            let mut parser = KeyParser::default();
+            let mut actual = parser.feed(&bytes[..split]);
+            actual.extend(parser.feed(&bytes[split..]));
+            assert_eq!(actual, expected, "split at {split}");
+        }
     }
 
     #[test]

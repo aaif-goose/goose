@@ -112,7 +112,87 @@ fn evidence_key(stage: Stage) -> &'static str {
 }
 
 pub fn record(run: &mut PlannerRun, id: &str, checkpoint: &Checkpoint) -> Result<(), String> {
-    record_with_carried(run, id, checkpoint, &BTreeSet::new(), false, ROUND_LIMIT)
+    record_with_carried(
+        run,
+        id,
+        checkpoint,
+        &BTreeSet::new(),
+        false,
+        ROUND_LIMIT,
+        None,
+    )
+}
+
+/// Evidence naming the production-lane release a production merge carries forward.
+pub const SUPERSEDES_PRODUCTION: &str = "supersedes-production";
+
+/// The production revision a production-lane release last recorded, if it reached production.
+fn production_revision(release: &Release) -> Option<&str> {
+    release
+        .checkpoints
+        .iter()
+        .any(|c| c.stage == Stage::ProductionMerged)
+        .then(|| release.checkpoints.last().map(|c| c.revision.as_str()))
+        .flatten()
+}
+
+/// Chordzy 2026-12-11 (production 19430 -> 19504): production build 19430 of a repair round failed
+/// with its required mac shards timed out, and the next staging round was promoted over it. The
+/// router then refused that round's production merge ("the preceding production release still needs
+/// a passing smoke or repair"), and the failed round could no longer be recorded at its moved
+/// environment ref, so staging admission waited on a checkpoint nothing could write. A production
+/// merge whose revision descends from the occupying round's production revision already carries that
+/// round to production; it may name it with `supersedes-production` and retire it. The repository
+/// host verifies the occupying round's production failure independently.
+async fn production_supersession(
+    run: &PlannerRun,
+    id: &str,
+    checkpoint: &Checkpoint,
+    checkout: &Path,
+) -> Result<Option<String>, String> {
+    let Some(previous) = checkpoint.evidence.get(SUPERSEDES_PRODUCTION) else {
+        return Ok(None);
+    };
+    if checkpoint.stage != Stage::ProductionMerged {
+        return Err(format!(
+            "{SUPERSEDES_PRODUCTION} belongs only to a production-merged checkpoint"
+        ));
+    }
+    let release = run
+        .releases
+        .get(previous)
+        .filter(|_| previous != id)
+        .ok_or_else(|| format!("{SUPERSEDES_PRODUCTION} names no other release"))?;
+    let production = production_revision(release).filter(|revision| {
+        full_sha(revision)
+            && release.active()
+            && matches!(
+                release.stage(),
+                Stage::ProductionMerged | Stage::ProductionDeployed | Stage::Failed
+            )
+    });
+    let Some(production) = production else {
+        return Err(format!(
+            "{SUPERSEDES_PRODUCTION} must name the active release occupying the production lane"
+        ));
+    };
+    if git_read(
+        checkout,
+        &[
+            "merge-base",
+            "--is-ancestor",
+            production,
+            &checkpoint.revision,
+        ],
+    )
+    .await
+    .is_none()
+    {
+        return Err(format!(
+            "{SUPERSEDES_PRODUCTION} requires the production merge to carry {previous}'s production revision"
+        ));
+    }
+    Ok(Some(previous.clone()))
 }
 
 /// Ephemeral repository-host attestation. No MCP argument deserializes this
@@ -229,6 +309,7 @@ pub async fn record_in_checkout_with_policy(
     } else if checkpoint.evidence.contains_key("repair-hold") && !run.releases.contains_key(id) {
         return Err("repair hold requires a trusted repository-host attestation".into());
     }
+    let superseding = production_supersession(run, id, checkpoint, checkout).await?;
     let mut carried = BTreeSet::new();
     if checkpoint.stage == Stage::Selected
         && !run.releases.contains_key(id)
@@ -270,6 +351,7 @@ pub async fn record_in_checkout_with_policy(
         &carried,
         authority.is_some(),
         batch_target,
+        superseding.as_deref(),
     )
 }
 
@@ -310,6 +392,7 @@ fn record_with_carried(
     carried: &BTreeSet<String>,
     held: bool,
     batch_target: usize,
+    superseding: Option<&str>,
 ) -> Result<(), String> {
     if id.trim().is_empty() || !full_sha(&checkpoint.revision) {
         return Err("release checkpoint requires a release id and full revision SHA".into());
@@ -326,6 +409,11 @@ fn record_with_carried(
         return Err(format!(
             "release checkpoint requires {} evidence",
             evidence_key(checkpoint.stage)
+        ));
+    }
+    if checkpoint.evidence.contains_key(SUPERSEDES_PRODUCTION) && superseding.is_none() {
+        return Err(format!(
+            "{SUPERSEDES_PRODUCTION} requires the checkout's verified production ancestry"
         ));
     }
     if let Some(release) = run.releases.get(id) {
@@ -385,6 +473,7 @@ fn record_with_carried(
         if checkpoint.stage == Stage::ProductionMerged
             && run.releases.iter().any(|(other_id, other)| {
                 other_id != id
+                    && Some(other_id.as_str()) != superseding
                     && other.active()
                     && matches!(
                         other.stage(),
@@ -430,6 +519,9 @@ fn record_with_carried(
             .unwrap()
             .checkpoints
             .push(checkpoint.clone());
+        if let Some(previous) = superseding {
+            run.releases.get_mut(previous).unwrap().superseded_by = Some(id.into());
+        }
         if let Some(hold) = bound_hold {
             crate::planner_input::retire_lifted_hold(
                 run,

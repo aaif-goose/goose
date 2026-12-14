@@ -3091,13 +3091,16 @@ async fn prompt_unless_stalled_inner(
     let downstream_sid = prompt.session_id.clone();
     let sent_at = std::time::Instant::now();
     crate::planner_watchdog::begin(shared, sub_sid);
-    let reply = conn.send_request(prompt).block_task();
+    let reply = crate::steering::prompt(shared, sub_sid, conn, prompt, None);
     tokio::pin!(reply);
     // A planner child runs under the stuck-turn watchdog: silence for
-    // `stuck_turn_secs` stalls it, an open tool call included.
+    // `stuck_turn_secs` stalls it, an open tool call included, unless that
+    // call's command is still running under the child's adapter.
     if let Some(parent_sid) = planner_parent
         && let Some(limit) = crate::planner_watchdog::stuck_limit(shared)
     {
+        let commands = crate::planner_watchdog::delegate_command_watch(shared, sub_sid);
+        let mut window = sent_at;
         let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
         let quiet = loop {
             tokio::select! {
@@ -3115,8 +3118,16 @@ async fn prompt_unless_stalled_inner(
                     StopReason::EndTurn,
                 ));
             }
-            let quiet = crate::planner_watchdog::quiet_for(shared, sub_sid, sent_at);
+            let quiet = crate::planner_watchdog::quiet_for(shared, sub_sid, window);
             if quiet >= limit {
+                if crate::planner_watchdog::foreground_command_running(
+                    shared,
+                    sub_sid,
+                    commands.as_ref(),
+                ) {
+                    window = std::time::Instant::now();
+                    continue;
+                }
                 break quiet;
             }
         };

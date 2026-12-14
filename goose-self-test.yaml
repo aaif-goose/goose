@@ -20,6 +20,8 @@ activities:
   - Test multi-turn thinking preservation for providers that reject replayed reasoning_content
   - Test Z.AI Coding Plan streamed tool calls and interruption recovery
   - Validate ACP thinking-effort discovery, forwarding, and provider switching
+  - Validate native ACP steering and non-cancelling queued follow-ups
+  - Validate coordinator isolation from incidental skill routing
   - Validate GDK observability hook lifecycle events and payload opt-in
   - Validate capped and uncapped auto-compaction thresholds and Desktop editing
   - Test error boundaries including nested delegation prevention
@@ -31,7 +33,7 @@ parameters:
     input_type: string
     requirement: optional
     default: "all"
-    description: "Which test phases to run: all, basic, extensions, delegation, code-mode, children-ui, declared-vision, reasoning, zai-coding-plan, acp-effort, compaction, headless-check, nightly-parity, advanced"
+    description: "Which test phases to run: all, basic, extensions, delegation, code-mode, children-ui, declared-vision, reasoning, zai-coding-plan, acp-effort, acp-steering, compaction, headless-check, nightly-parity, advanced"
 
   - key: test_depth
     input_type: string
@@ -73,6 +75,25 @@ instructions: |
   - Test both success and failure paths
   - Document everything meticulously
   - Handle errors gracefully - a test failure shouldn't stop the suite
+
+  When test_phases is acp-steering, run only
+  `GOOSE_DISABLE_KEYRING=1 cargo test -p kory-router --test protocol steering -- --test-threads=4`
+  and `GOOSE_DISABLE_KEYRING=1 cargo test -p kory-router skill -- --test-threads=4`
+  from the checkout after sourcing bin/activate-hermit and, on macOS, setting
+  OPENSSL_ROOT_DIR to the output of `brew --prefix openssl@3`. Run these commands
+  with `env -i`, preserving only HOME, PATH, TMPDIR, and OPENSSL_ROOT_DIR plus
+  GOOSE_DISABLE_KEYRING=1: a router-spawned agent's adapter environment must not
+  leak into mock routers or their helper processes. These tests spawn mock
+  adapters and local Unix-socket MCP helpers; distinguish sandbox denials from
+  assertion failures. Verify native
+  Antigravity prompt replacement keeps the original turn open, repeated input
+  reaches the same conversation once, rejected or unsupported input retains
+  custody, and queued planner input runs at the natural boundary before wakes.
+  Verify ordinary skill descriptions do not move a model, explicit skill invocations
+  still work, and planner coordinators only apply their assigned role policy.
+  Report the actual exit status and test count. Do not run other phases,
+  delegate work, or modify production systems. A headless recipe cannot emulate
+  interactive typing; report that UI check as NOT RUN.
 
   When test_phases is nightly-parity, run only
   `python3 -m unittest discover -s workflow_recipes/kory_source_nightly/tests -v`
@@ -172,6 +193,12 @@ extensions:
 prompt: |
   Execute the Goose Self-Testing Integration Suite in {{ workspace_dir }}.
   Test phases: {{ test_phases }}, Depth: {{ test_depth }}, Parallel: {{ parallel_tests }}
+
+  {% if test_phases == "acp-steering" %}
+  Run only the two ACP steering and skill-routing test commands specified in the
+  instructions. Report their actual exit statuses and test counts, then finish.
+  Do not execute initialization or other phases below, delegate work, or edit source.
+  {% endif %}
 
   {% if test_phases == "nightly-parity" %}
   Run only `python3 -m unittest discover -s workflow_recipes/kory_source_nightly/tests -v`.

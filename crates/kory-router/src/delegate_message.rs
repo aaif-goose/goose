@@ -170,7 +170,7 @@ pub(crate) async fn deliver_text(
 ) -> Result<Value, String> {
     let target = target(shared, parent, child)
         .ok_or("this child is not running in this router, so it takes no messages")?;
-    if interrupt && steer(shared, &target, text).await {
+    if interrupt && steer(shared, child, &target, text).await {
         log(shared, child, text, "steered");
         return Ok(json!({"delivery": "steered"}));
     }
@@ -226,7 +226,7 @@ pub(crate) async fn worker_input(
 /// declined.
 pub(crate) async fn steer_into(shared: &Shared, parent: &str, child: &str, text: &str) -> bool {
     match target(shared, parent, child) {
-        Some(target) => steer(shared, &target, text).await,
+        Some(target) => steer(shared, child, &target, text).await,
         None => false,
     }
 }
@@ -246,19 +246,21 @@ pub(crate) fn cancel_turn(shared: &Shared, parent: &str, child: &str) -> bool {
 }
 
 /// Into the child's running turn; false when it is idle or its agent declined.
-async fn steer(shared: &Shared, target: &Target, text: &str) -> bool {
+async fn steer(shared: &Shared, child: &str, target: &Target, text: &str) -> bool {
     let Some(conn) = shared.target_conn(&target.process_key) else {
         return false;
     };
-    let Ok(request) = agent_client_protocol::UntypedMessage::new(
-        "_session/steering",
-        json!({"sessionId": target.downstream_sid,
-            "prompt": [{"type": "text", "text": text}],
-            "_meta": {"steering": {"idleBehavior": "promptRequired"}}}),
-    ) else {
-        return false;
-    };
-    let reply = tokio::time::timeout(STEER_TIMEOUT, conn.send_request(request).block_task()).await;
+    let reply = tokio::time::timeout(
+        STEER_TIMEOUT,
+        crate::steering::send(
+            shared,
+            child,
+            &target.process_key,
+            &conn,
+            json!({"sessionId": target.downstream_sid, "prompt": [{"type": "text", "text": text}]}),
+        ),
+    )
+    .await;
     let outcome = match &reply {
         Ok(Ok(value)) => value.get("outcome").and_then(Value::as_str),
         _ => None,

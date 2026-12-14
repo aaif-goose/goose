@@ -1,4 +1,4 @@
-//! Operator input preempts router-owned planner turns.
+//! Operator input reaches router-owned planner turns through steering or queueing.
 //!
 //! A planner parent is mostly driven by router-owned wake turns (child
 //! wakes, heartbeats, capacity, audit, in-flight and gate wakes). Queuing an
@@ -10,14 +10,14 @@
 //!    codex-acp inject it at the turn's next step; the request opts into
 //!    `promptRequired`, so an adapter whose turn already settled says so
 //!    instead of starting a detached turn); otherwise
-//! 2. cancels the router-owned turn and runs as the very next turn. The
-//!    cancelled turn's wakes stay pending (router-owned ones are not
-//!    acknowledged) and are redelivered right after it.
+//! 2. retains the original prompt in the durable parent queue, ahead of wakes,
+//!    for the next natural turn boundary. Explicit interrupt commands can
+//!    still cancel a turn; lack of steering support alone never does.
 //!
 //! An operator turn in flight keeps the queue (see `session::on_prompt`), and
 //! the wake loop always delivers queued operator input before any wake.
 //!
-//! Either delivery aborts tool calls still running in that turn, and
+//! Native steering and explicit interruption can abort running tool calls, and
 //! claude-agent-acp reports each aborted call to the model as "The user
 //! doesn't want to take this action right now. STOP…". A parent read that
 //! as the operator stopping it and stayed paused for every later wake. So
@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 use crate::planner_guard::with_runtime;
 use crate::session::Shared;
 
-/// How long a steer may take before the router cancels instead.
+/// How long a steer may take before leaving delivery with the caller.
 const STEER_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a cancelled router-owned turn may take to end.
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -173,14 +173,28 @@ async fn steer_with_background_policy(
     let Some((conn, down_sid, _)) = shared.pinned_route(sid) else {
         return false;
     };
-    let Ok(request) = agent_client_protocol::UntypedMessage::new(
-        "_session/steering",
-        json!({"sessionId": down_sid, "prompt": prompt,
-            "_meta": {"steering": {"idleBehavior": "promptRequired"}}}),
-    ) else {
+    let Some(key) = shared
+        .with_session(sid, |s| {
+            s.pin
+                .as_ref()
+                .filter(|p| p.downstream_sid == down_sid)
+                .map(|p| p.process_key.clone())
+        })
+        .flatten()
+    else {
         return false;
     };
-    let reply = tokio::time::timeout(STEER_TIMEOUT, conn.send_request(request).block_task()).await;
+    let reply = tokio::time::timeout(
+        STEER_TIMEOUT,
+        crate::steering::send(
+            shared,
+            sid,
+            &key,
+            &conn,
+            json!({"sessionId": down_sid, "prompt": prompt}),
+        ),
+    )
+    .await;
     let outcome = match &reply {
         Ok(Ok(value)) => value
             .get("outcome")

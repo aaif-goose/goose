@@ -567,8 +567,8 @@ pub enum RouteSelection {
 }
 
 /// Force prompts that invoke a given skill onto a specific class of models.
-/// When a prompt matches `pattern` (case-insensitive substring, e.g. the
-/// skill name) and the pinned candidate is neither in `candidates` nor in
+/// When a human prompt invokes `pattern` (case-insensitive command or explicit
+/// invocation) and the pinned candidate is neither in `candidates` nor in
 /// `also_acceptable`, the session switches to a candidate from `candidates`
 /// chosen per `selection`.
 #[derive(Debug, Clone, Serialize, Deserialize)]

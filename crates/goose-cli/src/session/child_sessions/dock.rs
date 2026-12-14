@@ -2418,6 +2418,50 @@ mod tests {
         assert_eq!(dock.input(), ("a\n\nb".to_string(), 4));
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn terminal_paste_waits_for_enter_at_the_prompt_and_during_a_turn() {
+        use crate::session::child_sessions::terminal::{test_terminal, KeyListener};
+        use std::os::fd::AsRawFd;
+
+        for running in [false, true] {
+            let dock = if running { in_turn() } else { typing() };
+            let (mut master, slave) = test_terminal();
+            let mut keys =
+                KeyListener::start_on(slave.as_raw_fd(), Some(dock.direct_keys())).unwrap();
+            let text = format!("\nfirst\n\t{}\nlast\n", "é".repeat(400));
+            master
+                .write_all(
+                    format!("\x1b[200~{}\x1b[201~\x0e", text.replace('\n', "\r\n")).as_bytes(),
+                )
+                .unwrap();
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(5), keys.next())
+                    .await
+                    .unwrap(),
+                Some(Key::HistoryNext)
+            );
+            assert_eq!(dock.input_text(), text);
+            assert!(
+                queued(&dock).0.is_empty(),
+                "pasting must never queue a message"
+            );
+            keys.handled();
+            master.write_all(b"\r").unwrap();
+            let key = tokio::time::timeout(Duration::from_secs(5), keys.next())
+                .await
+                .unwrap()
+                .unwrap();
+            if running {
+                assert_eq!(key, Key::MessageQueued);
+                assert_eq!(queued(&dock).0, [text.trim().to_string()]);
+            } else {
+                assert_eq!(key, Key::Enter);
+                assert_eq!(dock.type_key(key), Typed::Submitted(text));
+            }
+        }
+    }
+
     #[test]
     fn a_long_message_wraps_and_keeps_the_caret_in_view() {
         let text: String = ('a'..='z').cycle().take(50).collect();

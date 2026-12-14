@@ -3005,6 +3005,18 @@ async fn operate_once(
                     .flat_map(|work| work.spec.ready_dependencies.iter())
                     .collect::<BTreeMap<_, _>>()
             );
+            // The host verifies the carried round's production failure from its own record.
+            if let Some((previous, release)) = checkpoint
+                .evidence
+                .get(crate::planner_release::SUPERSEDES_PRODUCTION)
+                .and_then(|previous| {
+                    run.releases
+                        .get(previous)
+                        .map(|release| (previous, release))
+                })
+            {
+                check["superseded_release"] = json!({"release_id": previous, "record": release});
+            }
             crate::planner_guard::integrate_check(shared, sid, &check).await?;
         }
         Operation::Disposition {

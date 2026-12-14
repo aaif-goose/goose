@@ -34,6 +34,13 @@
 //!    An adapter that answers the stall cancel but keeps streaming runs a turn
 //!    no client prompt can see; that counts as ignoring the cancel, and its
 //!    adapter is restarted.
+//!    An open foreground tool call whose command is still running is not
+//!    silence either: adapters such as Antigravity stream nothing while a
+//!    shell command runs (live 2026-12-11: a parent's 11-minute fold test was
+//!    cancelled at 10 minutes and killed with its adapter). The running
+//!    command is a live adapter descendant born during this turn; the
+//!    adapter's own resident children (its CLI, MCP bridges) predate the turn
+//!    and never count. Test duration is never a stall.
 //! 3. **Adapter without its tools** (every planner parent turn): grok-1.0.70 can
 //!    leave a session with an MCP catalog that stays empty for good (`search_tool`
 //!    answers "still connecting" and `use_tool` answers "Tool not found", for an
@@ -249,6 +256,74 @@ pub(crate) fn tools_seen(shared: &Shared, sid: &str) -> bool {
         .is_some_and(|p| p.tools_seen)
 }
 
+/// The adapter process behind one turn and the descendants it already had
+/// when the turn began.
+#[derive(Debug, Clone)]
+pub(crate) struct CommandWatch {
+    adapter: crate::transport::ProcessIdentity,
+    before: BTreeSet<(i32, u64)>,
+}
+
+impl CommandWatch {
+    /// Snapshot the adapter running `process_key`, or `None` when its
+    /// identity or process table cannot be read.
+    pub(crate) fn start(shared: &Shared, process_key: &str) -> Option<Self> {
+        let adapter = *shared.process_identities.lock().unwrap().get(process_key)?;
+        Self::with(adapter, crate::resource_guard::descendant_identities)
+    }
+
+    fn with(
+        adapter: crate::transport::ProcessIdentity,
+        read: impl Fn(u32) -> Option<BTreeSet<(i32, u64)>>,
+    ) -> Option<Self> {
+        let before = read(adapter.pid)?;
+        (crate::resource_guard::process_birth(adapter.pid) == Some(adapter.birth))
+            .then_some(Self { adapter, before })
+    }
+
+    /// The same adapter still runs a process it started after the snapshot.
+    pub(crate) fn command_running(&self) -> bool {
+        crate::resource_guard::process_birth(self.adapter.pid) == Some(self.adapter.birth)
+            && self.running_in(crate::resource_guard::descendant_identities(
+                self.adapter.pid,
+            ))
+    }
+
+    fn running_in(&self, now: Option<BTreeSet<(i32, u64)>>) -> bool {
+        now.is_some_and(|now| now.difference(&self.before).next().is_some())
+    }
+}
+
+/// The parent session's adapter, snapshotted for this turn.
+fn parent_command_watch(shared: &Shared, sid: &str) -> Option<CommandWatch> {
+    let key = shared
+        .with_session(sid, |s| s.pin.as_ref().map(|pin| pin.process_key.0.clone()))
+        .flatten()?;
+    CommandWatch::start(shared, &key)
+}
+
+/// A delegate sub-session's adapter, snapshotted for this turn.
+pub(crate) fn delegate_command_watch(shared: &Shared, sub_sid: &str) -> Option<CommandWatch> {
+    let key = shared
+        .live_delegates
+        .lock()
+        .unwrap()
+        .values()
+        .find(|d| d.sub_sid == sub_sid)
+        .map(|d| d.process_key.0.clone())?;
+    CommandWatch::start(shared, &key)
+}
+
+/// A quiet turn still runs a foreground command: an open tool call backed by
+/// a process its adapter started during this turn.
+pub(crate) fn foreground_command_running(
+    shared: &Shared,
+    sid: &str,
+    watch: Option<&CommandWatch>,
+) -> bool {
+    tools_in_flight(shared, sid) && watch.is_some_and(CommandWatch::command_running)
+}
+
 pub(crate) fn tools_in_flight(shared: &Shared, sid: &str) -> bool {
     shared
         .turn_progress
@@ -382,6 +457,7 @@ where
     };
     let mut started = Instant::now();
     begin(shared, sid);
+    let mut commands = parent_command_watch(shared, sid);
     crate::planner_guard::with_runtime(shared, sid, |rt| rt.stalled = false);
     tokio::pin!(turn);
     let mut tick = tokio::time::interval(Duration::from_millis(250));
@@ -436,6 +512,15 @@ where
             }
             let quiet = quiet_for(shared, sid, started);
             if quiet >= limit {
+                if foreground_command_running(shared, sid, commands.as_ref()) {
+                    tracing::info!(
+                        session = sid,
+                        quiet_secs = quiet.as_secs(),
+                        "planner parent turn quiet while its foreground command runs; not a stall"
+                    );
+                    started = Instant::now();
+                    continue;
+                }
                 break quiet;
             }
         };
@@ -499,6 +584,8 @@ where
             );
             crate::planner_guard::with_runtime(shared, sid, |rt| rt.stalled = false);
             started = Instant::now();
+            // A failover may have reopened the turn on another adapter.
+            commands = parent_command_watch(shared, sid);
             continue;
         }
         tracing::error!(
@@ -627,6 +714,74 @@ async fn restart_adapter(shared: &Arc<Shared>, sid: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Only a process started after the turn's snapshot is the running
+    // command; resident children, exited commands and unreadable process
+    // tables are not.
+    #[test]
+    fn running_command_is_a_descendant_born_after_the_snapshot() {
+        let watch = CommandWatch {
+            adapter: crate::transport::ProcessIdentity { pid: 1, birth: 1 },
+            before: BTreeSet::from([(5, 50)]),
+        };
+        assert!(!watch.running_in(Some(BTreeSet::from([(5, 50)]))));
+        assert!(!watch.running_in(Some(BTreeSet::new())));
+        assert!(!watch.running_in(None));
+        assert!(watch.running_in(Some(BTreeSet::from([(5, 50), (9, 90)]))));
+        // A recycled PID with a new birth is a new process.
+        assert!(watch.running_in(Some(BTreeSet::from([(5, 51)]))));
+    }
+
+    // Live 2026-12-11: an Antigravity parent's fold test streamed nothing for
+    // 10 minutes and was cancelled with its adapter. A fake adapter with a
+    // resident child (its MCP bridge) is not running a command until it
+    // starts one, and is again not once that command and the adapter end.
+    #[test]
+    fn adapter_command_started_during_the_turn_is_detected() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let mut adapter = Command::new("/bin/sh")
+            .args(["-c", "sleep 30 & read line; sleep 30; echo done"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = adapter.id();
+        let wait_until = |what: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !what() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            what()
+        };
+        assert!(wait_until(&|| {
+            crate::resource_guard::descendant_identities(pid).is_some_and(|d| !d.is_empty())
+        }));
+        let identity = crate::transport::ProcessIdentity {
+            pid,
+            birth: crate::resource_guard::process_birth(pid).unwrap(),
+        };
+        let watch =
+            CommandWatch::with(identity, crate::resource_guard::descendant_identities).unwrap();
+        assert!(!watch.command_running(), "a resident child is no command");
+        adapter.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        assert!(wait_until(&|| watch.command_running()));
+        // A recycled adapter PID never vouches for the snapshot's adapter.
+        let stale = CommandWatch {
+            adapter: crate::transport::ProcessIdentity {
+                pid,
+                birth: identity.birth + 1,
+            },
+            before: watch.before.clone(),
+        };
+        assert!(!stale.command_running());
+        for child in crate::resource_guard::descendant_identities(pid).unwrap() {
+            unsafe { libc::kill(child.0, libc::SIGKILL) };
+        }
+        adapter.kill().unwrap();
+        adapter.wait().unwrap();
+        assert!(wait_until(&|| !watch.command_running()));
+    }
 
     // A child that never starts names its adapter's notice, and a broken hook
     // source wins over an earlier generic warning. A child that did work and

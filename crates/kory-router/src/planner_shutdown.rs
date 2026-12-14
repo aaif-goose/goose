@@ -580,16 +580,12 @@ async fn drain_worker(
                 let route = with_runtime(shared, sid, |rt| rt.children.get(&work_id).cloned());
                 if let Some((process, child)) = route {
                     let delivered = if let Some(conn) = shared.target_conn(&process) {
-                        let request = agent_client_protocol::UntypedMessage::new(
-                            "_session/steering",
-                            json!({"sessionId":child,"prompt":[ContentBlock::from(WORKER_PROMPT)],
-                                "_meta":{"steering":{"idleBehavior":"promptRequired"}}}),
-                        )
-                        .expect("shutdown steering serializes");
+                        let child_sid = format!("{sid}::delegate-{child}");
                         let remaining = deadline.saturating_duration_since(Instant::now());
                         matches!(tokio::time::timeout(remaining.min(Duration::from_secs(3)),
-                            conn.send_request(request).block_task()).await,
-                            Ok(Ok(reply)) if reply["outcome"] == "injected")
+                            crate::steering::send(shared, &child_sid, &process, &conn,
+                                json!({"sessionId":child,"prompt":[ContentBlock::from(WORKER_PROMPT)]}))
+                        ).await, Ok(Ok(reply)) if reply["outcome"] == "injected")
                     } else {
                         false
                     };

@@ -23,7 +23,8 @@ Hot parent handoff persists the cutover decision's audit, replacing prewarm and
 previous-route evidence; later account status does not reconstruct old decisions.
 
 Native account quota warnings also interrupt handoff summaries and delegate turns.
-An unavailable summary falls back to saved conversation history. Fresh and kept-open
+After 30 seconds the router cancels an unanswered summary request and uses saved conversation history, as it does for an unavailable summary.
+A failed checkpoint or cancelled initial route releases its pin reservation so the next prompt can retry. Fresh and kept-open
 delegates use the existing account failover route and preserve their continuation
 history; quota warning text is never treated as a summary or successful worker result.
 
@@ -131,9 +132,22 @@ updating Kory Code. Keep source builds for development and testing.
 
 Logging goes to stderr (stdout carries the ACP protocol): set `RUST_LOG=router_acp=debug` for verbose routing/model-discovery logs.
 
+Mid-turn client input uses `_session/steering` for adapters such as Claude and
+Codex. Antigravity's ACP server (including Gemini Neon) receives a concurrent
+`session/prompt`; the router keeps the original client turn open through its
+replacement requests, so output and final usage remain attached to that turn.
+Unsupported or declined steering leaves the message with the client's queue.
+Ordinary operator prompts arriving during router-owned planner work use the
+durable parent queue if steering is unavailable, ahead of later wakes. Neither
+fallback cancels the current turn. Explicit cancellation, model controls and
+`send-input --interrupt` retain their existing behavior.
+
 Planner health readers can inspect `planner_wake_observation` session-log events.
 They report the wake loop's current decision, owning process identity, observation
 time and the time the selected wake became continuously eligible for steering.
+Outside router and command turns, a busy primary prompt reports `protected-turn`.
+Other activity reports `prompt-activity`. The loop distinguishes `pinning`,
+`missing-pin`, `summary-capture`, `context-handoff` and `missing-session`.
 Tool waits, protected turns and items already steered are deferred work, not
 delivery failures. The loop refreshes unchanged decisions every 30 seconds;
 missing or stale observations mean eligibility is unknown. Wake bodies and
@@ -326,7 +340,7 @@ Runtime files and locks stay in machine-local state, never in `.router-acp`.
 
 ### Multiple accounts
 
-Type `/login` in any router session to manage your provider accounts. The router handles this command itself.
+Type `/login` in any router session to manage your provider accounts. The router handles this command itself. If browser sign-in completes while the code prompt is open, the router returns the result immediately. The CLI restores keyboard controls when the prompt closes, even if no further message arrives.
 
 ```text
 Manage logins
@@ -641,7 +655,8 @@ Three triggers:
 
   Under `router: planner`, two reserved prefixes subset the planning pool instead of pinning a named model: `hard:` → Astra/Fable, `easy:` → Opus/Sol. No prefix keeps auto ranking (Astra/Fable only at apex complexity). The prefix is stripped.
 - **Auto-upgrade** — after each turn the router scores the session's *confidence* (the pinned model's quality for the task class minus a *struggle* score that rises on token-ceiling hits, refusals, and repeated in-turn tool failures). Below `auto_upgrade.confidence_threshold` it upgrades to the best strictly-more-capable eligible candidate on the next prompt. **Opt-in** (`auto_upgrade.enabled: true`): off by default, because a confidence dip re-pinning a live session forfeits its context for what is usually ordinary struggle; explicit `switch=` always works.
-- **Skill routing** — `skill_routing` forces a named skill onto a class of candidates: when a prompt invokes a configured skill (as `/name` or a standalone token) and the pin isn't already in that skill's `candidates` or `also_acceptable` globs, the session switches to the best `candidates` match (pre-pin, it steers the initial routing instead — unless `candidate_override_source` is already `UserPick`, so an explicit `[router: candidate=…]` / spawn `model` wins on prompt 1). `also_acceptable` models are fine to stay pinned on but are never a switch *target* — the split is what stops a session already on something better than `candidates` from being force-downgraded onto it. Re-invoking the skill re-arms the elevation, and an elevated skill pin expires like any other elevation (`demotion.after_quiet_turns`) once the run goes quiet, stepping back down within that skill's own `candidates`. A later `/ship-pr` on a pinned session still switches.
+- **Skill routing** — `skill_routing` forces a named skill onto a class of candidates: when a human prompt invokes a configured skill (a leading `/name`, a bare command, or an instruction such as `run name`) and the pin isn't already in that skill's `candidates` or `also_acceptable` globs, the session switches to the best `candidates` match (pre-pin, it steers the initial routing instead — unless `candidate_override_source` is already `UserPick`, so an explicit `[router: candidate=…]` / spawn `model` wins on prompt 1). `also_acceptable` models are fine to stay pinned on but are never a switch *target* — the split is what stops a session already on something better than `candidates` from being force-downgraded onto it. Re-invoking the skill re-arms the elevation, and an elevated skill pin expires like any other elevation (`demotion.after_quiet_turns`) once the run goes quiet, stepping back down within that skill's own `candidates`. A later `/ship-pr` on a pinned session still switches.
+  Ordinary descriptions, credential names, paths, code examples and negated commands do not invoke a skill. Planner coordinators never infer skill routes from prompt text: only their explicitly assigned planner role selects its configured skill policy. This also applies when the skill's target is in the planning pool. Monitor and other agent-origin prose cannot invoke a skill route.
 - **`[router: skill=<pattern>]`** — stripped before the model sees it. The router looks `pattern` up in `skill_routing` (case-insensitive) and pins that rule's own order (`selection: first-match` takes the first glob with an eligible seat). An unknown pattern fails the call. A known pattern with no available candidate fails the call. The pin is a skill override, not a user pick, so it replaces a `candidate=` on the same prompt. A live pin that is not already the chosen seat switches to it.
 
 See [`ROUTERS.md`](ROUTERS.md) for `selection` (`best-quality` vs `first-match`), `terse_handoff`, and the full demotion model.
@@ -1434,7 +1449,7 @@ See [`examples/router-full.yaml`](examples/router-full.yaml) for a complete anno
 | `auto_upgrade.enabled` | `false` | Opt in to auto-switching a pinned session up to a more capable model when confidence drops. Off by default: a quality verdict should not re-pin a live session (explicit `[router: switch=…]`, skill routes, and cordon failover always work). |
 | `auto_upgrade.confidence_threshold` | `0.55` | Upgrade when confidence (fraction of task capability demand met − struggle) falls below this. Higher = more eager; `0` ≈ never. |
 | `demotion.after_quiet_turns` | `0` (disabled) | Steps an *elevated* pin (from a skill route, an escalation, or an auto-upgrade — never an explicit user pick) back down to the strongest cheaper candidate after this many consecutive turns with no struggle signal. `0` keeps an elevated pin for the rest of the session. |
-| `skill_routing[]` | `[]` | Rules forcing a skill onto a model class: `pattern` (skill name, matched as `/name` or a standalone token) → `candidates` (switch-target globs in preference order), plus optional `also_acceptable` (globs that are fine to stay pinned on but are never switch targets), `selection` (`best-quality` default, or `first-match`), and `terse_handoff` (a three-line handoff instead of a full summary). The pin is left alone if it matches either list; a switch only ever targets `candidates`. Mid-session it switches; pre-pin it steers routing unless an explicit UserPick (`[router: candidate=…]`, `model:` shorthand, `router.candidate`) is already set. `[router: skill=<pattern>]` is separate: it is stripped, looks the pattern up, pins that rule's selection order, and fails the call when the pattern is unknown or no candidate is available. It does not set UserPick. |
+| `skill_routing[]` | `[]` | Rules forcing a skill onto a model class: `pattern` (skill name, matched by a command or explicit invocation) → `candidates` (switch-target globs in preference order), plus optional `also_acceptable` (globs that are fine to stay pinned on but are never switch targets), `selection` (`best-quality` default, or `first-match`), and `terse_handoff` (a three-line handoff instead of a full summary). The pin is left alone if it matches either list; a switch only ever targets `candidates`. Mid-session it switches; pre-pin it steers routing unless an explicit UserPick (`[router: candidate=…]`, `model:` shorthand, `router.candidate`) is already set. `[router: skill=<pattern>]` is separate: it is stripped, looks the pattern up, pins that rule's selection order, and fails the call when the pattern is unknown or no candidate is available. It does not set UserPick. |
 | `ticket_context[]` | `[]` | Ticket-loading rules: `prefix` (e.g. `ABC-`, matched at a word start + digits) → `command` (argv, `$TICKET` substituted, run without a shell) whose stdout is prepended to the prompt before routing. Pluggable across ticketing systems; fail-open. |
 | `pinned_versions` | `{}` | Version pinning: `agent/model-id` → `default` or one of that model's `versions[].api_model`. Routing never sees it — the candidate keeps its id in every pool, directive, glob and state row — and the per-request proxy sends the pinned version on the wire, priced (`versions[].pricing`) and scored (the entry in its provider's `data/providers/<name>.yaml` whose `id` is the pinned model id) as that version. The routing disclosure adds a `pinned version <api_model>` note. A key that is not a declared model, or a version the model does not declare, fails the load. |
 | — pin rejected by the provider | – | When the provider rejects the pinned model's `api_model` (HTTP 400/404 — a version gated behind a newer client, a retired id), the router does **not** fall back to whatever the downstream alias would have served: the session is attributed and priced as the pinned version, so serving a different one silently would be a lie. Instead the provider's error is returned to the adapter verbatim (its message is usually actionable), the session gets a notice, and the candidate is cordoned for `headroom.cordon_default_secs` with the provider's reason — so the picker shows it unavailable, automatic routing drops it, and the next turn routes elsewhere instead of paying the same failing round trip again. Rejections of a router-chosen **alternate** keep the original retry-unchanged recovery: there the pinned model is what the adapter asked for anyway. For a version whose provider-file entry says `system_turns: false` (Opus 4.6/4.7, Sonnet 4.6), the proxy folds Claude Code's mid-conversation `role: "system"` turns into user turns and drops the `mid-conversation-system` / `per-turn-control` beta tokens before sending, so the pinned version is never asked for a feature it lacks. A 400 that still rejects a **feature of the request** rather than the model (`… is not supported on this model`, a structured tool-addition turn the proxy cannot fold, `cache_control`) is relayed but does **not** cordon: the adapter re-sends without the feature and the pinned version serves that retry. |

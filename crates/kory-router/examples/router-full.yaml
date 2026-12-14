@@ -113,7 +113,7 @@ ticket_context:
     command: ["linear", "issue", "view", "$TICKET"]
 
 # Force skills onto a class of models. When a prompt invokes `pattern`
-# (as `/name` or a standalone token) and the pinned model isn't already
+# (a leading `/name`, a bare command, or `run name`) and the pinned model isn't already
 # acceptable, the session switches to the best available match (summarize +
 # re-pin). Candidates are candidate globs in preference order.
 #

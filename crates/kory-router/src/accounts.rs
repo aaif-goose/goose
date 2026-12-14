@@ -2122,7 +2122,11 @@ async fn finish_login(
             }
             _ => {}
         }
-        flow.changed.notified().await;
+        // The code prompt can consume the only notification of browser completion.
+        // Read that result immediately instead of waiting for a second status change.
+        if !login_done(&flow) {
+            flow.changed.notified().await;
+        }
     }
 }
 
@@ -3012,7 +3016,11 @@ where
             }
             _ => {}
         }
-        flow.changed.notified().await;
+        // The code prompt can consume the only notification of browser completion.
+        // Read that result immediately instead of waiting for a second status change.
+        if !login_done(&flow) {
+            flow.changed.notified().await;
+        }
     }
 }
 
@@ -4072,6 +4080,71 @@ agents:
         let own = std::fs::read(keep.join("auth.json")).unwrap();
         merge_same_login_accounts(&config).unwrap();
         assert_eq!(std::fs::read(keep.join("auth.json")).unwrap(), own);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn browser_completion_during_blank_code_wait_needs_no_second_notification() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let config = home.join("router.yaml");
+        std::fs::write(
+            &config,
+            format!(
+                "state_file: {}\nagents:\n{}",
+                home.join("state.db").display(),
+                grok_entry("grok@752d", home, &home.join("account"), 1)
+            ),
+        )
+        .unwrap();
+        let shared = Shared::new(Config::from_file(&config).unwrap()).unwrap();
+        for success in [true, false] {
+            let (input, _rx) = tokio::sync::mpsc::channel(1);
+            let flow = LoginFlow {
+                provider: "claude",
+                input,
+                cancel: CancellationToken::new(),
+                status: Arc::new(Mutex::new(LoginStatus::Browser("open browser".into()))),
+                changed: Arc::default(),
+            };
+            shared
+                .account_flows
+                .lock()
+                .unwrap()
+                .insert("parent".into(), flow.clone());
+            let browser = flow.clone();
+            let mut asked = false;
+            let login = finish_cli_login(
+                &shared,
+                "parent",
+                flow,
+                |_| {},
+                |_| {
+                    assert!(!asked, "completion must not prompt again");
+                    asked = true;
+                    let browser = browser.clone();
+                    tokio::spawn(async move {
+                        browser.set(if success {
+                            LoginStatus::Success("done".into())
+                        } else {
+                            LoginStatus::Error("failed".into())
+                        });
+                    });
+                    Ok(Some(String::new()))
+                },
+            );
+            let result = tokio::time::timeout(std::time::Duration::from_secs(10), login)
+                .await
+                .expect("login waited after completion");
+            assert_eq!(
+                result,
+                if success {
+                    Ok("done".into())
+                } else {
+                    Err("failed".into())
+                }
+            );
+            assert!(!shared.account_flows.lock().unwrap().contains_key("parent"));
+        }
     }
 
     #[tokio::test]

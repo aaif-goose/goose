@@ -2224,6 +2224,13 @@ impl CliSession {
                                     );
                                 }
                             }
+                            // A browser sign-in may finish without streaming another message.
+                            // Hand the keyboard back as soon as the question releases stdin.
+                            if needs_terminal && self.dock().is_some() {
+                                drop(_question);
+                                children.listen_for_input();
+                                extended_keys = child_sessions::dock::ExtendedKeys::enable();
+                            }
                         }
                         Some(Ok(AgentEvent::Usage(usage))) => {
                             turn_usage_tokens =

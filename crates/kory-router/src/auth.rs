@@ -764,7 +764,8 @@ mod tests {
         let cfg = |args: &[&str]| AuthProbeConfig {
             command: "/bin/sh".to_string(),
             args: args.iter().map(|s| s.to_string()).collect(),
-            timeout_ms: 100,
+            // Ordinary verdicts must allow for process startup under parallel test load.
+            timeout_ms: 5000,
             unauthenticated_patterns: vec!["not signed in".to_string()],
         };
         assert_eq!(
@@ -779,9 +780,10 @@ mod tests {
             run_probe(&cfg(&["-c", "echo network error >&2; exit 1"]), &[]).await,
             AuthAvailability::Unknown
         );
-        assert_eq!(
-            run_probe(&cfg(&["-c", "sleep 1"]), &[]).await,
-            AuthAvailability::Unknown
-        );
+        let slow = AuthProbeConfig {
+            timeout_ms: 100,
+            ..cfg(&["-c", "exec sleep 1"])
+        };
+        assert_eq!(run_probe(&slow, &[]).await, AuthAvailability::Unknown);
     }
 }

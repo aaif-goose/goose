@@ -80,7 +80,6 @@ impl PromptActivity {
     pub(crate) fn client(shared: &Arc<Shared>, sid: &str) -> Self {
         shared.with_session(sid, |s| {
             s.prompt_activity += 1;
-            s.prompt_epoch = s.prompt_epoch.wrapping_add(1);
         });
         Self {
             shared: shared.clone(),
@@ -90,30 +89,43 @@ impl PromptActivity {
     }
 
     pub(crate) fn idle(shared: &Arc<Shared>, sid: &str) -> Option<Self> {
+        Self::try_idle(shared, sid).ok()
+    }
+
+    pub(crate) fn try_idle(shared: &Arc<Shared>, sid: &str) -> Result<Self, &'static str> {
         shared
             .with_session(sid, |s| {
-                // A cancel ends the turn it interrupted, not the run: once that
-                // turn is over, wakes resume with a fresh turn.
-                if s.prompt_activity != 0
-                    || s.parent_handoff.cutting_over
-                    || s.pinning
-                    || s.pin.is_none()
-                    || s.capturing_summary.is_some()
-                {
-                    return false;
+                if s.parent_handoff.cutting_over {
+                    return Err("context-handoff");
                 }
+                if s.pinning {
+                    return Err("pinning");
+                }
+                if s.pin.is_none() {
+                    return Err("missing-pin");
+                }
+                if s.capturing_summary.is_some() {
+                    return Err("summary-capture");
+                }
+                if s.prompt_activity != 0 {
+                    return Err(if s.activity_busy {
+                        "protected-turn"
+                    } else {
+                        "prompt-activity"
+                    });
+                }
+                // A cancel ends the interrupted turn, not the run.
                 s.prompt_activity += 1;
-                s.prompt_epoch = s.prompt_epoch.wrapping_add(1);
                 s.planner_wake_active = true;
                 s.cancelled = false;
-                true
+                Ok(())
             })
-            .filter(|idle| *idle)
-            .map(|_| Self {
-                shared: shared.clone(),
-                sid: sid.into(),
-                wake: true,
-            })
+            .ok_or("missing-session")??;
+        Ok(Self {
+            shared: shared.clone(),
+            sid: sid.into(),
+            wake: true,
+        })
     }
 }
 
@@ -245,9 +257,16 @@ pub(crate) fn spawn(shared: &Arc<Shared>) -> tokio::task::JoinHandle<()> {
                     observe_delivery(&shared, &sid, "run-or-approval-gate", None);
                     continue;
                 }
-                let Some(activity) = PromptActivity::idle(&shared, &sid) else {
-                    steer_pending(&shared, &sid, &run);
-                    continue;
+                let activity = match PromptActivity::try_idle(&shared, &sid) {
+                    Ok(activity) => activity,
+                    Err(reason @ ("protected-turn" | "prompt-activity")) => {
+                        steer_pending(&shared, &sid, &run, reason);
+                        continue;
+                    }
+                    Err(reason) => {
+                        observe_delivery(&shared, &sid, reason, None);
+                        continue;
+                    }
                 };
                 observe_delivery(&shared, &sid, "idle-dispatch-started", None);
                 // Agent corrections, like wakes, must yield to live operator
@@ -415,11 +434,16 @@ fn claim_steer(rt: &mut crate::planner_guard::SessionRuntime, now: std::time::In
     true
 }
 
-fn steer_pending(shared: &Arc<Shared>, sid: &str, run: &planner_workflow::PlannerRun) {
+fn steer_pending(
+    shared: &Arc<Shared>,
+    sid: &str,
+    run: &planner_workflow::PlannerRun,
+    refusal: &str,
+) {
     let command_turn = !crate::planner_preempt::router_turn_in_flight(shared, sid)
         && crate::planner_guard::with_runtime(shared, sid, |rt| rt.command_turn);
     if !(crate::planner_preempt::router_turn_in_flight(shared, sid) || command_turn) {
-        observe_delivery(shared, sid, "protected-turn", None);
+        observe_delivery(shared, sid, refusal, None);
         return;
     }
     let steered = crate::planner_guard::with_runtime(shared, sid, |rt| rt.steered.clone());
@@ -1744,7 +1768,7 @@ mod steer_tests {
                 "sessionUpdate": "tool_call", "toolCallId": "proof", "status": "in_progress"
             }}),
         );
-        steer_pending(&shared, sid, &running);
+        steer_pending(&shared, sid, &running, "prompt-activity");
         assert!(crate::planner_guard::with_runtime(&shared, sid, |rt| rt
             .wake_delivery_observation
             .as_ref()
@@ -1770,7 +1794,7 @@ mod steer_tests {
         crate::planner_guard::with_runtime(&shared, sid, |rt| {
             rt.steering = true;
         });
-        steer_pending(&shared, sid, &running);
+        steer_pending(&shared, sid, &running, "prompt-activity");
         assert!(crate::planner_guard::with_runtime(&shared, sid, |rt| rt
             .wake_delivery_observation
             .as_ref()
@@ -1780,7 +1804,7 @@ mod steer_tests {
         crate::planner_guard::with_runtime(&shared, sid, |rt| {
             rt.steered.insert("input:correction".into());
         });
-        steer_pending(&shared, sid, &running);
+        steer_pending(&shared, sid, &running, "prompt-activity");
         assert!(crate::planner_guard::with_runtime(&shared, sid, |rt| rt
             .wake_delivery_observation
             .as_ref()

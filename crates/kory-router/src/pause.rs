@@ -617,10 +617,10 @@ mod tests {
     async fn reachability_needs_one_provider() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let up = listener.local_addr().unwrap().to_string();
-        let closed = {
-            let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            gone.local_addr().unwrap().to_string()
-        };
+        // Reserve the port without listening so a parallel test cannot take it.
+        let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+        reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let closed = reserved.local_addr().unwrap().to_string();
         assert!(reachable(&[closed.clone(), up]).await);
         assert!(!reachable(&[closed]).await);
     }

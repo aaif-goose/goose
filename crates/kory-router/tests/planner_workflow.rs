@@ -7372,6 +7372,124 @@ async fn a_production_repair_passes_a_staging_passed_release_waiting_behind_it()
     }
 }
 
+// Chordzy 2026-12-11: production 19430 of a repair round failed and the next staging round was
+// promoted over it. Its production merge must be recordable by naming the round it carries, and only
+// when the merge revision descends from that round's production revision.
+#[tokio::test]
+async fn a_production_merge_supersedes_the_round_it_carries_only_with_verified_ancestry() {
+    use kory_router::planner_release::{
+        self, Checkpoint, SUPERSEDES_PRODUCTION, Stage, record_in_checkout,
+    };
+    let f = fixture(|_| {});
+    let revision = finished_work(&f.shared).await;
+    let mut run = planner_workflow::load(&f.shared, SID).unwrap().unwrap();
+    let checkpoint = |stage, key: &str| Checkpoint {
+        stage,
+        revision: revision.clone(),
+        works: BTreeMap::new(),
+        replaces: None,
+        evidence: BTreeMap::from([(key.into(), "preserved-evidence.md".into())]),
+    };
+    let finish = |run: &mut planner_workflow::PlannerRun, id: &str| {
+        let mut work = run.works["work-1"].clone();
+        work.spec.work_id = id.into();
+        run.works.insert(id.into(), work);
+    };
+    let mut production = checkpoint(Stage::Selected, "selection");
+    production.works.insert("work-1".into(), revision.clone());
+    planner_release::record(&mut run, "production", &production).unwrap();
+    for (stage, key) in [
+        (Stage::CandidatePassed, "candidate-build"),
+        (Stage::StagingDeployed, "staging-rollout"),
+        (Stage::StagingPassed, "staging-smoke"),
+        (Stage::ProductionMerged, "production-pr"),
+        (Stage::ProductionDeployed, "production-rollout"),
+    ] {
+        planner_release::record(&mut run, "production", &checkpoint(stage, key)).unwrap();
+    }
+    finish(&mut run, "work-2");
+    let mut staging = checkpoint(Stage::Selected, "selection");
+    staging.works.insert("work-2".into(), revision.clone());
+    planner_release::record(&mut run, "staging", &staging).unwrap();
+    for (stage, key) in [
+        (Stage::CandidatePassed, "candidate-build"),
+        (Stage::StagingDeployed, "staging-rollout"),
+        (Stage::StagingPassed, "staging-smoke"),
+    ] {
+        planner_release::record(&mut run, "staging", &checkpoint(stage, key)).unwrap();
+    }
+    let merged = checkpoint(Stage::ProductionMerged, "production-pr");
+    // Without naming the occupying round the serial production lane still holds.
+    assert!(
+        record_in_checkout(&mut run.clone(), "staging", &merged, &f.repo)
+            .await
+            .unwrap_err()
+            .contains("preceding production release")
+    );
+    let mut superseding = merged.clone();
+    superseding
+        .evidence
+        .insert(SUPERSEDES_PRODUCTION.into(), "production".into());
+    // A record without checkout ancestry cannot supersede.
+    assert!(
+        planner_release::record(&mut run.clone(), "staging", &superseding)
+            .unwrap_err()
+            .contains("verified production ancestry")
+    );
+    // Only another release that occupies the production lane can be named.
+    for named in ["staging", "absent"] {
+        let mut wrong = merged.clone();
+        wrong
+            .evidence
+            .insert(SUPERSEDES_PRODUCTION.into(), named.into());
+        assert!(
+            record_in_checkout(&mut run.clone(), "staging", &wrong, &f.repo)
+                .await
+                .is_err(),
+            "{named} superseded the production lane"
+        );
+    }
+    // A merge that does not carry the occupying round's production revision is refused.
+    let mut unrelated = run.clone();
+    unrelated
+        .releases
+        .get_mut("production")
+        .unwrap()
+        .checkpoints
+        .last_mut()
+        .unwrap()
+        .revision = "f".repeat(40);
+    assert!(
+        record_in_checkout(&mut unrelated, "staging", &superseding, &f.repo)
+            .await
+            .unwrap_err()
+            .contains("carry")
+    );
+    record_in_checkout(&mut run, "staging", &superseding, &f.repo)
+        .await
+        .unwrap();
+    assert_eq!(
+        run.releases["production"].superseded_by.as_deref(),
+        Some("staging")
+    );
+    assert_eq!(run.releases["staging"].stage(), Stage::ProductionMerged);
+    // The carried round is closed; the superseding round continues its own production gates.
+    assert!(
+        planner_release::record(
+            &mut run,
+            "production",
+            &checkpoint(Stage::ProductionPassed, "production-smoke")
+        )
+        .is_err()
+    );
+    planner_release::record(
+        &mut run,
+        "staging",
+        &checkpoint(Stage::ProductionDeployed, "production-rollout"),
+    )
+    .unwrap();
+}
+
 // Historical finished heads already on staging must not crowd out new source.
 #[tokio::test]
 async fn release_batching_excludes_only_verified_staging_ancestors() {
