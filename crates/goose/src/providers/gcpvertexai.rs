@@ -33,7 +33,7 @@ use oi_kit_providers::http_status::{extract_retry_after, read_error_body};
 use oi_kit_providers::request_log::{start_log, LoggerHandleExt};
 use rmcp::model::Tool;
 
-const GCP_VERTEX_AI_PROVIDER_NAME: &str = "gcp_vertex_ai";
+pub(super) const GCP_VERTEX_AI_PROVIDER_NAME: &str = "gcp_vertex_ai";
 const GCP_VERTEX_AI_CATALOG_PROVIDER_ID: &str = "google-vertex";
 /// Base URL for GCP Vertex AI documentation
 const GCP_VERTEX_AI_DOC_URL: &str = "https://cloud.google.com/vertex-ai";
@@ -626,12 +626,12 @@ impl oi_kit_providers::base::ProviderDescriptor for GcpVertexAIProvider {
     }
 }
 
+pub(super) fn has_route(id: &str) -> bool {
+    RequestContext::new(id).is_ok()
+}
+
 impl ProviderDef for GcpVertexAIProvider {
     type Provider = Self;
-
-    fn supports_model(id: &str) -> bool {
-        RequestContext::new(id).is_ok()
-    }
 
     fn from_env(
         _extensions: Vec<crate::config::ExtensionConfig>,
@@ -702,12 +702,24 @@ impl Provider for GcpVertexAIProvider {
         }))
     }
 
-    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
+    fn fallback_model_names(&self) -> Vec<String> {
         let mut models =
             oi_kit_providers::canonical::catalog_model_names(self.catalog_provider_id());
-        models.retain(|id| Self::supports_model(id));
-        let filtered = self.filter_by_org_policy(models).await;
-        Ok(filtered)
+        models.retain(|id| has_route(id));
+        models
+    }
+
+    fn fallback_chat_models(&self, toolshim: bool) -> Vec<String> {
+        let mut models = oi_kit_providers::canonical::recommended_models_from_catalog(
+            self.catalog_provider_id(),
+            toolshim,
+        );
+        models.retain(|id| has_route(id));
+        models
+    }
+
+    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
+        Ok(self.filter_by_org_policy(self.fallback_model_names()).await)
     }
 }
 

@@ -282,7 +282,6 @@ struct ProviderDescriptor {
     toolshim: bool,
     catalog_provider_id: String,
     configured_models: Vec<ModelInfo>,
-    supports_model: fn(&str) -> bool,
 }
 
 impl ProviderInventoryService {
@@ -318,7 +317,10 @@ impl ProviderInventoryService {
             descriptor.toolshim,
         );
 
-        models.retain(|model| (descriptor.supports_model)(&model.id));
+        // Catalog fallback bypasses discovery, including Vertex's route validation.
+        if descriptor.provider_id == super::gcpvertexai::GCP_VERTEX_AI_PROVIDER_NAME {
+            models.retain(|model| super::gcpvertexai::has_route(&model.id));
+        }
 
         let suggested_model = if descriptor.provider_managed_model.is_none() && !models.is_empty() {
             let available: HashSet<_> = models.iter().map(|model| model.id.as_str()).collect();
@@ -777,7 +779,6 @@ impl ProviderInventoryService {
             toolshim: entry.toolshim_enabled(crate::model_config::global_toolshim()),
             catalog_provider_id: entry.catalog_provider_id().to_string(),
             configured_models: entry.configured_model_list().to_vec(),
-            supports_model: entry.supports_model,
         }))
     }
 

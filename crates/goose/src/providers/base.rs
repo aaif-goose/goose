@@ -39,11 +39,6 @@ pub trait ProviderDef: ProviderDescriptor + Send + Sync {
     /// goose does not start those servers.
     const RUNS_OWN_TOOL_LOOP: bool = false;
 
-    /// Only needed when a shared catalog includes routes this adapter cannot serve.
-    fn supports_model(_id: &str) -> bool {
-        true
-    }
-
     fn from_env(
         extensions: Vec<ExtensionConfig>,
         tls_config: Option<TlsConfig>,

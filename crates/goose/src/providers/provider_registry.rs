@@ -26,7 +26,6 @@ pub type ProviderCleanup = Arc<dyn Fn() -> BoxFuture<'static, Result<()>> + Send
 pub struct ProviderEntry {
     metadata: ProviderMetadata,
     configured_model_list: Vec<ModelInfo>,
-    pub(crate) supports_model: fn(&str) -> bool,
     pub(crate) constructor: ProviderConstructor,
     pub(crate) inventory_identity: super::inventory::InventoryIdentityResolver,
     pub(crate) inventory_configured: super::inventory::InventoryConfiguredResolver,
@@ -192,7 +191,6 @@ impl ProviderRegistry {
             ProviderEntry {
                 metadata,
                 configured_model_list: vec![],
-                supports_model: F::supports_model,
                 constructor: Arc::new(|extensions, working_dir, tls_config, use_default_model| {
                     Box::pin(async move {
                         let provider = if use_default_model {
@@ -358,7 +356,6 @@ impl ProviderRegistry {
             ProviderEntry {
                 metadata: custom_metadata,
                 configured_model_list: config.models.clone(),
-                supports_model: P::supports_model,
                 constructor: Arc::new(move |_extensions, _working_dir, tls_config, _| {
                     let result = constructor(tls_config);
                     Box::pin(async move {
