@@ -183,7 +183,11 @@ pub(super) fn build_model_state(
             0,
             ModelOption {
                 id: current_model.to_string(),
-                name: current_model.to_string(),
+                name: if current_model.is_empty() {
+                    "Select a model".to_string()
+                } else {
+                    current_model.to_string()
+                },
             },
         );
     }
@@ -334,9 +338,7 @@ pub(super) fn build_config_options(
         .iter()
         .map(|m| SessionConfigSelectOption::new(m.id.clone(), m.name.clone()))
         .collect();
-    let (thinking_effort_options, current_thinking_effort) =
-        build_thinking_effort_choices(provider_selection, model_config, effort_support);
-    vec![
+    let mut options = vec![
         SessionConfigOption::select(
             "provider",
             "Provider",
@@ -357,6 +359,13 @@ pub(super) fn build_config_options(
             model_options,
         )
         .category(SessionConfigOptionCategory::Model),
+    ];
+    if model_state.current_model_id.is_empty() {
+        return options;
+    }
+    let (thinking_effort_options, current_thinking_effort) =
+        build_thinking_effort_choices(provider_selection, model_config, effort_support);
+    options.push(
         SessionConfigOption::select(
             "thinking_effort",
             "Thinking effort",
@@ -365,7 +374,8 @@ pub(super) fn build_config_options(
         )
         .description("Controls reasoning effort for models that support extended thinking.")
         .category(SessionConfigOptionCategory::ThoughtLevel),
-    ]
+    );
+    options
 }
 
 /// A provider that manages its own reasoning decides the menu: it mirrors the

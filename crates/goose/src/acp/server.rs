@@ -315,6 +315,7 @@ static NEXT_CONNECTION_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 pub struct AcpConnection {
     live_voice: Arc<LiveVoiceService>,
     closed_session_ids: Arc<Mutex<HashSet<String>>>,
+    pending_providers: Mutex<HashMap<String, String>>,
     services: Arc<StateMachineServices>,
     provider_factory: AcpProviderFactory,
     builtin_selection: AcpBuiltinSelection,
@@ -1019,6 +1020,7 @@ impl AcpConnection {
         Ok(Self {
             live_voice: options.live_voice,
             closed_session_ids: Arc::new(Mutex::new(HashSet::new())),
+            pending_providers: Mutex::new(HashMap::new()),
             services,
             provider_factory: options.provider_factory,
             builtin_selection: options.builtin_selection,
@@ -1878,6 +1880,7 @@ impl AcpConnection {
         run_id: String,
         cancel_token: CancellationToken,
     ) -> Result<(), agent_client_protocol::Error> {
+        self.require_selected_model(session_id).await?;
         if self.closed_session_ids.lock().await.contains(session_id) {
             return Err(agent_client_protocol::Error::resource_not_found(Some(
                 session_id.to_string(),
@@ -2422,36 +2425,14 @@ impl AcpConnection {
         Ok(())
     }
 
-    async fn on_set_model(
+    async fn require_selected_model(
         &self,
         session_id: &str,
-        model_id: &str,
     ) -> Result<(), agent_client_protocol::Error> {
-        self.open_session(session_id).await?;
-        let current_provider = self
-            .services
-            .provider(session_id)
-            .await
-            .internal_err_ctx("Failed to get provider")?;
-        let provider_name = current_provider.get_name().to_string();
-        let current_model_config = self
-            .services
-            .model_config_for_session(session_id)
-            .await
-            .internal_err_ctx("Failed to resolve model config")?;
-        let model_config =
-            crate::model_config::model_config_from_user_config_with_session_settings(
-                &provider_name,
-                model_id,
-                Some(&current_model_config),
-                None,
-                None,
-            )
-            .invalid_params_err_ctx("Invalid model config")?;
-        self.services
-            .switch_provider(session_id, &provider_name, model_config)
-            .await
-            .internal_err_ctx("Failed to switch provider")?;
+        if let Some(provider) = self.pending_providers.lock().await.get(session_id) {
+            return Err(agent_client_protocol::Error::invalid_params()
+                .data(format!("Select a model for {provider} first")));
+        }
         Ok(())
     }
 
@@ -2471,37 +2452,42 @@ impl AcpConnection {
             .provider(&session_id.0)
             .await
             .internal_err_ctx("Failed to get provider")?;
-        let provider_name = provider.get_name().to_string();
+        let pending = self
+            .pending_providers
+            .lock()
+            .await
+            .get(session_id.0.as_ref())
+            .cloned();
+        let provider_name = pending.as_deref().unwrap_or_else(|| provider.get_name());
         let current_model_config = self
             .services
             .model_config_for_session(&session_id.0)
             .await
             .internal_err_ctx("Failed to resolve model config")?;
-        let current_model = current_model_config.model_name.clone();
-        let goose_mode = self
-            .services
-            .session_manager
-            .get_session(&session_id.0, false)
-            .await
-            .internal_err_ctx("Failed to read goose mode")?
-            .goose_mode;
+        let current_model = if pending.is_some() {
+            ""
+        } else {
+            &current_model_config.model_name
+        };
         let inventory = self
             .provider_inventory
-            .entry_for_provider(&provider_name)
+            .entry_for_provider(provider_name)
             .await
             .internal_err()?;
         let Some(inventory) = inventory else {
             return Err(agent_client_protocol::Error::internal_error()
                 .data(format!("Unknown provider inventory: {}", provider_name)));
         };
-        let model_state = build_model_state(current_model.as_str(), &inventory);
-        let mode_state = build_mode_state(goose_mode)?;
-        let provider_options = build_provider_options(Some(&provider_name)).await;
+        let model_state = build_model_state(current_model, &inventory);
+        let mode_state = build_mode_state(session.goose_mode)?;
+        let provider_options = build_provider_options(Some(provider_name)).await;
         let config_options = build_config_options(
             &mode_state,
             &model_state,
             &current_model_config,
-            session_provider_selection(&session),
+            pending
+                .as_deref()
+                .unwrap_or_else(|| session_provider_selection(&session)),
             provider_options,
             &provider.thinking_effort_support(),
         );
@@ -2538,6 +2524,7 @@ impl AcpConnection {
         session_id: &str,
         effort_id: &str,
     ) -> Result<(), agent_client_protocol::Error> {
+        self.require_selected_model(session_id).await?;
         self.open_session(session_id).await?;
         self.services
             .update_thinking_effort(session_id, effort_id)
@@ -2550,84 +2537,76 @@ impl AcpConnection {
     async fn update_provider(
         &self,
         session_id: &str,
-        provider_name: &str,
-        model_name: Option<&str>,
-        context_limit: Option<usize>,
-        request_params: Option<std::collections::HashMap<String, serde_json::Value>>,
+        provider: Option<&str>,
+        model: Option<&str>,
     ) -> Result<(), agent_client_protocol::Error> {
-        let config = self.config()?;
         self.open_session(session_id).await?;
-        let current_provider = self
+        let current = self
             .services
             .provider(session_id)
             .await
             .internal_err_ctx("Failed to get provider")?;
-        let current_provider_name = current_provider.get_name();
-        let current_model_config = self
-            .services
-            .model_config_for_session(session_id)
-            .await
-            .internal_err_ctx("Failed to resolve model config")?;
-        let current_model = current_model_config.model_name.clone();
-        let use_default_provider = provider_name == DEFAULT_PROVIDER_ID;
-        let resolved_provider_name = if use_default_provider {
+        let pending = self.pending_providers.lock().await.get(session_id).cloned();
+        let use_default = provider == Some(DEFAULT_PROVIDER_ID);
+        let config = self.config()?;
+        let target = if use_default {
             config
                 .get_goose_provider()
                 .internal_err_ctx("Failed to resolve default provider from config")?
         } else {
-            provider_name.to_string()
+            provider
+                .or(pending.as_deref())
+                .unwrap_or_else(|| current.get_name())
+                .to_owned()
         };
-        let is_changing_provider = resolved_provider_name != current_provider_name;
-        let default_model = if let Some(model_name) = model_name {
-            model_name.to_string()
-        } else if use_default_provider {
-            crate::config::configured_model_for_provider(config, &resolved_provider_name)
-                .ok_or_else(|| {
-                    agent_client_protocol::Error::invalid_params().data(format!(
-                        "No model configured for provider '{resolved_provider_name}'"
-                    ))
-                })?
-        } else if is_changing_provider {
-            let saved =
-                crate::config::configured_model_for_provider(config, &resolved_provider_name);
-            if let Some(model) = saved {
-                model
-            } else {
-                let entry = self
-                    .provider_inventory
-                    .entry_for_provider(&resolved_provider_name)
-                    .await
-                    .internal_err_ctx("Failed to read provider inventory")?
-                    .ok_or_else(|| {
-                        agent_client_protocol::Error::invalid_params().data("Unknown provider")
-                    })?;
-                if let [model] = entry.models.as_slice() {
-                    model.id.clone()
-                } else {
-                    return Err(agent_client_protocol::Error::invalid_params()
-                        .data("Specify a model when switching to this provider"));
-                }
+        let previous = self
+            .services
+            .model_config_for_session(session_id)
+            .await
+            .internal_err_ctx("Failed to resolve model config")?;
+        let selection = if let Some(id) = model {
+            if !crate::config::model_is_selectable(&target, id) {
+                return Err(agent_client_protocol::Error::invalid_params()
+                    .data(format!("Select a model for {target}")));
             }
+            Some(id.to_owned())
+        } else if !use_default && target == current.get_name() {
+            Some(previous.model_name.clone())
         } else {
-            current_model
+            crate::config::configured_model_for_provider(config, &target)
         };
-        let model = model_name.unwrap_or(&default_model);
+        let Some(selection) = selection else {
+            crate::providers::get_from_registry(&target)
+                .await
+                .invalid_params_err_ctx("Unknown provider")?;
+            // Only this client sees the unfinished selection. The session stays runnable elsewhere.
+            self.pending_providers
+                .lock()
+                .await
+                .insert(session_id.to_owned(), target);
+            return Ok(());
+        };
         let model_config =
             crate::model_config::model_config_from_user_config_with_session_settings(
-                &resolved_provider_name,
-                model,
-                Some(&current_model_config),
-                request_params,
-                context_limit,
+                &target,
+                selection,
+                Some(&previous),
+                None,
+                None,
             )
             .invalid_params_err_ctx("Invalid model config")?;
-
-        self.services.providers.release(session_id);
+        let switching = provider.is_some() || pending.is_some();
+        if switching {
+            self.services.providers.release(session_id);
+        }
         self.services
-            .switch_provider(session_id, &resolved_provider_name, model_config)
+            .switch_provider(session_id, &target, model_config)
             .await
             .internal_err_ctx("Failed to switch provider")?;
-        self.subscribe_thinking_effort_updates(session_id).await;
+        if switching {
+            self.pending_providers.lock().await.remove(session_id);
+            self.subscribe_thinking_effort_updates(session_id).await;
+        }
         Ok(())
     }
 
@@ -2643,6 +2622,7 @@ impl AcpConnection {
         &self,
         session_id: &str,
     ) -> Result<CloseSessionResponse, agent_client_protocol::Error> {
+        self.pending_providers.lock().await.remove(session_id);
         self.closed_session_ids
             .lock()
             .await
