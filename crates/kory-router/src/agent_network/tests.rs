@@ -33,6 +33,10 @@ struct FakeMessage {
 #[derive(Default)]
 struct FakeState {
     sessions: HashMap<String, FakeSession>,
+    allocations: usize,
+    gateway_replies: bool,
+    /// Replace the next successful registration payload after the address is issued.
+    registration_payload: Option<Value>,
     messages: Vec<FakeMessage>,
     calls: Vec<(String, Value)>,
     counter: usize,
@@ -178,7 +182,10 @@ fn call(state: &mut FakeState, name: &str, args: &Value) -> Value {
             let lease = format!("lease-{}", state.counter);
             let address = match args["session_id"].as_str() {
                 Some(a) if !a.is_empty() => a.to_string(),
-                _ => format!("s-{}", state.counter),
+                _ => {
+                    state.allocations += 1;
+                    format!("s-{}", state.counter)
+                }
             };
             let epoch = state.sessions.get(&address).map_or(1, |s| s.epoch + 1);
             state.sessions.insert(
@@ -190,10 +197,10 @@ fn call(state: &mut FakeState, name: &str, args: &Value) -> Value {
                     meta: meta(args),
                 },
             );
-            tool_ok(
+            tool_ok(state.registration_payload.take().unwrap_or_else(|| {
                 json!({"session_id": address, "lease": lease, "epoch": epoch,
-                "expires_at": 0, "renew_within_seconds": 30, "session_ttl_seconds": 90}),
-            )
+                "expires_at": 0, "renew_within_seconds": 30, "session_ttl_seconds": 90})
+            }))
         }
         "renew_agent_session" => match bound(state, args) {
             Ok(address) => {
@@ -276,11 +283,13 @@ async fn mcp(State(fake): State<Fake>, body: String) -> Response {
         .into_response(),
         "tools/call" => {
             let name = message["params"]["name"].as_str().unwrap_or_default();
-            let result = call(
-                &mut fake.state.lock().unwrap(),
-                name,
-                &message["params"]["arguments"],
-            );
+            let mut state = fake.state.lock().unwrap();
+            let mut result = call(&mut state, name, &message["params"]["arguments"]);
+            if state.gateway_replies && result["isError"] == false {
+                // FastMCP 3.4.10 serializes the gateway's string-returning tools this way.
+                result["_meta"] = json!({"fastmcp": {"wrap_result": true}});
+                result["structuredContent"] = json!({"result": result["content"][0]["text"]});
+            }
             axum::Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
         }
         _ => StatusCode::ACCEPTED.into_response(),
@@ -528,6 +537,133 @@ async fn until(what: &str, mut check: impl FnMut() -> bool) {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+#[test]
+fn tool_payload_reads_native_and_gateway_results() {
+    let payload = json!({"session_id": "s-1", "lease": "lease-1"});
+    let content = json!([{"type": "text", "text": payload.to_string()}]);
+    assert_eq!(
+        tool_payload(&json!({"structuredContent": payload, "content": []})),
+        Some(payload.clone())
+    );
+    assert_eq!(
+        tool_payload(&json!({"structuredContent": {"result": payload.to_string()}, "content": []})),
+        Some(payload.clone())
+    );
+    assert_eq!(
+        tool_payload(&json!({"structuredContent": {"result": "invalid JSON"}, "content": content})),
+        Some(payload.clone())
+    );
+    assert_eq!(tool_payload(&json!({"content": content})), Some(payload));
+}
+
+#[tokio::test]
+async fn gateway_registration_persists_one_address_for_renewal_and_reconnection() {
+    let root = tempfile::tempdir().unwrap();
+    let (fake, source) = fake_source(root.path(), "source").await;
+    fake.state.lock().unwrap().gateway_replies = true;
+    let session = Session::new();
+    let book = session.book(&source);
+    let (stop, link) = session.start(&source);
+
+    until("first gateway stream or duplicate allocation", || {
+        let state = fake.state.lock().unwrap();
+        state.stream_opens == 1 || state.allocations > 1
+    })
+    .await;
+    assert_eq!(fake.state.lock().unwrap().allocations, 1);
+    let address = book.live(&session.sid).unwrap();
+    let before = fake.push(&address, "before reconnect", "queue");
+    until("first delivery", || fake.status(&before) == "accepted").await;
+    session.meta.lock().unwrap().as_mut().unwrap().task = "renamed task".into();
+    until("metadata renewal", || {
+        fake.session(&address).unwrap().meta["task"] == "renamed task"
+    })
+    .await;
+    assert_eq!(fake.calls("renew_agent_session")[0]["session_id"], address);
+
+    fake.kill_streams(0);
+    until("gateway stream reconnect", || fake.opens() >= 2).await;
+    let after = fake.push(&address, "after reconnect", "queue");
+    until("delivery after reconnect", || {
+        fake.status(&after) == "accepted"
+    })
+    .await;
+    assert_eq!(fake.calls("register_agent_session").len(), 1);
+    stop.send(true).unwrap();
+    link.await.unwrap();
+
+    assert!(book.live(&session.sid).is_none());
+    assert_eq!(
+        std::fs::read_to_string(book.file(&session.sid)).unwrap(),
+        address
+    );
+    let (stop, link) = session.start(&source);
+    until("restart with saved address", || {
+        fake.session(&address).unwrap().epoch == 2
+    })
+    .await;
+    let restarted = fake.push(&address, "after restart", "queue");
+    until("delivery after restart", || {
+        fake.status(&restarted) == "accepted"
+    })
+    .await;
+    assert_eq!(session.inputs().len(), 3);
+    assert_eq!(
+        fake.calls("register_agent_session")[1]["session_id"],
+        address
+    );
+    assert_eq!(fake.state.lock().unwrap().allocations, 1);
+    stop.send(true).unwrap();
+    link.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_successful_registration_without_an_address_does_not_allocate_again() {
+    let root = tempfile::tempdir().unwrap();
+    let (fake, source) = fake_source(root.path(), "source").await;
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.gateway_replies = true;
+        state.registration_payload = Some(json!({"lease": "lease-1"}));
+    }
+    let session = Session::new();
+    let (_stop, link) = session.start(&source);
+
+    tokio::time::timeout(Duration::from_secs(2), link)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fake.calls("register_agent_session").len(), 1);
+    assert_eq!(fake.state.lock().unwrap().allocations, 1);
+    assert!(session.book(&source).get(&session.sid).is_none());
+}
+
+#[tokio::test]
+async fn a_successful_registration_without_a_lease_reuses_the_returned_address() {
+    let root = tempfile::tempdir().unwrap();
+    let (fake, source) = fake_source(root.path(), "source").await;
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.gateway_replies = true;
+        state.registration_payload = Some(json!({"session_id": "s-1"}));
+    }
+    let session = Session::new();
+    let (stop, link) = session.start(&source);
+
+    until("stream after retrying with the address", || {
+        fake.opens() == 1
+    })
+    .await;
+    assert_eq!(fake.calls("register_agent_session")[1]["session_id"], "s-1");
+    assert_eq!(fake.state.lock().unwrap().allocations, 1);
+    assert_eq!(
+        session.book(&source).live(&session.sid).as_deref(),
+        Some("s-1")
+    );
+    stop.send(true).unwrap();
+    link.await.unwrap();
 }
 
 #[tokio::test]

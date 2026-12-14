@@ -364,6 +364,8 @@ pub enum SourceError {
     Ended,
     /// Source refused the call.
     Refused(String),
+    /// The tool reported success, but the router could not use its answer.
+    InvalidPayload(String),
     /// Unreachable, signed out or timed out: try again later.
     Unavailable(String),
 }
@@ -373,7 +375,9 @@ impl std::fmt::Display for SourceError {
         match self {
             Self::Replaced => f.write_str("this session was replaced by a newer registration"),
             Self::Ended => f.write_str("this session ended"),
-            Self::Refused(why) | Self::Unavailable(why) => f.write_str(why),
+            Self::Refused(why) | Self::InvalidPayload(why) | Self::Unavailable(why) => {
+                f.write_str(why)
+            }
         }
     }
 }
@@ -416,11 +420,18 @@ fn tool_text(result: &Value) -> String {
 }
 
 fn tool_payload(result: &Value) -> Option<Value> {
-    result
-        .get("structuredContent")
-        .filter(|v| v.is_object())
-        .cloned()
-        .or_else(|| serde_json::from_str(&tool_text(result)).ok())
+    if let Some(structured) = result.get("structuredContent").and_then(Value::as_object) {
+        // FastMCP wraps the gateway's string returns in a single result field.
+        match structured.get("result").and_then(Value::as_str) {
+            Some(text) if structured.len() == 1 => {
+                if let Ok(payload @ Value::Object(_)) = serde_json::from_str(text) {
+                    return Some(payload);
+                }
+            }
+            _ => return result.get("structuredContent").cloned(),
+        }
+    }
+    serde_json::from_str(&tool_text(result)).ok()
 }
 
 /// One network's server, through the router's MCP sign-in.
@@ -466,7 +477,7 @@ impl Source {
         {
             Ok(call) if call.is_error => Err(classify(&tool_text(&call.result))),
             Ok(call) => tool_payload(&call.result)
-                .ok_or_else(|| SourceError::Unavailable(format!("{tool} answered no payload"))),
+                .ok_or_else(|| SourceError::InvalidPayload(format!("{tool} answered no payload"))),
             Err(failure) => Err(SourceError::Unavailable(failure.message().to_string())),
         }
     }
@@ -479,7 +490,9 @@ impl Source {
     ) -> Result<(String, String), StreamError> {
         if let Some(tool) = &self.token_tool {
             let answer = self.call(tool, json!({})).await.map_err(|e| match e {
-                SourceError::Unavailable(_) => StreamError::Unavailable,
+                SourceError::Unavailable(_) | SourceError::InvalidPayload(_) => {
+                    StreamError::Unavailable
+                }
                 _ => StreamError::Refused { token: None },
             })?;
             let token = answer.get("token").and_then(Value::as_str);
@@ -771,15 +784,24 @@ impl<I: Inbox> Link<I> {
             }
             other => other?,
         };
-        let field = |k: &str| answer.get(k).and_then(Value::as_str).map(str::to_string);
-        match (field("session_id"), field("lease")) {
+        let field = |k: &str| {
+            answer
+                .get(k)
+                .and_then(Value::as_str)
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_string)
+        };
+        let session_id = field("session_id");
+        if let Some(address) = &session_id {
+            self.book.put(&self.sid, address);
+        }
+        match (session_id, field("lease")) {
             (Some(session_id), Some(lease)) => {
-                self.book.put(&self.sid, &session_id);
                 let lease = Lease { session_id, lease };
                 self.book.publish(&self.sid, &lease);
                 Ok(lease)
             }
-            _ => Err(SourceError::Unavailable(
+            _ => Err(SourceError::InvalidPayload(
                 "register_agent_session answered no session_id or lease".into(),
             )),
         }
@@ -1018,6 +1040,14 @@ impl<I: Inbox> Link<I> {
                 Ok(lease) => {
                     backoff = self.timing.backoff_min;
                     lease
+                }
+                Err(SourceError::InvalidPayload(why)) if self.book.get(&self.sid).is_none() => {
+                    tracing::warn!(
+                        sid = self.sid,
+                        %why,
+                        "agent network registration may have issued an address; stopping this link"
+                    );
+                    return;
                 }
                 Err(err) => {
                     tracing::debug!(sid = self.sid, %err, "agent network registration failed");
