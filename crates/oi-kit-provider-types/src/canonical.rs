@@ -71,7 +71,7 @@ pub fn recommended_models_from_catalog(provider: &str, toolshim: bool) -> Vec<St
     )
 }
 
-/// Prefer general-purpose text generation for setup, without hiding specialized models from search.
+/// Prefer text-only output for setup, without hiding specialized models from search.
 pub fn setup_suggestions(
     provider: &str,
     toolshim: bool,
@@ -85,7 +85,6 @@ pub fn setup_suggestions(
             .provider_models(provider)
             .filter(|model| is_chat_recommendation(provider, &model.id, Some(model), toolshim))
             .filter(|model| model.modalities.output == [Modality::Text])
-            .filter(|model| !model.id.contains("healthcare"))
             .collect(),
     );
     drop(registry);
