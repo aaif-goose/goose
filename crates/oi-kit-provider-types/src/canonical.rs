@@ -41,21 +41,30 @@ fn model_names_from_catalog(registry: &CanonicalModelRegistry, provider: &str) -
     sorted_wire_names(registry.get_all_models_for_provider(provider))
 }
 
+pub(crate) fn is_chat_recommendation(
+    provider: &str,
+    model_id: &str,
+    canonical: Option<&CanonicalModel>,
+    toolshim: bool,
+) -> bool {
+    let chat_route = match provider {
+        "openai" => !model_id.contains("realtime"),
+        "google" => !model_id.contains("deep-research") && !model_id.contains("live"),
+        _ => true,
+    };
+    chat_route
+        && canonical.is_none_or(|model| {
+            model.modalities.input.contains(&Modality::Text) && (model.tool_call || toolshim)
+        })
+}
+
 /// Catalog models suitable for interactive use with the provider's chat API.
 pub fn recommended_models_from_catalog(provider: &str, toolshim: bool) -> Vec<String> {
     let Ok(registry) = CanonicalModelRegistry::bundled() else {
         return vec![];
     };
     let mut models = registry.get_all_models_for_provider(provider);
-    models.retain(|model| {
-        model.modalities.input.contains(&Modality::Text)
-            && (model.tool_call || toolshim)
-            && match provider {
-                "openai" => !model.id.contains("realtime"),
-                "google" => !model.id.contains("deep-research") && !model.id.contains("live"),
-                _ => true,
-            }
-    });
+    models.retain(|model| is_chat_recommendation(provider, &model.id, Some(model), toolshim));
     sorted_wire_names(models)
 }
 

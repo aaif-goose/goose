@@ -29,19 +29,12 @@ pub async fn resolve_provider_and_model_config(
         .and_then(|s| s.goose_provider.clone())
         .or(requested_provider);
 
-    let active_provider = crate::config::get_active_provider(config);
     let provider = explicit_provider
-        .or_else(|| active_provider.clone())
+        .or_else(|| crate::config::get_active_provider(config))
         .ok_or_else(|| ConfigError::NotFound("GOOSE_PROVIDER".to_string()))?;
     let model = recipe_model
-        .or_else(|| {
-            if active_provider.as_ref() == Some(&provider) {
-                crate::config::get_active_model(config)
-            } else {
-                crate::config::get_provider_entry(config, &provider).map(|entry| entry.model)
-            }
-        })
-        .filter(|model| !model.trim().is_empty())
+        .filter(|model| crate::config::model_is_selectable(&provider, model))
+        .or_else(|| crate::config::configured_model_for_provider(config, &provider))
         .ok_or_else(|| {
             anyhow!("No model configured for {provider}; specify goose_model in the recipe")
         })?;

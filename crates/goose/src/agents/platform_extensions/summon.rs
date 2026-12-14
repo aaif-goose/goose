@@ -1348,6 +1348,10 @@ impl SummonClient {
                     .filter(|_| matches_provider(session.provider_name.as_deref()))
                     .map(|config| config.model_name.clone())
             })
+            .filter(|model| crate::config::model_is_selectable(provider_name, model))
+            .or_else(|| {
+                crate::config::configured_model_for_provider(Config::global(), provider_name)
+            })
             .ok_or_else(|| {
                 anyhow::anyhow!(
                     "No model configured for provider '{}'; set GOOSE_SUBAGENT_MODEL",

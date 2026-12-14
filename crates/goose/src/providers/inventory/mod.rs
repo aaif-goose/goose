@@ -1196,15 +1196,13 @@ fn inventory_models_from_snapshot(
     supports_refresh: bool,
     toolshim: bool,
 ) -> Vec<InventoryModel> {
-    if !supports_refresh && !configured_models.is_empty() {
-        return configured_models_to_inventory(catalog_provider_id, configured_models);
-    }
-    if let Some(snapshot) = snapshot.filter(|snapshot| {
-        supports_refresh
-            && snapshot.last_updated_at.is_some()
-            && snapshot.last_refresh_error.is_none()
-    }) {
+    if let Some(snapshot) =
+        snapshot.filter(|snapshot| supports_refresh && snapshot.last_updated_at.is_some())
+    {
         return snapshot.models.clone();
+    }
+    if !configured_models.is_empty() {
+        return configured_models_to_inventory(catalog_provider_id, configured_models);
     }
     let names = super::canonical::recommended_models_from_catalog(catalog_provider_id, toolshim);
     enrich_model_ids_with_canonical(catalog_provider_id, &names)
@@ -1481,7 +1479,7 @@ mod tests {
     }
 
     #[test]
-    fn inventory_uses_catalog_when_refresh_fails() {
+    fn inventory_preserves_last_success_then_user_models_when_refresh_fails() {
         let configured_models = [ModelInfo::new("manual-model")];
         let snapshot = InventorySnapshot {
             models: vec![enriched_model("anthropic", "last-discovered-model", None)],
@@ -1498,10 +1496,19 @@ mod tests {
             false,
         );
 
-        assert!(models.iter().any(|model| model.id == "claude-sonnet-5-5"));
-        assert!(!models
-            .iter()
-            .any(|model| model.id == "last-discovered-model" || model.id == "manual-model"));
+        assert_eq!(models[0].id, "last-discovered-model");
+        let initial = InventorySnapshot {
+            last_updated_at: None,
+            ..snapshot
+        };
+        let models = inventory_models_from_snapshot(
+            Some(&initial),
+            "anthropic",
+            &configured_models,
+            true,
+            false,
+        );
+        assert_eq!(models[0].id, "manual-model");
     }
 
     #[test]

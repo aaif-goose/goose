@@ -246,6 +246,16 @@ async fn get_registry() -> &'static RwLock<ProviderRegistry> {
     &REGISTRY
 }
 
+pub(crate) fn provider_managed_model(provider_name: &str) -> Option<String> {
+    let registry = REGISTRY.read().unwrap();
+    let model = &registry
+        .entries
+        .get(provider_name)?
+        .metadata()
+        .default_model;
+    (!model.trim().is_empty()).then(|| model.clone())
+}
+
 pub fn catalog_provider_id(provider_name: &str) -> String {
     if let Some(id) = provider_name.strip_prefix(super::catalog::CATALOG_PROVIDER_PREFIX) {
         return id.to_string();

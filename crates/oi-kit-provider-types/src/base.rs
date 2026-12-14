@@ -9,8 +9,8 @@ use tokio::sync::watch;
 
 use crate::{
     canonical::{
-        catalog::ProviderSetupMetadata, catalog_model_names, map_to_canonical_model,
-        CanonicalModelRegistry,
+        catalog::ProviderSetupMetadata, catalog_model_names, is_chat_recommendation,
+        map_to_canonical_model, CanonicalModelRegistry,
     },
     conversation::{
         message::{Message, MessageContentBlock},
@@ -628,9 +628,11 @@ pub trait Provider: MaybeSend + MaybeSync {
     /// When `toolshim` is true, models that lack native tool-call support are
     /// retained because the toolshim layer emulates tool calling.
     async fn fetch_recommended_models(&self, toolshim: bool) -> Result<Vec<String>, ProviderError> {
-        let all_models = self.fetch_supported_models().await?;
+        let mut all_models = self.fetch_supported_models().await?;
+        let provider_name = self.catalog_provider_id();
 
         if self.skip_canonical_filtering() {
+            all_models.retain(|model| is_chat_recommendation(provider_name, model, None, toolshim));
             return Ok(all_models);
         }
 
@@ -638,36 +640,16 @@ pub trait Provider: MaybeSend + MaybeSync {
             ProviderError::ExecutionError(format!("Failed to load canonical registry: {}", e))
         })?;
 
-        let provider_name = self.catalog_provider_id();
-
-        // Get all text-capable models with their release dates
         let mut models_with_dates: Vec<(String, Option<String>)> = all_models
-            .iter()
+            .into_iter()
             .filter_map(|model| {
-                let canonical_model = map_to_canonical_model(provider_name, model, &registry)
+                let canonical_model = map_to_canonical_model(provider_name, &model, &registry)
                     .and_then(|canonical_id| {
                         let (provider, model_name) = canonical_id.split_once('/')?;
                         registry.get(provider, model_name)
                     });
-                let Some(canonical_model) = canonical_model else {
-                    return Some((model.clone(), None));
-                };
-
-                if !canonical_model
-                    .modalities
-                    .input
-                    .contains(&crate::canonical::Modality::Text)
-                {
-                    return None;
-                }
-
-                if !canonical_model.tool_call && !toolshim {
-                    return None;
-                }
-
-                let release_date = canonical_model.release_date.clone();
-
-                Some((model.clone(), release_date))
+                is_chat_recommendation(provider_name, &model, canonical_model, toolshim)
+                    .then(|| (model, canonical_model.and_then(|m| m.release_date.clone())))
             })
             .collect();
 
@@ -679,16 +661,10 @@ pub trait Provider: MaybeSend + MaybeSync {
             (None, None) => a.0.cmp(&b.0),
         });
 
-        let inventory_models: Vec<String> = models_with_dates
+        Ok(models_with_dates
             .into_iter()
             .map(|(name, _)| name)
-            .collect();
-
-        if inventory_models.is_empty() {
-            Ok(all_models)
-        } else {
-            Ok(inventory_models)
-        }
+            .collect())
     }
 
     async fn fetch_recommended_model_info(

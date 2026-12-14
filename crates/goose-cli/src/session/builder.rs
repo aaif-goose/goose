@@ -339,17 +339,11 @@ fn resolve_provider_and_model(
                 None
             }
         })
-        .or(matching_recipe_model)
-        .or_else(|| {
-            if active {
-                config.get_goose_model().ok()
-            } else {
-                goose::config::get_provider_entry(config, &provider_name).map(|entry| entry.model)
-            }
-        })
-        .filter(|model| !model.trim().is_empty())
+        .filter(|model| goose::config::model_is_selectable(&provider_name, model))
+        .or(matching_recipe_model.filter(|model| goose::config::model_is_selectable(&provider_name, model)))
+        .or_else(|| goose::config::configured_model_for_provider(config, &provider_name))
         .unwrap_or_else(|| {
-            output::render_error("No model configured. Run 'goose configure' first.");
+            output::render_error(&format!("No model configured for provider '{provider_name}'. Specify --model or run 'goose configure'."));
             process::exit(1);
         });
 
@@ -722,8 +716,8 @@ pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::
                     output::render_error("No provider configured. Run 'goose configure' first.");
                     process::exit(1);
                 });
-                let fallback_model = config.get_goose_model().unwrap_or_else(|_| {
-                    output::render_error("No model configured. Run 'goose configure' first.");
+                let fallback_model = goose::config::configured_model_for_provider(config, &fallback_provider).unwrap_or_else(|| {
+                    output::render_error(&format!("No model configured for fallback provider '{fallback_provider}'. Run 'goose configure' first."));
                     process::exit(1);
                 });
                 eprintln!(
@@ -1339,13 +1333,13 @@ mod tests {
         let _guard = clear_provider_env();
         let temp_dir = TempDir::new().unwrap();
         let config = test_config(&temp_dir);
-        let saved_model_config = saved_model_config("current");
+        let saved_model_config = saved_model_config("shared-model");
 
         let resolved = resolve_provider_and_model(
             &SessionBuilderConfig {
                 resume: true,
                 provider: Some("openai".to_string()),
-                model: Some("current".to_string()),
+                model: Some("shared-model".to_string()),
                 ..SessionBuilderConfig::default()
             },
             &config,
@@ -1373,7 +1367,7 @@ mod tests {
                 ..SessionBuilderConfig::default()
             },
             &config,
-            Some("anthropic".to_string()),
+            Some("claude-acp".to_string()),
             Some(saved_model_config),
         );
 
@@ -1382,6 +1376,26 @@ mod tests {
             .request_params
             .as_ref()
             .is_some_and(|params| params.contains_key("anthropic_beta")));
+    }
+
+    #[test]
+    fn resume_replaces_stale_current_with_saved_provider_model() {
+        let _guard = clear_provider_env();
+        let temp_dir = TempDir::new().unwrap();
+        let config = test_config(&temp_dir);
+        goose::config::set_active_provider(&config, "openai", "target-model").unwrap();
+        goose::config::set_active_provider(&config, "anthropic", "other-model").unwrap();
+
+        let resolved = resolve_provider_and_model(
+            &SessionBuilderConfig {
+                resume: true,
+                ..SessionBuilderConfig::default()
+            },
+            &config,
+            Some("openai".to_string()),
+            Some(saved_model_config("current")),
+        );
+        assert_eq!(resolved.model_name, "target-model");
     }
 
     #[test]
