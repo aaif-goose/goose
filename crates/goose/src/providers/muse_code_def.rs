@@ -657,7 +657,6 @@ mod tests {
     fn metadata_declares_subscription_default_and_oauth() {
         let metadata = MuseCodeProviderDef::metadata();
         assert_eq!(metadata.name, "muse_code");
-        assert!(metadata.provider_managed_model.is_none());
         let key = metadata
             .config_keys
             .iter()

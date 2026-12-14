@@ -101,9 +101,7 @@ pub fn get_active_model(config: &Config) -> Option<String> {
 pub fn model_is_selectable(provider: &str, model: &str) -> bool {
     match model.trim() {
         "" => false,
-        crate::acp::ACP_CURRENT_MODEL => {
-            crate::providers::provider_managed_model(provider).as_deref() == Some(model)
-        }
+        crate::acp::ACP_CURRENT_MODEL => crate::providers::is_acp_provider(provider),
         _ => true,
     }
 }

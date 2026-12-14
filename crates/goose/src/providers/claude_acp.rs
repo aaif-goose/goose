@@ -3,9 +3,7 @@ use futures::future::BoxFuture;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::acp::{
-    extension_configs_to_mcp_servers, AcpProvider, AcpProviderConfig, ACP_CURRENT_MODEL,
-};
+use crate::acp::{extension_configs_to_mcp_servers, AcpProvider, AcpProviderConfig};
 use crate::config::search_path::SearchPaths;
 use crate::config::{Config, GooseMode};
 use crate::providers::base::{
@@ -28,7 +26,6 @@ impl oi_kit_providers::base::ProviderDescriptor for ClaudeAcpProvider {
             CLAUDE_ACP_DOC_URL,
             vec![],
         )
-        .with_provider_managed_model(ACP_CURRENT_MODEL)
         .with_setup_steps(vec![
             "Install the ACP adapter: `npm install -g @agentclientprotocol/claude-agent-acp`",
             "Ensure your Claude CLI is authenticated (run `claude` to verify)",
@@ -38,7 +35,6 @@ impl oi_kit_providers::base::ProviderDescriptor for ClaudeAcpProvider {
                 CLAUDE_ACP_BINARY,
                 &["claude-acp", "claude_code", "claude"],
             )
-            .with_acp()
             .with_docs_url("https://docs.anthropic.com/en/docs/claude-code")
             .with_capabilities(true, true, true),
         )

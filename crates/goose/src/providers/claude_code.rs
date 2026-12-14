@@ -33,7 +33,7 @@ use oi_kit_providers::model::ModelConfig;
 use super::cli_common::{error_from_event, extract_usage_tokens};
 use super::private_file::create_private_named_temp_file;
 
-const CLAUDE_CODE_PROVIDER_NAME: &str = "claude-code";
+pub(super) const CLAUDE_CODE_PROVIDER_NAME: &str = "claude-code";
 pub const CLAUDE_CODE_DEFAULT_MODEL: &str = "default";
 pub const CLAUDE_CODE_DOC_URL: &str = "https://code.claude.com/docs/en/setup";
 
@@ -637,7 +637,6 @@ impl oi_kit_providers::base::ProviderDescriptor for ClaudeCodeProvider {
                 true,
             )],
         )
-        .with_provider_managed_model(CLAUDE_CODE_DEFAULT_MODEL)
         .deprecated(Some("claude-acp"))
     }
 }

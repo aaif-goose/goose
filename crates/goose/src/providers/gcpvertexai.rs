@@ -1163,7 +1163,6 @@ mod tests {
     #[test]
     fn test_provider_metadata() {
         let metadata = GcpVertexAIProvider::metadata();
-        assert!(metadata.provider_managed_model.is_none());
         assert_eq!(metadata.config_keys.len(), 6);
     }
 }

@@ -31,7 +31,6 @@ impl oi_kit_providers::base::ProviderDescriptor for CopilotAcpProvider {
             COPILOT_ACP_DOC_URL,
             vec![],
         )
-        .with_provider_managed_model(ACP_CURRENT_MODEL)
         .with_setup_steps(vec![
             "Install the Copilot CLI: `npm install -g @github/copilot`",
             "Run `copilot login` to authenticate with your GitHub account",
@@ -41,7 +40,6 @@ impl oi_kit_providers::base::ProviderDescriptor for CopilotAcpProvider {
                 COPILOT_ACP_BINARY,
                 &["copilot-acp", "github_copilot", "github_copilot_cli"],
             )
-            .with_acp()
             .with_docs_url("https://docs.github.com/en/copilot/github-copilot-in-the-cli")
             .with_capabilities(true, true, false),
         )

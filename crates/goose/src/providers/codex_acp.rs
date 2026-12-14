@@ -3,9 +3,7 @@ use futures::future::BoxFuture;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::acp::{
-    extension_configs_to_mcp_servers, AcpProvider, AcpProviderConfig, ACP_CURRENT_MODEL,
-};
+use crate::acp::{extension_configs_to_mcp_servers, AcpProvider, AcpProviderConfig};
 use crate::config::search_path::SearchPaths;
 use crate::config::{Config, GooseMode};
 use crate::providers::base::{
@@ -27,7 +25,6 @@ impl oi_kit_providers::base::ProviderDescriptor for CodexAcpProvider {
             CODEX_ACP_DOC_URL,
             vec![],
         )
-        .with_provider_managed_model(ACP_CURRENT_MODEL)
         .with_setup_steps(vec![
             "Verify `codex-acp --version` shows `@agentclientprotocol/codex-acp`",
             "If `--version` is rejected, remove `@agentclientprotocol/codex-acp`: `npm uninstall -g @agentclientprotocol/codex-acp`",
@@ -36,7 +33,6 @@ impl oi_kit_providers::base::ProviderDescriptor for CodexAcpProvider {
         ])
         .with_setup(
             ProviderSetupMetadata::cli_agent(CODEX_ACP_PROVIDER_NAME, &["codex-acp", "codex_cli", "codex"])
-                .with_acp()
                 .with_docs_url("https://github.com/openai/codex")
                 .with_capabilities(true, true, true),
         )

@@ -757,7 +757,6 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"p
     fn test_codex_metadata() {
         let metadata = CodexProvider::metadata();
         assert_eq!(metadata.name, "codex");
-        assert!(metadata.provider_managed_model.is_none());
     }
 
     #[test_case(

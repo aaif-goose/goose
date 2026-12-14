@@ -246,16 +246,6 @@ async fn get_registry() -> &'static RwLock<ProviderRegistry> {
     &REGISTRY
 }
 
-pub(crate) fn provider_managed_model(provider_name: &str) -> Option<String> {
-    let registry = REGISTRY.read().unwrap();
-    registry
-        .entries
-        .get(provider_name)?
-        .metadata()
-        .provider_managed_model
-        .clone()
-}
-
 pub fn catalog_provider_id(provider_name: &str) -> String {
     if let Some(id) = provider_name.strip_prefix(super::catalog::CATALOG_PROVIDER_PREFIX) {
         return id.to_string();
@@ -377,7 +367,6 @@ mod tests {
 
         assert!(meta.featured);
         assert_eq!(meta.display_name, "Hugging Face");
-        assert!(meta.provider_managed_model.is_none());
         assert!(meta
             .config_keys
             .iter()
@@ -393,7 +382,6 @@ mod tests {
 
         assert_eq!(meta.name, "aimlapi");
         assert_eq!(meta.display_name, "AI/ML API");
-        assert!(meta.provider_managed_model.is_none());
         assert!(meta
             .config_keys
             .iter()
@@ -423,7 +411,6 @@ mod tests {
         let meta = gondola.metadata();
 
         assert_eq!(meta.name, "gondola");
-        assert!(meta.provider_managed_model.is_none());
         assert!(meta
             .config_keys
             .iter()
@@ -439,7 +426,6 @@ mod tests {
 
         assert_eq!(meta.name, "lemonade");
         assert_eq!(meta.display_name, "Lemonade");
-        assert!(meta.provider_managed_model.is_none());
         assert!(meta
             .config_keys
             .iter()

@@ -23,7 +23,7 @@ use oi_kit_providers::model::ModelConfig;
 use oi_kit_providers::request_log::{start_log, LoggerHandleExt};
 use rmcp::model::Tool;
 
-const CURSOR_AGENT_PROVIDER_NAME: &str = "cursor-agent";
+pub(super) const CURSOR_AGENT_PROVIDER_NAME: &str = "cursor-agent";
 pub const CURSOR_AGENT_DEFAULT_MODEL: &str = "auto";
 
 pub const CURSOR_AGENT_DOC_URL: &str = "https://docs.cursor.com/en/cli/overview";
@@ -459,7 +459,6 @@ impl oi_kit_providers::base::ProviderDescriptor for CursorAgentProvider {
                 true,
             )],
         )
-        .with_provider_managed_model(CURSOR_AGENT_DEFAULT_MODEL)
         .with_setup(
             ProviderSetupMetadata::cli_agent(
                 "cursor-agent",

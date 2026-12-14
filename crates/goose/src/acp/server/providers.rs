@@ -215,10 +215,10 @@ fn provider_setup_entry_to_dto(
     entry: crate::providers::catalog::ProviderSetupCatalogEntry,
 ) -> ProviderSetupCatalogEntryDto {
     ProviderSetupCatalogEntryDto {
+        acp: crate::providers::is_acp_provider(&entry.provider_id),
         provider_id: entry.provider_id,
         name: entry.display_name,
         category: provider_setup_category_to_dto(entry.category),
-        acp: entry.acp,
         description: entry.description,
         setup_method: provider_setup_method_to_dto(entry.setup_method),
         native_connect_query: entry.native_connect_query,

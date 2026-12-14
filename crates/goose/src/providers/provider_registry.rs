@@ -81,7 +81,7 @@ impl ProviderEntry {
     pub(crate) fn is_configured(&self, available: bool) -> bool {
         let config = crate::config::Config::global();
         let name = &self.metadata.name;
-        if self.metadata.setup.as_ref().is_some_and(|setup| setup.acp) {
+        if super::is_acp_provider(name) {
             return crate::config::provider_is_set_up(config, name);
         }
         if !available {
@@ -334,7 +334,6 @@ impl ProviderRegistry {
             name: config.name.clone(),
             display_name: config.display_name.clone(),
             description,
-            provider_managed_model: None,
             model_doc_link: config
                 .model_doc_link
                 .clone()

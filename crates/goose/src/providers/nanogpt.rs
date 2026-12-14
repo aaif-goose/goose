@@ -218,7 +218,6 @@ mod tests {
     fn test_metadata() {
         let metadata = NanoGptProvider::metadata();
         assert_eq!(metadata.name, "nano-gpt");
-        assert!(metadata.provider_managed_model.is_none());
         assert_eq!(metadata.config_keys[0].name, NANOGPT_API_KEY);
         assert!(metadata.config_keys[0].required);
         assert!(metadata.config_keys[0].secret);

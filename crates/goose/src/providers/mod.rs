@@ -99,7 +99,27 @@ pub mod utils;
 pub mod xai;
 pub mod xai_oauth;
 
-pub(crate) use init::provider_managed_model;
+pub(crate) fn is_acp_provider(name: &str) -> bool {
+    matches!(
+        name,
+        amp_acp::AMP_ACP_PROVIDER_NAME
+            | claude_acp::CLAUDE_ACP_PROVIDER_NAME
+            | codex_acp::CODEX_ACP_PROVIDER_NAME
+            | copilot_acp::COPILOT_ACP_PROVIDER_NAME
+            | pi_acp::PI_ACP_PROVIDER_NAME
+    )
+}
+
+pub(crate) fn provider_managed_model(name: &str) -> Option<String> {
+    let token = match name {
+        cursor_agent::CURSOR_AGENT_PROVIDER_NAME => cursor_agent::CURSOR_AGENT_DEFAULT_MODEL,
+        claude_code::CLAUDE_CODE_PROVIDER_NAME => claude_code::CLAUDE_CODE_DEFAULT_MODEL,
+        _ if is_acp_provider(name) => crate::acp::ACP_CURRENT_MODEL,
+        _ => return None,
+    };
+    Some(token.to_owned())
+}
+
 pub use init::{
     catalog_provider_id, cleanup_provider, create, create_with_default_model, get_from_registry,
     inventory_identity, providers, refresh_custom_providers,

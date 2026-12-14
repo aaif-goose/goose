@@ -29,14 +29,12 @@ impl oi_kit_providers::base::ProviderDescriptor for PiAcpProvider {
             PI_ACP_DOC_URL,
             vec![],
         )
-        .with_provider_managed_model(ACP_CURRENT_MODEL)
         .with_setup_steps(vec![
             "Install the Pi CLI and the pi-acp adapter",
             "Ensure your Pi CLI is authenticated (run `pi` to verify)",
         ])
         .with_setup(
             ProviderSetupMetadata::cli_agent(PI_ACP_BINARY, &["pi-acp", "pi"])
-                .with_acp()
                 .with_docs_url("https://github.com/badlogic/pi-mono")
                 .show_only_when_installed(),
         )

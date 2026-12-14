@@ -359,7 +359,6 @@ mod tests {
         let metadata = HuggingFaceProvider::metadata();
         assert_eq!(metadata.name, "huggingface");
         assert_eq!(metadata.display_name, "Hugging Face");
-        assert!(metadata.provider_managed_model.is_none());
         assert!(metadata
             .config_keys
             .iter()
