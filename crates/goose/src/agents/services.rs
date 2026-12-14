@@ -1112,7 +1112,14 @@ impl StateMachineServices {
         session_manager
             .add_message(&session_config.id, &user_message)
             .await?;
-        self.emit_hooks_for_saved_prompt(&session_config.id).await?;
+        // These hooks run before the turn stream exists, so the stream's
+        // cancel select cannot drop them. Headless SessionStart is one of them.
+        if !self
+            .emit_pre_turn_hooks(&session_config.id, &cancel)
+            .await?
+        {
+            return Ok(Box::pin(futures::stream::empty()));
+        }
 
         if !self.disable_session_naming {
             let provider = self.provider(&session_config.id).await?;
@@ -1150,7 +1157,12 @@ impl StateMachineServices {
             .session(&session_config.id)
             .try_start_turn()?;
         turn_guard.state().start_new_turn();
-        self.emit_hooks_for_saved_prompt(&session_config.id).await?;
+        if !self
+            .emit_pre_turn_hooks(&session_config.id, &cancel)
+            .await?
+        {
+            return Ok(Box::pin(futures::stream::empty()));
+        }
         Ok(self.turn(session_config, cancel, turn_guard, true))
     }
 
