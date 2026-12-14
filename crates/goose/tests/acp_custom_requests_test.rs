@@ -1353,10 +1353,13 @@ fn test_raw_config_and_secret_methods_are_removed() {
 #[serial]
 fn test_provider_switching_updates_session_state() {
     let _env = env_lock::lock_env([("ANTHROPIC_API_KEY", Some("test-key"))]);
-    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
-    run_test(async {
+    let config_dir = write_acp_global_config(&format!(
+        "{DEFAULT_ACP_TEST_CONFIG}providers:\n  anthropic:\n    enabled: true\n    configured: true\n    model: claude-3-5-haiku-latest\n"
+    ));
+    run_test(async move {
         let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
         let config = TestConnectionConfig {
+            data_root: config_dir,
             current_model: "gpt-4o".to_string(),
             ..Default::default()
         };
