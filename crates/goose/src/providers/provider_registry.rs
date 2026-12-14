@@ -89,6 +89,10 @@ impl ProviderEntry {
         if let Some(entry) = crate::config::get_provider_entry(config, name) {
             return entry.enabled && entry.configured;
         }
+        // Catalog providers are added to the inventory only through a saved setup entry.
+        if self.provider_type == ProviderType::Catalog {
+            return false;
+        }
         // Older installs saved credentials without a setup entry. Defaults alone aren't evidence of setup.
         crate::config::get_active_provider(config).as_ref() == Some(name)
             || self.has_custom_config_check
