@@ -37,6 +37,26 @@ unsafe fn run_helper() {
     }
 
     std::fs::write("parent.pid", std::process::id().to_string()).unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use winapi::um::handleapi::SetHandleInformation;
+        use winapi::um::winbase::HANDLE_FLAG_INHERIT;
+
+        // An inherited copy of either output pipe would keep it open after this helper exits.
+        for handle in [
+            std::io::stdout().as_raw_handle(),
+            std::io::stderr().as_raw_handle(),
+        ] {
+            let result = unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+            assert_ne!(
+                result,
+                0,
+                "clearing output handle inheritance failed ({})",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
     let mut leaf = Command::new(std::env::current_exe().unwrap())
         .args([HELPER_ARG, "leaf"])
         .stdin(Stdio::null())
