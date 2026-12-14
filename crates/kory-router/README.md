@@ -1389,6 +1389,7 @@ See [`examples/router-full.yaml`](examples/router-full.yaml) for a complete anno
 | `state_file` | `~/.local/state/router-acp/sessions.db` | SQLite database. `sessions` records pins, lineage, token/context totals, and per-request aggregate cost/count. `session_log` records ACP and proxy events. `llm_requests` records each attributed provider request's model, policy event, latency, exact/cache tokens, and cost. `tool_calls` plus `active_tool_calls` expose tool/model lifecycle. A legacy `sessions.json` beside it is imported once. |
 | `history` | `30d` | How long to keep sessions before auto-pruning (with their rows in every table). Duration string: `30d`, `12h`, `90m`, `3600s`, or a bare number of days. Pruned by the background maintenance worker (see [State DB maintenance](#state-db-maintenance)). |
 | `score_table` | built-in | Path to a score file whose quality numbers override the shipped ones (agents still inherit their models from `data/providers/<name>.yaml`). |
+| `model_catalog.refresh` | Check kory-cli main daily for model metadata. Defaults to `true`. |
 | `disclosure` | `chunk` | `chunk` = visible status line before the first response; `meta` = attach route details under `_meta.router_acp` on the first forwarded update. |
 | `probe_timeout_ms` | `120000` | Timeout for downstream initialize/probe/session-open calls. |
 | `mcp_credential_command` | unset | Host helper that supplies a bearer for a project MCP server the router has no sign-in for (see Project MCP servers). |

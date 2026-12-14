@@ -11,6 +11,10 @@ router: auto                    # auto | pareto-code | escalation | static
 # captures every ACP interaction with token usage. Inspect with
 # `router-acp sessions --config <file>`.
 state_file: ~/.local/state/router-acp/sessions.db
+
+# Check kory-cli main daily for metadata for locally admitted models.
+model_catalog:
+  refresh: true
 # Keep sessions (and their logs) this long, then auto-prune. Duration string:
 # 30d / 12h / 90m / 3600s, or a bare number of days.
 history: 30d

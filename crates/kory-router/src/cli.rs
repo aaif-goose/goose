@@ -839,6 +839,7 @@ pub async fn execute_subcommand(command: RouterSubcommand) -> anyhow::Result<()>
                 crate::candidate::ScoreTable::configured(&cfg).map_err(anyhow::Error::msg)?;
             let cfg = crate::model_discovery::cached_view(cfg, scores);
             println!("configuration OK: {} agent(s)", cfg.agents.len());
+            println!("{}", crate::model_catalog::status_line(&cfg));
             for id in cfg.declared_candidates() {
                 let manual = if cfg.auto_eligible(&id) {
                     ""

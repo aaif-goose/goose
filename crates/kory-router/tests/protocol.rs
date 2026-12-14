@@ -332,6 +332,7 @@ async fn run_test_client(cfg_yaml: String, test_fn: TestCallback<'_>) {
                 .join("tests/fixtures/mock-models.yaml"),
         );
     }
+    cfg.model_catalog.refresh = false;
     // Mock adapters must never observe or publish state for a real login.
     let credential_home = tempfile::tempdir().unwrap();
     for agent in &mut cfg.agents {

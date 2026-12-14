@@ -366,6 +366,22 @@ impl Default for CordonConfig {
     }
 }
 
+/// The daily model catalog refresh (`crate::model_catalog`, docs/model-updater.md).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelCatalogConfig {
+    /// Download the model rows of `data/providers/*.yaml` from kory-cli main about once a day
+    /// (default on). Off: the catalog compiled into this binary only.
+    #[serde(default = "default_true")]
+    pub refresh: bool,
+}
+
+impl Default for ModelCatalogConfig {
+    fn default() -> Self {
+        Self { refresh: true }
+    }
+}
+
 /// Plan-aware effective cost. Reported candidate plan headroom caps the local
 /// sliding-window headroom used by routing. The static `agents[].preference`
 /// bonus also fades as free plan budget is consumed, and a seat whose cap is
@@ -951,7 +967,7 @@ pub struct ModelVersion {
 pub const DEFAULT_VERSION: &str = "default";
 
 /// USD per million tokens, mirroring the provider's published API rates.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PricingConfig {
     pub input_per_mtok: f64,
@@ -1795,6 +1811,9 @@ pub struct Config {
     /// `usage_source`).
     #[serde(default)]
     pub cordon: CordonConfig,
+    /// Daily provider model metadata refresh.
+    #[serde(default)]
+    pub model_catalog: ModelCatalogConfig,
     /// Dynamic preference scaling from seat availability (default on; inert
     /// until a usage poll or a client hint reports availability).
     #[serde(default)]

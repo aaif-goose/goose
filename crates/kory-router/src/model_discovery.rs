@@ -344,7 +344,7 @@ fn derive(table: &ScoreTable, provider: &str, entry: &Discovered) -> Option<Mode
 
 /// Recompute which models are routed automatically, from scratch: `auto_eligible` is derived
 /// only by `Config::retire_superseded_versions_by`, which can only clear it.
-fn recompute_eligibility(cfg: &mut Config, catalog: &ScoreTable) {
+pub(crate) fn recompute_eligibility(cfg: &mut Config, catalog: &ScoreTable) {
     for agent in &mut cfg.agents {
         for model in &mut agent.models {
             model.auto_eligible = true;
@@ -380,7 +380,12 @@ pub fn startup(cfg: Config, scores: ScoreTable) -> (Config, ScoreTable, Vec<Disc
 
 /// `startup` without writing the cache, for read-only reports (`account-status`).
 pub fn cached_view(cfg: Config, scores: ScoreTable) -> Config {
-    resolve_cache(cfg, scores, false).0
+    let (mut cfg, scores, _) = resolve_cache(cfg, scores, false);
+    if let Some(active) = crate::model_catalog::startup(&cfg) {
+        let scores = active.apply_scores(&cfg, scores);
+        recompute_eligibility(&mut cfg, &scores);
+    }
+    cfg
 }
 
 fn resolve_cache(
@@ -419,9 +424,7 @@ fn resolve_cache(
 /// sign-in or account change reloads it from disk). The caller holds `Shared::discovery_guard`.
 pub fn reapply(shared: &Shared, mut cfg: Config) -> Config {
     let discovered = shared.discovered.lock().unwrap().clone();
-    if add_to_config(&mut cfg, &discovered) {
-        recompute_eligibility(&mut cfg, &shared.scores());
-    }
+    add_to_config(&mut cfg, &discovered);
     cfg
 }
 
@@ -470,8 +473,8 @@ fn observe_if(
     let Some(provider) = agent_provider(agent) else {
         return;
     };
-    let table = shared.scores();
-    let family_shapes = shapes(&table, provider);
+    let table = &shared.discovery_catalog;
+    let family_shapes = shapes(table, provider);
     if family_shapes.is_empty() {
         return;
     }
@@ -569,20 +572,6 @@ fn install(
     added: &[DiscoveredRow],
     removed: &[DiscoveredRow],
 ) {
-    let table = {
-        let discovered = shared.discovered.lock().unwrap();
-        let mut table = (*shared.scores()).clone();
-        for d in removed {
-            if !discovered.iter().any(|other| other.entry.id == d.entry.id) {
-                table = table.without_discovered(&d.entry.id);
-            }
-        }
-        for d in added {
-            table = table.with_row(d.row.clone());
-        }
-        table
-    };
-    shared.set_scores(table.clone());
     let agent = {
         let mut cfg = shared.account_config.lock().unwrap();
         if let Some(agent) = cfg.agents.iter_mut().find(|a| a.name == agent_name) {
@@ -591,7 +580,7 @@ fn install(
                 .retain(|m| !removed.iter().any(|r| r.entry.id == m.id));
         }
         add_to_config(&mut cfg, added);
-        recompute_eligibility(&mut cfg, &table);
+        shared.rebuild_model_scores(&mut cfg);
         cfg.agents.iter().find(|a| a.name == agent_name).cloned()
     };
     let Some(agent) = agent else {

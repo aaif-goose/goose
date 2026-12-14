@@ -1577,7 +1577,9 @@ fn synth_delegate_cost(
     candidate: &CandidateId,
     usage: &crate::session::TurnUsage,
 ) {
-    let Some(delta) = crate::session::synth_turn_cost(&shared.cfg, candidate, usage) else {
+    let Some(delta) =
+        crate::session::synth_turn_cost(shared.pricing_for(sub_sid, candidate), usage)
+    else {
         return;
     };
     if delta <= 0.0 {

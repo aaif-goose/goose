@@ -24,7 +24,7 @@ use std::path::Path;
 
 /// Keys of a `data/providers/<provider>.yaml` file that are not agent settings:
 /// the model catalog and what the model updater reads.
-const CATALOG_KEYS: [&str; 4] = ["provider", "models", "cache_ratio", "discovery"];
+pub(crate) const CATALOG_KEYS: [&str; 4] = ["provider", "models", "cache_ratio", "discovery"];
 
 /// Each provider's file of `data/providers/`, by provider name.
 fn providers() -> Mapping {

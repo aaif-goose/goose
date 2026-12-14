@@ -30,6 +30,7 @@ pub mod maintenance;
 pub mod mcp_broker;
 pub mod mcp_menu;
 pub mod mcp_oauth;
+pub mod model_catalog;
 pub mod model_discovery;
 pub mod model_menu;
 pub mod native_backgrounds;

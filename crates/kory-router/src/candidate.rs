@@ -319,6 +319,37 @@ pub struct ModelRow {
     pub provisional: Option<Provisional>,
 }
 
+impl ModelRow {
+    pub(crate) fn metadata_only(source: &Self) -> Self {
+        let mut row = Self {
+            provider: source.provider.clone(),
+            id: source.id.clone(),
+            family: None,
+            version: None,
+            api_model: None,
+            scored: false,
+            outranks: Vec::new(),
+            evidence: Vec::new(),
+            catalog: serde_yaml::Mapping::new(),
+            scores: ResolvedScores::default(),
+            provisional: None,
+        };
+        row.apply_catalog_metadata(source);
+        row
+    }
+
+    pub(crate) fn apply_catalog_metadata(&mut self, source: &Self) {
+        self.scored = source.scored;
+        self.provisional.clone_from(&source.provisional);
+        self.outranks.clone_from(&source.outranks);
+        self.evidence.clone_from(&source.evidence);
+        self.scores.coding_tier = source.scores.coding_tier;
+        self.scores.coding_percentile = source.scores.coding_percentile;
+        self.scores.quality.clone_from(&source.scores.quality);
+        self.scores.default_quality = source.scores.default_quality;
+    }
+}
+
 /// Where a provisional row's numbers come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Provisional {
@@ -497,9 +528,7 @@ impl ScoreTable {
 
     /// The rows of one document, each as a mapping carrying its own
     /// `provider`, `family` and `version` keys.
-    fn document_rows(yaml: &str) -> Result<Vec<serde_yaml::Mapping>, String> {
-        let document: serde_yaml::Value =
-            serde_yaml::from_str(yaml).map_err(|e| format!("invalid models YAML: {e}"))?;
+    fn document_rows(document: &serde_yaml::Value) -> Result<Vec<serde_yaml::Mapping>, String> {
         let provider = document.get("provider").cloned();
         let as_row = |row: &serde_yaml::Value| {
             row.as_mapping()
@@ -535,6 +564,15 @@ impl ScoreTable {
     pub fn from_documents<'a>(
         documents: impl IntoIterator<Item = &'a str>,
     ) -> Result<Self, String> {
+        let documents = documents
+            .into_iter()
+            .map(|yaml| serde_yaml::from_str(yaml).map_err(|e| format!("invalid models YAML: {e}")))
+            .collect::<Result<Vec<serde_yaml::Value>, String>>()?;
+        Self::from_values(&documents)
+    }
+
+    /// [`Self::from_documents`] over parsed documents.
+    pub fn from_values(documents: &[serde_yaml::Value]) -> Result<Self, String> {
         let mut rows = Vec::new();
         for document in documents {
             rows.extend(Self::document_rows(document)?);
@@ -751,6 +789,10 @@ impl ScoreTable {
     /// Every row, in file order.
     pub fn rows(&self) -> &[ModelRow] {
         &self.rows
+    }
+
+    pub(crate) fn rows_mut(&mut self) -> &mut [ModelRow] {
+        &mut self.rows
     }
 
     /// Score each `pinned_versions` candidate as its pinned version, and each candidate whose

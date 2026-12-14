@@ -188,6 +188,7 @@ fn fixture(name: &str) -> Fixture {
         &config,
         format!(
             r#"state_file: {}
+model_catalog: {{refresh: false}}
 delegation: {{ enabled: false }}
 auto_upgrade: {{ enabled: false }}
 failover: {{ enabled: false }}

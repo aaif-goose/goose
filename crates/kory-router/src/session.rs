@@ -724,6 +724,8 @@ pub struct Shared {
     /// The score table, replaced whole when a provider offers a new model version
     /// (`crate::model_discovery`). Read through `scores()`.
     scores: std::sync::RwLock<Arc<ScoreTable>>,
+    pub(crate) discovery_catalog: ScoreTable,
+    pub(crate) model_catalog: Mutex<Option<crate::model_catalog::Active>>,
     /// Models a provider binary offered that the catalog does not list yet.
     pub discovered: Mutex<Vec<crate::model_discovery::DiscoveredRow>>,
     /// Serializes discovery reconciliation (discoveries, cache, score table, runtime config,
@@ -835,9 +837,16 @@ impl Shared {
         observer: Option<Arc<dyn StartupObserver>>,
     ) -> Result<Arc<Self>, AcpError> {
         crate::transport::raise_open_file_limit();
-        let scores =
+        let discovery_catalog =
             ScoreTable::configured(&cfg).map_err(|e| AcpError::invalid_params().data(e))?;
-        let (cfg, scores, discovered) = crate::model_discovery::startup(cfg, scores);
+        let (mut cfg, mut scores, discovered) =
+            crate::model_discovery::startup(cfg, discovery_catalog.clone());
+        let model_catalog = crate::model_catalog::startup(&cfg);
+        if let Some(active) = &model_catalog {
+            scores = active.apply_scores(&cfg, scores);
+            crate::model_discovery::recompute_eligibility(&mut cfg, &scores);
+        }
+        let scores = scores.with_pinned_versions(&cfg);
         let rules = match &cfg.classifier.rules_file {
             Some(path) => {
                 ClassifierRules::from_file(path).map_err(|e| AcpError::invalid_params().data(e))?
@@ -954,6 +963,8 @@ impl Shared {
             model_menus: Default::default(),
             cfg,
             scores: std::sync::RwLock::new(Arc::new(scores)),
+            discovery_catalog,
+            model_catalog: Mutex::new(model_catalog),
             discovered: Mutex::new(discovered),
             discovery_lock: Mutex::new(()),
             provisional_noticed: Mutex::default(),
@@ -1045,15 +1056,39 @@ impl Shared {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn set_scores(&self, table: ScoreTable) {
-        *self.scores.write().unwrap() = Arc::new(table);
+    /// Rebuild the routing table from locally admitted models. The caller holds the discovery lock.
+    pub(crate) fn rebuild_model_scores(&self, cfg: &mut Config) {
+        let mut table = self.discovery_catalog.clone();
+        for model in self.discovered.lock().unwrap().iter() {
+            table = table.with_row(model.row.clone());
+        }
+        if cfg.model_catalog.refresh
+            && let Some(active) = self.model_catalog.lock().unwrap().as_ref()
+        {
+            table = active.apply_scores(cfg, table);
+        }
+        crate::model_discovery::recompute_eligibility(cfg, &table);
+        *self.scores.write().unwrap() = Arc::new(table.with_pinned_versions(cfg));
+    }
+
+    pub(crate) fn sync_model_eligibility(&self, cfg: &Config) {
+        for candidate in self.candidates.lock().unwrap().iter_mut() {
+            candidate.auto_eligible = cfg
+                .model_config(&candidate.id)
+                .is_some_and(|model| model.auto_eligible);
+        }
     }
 
     /// Replace the runtime configuration (a reload from disk), keeping the models this router
     /// discovered.
     pub fn install_runtime_config(&self, cfg: Config) {
         let _discovery = self.discovery_guard();
-        let cfg = crate::model_discovery::reapply(self, cfg);
+        let mut cfg = crate::model_discovery::reapply(self, cfg);
+        if !cfg.model_catalog.refresh {
+            *self.model_catalog.lock().unwrap() = None;
+        }
+        self.rebuild_model_scores(&mut cfg);
+        self.sync_model_eligibility(&cfg);
         *self.account_config.lock().unwrap() = cfg;
     }
 
@@ -1428,14 +1463,37 @@ impl Shared {
         router_sid: &str,
         candidate: &CandidateId,
     ) -> Option<crate::config::PricingConfig> {
-        match self.version_for(router_sid, candidate) {
-            Some(v) => v.pricing,
-            None => self
-                .runtime_config()
-                .model_config(candidate)?
-                .pricing
-                .clone(),
-        }
+        let cfg = self.runtime_config();
+        let model = cfg.model_config(candidate)?;
+        let (wire, local) = match self.version_for(router_sid, candidate) {
+            Some(version) => (version.api_model, version.pricing),
+            None => (
+                cfg.wire_api_model_unpinned(candidate),
+                model.pricing.clone(),
+            ),
+        };
+        let Some(provider) = cfg
+            .agents
+            .iter()
+            .find(|agent| agent.name == candidate.agent)
+            .and_then(crate::accounts::provider)
+        else {
+            return local;
+        };
+        let active = self.model_catalog.lock().unwrap();
+        let Some(active) = active.as_ref() else {
+            return local;
+        };
+        let discovered = self.discovered.lock().unwrap();
+        let original = discovered
+            .iter()
+            .find(|model| model.entry.agent == candidate.agent && model.entry.id == wire)
+            .map(|model| &model.row)
+            .or_else(|| {
+                self.discovery_catalog
+                    .row(&CandidateId::new(provider, &wire))
+            });
+        active.pricing(provider, &wire, local, original)
     }
 
     pub fn take_meta_disclosure(&self, router_sid: &str) -> Option<serde_json::Value> {
@@ -4910,27 +4968,15 @@ pub fn turn_tokens(resp: &PromptResponse, output_text: &str) -> TurnUsage {
     }
 }
 
-/// Configured API-equivalent pricing for a candidate's model, if any.
-fn model_pricing<'a>(
-    cfg: &'a crate::config::Config,
-    candidate: &CandidateId,
-) -> Option<&'a crate::config::PricingConfig> {
-    cfg.model_pricing(candidate)
-}
-
-/// Synthesize the USD cost of one turn from configured `pricing`. `None`
-/// when no pricing is configured for the model, or when the counts are
-/// text-estimates (garbage in, garbage out). Cache rates default to the
-/// common provider discounts (reads 0.1×, writes 1.25× the input rate).
+/// Synthesize cost when the adapter reports tokens but no cost.
 pub(crate) fn synth_turn_cost(
-    cfg: &crate::config::Config,
-    candidate: &CandidateId,
+    pricing: Option<crate::config::PricingConfig>,
     usage: &TurnUsage,
 ) -> Option<f64> {
     if usage.estimated {
         return None;
     }
-    let p = model_pricing(cfg, candidate)?;
+    let p = pricing?;
     let cache_read = p.cache_read_per_mtok.unwrap_or(p.input_per_mtok * 0.1);
     let cache_write = p.cache_write_per_mtok.unwrap_or(p.input_per_mtok * 1.25);
     Some(
@@ -8190,7 +8236,8 @@ async fn run_primary_turn_inner(
                     .with_session(&router_sid, |s| s.saw_adapter_cost)
                     .unwrap_or(false);
                 if !saw_cost
-                    && let Some(delta) = synth_turn_cost(&shared.runtime_config(), &candidate, &tu)
+                    && let Some(delta) =
+                        synth_turn_cost(shared.pricing_for(&router_sid, &candidate), &tu)
                     && delta > 0.0
                 {
                     shared
@@ -11281,6 +11328,7 @@ pub async fn serve_shared(
     // Proactive usage-cap cordoning: poll each usage-source agent's provider
     // usage API on an interval and cordon exhausted candidates.
     let usage_task = crate::usage::spawn_usage_poller(&shared);
+    let catalog_task = crate::model_catalog::spawn(&shared);
 
     // Lifecycle-hook events carry this process's identity; fix it now so the
     // reported start time is the router's own. Then redeliver anything a
@@ -11310,6 +11358,7 @@ pub async fn serve_shared(
     if let Some(task) = usage_task {
         task.abort();
     }
+    catalog_task.abort();
     if let Some(task) = outbox_task {
         task.abort();
     }

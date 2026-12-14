@@ -133,6 +133,7 @@ fn fixture() -> (tempfile::TempDir, std::path::PathBuf) {
         format!(
             r#"
 state_file: {}
+model_catalog: {{refresh: false}}
 delegation: {{enabled: false}}
 cordon: {{enabled: true}}
 agents:
@@ -509,6 +510,7 @@ exec "$@"
     let yaml = format!(
         r#"
 state_file: {}
+model_catalog: {{refresh: false}}
 delegation: {{enabled: false}}
 cordon: {{enabled: true, poll_secs: 3600, min_refresh_secs: 3600}}
 agents:
@@ -628,6 +630,7 @@ fn cache_usage_fixture() -> (
         format!(
             r#"
 state_file: {}
+model_catalog: {{refresh: false}}
 delegation: {{enabled: false}}
 cordon: {{enabled: true, poll_secs: 3600, min_refresh_secs: 3600}}
 agents:
@@ -902,7 +905,7 @@ async fn standalone_grok_delete_preserves_a_shared_symlinked_store() {
     std::fs::write(&credential, before).unwrap();
     let config = root.path().join("router.yaml");
     std::fs::write(&config, format!(
-        "state_file: {}\ndelegation: {{enabled: false}}\nagents:\n  - name: grok\n    command: {{type: stdio, command: {}, env: [{{name: HOME, value: {}}}, {{name: GROK_HOME, value: {}}}]}}\n    model_selection: {{type: config-option}}\n    models: [{{id: grok, cost_rank: 1}}]\n  - name: grok@alias\n    command: {{type: stdio, command: {}, env: [{{name: HOME, value: {}}}, {{name: GROK_HOME, value: {}}}]}}\n    model_selection: {{type: config-option}}\n    models: [{{id: grok, cost_rank: 1}}]\n",
+        "state_file: {}\nmodel_catalog: {{refresh: false}}\ndelegation: {{enabled: false}}\nagents:\n  - name: grok\n    command: {{type: stdio, command: {}, env: [{{name: HOME, value: {}}}, {{name: GROK_HOME, value: {}}}]}}\n    model_selection: {{type: config-option}}\n    models: [{{id: grok, cost_rank: 1}}]\n  - name: grok@alias\n    command: {{type: stdio, command: {}, env: [{{name: HOME, value: {}}}, {{name: GROK_HOME, value: {}}}]}}\n    model_selection: {{type: config-option}}\n    models: [{{id: grok, cost_rank: 1}}]\n",
         root.path().join("state.db").display(),
         env!("CARGO_BIN_EXE_mock-agent"), home.display(), durable.display(),
         env!("CARGO_BIN_EXE_mock-agent"), home.display(), alias.display()

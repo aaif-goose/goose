@@ -65,7 +65,11 @@ pub fn status(config: &crate::config::Config) -> Value {
         .as_ref()
         .and_then(|path| crate::project_config::read(path).ok().flatten())
         .map(|raw| crate::config_admin::revision(raw.as_bytes()));
-    let mut status = serde_json::json!({"revision":revision,"accounts":accounts});
+    let mut status = serde_json::json!({
+        "revision": revision,
+        "accounts": accounts,
+        "modelCatalog": crate::model_catalog::status_json(config),
+    });
     // Models routed on borrowed numbers (absent when none).
     let provisional = provisional_models(config);
     if !provisional.is_empty() {

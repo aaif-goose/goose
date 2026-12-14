@@ -203,7 +203,9 @@ offers it (`src/model_discovery.rs`, decision `dec_ea74fc44fd3e`):
   explicit pin.
 - **Discovery cache.** `discovered-models.json` beside the state DB, per
   account. The next router start routes cached models before its first probe.
-  A catalog entry for the same id always wins and clears the cache entry.
+  A catalog entry compiled into a new binary wins and clears the cache entry.
+  A downloaded row replaces the provisional scores while the discovery cache
+  records that the provider offered the model.
 - **Disclosure.** The first pin of a provisional model in a router process
   adds a notice ("GPT-6.3 Sol is new. The router uses GPT-6.2 Sol's settings
   until kory-cli learns its own."), `/model` marks it `(provisional)`,
@@ -212,6 +214,30 @@ offers it (`src/model_discovery.rs`, decision `dec_ea74fc44fd3e`):
 
 None of this writes `data/providers/*.yaml`. When the model's own entry and
 evidence land, the catalog entry wins.
+
+## Daily router catalog refresh
+
+With `model_catalog.refresh: true` (the default), the router checks the five
+provider YAML files on `hickoryai/kory-cli` main when its cache is due at startup
+and about every 24 hours thereafter. It downloads through the GitHub Contents
+API, using `GITHUB_TOKEN` or the GitHub CLI sign-in when available. The router
+replaces `model-catalog.json` beside the state database only after all five
+files download and parse successfully. A failed refresh leaves the last
+usable snapshot in place. When a binary starts, it ignores cached snapshots
+older than its build commit and skips cached provider files it cannot parse.
+
+Downloaded rows supply routing scores, benchmark evidence, and default prices
+for models admitted by local configuration or provider discovery. A row for
+an unconfirmed new ID waits for discovery. The router continues to use trusted
+local settings for process commands, arguments, environment and provider wire
+fields. Explicit local prices and score-table overrides take precedence.
+
+`kory router check-config` and `kory router account-status` report the cached
+catalog source and its age. Set `model_catalog.refresh: false` to use the
+compiled-in provider catalog. A runtime configuration reload that turns
+refresh off restores the built-in scores and prices immediately. If a reload
+turns it back on, the next scheduled check can apply the downloaded catalog.
+The updater still validates the checked-in files.
 
 ## Phase 2 — scoring
 
