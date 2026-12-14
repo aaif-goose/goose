@@ -687,9 +687,11 @@ fn resolve_default_provider_model_config(
         agent_client_protocol::Error::internal_error()
             .data(format!("Failed to resolve provider: {}", error))
     })?;
-    let resolved_model = config.get_goose_model().map_err(|error| {
-        agent_client_protocol::Error::internal_error()
-            .data(format!("Failed to resolve model: {}", error))
+    let resolved_model = crate::config::configured_model_for_provider(config, &resolved_provider)
+        .ok_or_else(|| {
+        agent_client_protocol::Error::internal_error().data(format!(
+            "No model configured for provider '{resolved_provider}'; select a model in settings"
+        ))
     })?;
     let resolved_model_config =
         crate::model_config::model_config_from_user_config(&resolved_provider, &resolved_model)
