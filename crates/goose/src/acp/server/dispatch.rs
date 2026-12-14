@@ -219,16 +219,7 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                             drop(config);
 
                             if config_id == "provider" {
-                                if let Ok(plan) = connection.provider_inventory.plan_refresh_jobs(&[value_id.0.to_string()]).await {
-                                    let jobs = connection.spawn_provider_inventory_refresh_jobs(&plan);
-                                    if !jobs.is_empty() {
-                                        futures::future::join_all(jobs).await;
-                                        let _config = connection.lock_config(&session_id.0).await;
-                                        if let Ok((update, _)) = connection.build_config_update(&session_id).await {
-                                            let _ = cx.send_notification(update);
-                                        }
-                                    }
-                                }
+                                connection.refresh_session_models(&cx, &session_id, &value_id.0).await;
                             }
 
                             Ok(())

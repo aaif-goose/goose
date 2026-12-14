@@ -23,6 +23,7 @@ use sqlx::{Row, Sqlite, Transaction};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use tokio::sync::watch;
 use tracing::warn;
 
 const STALE_AFTER_HOURS: i64 = 24;
@@ -180,6 +181,7 @@ pub struct RefreshPlan {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RefreshJobPlan {
     pub started: Vec<RefreshJob>,
+    pub in_flight: Vec<watch::Receiver<()>>,
     pub skipped: Vec<RefreshSkip>,
 }
 
@@ -196,15 +198,18 @@ impl RefreshJobPlan {
     }
 }
 
+// Removing a key drops its only sender, waking everyone who joined that refresh.
+type RefreshingKeys = Arc<RwLock<HashMap<String, watch::Sender<()>>>>;
+
 #[derive(Clone)]
 pub struct ProviderInventoryService {
     storage: Arc<SessionStorage>,
-    refreshing_keys: Arc<RwLock<HashSet<String>>>,
+    refreshing_keys: RefreshingKeys,
 }
 
 pub(crate) struct RefreshGuard {
     inventory_key: String,
-    refreshing_keys: Arc<RwLock<HashSet<String>>>,
+    refreshing_keys: RefreshingKeys,
     completed: bool,
 }
 
@@ -288,7 +293,7 @@ impl ProviderInventoryService {
     pub fn new(storage: Arc<SessionStorage>) -> ProviderInventoryService {
         ProviderInventoryService {
             storage,
-            refreshing_keys: Arc::new(RwLock::new(HashSet::new())),
+            refreshing_keys: RefreshingKeys::default(),
         }
     }
 
@@ -308,7 +313,7 @@ impl ProviderInventoryService {
             .refreshing_keys
             .read()
             .unwrap_or_else(|poisoned| recover_poisoned_read(poisoned, "refreshing_keys"))
-            .contains(&descriptor.identity.inventory_key);
+            .contains_key(&descriptor.identity.inventory_key);
         let models = inventory_models_from_snapshot(
             snapshot.as_ref(),
             &descriptor.catalog_provider_id,
@@ -433,25 +438,21 @@ impl ProviderInventoryService {
                 continue;
             }
 
-            let already_refreshing = {
+            {
                 let mut refreshing_keys = self
                     .refreshing_keys
                     .write()
                     .unwrap_or_else(|poisoned| recover_poisoned_write(poisoned, "refreshing_keys"));
-                if refreshing_keys.contains(&descriptor.identity.inventory_key) {
-                    true
-                } else {
-                    refreshing_keys.insert(descriptor.identity.inventory_key.clone());
-                    false
+                let key = &descriptor.identity.inventory_key;
+                if let Some(refresh) = refreshing_keys.get(key) {
+                    plan.in_flight.push(refresh.subscribe());
+                    plan.skipped.push(RefreshSkip {
+                        provider_id: descriptor.provider_id,
+                        reason: RefreshSkipReason::AlreadyRefreshing,
+                    });
+                    continue;
                 }
-            };
-
-            if already_refreshing {
-                plan.skipped.push(RefreshSkip {
-                    provider_id: descriptor.provider_id,
-                    reason: RefreshSkipReason::AlreadyRefreshing,
-                });
-                continue;
+                refreshing_keys.insert(key.clone(), watch::channel(()).0);
             }
 
             inserted_refreshing.push(descriptor.identity.clone());
@@ -1324,7 +1325,8 @@ mod tests {
 
     #[test]
     fn refresh_guard_complete_clears_refreshing_key() {
-        let refreshing_keys = Arc::new(RwLock::new(HashSet::from(["key-a".to_string()])));
+        let (tx, joined) = watch::channel(());
+        let refreshing_keys = Arc::new(RwLock::new(HashMap::from([("key-a".to_string(), tx)])));
         let mut guard = RefreshGuard {
             inventory_key: "key-a".to_string(),
             refreshing_keys: Arc::clone(&refreshing_keys),
@@ -1334,7 +1336,8 @@ mod tests {
         guard.complete();
         guard.complete();
 
-        assert!(!refreshing_keys.read().unwrap().contains("key-a"));
+        assert!(joined.has_changed().is_err());
+        assert!(!refreshing_keys.read().unwrap().contains_key("key-a"));
     }
 
     #[tokio::test]
@@ -1345,8 +1348,8 @@ mod tests {
         let right = test_identity("anthropic", "key-b");
         {
             let mut refreshing_keys = service.refreshing_keys.write().unwrap();
-            refreshing_keys.insert(left.inventory_key.clone());
-            refreshing_keys.insert(right.inventory_key.clone());
+            refreshing_keys.insert(left.inventory_key.clone(), watch::channel(()).0);
+            refreshing_keys.insert(right.inventory_key.clone(), watch::channel(()).0);
         }
 
         service.clear_refreshing_many(&[left, right]);
