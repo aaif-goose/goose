@@ -1887,6 +1887,9 @@ pub struct ProviderInventoryEntryDto {
     pub description: String,
     /// The default/recommended model for this provider.
     pub default_model: String,
+    /// Setup suggestion only; not a configured model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested_model: Option<String>,
     /// Whether Goose has enough configuration to use this provider.
     pub configured: bool,
     /// Whether the provider's external runtime or required configuration is available.

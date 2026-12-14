@@ -19,7 +19,6 @@ use rmcp::model::Tool;
 use serde_json::Value;
 
 pub const TETRATE_PROVIDER_NAME: &str = "tetrate";
-pub const TETRATE_DEFAULT_MODEL: &str = "claude-haiku-5-5";
 pub const TETRATE_DOC_URL: &str = "https://router.tetrate.ai";
 pub const TETRATE_BILLING_URL: &str = "https://router.tetrate.ai/billing";
 
@@ -83,7 +82,7 @@ impl oi_kit_providers::base::ProviderDescriptor for TetrateProvider {
             TETRATE_PROVIDER_NAME,
             "Tetrate Agent Router Service",
             "Enterprise router for AI models",
-            TETRATE_DEFAULT_MODEL,
+            "",
             TETRATE_DOC_URL,
             vec![
                 ConfigKey::new("TETRATE_API_KEY", true, true, None, true),

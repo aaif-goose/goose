@@ -34,7 +34,7 @@ pub struct ProviderMetadata {
     pub display_name: String,
     /// Description of the provider's capabilities
     pub description: String,
-    /// The default/recommended model for this provider
+    /// Provider-managed selection token, or empty when a model must be chosen.
     pub default_model: String,
     /// Link to the docs where models can be found
     pub model_doc_link: String,

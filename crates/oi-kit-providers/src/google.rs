@@ -24,7 +24,6 @@ use tokio_util::io::StreamReader;
 
 pub const GOOGLE_PROVIDER_NAME: &str = "google";
 pub const GOOGLE_API_HOST: &str = "https://generativelanguage.googleapis.com";
-pub const GOOGLE_DEFAULT_MODEL: &str = "gemini-2.5-pro";
 
 pub const GOOGLE_DOC_URL: &str = "https://ai.google.dev/gemini-api/docs/models";
 
@@ -90,7 +89,7 @@ impl crate::base::ProviderDescriptor for GoogleProvider {
             GOOGLE_PROVIDER_NAME,
             "Google Gemini (API Key)",
             "Gemini models from Google AI",
-            GOOGLE_DEFAULT_MODEL,
+            "",
             GOOGLE_DOC_URL,
             vec![
                 ConfigKey::new("GOOGLE_API_KEY", true, true, None, true),

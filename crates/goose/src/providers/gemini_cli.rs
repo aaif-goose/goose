@@ -24,7 +24,6 @@ use rmcp::model::Role;
 use rmcp::model::Tool;
 
 const GEMINI_CLI_PROVIDER_NAME: &str = "gemini-cli";
-pub const GEMINI_CLI_DEFAULT_MODEL: &str = "gemini-2.5-pro";
 
 pub const GEMINI_CLI_DOC_URL: &str = "https://ai.google.dev/gemini-api/docs";
 
@@ -161,7 +160,7 @@ impl oi_kit_providers::base::ProviderDescriptor for GeminiCliProvider {
             GEMINI_CLI_PROVIDER_NAME,
             "Gemini CLI",
             "[Deprecated: use the Google or Vertex AI provider instead] Execute Gemini models via gemini CLI tool. Requires gemini CLI installed.",
-            GEMINI_CLI_DEFAULT_MODEL,
+            "",
             GEMINI_CLI_DOC_URL,
             vec![ConfigKey::new(
                 "GEMINI_CLI_COMMAND",
@@ -417,7 +416,7 @@ printf '%s\n' '{"type":"result","stats":{}}'
         };
         let mut stream = provider
             .stream(
-                &ModelConfig::new(GEMINI_CLI_DEFAULT_MODEL),
+                &ModelConfig::new("gemini-2.5-pro"),
                 "system instructions",
                 &messages,
                 &[],
@@ -464,7 +463,7 @@ printf '%s\n' '{"type":"result","stats":{}}'
 
         let mut stream = provider
             .stream(
-                &ModelConfig::new(GEMINI_CLI_DEFAULT_MODEL),
+                &ModelConfig::new("gemini-2.5-pro"),
                 "answer in four words or less",
                 &[Message::user().with_text("ordinary request")],
                 &[],

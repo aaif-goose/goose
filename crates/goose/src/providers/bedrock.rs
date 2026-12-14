@@ -42,8 +42,6 @@ const BEDROCK_CATALOG_PROVIDER_ID: &str = "amazon-bedrock";
 pub const BEDROCK_DOC_LINK: &str =
     "https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html";
 
-pub const BEDROCK_DEFAULT_MODEL: &str = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
-
 /// Closed-weight GPT models by bare ID and Gemma 4 use Mantle. GPT OSS,
 /// inference profiles and ARNs stay on Converse.
 fn mantle_model_id(name: &str) -> Option<String> {
@@ -839,7 +837,7 @@ impl oi_kit_providers::base::ProviderDescriptor for BedrockProvider {
             BEDROCK_PROVIDER_NAME,
             "Amazon Bedrock",
             "Run models through Amazon Bedrock. Supports AWS SSO profiles - run 'aws sso login --profile <profile-name>' before using. Configure with AWS_PROFILE and AWS_REGION, use environment variables/credentials, or use AWS_BEARER_TOKEN_BEDROCK for bearer token authentication. Region is required for bearer token auth (can be set via AWS_REGION, AWS_DEFAULT_REGION, or AWS profile). Prompt caching can be enabled for Anthropic Claude models by setting BEDROCK_ENABLE_CACHING=true. Responses stream via the ConverseStream API; set BEDROCK_DISABLE_STREAMING=true to fall back to blocking Converse calls.",
-            BEDROCK_DEFAULT_MODEL,
+            "",
             BEDROCK_DOC_LINK,
             vec![
                 ConfigKey::new("AWS_PROFILE", false, false, Some("default"), true),

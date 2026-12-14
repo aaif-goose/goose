@@ -59,6 +59,17 @@ pub fn recommended_models_from_catalog(provider: &str, toolshim: bool) -> Vec<St
     sorted_wire_names(models)
 }
 
+/// Newest compatible catalog entry for a setup prompt, never a runtime fallback.
+pub fn default_model_suggestion(
+    provider: &str,
+    toolshim: bool,
+    available: impl Fn(&str) -> bool,
+) -> Option<String> {
+    recommended_models_from_catalog(provider, toolshim)
+        .into_iter()
+        .find(|id| available(id))
+}
+
 fn sorted_wire_names(mut models: Vec<CanonicalModel>) -> Vec<String> {
     models.sort_by(|a, b| {
         b.release_date

@@ -9,7 +9,6 @@ use futures::future::BoxFuture;
 
 const AZURE_PROVIDER_NAME: &str = "azure_openai";
 const AZURE_CATALOG_PROVIDER_ID: &str = "azure";
-pub const AZURE_DEFAULT_MODEL: &str = "gpt-4o";
 pub const AZURE_DOC_URL: &str =
     "https://learn.microsoft.com/en-us/azure/ai-services/openai/concepts/models";
 const AZURE_DEFAULT_API_VERSION: &str = "2024-10-21";
@@ -55,7 +54,7 @@ impl oi_kit_providers::base::ProviderDescriptor for AzureProvider {
             AZURE_PROVIDER_NAME,
             "Azure OpenAI",
             "Models through Azure OpenAI Service (supports API key, Entra ID bearer token, and Azure credential chain)",
-            "gpt-4o",
+            "",
             AZURE_DOC_URL,
             vec![
                 ConfigKey::new("AZURE_OPENAI_ENDPOINT", true, false, None, true),

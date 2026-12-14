@@ -1944,6 +1944,13 @@
           "type": "string",
           "description": "The default/recommended model for this provider."
         },
+        "suggestedModel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Setup suggestion only; not a configured model."
+        },
         "configured": {
           "type": "boolean",
           "description": "Whether Goose has enough configuration to use this provider."

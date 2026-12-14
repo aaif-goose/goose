@@ -30,8 +30,6 @@ use crate::http_status::extract_request_id;
 use crate::model::ModelConfig;
 use rmcp::model::Tool;
 
-pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-sonnet-5-5";
-
 const ANTHROPIC_DOC_URL: &str = "https://docs.anthropic.com/en/docs/about-claude/models";
 pub const ANTHROPIC_API_VERSION: &str = "2023-06-01";
 
@@ -339,7 +337,7 @@ impl ProviderDescriptor for AnthropicProvider {
             ANTHROPIC_PROVIDER_NAME,
             "Anthropic",
             "Claude and other models from Anthropic",
-            ANTHROPIC_DEFAULT_MODEL,
+            "",
             ANTHROPIC_DOC_URL,
             vec![
                 ConfigKey::new("ANTHROPIC_API_KEY", true, true, None, true),
@@ -892,15 +890,14 @@ mod tests {
     }
 
     #[test]
-    fn default_model_exists_in_catalog() {
-        use crate::canonical::maybe_get_canonical_model;
-
-        let metadata = AnthropicProvider::metadata();
-        let model = &metadata.default_model;
-        assert!(
-            maybe_get_canonical_model(ANTHROPIC_PROVIDER_NAME, model).is_some(),
-            "Anthropic default model {model} should resolve in the catalog"
-        );
+    fn setup_suggestion_is_the_newest_available_recommended_model() {
+        let models =
+            crate::canonical::recommended_models_from_catalog(ANTHROPIC_PROVIDER_NAME, false);
+        let suggestion =
+            crate::canonical::default_model_suggestion(ANTHROPIC_PROVIDER_NAME, false, |id| {
+                id != models[0]
+            });
+        assert_eq!(suggestion.as_ref(), models.get(1));
     }
 
     #[test]

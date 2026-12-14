@@ -1,7 +1,7 @@
 use super::api_client::{ApiClient, AuthMethod, AuthProvider};
 use super::base::{ConfigKey, MessageStream, Provider, ProviderDef, ProviderMetadata};
 use super::openai_compatible::OpenAiCompatibleProvider;
-use super::xai::{XAI_API_HOST, XAI_DEFAULT_MODEL};
+use super::xai::XAI_API_HOST;
 use crate::config::paths::Paths;
 use crate::conversation::message::Message;
 use crate::providers::private_file::write_private_file;
@@ -784,7 +784,7 @@ impl oi_kit_providers::base::ProviderDescriptor for XaiOAuthProvider {
             XAI_OAUTH_PROVIDER_NAME,
             "xAI (SuperGrok Subscription)",
             "Use your xAI SuperGrok subscription via OAuth instead of an API key. Falls back to a device-code flow on headless / remote machines.",
-            XAI_DEFAULT_MODEL,
+            "",
             XAI_OAUTH_DOC_URL,
             vec![
                 ConfigKey::new_oauth("XAI_OAUTH_TOKEN", true, true, None, false),
@@ -946,7 +946,7 @@ mod tests {
         };
 
         let error = provider
-            .stream(&ModelConfig::new(XAI_DEFAULT_MODEL), "", &[], &[])
+            .stream(&ModelConfig::new("grok-4.5"), "", &[], &[])
             .await
             .err()
             .unwrap();

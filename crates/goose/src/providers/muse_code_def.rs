@@ -541,7 +541,7 @@ impl ProviderDescriptor for MuseCodeProviderDef {
             MUSE_CODE_PROVIDER_NAME,
             "Meta Muse Code",
             "Muse Spark models from a Meta Muse Code subscription",
-            "muse-spark-1.3",
+            "",
             MUSE_CODE_DOC_URL,
             vec![
                 ConfigKey::new_oauth_device_code("MUSE_CODE_TOKEN", true, true, None, false),
@@ -658,7 +658,7 @@ mod tests {
     fn metadata_declares_subscription_default_and_oauth() {
         let metadata = MuseCodeProviderDef::metadata();
         assert_eq!(metadata.name, "muse_code");
-        assert_eq!(metadata.default_model, "muse-spark-1.3");
+        assert!(metadata.default_model.is_empty());
         let key = metadata
             .config_keys
             .iter()

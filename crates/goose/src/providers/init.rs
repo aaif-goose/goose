@@ -181,7 +181,10 @@ fn init_registry() -> RwLock<ProviderRegistry> {
             Some(registrations::pi_acp_inventory()),
         );
         #[cfg(feature = "aws-providers")]
-        registry.register::<SageMakerTgiProvider>(false);
+        registry.register_with_inventory::<SageMakerTgiProvider>(
+            false,
+            Some(registrations::refresh_only()),
+        );
         registry.register::<SnowflakeProviderDef>(false);
         registry
             .register_with_inventory::<TetrateProvider>(true, Some(registrations::refresh_only()));
@@ -364,7 +367,7 @@ mod tests {
 
         assert!(meta.featured);
         assert_eq!(meta.display_name, "Hugging Face");
-        assert_eq!(meta.default_model, "Qwen/Qwen3-Coder-480B-A35B-Instruct");
+        assert!(meta.default_model.is_empty());
         assert!(meta
             .config_keys
             .iter()
@@ -410,7 +413,7 @@ mod tests {
         let meta = gondola.metadata();
 
         assert_eq!(meta.name, "gondola");
-        assert_eq!(meta.default_model, "deepseek-v4-flash");
+        assert!(meta.default_model.is_empty());
         assert!(meta
             .config_keys
             .iter()

@@ -24,7 +24,6 @@ use oi_kit_providers::model::ModelConfig;
 
 use crate::providers::formats::gcpvertexai::{
     create_request, response_to_streaming_message, GcpLocation, ModelProvider, RequestContext,
-    DEFAULT_MODEL,
 };
 use crate::providers::gcpauth::GcpAuth;
 use crate::providers::openai_compatible::{map_http_error_to_provider_error, sanitize_url};
@@ -578,7 +577,7 @@ impl oi_kit_providers::base::ProviderDescriptor for GcpVertexAIProvider {
             GCP_VERTEX_AI_PROVIDER_NAME,
             "GCP Vertex AI",
             "Access variety of AI models such as Claude, Gemini through Vertex AI",
-            DEFAULT_MODEL,
+            "",
             GCP_VERTEX_AI_DOC_URL,
             vec![
                 ConfigKey::new("GCP_PROJECT_ID", true, false, None, true),
@@ -1165,12 +1164,7 @@ mod tests {
     #[test]
     fn test_provider_metadata() {
         let metadata = GcpVertexAIProvider::metadata();
-        assert_eq!(metadata.default_model, "gemini-3.8-flash");
-        assert!(oi_kit_providers::canonical::maybe_get_canonical_model(
-            "gcp_vertex_ai",
-            &metadata.default_model,
-        )
-        .is_some());
+        assert!(metadata.default_model.is_empty());
         assert_eq!(metadata.config_keys.len(), 6);
     }
 }

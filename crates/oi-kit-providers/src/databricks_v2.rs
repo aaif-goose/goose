@@ -83,8 +83,6 @@ const DATABRICKS_V2_MODEL_SERVICES_CATALOG: ModelCatalog = ModelCatalog {
     label: "model services",
 };
 
-pub const DATABRICKS_V2_DEFAULT_MODEL: &str = "databricks-gpt-5-5";
-
 pub const DATABRICKS_V2_DOC_URL: &str = "https://docs.databricks.com/en/generative-ai/ai-gateway/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -603,7 +601,7 @@ impl crate::base::ProviderDescriptor for DatabricksV2Provider {
             DATABRICKS_V2_PROVIDER_NAME,
             "Databricks AI Gateway",
             "Models on Databricks AI Gateway v2",
-            DATABRICKS_V2_DEFAULT_MODEL,
+            "",
             DATABRICKS_V2_DOC_URL,
             vec![
                 ConfigKey::new("DATABRICKS_HOST", true, false, None, true),

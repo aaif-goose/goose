@@ -47,6 +47,7 @@ fn inventory_entry_to_dto(entry: ProviderInventoryEntry) -> ProviderInventoryEnt
         provider_name: entry.provider_name,
         description: entry.description,
         default_model: entry.default_model,
+        suggested_model: entry.suggested_model,
         configured: entry.configured,
         available: entry.available,
         provider_type: format!("{:?}", entry.provider_type),

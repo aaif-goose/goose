@@ -99,7 +99,7 @@ impl ProviderEntry {
                 .any(|key| key.required && key.default.is_none())
     }
 
-    pub(crate) fn toolshim_enabled(&self, fallback: bool) -> bool {
+    pub fn toolshim_enabled(&self, fallback: bool) -> bool {
         self.toolshim || fallback
     }
 

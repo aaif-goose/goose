@@ -36,7 +36,6 @@ use rmcp::model::Tool;
 
 const KIMI_CODE_PROVIDER_NAME: &str = "kimi_code";
 const KIMI_CODE_CATALOG_PROVIDER_ID: &str = "kimi-code-plan-cn";
-pub const KIMI_CODE_DEFAULT_MODEL: &str = "kimi-for-coding";
 
 const KIMI_CODE_DOC_URL: &str = "https://www.kimi.com/code/docs/en/";
 const KIMI_CODE_CLIENT_ID: &str = "17e5f671-d194-4dfb-9706-5516cb48c098";
@@ -365,7 +364,7 @@ impl oi_kit_providers::base::ProviderDescriptor for KimiCodeProvider {
             KIMI_CODE_PROVIDER_NAME,
             "Kimi Code",
             "Kimi Code AI models optimized for coding tasks",
-            KIMI_CODE_DEFAULT_MODEL,
+            "",
             KIMI_CODE_DOC_URL,
             vec![ConfigKey::new_oauth_device_code(
                 "KIMI_CODE_TOKEN",

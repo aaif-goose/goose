@@ -333,7 +333,7 @@ async fn auto_effort_is_scoped_to_each_turn_and_reused_across_inferences() -> Re
     }
     let pipeline = pipeline
         .with_model_config(
-            ModelConfig::new(oi_kit_providers::openai::OPEN_AI_DEFAULT_MODEL)
+            ModelConfig::new("gpt-6.1-sol")
                 .with_canonical_limits("openai")
                 .with_thinking_effort(ThinkingEffort::Low),
         )

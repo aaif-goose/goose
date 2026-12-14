@@ -27,7 +27,6 @@ use rmcp::model::Tool;
 
 pub const OPENROUTER_PROVIDER_NAME: &str = "openrouter";
 const OPENROUTER_PARAMETERS_CONFIG_KEY: &str = "OPENROUTER_PARAMETERS";
-pub const OPENROUTER_DEFAULT_MODEL: &str = "anthropic/claude-sonnet-5.5";
 pub const OPENROUTER_DECISION_DEFAULT_MODEL: &str = "typesafe/jev-1.13";
 
 pub const OPENROUTER_DOC_URL: &str = "https://openrouter.ai/models";
@@ -455,7 +454,7 @@ impl crate::base::ProviderDescriptor for OpenRouterProvider {
             OPENROUTER_PROVIDER_NAME,
             "OpenRouter",
             "Router for many model providers",
-            OPENROUTER_DEFAULT_MODEL,
+            "",
             OPENROUTER_DOC_URL,
             vec![
                 ConfigKey::new("OPENROUTER_API_KEY", true, true, None, true),

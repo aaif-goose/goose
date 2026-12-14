@@ -48,7 +48,6 @@ const HTML_AUTO_CLOSE_TIMEOUT_MS: u64 = 2000;
 
 const CHATGPT_CODEX_PROVIDER_NAME: &str = "chatgpt_codex";
 const CHATGPT_CODEX_CATALOG_PROVIDER_ID: &str = "openai";
-pub const CHATGPT_CODEX_DEFAULT_MODEL: &str = "gpt-5.5";
 
 #[derive(Debug)]
 pub struct ChatGptCodexModelAttrs {
@@ -1164,7 +1163,7 @@ impl oi_kit_providers::base::ProviderDescriptor for ChatGptCodexProvider {
             CHATGPT_CODEX_PROVIDER_NAME,
             "ChatGPT Codex",
             "Use your ChatGPT Plus/Pro subscription for GPT-5 Codex models via OAuth",
-            CHATGPT_CODEX_DEFAULT_MODEL,
+            "",
             CHATGPT_CODEX_DOC_URL,
             vec![ConfigKey::new_oauth(
                 "CHATGPT_CODEX_TOKEN",

@@ -7,7 +7,6 @@ use futures::future::BoxFuture;
 const XAI_PROVIDER_NAME: &str = "xai";
 const XAI_CATALOG_PROVIDER_ID: &str = "x-ai";
 pub const XAI_API_HOST: &str = "https://api.x.ai/v1";
-pub const XAI_DEFAULT_MODEL: &str = "grok-4.5";
 
 pub const XAI_DOC_URL: &str = "https://docs.x.ai/docs/overview";
 
@@ -19,7 +18,7 @@ impl oi_kit_providers::base::ProviderDescriptor for XaiProvider {
             XAI_PROVIDER_NAME,
             "xAI",
             "Grok models from xAI, including reasoning and multimodal capabilities",
-            XAI_DEFAULT_MODEL,
+            "",
             XAI_DOC_URL,
             vec![
                 ConfigKey::new("XAI_API_KEY", true, true, None, true),

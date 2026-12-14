@@ -21,7 +21,6 @@ use crate::openai_compatible::{handle_response_openai_compat, OpenAiCompatiblePr
 
 pub const AZURE_FOUNDRY_PROVIDER_NAME: &str = "azure_foundry";
 const AZURE_FOUNDRY_CATALOG_PROVIDER_ID: &str = "azure";
-pub const AZURE_FOUNDRY_DEFAULT_MODEL: &str = "Phi-4";
 pub const AZURE_FOUNDRY_DOC_URL: &str =
     "https://learn.microsoft.com/azure/ai-foundry/foundry-models/how-to/inference";
 
@@ -153,7 +152,7 @@ impl ProviderDescriptor for AzureFoundryProvider {
             AZURE_FOUNDRY_PROVIDER_NAME,
             "Azure AI Foundry",
             "OpenAI, Anthropic, and partner models deployed through Azure AI Foundry",
-            AZURE_FOUNDRY_DEFAULT_MODEL,
+            "",
             AZURE_FOUNDRY_DOC_URL,
             vec![
                 ConfigKey::new("AZURE_FOUNDRY_ENDPOINT", true, false, None, true),

@@ -20,7 +20,6 @@ use rmcp::model::Tool;
 
 pub const HUGGINGFACE_API_HOST: &str = "https://router.huggingface.co/v1";
 pub const HUGGINGFACE_DOC_URL: &str = "https://huggingface.co/docs/inference-providers";
-pub const HUGGINGFACE_DEFAULT_MODEL: &str = "Qwen/Qwen3-Coder-480B-A35B-Instruct";
 
 type QueryParams = Vec<(String, String)>;
 type EndpointParts = (String, String, QueryParams);
@@ -165,7 +164,7 @@ impl oi_kit_providers::base::ProviderDescriptor for HuggingFaceProvider {
             huggingface_auth::HUGGINGFACE_PROVIDER_NAME,
             huggingface_auth::HUGGINGFACE_DISPLAY_NAME,
             "Hugging Face Inference Providers via the Hugging Face Router",
-            HUGGINGFACE_DEFAULT_MODEL,
+            "",
             HUGGINGFACE_DOC_URL,
             vec![
                 ConfigKey::new(
@@ -362,7 +361,7 @@ mod tests {
         let metadata = HuggingFaceProvider::metadata();
         assert_eq!(metadata.name, "huggingface");
         assert_eq!(metadata.display_name, "Hugging Face");
-        assert_eq!(metadata.default_model, HUGGINGFACE_DEFAULT_MODEL);
+        assert!(metadata.default_model.is_empty());
         assert!(metadata
             .config_keys
             .iter()

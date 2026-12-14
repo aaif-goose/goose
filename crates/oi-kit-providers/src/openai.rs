@@ -60,7 +60,6 @@ impl CachedContextLimit {
         }
     }
 }
-pub const OPEN_AI_DEFAULT_MODEL: &str = "gpt-6.1-sol";
 
 pub const OPEN_AI_DOC_URL: &str = "https://platform.openai.com/docs/models";
 const DEFAULT_TIMEOUT_SECONDS: u64 = 600;
@@ -834,7 +833,7 @@ impl ProviderDescriptor for OpenAiProvider {
             OPEN_AI_PROVIDER_NAME,
             "OpenAI",
             "OpenAI models, including OpenAI compatible ones",
-            OPEN_AI_DEFAULT_MODEL,
+            "",
             OPEN_AI_DOC_URL,
             vec![
                 ConfigKey::new("OPENAI_API_KEY", false, true, None, true),

@@ -24,7 +24,7 @@ use oi_kit_providers::{
         DecisionQuestion as GooseDecisionQuestion, DecisionRequest as GooseDecisionRequest,
         NoulCriteria as GooseNoulCriteria,
     },
-    declarative::{DeclarativeProviderConfig, EnvKeyResolver},
+    declarative::EnvKeyResolver,
     documents::{document_media_type_is_supported, SUPPORTED_DOCUMENT_MEDIA_TYPES},
     http_status::{parse_request_id_suffix, request_id_message_suffix},
     model::ModelConfig,
@@ -1336,9 +1336,11 @@ pub fn typesafe_decision_default_model() -> String {
     oi_kit_providers::typesafe::TYPESAFE_DEFAULT_MODEL.to_string()
 }
 
+/// Setup suggestion only. Returns an empty string when the catalog has no match.
 #[uniffi::export]
 pub fn openai_default_model() -> String {
-    oi_kit_providers::openai::OPEN_AI_DEFAULT_MODEL.to_string()
+    oi_kit_providers::canonical::default_model_suggestion("openai", false, |_| true)
+        .unwrap_or_default()
 }
 
 /// Simple one-argument wrapper for Rust callers who do not need a custom base URL.
@@ -1423,9 +1425,11 @@ fn is_direct_openai_host(raw_url: &str) -> bool {
     h == "api.openai.com" || h.ends_with(".api.openai.com")
 }
 
+/// Setup suggestion only. Returns an empty string when the catalog has no match.
 #[uniffi::export]
 pub fn anthropic_default_model() -> String {
-    oi_kit_providers::anthropic::ANTHROPIC_DEFAULT_MODEL.to_string()
+    oi_kit_providers::canonical::default_model_suggestion("anthropic", false, |_| true)
+        .unwrap_or_default()
 }
 
 #[uniffi::export]
@@ -1457,13 +1461,11 @@ pub fn anthropic_provider(
     Ok(Provider::new(Box::new(provider)))
 }
 
+/// Setup suggestion only. Returns an empty string when the catalog has no match.
 #[uniffi::export]
 pub fn groq_default_model() -> String {
-    groq_config()
-        .models
-        .first()
-        .map(|model| model.name.clone())
-        .unwrap_or_else(|| "openai/gpt-oss-120b".to_string())
+    oi_kit_providers::canonical::default_model_suggestion("groq", false, |_| true)
+        .unwrap_or_default()
 }
 
 #[uniffi::export]
@@ -1478,11 +1480,6 @@ pub fn groq_provider(api_key: String) -> Result<Arc<Provider>, OiKitError> {
         },
     )?;
     Ok(Provider::new(provider))
-}
-
-fn groq_config() -> DeclarativeProviderConfig {
-    oi_kit_providers::declarative::deserialize_provider_config(oi_kit_providers::groq::JSON)
-        .expect("bundled groq provider config is valid")
 }
 
 struct StaticKeyResolver {
@@ -1502,9 +1499,11 @@ impl oi_kit_providers::declarative::KeyResolver for StaticKeyResolver {
     }
 }
 
+/// Setup suggestion only. Returns an empty string when the catalog has no match.
 #[uniffi::export]
 pub fn databricks_default_model() -> String {
-    oi_kit_providers::databricks::DATABRICKS_DEFAULT_MODEL.to_string()
+    oi_kit_providers::canonical::default_model_suggestion("databricks", false, |_| true)
+        .unwrap_or_default()
 }
 
 #[uniffi::export]
@@ -1526,9 +1525,11 @@ pub fn databricks_provider(host: String, token: String) -> Result<Arc<Provider>,
     Ok(Provider::new(Box::new(provider)))
 }
 
+/// Setup suggestion only. Returns an empty string when the catalog has no match.
 #[uniffi::export]
 pub fn databricks_v2_default_model() -> String {
-    oi_kit_providers::databricks_v2::DATABRICKS_V2_DEFAULT_MODEL.to_string()
+    oi_kit_providers::canonical::default_model_suggestion("databricks", false, |_| true)
+        .unwrap_or_default()
 }
 
 #[uniffi::export(default(gateway_path = None))]

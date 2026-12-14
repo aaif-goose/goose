@@ -20,7 +20,6 @@ use rmcp::model::Tool;
 
 const SNOWFLAKE_PROVIDER_NAME: &str = "snowflake";
 const SNOWFLAKE_CATALOG_PROVIDER_ID: &str = "snowflake-cortex";
-pub const SNOWFLAKE_DEFAULT_MODEL: &str = "claude-sonnet-4-5";
 
 pub const SNOWFLAKE_DOC_URL: &str =
     "https://docs.snowflake.com/user-guide/snowflake-cortex/aisql#choosing-a-model";
@@ -286,7 +285,7 @@ impl crate::base::ProviderDescriptor for SnowflakeProvider {
             SNOWFLAKE_PROVIDER_NAME,
             "Snowflake",
             "Access the latest models using Snowflake Cortex services.",
-            SNOWFLAKE_DEFAULT_MODEL,
+            "",
             SNOWFLAKE_DOC_URL,
             vec![
                 ConfigKey::new("SNOWFLAKE_HOST", true, false, None, true),

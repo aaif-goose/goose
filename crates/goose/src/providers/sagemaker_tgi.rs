@@ -27,8 +27,6 @@ const SAGEMAKER_TGI_PROVIDER_NAME: &str = "sagemaker_tgi";
 pub const SAGEMAKER_TGI_DOC_LINK: &str =
     "https://docs.aws.amazon.com/sagemaker/latest/dg/realtime-endpoints.html";
 
-pub const SAGEMAKER_TGI_DEFAULT_MODEL: &str = "sagemaker-tgi-endpoint";
-
 #[derive(Debug, serde::Serialize)]
 pub struct SageMakerTgiProvider {
     #[serde(skip)]
@@ -286,7 +284,7 @@ impl oi_kit_providers::base::ProviderDescriptor for SageMakerTgiProvider {
             SAGEMAKER_TGI_PROVIDER_NAME,
             "Amazon SageMaker TGI",
             "Run Text Generation Inference models through Amazon SageMaker endpoints. Requires AWS credentials and a SageMaker endpoint URL.",
-            SAGEMAKER_TGI_DEFAULT_MODEL,
+            "",
             SAGEMAKER_TGI_DOC_LINK,
             vec![
                 ConfigKey::new("SAGEMAKER_ENDPOINT_NAME", true, false, None, true),
@@ -312,6 +310,10 @@ impl ProviderDef for SageMakerTgiProvider {
 impl Provider for SageMakerTgiProvider {
     fn get_name(&self) -> &str {
         &self.name
+    }
+
+    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
+        Ok(vec![self.endpoint_name.clone()])
     }
 
     async fn stream(

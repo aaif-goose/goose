@@ -233,7 +233,7 @@ impl ProviderDescriptor for OllamaCloudProvider {
             OLLAMA_CLOUD_PROVIDER_NAME,
             "Ollama Cloud",
             "Access hosted models on ollama.com via OpenAI-compatible API",
-            "qwen3-coder:480b-cloud",
+            "",
             "https://ollama.com/library",
             vec![ConfigKey::new(
                 "ollama_cloud_api_key",

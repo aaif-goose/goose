@@ -142,7 +142,7 @@ export default function OnboardingGuard({ children }: OnboardingGuardProps) {
     if (resolvedModel) {
       await saveModel(provider, resolvedModel);
     } else {
-      setModelInput('');
+      setModelInput(provider.metadata.suggested_model ?? '');
       setPendingProvider(provider);
     }
   };

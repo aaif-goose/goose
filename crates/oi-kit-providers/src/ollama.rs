@@ -32,7 +32,6 @@ pub const OLLAMA_PROVIDER_NAME: &str = "ollama";
 pub const OLLAMA_HOST: &str = "localhost";
 pub const OLLAMA_TIMEOUT: u64 = 600;
 pub const OLLAMA_DEFAULT_PORT: u16 = 11434;
-pub const OLLAMA_DEFAULT_MODEL: &str = "qwen3";
 pub const OLLAMA_DOC_URL: &str = "https://ollama.com/library";
 
 // Ollama-specific retry config: large models can take 30-120s to load into memory,
@@ -475,7 +474,7 @@ impl ProviderDescriptor for OllamaProvider {
             OLLAMA_PROVIDER_NAME,
             "Ollama",
             "Local open source models",
-            OLLAMA_DEFAULT_MODEL,
+            "",
             OLLAMA_DOC_URL,
             vec![
                 ConfigKey::new("OLLAMA_HOST", true, false, Some(OLLAMA_HOST), true),

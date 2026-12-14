@@ -6,7 +6,6 @@ use futures::future::BoxFuture;
 
 const GONDOLA_PROVIDER_NAME: &str = "gondola";
 pub const GONDOLA_API_HOST: &str = "https://api.gondola-ai.com/v1";
-pub const GONDOLA_DEFAULT_MODEL: &str = "deepseek-v4-flash";
 pub const GONDOLA_DOC_URL: &str = "https://gondola-ai.com/guides";
 
 pub struct GondolaProvider;
@@ -17,7 +16,7 @@ impl oi_kit_providers::base::ProviderDescriptor for GondolaProvider {
             GONDOLA_PROVIDER_NAME,
             "Gondola",
             "Pay-per-request inference via Venice AI, settled in USDC. Privacy-preserving with TEE model options.",
-            GONDOLA_DEFAULT_MODEL,
+            "",
             GONDOLA_DOC_URL,
             vec![
                 ConfigKey::new("GONDOLA_API_KEY", true, true, None, true),

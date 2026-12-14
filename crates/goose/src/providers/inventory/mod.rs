@@ -34,6 +34,7 @@ pub struct ProviderInventoryEntry {
     pub provider_name: String,
     pub description: String,
     pub default_model: String,
+    pub suggested_model: Option<String>,
     pub configured: bool,
     pub available: bool,
     pub provider_type: ProviderType,
@@ -320,7 +321,18 @@ impl ProviderInventoryService {
             models.retain(|model| super::gcpvertexai::supports_model(&model.id));
         }
 
+        let suggested_model = if descriptor.default_model.is_empty() && !models.is_empty() {
+            super::canonical::default_model_suggestion(
+                &descriptor.catalog_provider_id,
+                descriptor.toolshim,
+                |id| models.iter().any(|model| model.id == id),
+            )
+        } else {
+            None
+        };
+
         Ok(Some(ProviderInventoryEntry {
+            suggested_model,
             provider_id: descriptor.provider_id,
             provider_name: descriptor.provider_name,
             description: descriptor.description,

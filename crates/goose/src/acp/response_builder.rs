@@ -592,6 +592,7 @@ mod tests {
             provider_name: "Mock".to_string(),
             description: "Mock".to_string(),
             default_model: "unused".to_string(),
+            suggested_model: None,
             configured: true,
             available: true,
             provider_type: crate::providers::base::ProviderType::Builtin,

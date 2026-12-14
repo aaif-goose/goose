@@ -287,7 +287,7 @@ fn validate_provider_override_context(
     Ok(())
 }
 
-async fn resolve_provider_and_model(
+fn resolve_provider_and_model(
     session_config: &SessionBuilderConfig,
     config: &Config,
     saved_provider: Option<String>,
@@ -312,64 +312,22 @@ async fn resolve_provider_and_model(
 
     let saved_provider_matches = saved_provider.as_deref() == Some(provider_name.as_str());
     let provider_overridden = session_config.provider.is_some();
-    let matching_recipe_model = recipe_settings.and_then(|settings| {
-        let recipe_provider_matches = settings
-            .goose_provider
-            .as_deref()
-            .is_none_or(|provider| provider == provider_name);
-
-        if provider_overridden && recipe_provider_matches {
-            settings.goose_model.clone()
-        } else {
-            None
-        }
-    });
-    let matching_environment_model =
-        if provider_overridden && configured_provider.as_deref() == Some(provider_name.as_str()) {
-            std::env::var("GOOSE_MODEL").ok()
-        } else {
-            None
-        };
-    let matching_config_model =
-        if provider_overridden && configured_provider.as_deref() == Some(provider_name.as_str()) {
-            config.get_goose_model().ok()
-        } else {
-            None
-        };
-    let configured_provider_model = session_config.provider.as_ref().and_then(|_| {
-        goose::config::get_provider_entry(config, &provider_name)
-            .map(|entry| entry.model)
-            .filter(|model| !model.is_empty())
-    });
-    let target_provider_default = if provider_overridden
-        && session_config.model.is_none()
-        && matching_recipe_model.is_none()
-        && matching_environment_model.is_none()
-        && matching_config_model.is_none()
-        && configured_provider_model.is_none()
-    {
-        Some(
-            goose::providers::get_from_registry(&provider_name)
-                .await
-                .unwrap_or_else(|e| {
-                    output::render_error(&e.to_string());
-                    process::exit(1);
-                })
-                .metadata()
-                .default_model
-                .clone(),
-        )
-        .filter(|model| !model.is_empty())
-    } else {
-        None
-    };
+    let matching_recipe_model = recipe_settings
+        .filter(|settings| {
+            settings
+                .goose_provider
+                .as_deref()
+                .is_none_or(|id| id == provider_name)
+        })
+        .and_then(|settings| settings.goose_model.clone());
+    let active = configured_provider.as_ref() == Some(&provider_name);
 
     let model_name = session_config
         .model
         .clone()
         .or_else(|| {
-            if session_config.resume {
-                matching_environment_model.clone()
+            if session_config.resume && provider_overridden && active {
+                std::env::var("GOOSE_MODEL").ok()
             } else {
                 None
             }
@@ -382,24 +340,14 @@ async fn resolve_provider_and_model(
             }
         })
         .or(matching_recipe_model)
-        .or(matching_environment_model)
-        .or(matching_config_model)
-        .or(configured_provider_model)
-        .or(target_provider_default)
         .or_else(|| {
-            if provider_overridden {
-                None
-            } else {
-                recipe_settings.and_then(|s| s.goose_model.clone())
-            }
-        })
-        .or_else(|| {
-            if provider_overridden {
-                None
-            } else {
+            if active {
                 config.get_goose_model().ok()
+            } else {
+                goose::config::get_provider_entry(config, &provider_name).map(|entry| entry.model)
             }
         })
+        .filter(|model| !model.trim().is_empty())
         .unwrap_or_else(|| {
             output::render_error("No model configured. Run 'goose configure' first.");
             process::exit(1);
@@ -692,8 +640,7 @@ pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::
         .as_ref()
         .map(|model_config| model_config.model_name.clone());
     let resolved =
-        resolve_provider_and_model(&session_config, config, saved_provider, saved_model_config)
-            .await;
+        resolve_provider_and_model(&session_config, config, saved_provider, saved_model_config);
 
     let recipe = session_config.recipe.as_ref();
 
@@ -1185,8 +1132,8 @@ mod tests {
         assert!(!config.fork);
     }
 
-    #[tokio::test]
-    async fn resume_provider_override_uses_target_provider_model() {
+    #[test]
+    fn resume_provider_override_uses_target_provider_model() {
         let _guard = clear_provider_env();
         let temp_dir = TempDir::new().unwrap();
         let config = test_config(&temp_dir);
@@ -1212,16 +1159,15 @@ mod tests {
             Some(oi_kit_providers::model::ModelConfig::new(
                 "claude-sonnet-4-6",
             )),
-        )
-        .await;
+        );
 
         assert_eq!(resolved.provider_name, "openai");
         assert_eq!(resolved.model_name, "gpt-5.4");
         assert_eq!(resolved.model_config.model_name, "gpt-5.4");
     }
 
-    #[tokio::test]
-    async fn matching_provider_override_preserves_configured_model() {
+    #[test]
+    fn matching_provider_override_preserves_configured_model() {
         let _guard = clear_provider_env();
         let temp_dir = TempDir::new().unwrap();
         let config = test_config(&temp_dir);
@@ -1236,16 +1182,15 @@ mod tests {
             &config,
             None,
             None,
-        )
-        .await;
+        );
 
         assert_eq!(resolved.provider_name, "openai");
         assert_eq!(resolved.model_name, "my-custom-model");
         assert_eq!(resolved.model_config.model_name, "my-custom-model");
     }
 
-    #[tokio::test]
-    async fn matching_environment_model_overrides_saved_model() {
+    #[test]
+    fn matching_environment_model_overrides_saved_model() {
         let _guard = env_lock::lock_env([
             ("GOOSE_PROVIDER", Some("openai")),
             ("GOOSE_MODEL", Some("environment-model")),
@@ -1272,16 +1217,15 @@ mod tests {
             &config,
             Some("openai".to_string()),
             Some(oi_kit_providers::model::ModelConfig::new("saved-model")),
-        )
-        .await;
+        );
 
         assert_eq!(resolved.provider_name, "openai");
         assert_eq!(resolved.model_name, "environment-model");
         assert_eq!(resolved.model_config.model_name, "environment-model");
     }
 
-    #[tokio::test]
-    async fn matching_provider_override_preserves_saved_model_over_configured_model() {
+    #[test]
+    fn matching_provider_override_preserves_saved_model_over_configured_model() {
         let _guard = clear_provider_env();
         let temp_dir = TempDir::new().unwrap();
         let config = test_config(&temp_dir);
@@ -1306,16 +1250,15 @@ mod tests {
             &config,
             Some("openai".to_string()),
             Some(oi_kit_providers::model::ModelConfig::new("saved-model")),
-        )
-        .await;
+        );
 
         assert_eq!(resolved.provider_name, "openai");
         assert_eq!(resolved.model_name, "saved-model");
         assert_eq!(resolved.model_config.model_name, "saved-model");
     }
 
-    #[tokio::test]
-    async fn matching_provider_override_preserves_recipe_model() {
+    #[test]
+    fn matching_provider_override_preserves_recipe_model() {
         let _guard = clear_provider_env();
         let temp_dir = TempDir::new().unwrap();
         let config = test_config(&temp_dir);
@@ -1342,16 +1285,15 @@ mod tests {
             &config,
             None,
             None,
-        )
-        .await;
+        );
 
         assert_eq!(resolved.provider_name, "openai");
         assert_eq!(resolved.model_name, "recipe-model");
         assert_eq!(resolved.model_config.model_name, "recipe-model");
     }
 
-    #[tokio::test]
-    async fn conflicting_recipe_model_is_ignored_for_provider_override() {
+    #[test]
+    fn conflicting_recipe_model_is_ignored_for_provider_override() {
         let _guard = clear_provider_env();
         let temp_dir = TempDir::new().unwrap();
         let config = test_config(&temp_dir);
@@ -1386,50 +1328,14 @@ mod tests {
             &config,
             None,
             None,
-        )
-        .await;
+        );
 
         assert_eq!(resolved.provider_name, "openai");
         assert_eq!(resolved.model_name, "openai-model");
     }
 
-    #[tokio::test]
-    async fn resume_provider_override_uses_target_provider_default_instead_of_active_model() {
-        let _guard = clear_provider_env();
-        let temp_dir = TempDir::new().unwrap();
-        let config = test_config(&temp_dir);
-        config.set_param("GOOSE_PROVIDER", "anthropic").unwrap();
-        config
-            .set_param("GOOSE_MODEL", "claude-sonnet-4-6")
-            .unwrap();
-        let expected_model = goose::providers::get_from_registry("openai")
-            .await
-            .unwrap()
-            .metadata()
-            .default_model
-            .clone();
-
-        let resolved = resolve_provider_and_model(
-            &SessionBuilderConfig {
-                resume: true,
-                provider: Some("openai".to_string()),
-                ..SessionBuilderConfig::default()
-            },
-            &config,
-            Some("anthropic".to_string()),
-            Some(oi_kit_providers::model::ModelConfig::new(
-                "claude-sonnet-4-6",
-            )),
-        )
-        .await;
-
-        assert_eq!(resolved.provider_name, "openai");
-        assert_eq!(resolved.model_name, expected_model);
-        assert_ne!(resolved.model_name, "claude-sonnet-4-6");
-    }
-
-    #[tokio::test]
-    async fn resume_provider_override_rebuilds_same_named_model_config() {
+    #[test]
+    fn resume_provider_override_rebuilds_same_named_model_config() {
         let _guard = clear_provider_env();
         let temp_dir = TempDir::new().unwrap();
         let config = test_config(&temp_dir);
@@ -1445,8 +1351,7 @@ mod tests {
             &config,
             Some("anthropic".to_string()),
             Some(saved_model_config),
-        )
-        .await;
+        );
 
         assert!(!resolved
             .model_config
@@ -1455,8 +1360,8 @@ mod tests {
             .is_some_and(|params| params.contains_key("anthropic_beta")));
     }
 
-    #[tokio::test]
-    async fn resume_same_provider_reuses_saved_model_config() {
+    #[test]
+    fn resume_same_provider_reuses_saved_model_config() {
         let _guard = clear_provider_env();
         let temp_dir = TempDir::new().unwrap();
         let config = test_config(&temp_dir);
@@ -1470,8 +1375,7 @@ mod tests {
             &config,
             Some("anthropic".to_string()),
             Some(saved_model_config),
-        )
-        .await;
+        );
 
         assert!(resolved
             .model_config
@@ -1480,8 +1384,8 @@ mod tests {
             .is_some_and(|params| params.contains_key("anthropic_beta")));
     }
 
-    #[tokio::test]
-    async fn resume_rederives_cache_ttl_from_config_not_session() {
+    #[test]
+    fn resume_rederives_cache_ttl_from_config_not_session() {
         let _guard = env_lock::lock_env([
             ("GOOSE_PROVIDER", None::<&str>),
             ("GOOSE_MODEL", None::<&str>),
@@ -1501,14 +1405,13 @@ mod tests {
             &config,
             Some("anthropic".to_string()),
             Some(saved),
-        )
-        .await;
+        );
 
         assert_eq!(resolved.model_config.cache_ttl().as_deref(), Some("1h"));
     }
 
-    #[tokio::test]
-    async fn resume_drops_saved_cache_ttl_when_config_absent() {
+    #[test]
+    fn resume_drops_saved_cache_ttl_when_config_absent() {
         let _guard = env_lock::lock_env([
             ("GOOSE_PROVIDER", None::<&str>),
             ("GOOSE_MODEL", None::<&str>),
@@ -1528,14 +1431,13 @@ mod tests {
             &config,
             Some("anthropic".to_string()),
             Some(saved),
-        )
-        .await;
+        );
 
         assert!(resolved.model_config.cache_ttl().is_none());
     }
 
-    #[tokio::test]
-    async fn headless_resume_clamps_rederived_cache_ttl() {
+    #[test]
+    fn headless_resume_clamps_rederived_cache_ttl() {
         let _guard = env_lock::lock_env([
             ("GOOSE_PROVIDER", None::<&str>),
             ("GOOSE_MODEL", None::<&str>),
@@ -1554,8 +1456,7 @@ mod tests {
             &config,
             Some("anthropic".to_string()),
             Some(saved),
-        )
-        .await;
+        );
 
         assert_eq!(resolved.model_config.cache_ttl().as_deref(), Some("5m"));
     }

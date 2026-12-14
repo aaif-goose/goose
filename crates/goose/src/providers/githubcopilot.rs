@@ -47,7 +47,6 @@ use oi_kit_providers::request_log::{start_log, LoggerHandleExt};
 use rmcp::model::{ContentBlock, Tool};
 
 const GITHUB_COPILOT_PROVIDER_NAME: &str = "github_copilot";
-pub const GITHUB_COPILOT_DEFAULT_MODEL: &str = "gpt-4.1";
 
 // Models that support streaming on the /chat/completions path.
 // Models routed to /responses always stream and don't need to be listed here.
@@ -602,7 +601,7 @@ impl oi_kit_providers::base::ProviderDescriptor for GithubCopilotProvider {
             GITHUB_COPILOT_PROVIDER_NAME,
             "GitHub Copilot",
             "GitHub Copilot. Run `goose configure` and select copilot to set up.",
-            GITHUB_COPILOT_DEFAULT_MODEL,
+            "",
             GITHUB_COPILOT_DOC_URL,
             vec![
                 ConfigKey::new_oauth_device_code("GITHUB_COPILOT_TOKEN", true, true, None, false),

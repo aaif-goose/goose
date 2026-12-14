@@ -58,9 +58,6 @@ pub enum ModelError {
     UnsupportedLocation(String),
 }
 
-/// Default model for GCP Vertex AI.
-pub const DEFAULT_MODEL: &str = "gemini-3.8-flash";
-
 /// Represents available GCP Vertex AI models for goose.
 ///
 /// This enum encompasses different model families that are supported

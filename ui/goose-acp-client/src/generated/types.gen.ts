@@ -954,6 +954,10 @@ export type ProviderInventoryEntryDto = {
      */
     defaultModel: string;
     /**
+     * Setup suggestion only; not a configured model.
+     */
+    suggestedModel?: string | null;
+    /**
      * Whether Goose has enough configuration to use this provider.
      */
     configured: boolean;

@@ -280,10 +280,9 @@ async fn provider_turn_canonicalizes_only_advertised_mangled_tool_names() -> Res
 #[tokio::test]
 async fn toolshim_provider_turn_executes_advertised_tools() -> Result<()> {
     let (pipeline, api) = test_pipeline().await?;
-    let model_config =
-        oi_kit_providers::model::ModelConfig::new(oi_kit_providers::openai::OPEN_AI_DEFAULT_MODEL)
-            .with_canonical_limits("openai")
-            .with_toolshim(true);
+    let model_config = oi_kit_providers::model::ModelConfig::new("gpt-6.1-sol")
+        .with_canonical_limits("openai")
+        .with_toolshim(true);
     let pipeline = pipeline.with_model_config(model_config).await;
     api.on("use an advertised tool through toolshim")
         .unadvertised_call(ADD, value(2));
@@ -351,10 +350,9 @@ async fn recover_from_missing_tool() -> Result<()> {
     assert_eq!(pipeline.calculator_total(), 2);
 
     let (pipeline, api) = test_pipeline().await?;
-    let model_config =
-        oi_kit_providers::model::ModelConfig::new(oi_kit_providers::openai::OPEN_AI_DEFAULT_MODEL)
-            .with_canonical_limits("openai")
-            .with_toolshim(true);
+    let model_config = oi_kit_providers::model::ModelConfig::new("gpt-6.1-sol")
+        .with_canonical_limits("openai")
+        .with_toolshim(true);
     let pipeline = pipeline.with_model_config(model_config).await;
     api.on("try the missing tool in toolshim")
         .unadvertised_call("missing__tool", json!({}));

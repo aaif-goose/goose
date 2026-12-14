@@ -27,7 +27,6 @@ use rmcp::model::Role;
 use rmcp::model::Tool;
 
 const CODEX_PROVIDER_NAME: &str = "codex";
-pub const CODEX_DEFAULT_MODEL: &str = "gpt-5.2-codex";
 pub const CODEX_DOC_URL: &str = "https://developers.openai.com/codex/cli";
 
 /// Spawns the Codex CLI (`codex exec`) as a one-shot child process per turn.
@@ -611,7 +610,7 @@ impl oi_kit_providers::base::ProviderDescriptor for CodexProvider {
             CODEX_PROVIDER_NAME,
             "OpenAI Codex CLI",
             "[Deprecated: use chatgpt_codex or codex-acp instead] Execute OpenAI models via Codex CLI tool. Requires codex CLI installed.",
-            CODEX_DEFAULT_MODEL,
+            "",
             CODEX_DOC_URL,
             vec![
                 ConfigKey::new("CODEX_COMMAND", true, false, Some("codex"), true),
@@ -759,7 +758,7 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"p
     fn test_codex_metadata() {
         let metadata = CodexProvider::metadata();
         assert_eq!(metadata.name, "codex");
-        assert_eq!(metadata.default_model, CODEX_DEFAULT_MODEL);
+        assert!(metadata.default_model.is_empty());
     }
 
     #[test_case(
@@ -1230,7 +1229,7 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"p
 
         let (message, _) = provider
             .complete(
-                &ModelConfig::new(CODEX_DEFAULT_MODEL),
+                &ModelConfig::new("gpt-5.2-codex"),
                 "answer in four words or less",
                 &[Message::user().with_text("ordinary request")],
                 &[],
@@ -1328,11 +1327,6 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"p
     #[test]
     fn test_doc_url() {
         assert_eq!(CODEX_DOC_URL, "https://developers.openai.com/codex/cli");
-    }
-
-    #[test]
-    fn test_default_model() {
-        assert_eq!(CODEX_DEFAULT_MODEL, "gpt-5.2-codex");
     }
 
     #[test_case(GooseMode::Auto, &["--yolo"] ; "auto_yolo")]
