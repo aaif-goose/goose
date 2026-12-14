@@ -1273,7 +1273,10 @@ mod tests {
                 .unwrap();
             let error = FileExt::try_lock_exclusive(&lock_file)
                 .expect_err("child unexpectedly acquired the create lock");
-            assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+            assert_eq!(
+                error.raw_os_error(),
+                fs2::lock_contended_error().raw_os_error()
+            );
             return;
         }
 
