@@ -1351,6 +1351,42 @@ fn test_raw_config_and_secret_methods_are_removed() {
 
 #[test]
 #[serial]
+fn new_session_accepts_an_explicit_model_without_a_saved_provider_selection() {
+    let _env = env_lock::lock_env([("ANTHROPIC_API_KEY", Some("test-key"))]);
+    let data_root = write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
+        let conn = AcpServerConnection::new(
+            TestConnectionConfig {
+                data_root,
+                ..Default::default()
+            },
+            openai,
+        )
+        .await;
+        let cwd = tempfile::tempdir().unwrap();
+        let response = send_custom(
+            conn.cx(),
+            "session/new",
+            serde_json::json!({
+                "cwd": cwd.path(), "mcpServers": [],
+                "_meta": { "provider": "anthropic", "model": "custom-claude" }
+            }),
+        )
+        .await
+        .unwrap();
+        let options = response["configOptions"].as_array().unwrap();
+        for (id, value) in [("provider", "anthropic"), ("model", "custom-claude")] {
+            assert_eq!(
+                options.iter().find(|o| o["id"] == id).unwrap()["currentValue"],
+                value
+            );
+        }
+    });
+}
+
+#[test]
+#[serial]
 fn test_provider_switching_updates_session_state() {
     let _env = env_lock::lock_env([("ANTHROPIC_API_KEY", Some("test-key"))]);
     let config_dir = write_acp_global_config(&format!(
