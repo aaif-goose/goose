@@ -402,7 +402,8 @@ function extractAppliedSessionProviderModel(configOptions: unknown): AppliedSess
     if (id === 'provider') {
       applied.providerId = currentValue;
     } else {
-      applied.modelId = currentValue;
+      // An empty display value suppresses fallback to the global model while pending.
+      applied.modelId = currentValue === 'unset' ? '' : currentValue;
     }
   }
 
@@ -431,7 +432,8 @@ export async function acpSetSessionProviderModel(
   sessionId: string,
   providerId: string,
   modelId?: string | null,
-  thinkingEffort?: ThinkingEffort | null
+  thinkingEffort?: ThinkingEffort | null,
+  onPartialChange?: (applied: AppliedSessionProviderModel) => void
 ): Promise<AppliedSessionProviderModel> {
   const client = await getAcpClient();
   let response = await client.connection.agent.request(methods.agent.session.setConfigOption, {
@@ -439,19 +441,25 @@ export async function acpSetSessionProviderModel(
     configId: 'provider',
     value: providerId,
   });
-  if (modelId) {
-    response = await client.connection.agent.request(methods.agent.session.setConfigOption, {
-      sessionId,
-      configId: 'model',
-      value: modelId,
-    });
-  }
-  if (thinkingEffort != null) {
-    response = await client.connection.agent.request(methods.agent.session.setConfigOption, {
-      sessionId,
-      configId: 'thinking_effort',
-      value: thinkingEffort,
-    });
+  try {
+    if (modelId) {
+      response = await client.connection.agent.request(methods.agent.session.setConfigOption, {
+        sessionId,
+        configId: 'model',
+        value: modelId,
+      });
+    }
+    if (thinkingEffort != null) {
+      response = await client.connection.agent.request(methods.agent.session.setConfigOption, {
+        sessionId,
+        configId: 'thinking_effort',
+        value: thinkingEffort,
+      });
+    }
+  } catch (error) {
+    // Earlier requests have already taken effect, even though the switch failed.
+    onPartialChange?.(extractAppliedSessionProviderModel(response.configOptions));
+    throw error;
   }
 
   return extractAppliedSessionProviderModel(response.configOptions);

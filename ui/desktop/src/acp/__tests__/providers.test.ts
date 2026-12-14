@@ -109,6 +109,26 @@ describe('ACP providers', () => {
     }
   );
 
+  it('reports the pending provider if the subsequent model request fails', async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({
+        configOptions: [
+          selectConfigOption('provider', 'anthropic'),
+          selectConfigOption('model', 'unset'),
+        ],
+      })
+      .mockRejectedValueOnce(new Error('Model rejected'));
+    vi.mocked(getAcpClient).mockResolvedValue({
+      connection: { agent: { request } },
+    } as unknown as Awaited<ReturnType<typeof getAcpClient>>);
+    const partial = vi.fn();
+    await expect(
+      acpSetSessionProviderModel('session-1', 'anthropic', 'claude', null, partial)
+    ).rejects.toThrow('Model rejected');
+    expect(partial).toHaveBeenCalledWith({ providerId: 'anthropic', modelId: '' });
+  });
+
   it('sets thinking effort after provider and model, then returns the final config response', async () => {
     const client = {
       connection: {
