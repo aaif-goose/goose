@@ -266,12 +266,6 @@ fn extra_descriptor(key: &str) -> (ContextCategory, String, Option<String>) {
             "Hint files".to_string(),
             None,
         )
-    } else if let Some(dir) = key.strip_prefix("subdir_hints:") {
-        (
-            ContextCategory::AdditionalInstructions,
-            "Subdirectory hints".to_string(),
-            Some(dir.to_string()),
-        )
     } else if key == "extensions" {
         (
             ContextCategory::ExtensionInstructions,

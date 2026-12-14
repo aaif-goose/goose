@@ -1,5 +1,6 @@
 {
   "name": "moonshot",
+  "catalog_provider_id": "moonshotai",
   "engine": "openai",
   "display_name": "Moonshot",
   "description": "Moonshot AI (Kimi) models. Set MOONSHOT_BASE_URL to override the default endpoint (e.g. https://api.moonshot.ai/v1 for international users).",

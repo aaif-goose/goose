@@ -641,9 +641,6 @@
   "customProviderForm.apiUrlRequired": {
     "defaultMessage": "URL API diperlukan"
   },
-  "customProviderForm.attachments": {
-    "defaultMessage": "Lampiran"
-  },
   "customProviderForm.authHint": {
     "defaultMessage": "LLM setempat seperti Ollama biasanya tidak memerlukan kunci API."
   },
@@ -653,26 +650,11 @@
   "customProviderForm.availableModels": {
     "defaultMessage": "Model Tersedia (dipisahkan dengan koma)"
   },
-  "customProviderForm.back": {
-    "defaultMessage": "← Kembali"
-  },
   "customProviderForm.cancel": {
     "defaultMessage": "Batal"
   },
   "customProviderForm.cannotDeleteActive": {
     "defaultMessage": "Anda tidak boleh memadam pembekal ini semasa ia sedang digunakan. Sila tukar kepada model lain dahulu."
-  },
-  "customProviderForm.chooseSetup": {
-    "defaultMessage": "Pilih cara anda mahu menyediakan pembekal anda."
-  },
-  "customProviderForm.clear": {
-    "defaultMessage": "Kosongkan"
-  },
-  "customProviderForm.configureManually": {
-    "defaultMessage": "Konfigurasi secara manual"
-  },
-  "customProviderForm.configureManuallyDesc": {
-    "defaultMessage": "Masukkan semua butiran pembekal sendiri"
   },
   "customProviderForm.confirmDelete": {
     "defaultMessage": "Sahkan Pemadaman"
@@ -701,9 +683,6 @@
   "customProviderForm.displayNameRequired": {
     "defaultMessage": "Nama paparan diperlukan"
   },
-  "customProviderForm.docs": {
-    "defaultMessage": "Dokumentasi"
-  },
   "customProviderForm.headerBothRequired": {
     "defaultMessage": "Kedua-dua nama dan nilai pengepala mesti dimasukkan"
   },
@@ -731,17 +710,8 @@
   "customProviderForm.providerType": {
     "defaultMessage": "Jenis Pembekal"
   },
-  "customProviderForm.reasoning": {
-    "defaultMessage": "Penaakulan"
-  },
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Pembekal ini memerlukan kunci API"
-  },
-  "customProviderForm.startFromTemplate": {
-    "defaultMessage": "Mula daripada templat pembekal"
-  },
-  "customProviderForm.startFromTemplateDesc": {
-    "defaultMessage": "Pilih pembekal yang dikenali dan kami akan mengisi konfigurasi secara automatik"
   },
   "customProviderForm.submitError": {
     "defaultMessage": "Gagal menyimpan pembekal. Sila semak konfigurasi anda dan cuba lagi."
@@ -749,14 +719,8 @@
   "customProviderForm.supportsStreaming": {
     "defaultMessage": "Pembekal menyokong respons penstriman"
   },
-  "customProviderForm.toolCalling": {
-    "defaultMessage": "Pemanggilan alat"
-  },
   "customProviderForm.updateProvider": {
     "defaultMessage": "Kemas Kini Pembekal"
-  },
-  "customProviderForm.usingTemplate": {
-    "defaultMessage": "Menggunakan templat: {name}"
   },
   "customProviderForm.valuePlaceholder": {
     "defaultMessage": "Nilai"
@@ -2735,42 +2699,6 @@
   "providerCard.unknownProvider": {
     "defaultMessage": "Penyedia Tidak Diketahui"
   },
-  "providerCatalogPicker.anthropicCompatible": {
-    "defaultMessage": "Serasi Anthropic"
-  },
-  "providerCatalogPicker.apiFormat": {
-    "defaultMessage": "Format API"
-  },
-  "providerCatalogPicker.chooseProvider": {
-    "defaultMessage": "Pilih Penyedia"
-  },
-  "providerCatalogPicker.errorPrefix": {
-    "defaultMessage": "Ralat: {error}"
-  },
-  "providerCatalogPicker.loadingProviders": {
-    "defaultMessage": "Memuatkan penyedia..."
-  },
-  "providerCatalogPicker.modelsAvailable": {
-    "defaultMessage": "{count} model tersedia"
-  },
-  "providerCatalogPicker.noProvidersAvailable": {
-    "defaultMessage": "Tiada penyedia tersedia"
-  },
-  "providerCatalogPicker.noProvidersFound": {
-    "defaultMessage": "Tiada penyedia ditemui untuk \"{query}\""
-  },
-  "providerCatalogPicker.openaiCompatible": {
-    "defaultMessage": "Serasi OpenAI"
-  },
-  "providerCatalogPicker.requiresEnvVar": {
-    "defaultMessage": "• Memerlukan {envVar}"
-  },
-  "providerCatalogPicker.searchProviders": {
-    "defaultMessage": "Cari penyedia..."
-  },
-  "providerCatalogPicker.selectFormatDescription": {
-    "defaultMessage": "Pilih format API dan penyedia. Kami akan mengisi konfigurasi secara automatik untuk anda."
-  },
   "providerConfigForm.browserWindowOpen": {
     "defaultMessage": "Tetingkap pelayar akan dibuka untuk anda melengkapkan log masuk."
   },
@@ -2872,9 +2800,6 @@
   },
   "providerGrid.editProvider": {
     "defaultMessage": "Edit Penyedia"
-  },
-  "providerGrid.fromTemplateOrManual": {
-    "defaultMessage": "Daripada templat atau persediaan manual"
   },
   "providerGrid.noMatch": {
     "defaultMessage": "Tiada penyedia yang sepadan dengan \"{query}\""

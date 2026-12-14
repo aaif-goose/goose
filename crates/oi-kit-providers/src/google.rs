@@ -91,7 +91,7 @@ impl crate::base::ProviderDescriptor for GoogleProvider {
             "Google Gemini (API Key)",
             "Gemini models from Google AI",
             GOOGLE_DEFAULT_MODEL,
-            known_models_from_registry(GOOGLE_PROVIDER_NAME),
+            known_models_from_registry(GOOGLE_PROVIDER_NAME, GOOGLE_PROVIDER_NAME),
             GOOGLE_DOC_URL,
             vec![
                 ConfigKey::new("GOOGLE_API_KEY", true, true, None, true),

@@ -32,6 +32,7 @@ use crate::providers::oauth_device_flow::{
 use crate::providers::private_file::write_private_file;
 
 pub const MUSE_CODE_PROVIDER_NAME: &str = "muse_code";
+const MUSE_CODE_CATALOG_PROVIDER_ID: &str = "meta";
 pub const MUSE_CODE_API_HOST: &str = "https://api.meta.ai";
 pub const MUSE_CODE_AUTH_HOST: &str = "https://auth.meta.com";
 pub const MUSE_CODE_CLIENT_ID: &str = "1031625952748946";
@@ -100,7 +101,7 @@ struct SharedAuthProvider(Arc<MuseCodeAuth>);
 fn known_models() -> Vec<ModelInfo> {
     MUSE_CODE_KNOWN_MODELS
         .iter()
-        .map(|&name| model_info_for_provider_model(MUSE_CODE_PROVIDER_NAME, name))
+        .map(|&name| model_info_for_provider_model(MUSE_CODE_CATALOG_PROVIDER_ID, name))
         .collect()
 }
 
@@ -537,6 +538,7 @@ async fn from_env(tls_config: Option<TlsConfig>) -> Result<MuseCodeProvider> {
     Ok(MuseCodeProvider {
         inner: AnthropicProviderBuilder::new(api_client)
             .name(MUSE_CODE_PROVIDER_NAME)
+            .catalog_provider_id(MUSE_CODE_CATALOG_PROVIDER_ID)
             .custom_models(Some(known_models()))
             .format_options(AnthropicFormatOptions {
                 // Meta's Messages adapter is stateless. Replay thinking so
@@ -584,6 +586,7 @@ impl ProviderDescriptor for MuseCodeProviderDef {
                 ),
             ],
         )
+        .with_catalog_provider_id(MUSE_CODE_CATALOG_PROVIDER_ID)
         .with_setup_steps(vec![
             "Run `goose configure` and select 'Meta Muse Code'",
             "A browser window will open — sign in to Meta and confirm the displayed code",
@@ -617,6 +620,10 @@ impl ProviderDef for MuseCodeProviderDef {
 impl Provider for MuseCodeProvider {
     fn get_name(&self) -> &str {
         self.inner.get_name()
+    }
+
+    fn catalog_provider_id(&self) -> &str {
+        MUSE_CODE_CATALOG_PROVIDER_ID
     }
 
     async fn stream(
@@ -717,7 +724,8 @@ mod tests {
             "muse-spark-1.2-contributor",
             "muse-spark-1.3-contributor",
         ] {
-            let config = ModelConfig::new(model).with_canonical_limits(MUSE_CODE_PROVIDER_NAME);
+            let config =
+                ModelConfig::new(model).with_canonical_limits(MUSE_CODE_CATALOG_PROVIDER_ID);
             assert_eq!(
                 config.max_tokens,
                 Some(131_072),
@@ -732,13 +740,13 @@ mod tests {
         use oi_kit_providers::formats::anthropic::create_request;
 
         let config =
-            ModelConfig::new("muse-spark-1.3").with_canonical_limits(MUSE_CODE_PROVIDER_NAME);
+            ModelConfig::new("muse-spark-1.3").with_canonical_limits(MUSE_CODE_CATALOG_PROVIDER_ID);
         let messages = vec![
             Message::assistant().with_content(MessageContent::thinking("plan", "sig")),
             Message::user().with_text("continue"),
         ];
         let payload = create_request(
-            MUSE_CODE_PROVIDER_NAME,
+            MUSE_CODE_CATALOG_PROVIDER_ID,
             &config,
             "system",
             &messages,

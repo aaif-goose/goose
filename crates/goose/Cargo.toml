@@ -9,8 +9,10 @@ repository.workspace = true
 description.workspace = true
 
 [features]
-default = []
+default = ["legacy-charsets"]
+legacy-charsets = ["reqwest/charset"]
 online-model-meta = []
+build-canonical-models = ["dep:psl", "rustls-tls"]
 telemetry = []
 otel = [
     "dep:tracing-opentelemetry",
@@ -59,13 +61,12 @@ rustls-tls = [
     "dep:rustls",
     "dep:rcgen",
     "dep:axum-server",
-    "dep:aws-lc-rs",
     "axum-server/tls-rustls",
     "rcgen/aws_lc_rs",
     "reqwest/rustls",
     "rmcp/reqwest",
     "smithy-transport-reqwest?/rustls",
-    "sqlx/tls-rustls",
+    "sqlx/tls-rustls-aws-lc-rs",
     "oi-kit-providers/rustls-tls",
     "oi-kit-agent/rustls-tls",
     "oi-kit-context-management/rustls-tls",
@@ -75,9 +76,7 @@ native-tls = [
     "dep:axum-server",
     "dep:openssl",
     "axum-server/tls-openssl",
-    # rcgen requires a crypto backend; ring is used here because aws-lc-rs is
-    # reserved for the rustls-tls path and openssl does not provide this interface.
-    "rcgen/ring",
+    "rcgen/aws_lc_rs",
     "reqwest/native-tls",
     "rmcp/reqwest-native-tls",
     "smithy-transport-reqwest?/native-tls",
@@ -88,6 +87,7 @@ native-tls = [
 ]
 system-keyring = ["dep:keyring"]
 portable-default = [
+    "legacy-charsets",
     "rustls-tls",
     "tree-sitter",
     "live-voice",
@@ -123,7 +123,7 @@ anyhow = { workspace = true }
 thiserror = { workspace = true }
 futures = { workspace = true }
 dirs = { workspace = true }
-reqwest = { workspace = true, features = ["json", "cookies", "gzip", "brotli", "deflate", "zstd", "charset", "http2", "stream", "blocking", "multipart", "system-proxy"] }
+reqwest = { workspace = true, features = ["json", "cookies", "gzip", "brotli", "deflate", "zstd", "http2", "stream", "blocking", "multipart", "system-proxy"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "fs", "process", "net", "signal", "io-std", "io-util"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -238,15 +238,15 @@ tracing-appender = { workspace = true }
 rustls = { workspace = true, optional = true }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem"], optional = true }
 axum-server = { workspace = true, optional = true }
-aws-lc-rs = { version = "1.17", default-features = false, optional = true }
+aws-lc-rs = { version = "1.17.1", default-features = false, features = ["non-fips"] }
 openssl = { version = "0.10.66", default-features = false, optional = true }
 pem = { version = "4.0.0", default-features = false, features = ["std"] }
-ring = { version = "0.17", default-features = false, features = ["alloc"] }
 
 image = { version = "0.24.9", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 subtle = { version = "2.5", default-features = false, features = ["std"] }
 gethostname = "1.1.0"
 boa_engine = { version = "0.22", default-features = false, optional = true, features = ["fuzz"] }
+psl = { version = "2.1.275", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winapi = { workspace = true, features = ["accctrl", "aclapi", "fileapi", "handleapi", "jobapi2", "minwinbase", "processthreadsapi", "sddl", "securitybaseapi", "synchapi", "winbase", "winerror"] }
@@ -286,7 +286,6 @@ dtor = { version = "1.0.5", default-features = false, features = ["proc_macro"] 
 tower = { version = "0.5.2", default-features = false, features = ["util"] }
 pkcs8 = { version = "0.11", default-features = false, features = ["alloc", "std"] }
 oi-kit-agent = { path = "../oi-kit-agent", default-features = false, features = ["test-support"] }
-aws-lc-rs = { version = "1.17.1", default-features = false, features = ["non-fips"] }
 
 [[example]]
 name = "agent"
@@ -313,10 +312,15 @@ required-features = ["tree-sitter"]
 [[bin]]
 name = "build_canonical_models"
 path = "src/bin/build_canonical_models.rs"
+required-features = ["build-canonical-models"]
 
 [[bin]]
 name = "generate-acp-schema"
 path = "src/bin/generate_acp_schema.rs"
+
+[build-dependencies]
+# SQLx proc macros resolve rustls features separately from the runtime.
+rustls = { workspace = true, optional = true }
 
 [package.metadata.cargo-machete]
 ignored = [

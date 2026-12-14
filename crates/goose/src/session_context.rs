@@ -1,6 +1,9 @@
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use futures::stream::BoxStream;
 use futures::StreamExt;
 use reqwest::header::{HeaderName, HeaderValue};
+use sha2::{Digest, Sha256};
 
 pub use oi_kit_agent::mcp::client::{
     SESSION_ID_HEADER, TOOL_CALL_REQUEST_ID_HEADER, WORKING_DIR_HEADER,
@@ -33,6 +36,12 @@ pub fn with_session_id_stream<'a, T: Send + 'a>(
 
 pub fn current_session_id() -> Option<String> {
     SESSION_ID.try_with(|id| id.clone()).ok().flatten()
+}
+
+pub fn session_cache_key() -> Option<String> {
+    let session_id = current_session_id().filter(|id| !id.is_empty())?;
+    let key = format!("{}:{session_id}", crate::instance_id::get_instance_id());
+    Some(URL_SAFE_NO_PAD.encode(Sha256::digest(key)))
 }
 
 pub fn session_id_request_builder() -> oi_kit_providers::api_client::RequestBuilderDecorator {

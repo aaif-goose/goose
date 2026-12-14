@@ -1,5 +1,8 @@
 use std::collections::HashMap;
+use std::io::{self, ErrorKind};
 
+use rmcp::model::ProtocolVersion;
+use rmcp::service::ClientInitializeError;
 use rmcp::transport::ConfigureCommandExt;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
@@ -21,24 +24,74 @@ pub(super) async fn connect<C: super::ExtensionSpec>(
 ) -> ExtensionResult<McpClient> {
     malware_check::deny_if_malicious_cmd_args(cmd, args).await?;
 
-    let mut command = match container {
-        Some(container) => {
-            ctx.docker_container = Some(container.id().to_string());
-            tracing::info!(
-                container = %container.id(),
-                cmd = %cmd,
-                "Starting stdio extension inside Docker container"
-            );
-            docker_exec(container, envs, cmd, args)
-        }
-        None => Command::new(host.resolve_command(cmd)).configure(|command| {
-            command.args(args).envs(envs);
-        }),
-    };
-    if let Some(path) = host.search_path() {
-        command.env("PATH", path);
+    if let Some(container) = container {
+        ctx.docker_container = Some(container.id().to_string());
+        tracing::info!(
+            container = %container.id(),
+            cmd = %cmd,
+            "Starting stdio extension inside Docker container"
+        );
     }
-    spawn(command, ctx).await
+
+    let search_path = host.search_path();
+    let make_command = || {
+        let mut command = match container {
+            Some(container) => docker_exec(container, envs.clone(), cmd, args),
+            None => Command::new(host.resolve_command(cmd)).configure(|command| {
+                command.args(args).envs(&envs);
+            }),
+        };
+        if let Some(path) = &search_path {
+            command.env("PATH", path);
+        }
+        command
+    };
+
+    let result = spawn(make_command(), ctx.clone()).await;
+    let Err(ExtensionError::ProcessExit(error)) = &result else {
+        return result;
+    };
+    if ctx.capabilities.protocol_version.is_some()
+        || !disconnected_during_discovery(error.initialize_error())
+    {
+        return result;
+    }
+
+    tracing::debug!(%cmd, "MCP stdio closed during discovery, restarting with legacy initialize");
+    ctx.capabilities.protocol_version = Some(ProtocolVersion::V_2025_11_25);
+    spawn(make_command(), ctx).await.map_err(|retry| {
+        ExtensionError::StartFailed(format!(
+            "MCP stdio discovery failed ({error}). Restart with legacy initialize failed ({retry})"
+        ))
+    })
+}
+
+fn disconnected_during_discovery(error: &ClientInitializeError) -> bool {
+    // A strict server may reply to discovery and exit before rmcp can initialize it.
+    let error = match error {
+        ClientInitializeError::LegacyFallbackFailed { fallback, .. } => fallback.as_ref(),
+        error => error,
+    };
+    match error {
+        ClientInitializeError::ConnectionClosed(stage) => {
+            matches!(stage.as_str(), "discover response" | "initialize response")
+        }
+        ClientInitializeError::TransportError { error, context } => {
+            matches!(
+                context.as_ref(),
+                "send discover request" | "send initialize request"
+            ) && error
+                .error
+                .downcast_ref::<io::Error>()
+                .is_some_and(|cause| {
+                    matches!(
+                        cause.kind(),
+                        ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
+                    )
+                })
+        }
+        _ => false,
+    }
 }
 
 pub fn docker_exec(

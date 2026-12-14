@@ -1,3 +1,4 @@
+use crate::base::ReasoningFormat;
 use crate::conversation::message::{Message, MessageContentBlock, ThinkingContentBlock};
 use crate::conversation::token_usage::{ProviderUsage, Usage};
 use crate::documents::{
@@ -56,6 +57,7 @@ pub struct SummaryText {
 }
 
 fn reasoning_from_output(
+    id: Option<String>,
     summary: &[SummaryText],
     encrypted_content: Option<&str>,
 ) -> Option<MessageContentBlock> {
@@ -68,7 +70,12 @@ fn reasoning_from_output(
     if text.is_empty() && encrypted_content.is_empty() {
         None
     } else {
-        Some(MessageContentBlock::thinking(text, encrypted_content))
+        let id = id.filter(|s| !s.is_empty());
+        Some(MessageContentBlock::thinking_with_id(
+            text,
+            encrypted_content,
+            id,
+        ))
     }
 }
 
@@ -86,16 +93,32 @@ pub fn reasoning_input_item(
     {
         return None;
     }
+    let id = thinking.id.as_deref().filter(|s| !s.is_empty());
+    // Azure Foundry rejects replayed reasoning items that omit `id` with HTTP 400.
+    // Skip reasoning items from older sessions persisted before `id` was captured.
+    if id.is_none()
+        && message
+            .metadata
+            .inference
+            .as_ref()
+            .is_some_and(|m| m.provider == "azure_foundry")
+    {
+        return None;
+    }
     let summary: Vec<Value> = if thinking.thinking.is_empty() {
         Vec::new()
     } else {
         vec![json!({ "type": "summary_text", "text": thinking.thinking })]
     };
-    Some(json!({
+    let mut item = json!({
         "type": "reasoning",
         "summary": summary,
         "encrypted_content": thinking.signature
-    }))
+    });
+    if let Some(id) = id {
+        item["id"] = json!(id);
+    }
+    Some(item)
 }
 
 pub fn is_encrypted_reasoning_error(message: &str) -> bool {
@@ -743,6 +766,7 @@ pub fn create_responses_request(
         system,
         messages,
         tools,
+        ReasoningFormat::OpenAi,
     )
 }
 
@@ -753,6 +777,7 @@ pub fn create_responses_request_for_model(
     system: &str,
     messages: &[Message],
     tools: &[Tool],
+    reasoning_format: ReasoningFormat,
 ) -> anyhow::Result<Value, Error> {
     let mut input_items = Vec::new();
 
@@ -779,6 +804,7 @@ pub fn create_responses_request_for_model(
     // by the API for reasoning models regardless of whether an explicit
     // effort suffix was provided.
     let is_reasoning_model = model_config.openai_reasoning_for_model(&model_name);
+    let openai_shape = model_config.uses_openai_reasoning_shape(&model_name, reasoning_format);
     let reasoning_effort = if is_reasoning_model {
         if let Some(effort) = legacy_reasoning_effort.as_deref() {
             if effort.eq_ignore_ascii_case("none") {
@@ -832,7 +858,9 @@ pub fn create_responses_request_for_model(
     {
         if let Some(effort) = reasoning_effort {
             reasoning.entry("effort").or_insert_with(|| json!(effort));
-            reasoning.entry("summary").or_insert_with(|| json!("auto"));
+            if openai_shape {
+                reasoning.entry("summary").or_insert_with(|| json!("auto"));
+            }
         }
         if let Some(mode) = reasoning_mode {
             reasoning.entry("mode").or_insert_with(|| json!(mode));
@@ -843,7 +871,7 @@ pub fn create_responses_request_for_model(
             .insert("reasoning".to_string(), Value::Object(reasoning));
     }
 
-    if is_reasoning_model {
+    if openai_shape {
         payload["include"] = json!(["reasoning.encrypted_content"]);
     }
 
@@ -867,7 +895,7 @@ pub fn create_responses_request_for_model(
             .insert("tools".to_string(), json!(tools_spec));
     }
 
-    if !is_reasoning_model {
+    if !openai_shape {
         if let Some(temp) = model_config.temperature {
             payload
                 .as_object_mut()
@@ -1031,11 +1059,15 @@ pub fn responses_api_to_message(response: &ResponsesApiResponse) -> anyhow::Resu
     for item in &response.output {
         match item {
             ResponseOutputItem::Reasoning {
+                id,
                 summary,
                 encrypted_content,
-                ..
             } => {
-                content.extend(reasoning_from_output(summary, encrypted_content.as_deref()));
+                content.extend(reasoning_from_output(
+                    id.clone(),
+                    summary,
+                    encrypted_content.as_deref(),
+                ));
             }
             ResponseOutputItem::Message {
                 content: msg_content,
@@ -1120,11 +1152,12 @@ fn process_streaming_output_items(
     for item in output_items {
         match item {
             ResponseOutputItemInfo::Reasoning {
+                id,
                 summary,
                 encrypted_content,
-                ..
             } => {
                 content.extend(reasoning_from_output(
+                    id,
                     &summary,
                     encrypted_content.as_deref(),
                 ));
@@ -3704,7 +3737,7 @@ mod tests {
         let input = same["input"].as_array().unwrap();
         assert_eq!(
             input[1],
-            json!({ "type": "reasoning", "summary": [], "encrypted_content": "enc-1" })
+            json!({ "type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "enc-1" })
         );
         assert_eq!(input[2]["type"], "function_call");
 
@@ -3714,6 +3747,86 @@ mod tests {
             .unwrap()
             .iter()
             .any(|item| item["type"] == "reasoning"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_responses_api_to_message_preserves_reasoning_id_and_omits_when_absent(
+    ) -> anyhow::Result<()> {
+        use crate::conversation::message::InferenceMetadata;
+
+        let response: ResponsesApiResponse = serde_json::from_value(json!({
+            "id": "resp_2",
+            "object": "response",
+            "status": "completed",
+            "model": "gpt-5.6",
+            "output": [
+                {
+                    "type": "reasoning",
+                    "id": "rs_abc",
+                    "summary": [{"type": "summary_text", "text": "thought"}],
+                    "encrypted_content": "enc-abc"
+                }
+            ]
+        }))?;
+        let assistant = responses_api_to_message(&response)?.with_inference(InferenceMetadata {
+            provider: "azure_foundry".to_string(),
+            requested_model: "gpt-5.6".to_string(),
+            resolved_model: None,
+            provider_session_id: None,
+        });
+        let thinking = assistant.content[0].as_thinking().expect("thinking block");
+        assert_eq!(thinking.id.as_deref(), Some("rs_abc"));
+        assert_eq!(
+            reasoning_input_item(&assistant, thinking, "gpt-5.6"),
+            Some(json!({
+                "type": "reasoning",
+                "id": "rs_abc",
+                "summary": [{"type": "summary_text", "text": "thought"}],
+                "encrypted_content": "enc-abc"
+            }))
+        );
+
+        let legacy_assistant = Message::assistant()
+            .with_content(MessageContentBlock::thinking("thought", "enc-legacy"))
+            .with_inference(InferenceMetadata {
+                provider: "openai".to_string(),
+                requested_model: "gpt-5.6".to_string(),
+                resolved_model: None,
+                provider_session_id: None,
+            });
+        let legacy_thinking = legacy_assistant.content[0]
+            .as_thinking()
+            .expect("thinking block");
+        assert_eq!(legacy_thinking.id, None);
+        assert_eq!(
+            reasoning_input_item(&legacy_assistant, legacy_thinking, "gpt-5.6"),
+            Some(json!({
+                "type": "reasoning",
+                "summary": [{"type": "summary_text", "text": "thought"}],
+                "encrypted_content": "enc-legacy"
+            }))
+        );
+
+        let legacy_foundry_assistant = Message::assistant()
+            .with_content(MessageContentBlock::thinking("thought", "enc-legacy"))
+            .with_inference(InferenceMetadata {
+                provider: "azure_foundry".to_string(),
+                requested_model: "gpt-5.6".to_string(),
+                resolved_model: None,
+                provider_session_id: None,
+            });
+        let legacy_foundry_thinking = legacy_foundry_assistant.content[0]
+            .as_thinking()
+            .expect("thinking block");
+        assert_eq!(
+            reasoning_input_item(
+                &legacy_foundry_assistant,
+                legacy_foundry_thinking,
+                "gpt-5.6"
+            ),
+            None
+        );
         Ok(())
     }
 }

@@ -525,6 +525,12 @@ impl ApiClient {
         let mut url = base_url
             .join(path)
             .map_err(|e| anyhow::anyhow!("Failed to construct URL: {}", e))?;
+        if let TransportPolicy::SameOrigin(origin) = &self.transport_policy {
+            anyhow::ensure!(
+                url.origin() == *origin,
+                "request to {url} leaves the provider's origin"
+            );
+        }
 
         for (key, value) in &self.default_query {
             url.query_pairs_mut().append_pair(key, value);

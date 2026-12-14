@@ -51,6 +51,12 @@ pub struct ProviderMetadata {
     /// Structured deprecation information for providers kept for compatibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deprecated: Option<ProviderDeprecation>,
+    /// The models.dev provider this provider is, when its name differs from that id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_provider_id: Option<String>,
+    /// Listed before the user searches for a provider.
+    #[serde(default)]
+    pub featured: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,6 +88,8 @@ impl ProviderMetadata {
             setup_steps: vec![],
             setup: None,
             deprecated: None,
+            catalog_provider_id: None,
+            featured: false,
         }
     }
 
@@ -105,6 +113,8 @@ impl ProviderMetadata {
             setup_steps: vec![],
             setup: None,
             deprecated: None,
+            catalog_provider_id: None,
+            featured: false,
         }
     }
 
@@ -120,6 +130,8 @@ impl ProviderMetadata {
             setup_steps: vec![],
             setup: None,
             deprecated: None,
+            catalog_provider_id: None,
+            featured: false,
         }
     }
 
@@ -130,6 +142,16 @@ impl ProviderMetadata {
 
     pub fn with_setup(mut self, setup: ProviderSetupMetadata) -> Self {
         self.setup = Some(setup);
+        self
+    }
+
+    pub fn with_catalog_provider_id(mut self, catalog_provider_id: &str) -> Self {
+        for model in &mut self.known_models {
+            if model.context_limit.is_none() {
+                *model = model_info_for_provider_model(catalog_provider_id, &model.name);
+            }
+        }
+        self.catalog_provider_id = Some(catalog_provider_id.to_string());
         self
     }
 
@@ -228,6 +250,19 @@ impl ConfigKey {
             primary,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningFormat {
+    /// Reasoning models get a reasoning effort. Only OpenAI's own models get
+    /// the rest of OpenAI's reasoning request shape.
+    #[default]
+    Effort,
+    /// Every reasoning model gets OpenAI's reasoning request shape: a
+    /// `developer` prompt, `max_completion_tokens` and no `temperature`.
+    #[serde(rename = "openai")]
+    OpenAi,
 }
 
 /// How a model's thinking is replayed back to the provider on subsequent turns.
@@ -421,10 +456,10 @@ pub fn merge_configured_model_info(
         .collect()
 }
 
-pub fn known_models_from_registry(provider: &str) -> Vec<ModelInfo> {
-    recommended_models_from_registry(provider)
+pub fn known_models_from_registry(provider: &str, catalog_provider_id: &str) -> Vec<ModelInfo> {
+    recommended_models_from_registry(provider, catalog_provider_id)
         .into_iter()
-        .map(|name| model_info_for_provider_model(provider, &name))
+        .map(|name| model_info_for_provider_model(catalog_provider_id, &name))
         .collect()
 }
 
@@ -533,6 +568,11 @@ pub trait Provider: MaybeSend + MaybeSync {
     /// Get the name of this provider instance
     fn get_name(&self) -> &str;
 
+    /// The models.dev provider whose model data describes this provider.
+    fn catalog_provider_id(&self) -> &str {
+        self.get_name()
+    }
+
     fn provider_session_id(&self) -> Option<String> {
         None
     }
@@ -567,7 +607,7 @@ pub trait Provider: MaybeSend + MaybeSync {
     /// configuration and discovery. The method is infallible because providers
     /// fall through to canonical metadata and the global default.
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
-        crate::context_limit::ContextLimitResolver::new(self.get_name())
+        crate::context_limit::ContextLimitResolver::new(self.catalog_provider_id())
             .resolve(model, override_limit, || async { Ok(None) })
             .await
     }
@@ -585,12 +625,15 @@ pub trait Provider: MaybeSend + MaybeSync {
             .fetch_supported_models()
             .await?
             .iter()
-            .map(|model_name| model_info_for_provider_model(self.get_name(), model_name))
+            .map(|model_name| model_info_for_provider_model(self.catalog_provider_id(), model_name))
             .collect())
     }
 
     async fn fetch_model_info(&self, model_name: &str) -> Result<ModelInfo, ProviderError> {
-        Ok(model_info_for_provider_model(self.get_name(), model_name))
+        Ok(model_info_for_provider_model(
+            self.catalog_provider_id(),
+            model_name,
+        ))
     }
 
     fn skip_canonical_filtering(&self) -> bool {
@@ -612,7 +655,7 @@ pub trait Provider: MaybeSend + MaybeSync {
             ProviderError::ExecutionError(format!("Failed to load canonical registry: {}", e))
         })?;
 
-        let provider_name = self.get_name();
+        let provider_name = self.catalog_provider_id();
 
         // Get all text-capable models with their release dates
         let mut models_with_dates: Vec<(String, Option<String>)> = all_models
@@ -673,7 +716,7 @@ pub trait Provider: MaybeSend + MaybeSync {
             .fetch_recommended_models(toolshim)
             .await?
             .iter()
-            .map(|model_name| model_info_for_provider_model(self.get_name(), model_name))
+            .map(|model_name| model_info_for_provider_model(self.catalog_provider_id(), model_name))
             .collect())
     }
 
@@ -686,7 +729,7 @@ pub trait Provider: MaybeSend + MaybeSync {
         })?;
 
         Ok(map_to_canonical_model(
-            self.get_name(),
+            self.catalog_provider_id(),
             provider_model,
             &registry,
         ))

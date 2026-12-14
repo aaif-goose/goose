@@ -641,9 +641,6 @@
   "customProviderForm.apiUrlRequired": {
     "defaultMessage": "API URL'si gerekli"
   },
-  "customProviderForm.attachments": {
-    "defaultMessage": "Ekler"
-  },
   "customProviderForm.authHint": {
     "defaultMessage": "Ollama gibi yerel LLM'ler genellikle API anahtarı gerektirmez."
   },
@@ -653,26 +650,11 @@
   "customProviderForm.availableModels": {
     "defaultMessage": "Mevcut Modeller (virgülle ayrılmış)"
   },
-  "customProviderForm.back": {
-    "defaultMessage": "← Geri"
-  },
   "customProviderForm.cancel": {
     "defaultMessage": "İptal"
   },
   "customProviderForm.cannotDeleteActive": {
     "defaultMessage": "Bu sağlayıcıyı şu anda kullanımdayken silemezsiniz. Lütfen önce farklı bir modele geçin."
-  },
-  "customProviderForm.chooseSetup": {
-    "defaultMessage": "Sağlayıcınızı nasıl ayarlamak istediğinizi seçin."
-  },
-  "customProviderForm.clear": {
-    "defaultMessage": "Temizle"
-  },
-  "customProviderForm.configureManually": {
-    "defaultMessage": "Manuel olarak yapılandır"
-  },
-  "customProviderForm.configureManuallyDesc": {
-    "defaultMessage": "Tüm sağlayıcı ayrıntılarını kendiniz girin"
   },
   "customProviderForm.confirmDelete": {
     "defaultMessage": "Silmeyi Onayla"
@@ -701,9 +683,6 @@
   "customProviderForm.displayNameRequired": {
     "defaultMessage": "Görünen ad gerekli"
   },
-  "customProviderForm.docs": {
-    "defaultMessage": "Dokümanlar"
-  },
   "customProviderForm.headerBothRequired": {
     "defaultMessage": "Hem başlık adı hem de değer girilmelidir"
   },
@@ -731,17 +710,8 @@
   "customProviderForm.providerType": {
     "defaultMessage": "Sağlayıcı Türü"
   },
-  "customProviderForm.reasoning": {
-    "defaultMessage": "muhakeme"
-  },
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Bu sağlayıcı bir API anahtarı gerektiriyor"
-  },
-  "customProviderForm.startFromTemplate": {
-    "defaultMessage": "Sağlayıcı şablonundan başlayın"
-  },
-  "customProviderForm.startFromTemplateDesc": {
-    "defaultMessage": "Bilinen bir sağlayıcı seçin, yapılandırmayı otomatik olarak dolduralım"
   },
   "customProviderForm.submitError": {
     "defaultMessage": "Sağlayıcı kaydedilemedi. Lütfen yapılandırmanızı kontrol edip tekrar deneyin."
@@ -749,14 +719,8 @@
   "customProviderForm.supportsStreaming": {
     "defaultMessage": "Sağlayıcı akış yanıtlarını destekler"
   },
-  "customProviderForm.toolCalling": {
-    "defaultMessage": "Takım çağırma"
-  },
   "customProviderForm.updateProvider": {
     "defaultMessage": "Sağlayıcıyı Güncelle"
-  },
-  "customProviderForm.usingTemplate": {
-    "defaultMessage": "Şablonu kullanma: {name}"
   },
   "customProviderForm.valuePlaceholder": {
     "defaultMessage": "Değer"
@@ -2735,42 +2699,6 @@
   "providerCard.unknownProvider": {
     "defaultMessage": "Bilinmeyen Sağlayıcı"
   },
-  "providerCatalogPicker.anthropicCompatible": {
-    "defaultMessage": "Anthropic Uyumlu"
-  },
-  "providerCatalogPicker.apiFormat": {
-    "defaultMessage": "API Biçimi"
-  },
-  "providerCatalogPicker.chooseProvider": {
-    "defaultMessage": "Sağlayıcıyı Seçin"
-  },
-  "providerCatalogPicker.errorPrefix": {
-    "defaultMessage": "Hata: {error}"
-  },
-  "providerCatalogPicker.loadingProviders": {
-    "defaultMessage": "Sağlayıcılar yükleniyor..."
-  },
-  "providerCatalogPicker.modelsAvailable": {
-    "defaultMessage": "{count} modelleri mevcut"
-  },
-  "providerCatalogPicker.noProvidersAvailable": {
-    "defaultMessage": "Sağlayıcı yok"
-  },
-  "providerCatalogPicker.noProvidersFound": {
-    "defaultMessage": "\"{query}\" için sağlayıcı bulunamadı"
-  },
-  "providerCatalogPicker.openaiCompatible": {
-    "defaultMessage": "OpenAI Uyumlu"
-  },
-  "providerCatalogPicker.requiresEnvVar": {
-    "defaultMessage": "• {envVar} gerektirir"
-  },
-  "providerCatalogPicker.searchProviders": {
-    "defaultMessage": "Sağlayıcıları arayın..."
-  },
-  "providerCatalogPicker.selectFormatDescription": {
-    "defaultMessage": "Bir API formatı ve sağlayıcı seçin. Yapılandırmayı sizin için otomatik olarak dolduracağız."
-  },
   "providerConfigForm.browserWindowOpen": {
     "defaultMessage": "Oturum açma işlemini tamamlamanız için bir tarayıcı penceresi açılacaktır."
   },
@@ -2872,9 +2800,6 @@
   },
   "providerGrid.editProvider": {
     "defaultMessage": "Sağlayıcıyı Düzenle"
-  },
-  "providerGrid.fromTemplateOrManual": {
-    "defaultMessage": "Şablondan veya manuel kurulumdan"
   },
   "providerGrid.noMatch": {
     "defaultMessage": "\"{query}\" ile eşleşen sağlayıcı yok"

@@ -361,16 +361,19 @@ export const SearchView: React.FC<PropsWithChildren<SearchViewProps>> = ({
 
   // Listen for Find menu commands
   useEffect(() => {
-    window.electron.on('find-command', handleFindCommand);
-    window.electron.on('find-next', handleFindNext);
-    window.electron.on('find-previous', handleFindPrevious);
-    window.electron.on('use-selection-find', handleUseSelectionFind);
+    const unsubscribeFind = window.electron.on('find-command', handleFindCommand);
+    const unsubscribeNext = window.electron.on('find-next', handleFindNext);
+    const unsubscribePrevious = window.electron.on('find-previous', handleFindPrevious);
+    const unsubscribeSelectionFind = window.electron.on(
+      'use-selection-find',
+      handleUseSelectionFind
+    );
 
     return () => {
-      window.electron.off('find-command', handleFindCommand);
-      window.electron.off('find-next', handleFindNext);
-      window.electron.off('find-previous', handleFindPrevious);
-      window.electron.off('use-selection-find', handleUseSelectionFind);
+      unsubscribeFind();
+      unsubscribeNext();
+      unsubscribePrevious();
+      unsubscribeSelectionFind();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Empty dependency array - handlers are stable due to useCallback and useRef

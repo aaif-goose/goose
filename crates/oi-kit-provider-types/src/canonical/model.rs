@@ -141,6 +141,19 @@ pub enum ThinkingMode {
     AlwaysOnAdaptive,
 }
 
+impl CanonicalModel {
+    /// A model that takes an effort but offers no switch reasons on every request.
+    pub fn thinking_mode(&self) -> Option<ThinkingMode> {
+        self.thinking_mode.or_else(|| {
+            let takes_effort = self
+                .reasoning_efforts
+                .as_ref()
+                .is_some_and(|efforts| !efforts.is_empty());
+            (takes_effort && !self.reasoning_toggle).then_some(ThinkingMode::AlwaysOnAdaptive)
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CanonicalModel {
     /// Model identifier (e.g., "anthropic/claude-3-5-sonnet")

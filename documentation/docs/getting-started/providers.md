@@ -135,45 +135,22 @@ To configure your chosen provider, see available options, or select a model, vis
   <OnboardingProviderSetup />
 
   <Tabs groupId="setup">
-    <TabItem value="apikey" label="Quick Setup" default>
-    1. Choose `Quick Setup with API Key`.
-    2. Enter your API key from your provider (for example, OpenAI, Anthropic, or Google).
-    3. goose will automatically detect your provider and configure the connection.
+    <TabItem value="provider" label="Connect to a Provider" default>
+    1. Choose `Connect to a Provider`.
+    2. Select your provider. The most common providers are listed first; type in the box to find any other. If your provider isn't there, choose `Add a custom provider` to [configure a custom provider](#configure-custom-provider).
+    3. Depending on your provider, enter your API Key, API Host, or other optional [parameters](#available-providers), or sign in when goose opens a browser window. Providers such as ChatGPT Codex and GitHub Copilot use a login instead of an API key.
     4. When setup is complete, you're ready to begin your first session.
-    </TabItem>
-
-    <TabItem value="chatgpt" label="ChatGPT Subscription">
-    1. Choose `ChatGPT Subscription`.
-    2. goose will open a browser window for you to sign in with the credentials of your active ChatGPT Plus or Pro subscription.
-    3. Authorize goose to access your ChatGPT subscription.
-    4. When you return to goose Desktop, you're ready to begin your first session.
-    </TabItem>
-    <TabItem value="tetrate" label="Agent Router">
-    We recommend new users start with Agent Router by Tetrate. Tetrate provides access to multiple AI models with built-in rate limiting and automatic failover.
-
-    :::info Free Credits Offer
-    You'll receive $10 in free credits the first time you automatically authenticate with Tetrate through goose. This offer is available to both new and existing Tetrate users.
-    :::
-    1. Choose `Agent Router by Tetrate`.
-    2. goose will open a browser window for you to authenticate with Tetrate, or create a new account if you don't have one already.
-    3. When you return to goose Desktop, you're ready to begin your first session.
-    </TabItem>
-
-    <TabItem value="openrouter" label="OpenRouter">
-    1. Choose `Automatic setup with OpenRouter`.
-    2. goose will open a browser window for you to authenticate with OpenRouter, or create a new account if you don't have one already.
-    3. When you return to the goose Desktop, you're ready to begin your first session.
-    </TabItem>
-
-    <TabItem value="others" label="Other Providers">
-    1. If you have a specific provider you want to use with goose, and an API key from that provider, choose `Other Providers`.
-    2. Find the provider of your choice and click its `Configure` button. If you don't see your provider in the list, click `Add Custom Provider` at the bottom of the window to [configure a custom provider](#configure-custom-provider).
-    3. Depending on your provider, you'll need to input your API Key, API Host, or other optional [parameters](#available-providers). Click the `Submit` button to authenticate and begin your first session.
 
     :::info Ollama Model Detection
     For Ollama users, all locally installed models display automatically in the model selection dropdown.
     :::
 
+    </TabItem>
+
+    <TabItem value="local" label="Use a Local Model">
+    1. Choose `Use a Local Model`.
+    2. Pick a model to download. goose recommends one that fits your device.
+    3. When the download is complete, you're ready to begin your first session. No API key or account is needed.
     </TabItem>
   </Tabs>
   **To update your LLM provider and API key:**
@@ -181,7 +158,7 @@ To configure your chosen provider, see available options, or select a model, vis
   2. Click the `Settings` button on the sidebar
   3. Click the `Models` tab
   4. Click `Configure providers`
-  5. Click your provider in the list
+  5. Click your provider in the list. The list shows the most common providers and the ones you have already set up; use the search box to find any other, including providers from the [models.dev](https://models.dev) catalog
   6. Add your API key and other required configurations, then click `Submit`
 
   **To change your current model:**
@@ -226,7 +203,7 @@ To configure your chosen provider, see available options, or select a model, vis
        │  ○ goose Settings
        └
        ```
-    3. Choose a model provider and press `Enter`. Use the arrow keys (↑/↓) to move through the options, or start typing to filter the list.
+    3. Choose a model provider and press `Enter`. Use the arrow keys (↑/↓) to move through the options. The list shows the most common providers; choose `Search all providers...` at the bottom to find any other, including providers from the [models.dev](https://models.dev) catalog.
 
        ```
        ┌   goose-configure
@@ -236,13 +213,13 @@ To configure your chosen provider, see available options, or select a model, vis
        │
        ◆  Which model provider should we use?
        │  ○ Amazon Bedrock
-       │  ○ Amazon SageMaker TGI
        // highlight-start
        │  ● Anthropic (Claude and other models from Anthropic)
        // highlight-end
-       │  ○ Azure OpenAI
-       │  ○ Claude Code CLI
+       │  ○ Azure AI Foundry
+       │  ○ ChatGPT Codex
        │  ○ ...
+       │  ○ Search all providers...
        └
        ```
     4. Enter your API key (and any other configuration details) when prompted.
@@ -284,7 +261,7 @@ To configure your chosen provider, see available options, or select a model, vis
        │
        ◇  Select a model:
        // highlight-start
-       │  claude-sonnet-4-5 (default)
+       │  claude-sonnet-5-5 (default)
        // highlight-end
        │
        ◒  Checking your configuration...
@@ -301,7 +278,7 @@ To configure your chosen provider, see available options, or select a model, vis
   Set the model for an individual session using the [`run` command](/docs/guides/goose-cli-commands#run-options):
 
   ```bash
-  goose run --model claude-sonnet-4-0 -t "initial prompt"
+  goose run --model claude-sonnet-4-6 -t "initial prompt"
   ```
   :::
 

@@ -613,6 +613,7 @@ impl crate::base::ProviderDescriptor for DatabricksV2Provider {
                 ConfigKey::new("DATABRICKS_TOKEN", false, true, None, true),
             ],
         )
+        .with_catalog_provider_id(crate::databricks::DATABRICKS_PROVIDER_NAME)
     }
 }
 
@@ -620,6 +621,10 @@ impl crate::base::ProviderDescriptor for DatabricksV2Provider {
 impl Provider for DatabricksV2Provider {
     fn get_name(&self) -> &str {
         &self.name
+    }
+
+    fn catalog_provider_id(&self) -> &str {
+        crate::databricks::DATABRICKS_PROVIDER_NAME
     }
 
     fn retry_config(&self) -> RetryConfig {

@@ -1,5 +1,6 @@
 {
   "name": "saladcloud",
+  "catalog_provider_id": "salad-cloud",
   "engine": "openai",
   "display_name": "SaladCloud AI Gateway",
   "description": "OpenAI-compatible access to SaladCloud-hosted Qwen and Gemma models",

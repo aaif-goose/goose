@@ -2113,7 +2113,6 @@ mod tests {
         );
 
         let shell = ShellTool::new()
-            .unwrap()
             .shell(ShellParams {
                 command: "path-probe".to_string(),
                 timeout_secs: None,
