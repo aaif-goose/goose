@@ -678,6 +678,7 @@ async fn prompt_provider_model(
         temp_provider.fetch_recommended_models(toolshim).await
     })
     .await;
+    let discovery_failed = models_res.is_err();
     let models_res = oi_kit_providers::base::with_catalog_fallback(models_res, || {
         temp_provider.fallback_chat_models(toolshim)
     });
@@ -699,11 +700,15 @@ async fn prompt_provider_model(
                 cliclack::log::warning(format!("Could not fetch models: {error}"))?;
             }
             let saved_model = goose::config::configured_model_for_provider(config, provider_name);
-            let placeholder = goose::providers::canonical::default_model_suggestion(
-                temp_provider.catalog_provider_id(),
-                toolshim,
-                |_| true,
-            );
+            let placeholder = if discovery_failed {
+                goose::providers::canonical::default_model_suggestion(
+                    temp_provider.catalog_provider_id(),
+                    toolshim,
+                    |_| true,
+                )
+            } else {
+                None
+            };
             let mut prompt = cliclack::input("Enter a model from that provider:")
                 .placeholder(placeholder.as_deref().unwrap_or_default())
                 .validate(|model: &String| {
