@@ -43,6 +43,10 @@ fn provider_secret_to_dto(secret: provider_secrets::ProviderSecret) -> ProviderS
 fn inventory_entry_to_dto(entry: ProviderInventoryEntry) -> ProviderInventoryEntryDto {
     let stale = ProviderInventoryService::is_stale(&entry);
     ProviderInventoryEntryDto {
+        configured_model: crate::config::configured_model_for_provider(
+            Config::global(),
+            &entry.provider_id,
+        ),
         provider_id: entry.provider_id,
         provider_name: entry.provider_name,
         description: entry.description,

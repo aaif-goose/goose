@@ -1940,6 +1940,13 @@
           "type": "string",
           "description": "Description of the provider's capabilities."
         },
+        "configuredModel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Model resolved from configuration or a provider-native token, never a catalog suggestion."
+        },
         "providerManagedModel": {
           "type": [
             "string",

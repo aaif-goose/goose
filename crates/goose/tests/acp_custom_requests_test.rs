@@ -1082,11 +1082,54 @@ fn test_custom_agent_source_mutations_reject_project_scopes() {
 
 #[test]
 #[serial]
-fn test_custom_provider_inventory_includes_metadata() {
-    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
-    run_test(async {
+fn new_session_accepts_an_explicit_model_without_a_saved_provider_selection() {
+    let _env = env_lock::lock_env([("ANTHROPIC_API_KEY", Some("test-key"))]);
+    let data_root = write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
         let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
-        let conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
+        let conn = AcpServerConnection::new(
+            TestConnectionConfig {
+                data_root,
+                ..Default::default()
+            },
+            openai,
+        )
+        .await;
+        let cwd = tempfile::tempdir().unwrap();
+        let response = send_custom(
+            conn.cx(),
+            "session/new",
+            serde_json::json!({
+                "cwd": cwd.path(), "mcpServers": [],
+                "_meta": { "provider": "anthropic", "model": "custom-claude" }
+            }),
+        )
+        .await
+        .unwrap();
+        let options = response["configOptions"].as_array().unwrap();
+        for (id, value) in [("provider", "anthropic"), ("model", "custom-claude")] {
+            assert_eq!(
+                options.iter().find(|o| o["id"] == id).unwrap()["currentValue"],
+                value
+            );
+        }
+    });
+}
+
+#[test]
+#[serial]
+fn test_custom_provider_inventory_includes_metadata() {
+    let data_root = write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
+        let conn = AcpServerConnection::new(
+            TestConnectionConfig {
+                data_root,
+                ..Default::default()
+            },
+            openai,
+        )
+        .await;
 
         let response = send_custom(
             conn.cx(),
@@ -1106,6 +1149,13 @@ fn test_custom_provider_inventory_includes_metadata() {
 
         assert!(openai.get("providerName").is_some(), "missing providerName");
         assert!(openai.get("description").is_some(), "missing description");
+        assert_eq!(openai["configuredModel"], "gpt-4o");
+        let anthropic = providers
+            .iter()
+            .find(|p| p["providerId"] == "anthropic")
+            .unwrap();
+        assert!(anthropic.get("configuredModel").is_none());
+        assert!(anthropic["suggestedModel"].is_string());
         assert!(openai.get("providerManagedModel").is_none());
         assert!(openai.get("providerType").is_some(), "missing providerType");
         assert!(openai.get("configKeys").is_some(), "missing configKeys");
@@ -1345,42 +1395,6 @@ fn test_raw_config_and_secret_methods_are_removed() {
         ] {
             let result = send_custom(conn.cx(), method, serde_json::json!({})).await;
             assert!(result.is_err(), "{method} should be removed");
-        }
-    });
-}
-
-#[test]
-#[serial]
-fn new_session_accepts_an_explicit_model_without_a_saved_provider_selection() {
-    let _env = env_lock::lock_env([("ANTHROPIC_API_KEY", Some("test-key"))]);
-    let data_root = write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
-    run_test(async move {
-        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
-        let conn = AcpServerConnection::new(
-            TestConnectionConfig {
-                data_root,
-                ..Default::default()
-            },
-            openai,
-        )
-        .await;
-        let cwd = tempfile::tempdir().unwrap();
-        let response = send_custom(
-            conn.cx(),
-            "session/new",
-            serde_json::json!({
-                "cwd": cwd.path(), "mcpServers": [],
-                "_meta": { "provider": "anthropic", "model": "custom-claude" }
-            }),
-        )
-        .await
-        .unwrap();
-        let options = response["configOptions"].as_array().unwrap();
-        for (id, value) in [("provider", "anthropic"), ("model", "custom-claude")] {
-            assert_eq!(
-                options.iter().find(|o| o["id"] == id).unwrap()["currentValue"],
-                value
-            );
         }
     });
 }

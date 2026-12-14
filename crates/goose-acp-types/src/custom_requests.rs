@@ -1885,6 +1885,9 @@ pub struct ProviderInventoryEntryDto {
     pub provider_name: String,
     /// Description of the provider's capabilities.
     pub description: String,
+    /// Model resolved from configuration or a provider-native token, never a catalog suggestion.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub configured_model: Option<String>,
     /// Token for delegating model selection to the provider.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_managed_model: Option<String>,

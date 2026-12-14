@@ -669,6 +669,7 @@ export const zProviderInventoryEntryDto = z.object({
     providerId: z.string(),
     providerName: z.string(),
     description: z.string(),
+    configuredModel: z.string().nullish(),
     providerManagedModel: z.string().nullish(),
     suggestedModel: z.string().nullish(),
     configured: z.boolean(),
