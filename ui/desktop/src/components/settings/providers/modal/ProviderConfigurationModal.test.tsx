@@ -43,7 +43,7 @@ const oauthProvider: ProviderDetails = {
     name: 'github_copilot',
     display_name: 'GitHub Copilot',
     description: 'GitHub Copilot models',
-    provider_managed_model: 'current',
+    configured_model: 'current',
     model_doc_link: '',
     config_keys: [
       {

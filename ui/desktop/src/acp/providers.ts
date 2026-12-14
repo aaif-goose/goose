@@ -56,7 +56,7 @@ function providerEntryToDetails(entry: ProviderInventoryEntryDto): ProviderDetai
       name: entry.providerId,
       display_name: entry.providerName,
       description: entry.description,
-      provider_managed_model: entry.providerManagedModel,
+      configured_model: entry.configuredModel,
       suggested_model: entry.suggestedModel,
       model_doc_link: '',
       config_keys: entry.configKeys.map((key) => ({

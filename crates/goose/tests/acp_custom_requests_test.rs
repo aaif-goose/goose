@@ -1156,7 +1156,6 @@ fn test_custom_provider_inventory_includes_metadata() {
             .unwrap();
         assert!(anthropic.get("configuredModel").is_none());
         assert!(anthropic["suggestedModel"].is_string());
-        assert!(openai.get("providerManagedModel").is_none());
         assert!(openai.get("providerType").is_some(), "missing providerType");
         assert!(openai.get("configKeys").is_some(), "missing configKeys");
         assert!(openai.get("setupSteps").is_some(), "missing setupSteps");

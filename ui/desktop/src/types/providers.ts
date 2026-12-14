@@ -16,7 +16,7 @@ export type ConfigKey = {
 
 export type ProviderMetadata = {
   config_keys: ConfigKey[];
-  provider_managed_model?: string | null;
+  configured_model?: string | null;
   suggested_model?: string | null;
   description: string;
   display_name: string;

@@ -34,7 +34,6 @@ pub struct ProviderInventoryEntry {
     pub provider_id: String,
     pub provider_name: String,
     pub description: String,
-    pub provider_managed_model: Option<String>,
     pub suggested_model: Option<String>,
     pub configured: bool,
     pub available: bool,
@@ -271,7 +270,6 @@ struct ProviderDescriptor {
     provider_id: String,
     provider_name: String,
     description: String,
-    provider_managed_model: Option<String>,
     identity: InventoryIdentity,
     configured: bool,
     available: bool,
@@ -322,7 +320,9 @@ impl ProviderInventoryService {
             descriptor.toolshim,
         );
 
-        let suggested_model = if descriptor.provider_managed_model.is_none() && !models.is_empty() {
+        let suggested_model = if super::provider_managed_model(&descriptor.provider_id).is_none()
+            && !models.is_empty()
+        {
             let available: HashSet<_> = models.iter().map(|model| model.id.as_str()).collect();
             super::canonical::default_model_suggestion(
                 &descriptor.catalog_provider_id,
@@ -338,7 +338,6 @@ impl ProviderInventoryService {
             provider_id: descriptor.provider_id,
             provider_name: descriptor.provider_name,
             description: descriptor.description,
-            provider_managed_model: descriptor.provider_managed_model,
             configured: descriptor.configured,
             available: descriptor.available,
             provider_type: descriptor.provider_type,
@@ -756,7 +755,6 @@ impl ProviderInventoryService {
             provider_id: metadata.name.clone(),
             provider_name: metadata.display_name.clone(),
             description: metadata.description.clone(),
-            provider_managed_model: super::provider_managed_model(&metadata.name),
             identity,
             configured,
             available,

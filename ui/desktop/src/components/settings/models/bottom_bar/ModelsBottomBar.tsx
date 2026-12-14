@@ -101,7 +101,7 @@ export default function ModelsBottomBar({
   const pendingModalRef = useRef<ModelMenuModal | null>(null);
   const [isAddModelModalOpen, setIsAddModelModalOpen] = useState(false);
   const [isLocalModelSettingsOpen, setIsLocalModelSettingsOpen] = useState(false);
-  const [managedModel, setManagedModel] = useState<string | null>(null);
+  const [configuredModel, setConfiguredModel] = useState<string | null>(null);
   const [recentModels, setRecentModels] = useState<RecentModel[]>([]);
 
   const loadRecentModels = useCallback(async () => {
@@ -119,7 +119,7 @@ export default function ModelsBottomBar({
   const pending = currentModel === '';
   const displayModel = pending
     ? displayModelName
-    : currentModel || managedModel || displayModelName;
+    : currentModel || configuredModel || displayModelName;
   const resolvedModel = latestInference?.resolvedModel ?? null;
   const shouldShowResolvedModel = Boolean(
     !isModelLoading &&
@@ -131,19 +131,19 @@ export default function ModelsBottomBar({
   const loadingModelLabel = intl.formatMessage(i18n.loadingModel);
   const triggerLabel = isModelLoading ? loadingModelLabel : displayModel;
   const triggerProvider =
-    currentProvider && (pending || currentModel || managedModel) ? currentProvider : null;
+    currentProvider && (pending || currentModel || configuredModel) ? currentProvider : null;
   const triggerTitle = triggerProvider ? `${triggerProvider}/${triggerLabel}` : triggerLabel;
   const menuModelLabel = isModelLoading ? loadingModelLabel : displayModelName;
 
   useEffect(() => {
     let cancelled = false;
-    setManagedModel(null);
+    setConfiguredModel(null);
     if (!currentProvider) return;
     getProviderMetadata(currentProvider)
       .then((metadata) => {
         if (cancelled) return;
         setDisplayProvider(metadata.display_name || currentProvider);
-        setManagedModel(metadata.provider_managed_model ?? null);
+        setConfiguredModel(metadata.configured_model ?? null);
       })
       .catch(() => {
         if (!cancelled) setDisplayProvider(currentProvider);

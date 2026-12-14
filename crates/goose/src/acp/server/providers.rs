@@ -50,7 +50,6 @@ fn inventory_entry_to_dto(entry: ProviderInventoryEntry) -> ProviderInventoryEnt
         provider_id: entry.provider_id,
         provider_name: entry.provider_name,
         description: entry.description,
-        provider_managed_model: entry.provider_managed_model,
         suggested_model: entry.suggested_model,
         configured: entry.configured,
         available: entry.available,

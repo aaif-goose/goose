@@ -136,7 +136,7 @@ export default function OnboardingGuard({ children }: OnboardingGuardProps) {
   const handleConfigured = async (providerName: string, modelId?: string) => {
     trackOnboardingProviderSelected({ provider: providerName });
     const provider = await acpGetProviderDetails(providerName, { discoverModels: !modelId });
-    const resolvedModel = modelId ?? provider.metadata.provider_managed_model;
+    const resolvedModel = modelId ?? provider.metadata.configured_model;
     if (resolvedModel) {
       await saveModel(provider, resolvedModel);
     } else {
