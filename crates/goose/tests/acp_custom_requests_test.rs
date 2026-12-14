@@ -1384,7 +1384,9 @@ fn provider_switch_waits_for_an_explicit_model() {
         };
         let pending = set("provider", "anthropic").await;
         assert_eq!(pending["provider"]["currentValue"], "anthropic");
-        assert_eq!(pending["model"]["currentValue"], "");
+        assert_eq!(pending["model"]["currentValue"], "unset");
+        assert_eq!(pending["model"]["options"][0]["name"], "Select a model");
+        assert!(conn.set_config_option(&id, "model", "unset").await.is_err());
         assert!(!pending.contains_key("thinking_effort"));
         let choice = pending["model"]["options"]
             .as_array()

@@ -209,6 +209,7 @@ async fn resume_saved_provider_session(
     }
 }
 
+pub(super) const UNSET_MODEL_ID: &str = "unset";
 pub(super) const DEFAULT_PROVIDER_ID: &str = "goose";
 pub(super) const DEFAULT_PROVIDER_LABEL: &str = "Goose (Default)";
 const PROVIDER_CONFIG_STATUS_CHECK_CONCURRENCY: usize = 16;
@@ -2465,7 +2466,7 @@ impl AcpConnection {
             .await
             .internal_err_ctx("Failed to resolve model config")?;
         let current_model = if pending.is_some() {
-            ""
+            UNSET_MODEL_ID
         } else {
             &current_model_config.model_name
         };
@@ -2565,7 +2566,7 @@ impl AcpConnection {
             .await
             .internal_err_ctx("Failed to resolve model config")?;
         let selection = if let Some(id) = model {
-            if !crate::config::model_is_selectable(&target, id) {
+            if id == UNSET_MODEL_ID || !crate::config::model_is_selectable(&target, id) {
                 return Err(agent_client_protocol::Error::invalid_params()
                     .data(format!("Select a model for {target}")));
             }

@@ -17,7 +17,9 @@ use serde::Serialize;
 use strum::{EnumMessage, VariantNames};
 
 use super::provider::resolve_effort_value;
-use super::server::{build_usage_updates, DEFAULT_PROVIDER_ID, DEFAULT_PROVIDER_LABEL};
+use super::server::{
+    build_usage_updates, DEFAULT_PROVIDER_ID, DEFAULT_PROVIDER_LABEL, UNSET_MODEL_ID,
+};
 
 pub(super) fn session_provider_selection(session: &Session) -> &str {
     session
@@ -170,6 +172,7 @@ pub(super) fn build_model_state(
     let mut available_models = inventory
         .models
         .iter()
+        .filter(|model| model.id != UNSET_MODEL_ID)
         .map(|model| ModelOption {
             id: model.id.clone(),
             name: model.name.clone(),
@@ -183,7 +186,7 @@ pub(super) fn build_model_state(
             0,
             ModelOption {
                 id: current_model.to_string(),
-                name: if current_model.is_empty() {
+                name: if current_model == UNSET_MODEL_ID {
                     "Select a model".to_string()
                 } else {
                     current_model.to_string()
@@ -360,7 +363,7 @@ pub(super) fn build_config_options(
         )
         .category(SessionConfigOptionCategory::Model),
     ];
-    if model_state.current_model_id.is_empty() {
+    if model_state.current_model_id == UNSET_MODEL_ID {
         return options;
     }
     let (thinking_effort_options, current_thinking_effort) =
