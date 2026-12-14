@@ -1318,46 +1318,34 @@ impl SummonClient {
             .and_then(serde_json::Value::as_str);
         let matches_provider =
             |candidate: Option<&str>| candidate.is_none() || candidate == Some(provider_name);
-        let model = recipe_settings
-            .and_then(|settings| settings.goose_model.clone())
-            .filter(|_| {
-                matches_provider(
-                    recipe_settings.and_then(|settings| settings.goose_provider.as_deref()),
-                )
-            })
-            .or_else(|| {
-                env_model
-                    .clone()
-                    .filter(|_| matches_provider(env_provider.as_deref()))
-            })
-            .or_else(|| {
-                params
-                    .model
-                    .clone()
-                    .filter(|_| matches_provider(params.provider.as_deref()))
-            })
-            .or_else(|| {
-                configured_model
-                    .filter(|_| matches_provider(configured_provider))
-                    .map(str::to_string)
-            })
-            .or_else(|| {
+        let model = [
+            (
+                recipe_settings.and_then(|s| s.goose_provider.as_deref()),
+                recipe_settings.and_then(|s| s.goose_model.as_deref()),
+            ),
+            (env_provider.as_deref(), env_model.as_deref()),
+            (params.provider.as_deref(), params.model.as_deref()),
+            (configured_provider, configured_model),
+            (
+                session.provider_name.as_deref(),
                 session
                     .model_config
                     .as_ref()
-                    .filter(|_| matches_provider(session.provider_name.as_deref()))
-                    .map(|config| config.model_name.clone())
-            })
-            .filter(|model| crate::config::model_is_selectable(provider_name, model))
-            .or_else(|| {
-                crate::config::configured_model_for_provider(Config::global(), provider_name)
-            })
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "No model configured for provider '{}'; set GOOSE_SUBAGENT_MODEL",
-                    provider_name
-                )
-            })?;
+                    .map(|config| config.model_name.as_str()),
+            ),
+        ]
+        .into_iter()
+        .filter(|(provider, _)| matches_provider(*provider))
+        .filter_map(|(_, model)| model)
+        .find(|model| crate::config::model_is_selectable(provider_name, model))
+        .map(str::to_owned)
+        .or_else(|| crate::config::configured_model_for_provider(Config::global(), provider_name))
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "No model configured for provider '{}'; set GOOSE_SUBAGENT_MODEL",
+                provider_name
+            )
+        })?;
 
         let parent = session.model_config.as_ref();
         let mut model_config = if parent.is_some_and(|config| {

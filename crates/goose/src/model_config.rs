@@ -36,7 +36,11 @@ pub async fn resolve_provider_and_model_config(
         .filter(|model| crate::config::model_is_selectable(&provider, model))
         .or_else(|| crate::config::configured_model_for_provider(config, &provider))
         .ok_or_else(|| {
-            anyhow!("No model configured for {provider}; specify goose_model in the recipe")
+            if recipe_settings.is_some() {
+                anyhow!("No model configured for {provider}; specify goose_model in the recipe")
+            } else {
+                anyhow!("No model selected for {provider}. Select a model to start chatting.")
+            }
         })?;
     let mut model_config = model_config_from_user_config(&provider, &model)?;
     if let Some(temperature) = recipe_settings.and_then(|s| s.temperature) {

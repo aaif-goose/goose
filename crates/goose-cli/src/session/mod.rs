@@ -1009,8 +1009,6 @@ impl CliSession {
                         .unwrap_or_default();
                     if models.iter().any(|model| model.id == current_model_name) {
                         current_model_name.clone()
-                    } else if let [model] = models.as_slice() {
-                        model.id.clone()
                     } else {
                         output::render_error("Specify a model when switching to this provider.");
                         return Ok(());

@@ -319,31 +319,33 @@ fn resolve_provider_and_model(
                 .as_deref()
                 .is_none_or(|id| id == provider_name)
         })
-        .and_then(|settings| settings.goose_model.clone());
+        .and_then(|settings| settings.goose_model.as_deref());
     let active = configured_provider.as_ref() == Some(&provider_name);
 
-    let model_name = session_config
-        .model
-        .clone()
-        .or_else(|| {
-            if session_config.resume && provider_overridden && active {
-                std::env::var("GOOSE_MODEL").ok()
-            } else {
-                None
-            }
-        })
-        .or_else(|| {
-            if saved_provider_matches {
-                saved_model_config.as_ref().map(|mc| mc.model_name.clone())
-            } else {
-                None
-            }
-        })
-        .filter(|model| goose::config::model_is_selectable(&provider_name, model))
-        .or(matching_recipe_model.filter(|model| goose::config::model_is_selectable(&provider_name, model)))
+    let environment_model = if session_config.resume && provider_overridden && active {
+        std::env::var("GOOSE_MODEL").ok()
+    } else {
+        None
+    };
+    let session_model = saved_model_config
+        .as_ref()
+        .filter(|_| saved_provider_matches)
+        .map(|mc| mc.model_name.as_str());
+    let model_name = [
+        session_config.model.as_deref(),
+        environment_model.as_deref(),
+        session_model,
+        matching_recipe_model,
+    ]
+    .into_iter()
+    .flatten()
+        .find(|model| goose::config::model_is_selectable(&provider_name, model))
+        .map(str::to_owned)
         .or_else(|| goose::config::configured_model_for_provider(config, &provider_name))
         .unwrap_or_else(|| {
-            output::render_error(&format!("No model configured for provider '{provider_name}'. Specify --model or run 'goose configure'."));
+            output::render_error(&format!(
+                "No model configured for provider '{provider_name}'. Specify --model or run 'goose configure'."
+            ));
             process::exit(1);
         });
 
@@ -1376,6 +1378,25 @@ mod tests {
             .request_params
             .as_ref()
             .is_some_and(|params| params.contains_key("anthropic_beta")));
+    }
+
+    #[test]
+    fn invalid_override_does_not_hide_the_saved_session_model() {
+        let _guard = clear_provider_env();
+        let temp_dir = TempDir::new().unwrap();
+        let config = test_config(&temp_dir);
+        goose::config::set_active_provider(&config, "openai", "configured-model").unwrap();
+        let resolved = resolve_provider_and_model(
+            &SessionBuilderConfig {
+                resume: true,
+                model: Some("current".into()),
+                ..SessionBuilderConfig::default()
+            },
+            &config,
+            Some("openai".into()),
+            Some(saved_model_config("session-model")),
+        );
+        assert_eq!(resolved.model_name, "session-model");
     }
 
     #[test]
