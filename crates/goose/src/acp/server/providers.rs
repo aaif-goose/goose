@@ -1,11 +1,14 @@
 use super::*;
 use crate::config::declarative_providers;
-use crate::providers::inventory::ensure_refresh_identity_current;
+use crate::providers::inventory::{ensure_refresh_identity_current, InventoryIdentity};
 use crate::providers::provider_secrets;
-use goose_providers::base::ModelInfo;
+use futures::future::join_all;
+use oi_kit_providers::base::ModelInfo;
 use std::str::FromStr;
+use tokio::task::JoinHandle;
 
-const ACP_READINESS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const ACP_READINESS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+const PROVIDER_REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
 
 fn provider_secret_to_dto(secret: provider_secrets::ProviderSecret) -> ProviderSecretDto {
     let storage = match secret.storage {
@@ -47,6 +50,7 @@ fn inventory_entry_to_dto(entry: ProviderInventoryEntry) -> ProviderInventoryEnt
         configured: entry.configured,
         available: entry.available,
         provider_type: format!("{:?}", entry.provider_type),
+        featured: entry.featured,
         acp: entry.acp,
         visible_in_setup: entry.visible_in_setup,
         deprecated: entry.deprecated,
@@ -455,6 +459,29 @@ fn custom_provider_config_to_dto(
     }
 }
 
+async fn fetch_refreshed_models(
+    provider_factory: &AcpProviderFactory,
+    provider_id: &str,
+    identity: &InventoryIdentity,
+    toolshim: bool,
+) -> Result<Vec<String>> {
+    let provider = match AssertUnwindSafe(provider_factory(provider_id.to_string()))
+        .catch_unwind()
+        .await
+    {
+        Ok(result) => result?,
+        Err(_) => return Err(anyhow::anyhow!("provider inventory refresh task panicked")),
+    };
+    ensure_refresh_identity_current(provider_id, identity).await?;
+    match AssertUnwindSafe(provider.fetch_recommended_models(toolshim))
+        .catch_unwind()
+        .await
+    {
+        Ok(result) => result.map_err(|error| anyhow::anyhow!(error.to_string())),
+        Err(_) => Err(anyhow::anyhow!("provider inventory refresh task panicked")),
+    }
+}
+
 fn refresh_skip_reason_to_dto(reason: RefreshSkipReason) -> RefreshProviderInventorySkipReasonDto {
     match reason {
         RefreshSkipReason::UnknownProvider => {
@@ -472,7 +499,7 @@ fn refresh_skip_reason_to_dto(reason: RefreshSkipReason) -> RefreshProviderInven
 
 fn refresh_plan_to_response(refresh_plan: RefreshPlan) -> RefreshProviderInventoryResponse {
     RefreshProviderInventoryResponse {
-        started: refresh_plan.started,
+        refreshed: refresh_plan.started,
         skipped: refresh_plan
             .skipped
             .into_iter()
@@ -484,7 +511,7 @@ fn refresh_plan_to_response(refresh_plan: RefreshPlan) -> RefreshProviderInvento
     }
 }
 
-impl GooseAcpAgent {
+impl AcpConnection {
     pub(super) async fn on_list_providers(
         &self,
         req: ListProvidersRequest,
@@ -504,15 +531,15 @@ impl GooseAcpAgent {
         req: ProviderSupportedModelsListRequest,
     ) -> Result<ProviderSupportedModelsListResponse, agent_client_protocol::Error> {
         let provider = self
-            .create_provider(&req.provider_id, Vec::new(), None, true)
+            .create_provider(&req.provider_id)
             .await
             .internal_err_ctx("Failed to initialize provider")?;
         let models = match provider.fetch_supported_models().await {
             Ok(models) => models,
-            Err(goose_providers::errors::ProviderError::Authentication(error)) => {
+            Err(oi_kit_providers::errors::ProviderError::Authentication(error)) => {
                 return Err(agent_client_protocol::Error::auth_required().data(error));
             }
-            Err(goose_providers::errors::ProviderError::NotConfigured) => {
+            Err(oi_kit_providers::errors::ProviderError::NotConfigured) => {
                 return Err(agent_client_protocol::Error::invalid_params()
                     .data(format!("Provider is not configured: {}", req.provider_id)));
             }
@@ -546,7 +573,7 @@ impl GooseAcpAgent {
 
         let result = tokio::time::timeout(
             ACP_READINESS_TIMEOUT,
-            self.create_provider(&req.provider_id, Vec::new(), None, true),
+            self.create_provider(&req.provider_id),
         )
         .await;
         let (ready, error) = match result {
@@ -573,31 +600,21 @@ impl GooseAcpAgent {
         &self,
         req: ProviderCatalogListRequest,
     ) -> Result<ProviderCatalogListResponse, agent_client_protocol::Error> {
-        let formats = match req.format {
-            Some(format) => vec![format
-                .parse::<crate::providers::catalog::ProviderFormat>()
-                .map_err(|error| agent_client_protocol::Error::invalid_params().data(error))?],
-            None => vec![
-                crate::providers::catalog::ProviderFormat::OpenAI,
-                crate::providers::catalog::ProviderFormat::Anthropic,
-                crate::providers::catalog::ProviderFormat::Ollama,
-            ],
-        };
-
-        let mut providers = Vec::new();
-        for format in formats {
-            providers.extend(
-                crate::providers::catalog::get_providers_by_format(format)
-                    .await
-                    .into_iter()
-                    .map(provider_catalog_entry_to_dto),
-            );
-        }
-        providers.sort_by(|a, b| {
-            a.name
-                .cmp(&b.name)
-                .then_with(|| a.provider_id.cmp(&b.provider_id))
-        });
+        let format = req
+            .format
+            .map(|format| format.parse::<crate::providers::catalog::ProviderFormat>())
+            .transpose()
+            .map_err(|error| agent_client_protocol::Error::invalid_params().data(error))?;
+        let providers = crate::providers::catalog::catalog_directory()
+            .await
+            .into_iter()
+            .filter(|entry| {
+                format
+                    .as_ref()
+                    .is_none_or(|format| entry.format == format.as_str())
+            })
+            .map(provider_catalog_entry_to_dto)
+            .collect();
 
         Ok(ProviderCatalogListResponse { providers })
     }
@@ -663,13 +680,14 @@ impl GooseAcpAgent {
             .internal_err_ctx("Failed to refresh custom providers")?;
 
         let provider_id = config.name;
+        crate::config::mark_provider_set_up(Config::global(), &provider_id)
+            .internal_err_ctx("Failed to record provider setup")?;
         let provider_ids = [provider_id.clone()];
         let status = Self::provider_config_status(provider_id.clone()).await;
-        let refresh = self.start_provider_inventory_refresh(&provider_ids).await?;
+        self.start_provider_inventory_refresh(&provider_ids).await?;
         Ok(CustomProviderCreateResponse {
             provider_id,
             status,
-            refresh,
         })
     }
 
@@ -751,11 +769,10 @@ impl GooseAcpAgent {
 
         let provider_ids = [req.provider_id.clone()];
         let status = Self::provider_config_status(req.provider_id.clone()).await;
-        let refresh = self.start_provider_inventory_refresh(&provider_ids).await?;
+        self.start_provider_inventory_refresh(&provider_ids).await?;
         Ok(CustomProviderUpdateResponse {
             provider_id: req.provider_id,
             status,
-            refresh,
         })
     }
 
@@ -778,6 +795,8 @@ impl GooseAcpAgent {
 
         declarative_providers::remove_custom_provider(&req.provider_id)
             .internal_err_ctx("Failed to delete custom provider")?;
+        crate::config::remove_provider_entry(Config::global(), &req.provider_id)
+            .internal_err_ctx("Failed to delete custom provider")?;
 
         Config::global().invalidate_secrets_cache();
         crate::providers::refresh_custom_providers()
@@ -786,29 +805,22 @@ impl GooseAcpAgent {
 
         Ok(CustomProviderDeleteResponse {
             provider_id: req.provider_id,
-            refresh: RefreshProviderInventoryResponse {
-                started: Vec::new(),
-                skipped: Vec::new(),
-            },
         })
     }
 
     pub(super) async fn provider_config_status(provider_id: String) -> ProviderConfigStatusDto {
         let is_configured = match crate::providers::get_from_registry(&provider_id).await {
             Ok(entry) => {
-                if entry
+                let set_up = crate::config::provider_is_set_up(Config::global(), &provider_id);
+                let acp = entry
                     .metadata()
                     .setup
                     .as_ref()
-                    .is_some_and(|setup| setup.acp)
-                {
+                    .is_some_and(|setup| setup.acp);
+                if !set_up || acp {
                     return ProviderConfigStatusDto {
-                        provider_id: provider_id.clone(),
-                        is_configured: crate::config::get_provider_entry(
-                            Config::global(),
-                            &provider_id,
-                        )
-                        .is_some_and(|entry| entry.enabled && entry.configured),
+                        provider_id,
+                        is_configured: set_up,
                     };
                 }
                 match tokio::task::spawn_blocking(move || entry.inventory_configured()).await {
@@ -856,42 +868,31 @@ impl GooseAcpAgent {
         statuses
     }
 
-    pub(super) fn spawn_provider_inventory_refresh_jobs(&self, refresh_plan: &RefreshJobPlan) {
+    pub(super) fn spawn_provider_inventory_refresh_jobs(
+        &self,
+        refresh_plan: &RefreshJobPlan,
+    ) -> Vec<JoinHandle<()>> {
+        let mut refresh_tasks = Vec::new();
         for refresh_job in refresh_plan.started.iter().cloned() {
             let provider_inventory = self.provider_inventory.clone();
             let provider_factory = Arc::clone(&self.provider_factory);
             let provider_id = refresh_job.provider_id.clone();
             let identity = refresh_job.identity.clone();
             let toolshim = refresh_job.toolshim;
-            tokio::spawn(async move {
+            refresh_tasks.push(tokio::spawn(async move {
                 let mut refresh_guard = provider_inventory.refresh_guard(&identity);
-                let provider_result = AssertUnwindSafe(async {
-                    provider_factory(provider_id.clone(), Vec::new(), None, true).await
-                })
-                .catch_unwind()
-                .await;
-
-                let fetch_result: Result<Vec<String>> = match provider_result {
-                    Ok(Ok(provider)) => {
-                        match ensure_refresh_identity_current(&provider_id, &identity).await {
-                            Ok(()) => {
-                                match AssertUnwindSafe(provider.fetch_recommended_models(toolshim))
-                                    .catch_unwind()
-                                    .await
-                                {
-                                    Ok(Ok(models)) => Ok(models),
-                                    Ok(Err(error)) => Err(anyhow::anyhow!(error.to_string())),
-                                    Err(_) => Err(anyhow::anyhow!(
-                                        "provider inventory refresh task panicked"
-                                    )),
-                                }
-                            }
-                            Err(error) => Err(error),
-                        }
-                    }
-                    Ok(Err(error)) => Err(error),
-                    Err(_) => Err(anyhow::anyhow!("provider inventory refresh task panicked")),
-                };
+                let fetch_result: Result<Vec<String>> =
+                    match tokio::time::timeout(
+                        PROVIDER_REFRESH_TIMEOUT,
+                        fetch_refreshed_models(&provider_factory, &provider_id, &identity, toolshim),
+                    )
+                    .await
+                    {
+                        Ok(result) => result,
+                        Err(_) => Err(anyhow::anyhow!(
+                            "provider did not list its models within {PROVIDER_REFRESH_TIMEOUT:?}"
+                        )),
+                    };
 
                 match fetch_result {
                     Ok(models) => match provider_inventory
@@ -922,23 +923,22 @@ impl GooseAcpAgent {
                         warn!(provider = %provider_id, error = %error_message, "provider inventory refresh failed");
                     }
                 }
-            });
+            }));
         }
+        refresh_tasks
     }
 
     pub(super) async fn start_provider_inventory_refresh(
         &self,
         provider_ids: &[String],
-    ) -> Result<RefreshProviderInventoryResponse, agent_client_protocol::Error> {
+    ) -> Result<(), agent_client_protocol::Error> {
         let refresh_job_plan = self
             .provider_inventory
             .plan_refresh_jobs(provider_ids)
             .await
             .internal_err()?;
         self.spawn_provider_inventory_refresh_jobs(&refresh_job_plan);
-        Ok(refresh_plan_to_response(
-            refresh_job_plan.into_public_plan(),
-        ))
+        Ok(())
     }
 
     pub(super) async fn on_refresh_provider_inventory(
@@ -946,8 +946,17 @@ impl GooseAcpAgent {
         req: RefreshProviderInventoryRequest,
     ) -> Result<RefreshProviderInventoryResponse, agent_client_protocol::Error> {
         Config::global().invalidate_secrets_cache();
-        self.start_provider_inventory_refresh(&req.provider_ids)
+        #[cfg(feature = "online-model-meta")]
+        crate::model_catalog::wait_for_download().await;
+        let refresh_job_plan = self
+            .provider_inventory
+            .plan_refresh_jobs(&req.provider_ids)
             .await
+            .internal_err()?;
+        join_all(self.spawn_provider_inventory_refresh_jobs(&refresh_job_plan)).await;
+        Ok(refresh_plan_to_response(
+            refresh_job_plan.into_public_plan(),
+        ))
     }
 
     pub(super) async fn on_read_provider_config(
@@ -1031,26 +1040,13 @@ impl GooseAcpAgent {
             .set_secret_values(&secret_updates)
             .internal_err_ctx("Failed to save provider secret fields")?;
 
-        if metadata.setup.as_ref().is_some_and(|setup| setup.acp) {
-            let model = crate::config::get_provider_entry(config, &req.provider_id)
-                .map(|entry| entry.model)
-                .unwrap_or_else(|| metadata.default_model.clone());
-            crate::config::set_provider_entry(
-                config,
-                &req.provider_id,
-                &crate::config::ProviderEntry {
-                    enabled: true,
-                    model,
-                    configured: true,
-                },
-            )
-            .internal_err_ctx("Failed to enable ACP provider")?;
-        }
+        crate::config::mark_provider_set_up(config, &req.provider_id)
+            .internal_err_ctx("Failed to record provider setup")?;
 
         let provider_ids = [req.provider_id.clone()];
         let status = Self::provider_config_status(req.provider_id.clone()).await;
-        let refresh = self.start_provider_inventory_refresh(&provider_ids).await?;
-        Ok(ProviderConfigChangeResponse { status, refresh })
+        self.start_provider_inventory_refresh(&provider_ids).await?;
+        Ok(ProviderConfigChangeResponse { status })
     }
 
     pub(super) async fn on_delete_provider_config(
@@ -1077,14 +1073,15 @@ impl GooseAcpAgent {
         config
             .delete_secret_values(&secret_keys)
             .internal_err_ctx("Failed to delete provider secret fields")?;
-        if metadata.setup.as_ref().is_some_and(|setup| setup.acp) {
-            if let Some(mut provider) = crate::config::get_provider_entry(config, &req.provider_id)
-            {
-                provider.enabled = false;
-                provider.configured = false;
-                crate::config::set_provider_entry(config, &req.provider_id, &provider)
-                    .internal_err_ctx("Failed to disable ACP provider")?;
-            }
+        if let Some(mut provider) = crate::config::get_provider_entry(config, &req.provider_id) {
+            provider.enabled = false;
+            provider.configured = false;
+            crate::config::set_provider_entry(config, &req.provider_id, &provider)
+                .internal_err_ctx("Failed to disable provider")?;
+        }
+        if entry.provider_type() == crate::providers::base::ProviderType::Catalog {
+            crate::providers::catalog::remove_catalog_provider(config, &req.provider_id)
+                .internal_err_ctx("Failed to remove catalog provider")?;
         }
         crate::providers::cleanup_provider(&req.provider_id)
             .await
@@ -1092,8 +1089,8 @@ impl GooseAcpAgent {
 
         let provider_ids = [req.provider_id.clone()];
         let status = Self::provider_config_status(req.provider_id.clone()).await;
-        let refresh = self.start_provider_inventory_refresh(&provider_ids).await?;
-        Ok(ProviderConfigChangeResponse { status, refresh })
+        self.start_provider_inventory_refresh(&provider_ids).await?;
+        Ok(ProviderConfigChangeResponse { status })
     }
 
     pub(super) async fn on_authenticate_provider_config(
@@ -1159,11 +1156,13 @@ impl GooseAcpAgent {
             }
         }
         Config::global().invalidate_secrets_cache();
+        crate::config::mark_provider_set_up(Config::global(), &req.provider_id)
+            .internal_err_ctx("Failed to record provider setup")?;
 
         let provider_ids = [req.provider_id.clone()];
         let status = Self::provider_config_status(req.provider_id.clone()).await;
-        let refresh = self.start_provider_inventory_refresh(&provider_ids).await?;
-        Ok(ProviderConfigChangeResponse { status, refresh })
+        self.start_provider_inventory_refresh(&provider_ids).await?;
+        Ok(ProviderConfigChangeResponse { status })
     }
 
     pub(super) async fn on_list_provider_secrets(
@@ -1197,62 +1196,60 @@ impl GooseAcpAgent {
         &self,
         req: CanonicalModelInfoRequest,
     ) -> Result<CanonicalModelInfoResponse, agent_client_protocol::Error> {
-        use goose_providers::model::ModelConfig;
+        use oi_kit_providers::model::ModelConfig;
 
         let config_info =
             crate::providers::canonical_cost::configured_model_info(&req.provider, &req.model);
         // Config-declared prices carry the config's currency; without them the
         // response reports registry rates, which are USD.
         let currency = crate::providers::canonical_cost::display_currency(config_info.as_ref());
-        let model_info =
-            crate::providers::canonical::maybe_get_canonical_model(&req.provider, &req.model)
-                .map(|canonical_model| {
-                    // Config-declared prices outrank the registry's catalog rates;
-                    // registry cache rates survive, so tooltip math matches
-                    // estimate_model_cost exactly.
-                    let pricing = crate::providers::canonical_cost::resolve_pricing(
-                        &req.provider,
-                        &req.model,
-                    )
+        let model_info = crate::providers::canonical::maybe_get_canonical_model(
+            &crate::providers::catalog_provider_id(&req.provider),
+            &req.model,
+        )
+        .map(|canonical_model| {
+            let pricing =
+                crate::providers::canonical_cost::resolve_pricing(&req.provider, &req.model)
                     .unwrap_or_else(|| canonical_model.cost.clone());
-                    CanonicalModelInfoDto {
+            CanonicalModelInfoDto {
+                provider: req.provider.clone(),
+                model: req.model.clone(),
+                context_limit: canonical_model.limit.context,
+                max_output_tokens: canonical_model.limit.output,
+                reasoning: canonical_model
+                    .reasoning
+                    .unwrap_or_else(|| ModelConfig::new(&req.model).is_reasoning_model()),
+                input_token_cost: pricing.input,
+                output_token_cost: pricing.output,
+                cache_read_token_cost: pricing.cache_read,
+                cache_write_token_cost: pricing.cache_write,
+                currency: currency.clone(),
+            }
+        })
+        .or_else(|| {
+            crate::providers::canonical_cost::resolve_pricing(&req.provider, &req.model).and_then(
+                |pricing| {
+                    config_info.map(|info| CanonicalModelInfoDto {
                         provider: req.provider.clone(),
                         model: req.model.clone(),
-                        context_limit: canonical_model.limit.context,
-                        max_output_tokens: canonical_model.limit.output,
-                        reasoning: canonical_model
-                            .reasoning
-                            .unwrap_or_else(|| ModelConfig::new(&req.model).is_reasoning_model()),
+                        context_limit: info
+                            .context_limit
+                            .unwrap_or_else(|| ModelConfig::new(&req.model).context_limit()),
+                        // ModelInfo carries no max-output limit.
+                        max_output_tokens: None,
+                        // Configs deserialize a missing `reasoning` as false; keep
+                        // name-based detection for accustomed reasoning models.
+                        reasoning: info.reasoning
+                            || ModelConfig::new(&req.model).is_reasoning_model(),
                         input_token_cost: pricing.input,
                         output_token_cost: pricing.output,
                         cache_read_token_cost: pricing.cache_read,
                         cache_write_token_cost: pricing.cache_write,
                         currency: currency.clone(),
-                    }
-                })
-                .or_else(|| {
-                    crate::providers::canonical_cost::resolve_pricing(&req.provider, &req.model)
-                        .and_then(|pricing| {
-                            config_info.map(|info| CanonicalModelInfoDto {
-                                provider: req.provider.clone(),
-                                model: req.model.clone(),
-                                context_limit: info.context_limit.unwrap_or_else(|| {
-                                    ModelConfig::new(&req.model).context_limit()
-                                }),
-                                // ModelInfo carries no max-output limit.
-                                max_output_tokens: None,
-                                // Configs deserialize a missing `reasoning` as false; keep
-                                // name-based detection for accustomed reasoning models.
-                                reasoning: info.reasoning
-                                    || ModelConfig::new(&req.model).is_reasoning_model(),
-                                input_token_cost: pricing.input,
-                                output_token_cost: pricing.output,
-                                cache_read_token_cost: pricing.cache_read,
-                                cache_write_token_cost: pricing.cache_write,
-                                currency: currency.clone(),
-                            })
-                        })
-                });
+                    })
+                },
+            )
+        });
 
         Ok(CanonicalModelInfoResponse { model_info })
     }

@@ -4,7 +4,7 @@ use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{
         CallToolResult, ContentBlock, ErrorCode, ErrorData, Implementation, InitializeResult,
-        MetaObject, ServerCapabilities, ServerInfo,
+        MetaObject, ServerCapabilities, ServerConfig,
     },
     schemars::JsonSchema,
     service::RequestContext,
@@ -308,7 +308,10 @@ impl MemoryServer {
                         .split_whitespace()
                         .map(String::from)
                         .collect::<Vec<_>>();
-                    memories.insert(tags.join(" "), lines.map(String::from).collect());
+                    memories
+                        .entry(tags.join(" "))
+                        .or_insert_with(Vec::new)
+                        .extend(lines.map(String::from));
                 } else {
                     let entry_data: Vec<String> = std::iter::once(first_line.to_string())
                         .chain(lines.map(String::from))
@@ -509,7 +512,7 @@ impl MemoryServer {
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for MemoryServer {
-    fn get_info(&self) -> ServerInfo {
+    fn get_info(&self) -> ServerConfig {
         InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new(
                 "goose-memory",
@@ -589,6 +592,43 @@ mod tests {
         assert!(router
             .clear_all_global_or_local_memories(true, None)
             .is_ok());
+    }
+
+    #[test]
+    fn test_retrieve_accumulates_memories_sharing_tags() {
+        let temp_dir = tempdir().unwrap();
+        let working_dir = temp_dir.path().join("working");
+        let router = MemoryServer {
+            tool_router: ToolRouter::new(),
+            instructions: String::new(),
+            global_memory_dir: temp_dir.path().join("global"),
+        };
+
+        router
+            .remember(
+                "context",
+                "category",
+                "first",
+                &["shared"],
+                false,
+                Some(&working_dir),
+            )
+            .unwrap();
+        router
+            .remember(
+                "context",
+                "category",
+                "second",
+                &["shared"],
+                false,
+                Some(&working_dir),
+            )
+            .unwrap();
+
+        let memories = router
+            .retrieve("category", false, Some(&working_dir))
+            .unwrap();
+        assert_eq!(memories["shared"], vec!["first", "second"]);
     }
 
     #[test]

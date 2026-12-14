@@ -13,50 +13,42 @@ use tracing::warn;
 use crate::action_required_manager::ElicitationOutcome;
 use crate::session::SessionManager;
 
-impl super::GooseAcpAgent {
+pub(super) struct PendingFormElicitation<'a> {
+    pub(super) id: &'a str,
+    pub(super) message: &'a str,
+    pub(super) requested_schema: &'a serde_json::Value,
+}
+
+impl super::AcpConnection {
     pub(super) async fn handle_form_elicitation(
         &self,
         cx: &ConnectionTo<Client>,
-        session_id: &SessionId,
-        elicitation_id: &str,
-        message: &str,
-        requested_schema: &serde_json::Value,
-        meta: Meta,
+        acp_session_id: &SessionId,
+        session_id: &str,
+        form: PendingFormElicitation<'_>,
+        mut meta: Meta,
     ) -> Result<(), agent_client_protocol::Error> {
-        if self.supports_acp_elicitation() {
-            self.send_form_elicitation(
-                cx,
-                session_id,
-                elicitation_id,
-                message,
-                requested_schema,
-                meta,
-            )
-            .await?;
-        } else {
+        let PendingFormElicitation {
+            id: elicitation_id,
+            message,
+            requested_schema,
+        } = form;
+        if !self.supports_acp_elicitation() {
             warn!(
-                session_id = %session_id.0.as_ref(),
+                session_id = %session_id,
                 elicitation_id = %elicitation_id,
                 "ACP client does not support form elicitation"
             );
-            self.cancel_form_elicitation(session_id.0.as_ref(), elicitation_id)
-                .await;
+            record_acp_elicitation_response(
+                &self.services.session_manager,
+                session_id,
+                elicitation_id,
+                ElicitationOutcome::Cancel,
+            )
+            .await;
+            return Ok(());
         }
 
-        Ok(())
-    }
-
-    async fn send_form_elicitation(
-        &self,
-        cx: &ConnectionTo<Client>,
-        session_id: &SessionId,
-        elicitation_id: &str,
-        message: &str,
-        requested_schema: &serde_json::Value,
-        meta: Meta,
-    ) -> Result<(), agent_client_protocol::Error> {
-        let session_id = session_id.0.as_ref().to_string();
-        let elicitation_id = elicitation_id.to_string();
         if requested_schema
             .get("url")
             .and_then(|url| url.as_str())
@@ -68,9 +60,9 @@ impl super::GooseAcpAgent {
                 "ACP URL elicitation is not supported"
             );
             record_acp_elicitation_response(
-                &self.session_manager,
-                &session_id,
-                &elicitation_id,
+                &self.services.session_manager,
+                session_id,
+                elicitation_id,
                 ElicitationOutcome::Cancel,
             )
             .await;
@@ -82,9 +74,9 @@ impl super::GooseAcpAgent {
                 Ok(schema) => schema,
                 Err(error) => {
                     record_acp_elicitation_response(
-                        &self.session_manager,
-                        &session_id,
-                        &elicitation_id,
+                        &self.services.session_manager,
+                        session_id,
+                        elicitation_id,
                         ElicitationOutcome::Cancel,
                     )
                     .await;
@@ -92,18 +84,30 @@ impl super::GooseAcpAgent {
                         .data(format!("Failed to parse ACP elicitation schema: {error}")));
                 }
             };
+        let requester = self
+            .services
+            .session_manager
+            .action_required()
+            .elicitation_requester(session_id, elicitation_id)
+            .await;
+        if let (Some(requester), Some(serde_json::Value::Object(goose))) =
+            (requester, meta.get_mut("goose"))
+        {
+            goose.insert("elicitationRequester".to_string(), requester.into());
+        }
+
         let request = CreateElicitationRequest::new(
             ElicitationFormMode::new(
-                ElicitationSessionScope::new(session_id.clone()),
+                ElicitationSessionScope::new(acp_session_id.clone()),
                 requested_schema,
             ),
             message.to_string(),
         )
         .meta(meta);
 
-        let callback_session_manager = Arc::clone(&self.session_manager);
-        let callback_session_id = session_id.clone();
-        let callback_elicitation_id = elicitation_id.clone();
+        let callback_session_manager = Arc::clone(&self.services.session_manager);
+        let callback_session_id = session_id.to_string();
+        let callback_elicitation_id = elicitation_id.to_string();
         if let Err(error) = cx
             .send_request(CreateElicitationRequestMessage(request))
             .on_receiving_result(move |result| async move {
@@ -132,9 +136,9 @@ impl super::GooseAcpAgent {
             })
         {
             record_acp_elicitation_response(
-                &self.session_manager,
-                &session_id,
-                &elicitation_id,
+                &self.services.session_manager,
+                session_id,
+                elicitation_id,
                 ElicitationOutcome::Cancel,
             )
             .await;
@@ -142,16 +146,6 @@ impl super::GooseAcpAgent {
         }
 
         Ok(())
-    }
-
-    async fn cancel_form_elicitation(&self, session_id: &str, elicitation_id: &str) {
-        record_acp_elicitation_response(
-            &self.session_manager,
-            session_id,
-            elicitation_id,
-            ElicitationOutcome::Cancel,
-        )
-        .await;
     }
 }
 

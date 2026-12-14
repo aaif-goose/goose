@@ -4,7 +4,7 @@ use super::inventory::{InventoryIdentityInput, InventoryRegistration, InventoryR
 use crate::config::{DeclarativeProviderConfig, ExtensionConfig};
 use anyhow::Result;
 use futures::future::BoxFuture;
-use goose_providers::model::ModelConfig;
+use oi_kit_providers::model::ModelConfig;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -30,9 +30,12 @@ pub struct ProviderEntry {
     pub(crate) inventory_configured: super::inventory::InventoryConfiguredResolver,
     pub(crate) cleanup: Option<ProviderCleanup>,
     provider_type: ProviderType,
+    catalog_provider_id: String,
     supports_inventory_refresh: bool,
     tls_config: Option<TlsConfig>,
     toolshim: bool,
+    session_bound: bool,
+    runs_own_tool_loop: bool,
 }
 
 impl ProviderEntry {
@@ -42,6 +45,18 @@ impl ProviderEntry {
 
     pub fn provider_type(&self) -> ProviderType {
         self.provider_type
+    }
+
+    pub fn session_bound(&self) -> bool {
+        self.session_bound
+    }
+
+    pub fn runs_own_tool_loop(&self) -> bool {
+        self.runs_own_tool_loop
+    }
+
+    pub fn catalog_provider_id(&self) -> &str {
+        &self.catalog_provider_id
     }
 
     pub fn supports_inventory_refresh(&self) -> bool {
@@ -64,7 +79,14 @@ impl ProviderEntry {
         if self.toolshim_enabled(model.toolshim) {
             model = model.with_toolshim(true);
         }
-        crate::model_config::materialize_model_config(&self.metadata.name, model)
+        // Canonical detection may already have populated supports_vision earlier
+        // in materialization, so declared metadata has to overwrite it here.
+        model = model.with_declared_vision_support(&self.metadata.known_models);
+        crate::model_config::materialize_catalog_model_config(
+            &self.metadata.name,
+            &self.catalog_provider_id,
+            model,
+        )
     }
 
     pub async fn create_with_default_model(
@@ -107,23 +129,30 @@ impl ProviderRegistry {
         }
     }
 
-    pub fn register<F>(&mut self, preferred: bool)
+    pub fn register<F>(&mut self, featured: bool)
     where
         F: ProviderDef + 'static,
     {
-        self.register_with_inventory::<F>(preferred, None);
+        self.register_with_inventory::<F>(featured, None);
     }
 
     pub fn register_with_inventory<F>(
         &mut self,
-        preferred: bool,
+        featured: bool,
         inventory_registration: Option<InventoryRegistration>,
     ) where
         F: ProviderDef + 'static,
     {
-        let metadata = F::metadata();
+        let metadata = ProviderMetadata {
+            featured,
+            ..F::metadata()
+        };
         let name = metadata.name.clone();
 
+        let catalog_provider_id = metadata
+            .catalog_provider_id
+            .clone()
+            .unwrap_or_else(|| name.clone());
         let inventory = InventoryResolvers::for_metadata(&metadata, inventory_registration);
 
         self.entries.insert(
@@ -146,14 +175,13 @@ impl ProviderRegistry {
                 inventory_identity: inventory.identity,
                 inventory_configured: inventory.configured,
                 cleanup: None,
-                provider_type: if preferred {
-                    ProviderType::Preferred
-                } else {
-                    ProviderType::Builtin
-                },
+                provider_type: ProviderType::Builtin,
+                catalog_provider_id,
                 supports_inventory_refresh: inventory.supports_refresh,
                 tls_config: self.tls_config.clone(),
                 toolshim: false,
+                session_bound: F::SESSION_BOUND,
+                runs_own_tool_loop: F::RUNS_OWN_TOOL_LOOP,
             },
         );
     }
@@ -237,7 +265,10 @@ impl ProviderRegistry {
             })
             .collect();
 
-        let mut config_keys = if provider_type == ProviderType::Declarative {
+        let mut config_keys = if matches!(
+            provider_type,
+            ProviderType::Declarative | ProviderType::Catalog
+        ) {
             if !config.api_key_env.is_empty() {
                 vec![ConfigKey::new(
                     &config.api_key_env,
@@ -292,6 +323,8 @@ impl ProviderRegistry {
             setup_steps: config.setup_steps.clone(),
             setup: config.setup.clone(),
             deprecated: None,
+            catalog_provider_id: None,
+            featured: config.featured,
         };
         let inventory_config_keys = custom_metadata.config_keys.clone();
         let default_inventory_configured = Arc::new(move || {
@@ -316,9 +349,12 @@ impl ProviderRegistry {
                 inventory_configured: inventory_configured.unwrap_or(default_inventory_configured),
                 cleanup: None,
                 provider_type,
+                catalog_provider_id: config.catalog_id().to_string(),
                 supports_inventory_refresh,
                 tls_config: self.tls_config.clone(),
                 toolshim: config.toolshim,
+                session_bound: false,
+                runs_own_tool_loop: false,
             },
         );
     }
@@ -357,6 +393,13 @@ impl ProviderRegistry {
             .collect()
     }
 
+    pub fn catalog_entry(&self, name: &str) -> Option<ProviderEntry> {
+        let definition = crate::providers::catalog::catalog_provider_definition(name)?;
+        let mut registry = ProviderRegistry::new(self.tls_config.clone());
+        crate::config::declarative_providers::register_catalog_provider(&mut registry, definition);
+        registry.entries.remove(name)
+    }
+
     pub fn remove_custom_providers(&mut self) {
         self.entries.retain(|name, _| !name.starts_with("custom_"));
     }
@@ -366,6 +409,7 @@ impl ProviderRegistry {
 mod tests {
     use super::*;
     use crate::config::declarative_providers::ProviderEngine;
+    use crate::providers::azure_foundry_def::AzureFoundryProviderDef;
     use crate::providers::openai_def::OpenAiProviderDef;
 
     fn test_config() -> DeclarativeProviderConfig {
@@ -393,6 +437,8 @@ mod tests {
             toolshim: false,
             preserves_thinking: false,
             emit_clear_thinking: false,
+            reasoning_format: Default::default(),
+            featured: false,
             setup: None,
         }
     }
@@ -448,5 +494,153 @@ mod tests {
         assert!(registry.entries["custom_toolshim"].toolshim_enabled(false));
         assert!(registry.entries["custom_default"].toolshim_enabled(true));
         assert!(!registry.entries["custom_default"].toolshim_enabled(false));
+    }
+
+    #[test]
+    fn canonical_metadata_preserves_explicit_vision_overrides() {
+        let mut registry = ProviderRegistry::new(None);
+        registry.register::<OpenAiProviderDef>(false);
+        let entry = &registry.entries["openai"];
+
+        let detected = entry
+            .normalize_model_config(ModelConfig::new("gpt-4o"))
+            .unwrap();
+        assert_eq!(detected.supports_vision, Some(true));
+
+        let overridden = entry
+            .normalize_model_config(ModelConfig::new("gpt-4o").with_vision_support(false))
+            .unwrap();
+        assert_eq!(overridden.supports_vision, Some(false));
+    }
+
+    #[test]
+    fn renamed_provider_keeps_catalog_vision_support() {
+        const KIMI: &str = "accounts/fireworks/models/kimi-k3";
+        let mut registry = ProviderRegistry::new(None);
+        for (name, catalog_provider_id, base_url) in [
+            (
+                "custom_fireworks_live",
+                Some("fireworks-ai"),
+                "https://api.fireworks.ai/inference/v1",
+            ),
+            (
+                "custom_fireworks_elsewhere",
+                Some("fireworks-ai"),
+                "https://fireworks.example.com/v1",
+            ),
+            (
+                "custom_fireworks_plain",
+                None,
+                "https://api.fireworks.ai/inference/v1",
+            ),
+        ] {
+            let mut config = test_config();
+            config.name = name.to_string();
+            config.base_url = base_url.to_string();
+            config.catalog_provider_id = catalog_provider_id.map(str::to_string);
+            config.models = vec![ModelInfo::new(KIMI)];
+            registry.register_with_name::<OpenAiProviderDef, _, _>(
+                &config,
+                ProviderType::Custom,
+                false,
+                |_| unreachable!("constructor is not used by this test"),
+                move || Ok(InventoryIdentityInput::new(name, name)),
+            );
+        }
+
+        let with_catalog = registry.entries["custom_fireworks_live"]
+            .normalize_model_config(ModelConfig::new(KIMI))
+            .unwrap();
+        assert_eq!(with_catalog.supports_vision, Some(true));
+
+        let explicit = registry.entries["custom_fireworks_live"]
+            .normalize_model_config(ModelConfig::new(KIMI).with_vision_support(false))
+            .unwrap();
+        assert_eq!(explicit.supports_vision, Some(false));
+
+        for name in ["custom_fireworks_elsewhere", "custom_fireworks_plain"] {
+            let without_catalog = registry.entries[name]
+                .normalize_model_config(ModelConfig::new(KIMI))
+                .unwrap();
+            assert_eq!(without_catalog.supports_vision, None, "{name}");
+        }
+    }
+
+    #[test]
+    fn azure_foundry_skips_name_vision_lookup() {
+        let mut registry = ProviderRegistry::new(None);
+        registry.register::<AzureFoundryProviderDef>(true);
+
+        let model = registry.entries["azure_foundry"]
+            .normalize_model_config(ModelConfig::new("gpt-4o"))
+            .unwrap();
+        assert_eq!(model.supports_vision, None);
+    }
+
+    #[test]
+    fn case_collisions_do_not_change_the_selected_models_vision() {
+        let mut registry = ProviderRegistry::new(None);
+        let mut config = test_config();
+        config.models = vec![
+            ModelInfo::new("Foo").with_vision_support(false),
+            ModelInfo::new("foo").with_vision_support(true),
+            ModelInfo::new("Bar").with_vision_support(true),
+        ];
+        registry.register_with_name::<OpenAiProviderDef, _, _>(
+            &config,
+            ProviderType::Custom,
+            false,
+            |_| unreachable!("constructor is not used by this test"),
+            || Ok(InventoryIdentityInput::new("custom_hf", "custom_hf")),
+        );
+        let entry = &registry.entries["custom_hf"];
+
+        for (name, expected) in [
+            ("Foo", Some(false)),
+            ("foo", Some(true)),
+            ("FOO", None),
+            ("bar", None),
+        ] {
+            let model = entry
+                .normalize_model_config(ModelConfig::new(name))
+                .unwrap();
+            assert_eq!(model.supports_vision, expected);
+        }
+    }
+
+    #[test]
+    fn declared_supports_vision_overrides_detected_value() {
+        let mut registry = ProviderRegistry::new(None);
+        let mut config = test_config();
+        config.models = vec![
+            ModelInfo::new("vision-model").with_vision_support(true),
+            ModelInfo::new("text-model").with_vision_support(false),
+            ModelInfo::new("undeclared-model"),
+        ];
+        registry.register_with_name::<OpenAiProviderDef, _, _>(
+            &config,
+            ProviderType::Custom,
+            false,
+            |_| unreachable!("constructor is not used by this test"),
+            || Ok(InventoryIdentityInput::new("custom_hf", "custom_hf")),
+        );
+        let entry = &registry.entries["custom_hf"];
+
+        let mut detected_without_vision = ModelConfig::new("vision-model");
+        detected_without_vision.supports_vision = Some(false);
+        let mut detected_with_vision = ModelConfig::new("text-model");
+        detected_with_vision.supports_vision = Some(true);
+
+        let vision = entry
+            .normalize_model_config(detected_without_vision)
+            .unwrap();
+        let text = entry.normalize_model_config(detected_with_vision).unwrap();
+        let undeclared = entry
+            .normalize_model_config(ModelConfig::new("undeclared-model"))
+            .unwrap();
+
+        assert_eq!(vision.supports_vision, Some(true));
+        assert_eq!(text.supports_vision, Some(false));
+        assert_eq!(undeclared.supports_vision, None);
     }
 }

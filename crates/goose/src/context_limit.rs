@@ -1,5 +1,5 @@
 use anyhow::Result;
-use goose_providers::context_limit::ContextLimitResolver;
+use oi_kit_providers::context_limit::ContextLimitResolver;
 
 use crate::config::Config;
 use crate::providers::base::Provider;
@@ -35,7 +35,9 @@ pub fn get_local_context_limit(provider_name: &str, model: &str) -> Result<usize
             .filter_map(|model| model.context_limit.map(|limit| (model.name, limit))),
     );
 
-    Ok(ContextLimitResolver::new(provider_name)
-        .with_configured_limits(configured_limits)
-        .resolve_local(model, override_limit))
+    Ok(
+        ContextLimitResolver::new(crate::providers::catalog_provider_id(provider_name))
+            .with_configured_limits(configured_limits)
+            .resolve_local(model, override_limit),
+    )
 }

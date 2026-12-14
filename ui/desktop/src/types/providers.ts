@@ -1,4 +1,4 @@
-export type ProviderType = 'Preferred' | 'Builtin' | 'Declarative' | 'Custom';
+export type ProviderType = 'Builtin' | 'Declarative' | 'Custom' | 'Catalog';
 
 export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'max';
 
@@ -13,6 +13,8 @@ export type ConfigKey = {
 };
 
 export type ModelInfo = {
+  cache_read_token_cost?: number | null;
+  cache_write_token_cost?: number | null;
   context_limit?: number | null;
   currency?: string | null;
   input_token_cost?: number | null;
@@ -46,6 +48,7 @@ export type ProviderDetails = {
   metadata: ProviderMetadata;
   name: string;
   provider_type: ProviderType;
+  featured: boolean;
   uses_acp: boolean;
   saved_model?: string | null;
 };
@@ -60,7 +63,7 @@ export type UpdateCustomProviderRequest = {
   headers?: Record<string, string> | null;
   models: string[];
   preserves_thinking?: boolean | null;
-  requires_auth?: boolean;
+  requires_auth: boolean;
   supports_streaming?: boolean | null;
   toolshim: boolean;
 };

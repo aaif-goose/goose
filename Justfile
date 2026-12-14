@@ -165,6 +165,39 @@ check-acp-artifacts: generate-acp-types generate-acp-docs
     fi
     echo "✅ Generated ACP artifacts are up-to-date"
 
+# Build the lean ACP binary
+build-lean:
+    cargo build -p goose -p oi-kit-provider-types --bin goose-acp \
+      --profile lean \
+      --no-default-features \
+      --features native-tls,online-model-meta,zstd/thin
+
+# Budgets are per-platform. ELF carries several MiB that Mach-O does not for the
+# same code: DWARF .eh_frame instead of compact unwind info, and a .rela.dyn
+# table of relative relocations that Mach-O encodes as LINKEDIT rebase opcodes.
+# A single cross-platform number would either be unreachable on Linux or
+# useless as a regression signal on macOS.
+
+# Enforce the lean binary's size budget (override with GOOSE_LEAN_MAX_BYTES)
+check-lean-size: build-lean
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$(uname -s)" in
+      Darwin) default_max_bytes=17825792 ;;
+      *) default_max_bytes=23068672 ;;
+    esac
+    max_bytes="${GOOSE_LEAN_MAX_BYTES:-$default_max_bytes}"
+
+    binary="target/lean/goose-acp"
+    bytes=$(wc -c < "$binary" | tr -d '[:space:]')
+    mib=$(awk -v bytes="$bytes" 'BEGIN { printf "%.2f", bytes / 1024 / 1024 }')
+    printf '%s: %s bytes (%s MiB)\n' "$binary" "$bytes" "$mib"
+
+    if (( bytes > max_bytes )); then
+      printf 'lean binary exceeds budget of %s bytes; set GOOSE_LEAN_MAX_BYTES to override\n' "$max_bytes" >&2
+      exit 1
+    fi
+
 # Generate ACP JSON schema from Rust types
 generate-acp-schema:
     @echo "Generating ACP schema..."
@@ -308,7 +341,7 @@ check-npm-versions:
 
 # rebuild canonical model registry and mapping report from models.dev
 build-canonical-models:
-    @cargo run --bin build_canonical_models
+    @cargo run -p goose --features build-canonical-models --bin build_canonical_models
 
 # bump version, rebuild canonical models, and commit
 prepare-release version:
@@ -322,8 +355,8 @@ prepare-release version:
         ui/goose-acp/package.json \
         ui/goose-binary/*/package.json \
         ui/pnpm-lock.yaml \
-        crates/goose-provider-types/src/canonical/data/canonical_models.json \
-        crates/goose-provider-types/src/canonical/data/provider_metadata.json
+        crates/oi-kit-provider-types/src/canonical/data/canonical_models.json \
+        crates/oi-kit-provider-types/src/canonical/data/provider_metadata.json
     @git commit --message "chore(release): release version {{ version }}"
 
 # extract version from Cargo.toml
@@ -456,7 +489,8 @@ mcp-conformance version="2025-11-25" suite="all" conformance_version="0.2.0-alph
   if [ -n "{{baseline}}" ]; then
     baseline_args=(--expected-failures "{{baseline}}")
   fi
-  GOOSE_DISABLE_KEYRING=1 npx -y @modelcontextprotocol/conformance@{{conformance_version}} client --command "target/debug/mcp_conformance_driver" --spec-version "{{version}}" --suite "{{suite}}" ${baseline_args[@]+"${baseline_args[@]}"}
+  export GOOSE_BIN="$PWD/target/debug/goose"
+  GOOSE_DISABLE_KEYRING=1 npx -y @modelcontextprotocol/conformance@{{conformance_version}} client --command "$PWD/target/debug/mcp_conformance_driver" --spec-version "{{version}}" --suite "{{suite}}" ${baseline_args[@]+"${baseline_args[@]}"}
 
 build-test-tools:
   cargo build -p goose-test

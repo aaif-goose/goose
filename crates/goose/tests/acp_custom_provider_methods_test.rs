@@ -63,11 +63,15 @@ fn acp_catalog_and_custom_provider_methods_use_core_provider_store() {
             .get("providers")
             .and_then(|providers| providers.as_array())
             .expect("catalog response should include providers");
-        assert!(
+        let listed = |id: &str| {
             catalog_providers
                 .iter()
-                .any(|provider| provider.get("providerId") == Some(&serde_json::json!("opencode"))),
-            "OpenAI-compatible catalog should include OpenCode Zen"
+                .any(|provider| provider.get("providerId") == Some(&serde_json::json!(id)))
+        };
+        assert!(listed("302ai"));
+        assert!(
+            !listed("opencode"),
+            "OpenCode Zen is bundled, so the catalog should not offer it a second time"
         );
 
         let setup_catalog = send_custom(
@@ -191,7 +195,7 @@ fn acp_catalog_and_custom_provider_methods_use_core_provider_store() {
             "provider template should expose model templates"
         );
 
-        let configured_status = send_custom(
+        let stored_key_status = send_custom(
             conn.cx(),
             "_goose/unstable/providers/config/status",
             serde_json::json!({ "providerIds": ["xai"] }),
@@ -199,12 +203,31 @@ fn acp_catalog_and_custom_provider_methods_use_core_provider_store() {
         .await
         .expect("provider config status should succeed");
         assert_eq!(
-            configured_status.pointer("/statuses/0"),
+            stored_key_status.pointer("/statuses/0"),
+            Some(&serde_json::json!({
+                "providerId": "xai",
+                "isConfigured": false,
+            })),
+            "a stored key alone should not make a provider configured"
+        );
+
+        let saved = send_custom(
+            conn.cx(),
+            "_goose/unstable/providers/config/save",
+            serde_json::json!({
+                "providerId": "xai",
+                "fields": [{ "key": "XAI_HOST", "value": "https://api.x.ai/v1" }],
+            }),
+        )
+        .await
+        .expect("provider config save should succeed");
+        assert_eq!(
+            saved.get("status"),
             Some(&serde_json::json!({
                 "providerId": "xai",
                 "isConfigured": true,
             })),
-            "provider configured through core config should be configured through ACP"
+            "setting a provider up should make it configured"
         );
 
         let configured_read = send_custom(
@@ -280,18 +303,6 @@ fn acp_catalog_and_custom_provider_methods_use_core_provider_store() {
             })),
             "create should invalidate the secret cache before status checks"
         );
-        assert_eq!(
-            created.get("refresh"),
-            Some(&serde_json::json!({
-                "started": [],
-                "skipped": [
-                    {
-                        "providerId": provider_id,
-                        "reason": "does_not_support_refresh",
-                    },
-                ],
-            }))
-        );
 
         let custom_provider_path = Paths::config_dir()
             .join("custom_providers")
@@ -300,6 +311,23 @@ fn acp_catalog_and_custom_provider_methods_use_core_provider_store() {
             custom_provider_path.exists(),
             "custom provider should be saved in Goose's declarative provider store"
         );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&custom_provider_path)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+            std::fs::set_permissions(
+                &custom_provider_path,
+                std::fs::Permissions::from_mode(0o644),
+            )
+            .unwrap();
+        }
         let saved_provider: DeclarativeProviderConfig =
             serde_json::from_str(&std::fs::read_to_string(&custom_provider_path).unwrap())
                 .expect("saved provider should be core-compatible declarative config");
@@ -395,6 +423,18 @@ fn acp_catalog_and_custom_provider_methods_use_core_provider_store() {
         )
         .await
         .expect("custom provider update should succeed");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&custom_provider_path)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
         assert_eq!(
             updated.get("status"),
             Some(&serde_json::json!({
@@ -517,13 +557,6 @@ fn acp_catalog_and_custom_provider_methods_use_core_provider_store() {
         assert_eq!(
             deleted.pointer("/providerId"),
             Some(&serde_json::json!(provider_id))
-        );
-        assert_eq!(
-            deleted.get("refresh"),
-            Some(&serde_json::json!({
-                "started": [],
-                "skipped": [],
-            }))
         );
         assert!(
             !custom_provider_path.exists(),

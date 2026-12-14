@@ -1,7 +1,6 @@
-import { useEffect, useState, useRef, type RefObject } from 'react';
+import { useEffect, useEffectEvent, useState, useRef, type RefObject } from 'react';
 import { IpcRendererEvent } from 'electron';
 import { HashRouter, Routes, Route, useNavigate, useLocation, useSearchParams } from 'react-router';
-import { importNostrSessionFromDeepLink } from './sessionLinks';
 import { ErrorUI } from './components/ErrorBoundary';
 import { ExtensionInstallModal } from './components/ExtensionInstallModal';
 import RecipeParamsModalContainer from './components/RecipeParamsModalContainer';
@@ -16,7 +15,8 @@ import AnnouncementModal from './components/AnnouncementModal';
 import TelemetryConsentPrompt from './components/TelemetryConsentPrompt';
 import OnboardingGuard from './components/onboarding/OnboardingGuard';
 import { createSession } from './sessions';
-import { acpListSessions, acpDeleteSession } from './acp/sessions';
+import { acpListSessions, acpDeleteSession, acpGetSessionListItem } from './acp/sessions';
+import { acpChatSessionStore } from './acp/chatSessionStore';
 
 import { ChatType } from './types/chat';
 import Hub from './components/Hub';
@@ -51,42 +51,13 @@ import { View, ViewOptions } from './utils/navigationUtils';
 
 import { useNavigation } from './hooks/useNavigation';
 import { errorMessage } from './utils/conversionUtils';
-import { getInitialWorkingDir } from './utils/workingDir';
+import { getEffectiveWorkingDir, getInitialWorkingDir } from './utils/workingDir';
 import { usePageViewTracking } from './hooks/useAnalytics';
 import { trackErrorWithContext } from './utils/analytics';
 import { AppEvents } from './constants/events';
 import { registerPlatformEventHandlers } from './utils/platform_events';
 import { reconnectAcpAfterSystemResume } from './acp/acpConnection';
 import { useLiveVoice, type LiveVoiceController } from './liveVoice/useLiveVoice';
-
-// Checks a KeyboardEvent against an Electron accelerator string (e.g. "CommandOrControl+N"),
-// mapping CommandOrControl/Command/Control to the platform-appropriate modifier.
-function matchesAccelerator(event: KeyboardEvent, accelerator: string): boolean {
-  const isMac = window.electron.platform === 'darwin';
-  const parts = accelerator.split('+').map((part) => part.trim().toLowerCase());
-  const keyPart = parts[parts.length - 1];
-  const modifierParts = parts.slice(0, -1);
-
-  const wantsPrimary = modifierParts.some(
-    (part) =>
-      part === 'commandorcontrol' ||
-      part === 'command' ||
-      part === 'cmd' ||
-      part === 'ctrl' ||
-      part === 'control'
-  );
-  const wantsAlt = modifierParts.includes('alt') || modifierParts.includes('option');
-  const wantsShift = modifierParts.includes('shift');
-
-  const primaryPressed = isMac ? event.metaKey : event.ctrlKey;
-  const otherModifierPressed = isMac ? event.ctrlKey : event.metaKey;
-
-  if (primaryPressed !== wantsPrimary || otherModifierPressed) return false;
-  if (event.altKey !== wantsAlt) return false;
-  if (event.shiftKey !== wantsShift) return false;
-
-  return event.key.toLowerCase() === keyPart;
-}
 
 function PageViewTracker() {
   usePageViewTracking();
@@ -138,6 +109,7 @@ export const PairRouteWrapper = ({
   const resumeSessionId = searchParams.get('resumeSessionId') ?? undefined;
   const recipeDeeplinkFromConfig = window.appConfig?.get('recipeDeeplink') as string | undefined;
   const recipeIdFromConfig = window.appConfig?.get('recipeId') as string | undefined;
+  const scheduledJobId = window.appConfig?.get('scheduledJobId') as string | undefined;
   const initialMessage = routeState.initialMessage;
   const noAutoSubmit = routeState.noAutoSubmit;
 
@@ -155,6 +127,7 @@ export const PairRouteWrapper = ({
           const newSession = await createSession(getInitialWorkingDir(), {
             recipeDeeplink: recipeDeeplinkFromConfig,
             recipeId: recipeIdFromConfig,
+            scheduledJobId,
             allExtensions: extensionsList,
           });
           const sessionInitialMessage = resolveSessionInitialMessage(newSession, initialMessage);
@@ -199,6 +172,7 @@ export const PairRouteWrapper = ({
     initialMessage,
     recipeDeeplinkFromConfig,
     recipeIdFromConfig,
+    scheduledJobId,
     resumeSessionId,
     setSearchParams,
     extensionsList,
@@ -254,8 +228,7 @@ const SessionsRoute = () => {
 };
 
 const SchedulesRoute = () => {
-  const navigate = useNavigate();
-  return <SchedulesView onClose={() => navigate('/')} />;
+  return <SchedulesView />;
 };
 
 const RecipesRoute = () => {
@@ -361,8 +334,6 @@ const ExtensionsRoute = () => {
 export function AppInner() {
   const [fatalError, setFatalError] = useState<string | null>(null);
 
-  const nostrImportInFlight = useRef<string | null>(null);
-
   const navigate = useNavigate();
   const location = useLocation();
   const setView = useNavigation();
@@ -455,21 +426,11 @@ export function AppInner() {
     };
   }, []);
 
-  const { addExtension } = useConfig();
-
-  useEffect(() => {
-    try {
-      window.electron.reactReady();
-    } catch (error) {
-      console.error('Error sending reactReady:', error);
-      setFatalError(`React ready notification failed: ${errorMessage(error, 'Unknown error')}`);
-    }
-  }, []);
+  const { addExtension, extensionsList } = useConfig();
 
   useEffect(() => {
     const handleSystemResume = () => reconnectAcpAfterSystemResume();
-    window.electron.on('system-resume', handleSystemResume);
-    return () => window.electron.off('system-resume', handleSystemResume);
+    return window.electron.on('system-resume', handleSystemResume);
   }, []);
 
   useEffect(() => {
@@ -483,83 +444,6 @@ export function AppInner() {
         }
       })
       .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    const handleOpenSharedSession = async (_event: IpcRendererEvent, ...args: unknown[]) => {
-      const link = args[0] as string;
-      window.electron.logInfo('Opening session share link');
-
-      if (!link.startsWith('goose://sessions/nostr')) {
-        toast.error('Unsupported session share link');
-        navigate('/sessions');
-        return;
-      }
-
-      if (nostrImportInFlight.current === link) {
-        window.electron.logInfo('Skipping duplicate Nostr deep link import');
-        return;
-      }
-      nostrImportInFlight.current = link;
-
-      try {
-        await importNostrSessionFromDeepLink(link);
-        navigate('/sessions');
-      } catch (error) {
-        console.error('Unexpected error opening Nostr session share:', error);
-        trackErrorWithContext(error, {
-          component: 'AppInner',
-          action: 'open_nostr_session_share',
-          recoverable: true,
-        });
-        toast.error(`Failed to import Nostr session: ${errorMessage(error, 'Unknown error')}`);
-        navigate('/sessions');
-      } finally {
-        if (nostrImportInFlight.current === link) {
-          nostrImportInFlight.current = null;
-        }
-      }
-    };
-    window.electron.on('open-shared-session', handleOpenSharedSession);
-    return () => {
-      window.electron.off('open-shared-session', handleOpenSharedSession);
-    };
-  }, [navigate]);
-
-  useEffect(() => {
-    let newChatWindowAccelerator: string | null | undefined;
-
-    const loadShortcut = async () => {
-      try {
-        const shortcuts = await window.electron.getSetting('keyboardShortcuts');
-        newChatWindowAccelerator = shortcuts?.newChatWindow;
-      } catch (error) {
-        console.error('Failed to load newChatWindow shortcut setting:', error);
-      }
-    };
-    loadShortcut();
-    // Settings can be changed from the Settings page in the same session, so
-    // re-read on focus rather than only once at mount.
-    window.addEventListener('focus', loadShortcut);
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      // Respect the user's configured shortcut (including disabling it
-      // entirely) instead of hardcoding Cmd/Ctrl+N.
-      if (!newChatWindowAccelerator || !matchesAccelerator(event, newChatWindowAccelerator)) {
-        return;
-      }
-      event.preventDefault();
-      try {
-        window.electron.createChatWindow({ dir: getInitialWorkingDir() });
-      } catch (error) {
-        console.error('Error creating new window:', error);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('focus', loadShortcut);
-    };
   }, []);
 
   // Prevent default drag and drop behavior globally to avoid opening files in new windows
@@ -613,36 +497,32 @@ export function AppInner() {
       console.error('Encountered a fatal error:', errorMessage);
       setFatalError(errorMessage);
     };
-    window.electron.on('fatal-error', handleFatalError);
-    return () => {
-      window.electron.off('fatal-error', handleFatalError);
-    };
+    return window.electron.on('fatal-error', handleFatalError);
   }, []);
 
-  useEffect(() => {
-    const handleSetView = (_event: IpcRendererEvent, ...args: unknown[]) => {
-      const newView = args[0] as View;
-      const section = args[1] as string | undefined;
+  const handleSetView = useEffectEvent((_event: IpcRendererEvent, ...args: unknown[]) => {
+    const newView = args[0] as View;
+    const section = args[1] as string | undefined;
 
-      if (section && newView === 'settings') {
-        navigate(`/settings?section=${section}`);
-      } else {
-        navigate(`/${newView}`);
-      }
-    };
+    if (section && newView === 'settings') {
+      navigate(`/settings?section=${section}`);
+    } else {
+      navigate(`/${newView}`);
+    }
+  });
 
-    window.electron.on('set-view', handleSetView);
-    return () => window.electron.off('set-view', handleSetView);
-  }, [navigate]);
+  const handleNewChat = useEffectEvent(() => {
+    if (location.pathname === '/') return;
 
-  useEffect(() => {
-    const handleNewChat = (_event: IpcRendererEvent, ..._args: unknown[]) => {
-      navigate('/');
-    };
-
-    window.electron.on('new-chat', handleNewChat);
-    return () => window.electron.off('new-chat', handleNewChat);
-  }, [navigate]);
+    const sessionId =
+      location.pathname === '/pair'
+        ? new URLSearchParams(location.search).get('resumeSessionId')
+        : null;
+    const workingDir = sessionId
+      ? acpChatSessionStore.getSnapshot(sessionId)?.session?.working_dir
+      : undefined;
+    navigate('/', { state: { workingDir } });
+  });
 
   useEffect(() => {
     const handleFocusInput = (_event: IpcRendererEvent, ..._args: unknown[]) => {
@@ -651,38 +531,90 @@ export function AppInner() {
         inputField.focus();
       }
     };
-    window.electron.on('focus-input', handleFocusInput);
-    return () => {
-      window.electron.off('focus-input', handleFocusInput);
-    };
+    return window.electron.on('focus-input', handleFocusInput);
   }, []);
 
   // Handle initial message from launcher
   const isProcessingRef = useRef(false);
 
-  useEffect(() => {
-    const handleSetInitialMessage = async (_event: IpcRendererEvent, ...args: unknown[]) => {
-      const initialMessage = args[0] as string;
-      const options = (args[1] as { noAutoSubmit?: boolean } | undefined) || {};
+  const handleSetInitialMessage = useEffectEvent((_event: IpcRendererEvent, ...args: unknown[]) => {
+    const initialMessage = args[0] as string;
+    const options = (args[1] as { noAutoSubmit?: boolean } | undefined) || {};
 
-      if (initialMessage && !isProcessingRef.current) {
-        isProcessingRef.current = true;
-        navigate('/pair', {
-          state: {
-            initialMessage: { msg: initialMessage, images: [] },
-            noAutoSubmit: options.noAutoSubmit,
-          },
-        });
-        setTimeout(() => {
-          isProcessingRef.current = false;
-        }, 1000);
-      }
-    };
-    window.electron.on('set-initial-message', handleSetInitialMessage);
+    if (initialMessage && !isProcessingRef.current) {
+      isProcessingRef.current = true;
+      navigate('/pair', {
+        state: {
+          initialMessage: { msg: initialMessage, images: [] },
+          noAutoSubmit: options.noAutoSubmit,
+        },
+      });
+      setTimeout(() => {
+        isProcessingRef.current = false;
+      }, 1000);
+    }
+  });
+
+  useEffect(() => {
+    const unsubscribeSetView = window.electron.on('set-view', (...args) => handleSetView(...args));
+    const unsubscribeNewChat = window.electron.on('new-chat', () => handleNewChat());
+    const unsubscribeInitialMessage = window.electron.on('set-initial-message', (...args) =>
+      handleSetInitialMessage(...args)
+    );
     return () => {
-      window.electron.off('set-initial-message', handleSetInitialMessage);
+      unsubscribeSetView();
+      unsubscribeNewChat();
+      unsubscribeInitialMessage();
     };
-  }, [navigate]);
+  }, []);
+
+  useEffect(() => {
+    return window.electron.onStartRecipe(async (payload) => {
+      try {
+        const sessionId =
+          location.pathname === '/pair'
+            ? new URLSearchParams(location.search).get('resumeSessionId')
+            : null;
+        const workingDir = sessionId
+          ? (acpChatSessionStore.getSnapshot(sessionId)?.session?.working_dir ??
+            (await acpGetSessionListItem(sessionId)).workingDir)
+          : await getEffectiveWorkingDir();
+        const newSession = await createSession(workingDir, {
+          ...payload,
+          allExtensions: extensionsList,
+        });
+        window.dispatchEvent(
+          new CustomEvent(AppEvents.ADD_ACTIVE_SESSION, {
+            detail: {
+              sessionId: newSession.id,
+              initialMessage: resolveSessionInitialMessage(newSession),
+            },
+          })
+        );
+        navigate(`/pair?${new URLSearchParams({ resumeSessionId: newSession.id })}`);
+      } catch (error) {
+        if (isRecipeParamsCancelled(error)) {
+          navigate('/');
+          return;
+        }
+        if (isRecipeDeclined(error)) return;
+        if (isRecipeParameterScopesUnsupported(error)) {
+          toast.error(errorMessage(error));
+          return;
+        }
+        console.error('Failed to start recipe from deep link:', error);
+      }
+    });
+  }, [extensionsList, location.pathname, location.search, navigate]);
+
+  useEffect(() => {
+    try {
+      window.electron.reactReady();
+    } catch (error) {
+      console.error('Error sending reactReady:', error);
+      setFatalError(`React ready notification failed: ${errorMessage(error, 'Unknown error')}`);
+    }
+  }, []);
 
   // Register platform event handlers for app lifecycle management
   useEffect(() => {

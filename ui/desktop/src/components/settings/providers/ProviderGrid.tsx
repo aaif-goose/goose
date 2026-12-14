@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useCallback, useState } from 'react';
+import React, { memo, useEffect, useMemo, useCallback, useState } from 'react';
 import { ProviderCard } from './subcomponents/ProviderCard';
 import CardContainer from './subcomponents/CardContainer';
 import ProviderConfigurationModal from './modal/ProviderConfigurationModal';
@@ -7,7 +7,9 @@ import type { ProviderDetails, UpdateCustomProviderRequest } from '../../../type
 import {
   acpCreateCustomProviderFromRequest,
   acpGetCustomProvider,
+  acpGetProviderDetails,
   acpDeleteCustomProvider,
+  acpListCatalogProviderDetails,
   acpUpdateCustomProviderFromRequest,
 } from '../../../acp/providers';
 import { Plus, Search } from 'lucide-react';
@@ -23,10 +25,6 @@ const i18n = defineMessages({
   addProvider: {
     id: 'providerGrid.addProvider',
     defaultMessage: 'Add Provider',
-  },
-  fromTemplateOrManual: {
-    id: 'providerGrid.fromTemplateOrManual',
-    defaultMessage: 'From template or manual setup',
   },
   editProvider: {
     id: 'providerGrid.editProvider',
@@ -80,9 +78,6 @@ const CustomProviderCard = memo(function CustomProviderCard({ onClick }: { onCli
           <Plus className="w-8 h-8 text-gray-400 mb-2" />
           <div className="text-sm text-gray-600 dark:text-gray-400 text-center">
             <div className="font-medium">{intl.formatMessage(i18n.addProvider)}</div>
-            <div className="text-xs text-gray-500 mt-1">
-              {intl.formatMessage(i18n.fromTemplateOrManual)}
-            </div>
           </div>
         </div>
       }
@@ -97,16 +92,15 @@ function ProviderCards({
   isOnboarding,
   refreshProviders,
   setView,
-  onModelSelected,
 }: {
   providers: ProviderDetails[];
   isOnboarding: boolean;
-  refreshProviders?: () => void;
-  setView?: (view: View) => void;
-  onModelSelected?: (model?: string) => void;
+  refreshProviders: () => void;
+  setView: (view: View) => void;
 }) {
   const intl = useIntl();
   const [searchQuery, setSearchQuery] = useState('');
+  const [catalogProviders, setCatalogProviders] = useState<ProviderDetails[]>([]);
   const [configuringProvider, setConfiguringProvider] = useState<ProviderDetails | null>(null);
   const [showCustomProviderModal, setShowCustomProviderModal] = useState(false);
   const [showSwitchModelModal, setShowSwitchModelModal] = useState(false);
@@ -119,6 +113,10 @@ function ProviderCards({
     isEditable: boolean;
     providerType: string;
   } | null>(null);
+
+  useEffect(() => {
+    acpListCatalogProviderDetails().then(setCatalogProviders);
+  }, []);
 
   const handleProviderLaunchWithModelSelection = useCallback((provider: ProviderDetails) => {
     setSwitchModelProvider(provider.name);
@@ -153,6 +151,8 @@ function ProviderCards({
 
           setShowCustomProviderModal(true);
         }
+      } else if (provider.provider_type === 'Catalog') {
+        openModal(await acpGetProviderDetails(provider.name));
       } else {
         openModal(provider);
       }
@@ -168,9 +168,7 @@ function ProviderCards({
       const providerId = editingProvider.id;
       setShowCustomProviderModal(false);
       setEditingProvider(null);
-      if (refreshProviders) {
-        refreshProviders();
-      }
+      refreshProviders();
       setSwitchModelProvider(providerId);
       setShowSwitchModelModal(true);
     },
@@ -184,9 +182,7 @@ function ProviderCards({
     setShowCustomProviderModal(false);
     setEditingProvider(null);
     setIsActiveProvider(false);
-    if (refreshProviders) {
-      refreshProviders();
-    }
+    refreshProviders();
   }, [editingProvider, refreshProviders]);
 
   const handleCloseModal = useCallback(() => {
@@ -197,17 +193,13 @@ function ProviderCards({
 
   const onCloseProviderConfig = useCallback(() => {
     setConfiguringProvider(null);
-    if (refreshProviders) {
-      refreshProviders();
-    }
+    refreshProviders();
   }, [refreshProviders]);
 
   const onProviderConfigured = useCallback(
     async (provider: ProviderDetails) => {
       setConfiguringProvider(null);
-      if (refreshProviders) {
-        await refreshProviders();
-      }
+      await refreshProviders();
       setSwitchModelProvider(provider.name);
       setShowSwitchModelModal(true);
     },
@@ -221,9 +213,7 @@ function ProviderCards({
   const handleSetView = useCallback(
     (view: View) => {
       setShowSwitchModelModal(false);
-      if (setView) {
-        setView(view);
-      }
+      setView(view);
     },
     [setView]
   );
@@ -233,9 +223,7 @@ function ProviderCards({
       const result = await acpCreateCustomProviderFromRequest(data);
       const providerId = result.provider_name;
       setShowCustomProviderModal(false);
-      if (refreshProviders) {
-        await refreshProviders();
-      }
+      await refreshProviders();
       setSwitchModelProvider(providerId);
       setShowSwitchModelModal(true);
     },
@@ -252,13 +240,17 @@ function ProviderCards({
         Number(b.is_configured) - Number(a.is_configured) ||
         a.metadata.display_name.localeCompare(b.metadata.display_name)
     );
+    const listed = new Set(providersArray.map((provider) => provider.name));
     const filteredProviders = query
-      ? sortedProviders.filter(
+      ? [
+          ...sortedProviders,
+          ...catalogProviders.filter((provider) => !listed.has(provider.name)),
+        ].filter(
           (provider) =>
             provider.metadata.display_name.toLowerCase().includes(query) ||
             provider.metadata.description.toLowerCase().includes(query)
         )
-      : sortedProviders;
+      : sortedProviders.filter((provider) => provider.featured || provider.is_configured);
     const cards = filteredProviders.map((provider) => (
       <ProviderCard
         key={provider.name}
@@ -276,6 +268,7 @@ function ProviderCards({
     return cards;
   }, [
     providers,
+    catalogProviders,
     query,
     isOnboarding,
     configureProviderViaModal,
@@ -295,7 +288,7 @@ function ProviderCards({
     api_key: '',
     models: editingProvider.config.models ?? [],
     supports_streaming: editingProvider.config.supportsStreaming ?? true,
-    requires_auth: editingProvider.config.requiresAuth ?? true,
+    requires_auth: editingProvider.config.requiresAuth,
     headers: editingProvider.config.headers ?? undefined,
     catalog_provider_id: editingProvider.config.catalogProviderId ?? undefined,
     toolshim: editingProvider.config.toolshim,
@@ -348,6 +341,10 @@ function ProviderCards({
       {configuringProvider && (
         <ProviderConfigurationModal
           provider={configuringProvider}
+          removable={
+            configuringProvider.provider_type === 'Catalog' &&
+            providers.some((provider) => provider.name === configuringProvider.name)
+          }
           onClose={onCloseProviderConfig}
           onConfigured={onProviderConfigured}
         />
@@ -357,7 +354,6 @@ function ProviderCards({
           sessionId={null}
           onClose={onCloseSwitchModelModal}
           setView={handleSetView}
-          onModelSelected={onModelSelected}
           initialProvider={switchModelProvider}
           titleOverride={intl.formatMessage(i18n.chooseModel)}
         />
@@ -371,13 +367,11 @@ export default function ProviderGrid({
   isOnboarding,
   refreshProviders,
   setView,
-  onModelSelected,
 }: {
   providers: ProviderDetails[];
   isOnboarding: boolean;
-  refreshProviders?: () => void;
-  setView?: (view: View) => void;
-  onModelSelected?: (model?: string) => void;
+  refreshProviders: () => void;
+  setView: (view: View) => void;
 }) {
   return (
     <ProviderCards
@@ -385,7 +379,6 @@ export default function ProviderGrid({
       isOnboarding={isOnboarding}
       refreshProviders={refreshProviders}
       setView={setView}
-      onModelSelected={onModelSelected}
     />
   );
 }

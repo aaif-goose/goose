@@ -67,12 +67,16 @@ const splitDirPath = (dir: string): { name: string; parent: string } => {
   return { name, parent };
 };
 
-const DirNameLabel: React.FC<{ dir: string }> = ({ dir }) => {
+const DirNameLabel: React.FC<{ dir: string; showFullPath: boolean }> = ({ dir, showFullPath }) => {
   const { name, parent } = splitDirPath(dir);
   return (
     <div className="flex flex-col min-w-0 flex-1">
       <span className="truncate text-sm text-text-primary">{name}</span>
-      {parent && <span className="truncate text-xs text-text-secondary/70">{parent}</span>}
+      {showFullPath ? (
+        <span className="break-all text-xs text-text-secondary/70">{dir}</span>
+      ) : (
+        parent && <span className="truncate text-xs text-text-secondary/70">{parent}</span>
+      )}
     </div>
   );
 };
@@ -81,9 +85,7 @@ interface DirSwitcherProps {
   className: string;
   sessionId: string | undefined;
   workingDir: string;
-  onWorkingDirChange?: (newDir: string) => Promise<void> | void;
-  onRestartStart?: () => void;
-  onRestartEnd?: () => void;
+  onWorkingDirChange: (newDir: string) => Promise<void> | void;
 }
 
 export const DirSwitcher: React.FC<DirSwitcherProps> = ({
@@ -91,8 +93,6 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
   sessionId,
   workingDir,
   onWorkingDirChange,
-  onRestartStart,
-  onRestartEnd,
 }) => {
   const intl = useIntl();
   const [isTooltipOpen, setIsTooltipOpen] = useState(false);
@@ -129,19 +129,15 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
 
   const applyDirectoryChange = async (newDir: string) => {
     if (sessionId) {
-      onRestartStart?.();
-
       try {
-        await onWorkingDirChange?.(newDir);
+        await onWorkingDirChange(newDir);
       } catch (error) {
         console.error('[DirSwitcher] Failed to update working directory:', error);
         toast.error(intl.formatMessage(i18n.failedToUpdateWorkingDir));
         return;
-      } finally {
-        onRestartEnd?.();
       }
     } else {
-      await onWorkingDirChange?.(newDir);
+      await onWorkingDirChange(newDir);
     }
 
     // Only record the directory after the backend confirmed the change, so a
@@ -234,7 +230,7 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
               onSelect={() => void window.electron.openDirectoryInExplorer(workingDir)}
             >
               <FolderOpen className="mr-2 h-4 w-4 flex-shrink-0" />
-              <DirNameLabel dir={workingDir} />
+              <DirNameLabel dir={workingDir} showFullPath={true} />
               <Check className="ml-auto h-4 w-4 flex-shrink-0" />
             </DropdownMenuItem>
 
@@ -272,7 +268,7 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
                   onSelect={() => void handleSelectDirectory(dir)}
                 >
                   <GitBranch className="mr-2 h-4 w-4 flex-shrink-0" />
-                  <DirNameLabel dir={dir} />
+                  <DirNameLabel dir={dir} showFullPath={false} />
                 </DropdownMenuItem>
               ))
             ) : (
@@ -292,7 +288,7 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
                     onSelect={() => void handleSelectDirectory(dir)}
                   >
                     <FolderDot className="mr-2 h-4 w-4 flex-shrink-0" />
-                    <DirNameLabel dir={dir} />
+                    <DirNameLabel dir={dir} showFullPath={false} />
                   </DropdownMenuItem>
                 ))}
               </>
@@ -311,7 +307,11 @@ export const DirSwitcher: React.FC<DirSwitcherProps> = ({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <TooltipContent side="top">{workingDir}</TooltipContent>
+        {/* A top padding taller than any window leaves no room above: Radix never flips
+            the hint up over the prompt, but still shifts it to stay inside the window. */}
+        <TooltipContent side="bottom" collisionPadding={{ top: 10000 }}>
+          {workingDir}
+        </TooltipContent>
       </Tooltip>
     </TooltipProvider>
   );

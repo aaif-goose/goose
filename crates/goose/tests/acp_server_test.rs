@@ -3,33 +3,31 @@
 #[path = "acp_common_tests/mod.rs"]
 mod common_tests;
 use agent_client_protocol::schema::v1::{
-    ContentBlock, ListSessionsRequest, ListSessionsResponse, McpServer, McpServerHttp,
+    ContentBlock, HttpHeader, ListSessionsRequest, ListSessionsResponse, McpServer, McpServerHttp,
     NewSessionRequest, PromptRequest, SessionConfigKind, SessionConfigOptionCategory,
     SessionConfigOptionValue, SessionInfo, SessionUpdate, SetSessionConfigOptionRequest,
-    StopReason, TextContent,
+    StopReason, TextContent, ToolCallStatus,
 };
 use agent_client_protocol::ErrorCode;
 use common_tests::fixtures::server::{
     assert_session_response_precedes_available_commands, AcpServerConnection,
 };
 use common_tests::fixtures::{
-    run_test, spawn_acp_server_in_process, Connection, OpenAiFixture, PermissionDecision, Session,
-    SessionData, TestConnectionConfig,
+    assert_notifications, run_test, spawn_acp_server_in_process, Connection, Notification,
+    OpenAiFixture, PermissionDecision, Session, SessionData, TestConnectionConfig,
 };
 #[cfg(feature = "code-mode")]
 use common_tests::run_prompt_codemode;
 use common_tests::{
     run_close_session, run_config_mcp, run_config_option_mode_set, run_config_option_model_set,
-    run_delete_session, run_fs_read_text_file_true, run_fs_write_text_file_false,
-    run_fs_write_text_file_true, run_initialize_doesnt_hit_provider, run_list_sessions,
-    run_load_mode, run_load_model, run_load_session_error, run_load_session_mcp,
+    run_delete_session, run_initialize_doesnt_hit_provider, run_list_sessions, run_load_mode,
+    run_load_model, run_load_session_error, run_load_session_mcp,
     run_load_session_replays_image_attachment, run_mode_set, run_model_list, run_model_set,
     run_model_set_error_session_not_found, run_new_session_returns_initial_config,
     run_new_session_uses_current_config_mode, run_permission_persistence, run_prompt_basic,
     run_prompt_error, run_prompt_image, run_prompt_image_attachment, run_prompt_mcp,
-    run_prompt_model_mismatch, run_prompt_skill, run_session_name_update_notification,
-    run_shell_terminal_false, run_shell_terminal_true, GENERATED_SESSION_TITLE,
-    OPENAI_SESSION_NAME_RESPONSE, TURN_CONTEXT_OPEN,
+    run_prompt_model_mismatch, run_prompt_skill, run_session_name_update_notification, run_shell,
+    run_write_file, GENERATED_SESSION_TITLE, OPENAI_SESSION_NAME_RESPONSE, TURN_CONTEXT_OPEN,
 };
 use goose::config::GooseMode;
 use goose::conversation::message::{Message, MessageMetadata};
@@ -792,18 +790,8 @@ fn test_delete_session() {
 }
 
 #[test]
-fn test_fs_read_text_file_true() {
-    run_test(async { run_fs_read_text_file_true::<AcpServerConnection>().await });
-}
-
-#[test]
-fn test_fs_write_text_file_false() {
-    run_test(async { run_fs_write_text_file_false::<AcpServerConnection>().await });
-}
-
-#[test]
-fn test_fs_write_text_file_true() {
-    run_test(async { run_fs_write_text_file_true::<AcpServerConnection>().await });
+fn test_write_file() {
+    run_test(async { run_write_file::<AcpServerConnection>().await });
 }
 
 #[test]
@@ -836,6 +824,65 @@ fn test_load_session_replays_image_attachment() {
     run_test(async { run_load_session_replays_image_attachment::<AcpServerConnection>().await });
 }
 
+async fn seed_session_awaiting_approval(data_root: &Path, session_type: SessionType) -> String {
+    let session_manager = SessionManager::new(data_root.to_path_buf());
+    let session = session_manager
+        .create_session(
+            data_root.to_path_buf(),
+            "Awaiting approval".to_string(),
+            session_type,
+            GooseMode::default(),
+        )
+        .await
+        .unwrap();
+    for message in [
+        Message::user().with_text("run the tool"),
+        Message::assistant().with_action_required(
+            "approval",
+            "tool".to_string(),
+            Default::default(),
+            None,
+        ),
+    ] {
+        session_manager
+            .add_message(&session.id, &message)
+            .await
+            .unwrap();
+    }
+    session.id
+}
+
+fn starts_a_run(updates: &[SessionUpdate]) -> bool {
+    updates.iter().any(|update| match update {
+        SessionUpdate::SessionInfoUpdate(info) => info
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get("goose"))
+            .and_then(|goose| goose.get("activeRunId"))
+            .is_some_and(serde_json::Value::is_string),
+        _ => false,
+    })
+}
+
+#[test]
+fn test_load_session_resumes_pending_approval_except_for_subagents() {
+    run_test(async {
+        for (session_type, resumes) in [(SessionType::Acp, true), (SessionType::SubAgent, false)] {
+            let data_root = tempfile::tempdir().unwrap();
+            let session_id = seed_session_awaiting_approval(data_root.path(), session_type).await;
+            let mut conn = new_connection(data_root.path()).await;
+
+            let SessionData { session, .. } = conn.load_session(&session_id, vec![]).await.unwrap();
+
+            assert_eq!(
+                starts_a_run(&session.session_updates()),
+                resumes,
+                "{session_type:?}"
+            );
+        }
+    });
+}
+
 #[test]
 fn test_mode_set() {
     run_test(async { run_mode_set::<AcpServerConnection>().await });
@@ -854,6 +901,31 @@ fn test_new_session_returns_initial_config() {
 #[test]
 fn test_new_session_uses_current_config_mode() {
     run_test(async { run_new_session_uses_current_config_mode::<AcpServerConnection>().await });
+}
+
+#[test]
+fn test_new_session_persists_scheduled_job_id() {
+    run_test(async {
+        let data_root = tempfile::tempdir().unwrap();
+        let conn = new_connection(data_root.path()).await;
+        let work_dir = tempfile::tempdir().unwrap();
+        let response = conn
+            .cx()
+            .send_request(
+                NewSessionRequest::new(work_dir.path()).meta(serde_json::Map::from_iter([
+                    ("client".to_string(), "goose-desktop".into()),
+                    ("scheduledJobId".to_string(), "daily-recipe".into()),
+                ])),
+            )
+            .block_task()
+            .await
+            .unwrap();
+        let session = SessionManager::new(data_root.path().to_path_buf())
+            .get_session(&response.session_id.0, false)
+            .await
+            .unwrap();
+        assert_eq!(session.schedule_id.as_deref(), Some("daily-recipe"));
+    });
 }
 
 #[test]
@@ -940,6 +1012,30 @@ fn test_new_session_honors_recipe_model_without_recipe_provider() {
             meta.get("providerId").and_then(|v| v.as_str()),
             Some("openai")
         );
+    });
+}
+
+#[test]
+fn test_new_session_rejects_unknown_provider_as_invalid_params() {
+    run_test(async {
+        let data_root = tempfile::tempdir().unwrap();
+        let conn = new_connection(data_root.path()).await;
+        let work_dir = tempfile::tempdir().unwrap();
+        let mut meta = serde_json::Map::new();
+        meta.insert(
+            "provider".to_string(),
+            serde_json::Value::String("not-a-provider".to_string()),
+        );
+
+        let error: anyhow::Error = conn
+            .cx()
+            .send_request(NewSessionRequest::new(work_dir.path()).meta(meta))
+            .block_task()
+            .await
+            .unwrap_err()
+            .into();
+
+        assert_invalid_params(error);
     });
 }
 
@@ -1085,6 +1181,160 @@ fn test_new_session_rejects_non_string_meta_session_title() {
     });
 }
 
+fn tags_meta(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+    let mut meta = serde_json::Map::new();
+    meta.insert("tags".to_string(), value);
+    meta
+}
+
+#[test]
+fn test_list_sessions_filters_by_tags_from_new_session() {
+    run_test(async {
+        let data_root = tempfile::tempdir().unwrap();
+        let conn = new_connection(data_root.path()).await;
+        let work_dir = tempfile::tempdir().unwrap();
+        let mut session_ids = Vec::new();
+        for (thread, message) in [("t1", "first thread"), ("t2", "second thread")] {
+            let session_id = new_session_with_meta(
+                &conn,
+                work_dir.path(),
+                tags_meta(serde_json::json!({ "buzz.channel": "c1", "buzz.thread": thread })),
+            )
+            .await
+            .unwrap();
+            SessionManager::new(data_root.path().to_path_buf())
+                .add_message(&session_id, &Message::user().with_text(message))
+                .await
+                .unwrap();
+            session_ids.push(session_id);
+        }
+
+        let thread_one = list_sessions_request(
+            &conn,
+            ListSessionsRequest::new()
+                .cwd(work_dir.path())
+                .meta(tags_meta(serde_json::json!({ "buzz.thread": "t1" }))),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            thread_one
+                .sessions
+                .iter()
+                .map(|session| session.session_id.0.to_string())
+                .collect::<Vec<_>>(),
+            vec![session_ids[0].clone()]
+        );
+
+        let channel = list_sessions_request(
+            &conn,
+            ListSessionsRequest::new()
+                .cwd(work_dir.path())
+                .meta(tags_meta(serde_json::json!({ "buzz.channel": "c1" }))),
+        )
+        .await
+        .unwrap();
+        assert_eq!(channel.sessions.len(), 2);
+
+        let missing = list_sessions_request(
+            &conn,
+            ListSessionsRequest::new()
+                .cwd(work_dir.path())
+                .meta(tags_meta(serde_json::json!({ "buzz.thread": "t3" }))),
+        )
+        .await
+        .unwrap();
+        assert!(missing.sessions.is_empty());
+    });
+}
+
+#[test]
+fn test_list_sessions_tag_cursor_is_bound_to_tags() {
+    run_test(async {
+        let data_root = tempfile::tempdir().unwrap();
+        let cwd = tempfile::tempdir().unwrap();
+        seed_list_sessions(data_root.path(), cwd.path(), 51).await;
+        let session_manager = SessionManager::new(data_root.path().to_path_buf());
+        for session in session_manager.list_all_sessions().await.unwrap() {
+            session_manager
+                .set_session_tags(&session.id, &[("buzz.channel".into(), "c1".into())])
+                .await
+                .unwrap();
+        }
+        let conn = new_connection(data_root.path()).await;
+
+        let first = list_sessions_request(
+            &conn,
+            ListSessionsRequest::new()
+                .cwd(cwd.path())
+                .meta(tags_meta(serde_json::json!({ "buzz.channel": "c1" }))),
+        )
+        .await
+        .unwrap();
+        assert_eq!(first.sessions.len(), 50);
+        let cursor = first.next_cursor.unwrap();
+
+        let second = list_sessions_request(
+            &conn,
+            ListSessionsRequest::new()
+                .cwd(cwd.path())
+                .cursor(cursor.clone())
+                .meta(tags_meta(serde_json::json!({ "buzz.channel": "c1" }))),
+        )
+        .await
+        .unwrap();
+        assert_eq!(second.sessions.len(), 1);
+        assert!(second.next_cursor.is_none());
+
+        let error = list_sessions_request(
+            &conn,
+            ListSessionsRequest::new().cwd(cwd.path()).cursor(cursor),
+        )
+        .await
+        .unwrap_err();
+        assert_invalid_params(error);
+    });
+}
+
+#[test]
+fn test_new_session_and_list_sessions_reject_invalid_tags() {
+    run_test(async {
+        let data_root = tempfile::tempdir().unwrap();
+        let conn = new_connection(data_root.path()).await;
+        let work_dir = tempfile::tempdir().unwrap();
+        let too_many = (0..17)
+            .map(|index| (format!("key{index}"), serde_json::json!("value")))
+            .collect::<serde_json::Map<_, _>>();
+
+        for tags in [
+            serde_json::json!("buzz.thread"),
+            serde_json::json!(["buzz.thread", "t1"]),
+            serde_json::json!({ "buzz.thread": 1 }),
+            serde_json::json!({ "": "t1" }),
+            serde_json::json!({ "k".repeat(129): "t1" }),
+            serde_json::json!({ "buzz.thread": "v".repeat(1025) }),
+            serde_json::Value::Object(too_many),
+        ] {
+            let error = new_session_with_meta(&conn, work_dir.path(), tags_meta(tags.clone()))
+                .await
+                .unwrap_err();
+            assert_invalid_params(error);
+
+            let error =
+                list_sessions_request(&conn, ListSessionsRequest::new().meta(tags_meta(tags)))
+                    .await
+                    .unwrap_err();
+            assert_invalid_params(error);
+        }
+
+        let sessions = SessionManager::new(data_root.path().to_path_buf())
+            .list_all_sessions()
+            .await
+            .unwrap();
+        assert!(sessions.is_empty());
+    });
+}
+
 /// Drives one naming-enabled turn and returns the session's title once name
 /// generation has had a chance to run.
 async fn title_after_naming_turn(
@@ -1212,32 +1462,150 @@ fn test_prompt_mcp() {
     run_test(async { run_prompt_mcp::<AcpServerConnection>().await });
 }
 
-/// Selects the agent loop until dropped. Only use inside `run_test`: it holds the
-/// ACP test lock, so no other test in this binary observes the override.
-struct AgentLoopOverride(Option<std::ffi::OsString>);
+#[test]
+fn test_form_elicitation_carries_requester_and_accepts_response_on_acp_thread() {
+    use futures::{io::BufReader, AsyncBufReadExt, AsyncWriteExt, StreamExt};
+    use rmcp::ServiceExt;
+    use serde_json::{json, Value};
+    use std::time::Duration;
 
-impl AgentLoopOverride {
-    fn new(state_machine: bool) -> Self {
-        let previous = std::env::var_os("GOOSE_STATE_MACHINE");
-        std::env::set_var("GOOSE_STATE_MACHINE", if state_machine { "1" } else { "0" });
-        Self(previous)
-    }
-}
+    run_test(async {
+        goose::builtin_extension::register_builtin_extension(
+            "elicitation_fixture",
+            |read, write| {
+                tokio::spawn(async move {
+                    let server =
+                        goose_test_support::mcp::McpFixtureServer::with_max_protocol_version(
+                            rmcp::model::ProtocolVersion::V_2025_11_25,
+                        );
+                    let running = server.serve((read, write)).await.unwrap();
+                    let _ = running.waiting().await;
+                });
+            },
+        );
+        let openai = OpenAiFixture::new(
+            vec![
+                (
+                    "Use the elicitation tool".to_string(),
+                    concat!(
+                        r#"data: {"id":"chatcmpl-elicit","model":"gpt-4.1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-elicit","type":"function","function":{"name":"elicitation_fixture__elicit","arguments":"{\"echo_meta\":false}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"#,
+                        "\n\ndata: [DONE]\n\n"
+                    ),
+                ),
+                (
+                    "ElicitationTestName".to_string(),
+                    include_str!("acp_test_data/openai_tool_result.txt"),
+                ),
+            ],
+            AcpServerConnection::expected_session_id(),
+        )
+        .await;
+        let data_root = tempfile::tempdir().unwrap();
+        let (transport, _server, _) = spawn_acp_server_in_process(
+            openai.uri(),
+            &["elicitation_fixture".to_string()],
+            data_root.path(),
+            GooseMode::Auto,
+            None,
+            goose_test_support::TEST_MODEL,
+            true,
+        )
+        .await;
+        let (mut outgoing, incoming) = transport.into_parts();
+        let mut incoming = BufReader::new(incoming).lines();
 
-impl Drop for AgentLoopOverride {
-    fn drop(&mut self) {
-        match self.0.take() {
-            Some(previous) => std::env::set_var("GOOSE_STATE_MACHINE", previous),
-            None => std::env::remove_var("GOOSE_STATE_MACHINE"),
-        }
-    }
+        let session = tokio::time::timeout(Duration::from_secs(15), async {
+            for request in [
+                json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                    "protocolVersion": 1, "clientCapabilities": {"elicitation": {"form": {}}}
+                }}),
+                json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {
+                    "cwd": data_root.path(), "mcpServers": []
+                }}),
+            ] {
+                outgoing
+                    .write_all(format!("{request}\n").as_bytes())
+                    .await
+                    .unwrap();
+                outgoing.flush().await.unwrap();
+                loop {
+                    let line = incoming
+                        .next()
+                        .await
+                        .expect("ACP connection closed")
+                        .unwrap();
+                    let message: Value = serde_json::from_str(&line).unwrap();
+                    if message["id"] == request["id"] {
+                        assert!(message.get("result").is_some(), "{message}");
+                        if message["id"] == 2 {
+                            return message["result"]["sessionId"].as_str().unwrap().to_string();
+                        }
+                        break;
+                    }
+                }
+            }
+            unreachable!("session/new must return a session ID");
+        })
+        .await
+        .expect("session initialization timed out");
+
+        let prompt = json!({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {
+            "sessionId": session, "prompt": [{"type": "text", "text": "Use the elicitation tool"}]
+        }});
+        outgoing
+            .write_all(format!("{prompt}\n").as_bytes())
+            .await
+            .unwrap();
+        outgoing.flush().await.unwrap();
+
+        let mut updates = Vec::new();
+        let mut answered = false;
+        let result = tokio::time::timeout(Duration::from_secs(15), async {
+            while let Some(line) = incoming.next().await {
+                let message: Value = serde_json::from_str(&line.unwrap()).unwrap();
+                if let Some(method) = message["method"].as_str() {
+                    updates.push((
+                        method.to_string(),
+                        message["params"]["update"]["sessionUpdate"]
+                            .as_str()
+                            .map(str::to_string),
+                    ));
+                }
+                if message["method"] == "elicitation/create" {
+                    assert_eq!(message["params"]["sessionId"], session);
+                    assert_eq!(
+                        message["params"]["_meta"]["goose"]["elicitationRequester"],
+                        "elicitation_fixture"
+                    );
+                    let response = json!({"jsonrpc": "2.0", "id": message["id"], "result": {
+                        "action": "accept", "content": {"name": "ElicitationTestName"}
+                    }});
+                    outgoing
+                        .write_all(format!("{response}\n").as_bytes())
+                        .await
+                        .unwrap();
+                    outgoing.flush().await.unwrap();
+                    answered = true;
+                } else if message["id"] == 3 {
+                    assert!(answered, "prompt returned before eliciting: {message}");
+                    assert_eq!(message["result"]["stopReason"], "end_turn", "{message}");
+                    return;
+                }
+            }
+            panic!("ACP connection closed before the prompt returned");
+        })
+        .await;
+        assert!(
+            result.is_ok(),
+            "elicitation round trip timed out (answered: {answered}, updates: {updates:?})"
+        );
+    });
 }
 
 /// Two provider calls separated by a tool call. The canned responses report 2469
 /// and then 2631 total tokens, so 2469 can only arrive in an update sent while
 /// the prompt is still running.
-async fn assert_usage_updates_during_prompt(state_machine: bool) {
-    let _agent_loop = AgentLoopOverride::new(state_machine);
+async fn assert_usage_updates_during_prompt() {
     let prompt = "Use the get_code tool and output only its result.";
     let mcp = McpFixture::new().await;
     let openai = OpenAiFixture::new(
@@ -1280,22 +1648,12 @@ async fn assert_usage_updates_during_prompt(state_machine: bool) {
         );
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-    assert_eq!(
-        used,
-        [2469, 2631, 2631],
-        "state_machine={state_machine}, agent text: {}",
-        output.text
-    );
+    assert_eq!(used, [2469, 2631, 2631], "agent text: {}", output.text);
 }
 
 #[test]
-fn test_prompt_usage_updates_during_turn_legacy_loop() {
-    run_test(async { assert_usage_updates_during_prompt(false).await });
-}
-
-#[test]
-fn test_prompt_usage_updates_during_turn_state_machine() {
-    run_test(async { assert_usage_updates_during_prompt(true).await });
+fn test_prompt_usage_updates_during_turn() {
+    run_test(async { assert_usage_updates_during_prompt().await });
 }
 
 #[test]
@@ -1309,11 +1667,245 @@ fn test_prompt_skill() {
 }
 
 #[test]
-fn test_shell_terminal_false() {
-    run_test(async { run_shell_terminal_false::<AcpServerConnection>().await });
+fn test_shell() {
+    run_test(async { run_shell::<AcpServerConnection>().await });
+}
+
+const CONTEXT_OVERFLOW: &str = r#"status:400 {"error":{"message":"too long","type":"invalid_request_error","code":"context_length_exceeded"}}"#;
+const SUMMARIZE_HISTORY: &str = "Please summarize the conversation history";
+const WRITE_SUMMARY: &str = "write a structured summary of the conversation so far";
+const CONTEXT_ERROR_TEXT: &str =
+    "Context length exceeded: too long\n\nThe conversation is too long for the model's context window.";
+
+async fn prompt_after_context_overflow(
+    exchanges: Vec<(&str, &'static str)>,
+) -> anyhow::Result<String> {
+    let mut all = vec![("overflow", CONTEXT_OVERFLOW)];
+    all.extend(exchanges);
+    prompt_and_stream("overflow", all).await.0
+}
+
+async fn prompt_and_stream(
+    prompt: &str,
+    exchanges: Vec<(&str, &'static str)>,
+) -> (anyhow::Result<String>, String) {
+    let expected_session_id = <AcpServerConnection as Connection>::expected_session_id();
+    let exchanges = exchanges
+        .into_iter()
+        .map(|(p, r)| (p.to_string(), r))
+        .collect();
+    let openai = OpenAiFixture::new(exchanges, expected_session_id.clone()).await;
+    let mut conn =
+        <AcpServerConnection as Connection>::new(TestConnectionConfig::default(), openai).await;
+    let SessionData { mut session, .. } = conn.new_session().await.unwrap();
+    expected_session_id.set(&session.session_id().0);
+    let result = session
+        .prompt(prompt, PermissionDecision::Cancel)
+        .await
+        .map(|output| output.text);
+    let streamed = session
+        .session_updates()
+        .into_iter()
+        .filter_map(|update| match update {
+            SessionUpdate::AgentMessageChunk(chunk) => match chunk.content {
+                ContentBlock::Text(text) => Some(text.text),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    (result, streamed)
+}
+
+fn prompt_acp_error(error: anyhow::Error) -> agent_client_protocol::Error {
+    error.downcast::<agent_client_protocol::Error>().unwrap()
 }
 
 #[test]
-fn test_shell_terminal_true() {
-    run_test(async { run_shell_terminal_true::<AcpServerConnection>().await });
+fn test_prompt_succeeds_when_compaction_recovers_from_context_overflow() {
+    run_test(async {
+        let basic = include_str!("acp_test_data/openai_basic.txt");
+        let text = prompt_after_context_overflow(vec![
+            (SUMMARIZE_HISTORY, basic),
+            ("Your context was compacted", basic),
+        ])
+        .await
+        .unwrap();
+        assert_eq!(text, format!("{CONTEXT_ERROR_TEXT}2"));
+    });
+}
+
+#[test]
+fn test_prompt_reports_context_error_when_compaction_limit_is_exhausted() {
+    run_test(async {
+        let basic = include_str!("acp_test_data/openai_basic.txt");
+        let error = prompt_after_context_overflow(vec![
+            (SUMMARIZE_HISTORY, basic),
+            ("Your context was compacted", CONTEXT_OVERFLOW),
+            (SUMMARIZE_HISTORY, basic),
+            ("Your context was compacted", CONTEXT_OVERFLOW),
+        ])
+        .await
+        .unwrap_err();
+        let error = prompt_acp_error(error);
+        assert_eq!(error.code, ErrorCode::InternalError);
+        assert_eq!(error.data.unwrap()["reason"], "turn_failed");
+    });
+}
+
+const PARTIAL_THEN_STREAM_ERROR: &str = "data: {\"id\":\"chatcmpl-test\",\"object\":\"chat.completion.chunk\",\"created\":1766229303,\"model\":\"gpt-5-nano\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"partial answer\"},\"finish_reason\":null}]}\n\ndata: {\"error\":{\"message\":\"upstream exploded\"}}\n\n";
+
+#[test]
+fn test_prompt_fails_and_streams_the_error() {
+    run_test(async {
+        let (result, streamed) =
+            prompt_and_stream("partial", vec![("partial", PARTIAL_THEN_STREAM_ERROR)]).await;
+        let error = prompt_acp_error(result.unwrap_err());
+        assert_eq!(error.code, ErrorCode::InternalError);
+        assert!(
+            streamed.contains("partial answer") && streamed.contains("upstream exploded"),
+            "streamed text: {streamed:?}"
+        );
+    });
+}
+
+#[test]
+fn test_manual_compaction_refusal_fails_without_replacing_context() {
+    run_test(async {
+        let expected_session_id = <AcpServerConnection as Connection>::expected_session_id();
+        let basic = include_str!("acp_test_data/openai_basic.txt");
+        let refusal =
+            r#"status:400 {"error":{"message":"summary refused","type":"invalid_request_error"}}"#;
+        let openai = OpenAiFixture::new(
+            vec![
+                (format!("what is 1+1{TURN_CONTEXT_OPEN}"), basic),
+                (WRITE_SUMMARY.to_string(), refusal),
+                (WRITE_SUMMARY.to_string(), refusal),
+                (WRITE_SUMMARY.to_string(), refusal),
+                (WRITE_SUMMARY.to_string(), refusal),
+                (format!("still there?{TURN_CONTEXT_OPEN}"), basic),
+            ],
+            expected_session_id.clone(),
+        )
+        .await;
+        let mut conn =
+            <AcpServerConnection as Connection>::new(TestConnectionConfig::default(), openai).await;
+        let SessionData { mut session, .. } = conn.new_session().await.unwrap();
+        expected_session_id.set(&session.session_id().0);
+        session
+            .prompt("what is 1+1", PermissionDecision::Cancel)
+            .await
+            .unwrap();
+        let manager = SessionManager::new(conn.data_root());
+        let before = manager
+            .get_session(&session.session_id().0, true)
+            .await
+            .unwrap();
+
+        let result = session.prompt("/compact", PermissionDecision::Cancel).await;
+        let streamed: String = session
+            .session_updates()
+            .into_iter()
+            .filter_map(|update| match update {
+                SessionUpdate::AgentMessageChunk(chunk) => match chunk.content {
+                    ContentBlock::Text(text) => Some(text.text),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert!(streamed.contains("summary refused"), "{streamed:?}");
+        assert!(!streamed.contains("Compaction complete"), "{streamed:?}");
+        let error = prompt_acp_error(result.unwrap_err());
+        assert_eq!(error.code, ErrorCode::InternalError);
+        assert_eq!(error.data.unwrap()["reason"], "turn_failed");
+        let after = manager
+            .get_session(&session.session_id().0, true)
+            .await
+            .unwrap();
+        assert_eq!(after.usage, before.usage);
+        for original in before.conversation.unwrap().messages() {
+            assert!(after
+                .conversation
+                .as_ref()
+                .unwrap()
+                .messages()
+                .contains(original));
+        }
+        assert_eq!(
+            session
+                .prompt("still there?", PermissionDecision::Cancel)
+                .await
+                .unwrap()
+                .text,
+            "2"
+        );
+    });
+}
+
+#[test]
+fn test_mcp_header_is_sent_but_not_stored() {
+    run_test(async {
+        let token = "Bearer secret-header-test-token";
+        let mcp = McpFixture::requiring_header("authorization", token).await;
+        let expected_session_id = AcpServerConnection::expected_session_id();
+        let openai = OpenAiFixture::new(
+            vec![
+                (
+                    format!("Use the get_code tool and output only its result.{TURN_CONTEXT_OPEN}"),
+                    include_str!("acp_test_data/openai_tool_call.txt"),
+                ),
+                (
+                    format!(r#""content":"{FAKE_CODE}""#),
+                    include_str!("acp_test_data/openai_tool_result.txt"),
+                ),
+            ],
+            expected_session_id.clone(),
+        )
+        .await;
+        let data_root = tempfile::tempdir().unwrap();
+        let config = TestConnectionConfig {
+            data_root: data_root.path().to_path_buf(),
+            mcp_servers: vec![McpServer::Http(
+                McpServerHttp::new("mcp-fixture", &mcp.url)
+                    .headers(vec![HttpHeader::new("Authorization", token)]),
+            )],
+            ..Default::default()
+        };
+        let mut conn = AcpServerConnection::new(config, openai).await;
+        let SessionData { mut session, .. } = conn.new_session().await.unwrap();
+        expected_session_id.set(&session.session_id().0);
+
+        let output = session
+            .prompt(
+                "Use the get_code tool and output only its result.",
+                PermissionDecision::Cancel,
+            )
+            .await
+            .unwrap();
+        assert_eq!(output.text, FAKE_CODE);
+        assert_notifications(
+            &session.notifications(),
+            &[
+                Notification::ToolCall,
+                Notification::ToolCallContent("content".into()),
+                Notification::ToolCallStatus(ToolCallStatus::Completed),
+                Notification::AgentMessage,
+            ],
+        );
+
+        let stored = SessionManager::new(data_root.path().to_path_buf())
+            .get_session(&session.session_id().0, false)
+            .await
+            .unwrap();
+        let extension_data = serde_json::to_string(&stored.extension_data).unwrap();
+        assert!(extension_data.contains("mcp-fixture"));
+        assert!(!extension_data.contains("secret-header-test-token"));
+        for entry in std::fs::read_dir(data_root.path().join("sessions")).unwrap() {
+            let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+            assert!(!bytes
+                .windows(token.len())
+                .any(|window| window == token.as_bytes()));
+        }
+    });
 }

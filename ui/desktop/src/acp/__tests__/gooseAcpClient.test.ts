@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AnyMessage, Stream } from '@agentclientprotocol/sdk';
+import type { AnyMessage, Stream } from '@agentclientprotocol/sdk/unstable';
 import { connectGooseAcpClient, type GooseAcpCallbacks } from '../gooseAcpClient';
 
 function createTestStream(): Stream & {
@@ -33,7 +33,7 @@ function callbacks(): GooseAcpCallbacks {
       outcome: { outcome: 'selected', optionId: 'allow' },
     }),
     sessionUpdate: vi.fn(),
-    unstable_createElicitation: vi.fn(),
+    createElicitation: vi.fn(),
     unstable_sessionRecipeRequestParams: vi.fn().mockResolvedValue({
       action: 'submit',
       values: { name: 'Ada' },

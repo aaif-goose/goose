@@ -1,6 +1,7 @@
 pub mod base;
 pub mod declarative_providers;
 mod experiments;
+pub mod extension_install;
 pub mod extensions;
 mod migrations;
 pub mod paths;
@@ -20,7 +21,7 @@ pub use extensions::{
     get_extension_by_name, get_warnings, is_extension_enabled, remove_extension,
     resolve_extensions_for_new_session, set_extension, set_extension_enabled, ExtensionEntry,
 };
-pub use goose_providers::goose_mode::GooseMode;
+pub use oi_kit_providers::goose_mode::GooseMode;
 pub use permission::PermissionManager;
 pub use signup_openrouter::configure_openrouter;
 pub use signup_tetrate::configure_tetrate;
@@ -31,5 +32,6 @@ pub use extensions::DEFAULT_EXTENSION_DESCRIPTION;
 pub use extensions::DEFAULT_EXTENSION_TIMEOUT;
 pub use providers::{
     clear_active_provider, get_active_model, get_active_provider, get_provider_entry,
+    mark_provider_set_up, provider_entry_ids, provider_is_set_up, remove_provider_entry,
     set_active_provider, set_provider_entry, ProviderEntry,
 };

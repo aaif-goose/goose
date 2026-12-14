@@ -4,11 +4,8 @@ import type {
   CustomProviderReadResponse_unstable,
   ProviderSecretDto,
   ProviderInventoryEntryDto,
-  RefreshProviderInventoryResponse_unstable,
-  ProviderTemplateCatalogEntryDto,
-  ProviderTemplateDto,
 } from '@aaif/goose-acp-client';
-import { methods } from '@agentclientprotocol/sdk';
+import { methods } from '@agentclientprotocol/sdk/unstable';
 import type {
   ProviderDetails,
   ThinkingEffort,
@@ -51,6 +48,7 @@ function providerEntryToDetails(entry: ProviderInventoryEntryDto): ProviderDetai
     deprecated: entry.deprecated,
     replacement: entry.replacement ?? null,
     provider_type: entry.providerType as ProviderDetails['provider_type'],
+    featured: entry.featured,
     uses_acp: entry.acp ?? false,
     metadata: {
       name: entry.providerId,
@@ -88,7 +86,7 @@ function updateRequestToCreate(
     models: request.models,
     supportsStreaming: request.supports_streaming ?? null,
     headers: request.headers ?? undefined,
-    requiresAuth: request.requires_auth ?? true,
+    requiresAuth: request.requires_auth,
     catalogProviderId: request.catalog_provider_id ?? null,
     basePath: request.base_path ?? null,
     toolshim: request.toolshim,
@@ -123,15 +121,9 @@ export async function acpGetProviderDetails(providerId: string): Promise<Provide
 async function waitForProviderInventoryRefresh(
   client: Awaited<ReturnType<typeof getAcpClient>>,
   providerId: string,
-  refresh: RefreshProviderInventoryResponse_unstable,
+  shouldWait: boolean,
   signal?: globalThis.AbortSignal
 ): Promise<ProviderDetails> {
-  const shouldWait =
-    refresh.started.includes(providerId) ||
-    refresh.skipped?.some(
-      (skip) => skip.providerId === providerId && skip.reason === 'already_refreshing'
-    );
-
   let entry: ProviderInventoryEntryDto | undefined;
   const attempts = shouldWait
     ? INVENTORY_REFRESH_TIMEOUT_MS / INVENTORY_REFRESH_POLL_INTERVAL_MS
@@ -187,7 +179,12 @@ export async function acpRefreshProviderDetails(
     const refresh = await client.goose.providersInventoryRefresh_unstable({
       providerIds: [providerId],
     });
-    const provider = await waitForProviderInventoryRefresh(client, providerId, refresh, signal);
+    const shouldWait =
+      refresh.refreshed.includes(providerId) ||
+      (refresh.skipped ?? []).some(
+        (skip) => skip.providerId === providerId && skip.reason === 'already_refreshing'
+      );
+    const provider = await waitForProviderInventoryRefresh(client, providerId, shouldWait, signal);
     return { provider, connectionChecked: true, readinessError: null };
   }
 
@@ -204,18 +201,31 @@ export async function acpListProviderModels(providerId: string) {
   return entries.find((e) => e.providerId === providerId)?.models ?? [];
 }
 
-export async function acpListProviderCatalogEntries(
-  format?: string
-): Promise<ProviderTemplateCatalogEntryDto[]> {
+export async function acpListCatalogProviderDetails(): Promise<ProviderDetails[]> {
   const client = await getAcpClient();
-  const { providers } = await client.goose.providersCatalogList_unstable(format ? { format } : {});
-  return providers;
-}
-
-export async function acpGetProviderTemplate(providerId: string): Promise<ProviderTemplateDto> {
-  const client = await getAcpClient();
-  const { template } = await client.goose.providersCatalogTemplate_unstable({ providerId });
-  return template;
+  const { providers } = await client.goose.providersCatalogList_unstable({});
+  return providers.map((entry) => {
+    const name = `catalog_${entry.providerId}`;
+    return {
+      name,
+      is_configured: false,
+      is_available: false,
+      visible_in_setup: true,
+      deprecated: false,
+      provider_type: 'Catalog',
+      featured: false,
+      uses_acp: false,
+      metadata: {
+        name,
+        display_name: entry.name,
+        description: new URL(entry.apiUrl).host,
+        default_model: '',
+        model_doc_link: entry.docUrl,
+        config_keys: [],
+        known_models: [],
+      },
+    };
+  });
 }
 
 export async function acpGetCustomProvider(
@@ -276,12 +286,12 @@ export async function acpEnableProvider(
 ): Promise<ProviderDetails> {
   const client = await getAcpClient();
   throwIfAborted(signal);
-  const { refresh } = await client.goose.providersConfigSave_unstable({
+  await client.goose.providersConfigSave_unstable({
     providerId,
     fields: [],
   });
   throwIfAborted(signal);
-  return waitForProviderInventoryRefresh(client, providerId, refresh, signal);
+  return waitForProviderInventoryRefresh(client, providerId, true, signal);
 }
 
 export async function acpAuthenticateProvider(providerId: string): Promise<void> {
@@ -324,9 +334,9 @@ export async function acpReadDefaults(): Promise<{
   };
 }
 
-export async function acpSaveDefaults(providerId: string, modelId?: string | null): Promise<void> {
+export async function acpSaveDefaults(providerId: string, modelId: string | null): Promise<void> {
   const client = await getAcpClient();
-  await client.goose.defaultsSave_unstable({ providerId, modelId: modelId ?? null });
+  await client.goose.defaultsSave_unstable({ providerId, modelId });
 }
 
 export async function acpClearDefaults(): Promise<void> {

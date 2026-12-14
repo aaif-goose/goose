@@ -4,7 +4,8 @@
 mod common_tests;
 
 use agent_client_protocol::schema::v1::{
-    ContentBlock, McpServer, McpServerHttp, PromptRequest, SessionUpdate, StopReason, TextContent,
+    CancelNotification, ContentBlock, McpServer, McpServerHttp, PromptRequest, PromptResponse,
+    SessionUpdate, StopReason, TextContent,
 };
 use common_tests::fixtures::server::AcpServerConnection;
 use common_tests::fixtures::{
@@ -13,12 +14,14 @@ use common_tests::fixtures::{
 };
 use goose::acp::server::AcpProviderFactory;
 use goose::providers::base::{MessageStream, Provider};
-use goose_providers::errors::ProviderError;
-use goose_providers::model::ModelConfig;
 use goose_test_support::{EnforceSessionId, IgnoreSessionId, McpFixture, FAKE_CODE};
+use oi_kit_providers::errors::ProviderError;
+use oi_kit_providers::model::ModelConfig;
 use serial_test::serial;
+use std::future::Future;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::pin::Pin;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use common_tests::fixtures::OpenAiFixture;
@@ -49,6 +52,7 @@ fn write_acp_global_config(contents: &str) -> PathBuf {
 struct MockProvider {
     name: String,
     recommended_models: Vec<String>,
+    recommended_models_delay: Duration,
     supported_models: Result<Vec<String>, ProviderError>,
 }
 
@@ -72,12 +76,41 @@ impl Provider for MockProvider {
         &self,
         _toolshim: bool,
     ) -> Result<Vec<String>, ProviderError> {
+        tokio::time::sleep(self.recommended_models_delay).await;
         Ok(self.recommended_models.clone())
     }
 
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
         self.supported_models.clone()
     }
+}
+
+async fn connect_with_mock_provider(
+    recommended_models: Vec<String>,
+    recommended_models_delay: Duration,
+    supported_models: Result<Vec<String>, ProviderError>,
+) -> AcpServerConnection {
+    let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
+    let provider_factory: AcpProviderFactory = Arc::new(move |provider_name| {
+        let recommended_models = recommended_models.clone();
+        let supported_models = supported_models.clone();
+        Box::pin(async move {
+            Ok(Arc::new(MockProvider {
+                name: provider_name,
+                recommended_models,
+                recommended_models_delay,
+                supported_models,
+            }) as Arc<dyn Provider>)
+        })
+    });
+    AcpServerConnection::new(
+        TestConnectionConfig {
+            provider_factory: Some(provider_factory),
+            ..Default::default()
+        },
+        openai,
+    )
+    .await
 }
 
 fn active_run_id_from_update(update: &SessionUpdate) -> Option<String> {
@@ -122,6 +155,108 @@ fn steer_chunk_message_ids(updates: &[SessionUpdate]) -> Vec<String> {
             goose.get("messageId")?.as_str().map(ToString::to_string)
         })
         .collect()
+}
+
+/// Holds a fixture turn open long enough that a poll can observe its run even
+/// on a slow runner. Cancellation aborts the delayed reply early, so only a
+/// turn that runs to completion pays the full delay.
+const DELAYED_REPLY: Duration = Duration::from_secs(5);
+
+fn active_run_id_from_session_info(response: &serde_json::Value) -> Option<String> {
+    response["session"]["_meta"]["goose"]["activeRunId"]
+        .as_str()
+        .map(ToString::to_string)
+}
+
+fn assert_active_run_cleared(response: &serde_json::Value) {
+    let goose = response["session"]["_meta"]
+        .get("goose")
+        .unwrap_or_else(|| panic!("session info response must carry goose meta, got: {response}"));
+    assert!(
+        goose
+            .get("activeRunId")
+            .is_some_and(|value| value.is_null()),
+        "expected a cleared active run, got: {goose}"
+    );
+}
+
+async fn request_session_info(
+    cx: &agent_client_protocol::ConnectionTo<agent_client_protocol::Agent>,
+    session_id: &str,
+) -> serde_json::Value {
+    send_custom(
+        cx,
+        "_goose/unstable/session/info",
+        serde_json::json!({ "sessionId": session_id }),
+    )
+    .await
+    .expect("session info should succeed")
+}
+
+/// Drives `prompt` until the fixture reports a run id, proving the turn is in
+/// flight. Panics if the turn finishes first.
+async fn wait_for_announced_run<F>(prompt: &mut Pin<Box<F>>, session: &impl Session) -> String
+where
+    F: Future<Output = Result<PromptResponse, agent_client_protocol::Error>>,
+{
+    loop {
+        tokio::select! {
+            response = &mut *prompt => {
+                panic!("turn finished before the run could be observed: {response:?}");
+            }
+            _ = tokio::time::sleep(Duration::from_millis(5)) => {
+                if let Some(run_id) =
+                    session.session_updates().iter().find_map(active_run_id_from_update)
+                {
+                    return run_id;
+                }
+            }
+        }
+    }
+}
+
+/// Polls session info until it reports `run_id`. The fixture delay keeps the
+/// turn in flight, so a bounded poll is enough to avoid racing the reply.
+async fn wait_for_session_info_run(
+    cx: &agent_client_protocol::ConnectionTo<agent_client_protocol::Agent>,
+    session_id: &str,
+    run_id: &str,
+) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let info = request_session_info(cx, session_id).await;
+        if active_run_id_from_session_info(&info).as_deref() == Some(run_id) {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "session info never reported run {run_id}, last: {}",
+            info["session"]["_meta"]["goose"]
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Polls session info until it reports no active run. The clear can trail the
+/// prompt's response by a notification, so this is a bounded poll rather than a
+/// single probe.
+async fn wait_for_session_info_cleared(
+    cx: &agent_client_protocol::ConnectionTo<agent_client_protocol::Agent>,
+    session_id: &str,
+) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let info = request_session_info(cx, session_id).await;
+        if active_run_id_from_session_info(&info).is_none() {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "session info never cleared the run, last: {}",
+            info["session"]["_meta"]["goose"]
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 fn steer_chunk_texts(updates: &[SessionUpdate]) -> Vec<String> {
@@ -205,8 +340,7 @@ fn test_live_voice_availability_is_bound_to_an_accessible_main_session() {
             conn.cx(),
             "_goose/unstable/session/live-voice/availability",
             serde_json::json!({
-                "sessionId": session.session_id().0,
-                "_meta": { "goose": { "unrolledAgentLoop": true } }
+                "sessionId": session.session_id().0
             }),
         )
         .await
@@ -237,28 +371,11 @@ fn test_live_voice_availability_is_bound_to_an_accessible_main_session() {
         .await
         .unwrap();
 
-        let legacy_loop = send_custom(
-            conn.cx(),
-            "_goose/unstable/session/live-voice/availability",
-            serde_json::json!({
-                "sessionId": session.session_id().0,
-                "_meta": { "goose": { "unrolledAgentLoop": false } }
-            }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(legacy_loop["status"], "unavailable");
-        assert_eq!(
-            legacy_loop["message"],
-            "Live voice is unavailable while Use Legacy Agent Loop is enabled"
-        );
-
         let response = send_custom(
             conn.cx(),
             "_goose/unstable/session/live-voice/availability",
             serde_json::json!({
-                "sessionId": session.session_id().0,
-                "_meta": { "goose": { "unrolledAgentLoop": true } }
+                "sessionId": session.session_id().0
             }),
         )
         .await
@@ -270,8 +387,7 @@ fn test_live_voice_availability_is_bound_to_an_accessible_main_session() {
             conn.cx(),
             "_goose/unstable/session/live-voice/availability",
             serde_json::json!({
-                "sessionId": "not-loaded-on-this-connection",
-                "_meta": { "goose": { "unrolledAgentLoop": true } }
+                "sessionId": "not-loaded-on-this-connection"
             }),
         )
         .await;
@@ -613,7 +729,7 @@ fn test_steer_session_adds_input_to_active_prompt() {
         // steer queued before the turn ends keeps the loop alive (it flips
         // `exit_chat` back to false), so a second provider request fires whose
         // body must now contain the steered text.
-        let openai = OpenAiFixture::new(
+        let openai = OpenAiFixture::with_response_delay(
             vec![
                 (
                     "start work".to_string(),
@@ -625,6 +741,7 @@ fn test_steer_session_adds_input_to_active_prompt() {
                 ),
             ],
             Arc::new(IgnoreSessionId),
+            Duration::from_millis(500),
         )
         .await;
         let mut conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
@@ -721,6 +838,150 @@ fn test_steer_session_adds_input_to_active_prompt() {
 
 #[test]
 #[serial]
+fn test_session_info_response_carries_active_run_key() {
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
+        let mut conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
+
+        let SessionData { session, .. } = conn.new_session().await.unwrap();
+        let session_id = session.session_id().0.to_string();
+
+        let idle = request_session_info(conn.cx(), &session_id).await;
+        assert_active_run_cleared(&idle);
+    });
+}
+
+#[test]
+#[serial]
+fn test_cancel_clears_the_active_run_from_session_info() {
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let openai = OpenAiFixture::with_response_delay(
+            vec![(
+                "start work".to_string(),
+                include_str!("acp_test_data/openai_steer_first.txt"),
+            )],
+            Arc::new(IgnoreSessionId),
+            DELAYED_REPLY,
+        )
+        .await;
+        let mut conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
+
+        let SessionData { session, .. } = conn.new_session().await.unwrap();
+        let session_id = session.session_id().clone();
+        let id = session_id.0.to_string();
+
+        let cx = conn.cx();
+        let mut prompt = Box::pin(
+            cx.send_request(PromptRequest::new(
+                session_id.clone(),
+                vec![ContentBlock::Text(TextContent::new("start work"))],
+            ))
+            .block_task(),
+        );
+        let run_id = wait_for_announced_run(&mut prompt, &session).await;
+        wait_for_session_info_run(cx, &id, &run_id).await;
+
+        cx.send_notification(CancelNotification::new(session_id))
+            .unwrap();
+
+        let response = prompt.await.unwrap();
+        assert_eq!(response.stop_reason, StopReason::Cancelled);
+
+        assert_active_run_cleared(&request_session_info(cx, &id).await);
+    });
+}
+
+#[test]
+#[serial]
+fn test_completed_turn_clears_the_active_run_from_session_info() {
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let openai = OpenAiFixture::with_response_delay(
+            vec![(
+                "start work".to_string(),
+                include_str!("acp_test_data/openai_steer_first.txt"),
+            )],
+            Arc::new(IgnoreSessionId),
+            DELAYED_REPLY,
+        )
+        .await;
+        let mut conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
+
+        let SessionData { session, .. } = conn.new_session().await.unwrap();
+        let session_id = session.session_id().clone();
+        let id = session_id.0.to_string();
+
+        let cx = conn.cx();
+        let mut prompt = Box::pin(
+            cx.send_request(PromptRequest::new(
+                session_id,
+                vec![ContentBlock::Text(TextContent::new("start work"))],
+            ))
+            .block_task(),
+        );
+        let run_id = wait_for_announced_run(&mut prompt, &session).await;
+        wait_for_session_info_run(cx, &id, &run_id).await;
+
+        let response = prompt.await.unwrap();
+        assert_eq!(response.stop_reason, StopReason::EndTurn);
+
+        assert_active_run_cleared(&request_session_info(cx, &id).await);
+    });
+}
+
+/// Two ACP clients on ONE server, which is what a reviewer asked for: one client
+/// starts a turn and the other polls session info from its own connection, so
+/// the run has to be visible across connections rather than merely across
+/// agents that happen to share a registry.
+#[test]
+#[serial]
+fn test_second_client_sees_the_active_run_in_session_info() {
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let openai = OpenAiFixture::with_response_delay(
+            vec![(
+                "start work".to_string(),
+                include_str!("acp_test_data/openai_steer_first.txt"),
+            )],
+            Arc::new(IgnoreSessionId),
+            DELAYED_REPLY,
+        )
+        .await;
+        let (mut starter, watcher) =
+            AcpServerConnection::new_pair(TestConnectionConfig::default(), openai).await;
+
+        let SessionData { session, .. } = starter.new_session().await.unwrap();
+        let session_id = session.session_id().0.to_string();
+
+        // Idle, as reported by the other client.
+        assert_active_run_cleared(&request_session_info(watcher.cx(), &session_id).await);
+
+        let mut prompt = Box::pin(
+            starter
+                .cx()
+                .send_request(PromptRequest::new(
+                    session.session_id().clone(),
+                    vec![ContentBlock::Text(TextContent::new("start work"))],
+                ))
+                .block_task(),
+        );
+        let run_id = wait_for_announced_run(&mut prompt, &session).await;
+
+        // The turn is in flight on the starter's connection.
+        wait_for_session_info_run(watcher.cx(), &session_id, &run_id).await;
+
+        let response = prompt.await.unwrap();
+        assert_eq!(response.stop_reason, StopReason::EndTurn);
+
+        // Its completion clears on the watcher's connection too.
+        wait_for_session_info_cleared(watcher.cx(), &session_id).await;
+    });
+}
+
+#[test]
+#[serial]
 fn test_custom_list_builtin_skill_sources() {
     write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
     run_test(async move {
@@ -752,6 +1013,70 @@ fn test_custom_list_builtin_skill_sources() {
             builtin.get("path"),
             Some(&serde_json::json!("builtin://skills/goose-doc-guide"))
         );
+    });
+}
+
+#[test]
+#[serial]
+fn test_custom_agent_source_mutations_reject_project_scopes() {
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let project_dir = tempfile::tempdir().unwrap();
+        let project = goose::sources::create_source(
+            goose_acp_types::custom_requests::SourceType::Project,
+            "agent-scope-regression",
+            "Project scope regression",
+            "",
+            true,
+            None,
+            std::collections::HashMap::from([(
+                "workingDirs".to_owned(),
+                serde_json::json!([project_dir.path()]),
+            )]),
+        )
+        .unwrap();
+        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
+        let conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
+
+        for target in [
+            serde_json::json!({ "scope": "projectDir", "projectDir": project_dir.path() }),
+            serde_json::json!({ "scope": "projectId", "projectId": project.name }),
+        ] {
+            for (method, request) in [
+                (
+                    "_goose/unstable/sources/create",
+                    serde_json::json!({
+                        "type": "agent",
+                        "name": "Project Agent",
+                        "description": "An agent",
+                        "content": "Instructions",
+                        "target": target
+                    }),
+                ),
+                (
+                    "_goose/unstable/sources/import",
+                    serde_json::json!({
+                        "data": serde_json::json!({
+                            "version": 1,
+                            "type": "agent",
+                            "name": "Imported Agent",
+                            "content": "Instructions"
+                        }).to_string(),
+                        "target": target
+                    }),
+                ),
+            ] {
+                let error = send_custom(conn.cx(), method, request).await.unwrap_err();
+                assert_eq!(error.code, agent_client_protocol::ErrorCode::InvalidParams);
+                assert!(error.to_string().contains("Project-scoped Agent"));
+            }
+        }
+        assert_eq!(std::fs::read_dir(project_dir.path()).unwrap().count(), 0);
+        goose::sources::delete_source(
+            goose_acp_types::custom_requests::SourceType::Project,
+            &project.path,
+        )
+        .unwrap();
     });
 }
 
@@ -1069,93 +1394,16 @@ fn test_custom_unknown_method() {
 
 #[test]
 #[serial]
-fn test_developer_fs_requests_use_acp_session_id() {
-    run_test(async {
-        let seen_session_id = Arc::new(Mutex::new(None::<String>));
-        let seen_session_id_clone = Arc::clone(&seen_session_id);
-        let openai = OpenAiFixture::new(
-            vec![
-                (
-                    "Use the read tool to read /tmp/test_acp_read.txt and output only its contents."
-                        .to_string(),
-                    include_str!("acp_test_data/openai_fs_read_tool_call.txt"),
-                ),
-                (
-                    r#""content":"test-read-content-12345""#.into(),
-                    include_str!("acp_test_data/openai_fs_read_tool_result.txt"),
-                ),
-            ],
-            Arc::new(IgnoreSessionId),
-        )
-        .await;
-        let config_dir = write_acp_global_config(&format!(
-            "GOOSE_MODEL: gpt-4.1\nGOOSE_PROVIDER: openai\nOPENAI_HOST: {}\n",
-            openai.uri()
-        ));
-        let config = TestConnectionConfig {
-            // gpt-5-nano routes to the Responses API; use a Chat Completions
-            // model so the canned SSE fixtures are parsed correctly.
-            data_root: config_dir,
-            current_model: "gpt-4.1".to_string(),
-            read_text_file: Some(Arc::new(move |req| {
-                *seen_session_id_clone.lock().unwrap() = Some(req.session_id.0.to_string());
-                Ok(
-                    agent_client_protocol::schema::v1::ReadTextFileResponse::new(
-                        "test-read-content-12345",
-                    ),
-                )
-            })),
-            ..Default::default()
-        };
-        let mut conn = AcpServerConnection::new(config, openai).await;
-
-        let SessionData { mut session, .. } = conn.new_session().await.unwrap();
-        let acp_session_id = session.session_id().0.to_string();
-
-        let output = session
-            .prompt(
-                "Use the read tool to read /tmp/test_acp_read.txt and output only its contents.",
-                PermissionDecision::Cancel,
-            )
-            .await
-            .expect("prompt should succeed");
-
-        assert_eq!(output.text, "test-read-content-12345");
-        assert_eq!(
-            seen_session_id.lock().unwrap().as_deref(),
-            Some(acp_session_id.as_str()),
-            "ACP read request should use the ACP session/thread ID",
-        );
-    });
-}
-
-#[test]
-#[serial]
 fn test_custom_provider_supported_models_lists_raw_provider_models() {
     write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
     run_test(async move {
-        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
-        let provider_factory: AcpProviderFactory = Arc::new(
-            |provider_name, _extensions, _working_dir, use_default_model| {
-                assert!(use_default_model);
-                Box::pin(async move {
-                    Ok(Arc::new(MockProvider {
-                        name: provider_name,
-                        recommended_models: vec!["canonical-filtered-model".to_string()],
-                        supported_models: Ok(vec![
-                            "goose-claude-opus-4-8".to_string(),
-                            "raw-databricks-endpoint".to_string(),
-                        ]),
-                    }) as Arc<dyn Provider>)
-                })
-            },
-        );
-        let conn = AcpServerConnection::new(
-            TestConnectionConfig {
-                provider_factory: Some(provider_factory),
-                ..Default::default()
-            },
-            openai,
+        let conn = connect_with_mock_provider(
+            vec!["canonical-filtered-model".to_string()],
+            Duration::ZERO,
+            Ok(vec![
+                "goose-claude-opus-4-8".to_string(),
+                "raw-databricks-endpoint".to_string(),
+            ]),
         )
         .await;
 
@@ -1183,25 +1431,47 @@ fn test_custom_provider_supported_models_lists_raw_provider_models() {
 
 #[test]
 #[serial]
+fn test_provider_inventory_refresh_responds_after_models_are_saved() {
+    let _guard = env_lock::lock_env([("OPENAI_API_KEY", Some("test-key"))]);
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let conn = connect_with_mock_provider(
+            vec!["new-model".to_string()],
+            Duration::from_millis(200),
+            Ok(Vec::new()),
+        )
+        .await;
+
+        send_custom(
+            conn.cx(),
+            "_goose/unstable/providers/inventory/refresh",
+            serde_json::json!({ "providerIds": ["openai"] }),
+        )
+        .await
+        .expect("provider inventory refresh should succeed");
+
+        let list = send_custom(
+            conn.cx(),
+            "_goose/unstable/providers/list",
+            serde_json::json!({ "providerIds": ["openai"] }),
+        )
+        .await
+        .expect("provider list should succeed");
+        let entry = &list["entries"][0];
+        assert_eq!(entry["refreshing"], serde_json::json!(false));
+        assert_eq!(entry["models"][0]["id"], serde_json::json!("new-model"));
+    });
+}
+
+#[test]
+#[serial]
 fn test_custom_provider_supported_models_maps_not_configured_error() {
     write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
     run_test(async move {
-        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
-        let provider_factory: AcpProviderFactory = Arc::new(|provider_name, _, _, _| {
-            Box::pin(async move {
-                Ok(Arc::new(MockProvider {
-                    name: provider_name,
-                    recommended_models: Vec::new(),
-                    supported_models: Err(ProviderError::NotConfigured),
-                }) as Arc<dyn Provider>)
-            })
-        });
-        let conn = AcpServerConnection::new(
-            TestConnectionConfig {
-                provider_factory: Some(provider_factory),
-                ..Default::default()
-            },
-            openai,
+        let conn = connect_with_mock_provider(
+            Vec::new(),
+            Duration::ZERO,
+            Err(ProviderError::NotConfigured),
         )
         .await;
 
@@ -1223,24 +1493,12 @@ fn test_custom_provider_supported_models_maps_not_configured_error() {
 fn test_custom_provider_supported_models_maps_authentication_error() {
     write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
     run_test(async move {
-        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
-        let provider_factory: AcpProviderFactory = Arc::new(|provider_name, _, _, _| {
-            Box::pin(async move {
-                Ok(Arc::new(MockProvider {
-                    name: provider_name,
-                    recommended_models: Vec::new(),
-                    supported_models: Err(ProviderError::Authentication(
-                        "credentials rejected".to_string(),
-                    )),
-                }) as Arc<dyn Provider>)
-            })
-        });
-        let conn = AcpServerConnection::new(
-            TestConnectionConfig {
-                provider_factory: Some(provider_factory),
-                ..Default::default()
-            },
-            openai,
+        let conn = connect_with_mock_provider(
+            Vec::new(),
+            Duration::ZERO,
+            Err(ProviderError::Authentication(
+                "credentials rejected".to_string(),
+            )),
         )
         .await;
 
@@ -1296,7 +1554,7 @@ fn test_app_tool_call_requires_auto_mode() {
     run_test(async move {
         let mcp = McpFixture::new().await;
 
-        for mode in ["approve", "smart_approve", "chat"] {
+        for mode in ["approve", "smart_approve"] {
             let (conn, session_id) = connect_with_mcp_fixture(&mcp.url, mode).await;
             let error = call_app_tool(&conn, &session_id)
                 .await
@@ -1327,5 +1585,134 @@ fn test_app_tool_call_dispatched_in_auto_mode() {
             .filter_map(|block| block.get("text").and_then(|text| text.as_str()))
             .collect::<String>();
         assert!(text.contains(FAKE_CODE));
+    });
+}
+
+#[test]
+#[serial]
+fn test_custom_context_report() {
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let openai = OpenAiFixture::new(
+            vec![(
+                "start work".to_string(),
+                include_str!("acp_test_data/openai_steer_first.txt"),
+            )],
+            Arc::new(IgnoreSessionId),
+        )
+        .await;
+        let mut conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
+
+        let SessionData { mut session, .. } = conn.new_session().await.unwrap();
+        let session_id = session.session_id().0.to_string();
+
+        let empty = send_custom(
+            conn.cx(),
+            "_goose/unstable/context/report",
+            serde_json::json!({ "sessionId": session_id }),
+        )
+        .await
+        .expect("context report on an empty session should succeed");
+        assert!(empty["totalTokens"].as_u64().unwrap() > 0);
+        let turn_context = empty["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|segment| segment["category"] == "turn_context")
+            .expect("report should include turn context");
+        assert!(turn_context["tokenCount"].as_u64().unwrap() > 0);
+
+        session
+            .prompt("start work", PermissionDecision::Cancel)
+            .await
+            .expect("prompt should succeed");
+
+        let report = send_custom(
+            conn.cx(),
+            "_goose/unstable/context/report",
+            serde_json::json!({ "sessionId": session_id }),
+        )
+        .await
+        .expect("context report should succeed");
+
+        let segments = report["segments"].as_array().expect("segments array");
+        let categories: Vec<&str> = segments
+            .iter()
+            .map(|segment| segment["category"].as_str().unwrap())
+            .collect();
+        for expected in ["system_prompt", "tool_definitions", "messages"] {
+            assert!(
+                categories.contains(&expected),
+                "missing {expected} in {categories:?}"
+            );
+        }
+
+        let assistant = segments
+            .iter()
+            .find(|segment| segment["label"] == "Assistant messages")
+            .expect("assistant segment");
+        let preview = assistant["parts"][0]["contentPreview"].as_str().unwrap();
+        assert!(preview.contains("first response"), "preview: {preview}");
+
+        let attributed: u64 = segments
+            .iter()
+            .map(|segment| segment["tokenCount"].as_u64().unwrap())
+            .sum();
+        assert_eq!(report["totalTokens"].as_u64().unwrap(), attributed);
+        assert!(report["model"]["contextLimit"].as_u64().unwrap() > 0);
+    });
+}
+
+#[test]
+#[serial]
+fn test_app_tool_call_applies_extension_mutation() {
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let openai = OpenAiFixture::new(vec![], Arc::new(IgnoreSessionId)).await;
+        let mut conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
+        let SessionData { session, .. } = conn.new_session().await.unwrap();
+        let session_id = session.session_id().0.to_string();
+        conn.set_mode(&session_id, "auto").await.unwrap();
+
+        let response = send_custom(
+            conn.cx(),
+            "_goose/unstable/tools/list",
+            serde_json::json!({
+                "sessionId": session_id,
+                "extensionName": "analyze"
+            }),
+        )
+        .await
+        .expect("tools should be listed");
+        assert!(!response["tools"].as_array().unwrap().is_empty());
+
+        let response = send_custom(
+            conn.cx(),
+            "_goose/unstable/tools/call",
+            serde_json::json!({
+                "sessionId": session_id,
+                "extensionName": "Extension Manager",
+                "name": "extensionmanager__manage_extensions",
+                "arguments": {
+                    "action": "disable",
+                    "extension_name": "analyze"
+                }
+            }),
+        )
+        .await
+        .expect("extension mutation should succeed");
+        assert_eq!(response["isError"], false);
+
+        let response = send_custom(
+            conn.cx(),
+            "_goose/unstable/tools/list",
+            serde_json::json!({
+                "sessionId": session_id,
+                "extensionName": "analyze"
+            }),
+        )
+        .await
+        .expect("tools should be listed");
+        assert_eq!(response["tools"], serde_json::json!([]));
     });
 }

@@ -9,15 +9,14 @@ import {
   Zap,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { defineMessages, type IntlShape, type MessageDescriptor } from 'react-intl';
+import type { IntlShape, MessageDescriptor } from 'react-intl';
+import { defineMessages } from '../i18n';
 
 export interface NavItem {
   id: string;
   path: string;
   label: string;
   icon: LucideIcon;
-  getTag?: () => string;
-  tagAlign?: 'left' | 'right';
 }
 
 /** Top-level nav items (excluding Settings which is pinned to the bottom). */

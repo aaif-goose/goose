@@ -1,5 +1,8 @@
 import type { GooseSessionNotification_unstable } from '@aaif/goose-acp-client';
-import type { RequestPermissionRequest, SessionNotification } from '@agentclientprotocol/sdk';
+import type {
+  RequestPermissionRequest,
+  SessionNotification,
+} from '@agentclientprotocol/sdk/unstable';
 import { describe, expect, it } from 'vitest';
 import { getToolResponses, type Message, type NotificationEvent } from '../../types/message';
 import {
@@ -20,6 +23,15 @@ const DEFAULT_TOOL_CALL_UPDATE = {
 } as const;
 const OUTPUT_TOKEN_LIMIT_FALLBACK_TEXT =
   'Response stopped because the model reached its output-token limit.';
+const PARTIAL_OUTPUT_TOKEN_LIMIT_TEXT =
+  "Response reached the model's output-token limit and may be incomplete.";
+const REASONING_OUTPUT_TOKEN_LIMIT_TEXT =
+  "Reasoning used the model's output-token budget before producing an answer. Resend your message or run /compact to continue.";
+const REASONING_LIMIT_META = {
+  outputTokenLimitReached: true,
+  fallbackContent: true,
+  outputTokenLimitKind: 'reasoning',
+};
 
 function acpUpdate(update: SessionNotification['update']): SessionNotification {
   return {
@@ -138,7 +150,13 @@ describe('createAcpSessionNotificationAdapter', () => {
       it('maps and merges text chunks by role', () => {
         const adapter = createAcpSessionNotificationAdapter();
 
-        adapter.apply(agentText('Hello '));
+        adapter.apply(
+          acpUpdate({
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'Hello ' },
+            _meta: { goose: { operationLogs: ['ops_auto_effort: thinking high'] } },
+          } as SessionNotification['update'])
+        );
 
         const secondChunkStateChanges = adapter.apply(agentText('world'));
         let messages = expectOnlyMessagesChange(secondChunkStateChanges);
@@ -146,6 +164,7 @@ describe('createAcpSessionNotificationAdapter', () => {
         expect(messages).toHaveLength(1);
         expect(messages[0].role).toBe('assistant');
         expect(firstContent(messages[0])).toMatchObject({ type: 'text', text: 'Hello world' });
+        expect(messages[0].metadata.operationLogs).toEqual(['ops_auto_effort: thinking high']);
 
         const userTextStateChanges = adapter.apply(userText('Question'));
         messages = expectOnlyMessagesChange(userTextStateChanges);
@@ -327,6 +346,26 @@ describe('createAcpSessionNotificationAdapter', () => {
         expect(firstContent(messages[0])).toMatchObject({ type: 'text', text: 'haha' });
       });
 
+      it('appends a second steer chunk to a steer it did not draw locally', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+        const steerChunk = (text: string) =>
+          acpUpdate({
+            sessionUpdate: 'user_message_chunk',
+            content: { type: 'text', text },
+            _meta: { goose: { messageId: 'steer-1', steer: true } },
+          } as SessionNotification['update']);
+
+        expectOnlyMessagesChange(adapter.apply(steerChunk('hel')));
+        const messages = expectMessagesAndLocalSteerConfirmation(
+          adapter.apply(steerChunk('lo')),
+          'steer-1'
+        );
+
+        expect(messages).toHaveLength(1);
+        expect(firstContent(messages[0])).toMatchObject({ type: 'text', text: 'hello' });
+        expect(adapter.getStreamedSteerMessageIds()).toEqual(new Set(['steer-1']));
+      });
+
       it('maps image and thinking chunks to existing message content shapes', () => {
         const imageAdapter = createAcpSessionNotificationAdapter();
 
@@ -340,7 +379,13 @@ describe('createAcpSessionNotificationAdapter', () => {
         });
 
         const thoughtAdapter = createAcpSessionNotificationAdapter();
-        thoughtAdapter.apply(agentThought('Thinking '));
+        thoughtAdapter.apply(
+          acpUpdate({
+            sessionUpdate: 'agent_thought_chunk',
+            content: { type: 'text', text: 'Thinking ' },
+            _meta: { goose: { operationLogs: ['ops_auto_effort: thinking high'] } },
+          } as SessionNotification['update'])
+        );
 
         const thoughtStateChanges = thoughtAdapter.apply(agentThought('more'));
         const thoughtMessages = expectOnlyMessagesChange(thoughtStateChanges);
@@ -351,6 +396,9 @@ describe('createAcpSessionNotificationAdapter', () => {
           thinking: 'Thinking more',
           signature: '',
         });
+        expect(thoughtMessages[0].metadata.operationLogs).toEqual([
+          'ops_auto_effort: thinking high',
+        ]);
       });
 
       it('preserves output-limit metadata when creating a thought message', () => {
@@ -408,10 +456,238 @@ describe('createAcpSessionNotificationAdapter', () => {
         });
         expect(messages[0].metadata.outputTokenLimitReached).toBe(true);
       });
+
+      it('marks reasoning that used the output budget when the marker shares its id', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+
+        adapter.apply(
+          acpUpdate({
+            sessionUpdate: 'agent_thought_chunk',
+            content: { type: 'text', text: 'Reasoning until the budget runs out' },
+            _meta: { goose: { messageId: 'msg-1' } },
+          } as SessionNotification['update'])
+        );
+        const messages = expectOnlyMessagesChange(
+          adapter.apply(
+            acpUpdate({
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: REASONING_OUTPUT_TOKEN_LIMIT_TEXT },
+              _meta: { goose: { messageId: 'msg-1', ...REASONING_LIMIT_META } },
+            } as SessionNotification['update'])
+          )
+        );
+
+        expect(messages).toHaveLength(1);
+        expect(messages[0].content).toEqual([
+          { type: 'thinking', thinking: 'Reasoning until the budget runs out', signature: '' },
+        ]);
+        expect(messages[0].metadata.outputTokenLimitReached).toBe(true);
+        expect(messages[0].metadata.outputTokenLimitKind).toBe('reasoning');
+        expect(messages[0].metadata.fallbackContent).toBeUndefined();
+      });
+
+      it('marks a separate reasoning output-limit marker as fallback content', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+
+        adapter.apply(
+          acpUpdate({
+            sessionUpdate: 'agent_thought_chunk',
+            content: { type: 'text', text: 'Reasoning until the budget runs out' },
+            _meta: { goose: { messageId: 'msg-thinking' } },
+          } as SessionNotification['update'])
+        );
+        const messages = expectOnlyMessagesChange(
+          adapter.apply(
+            acpUpdate({
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: REASONING_OUTPUT_TOKEN_LIMIT_TEXT },
+              _meta: { goose: { messageId: 'msg-marker', ...REASONING_LIMIT_META } },
+            } as SessionNotification['update'])
+          )
+        );
+
+        expect(messages).toHaveLength(2);
+        expect(messages[0].metadata.outputTokenLimitKind).toBeUndefined();
+        expect(messages[1].metadata).toMatchObject(REASONING_LIMIT_META);
+      });
+
+      it('marks reasoning carried by a limited thought chunk', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+
+        const messages = expectOnlyMessagesChange(
+          adapter.apply(
+            acpUpdate({
+              sessionUpdate: 'agent_thought_chunk',
+              content: { type: 'text', text: 'Reasoning until the budget runs out' },
+              _meta: { goose: { messageId: 'msg-1', ...REASONING_LIMIT_META } },
+            } as SessionNotification['update'])
+          )
+        );
+
+        expect(messages).toHaveLength(1);
+        expect(messages[0].metadata.outputTokenLimitKind).toBe('reasoning');
+      });
+
+      it('keeps the generic output-limit warning for a partial answer', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+
+        adapter.apply(
+          acpUpdate({
+            sessionUpdate: 'agent_thought_chunk',
+            content: { type: 'text', text: 'Reasoning first' },
+            _meta: { goose: { messageId: 'msg-1' } },
+          } as SessionNotification['update'])
+        );
+        const messages = expectOnlyMessagesChange(
+          adapter.apply(
+            acpUpdate({
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: 'Partial answer' },
+              _meta: { goose: { messageId: 'msg-1', outputTokenLimitReached: true } },
+            } as SessionNotification['update'])
+          )
+        );
+
+        expect(messages).toHaveLength(1);
+        expect(messages[0].metadata.outputTokenLimitReached).toBe(true);
+        expect(messages[0].metadata.outputTokenLimitKind).toBeUndefined();
+      });
+
+      it('keeps the partial classification on a separate output-limit marker', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+
+        adapter.apply(
+          acpUpdate({
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'Partial answer' },
+            _meta: { goose: { messageId: 'msg-answer' } },
+          } as SessionNotification['update'])
+        );
+        const messages = expectOnlyMessagesChange(
+          adapter.apply(
+            acpUpdate({
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: PARTIAL_OUTPUT_TOKEN_LIMIT_TEXT },
+              _meta: {
+                goose: {
+                  messageId: 'msg-marker',
+                  outputTokenLimitReached: true,
+                  fallbackContent: true,
+                  outputTokenLimitKind: 'partial',
+                },
+              },
+            } as SessionNotification['update'])
+          )
+        );
+
+        expect(messages).toHaveLength(2);
+        expect(firstContent(messages[0])).toMatchObject({ type: 'text', text: 'Partial answer' });
+        expect(messages[1].metadata).toMatchObject({
+          outputTokenLimitReached: true,
+          fallbackContent: true,
+          outputTokenLimitKind: 'partial',
+        });
+      });
+
+      it('stores the model that produced each assistant message', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+        const inference = { provider: 'openai', requestedModel: 'gpt-4o' };
+
+        adapter.apply(
+          acpUpdate({
+            sessionUpdate: 'agent_thought_chunk',
+            content: { type: 'text', text: 'Thinking' },
+            _meta: { goose: { messageId: 'msg-1', inference } },
+          } as SessionNotification['update'])
+        );
+        adapter.apply(
+          acpUpdate({
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'Answer' },
+            _meta: { goose: { messageId: 'msg-1', inference } },
+          } as SessionNotification['update'])
+        );
+        const messages = expectOnlyMessagesChange(
+          adapter.apply(
+            acpUpdate({
+              ...DEFAULT_TOOL_CALL,
+              _meta: {
+                goose: {
+                  messageId: 'msg-2',
+                  inference: {
+                    provider: 'openai',
+                    requestedModel: 'gpt-4o-mini',
+                    resolvedModel: 'gpt-4o-mini-2024-07-18',
+                    providerSessionId: 'not-for-clients',
+                  },
+                },
+              },
+            })
+          )
+        );
+
+        expect(messages.map((message) => message.metadata.inference)).toEqual([
+          { provider: 'openai', requestedModel: 'gpt-4o' },
+          {
+            provider: 'openai',
+            requestedModel: 'gpt-4o-mini',
+            resolvedModel: 'gpt-4o-mini-2024-07-18',
+          },
+        ]);
+      });
+
+      it('ignores malformed inference metadata and inference on user messages', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+
+        adapter.apply(
+          acpUpdate({
+            sessionUpdate: 'user_message_chunk',
+            content: { type: 'text', text: 'Hi' },
+            _meta: {
+              goose: {
+                messageId: 'user-1',
+                inference: { provider: 'openai', requestedModel: 'gpt-4o' },
+              },
+            },
+          } as SessionNotification['update'])
+        );
+        const messages = expectOnlyMessagesChange(
+          adapter.apply(
+            acpUpdate({
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: 'Hello' },
+              _meta: { goose: { messageId: 'msg-1', inference: { provider: 'openai' } } },
+            } as SessionNotification['update'])
+          )
+        );
+
+        expect(messages.map((message) => message.metadata.inference)).toEqual([
+          undefined,
+          undefined,
+        ]);
+      });
     });
 
     describe('tools', () => {
-      it('maps tool calls and successful responses, including MCP app metadata', () => {
+      it('preserves the subagent session ID without MCP app metadata', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+        const messages = expectOnlyMessagesChange(
+          adapter.apply(
+            acpUpdate({
+              ...DEFAULT_TOOL_CALL_UPDATE,
+              status: 'completed',
+              _meta: { goose: { subagentSessionId: 'child-session' } },
+            })
+          )
+        );
+
+        expect(getToolResponses(messages[0])[0].toolResult).toMatchObject({
+          status: 'success',
+          value: { _meta: { subagent_session_id: 'child-session' } },
+        });
+      });
+
+      it('maps tool calls and successful responses, preserving app and subagent metadata', () => {
         const adapter = createAcpSessionNotificationAdapter();
 
         const toolCallStateChanges = adapter.apply(
@@ -425,6 +701,7 @@ describe('createAcpSessionNotificationAdapter', () => {
             locations: [{ path: 'README.md', line: 1 }],
             _meta: {
               goose: {
+                operationLogs: ['ops_auto_effort: thinking high'],
                 toolCall: {
                   extensionName: 'developer',
                   toolName: 'read_file',
@@ -437,6 +714,7 @@ describe('createAcpSessionNotificationAdapter', () => {
 
         expect(messages).toHaveLength(1);
         expect(messages[0].role).toBe('assistant');
+        expect(messages[0].metadata.operationLogs).toEqual(['ops_auto_effort: thinking high']);
         expect(firstContent(messages[0])).toMatchObject({
           type: 'toolRequest',
           id: 'tool-1',
@@ -470,6 +748,7 @@ describe('createAcpSessionNotificationAdapter', () => {
             ],
             _meta: {
               goose: {
+                subagentSessionId: 'child-session',
                 mcpApp: {
                   resourceUri: 'ui://app/resource',
                   extensionName: 'developer',
@@ -493,6 +772,7 @@ describe('createAcpSessionNotificationAdapter', () => {
               content: [{ type: 'text', text: 'rendered result' }],
               isError: false,
               _meta: {
+                subagent_session_id: 'child-session',
                 ui: { resourceUri: 'ui://app/resource' },
                 extensionName: 'developer',
                 toolName: 'read_file',
@@ -505,6 +785,118 @@ describe('createAcpSessionNotificationAdapter', () => {
             rawOutput: 'raw result',
           },
         });
+      });
+
+      it('preserves server toolResultMeta without letting it override Goose routing fields', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+
+        const messages = expectOnlyMessagesChange(
+          adapter.apply(
+            acpUpdate({
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'tool-1',
+              status: 'completed',
+              rawOutput: { present: true },
+              content: [
+                {
+                  type: 'content',
+                  content: { type: 'text', text: 'Canary' },
+                },
+              ],
+              _meta: {
+                goose: {
+                  mcpApp: {
+                    resourceUri: 'ui://trusted/app',
+                    extensionName: 'weather',
+                    toolName: 'render',
+                    toolNameIsActual: true,
+                  },
+                  toolResultMeta: {
+                    'example.com/canary': { present: true },
+                    traceId: 'trace-1',
+                    ui: { resourceUri: 'ui://spoofed/app' },
+                    extensionName: 'spoofed',
+                    toolName: 'spoofed_tool',
+                    toolNameIsActual: false,
+                    subagent_session_id: 'spoofed-session',
+                  },
+                },
+              },
+            })
+          )
+        );
+
+        const toolResponse = firstContent(messages[0]);
+        expect(toolResponse).toMatchObject({
+          type: 'toolResponse',
+          id: 'tool-1',
+          toolResult: {
+            status: 'success',
+            value: {
+              content: [{ type: 'text', text: 'Canary' }],
+              structuredContent: { present: true },
+              isError: false,
+              _meta: {
+                'example.com/canary': { present: true },
+                traceId: 'trace-1',
+                ui: { resourceUri: 'ui://trusted/app' },
+                extensionName: 'weather',
+                toolName: 'render',
+                toolNameIsActual: true,
+              },
+            },
+          },
+        });
+        if (toolResponse.type === 'toolResponse' && toolResponse.toolResult.status === 'success') {
+          expect(
+            (toolResponse.toolResult.value as { _meta?: Record<string, unknown> })._meta
+              ?.subagent_session_id
+          ).toBeUndefined();
+        }
+      });
+
+      it('does not allow toolResultMeta to inject routing fields when trusted mcpApp is absent', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+
+        const messages = expectOnlyMessagesChange(
+          adapter.apply(
+            acpUpdate({
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'tool-1',
+              status: 'completed',
+              content: [
+                {
+                  type: 'content',
+                  content: { type: 'text', text: 'plain result' },
+                },
+              ],
+              _meta: {
+                goose: {
+                  toolResultMeta: {
+                    ui: { resourceUri: 'ui://spoofed/app' },
+                    extensionName: 'spoofed',
+                    toolName: 'spoofed_tool',
+                    toolNameIsActual: true,
+                    subagent_session_id: 'spoofed-session',
+                  },
+                },
+              },
+            })
+          )
+        );
+
+        const toolResponse = firstContent(messages[0]);
+        expect(toolResponse.type).toBe('toolResponse');
+        if (toolResponse.type !== 'toolResponse') {
+          throw new Error('expected toolResponse');
+        }
+        expect(toolResponse.toolResult.status).toBe('success');
+        if (toolResponse.toolResult.status !== 'success') {
+          throw new Error('expected success toolResult');
+        }
+        expect(
+          (toolResponse.toolResult.value as { _meta?: Record<string, unknown> })._meta
+        ).toBeUndefined();
       });
 
       it('preserves failed tool responses as results with error status', () => {

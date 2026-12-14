@@ -5,6 +5,7 @@ use anyhow::Result;
 use futures::future::BoxFuture;
 
 const XAI_PROVIDER_NAME: &str = "xai";
+const XAI_CATALOG_PROVIDER_ID: &str = "x-ai";
 pub const XAI_API_HOST: &str = "https://api.x.ai/v1";
 pub const XAI_DEFAULT_MODEL: &str = "grok-4.5";
 
@@ -12,11 +13,11 @@ pub const XAI_DOC_URL: &str = "https://docs.x.ai/docs/overview";
 
 pub struct XaiProvider;
 
-pub fn xai_known_model_info() -> Vec<goose_providers::base::ModelInfo> {
-    goose_providers::base::known_models_from_registry(XAI_PROVIDER_NAME)
+pub fn xai_known_model_info() -> Vec<oi_kit_providers::base::ModelInfo> {
+    oi_kit_providers::base::known_models_from_registry(XAI_PROVIDER_NAME, XAI_CATALOG_PROVIDER_ID)
 }
 
-impl goose_providers::base::ProviderDescriptor for XaiProvider {
+impl oi_kit_providers::base::ProviderDescriptor for XaiProvider {
     fn metadata() -> ProviderMetadata {
         ProviderMetadata::with_models(
             XAI_PROVIDER_NAME,
@@ -30,6 +31,7 @@ impl goose_providers::base::ProviderDescriptor for XaiProvider {
                 ConfigKey::new("XAI_HOST", false, false, Some(XAI_API_HOST), false),
             ],
         )
+        .with_catalog_provider_id(XAI_CATALOG_PROVIDER_ID)
         .with_setup(crate::providers::catalog::ProviderSetupMetadata::api_key(
             crate::providers::catalog::ProviderSetupGroup::Additional,
         ))
@@ -58,7 +60,8 @@ impl ProviderDef for XaiProvider {
                 XAI_PROVIDER_NAME.to_string(),
                 api_client,
                 String::new(),
-            ))
+            )
+            .with_catalog_provider_id(XAI_CATALOG_PROVIDER_ID))
         })
     }
 }
@@ -66,7 +69,7 @@ impl ProviderDef for XaiProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use goose_providers::base::ProviderDescriptor;
+    use oi_kit_providers::base::ProviderDescriptor;
 
     #[test]
     fn current_xai_models_use_canonical_metadata() {

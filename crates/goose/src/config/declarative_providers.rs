@@ -7,6 +7,7 @@ use crate::providers::huggingface_auth;
 use crate::providers::inventory::declarative_inventory_identity;
 use crate::providers::ollama_def::OllamaProviderDef;
 use crate::providers::openai_def::OpenAiProviderDef;
+use crate::providers::private_file::write_private_file;
 use anyhow::Result;
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-pub use goose_providers::declarative::*;
+pub use oi_kit_providers::declarative::*;
 
 pub fn custom_providers_dir() -> std::path::PathBuf {
     Paths::config_dir().join("custom_providers")
@@ -128,6 +129,13 @@ pub(crate) fn custom_provider_file_path(id: &str) -> Result<PathBuf> {
     Ok(custom_providers_dir().join(format!("{}.json", id)))
 }
 
+fn persist_custom_provider(provider: &DeclarativeProviderConfig) -> Result<()> {
+    let json_content = serde_json::to_string_pretty(provider)?;
+    let file_path = custom_provider_file_path(&provider.name)?;
+    write_private_file(&file_path, &json_content)?;
+    Ok(())
+}
+
 pub fn generate_api_key_name(id: &str) -> String {
     format!("{}_API_KEY", id.to_uppercase())
 }
@@ -231,15 +239,12 @@ pub fn create_custom_provider(
         toolshim: params.toolshim,
         preserves_thinking,
         emit_clear_thinking: false,
+        reasoning_format: Default::default(),
+        featured: false,
         setup: None,
     };
 
-    let custom_providers_dir = custom_providers_dir();
-    std::fs::create_dir_all(&custom_providers_dir)?;
-
-    let json_content = serde_json::to_string_pretty(&provider_config)?;
-    let file_path = custom_providers_dir.join(format!("{}.json", id));
-    std::fs::write(file_path, json_content)?;
+    persist_custom_provider(&provider_config)?;
 
     Ok(provider_config)
 }
@@ -300,10 +305,17 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()> 
                     model.input_token_cost = model.input_token_cost.or(existing.input_token_cost);
                     model.output_token_cost =
                         model.output_token_cost.or(existing.output_token_cost);
+                    model.cache_read_token_cost = model
+                        .cache_read_token_cost
+                        .or(existing.cache_read_token_cost);
+                    model.cache_write_token_cost = model
+                        .cache_write_token_cost
+                        .or(existing.cache_write_token_cost);
                     model.currency = model.currency.or(existing.currency.clone());
                     model.supports_cache_control = model
                         .supports_cache_control
                         .or(existing.supports_cache_control);
+                    model.supports_vision = model.supports_vision.or(existing.supports_vision);
                     model.reasoning |= existing.reasoning;
                     model.thinking_preservation_format = model
                         .thinking_preservation_format
@@ -351,12 +363,12 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()> 
             toolshim: params.toolshim,
             preserves_thinking,
             emit_clear_thinking: existing_config.emit_clear_thinking,
+            reasoning_format: existing_config.reasoning_format,
+            featured: existing_config.featured,
             setup: existing_config.setup,
         };
 
-        let file_path = custom_provider_file_path(&updated_config.name)?;
-        let json_content = serde_json::to_string_pretty(&updated_config)?;
-        std::fs::write(file_path, json_content)?;
+        persist_custom_provider(&updated_config)?;
     }
     Ok(())
 }
@@ -394,6 +406,13 @@ pub fn load_provider(id: &str) -> Result<LoadedProvider> {
         .into_iter()
         .find(|config| config.name == id)
     {
+        return Ok(LoadedProvider {
+            config,
+            is_editable: false,
+        });
+    }
+
+    if let Some(config) = crate::providers::catalog::catalog_provider_definition(id) {
         return Ok(LoadedProvider {
             config,
             is_editable: false,
@@ -561,6 +580,56 @@ pub fn register_declarative_provider(
     }
 }
 
+pub fn register_catalog_provider(
+    registry: &mut crate::providers::provider_registry::ProviderRegistry,
+    config: DeclarativeProviderConfig,
+) {
+    let in_catalog = |config: &DeclarativeProviderConfig| {
+        anyhow::ensure!(
+            !config.base_url.is_empty(),
+            "{}",
+            config.description.as_deref().unwrap_or_default()
+        );
+        Ok(())
+    };
+    let captured = config.clone();
+    let identity_config = config.clone();
+    let api_key_env = config.api_key_env.clone();
+    let identity = move || declarative_inventory_identity(&identity_config);
+    let configured = move || Config::global().get_secret::<String>(&api_key_env).is_ok();
+
+    match config.engine {
+        ProviderEngine::OpenAI => registry
+            .register_with_name_and_inventory_configured::<OpenAiProviderDef, _, _, _>(
+                &config,
+                ProviderType::Catalog,
+                false,
+                move |tls_config| {
+                    in_catalog(&captured)?;
+                    crate::providers::openai_def::from_custom_config(captured.clone(), tls_config)
+                },
+                identity,
+                configured,
+            ),
+        ProviderEngine::Anthropic => registry
+            .register_with_name_and_inventory_configured::<AnthropicProviderDef, _, _, _>(
+                &config,
+                ProviderType::Catalog,
+                false,
+                move |tls_config| {
+                    in_catalog(&captured)?;
+                    crate::providers::anthropic_def::from_custom_config(
+                        captured.clone(),
+                        tls_config,
+                    )
+                },
+                identity,
+                configured,
+            ),
+        ProviderEngine::Ollama => unreachable!("the catalog has no Ollama providers"),
+    }
+}
+
 fn huggingface_declarative_inventory_configured(config: &DeclarativeProviderConfig) -> bool {
     huggingface_declarative_inventory_configured_from_sources(
         config,
@@ -607,9 +676,12 @@ mod tests {
                 context_limit: Some(128_000),
                 input_token_cost: None,
                 output_token_cost: None,
+                cache_read_token_cost: None,
+                cache_write_token_cost: None,
                 currency: None,
                 supports_cache_control: None,
                 reasoning: false,
+                supports_vision: None,
                 thinking_preservation_format: None,
                 request_params: None,
             }],
@@ -629,6 +701,8 @@ mod tests {
             toolshim: false,
             preserves_thinking: true,
             emit_clear_thinking: false,
+            reasoning_format: Default::default(),
+            featured: false,
             setup: None,
         }
     }
@@ -793,12 +867,238 @@ mod tests {
     }
 
     #[test]
+    fn bundled_perplexity_resolves_vision_from_catalog() {
+        let config = fixed_provider_configs()
+            .expect("bundled providers should load")
+            .into_iter()
+            .find(|c| c.name == "perplexity")
+            .expect("bundled perplexity definition");
+        assert_eq!(
+            config.catalog_provider_id.as_deref(),
+            Some("perplexity-agent")
+        );
+
+        let mut registry = crate::providers::provider_registry::ProviderRegistry::new(None);
+        register_declarative_provider(&mut registry, config, ProviderType::Declarative);
+        let entry = &registry.entries["perplexity"];
+
+        // Only the catalog row knows this model takes images; the provider
+        // name lookup and name inference have no answer for it.
+        let kimi = entry
+            .normalize_model_config(oi_kit_providers::model::ModelConfig::new(
+                "perplexity/kimi-k3",
+            ))
+            .unwrap();
+        assert_eq!(kimi.supports_vision, Some(true));
+
+        let glm = entry
+            .normalize_model_config(oi_kit_providers::model::ModelConfig::new(
+                "perplexity/glm-5.3",
+            ))
+            .unwrap();
+        assert_eq!(glm.supports_vision, Some(false));
+    }
+
+    #[tokio::test]
+    async fn bundled_perplexity_keeps_temperature_for_catalog_reasoning_models() {
+        const NEMOTRON: &str = "perplexity/nemotron-3.5-super-120b-a12b";
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/v1/responses"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": "response-1", "object": "response", "created_at": 0,
+                    "status": "completed", "model": NEMOTRON,
+                    "output": [{"type": "message", "role": "assistant", "content": [
+                        {"type": "output_text", "text": "ok"}
+                    ]}]
+                })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let temp_dir = tempfile::tempdir().unwrap();
+        let temp_root = temp_dir.path().display().to_string();
+        let _guard = env_lock::lock_env([
+            ("GOOSE_PATH_ROOT", Some(temp_root.as_str())),
+            ("GOOSE_TEMPERATURE", Some("0.5")),
+            ("GOOSE_THINKING_EFFORT", Some("max")),
+            ("PERPLEXITY_API_KEY", Some("test-key")),
+        ]);
+
+        let mut config = fixed_provider_configs()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.name == "perplexity")
+            .unwrap();
+        config.base_url = server.uri();
+        config.supports_streaming = Some(false);
+        let mut registry = crate::providers::provider_registry::ProviderRegistry::new(None);
+        register_declarative_provider(&mut registry, config, ProviderType::Declarative);
+        let entry = &registry.entries["perplexity"];
+        let model = entry
+            .normalize_model_config(
+                crate::model_config::model_config_from_user_config("perplexity", NEMOTRON).unwrap(),
+            )
+            .unwrap();
+        entry
+            .create(vec![])
+            .await
+            .unwrap()
+            .complete(
+                &model,
+                "system",
+                &[crate::conversation::message::Message::user().with_text("hi")],
+                &[],
+            )
+            .await
+            .unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        let body: serde_json::Value = requests[0].body_json().unwrap();
+        assert_eq!(body["temperature"], serde_json::json!(0.5), "{body}");
+        assert_eq!(
+            body["reasoning"],
+            serde_json::json!({"effort": "max"}),
+            "{body}"
+        );
+        assert!(body.get("include").is_none(), "{body}");
+    }
+
+    async fn bundled_chat_request(
+        provider: &str,
+        api_key_env: &str,
+        model: &str,
+        effort: &str,
+        reasoning_format: oi_kit_providers::base::ReasoningFormat,
+    ) -> serde_json::Value {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": "1", "object": "chat.completion", "created": 0, "model": model,
+                    "choices": [{
+                        "index": 0, "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": "ok"}
+                    }],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+                })),
+            )
+            .mount(&server)
+            .await;
+        let temp_dir = tempfile::tempdir().unwrap();
+        let temp_root = temp_dir.path().display().to_string();
+        let _guard = env_lock::lock_env([
+            ("GOOSE_PATH_ROOT", Some(temp_root.as_str())),
+            ("GOOSE_TEMPERATURE", Some("0.5")),
+            ("GOOSE_THINKING_EFFORT", Some(effort)),
+            (api_key_env, Some("test-key")),
+        ]);
+
+        let mut config = fixed_provider_configs()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.name == provider)
+            .unwrap();
+        config.base_url = server.uri();
+        config.supports_streaming = Some(false);
+        config.reasoning_format = reasoning_format;
+        let mut registry = crate::providers::provider_registry::ProviderRegistry::new(None);
+        register_declarative_provider(&mut registry, config, ProviderType::Declarative);
+        let entry = &registry.entries[provider];
+        let model = entry
+            .normalize_model_config(
+                crate::model_config::model_config_from_user_config(provider, model).unwrap(),
+            )
+            .unwrap();
+        entry
+            .create(vec![])
+            .await
+            .unwrap()
+            .complete(
+                &model,
+                "system",
+                &[crate::conversation::message::Message::user().with_text("hi")],
+                &[],
+            )
+            .await
+            .unwrap();
+
+        server.received_requests().await.unwrap()[0]
+            .body_json()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_providers_that_ask_for_it_get_openai_reasoning_shape_for_other_vendors_models() {
+        use oi_kit_providers::base::ReasoningFormat;
+        const QWEN: &str = "qwen/qwen3.8-27b";
+
+        let plain = bundled_chat_request(
+            "groq",
+            "GROQ_API_KEY",
+            QWEN,
+            "high",
+            ReasoningFormat::Effort,
+        )
+        .await;
+        assert_eq!(plain["messages"][0]["role"], "system", "{plain}");
+        assert_eq!(plain["temperature"], serde_json::json!(0.5), "{plain}");
+        assert_eq!(plain["reasoning_effort"], "high", "{plain}");
+        assert!(plain.get("max_completion_tokens").is_none(), "{plain}");
+
+        let openai = bundled_chat_request(
+            "groq",
+            "GROQ_API_KEY",
+            QWEN,
+            "high",
+            ReasoningFormat::OpenAi,
+        )
+        .await;
+        assert_eq!(openai["messages"][0]["role"], "developer", "{openai}");
+        assert!(openai.get("temperature").is_none(), "{openai}");
+        assert_eq!(openai["reasoning_effort"], "high", "{openai}");
+    }
+
+    #[test_case::test_case("custom_deepseek", "DEEPSEEK_API_KEY", "deepseek-v4-flash", "medium", "high", true; "deepseek has no medium")]
+    #[test_case::test_case("meta", "META_MODEL_API_KEY", "muse-spark-1.1", "off", "minimal", true; "meta cannot switch reasoning off")]
+    #[test_case::test_case("meta", "META_MODEL_API_KEY", "muse-spark-1.1", "max", "xhigh", true; "meta tops out at xhigh")]
+    #[test_case::test_case("moonshot", "MOONSHOT_API_KEY", "kimi-k3", "medium", "high", false; "kimi rejects temperature")]
+    #[tokio::test]
+    async fn catalog_decides_effort_values_and_whether_temperature_is_sent(
+        provider: &str,
+        api_key_env: &str,
+        model: &str,
+        effort: &str,
+        sent_effort: &str,
+        sends_temperature: bool,
+    ) {
+        let body = bundled_chat_request(
+            provider,
+            api_key_env,
+            model,
+            effort,
+            oi_kit_providers::base::ReasoningFormat::Effort,
+        )
+        .await;
+        assert_eq!(body["reasoning_effort"], sent_effort, "{body}");
+        assert_eq!(
+            body.get("temperature").is_some(),
+            sends_temperature,
+            "{body}"
+        );
+    }
+
+    #[test]
     fn custom_provider_update_preserves_model_metadata() {
         let temp_dir = tempfile::tempdir().unwrap();
         let temp_root = temp_dir.path().display().to_string();
         let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(temp_root.as_str()))]);
 
-        let mut model = ModelInfo::with_cost("large-model", 1_048_576, 0.000002, 0.000006);
+        let mut model = ModelInfo::with_cost("large-model", 1_048_576, 0.000002, 0.000006)
+            .with_vision_support(true);
+        model.cache_read_token_cost = Some(0.0000002);
+        model.cache_write_token_cost = Some(0.0000004);
         model.request_params = Some(HashMap::from([(
             "temperature".to_string(),
             serde_json::json!(0.25),
@@ -820,29 +1120,43 @@ mod tests {
         })
         .unwrap();
 
-        update_custom_provider(UpdateCustomProviderParams {
-            id: created.name.clone(),
-            engine: "openai".to_string(),
-            display_name: created.display_name.clone(),
-            api_url: created.base_url.clone(),
-            api_key: None,
-            models: vec![ModelInfo::new("large-model").with_context_limit(2_097_152)],
-            supports_streaming: Some(true),
-            headers: None,
-            requires_auth: false,
-            catalog_provider_id: None,
-            base_path: None,
-            toolshim: false,
-            preserves_thinking: None,
-            auth: None,
-        })
-        .unwrap();
+        for (declared, expected) in [
+            (None, true),
+            (Some(false), false),
+            (None, false),
+            (Some(true), true),
+        ] {
+            let mut replacement = ModelInfo::new("large-model").with_context_limit(2_097_152);
+            replacement.supports_vision = declared;
+            update_custom_provider(UpdateCustomProviderParams {
+                id: created.name.clone(),
+                engine: "openai".to_string(),
+                display_name: created.display_name.clone(),
+                api_url: created.base_url.clone(),
+                api_key: None,
+                models: vec![replacement],
+                supports_streaming: Some(true),
+                headers: None,
+                requires_auth: false,
+                catalog_provider_id: None,
+                base_path: None,
+                toolshim: false,
+                preserves_thinking: None,
+                auth: None,
+            })
+            .unwrap();
+
+            let loaded = load_provider(&created.name).unwrap();
+            assert_eq!(loaded.config.models[0].supports_vision, Some(expected));
+        }
 
         let loaded = load_provider(&created.name).unwrap();
         let model = &loaded.config.models[0];
         assert_eq!(model.context_limit, Some(2_097_152));
         assert_eq!(model.input_token_cost, Some(0.000002));
         assert_eq!(model.output_token_cost, Some(0.000006));
+        assert_eq!(model.cache_read_token_cost, Some(0.0000002));
+        assert_eq!(model.cache_write_token_cost, Some(0.0000004));
         assert_eq!(
             model.request_params.as_ref().unwrap()["temperature"],
             serde_json::json!(0.25)

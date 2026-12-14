@@ -1,12 +1,12 @@
 use super::api_client::TlsConfig;
 use anyhow::Result;
 use futures::future::BoxFuture;
-pub use goose_providers::conversation::token_usage::{
+pub use oi_kit_providers::conversation::token_usage::{
     CostSource, DraftStats, ProviderStats, ProviderUsage, Usage,
 };
 use serde::{Deserialize, Serialize};
 
-pub use goose_providers::api_client::{
+pub use oi_kit_providers::api_client::{
     DEFAULT_CONNECT_TIMEOUT_SECS, DEFAULT_PROVIDER_TIMEOUT_SECS,
 };
 
@@ -14,14 +14,14 @@ use crate::config::ExtensionConfig;
 
 use std::path::PathBuf;
 
-pub use goose_providers::base::*;
+pub use oi_kit_providers::base::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProviderType {
-    Preferred,
     Builtin,
     Declarative,
     Custom,
+    Catalog,
 }
 
 pub(crate) fn current_working_dir() -> PathBuf {
@@ -30,6 +30,14 @@ pub(crate) fn current_working_dir() -> PathBuf {
 
 pub trait ProviderDef: ProviderDescriptor + Send + Sync {
     type Provider: Provider + 'static;
+
+    /// Instances hold a remote session or are built from one session's
+    /// extensions and working directory, so they cannot be shared.
+    const SESSION_BOUND: bool = false;
+
+    /// Is handed the session's MCP servers and runs the tool loop itself, so
+    /// goose does not start those servers.
+    const RUNS_OWN_TOOL_LOOP: bool = false;
 
     fn from_env(
         extensions: Vec<ExtensionConfig>,

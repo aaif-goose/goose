@@ -27,15 +27,16 @@ path = "src/bin/mcp_conformance_driver.rs"
 clap_mangen = { version = "0.3", default-features = false }
 goose = { path = "../goose", default-features = false }
 agent-client-protocol = { workspace = true, features = ["unstable"], optional = true }
-goose-mcp = { path = "../goose-mcp", default-features = false }
-goose-providers = { path = "../goose-providers", default-features = false }
+goose-mcp = { path = "../goose-mcp", default-features = false, optional = true }
+oi-kit-providers = { path = "../oi-kit-providers", default-features = false }
 goose-roaming = { path = "../goose-roaming", optional = true }
 rmcp = { workspace = true }
 clap = { workspace = true }
 cliclack = { version = "0.5", default-features = false }
 console = { version = "0.16", default-features = false, features = ["std"] }
+crossterm = { version = "0.29", default-features = false, features = ["events", "use-dev-tty", "windows"] }
+textwrap = { version = "0.16", default-features = false, features = ["unicode-width"] }
 unicode-segmentation = { version = "1.12", default-features = false }
-dotenvy = { workspace = true }
 bat = { version = "0.26", default-features = false, features = ["regex-onig"] }
 anyhow = { workspace = true }
 serde_json = { workspace = true }
@@ -48,7 +49,7 @@ strsim = "0.11"
 tempfile = { workspace = true }
 etcetera = { workspace = true }
 rand = { workspace = true }
-rustyline = { version = "18", default-features = false, features = ["custom-bindings", "with-dirs", "with-file-history"] }
+rustyline = { version = "19", default-features = false, features = ["custom-bindings", "with-dirs", "with-file-history"] }
 tracing = { workspace = true }
 chrono = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt", "json", "time"] }
@@ -70,22 +71,28 @@ urlencoding = { workspace = true }
 clap_complete = { version = "4", default-features = false }
 comfy-table = { version = "8", default-features = false }
 sha2 = { workspace = true }
-sigstore-verify = { version = "0.11", default-features = false, optional = true }
+sigstore-verify = { version = "0.16", default-features = false, optional = true }
 snap = { workspace = true, optional = true }
 axum.workspace = true
 axum-server = { workspace = true, optional = true }
 clap_complete_nushell = { version = "4", default-features = false }
-qrcode = { version = "0.14.1", optional = true }
+qrcode = { version = "0.15.0", optional = true }
 fs2 = { workspace = true, optional = true }
+oi-kit-agent = { version = "0.1.0-alpha.17", path = "../oi-kit-agent", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 anstream = { version = "1", default-features = false, features = ["wincon"] }
-ntapi = { version = "0.4.3", default-features = false, features = ["user"] }
 winapi = { workspace = true, features = [
     "consoleapi",
+    "fileapi",
+    "ioapiset",
+    "namedpipeapi",
     "processenv",
+    "synchapi",
     "winbase",
     "wincon",
+    "winerror",
+    "winuser",
 ] }
 
 [target."cfg(unix)".dependencies]
@@ -93,19 +100,29 @@ libc = { version = "0.2.182", default-features = false, features = ["std"] }
 
 [features]
 default = [
+    "legacy-charsets",
     "code-mode",
+    "tree-sitter",
     "local-inference",
     "aws-providers",
     "telemetry",
-    "nostr",
     "otel",
     "rustls-tls",
     "live-voice",
     "system-keyring",
     "update",
+    "bundled-mcp",
+    "scheduler",
+    "platform-apps",
+    "chat-recall",
+    "acp-http",
+    "online-model-meta",
 ]
+legacy-charsets = ["goose/legacy-charsets"]
+online-model-meta = ["goose/online-model-meta"]
 roaming = ["dep:goose-roaming", "dep:qrcode", "dep:fs2", "dep:agent-client-protocol"]
 code-mode = ["goose/code-mode"]
+tree-sitter = ["goose/tree-sitter"]
 live-voice = ["goose/live-voice"]
 local-inference = ["goose/local-inference"]
 aws-providers = ["goose/aws-providers"]
@@ -113,11 +130,28 @@ cuda = ["goose/cuda", "local-inference"]
 vulkan = ["goose/vulkan", "local-inference"]
 mlx = ["goose/mlx", "local-inference"]
 telemetry = ["goose/telemetry"]
-nostr = ["goose/nostr"]
 otel = ["goose/otel"]
 system-keyring = ["goose/system-keyring"]
-update = ["dep:sigstore-verify", "dep:snap"]
-portable-default = ["rustls-tls", "live-voice", "aws-providers", "telemetry", "otel"]
+update = ["dep:sigstore-verify", "sigstore-verify/aws-lc-rs", "dep:snap"]
+bundled-mcp = ["dep:goose-mcp", "goose-mcp/bundled-mcp"]
+scheduler = ["goose/scheduler"]
+platform-apps = ["goose/platform-apps"]
+chat-recall = ["goose/chat-recall"]
+acp-http = ["goose/acp-http"]
+portable-default = [
+    "legacy-charsets",
+    "rustls-tls",
+    "tree-sitter",
+    "live-voice",
+    "aws-providers",
+    "telemetry",
+    "otel",
+    "bundled-mcp",
+    "scheduler",
+    "platform-apps",
+    "chat-recall",
+    "acp-http",
+]
 # disables the update command
 disable-update = []
 rustls-tls = [
@@ -126,8 +160,8 @@ rustls-tls = [
     "axum-server/tls-rustls",
     "sigstore-verify?/rustls",
     "goose/rustls-tls",
-    "goose-mcp/rustls-tls",
-    "goose-providers/rustls-tls",
+    "goose-mcp?/rustls-tls",
+    "oi-kit-providers/rustls-tls",
 ]
 native-tls = [
     "dep:axum-server",
@@ -135,8 +169,8 @@ native-tls = [
     "axum-server/tls-openssl",
     "sigstore-verify?/native-tls",
     "goose/native-tls",
-    "goose-mcp/native-tls",
-    "goose-providers/native-tls",
+    "goose-mcp?/native-tls",
+    "oi-kit-providers/native-tls",
 ]
 [dev-dependencies]
 env-lock.workspace = true

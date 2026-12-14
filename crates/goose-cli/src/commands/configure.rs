@@ -3,8 +3,8 @@ use cliclack::spinner;
 use console::style;
 use goose::agents::extension::{ToolInfo, PLATFORM_EXTENSIONS};
 use goose::agents::extension_manager::get_parameter_names;
-use goose::agents::Agent;
 use goose::agents::{extension::Envs, ExtensionConfig};
+use goose::agents::{StateMachineServices, StateMachineServicesConfig};
 use goose::config::declarative_providers::{
     create_custom_provider, remove_custom_provider, AuthConfig, CreateCustomProviderParams,
 };
@@ -21,11 +21,15 @@ use goose::config::{
 };
 #[cfg(feature = "telemetry")]
 use goose::posthog::{get_telemetry_choice, TELEMETRY_ENABLED_KEY};
-use goose::providers::base::ConfigKey;
+use goose::providers::base::{ConfigKey, ProviderType};
+use goose::providers::catalog::{
+    catalog_directory, catalog_provider_definition, remove_catalog_provider,
+    CATALOG_PROVIDER_PREFIX,
+};
 use goose::providers::provider_test::test_provider_configuration;
-use goose::providers::{create, providers, retry_operation, RetryConfig};
+use goose::providers::{create, get_from_registry, providers, retry_operation, RetryConfig};
 use goose::session::SessionType;
-use goose_providers::thinking::ThinkingEffort;
+use oi_kit_providers::thinking::ThinkingEffort;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{IsTerminal, Write};
@@ -33,7 +37,7 @@ use std::io::{IsTerminal, Write};
 // useful for light themes where there is no discernible colour contrast between
 // cursor-selected and cursor-unselected items.
 const MULTISELECT_VISIBILITY_HINT: &str = "<";
-const MAX_PROVIDER_ROWS: usize = 10;
+const MAX_SEARCH_RESULT_ROWS: usize = 10;
 const SHOW_CURSOR: &[u8] = b"\x1b[?25h";
 
 type ProviderItem = (String, String, String);
@@ -56,17 +60,6 @@ fn provider_choice_items(items: &[ProviderItem]) -> Vec<(ProviderChoice, String,
             )
         })
         .collect()
-}
-
-fn move_selected_item_into_view<T>(
-    items: &mut Vec<T>,
-    selected_index: Option<usize>,
-    visible_rows: usize,
-) {
-    if let Some(index) = selected_index.filter(|&index| index >= visible_rows) {
-        let selected = items.remove(index);
-        items.insert(0, selected);
-    }
 }
 
 fn fuzzy_filter_provider_items(items: &[ProviderItem], query: &str) -> Vec<ProviderItem> {
@@ -120,7 +113,7 @@ fn search_provider_dialog(provider_items: &[ProviderItem]) -> anyhow::Result<Str
 
         match cliclack::select("Which model provider should we use?")
             .items(&items)
-            .max_rows(MAX_PROVIDER_ROWS)
+            .max_rows(MAX_SEARCH_RESULT_ROWS)
             .interact()?
         {
             ProviderChoice::SearchAgain => continue,
@@ -279,6 +272,30 @@ async fn handle_first_time_setup(config: &Config) -> anyhow::Result<()> {
         "manual" => handle_manual_provider_setup(config).await,
         _ => unreachable!(),
     }
+
+    if config.exists() {
+        configure_first_time_goose_mode(config, select_goose_mode)?;
+    }
+    Ok(())
+}
+
+fn configure_first_time_goose_mode(
+    config: &Config,
+    select: impl FnOnce() -> anyhow::Result<GooseMode>,
+) -> anyhow::Result<()> {
+    if !matches!(config.get_goose_mode(), Err(ConfigError::NotFound(_))) {
+        return Ok(());
+    }
+
+    println!();
+    cliclack::intro(style(" goose-mode ").on_cyan().black())?;
+    let _ = cliclack::log::info(
+        "goose mode controls whether goose uses tools freely or asks for your approval first.\n\
+         Auto is the default. You can change it later in 'goose configure' > goose settings.",
+    );
+    let mode = select()?;
+    config.set_goose_mode(mode)?;
+    cliclack::outro(goose_mode_saved_message(mode))?;
     Ok(())
 }
 
@@ -815,27 +832,8 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
         provider.deprecated.is_none() || current_provider.as_deref() == Some(&provider.name)
     });
 
-    // Sort providers alphabetically by display name
     available_providers.sort_by(|a, b| a.0.display_name.cmp(&b.0.display_name));
 
-    // Get current default provider if it exists
-    let current_provider_index = current_provider.as_ref().and_then(|current_provider| {
-        available_providers
-            .iter()
-            .position(|(provider, _)| &provider.name == current_provider)
-    });
-    let visible_provider_rows = if available_providers.len() > MAX_PROVIDER_ROWS {
-        MAX_PROVIDER_ROWS - 1
-    } else {
-        MAX_PROVIDER_ROWS
-    };
-    move_selected_item_into_view(
-        &mut available_providers,
-        current_provider_index,
-        visible_provider_rows,
-    );
-
-    // Create selection items from provider metadata
     let provider_items: Vec<ProviderItem> = available_providers
         .iter()
         .map(|(p, _)| {
@@ -861,44 +859,49 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
         })
         .unwrap_or_default();
 
-    // cliclack 0.5.5 does not reset its private list offset when filtering a
-    // paginated select, so use a separate fuzzy-search step for long lists.
-    let provider_name = if provider_items.len() > MAX_PROVIDER_ROWS {
-        let mut paginated_items = provider_choice_items(&provider_items);
-        paginated_items.insert(
-            MAX_PROVIDER_ROWS - 1,
-            (
-                ProviderChoice::Search,
-                "Search all providers...".to_string(),
-                "Filter the complete provider list".to_string(),
-            ),
-        );
+    let mut listed_items: Vec<_> = available_providers
+        .iter()
+        .zip(provider_choice_items(&provider_items))
+        .filter(|((provider, _), _)| provider.featured || provider.name == default_provider)
+        .map(|(_, item)| item)
+        .collect();
+    listed_items.push((
+        ProviderChoice::Search,
+        "Search all providers...".to_string(),
+        "Filter the complete provider list".to_string(),
+    ));
 
-        match cliclack::select("Which model provider should we use?")
-            .initial_value(ProviderChoice::Provider(default_provider.clone()))
-            .items(&paginated_items)
-            .max_rows(MAX_PROVIDER_ROWS)
-            .interact()?
-        {
-            ProviderChoice::Search => search_provider_dialog(&provider_items)?,
-            ProviderChoice::Provider(name) => name,
-            ProviderChoice::SearchAgain => {
-                unreachable!("SearchAgain entry is not added to the paginated list")
+    // cliclack 0.5.5 does not reset its private list offset when filtering a
+    // paginated select, so searching is a separate step.
+    let provider_name = match cliclack::select("Which model provider should we use?")
+        .initial_value(ProviderChoice::Provider(default_provider.clone()))
+        .items(&listed_items)
+        .interact()?
+    {
+        ProviderChoice::Search => {
+            let mut search_items = provider_items.clone();
+            for entry in catalog_directory().await {
+                let name = format!("{CATALOG_PROVIDER_PREFIX}{}", entry.id);
+                if !search_items
+                    .iter()
+                    .any(|(existing, _, _)| *existing == name)
+                {
+                    search_items.push((name, entry.name, entry.api_url));
+                }
             }
+            search_provider_dialog(&search_items)?
         }
-    } else {
-        cliclack::select("Which model provider should we use?")
-            .initial_value(default_provider.clone())
-            .items(&provider_items)
-            .filter_mode()
-            .interact()?
+        ProviderChoice::Provider(name) => name,
+        ProviderChoice::SearchAgain => {
+            unreachable!("SearchAgain entry is not added to the featured list")
+        }
     };
 
-    // Get the selected provider's metadata
-    let (provider_meta, _) = available_providers
-        .iter()
-        .find(|(p, _)| p.name == provider_name.as_str())
-        .expect("Selected provider must exist in metadata");
+    let provider_entry = get_from_registry(&provider_name).await?;
+    let provider_meta = provider_entry.metadata();
+    if provider_entry.provider_type() == ProviderType::Catalog {
+        cliclack::log::info(&provider_meta.description)?;
+    }
 
     for key in provider_meta
         .config_keys
@@ -960,7 +963,7 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
     {
         let supports_thinking = match temp_provider.fetch_model_info(&model).await {
             Ok(model_info) => model_info.reasoning,
-            Err(_) => goose_providers::model::ModelConfig::new(&model).is_reasoning_model(),
+            Err(_) => oi_kit_providers::model::ModelConfig::new(&model).is_reasoning_model(),
         };
 
         if supports_thinking {
@@ -1268,7 +1271,7 @@ fn configure_stdio_extension() -> anyhow::Result<()> {
 
     set_extension(ExtensionEntry {
         enabled: true,
-        config: ExtensionConfig::Stdio {
+        config: ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
             name: name.clone(),
             cmd,
             args,
@@ -1279,7 +1282,7 @@ fn configure_stdio_extension() -> anyhow::Result<()> {
             cwd: None,
             bundled: None,
             available_tools: Vec::new(),
-        },
+        }),
     });
 
     cliclack::outro(format!("Added {} extension", style(name).green()))?;
@@ -1312,21 +1315,23 @@ fn configure_streamable_http_extension() -> anyhow::Result<()> {
 
     set_extension(ExtensionEntry {
         enabled: true,
-        config: ExtensionConfig::StreamableHttp {
-            name: name.clone(),
-            uri,
-            envs: Envs::new(envs),
-            env_keys,
-            headers,
-            description,
-            timeout: Some(timeout),
-            socket: None,
-            client_id: None,
-            client_secret_key: None,
-            scopes: vec![],
-            bundled: None,
-            available_tools: Vec::new(),
-        },
+        config: ExtensionConfig::External(
+            oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+                name: name.clone(),
+                uri,
+                envs: Envs::new(envs),
+                env_keys,
+                headers,
+                description,
+                timeout: Some(timeout),
+                socket: None,
+                client_id: None,
+                client_secret_key: None,
+                scopes: vec![],
+                bundled: None,
+                available_tools: Vec::new(),
+            },
+        ),
     });
 
     cliclack::outro(format!("Added {} extension", style(name).green()))?;
@@ -1521,38 +1526,40 @@ pub fn configure_goose_mode_dialog() -> anyhow::Result<()> {
         );
     }
 
+    let mode = select_goose_mode()?;
+    config.set_goose_mode(mode)?;
+    cliclack::outro(goose_mode_saved_message(mode))?;
+    Ok(())
+}
+
+fn select_goose_mode() -> anyhow::Result<GooseMode> {
     let mode = cliclack::select("Which goose mode would you like to configure?")
+        .initial_value(GooseMode::Auto)
         .item(
             GooseMode::Auto,
             "Auto Mode",
-            "Full file modification, extension usage, edit, create and delete files freely"
+            "Full file modification, extension usage, edit, create and delete files freely",
         )
         .item(
             GooseMode::Approve,
             "Approve Mode",
-            "All tools, extensions and file modifications will require human approval"
+            "All tools, extensions and file modifications will require human approval",
         )
         .item(
             GooseMode::SmartApprove,
             "Smart Approve Mode",
-            "Editing, creating, deleting files and using extensions will require human approval"
-        )
-        .item(
-            GooseMode::Chat,
-            "Chat Mode",
-            "Engage with the selected provider without using tools, extensions, or file modification"
+            "Editing, creating, deleting files and using extensions will require human approval",
         )
         .interact()?;
+    Ok(mode)
+}
 
-    config.set_goose_mode(mode)?;
-    let msg = match mode {
+fn goose_mode_saved_message(mode: GooseMode) -> &'static str {
+    match mode {
         GooseMode::Auto => "Set to Auto Mode - full file modification enabled",
         GooseMode::Approve => "Set to Approve Mode - all tools and modifications require approval",
         GooseMode::SmartApprove => "Set to Smart Approve Mode - modifications require approval",
-        GooseMode::Chat => "Set to Chat Mode - no tools or modifications enabled",
-    };
-    cliclack::outro(msg)?;
-    Ok(())
+    }
 }
 
 #[cfg(feature = "telemetry")]
@@ -1753,23 +1760,22 @@ pub async fn configure_tool_permissions_dialog() -> anyhow::Result<()> {
         .expect("No model configured. Please set model first");
     let model_config = goose::model_config::model_config_from_user_config(&provider_name, &model)?;
 
-    let agent = Agent::new();
+    let services = StateMachineServices::with_config(StateMachineServicesConfig::cli());
 
-    let session = agent
-        .config
+    let session = services
         .session_manager
         .create_session(
             std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
             "Tool Permission Configuration".to_string(),
             SessionType::Hidden,
-            agent.config.goose_mode,
+            config.get_goose_mode().unwrap_or_default(),
         )
         .await?;
 
     let extension_config = get_extension_by_name(&selected_extension_name);
     if let Some(config) = extension_config.as_ref() {
-        agent
-            .add_extension(config.clone(), &session.id)
+        services
+            .enable_extension(&session.id, config.clone())
             .await
             .unwrap_or_else(|_| {
                 println!(
@@ -1787,16 +1793,14 @@ pub async fn configure_tool_permissions_dialog() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let extensions = extension_config.into_iter().collect::<Vec<_>>();
-    let new_provider = create(&provider_name, extensions).await?;
-    agent
-        .update_provider(new_provider, model_config, &session.id)
+    services
+        .switch_provider(&session.id, &provider_name, model_config)
         .await?;
 
     let permission_manager = PermissionManager::instance();
-    let selected_tools = agent
+    let selected_tools = services
         .list_tools(&session.id, Some(selected_extension_name.clone()))
-        .await
+        .await?
         .into_iter()
         .map(|tool| {
             ToolInfo::new(
@@ -2272,11 +2276,11 @@ fn add_provider() -> anyhow::Result<()> {
         })
         .interact()?;
 
-    let models: Vec<goose_providers::base::ModelInfo> = models_input
+    let models: Vec<oi_kit_providers::base::ModelInfo> = models_input
         .split(',')
         .map(str::trim)
         .filter(|name| !name.is_empty())
-        .map(goose_providers::base::ModelInfo::new)
+        .map(oi_kit_providers::base::ModelInfo::new)
         .collect();
 
     let supports_streaming = cliclack::confirm("Does this provider support streaming responses?")
@@ -2332,24 +2336,37 @@ fn add_provider() -> anyhow::Result<()> {
 }
 
 async fn remove_provider() -> anyhow::Result<()> {
+    let config = Config::global();
     let custom_providers_dir = goose::config::declarative_providers::custom_providers_dir();
-    let custom_providers = if custom_providers_dir.exists() {
+    let mut removable = if custom_providers_dir.exists() {
         goose::config::declarative_providers::load_custom_providers(&custom_providers_dir)?
     } else {
         Vec::new()
     };
+    removable.extend(
+        goose::config::provider_entry_ids(config)
+            .iter()
+            .filter_map(|id| catalog_provider_definition(id)),
+    );
 
-    if custom_providers.is_empty() {
+    if removable.is_empty() {
         cliclack::outro("No custom providers added just yet.")?;
         return Ok(());
     }
 
-    let provider_items: Vec<_> = custom_providers
+    let provider_items: Vec<_> = removable
         .iter()
-        .map(|p| (p.name.as_str(), p.display_name.as_str(), "Custom provider"))
+        .map(|p| {
+            let kind = if p.name.starts_with(CATALOG_PROVIDER_PREFIX) {
+                "Catalog provider"
+            } else {
+                "Custom provider"
+            };
+            (p.name.as_str(), p.display_name.as_str(), kind)
+        })
         .collect();
 
-    let selected_id = cliclack::select("Which custom provider would you like to remove?")
+    let selected_id = cliclack::select("Which provider would you like to remove?")
         .items(&provider_items)
         .filter_mode()
         .interact()?;
@@ -2359,8 +2376,12 @@ async fn remove_provider() -> anyhow::Result<()> {
         tracing::warn!("Failed to clean up provider cache: {}", e);
     }
 
-    remove_custom_provider(selected_id)?;
-    cliclack::outro(format!("Removed custom provider: {}", selected_id))?;
+    if selected_id.starts_with(CATALOG_PROVIDER_PREFIX) {
+        remove_catalog_provider(config, selected_id)?;
+    } else {
+        remove_custom_provider(selected_id)?;
+    }
+    cliclack::outro(format!("Removed provider: {}", selected_id))?;
     Ok(())
 }
 
@@ -2374,7 +2395,7 @@ pub async fn configure_custom_provider_dialog() -> anyhow::Result<()> {
         .item(
             "remove",
             "Remove Custom Provider",
-            "Remove an existing custom provider",
+            "Remove a custom provider or one added from the catalog",
         )
         .interact()?;
 
@@ -2401,36 +2422,55 @@ fn print_config_file_saved() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::TempDir;
 
-    #[test]
-    fn selected_item_inside_visible_window_keeps_order() {
-        let mut items: Vec<_> = (0..MAX_PROVIDER_ROWS + 1).collect();
-        let expected = items.clone();
+    fn test_config(temp_dir: &TempDir) -> Config {
+        Config::new_with_file_secrets(
+            temp_dir.path().join("config.yaml"),
+            temp_dir.path().join("secrets.yaml"),
+        )
+        .unwrap()
+    }
 
-        move_selected_item_into_view(
-            &mut items,
-            Some(MAX_PROVIDER_ROWS - 2),
-            MAX_PROVIDER_ROWS - 1,
-        );
-
-        assert_eq!(items, expected);
+    fn no_prompt() -> anyhow::Result<GooseMode> {
+        panic!("goose mode prompt should not be shown");
     }
 
     #[test]
-    fn selected_item_outside_visible_window_moves_to_front() {
-        let mut items: Vec<_> = (0..MAX_PROVIDER_ROWS + 2).collect();
+    fn first_time_goose_mode_prompts_and_persists_selection() {
+        let _guard = env_lock::lock_env([("GOOSE_MODE", None::<&str>)]);
+        let temp_dir = TempDir::new().unwrap();
+        let config = test_config(&temp_dir);
 
-        move_selected_item_into_view(
-            &mut items,
-            Some(MAX_PROVIDER_ROWS - 1),
-            MAX_PROVIDER_ROWS - 1,
-        );
+        configure_first_time_goose_mode(&config, || Ok(GooseMode::Approve)).unwrap();
 
-        assert_eq!(items[0], MAX_PROVIDER_ROWS - 1);
         assert_eq!(
-            items[1..MAX_PROVIDER_ROWS],
-            (0..MAX_PROVIDER_ROWS - 1).collect::<Vec<_>>()
+            test_config(&temp_dir).get_goose_mode().unwrap(),
+            GooseMode::Approve
         );
+    }
+
+    #[test]
+    fn first_time_goose_mode_skips_when_set_in_env() {
+        let _guard = env_lock::lock_env([("GOOSE_MODE", Some("smart_approve"))]);
+        let temp_dir = TempDir::new().unwrap();
+        let config = test_config(&temp_dir);
+
+        configure_first_time_goose_mode(&config, no_prompt).unwrap();
+
+        assert!(!temp_dir.path().join("config.yaml").exists());
+    }
+
+    #[test]
+    fn first_time_goose_mode_keeps_existing_config_value() {
+        let _guard = env_lock::lock_env([("GOOSE_MODE", None::<&str>)]);
+        let temp_dir = TempDir::new().unwrap();
+        let config = test_config(&temp_dir);
+        config.set_goose_mode(GooseMode::SmartApprove).unwrap();
+
+        configure_first_time_goose_mode(&config, no_prompt).unwrap();
+
+        assert_eq!(config.get_goose_mode().unwrap(), GooseMode::SmartApprove);
     }
 
     #[test]

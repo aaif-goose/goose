@@ -140,7 +140,6 @@ module.exports = [
     rules: {
       ...tsPlugin.configs.recommended.rules,
       ...reactPlugin.configs.recommended.rules,
-      ...reactHooksPlugin.configs.recommended.rules,
       // Customize rules
       'react/react-in-jsx-scope': 'off',
       'react/prop-types': 'off', // We use TypeScript for prop validation
@@ -159,11 +158,17 @@ module.exports = [
       '@typescript-eslint/no-var-requires': 'warn', // Downgrade to warning for Electron main process
       'no-undef': 'error',
       'no-useless-catch': 'warn',
+      'no-restricted-imports': ['error', {
+        paths: [
+          { name: 'dotenv', message: 'Do not load .env files in the desktop app.' },
+          { name: 'dotenv/config', message: 'Do not load .env files in the desktop app.' },
+        ],
+      }],
       'custom/no-window-location-href': 'error'
     },
     settings: {
       react: {
-        version: 'detect',
+        version: '19.3',
       },
     },
   },

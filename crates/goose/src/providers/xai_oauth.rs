@@ -11,8 +11,8 @@ use axum::{extract::Query, response::Html, routing::get, Router};
 use base64::Engine;
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
-use goose_providers::errors::ProviderError;
-use goose_providers::model::ModelConfig;
+use oi_kit_providers::errors::ProviderError;
+use oi_kit_providers::model::ModelConfig;
 use rmcp::model::Tool;
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
@@ -64,6 +64,7 @@ const DEVICE_CODE_SLOW_DOWN_INCREMENT_SECS: u64 = 5;
 const DEVICE_CODE_DEFAULT_EXPIRES_SECS: u64 = 5 * 60;
 
 const XAI_OAUTH_PROVIDER_NAME: &str = "xai_oauth";
+const XAI_OAUTH_CATALOG_PROVIDER_ID: &str = "x-ai";
 const XAI_OAUTH_DOC_URL: &str = "https://x.ai/grok";
 
 #[derive(Debug)]
@@ -719,6 +720,10 @@ impl Provider for XaiOAuthProvider {
         self.inner.get_name()
     }
 
+    fn catalog_provider_id(&self) -> &str {
+        XAI_OAUTH_CATALOG_PROVIDER_ID
+    }
+
     async fn stream(
         &self,
         model_config: &ModelConfig,
@@ -773,7 +778,7 @@ impl Provider for XaiOAuthProvider {
     }
 }
 
-impl goose_providers::base::ProviderDescriptor for XaiOAuthProvider {
+impl oi_kit_providers::base::ProviderDescriptor for XaiOAuthProvider {
     fn metadata() -> ProviderMetadata {
         ProviderMetadata::with_models(
             XAI_OAUTH_PROVIDER_NAME,
@@ -787,6 +792,7 @@ impl goose_providers::base::ProviderDescriptor for XaiOAuthProvider {
                 ConfigKey::new("XAI_HOST", false, false, Some(XAI_API_HOST), false),
             ],
         )
+        .with_catalog_provider_id(XAI_OAUTH_CATALOG_PROVIDER_ID)
         .with_setup(
             crate::providers::catalog::ProviderSetupMetadata::new(
                 crate::providers::catalog::ProviderSetupCategory::Model,
@@ -826,7 +832,8 @@ impl ProviderDef for XaiOAuthProvider {
                 XAI_OAUTH_PROVIDER_NAME.to_string(),
                 api_client,
                 String::new(),
-            );
+            )
+            .with_catalog_provider_id(XAI_OAUTH_CATALOG_PROVIDER_ID);
 
             Ok(Self {
                 inner,
@@ -934,7 +941,8 @@ mod tests {
                 XAI_OAUTH_PROVIDER_NAME.to_string(),
                 api_client,
                 String::new(),
-            ),
+            )
+            .with_catalog_provider_id(XAI_OAUTH_CATALOG_PROVIDER_ID),
             auth_provider,
         };
 

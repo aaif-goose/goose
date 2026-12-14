@@ -1,0 +1,38 @@
+{
+  "name": "groq",
+  "engine": "openai",
+  "display_name": "Groq",
+  "description": "Fast inference with Groq hardware",
+  "api_key_env": "GROQ_API_KEY",
+  "base_url": "https://api.groq.com/openai/v1/chat/completions",
+  "models": [
+    {
+      "name": "openai/gpt-oss-120b",
+      "context_limit": 131072,
+      "max_tokens": 8192
+    },
+    {
+      "name": "openai/gpt-oss-20b",
+      "context_limit": 131072,
+      "max_tokens": 8192
+    },
+    {
+      "name": "qwen/qwen3.8-27b",
+      "context_limit": 131072,
+      "max_tokens": 8192
+    },
+    {
+      "name": "openai/gpt-oss-safeguard-20b",
+      "context_limit": 131072,
+      "max_tokens": 8192
+    }
+  ],
+  "supports_streaming": true,
+  "preserves_thinking": false,
+  "setup": {
+    "category": "model",
+    "setup_method": "single_api_key",
+    "group": "additional",
+    "docs_url": "https://console.groq.com/keys"
+  }
+}

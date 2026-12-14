@@ -5,8 +5,8 @@ import {
   type LoadSessionResponse,
   type NewSessionRequest,
   type SessionInfo,
-} from '@agentclientprotocol/sdk';
-import type { GooseExtension, SessionExportFormat, SessionImportSource } from '@aaif/goose-acp-client';
+} from '@agentclientprotocol/sdk/unstable';
+import type { GooseExtension, SessionExportFormat } from '@aaif/goose-acp-client';
 import { getAcpClient } from './acpConnection';
 import type { ExtensionLoadResult } from '../types/extensions';
 import type { Session } from '../types/session';
@@ -233,6 +233,7 @@ export interface AcpRecipeOptions {
   recipeId?: string;
   recipeDeeplink?: string;
   recipeParameterScopeId?: string;
+  scheduledJobId?: string;
 }
 
 /**
@@ -257,6 +258,9 @@ export async function acpNewSession(
   }
   if (recipe?.recipeParameterScopeId) {
     meta.recipeParameterScopeId = recipe.recipeParameterScopeId;
+  }
+  if (recipe?.scheduledJobId) {
+    meta.scheduledJobId = recipe.scheduledJobId;
   }
   const request: NewSessionRequest = { cwd, mcpServers: [], _meta: meta };
   const response = await client.connection.agent.request(methods.agent.session.new, request);
@@ -322,12 +326,7 @@ export async function acpExportSession(
   return response.data;
 }
 
-export async function acpImportSession(input: string, source: SessionImportSource): Promise<void> {
+export async function acpImportSession(input: string): Promise<void> {
   const client = await getAcpClient();
-  await client.goose.sessionImport_unstable({ input, source });
-}
-
-export async function acpShareSessionNostr(sessionId: string, relays: string[]) {
-  const client = await getAcpClient();
-  return await client.goose.sessionShareNostr_unstable({ sessionId, relays });
+  await client.goose.sessionImport_unstable({ input });
 }

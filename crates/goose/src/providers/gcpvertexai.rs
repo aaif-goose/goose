@@ -8,7 +8,7 @@ use futures::future::BoxFuture;
 use futures::StreamExt;
 use futures::TryStreamExt;
 use once_cell::sync::Lazy;
-use reqwest::{Client, StatusCode};
+use reqwest::{header::HeaderMap, Client, StatusCode};
 use serde_json::Value;
 use tokio::time::sleep;
 use tokio_util::io::StreamReader;
@@ -20,7 +20,7 @@ use crate::providers::base::{
     ConfigKey, MessageStream, Provider, ProviderDef, ProviderMetadata,
     DEFAULT_CONNECT_TIMEOUT_SECS, DEFAULT_PROVIDER_TIMEOUT_SECS,
 };
-use goose_providers::model::ModelConfig;
+use oi_kit_providers::model::ModelConfig;
 
 use crate::providers::formats::gcpvertexai::{
     create_request, response_to_streaming_message, GcpLocation, ModelProvider, RequestContext,
@@ -29,12 +29,13 @@ use crate::providers::formats::gcpvertexai::{
 use crate::providers::gcpauth::GcpAuth;
 use crate::providers::openai_compatible::{map_http_error_to_provider_error, sanitize_url};
 use crate::providers::retry::RetryConfig;
-use goose_providers::errors::ProviderError;
-use goose_providers::http_status::read_error_body;
-use goose_providers::request_log::{start_log, LoggerHandleExt};
+use oi_kit_providers::errors::ProviderError;
+use oi_kit_providers::http_status::{extract_retry_after, read_error_body};
+use oi_kit_providers::request_log::{start_log, LoggerHandleExt};
 use rmcp::model::Tool;
 
 const GCP_VERTEX_AI_PROVIDER_NAME: &str = "gcp_vertex_ai";
+const GCP_VERTEX_AI_CATALOG_PROVIDER_ID: &str = "google-vertex";
 /// Base URL for GCP Vertex AI documentation
 const GCP_VERTEX_AI_DOC_URL: &str = "https://cloud.google.com/vertex-ai";
 /// Default initial interval for retry (in milliseconds)
@@ -61,6 +62,25 @@ fn rate_limit_error_message(response_text: &str) -> String {
 const OVERLOADED_ERROR_MSG: &str =
     "Vertex AI Provider API is temporarily overloaded. This is similar to a rate limit \
      error but indicates backend processing capacity issues.";
+
+fn map_429_retry(
+    headers: &HeaderMap,
+    body: &str,
+    attempt: usize,
+    retry_config: &RetryConfig,
+) -> (ProviderError, Duration) {
+    let details = rate_limit_error_message(body);
+    let payload = serde_json::from_str::<Value>(body).ok();
+    let retry_delay = extract_retry_after(headers, payload.as_ref());
+    let sleep_for = retry_delay.unwrap_or_else(|| retry_config.delay_for_attempt(attempt));
+    (
+        ProviderError::RateLimitExceeded {
+            details,
+            retry_delay,
+        },
+        sleep_for,
+    )
+}
 
 fn build_vertex_url(
     host: &str,
@@ -310,16 +330,19 @@ impl GcpVertexAIProvider {
             let auth_header = match self.get_auth_header().await {
                 Ok(header) => header,
                 Err(e) => {
-                    if !retried_auth {
-                        retried_auth = true;
-                        if self.auth.refresh_credentials().await.is_ok() {
-                            tracing::info!(
-                                "gcloud token exchange failed ({e}); reloaded credentials and retrying"
-                            );
-                            continue;
-                        }
+                    if retried_auth {
+                        return Err(ProviderError::Authentication(e.to_string()));
                     }
-                    return Err(ProviderError::Authentication(e.to_string()));
+                    retried_auth = true;
+                    if let Err(reload_error) = self.auth.refresh_credentials().await {
+                        return Err(ProviderError::Authentication(format!(
+                            "{e}; reloading gcloud credentials failed: {reload_error}"
+                        )));
+                    }
+                    tracing::info!(
+                        "gcloud token exchange failed ({e}); reloaded credentials and retrying"
+                    );
+                    continue;
                 }
             };
 
@@ -337,7 +360,7 @@ impl GcpVertexAIProvider {
 
             let request = (self.request_builder)(request)
                 .map_err(|e| ProviderError::ExecutionError(e.to_string()))?;
-            let response = goose_providers::http_status::send_bounded(
+            let response = oi_kit_providers::http_status::send_bounded(
                 request,
                 Duration::from_secs(DEFAULT_PROVIDER_TIMEOUT_SECS),
             )
@@ -355,14 +378,15 @@ impl GcpVertexAIProvider {
                         }),
                     );
                 }
-                let msg =
-                    rate_limit_error_message(&read_error_body(response).await.unwrap_or_default());
-                tracing::warn!("429 (attempt {rate_limit_attempts}/{max_retries}): {msg}");
-                last_error = Some(ProviderError::RateLimitExceeded {
-                    details: msg,
-                    retry_delay: None,
-                });
-                sleep(self.retry_config.delay_for_attempt(rate_limit_attempts)).await;
+                let headers = response.headers().clone();
+                let body = read_error_body(response).await.unwrap_or_default();
+                let (err, sleep_for) =
+                    map_429_retry(&headers, &body, rate_limit_attempts, &self.retry_config);
+                if let ProviderError::RateLimitExceeded { details, .. } = &err {
+                    tracing::warn!("429 (attempt {rate_limit_attempts}/{max_retries}): {details}");
+                }
+                last_error = Some(err);
+                sleep(sleep_for).await;
             } else if status == *STATUS_API_OVERLOADED {
                 overloaded_attempts += 1;
                 if overloaded_attempts > max_retries {
@@ -384,20 +408,21 @@ impl GcpVertexAIProvider {
             } else if status == StatusCode::OK {
                 return Ok(response);
             } else if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-                if !retried_auth {
-                    retried_auth = true;
-                    if let Err(e) = self.auth.refresh_credentials().await {
-                        tracing::warn!("Failed to reload gcloud credentials after {status}: {e}");
-                    } else {
-                        tracing::info!(
-                            "Vertex AI returned {status}; reloaded gcloud credentials and retrying"
-                        );
-                        continue;
-                    }
+                if retried_auth {
+                    return Err(ProviderError::Authentication(format!(
+                        "Authentication failed with status: {status}"
+                    )));
                 }
-                return Err(ProviderError::Authentication(format!(
-                    "Authentication failed with status: {status}"
-                )));
+                retried_auth = true;
+                if let Err(reload_error) = self.auth.refresh_credentials().await {
+                    return Err(ProviderError::Authentication(format!(
+                        "Authentication failed with status: {status}; reloading gcloud credentials failed: {reload_error}"
+                    )));
+                }
+                tracing::info!(
+                    "Vertex AI returned {status}; reloaded gcloud credentials and retrying"
+                );
+                continue;
             } else {
                 let url = sanitize_url(response.url().as_str());
                 let response_text = read_error_body(response).await.unwrap_or_default();
@@ -543,7 +568,7 @@ impl GcpVertexAIProvider {
     }
 }
 
-impl goose_providers::base::ProviderDescriptor for GcpVertexAIProvider {
+impl oi_kit_providers::base::ProviderDescriptor for GcpVertexAIProvider {
     fn metadata() -> ProviderMetadata {
         ProviderMetadata::new(
             GCP_VERTEX_AI_PROVIDER_NAME,
@@ -591,6 +616,7 @@ impl goose_providers::base::ProviderDescriptor for GcpVertexAIProvider {
                 ),
             ],
         )
+        .with_catalog_provider_id(GCP_VERTEX_AI_CATALOG_PROVIDER_ID)
         .with_setup(
             crate::providers::catalog::ProviderSetupMetadata::new(
                 crate::providers::catalog::ProviderSetupCategory::Model,
@@ -618,6 +644,10 @@ impl ProviderDef for GcpVertexAIProvider {
 impl Provider for GcpVertexAIProvider {
     fn get_name(&self) -> &str {
         &self.name
+    }
+
+    fn catalog_provider_id(&self) -> &str {
+        GCP_VERTEX_AI_CATALOG_PROVIDER_ID
     }
 
     /// Completes a model interaction by sending a request and processing the response.
@@ -681,8 +711,159 @@ impl Provider for GcpVertexAIProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use goose_providers::base::ProviderDescriptor as _;
+    use crate::providers::gcpauth::{EnvOps, RealFilesystemOps};
+    use oi_kit_providers::base::ProviderDescriptor as _;
     use reqwest::StatusCode;
+    use wiremock::matchers::{body_string_contains, header, method};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    struct CredentialEnvironment {
+        home: String,
+    }
+
+    impl EnvOps for CredentialEnvironment {
+        fn get_var(&self, key: &str) -> Result<String, std::env::VarError> {
+            if key == if cfg!(windows) { "APPDATA" } else { "HOME" } {
+                Ok(self.home.clone())
+            } else {
+                Err(std::env::VarError::NotPresent)
+            }
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum AuthenticationFailure {
+        Http(u16),
+        TokenExchange,
+    }
+
+    #[test_case::test_case(AuthenticationFailure::Http(401), false; "401_missing_file")]
+    #[test_case::test_case(AuthenticationFailure::Http(403), false; "403_missing_file")]
+    #[test_case::test_case(AuthenticationFailure::TokenExchange, false; "token_failure_missing_file")]
+    #[test_case::test_case(AuthenticationFailure::Http(401), true; "401_replaced_file")]
+    #[test_case::test_case(AuthenticationFailure::Http(403), true; "403_replaced_file")]
+    #[test_case::test_case(AuthenticationFailure::TokenExchange, true; "token_failure_replaced_file")]
+    #[tokio::test]
+    async fn auth_retry_preserves_selected_source(failure: AuthenticationFailure, replace: bool) {
+        let directory = tempfile::tempdir().unwrap();
+        let credential_path = directory.path().join(if cfg!(windows) {
+            "gcloud/application_default_credentials.json"
+        } else {
+            ".config/gcloud/application_default_credentials.json"
+        });
+        tokio::fs::create_dir_all(credential_path.parent().unwrap())
+            .await
+            .unwrap();
+        let tokens = MockServer::start().await;
+        let metadata = MockServer::start().await;
+        let vertex = MockServer::start().await;
+        let credentials = |account| {
+            serde_json::json!({
+                "type": "authorized_user",
+                "client_id": account,
+                "client_secret": "test-secret",
+                "refresh_token": "test-refresh",
+                "token_uri": tokens.uri(),
+            })
+            .to_string()
+        };
+        tokio::fs::write(&credential_path, credentials("original"))
+            .await
+            .unwrap();
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "ambient-service-account", "expires_in": 3600,
+            })))
+            .expect(0)
+            .mount(&metadata)
+            .await;
+        let auth = GcpAuth::new_impl(
+            &RealFilesystemOps,
+            &CredentialEnvironment {
+                home: directory.path().to_string_lossy().into_owned(),
+            },
+            &metadata.uri(),
+        )
+        .await
+        .unwrap();
+        let original_token_response = match failure {
+            AuthenticationFailure::Http(_) => ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"access_token": "original-token", "expires_in": 3600}),
+            ),
+            AuthenticationFailure::TokenExchange => ResponseTemplate::new(400),
+        };
+        Mock::given(method("POST"))
+            .and(body_string_contains("client_id=original"))
+            .respond_with(original_token_response)
+            .expect(1)
+            .mount(&tokens)
+            .await;
+        if let AuthenticationFailure::Http(status) = failure {
+            assert_eq!(
+                auth.get_token().await.unwrap().token_value,
+                "original-token"
+            );
+            Mock::given(method("POST"))
+                .and(header("Authorization", "Bearer original-token"))
+                .respond_with(ResponseTemplate::new(status))
+                .expect(1)
+                .mount(&vertex)
+                .await;
+        }
+        if replace {
+            tokio::fs::write(&credential_path, credentials("replacement"))
+                .await
+                .unwrap();
+            Mock::given(method("POST"))
+                .and(body_string_contains("client_id=replacement"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "access_token": "replacement-token", "expires_in": 3600,
+                })))
+                .expect(1)
+                .mount(&tokens)
+                .await;
+            Mock::given(method("POST"))
+                .and(header("Authorization", "Bearer replacement-token"))
+                .respond_with(ResponseTemplate::new(200))
+                .expect(1)
+                .mount(&vertex)
+                .await;
+        } else {
+            tokio::fs::remove_file(&credential_path).await.unwrap();
+        }
+        let provider = GcpVertexAIProvider {
+            client: Client::new(),
+            auth,
+            host: vertex.uri(),
+            project_id: "test-project".into(),
+            location: "global".into(),
+            retry_config: RetryConfig::default(),
+            name: GCP_VERTEX_AI_PROVIDER_NAME.into(),
+            request_builder: std::sync::Arc::new(Ok),
+        };
+        let result = provider
+            .send_request_with_retry(
+                &ModelConfig::new("test-model"),
+                Url::parse(&vertex.uri()).unwrap(),
+                &serde_json::json!({"synthetic": "request"}),
+            )
+            .await;
+        if replace {
+            assert_eq!(result.unwrap().status(), StatusCode::OK);
+        } else {
+            assert!(matches!(
+                result,
+                Err(ProviderError::Authentication(message))
+                    if message.contains("Failed to read credentials from")
+            ));
+        }
+        let initial_requests = usize::from(matches!(failure, AuthenticationFailure::Http(_)));
+        assert_eq!(
+            vertex.received_requests().await.unwrap().len(),
+            initial_requests + usize::from(replace)
+        );
+        assert!(metadata.received_requests().await.unwrap().is_empty());
+    }
 
     #[test]
     fn test_retry_config_delay_calculation() {
@@ -703,6 +884,55 @@ mod tests {
         // Check that max interval is respected
         let delay10 = config.delay_for_attempt(10);
         assert!(delay10.as_millis() <= 38400); // max_interval_ms * 1.2 (max jitter)
+    }
+
+    #[test]
+    fn test_429_retry_honors_retry_after_header() {
+        let config = RetryConfig::new(5, 1000, 2.0, 32000);
+        let mut headers = HeaderMap::new();
+        headers.insert("retry-after", "30".parse().unwrap());
+        let (err, sleep_for) =
+            map_429_retry(&headers, r#"{"error":{"message":"slow"}}"#, 1, &config);
+        match err {
+            ProviderError::RateLimitExceeded { retry_delay, .. } => {
+                assert_eq!(retry_delay, Some(Duration::from_secs(30)));
+            }
+            other => panic!("expected rate limit, got: {other:?}"),
+        }
+        assert_eq!(sleep_for, Duration::from_secs(30));
+    }
+
+    #[test]
+    fn test_429_retry_honors_retry_after_body_seconds() {
+        let config = RetryConfig::new(5, 1000, 2.0, 32000);
+        let body = r#"{"error":{"metadata":{"retry_after_seconds":45.0}}}"#;
+        let (err, sleep_for) = map_429_retry(&HeaderMap::new(), body, 1, &config);
+        match err {
+            ProviderError::RateLimitExceeded { retry_delay, .. } => {
+                assert_eq!(retry_delay, Some(Duration::from_secs(45)));
+            }
+            other => panic!("expected rate limit, got: {other:?}"),
+        }
+        assert_eq!(sleep_for, Duration::from_secs(45));
+    }
+
+    #[test]
+    fn test_429_retry_falls_back_to_backoff_without_hint() {
+        let config = RetryConfig::new(5, 1000, 2.0, 32000);
+        let (err, sleep_for) = map_429_retry(
+            &HeaderMap::new(),
+            r#"{"error":{"message":"slow"}}"#,
+            1,
+            &config,
+        );
+        match err {
+            ProviderError::RateLimitExceeded { retry_delay, .. } => {
+                assert_eq!(retry_delay, None);
+            }
+            other => panic!("expected rate limit, got: {other:?}"),
+        }
+        let ms = sleep_for.as_millis();
+        assert!((800..=1200).contains(&ms), "unexpected backoff: {ms}ms");
     }
 
     #[test]
@@ -930,8 +1160,16 @@ mod tests {
     #[test]
     fn test_provider_metadata() {
         let metadata = GcpVertexAIProvider::metadata();
-        assert!(!metadata.known_models.is_empty());
-        assert_eq!(metadata.default_model, "gemini-2.5-flash");
+        assert_eq!(metadata.default_model, "gemini-3.8-flash");
+        assert!(metadata
+            .known_models
+            .iter()
+            .any(|model| model.name == metadata.default_model));
+        assert!(oi_kit_providers::canonical::maybe_get_canonical_model(
+            "gcp_vertex_ai",
+            &metadata.default_model,
+        )
+        .is_some());
         assert_eq!(metadata.config_keys.len(), 6);
     }
 }

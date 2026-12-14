@@ -33,8 +33,8 @@ goose is compatible with a wide range of LLM providers, allowing you to choose a
 | [ChatGPT Codex](https://chatgpt.com/codex) | Access GPT-5 Codex models optimized for code generation and understanding. **Requires a ChatGPT Plus/Pro subscription.** | No manual key. Uses browser-based OAuth authentication for both CLI and Desktop. |
 | [Databricks](https://www.databricks.com/)                                   | Unified data analytics and AI platform for building and deploying models.                                                                                                                                                 | `DATABRICKS_HOST`, `DATABRICKS_TOKEN` |
 | [Docker Model Runner](https://docs.docker.com/ai/model-runner/)                             | Local models running in Docker Desktop or Docker CE with OpenAI-compatible API endpoints. **Because this provider runs locally, you must first [download a model](#local-llms).**                     | `OPENAI_HOST`, `OPENAI_BASE_PATH`   |
-| [EmpirioLabs AI](https://empiriolabs.ai/)                                      | Frontier open and proprietary chat models (Qwen, DeepSeek, GLM, Kimi, MiniMax) through one OpenAI-compatible API with streaming. Catalog available at `https://api.empiriolabs.ai/v1/models`.        | `EMPIRIOLABS_API_KEY`                                                                                                                                                              |
-| [Friendli AI](https://friendli.ai/)                                            | Friendli Model APIs provide instant access to a curated set of models, powered by a proprietary inference stack called [Friendli Engine](https://friendli.ai/why-friendliai) for high-performance, cost-efficient inference.               | `FRIENDLI_API_KEY`                                                                                                                                                                  |
+| [EmpirioLabs AI](https://empiriolabs.ai/)                                      | Specialized AI model hosting for open, proprietary, and custom stacks, with streaming chat models. Catalog available at `https://api.empiriolabs.ai/v1/models`.        | `EMPIRIOLABS_API_KEY`                                                                                                                                                              |
+| [FriendliAI](https://friendli.ai/)                                             | FriendliAI's inference is powered by the [Friendli Engine](https://friendli.ai/why-friendliai), optimized for speed and cost. With Friendli Model APIs, you get access to a curated set of popular, open-weight models that are ready for you today. | `FRIENDLI_API_KEY`                                                                                                                                                                  |
 | [FuturMix](https://futurmix.ai/)                                            | Unified AI gateway providing access to models from Anthropic, Google, OpenAI, and DeepSeek through an OpenAI-compatible API.                                                                          | `FUTURMIX_API_KEY`                                                                                                                                                                  |
 | [Gemini](https://ai.google.dev/gemini-api/docs)                             | Advanced LLMs by Google with multimodal capabilities (text, images). Gemini 3 models support configurable [thinking levels](#gemini-3-thinking-levels).                                                                                                | `GOOGLE_API_KEY`, `GEMINI3_THINKING_LEVEL` (optional)                                                                                                                              |
 | [GCP Vertex AI](https://cloud.google.com/vertex-ai)                         | Google Cloud's Vertex AI platform, supporting Gemini and Claude models. **Credentials must be [configured in advance](https://cloud.google.com/vertex-ai/docs/authentication).** Filters for allowed models by organization policy (if configured). | `GCP_PROJECT_ID`, `GCP_LOCATION` and optionally `GCP_MAX_RATE_LIMIT_RETRIES` (5), `GCP_MAX_OVERLOADED_RETRIES` (5), `GCP_INITIAL_RETRY_INTERVAL_MS` (5000), `GCP_BACKOFF_MULTIPLIER` (2.0), `GCP_MAX_RETRY_INTERVAL_MS` (320_000). |
@@ -42,8 +42,11 @@ goose is compatible with a wide range of LLM providers, allowing you to choose a
 | [Gondola](https://gondola-ai.com/guides)                                     | Pay-per-request inference via Venice AI, settled in USDC on Base. No subscription or minimum. Includes privacy-preserving TEE models (`e2ee-*`). OpenAI-compatible.                                                      | `GONDOLA_API_KEY`, `GONDOLA_HOST` (optional)                                                                                                                                        |
 | [Groq](https://groq.com/)                                                   | High-performance inference hardware and tools for LLMs.                                                                                                                                                                   | `GROQ_API_KEY`                                                                                                                                                                      |
 | [iFlytek Spark](https://www.xfyun.cn/doc/spark/HTTP%E8%B0%83%E7%94%A8%E6%96%87%E6%A1%A3.html) | iFlytek Spark (讯飞星火) models (4.0Ultra, generalv3.5, max-32k) via the OpenAI-compatible HTTP API. Best for chat: Spark needs `tool_calls_switch=true` (not injectable here) to return OpenAI-style tool calls. | `SPARK_API_PASSWORD` |
-| [iFlytek Astron MaaS](https://maas.xfyun.cn/)                               | iFlytek Astron MaaS (讯飞星辰) hosting Spark X2, DeepSeek, GLM, Kimi, MiniMax, Qwen, and Astron coding models via an OpenAI-compatible API. Set `ASTRON_BASE_URL` to switch between the Token Plan and Coding Plan endpoints. | `ASTRON_API_KEY`, `ASTRON_BASE_URL` (optional) |
+| [iFlytek Astron MaaS](https://maas.xfyun.cn/)                               | iFlytek Astron MaaS (讯飞星辰) hosting Spark, DeepSeek, GLM, Kimi, MiniMax, Qwen, and Astron coding models via an OpenAI-compatible API. Set `ASTRON_BASE_URL` to switch between the Token Plan and Coding Plan endpoints. | `ASTRON_API_KEY`, `ASTRON_BASE_URL` (optional) |
+| [IO Intelligence](https://io.net/) | Inference for open-weight models (DeepSeek, Qwen, Llama, GLM, Kimi, gpt-oss and more) through io.net's OpenAI-compatible API. | `IONET_API_KEY` |
+| [Lemonade](https://lemonade-server.ai/)                                     | Run local models with the Lemonade server's OpenAI-compatible API. **Because this provider runs locally, you must first [download a model](#local-llms).** | None required. Connects to local server at `localhost:13305` by default. |
 | [LiteLLM](https://docs.litellm.ai/docs/) | LiteLLM proxy supporting multiple models with automatic prompt caching and unified API access. | `LITELLM_HOST`, `LITELLM_BASE_PATH` (optional), `LITELLM_API_KEY` (optional), `LITELLM_CUSTOM_HEADERS` (optional), `LITELLM_TIMEOUT` (optional) |
+| [llmman](https://github.com/llmmanorg/llmman)                              | Local model runner that pulls models as [OCI](https://opencontainers.org/) artifacts ([CNCF ModelPack](https://github.com/modelpack/model-spec)) from any container registry and serves them over the Ollama API. **Because this provider runs locally, you must first [pull a model](#local-llms).** | None required. Connects to local server at `127.0.0.1:17434` by default.                                                                                                            |
 | [LM Studio](https://lmstudio.ai/)                                          | Run local models with LM Studio's OpenAI-compatible server. **Because this provider runs locally, you must first [download a model](#local-llms).**                                                           | None required. Connects to local server at `localhost:1234` by default.                                                                                                             |
 | [Meta](https://dev.meta.ai/)                                                | Meta's Model API, home of the Muse Spark models.                                                                                                                                | `META_MODEL_API_KEY`                                                                                                                                                                |
 | [Mistral AI](https://mistral.ai/)                                           | Provides access to Mistral models including general-purpose models, specialized coding models (Codestral), and multimodal models (Pixtral).                                                                   | `MISTRAL_API_KEY`                                                                                                 |
@@ -51,6 +54,7 @@ goose is compatible with a wide range of LLM providers, allowing you to choose a
 | [Novita AI](https://novita.ai/)                                             | 90+ open-source models with OpenAI-compatible API and competitive pricing. Supports Kimi K2.5, DeepSeek, GLM, MiniMax, Qwen, and more.                                                                       | `NOVITA_API_KEY`                                                                                                  |
 | [Ollama](https://ollama.com/)                                               | Local model runner supporting Qwen, Llama, DeepSeek, and other open-source models. **Because this provider runs locally, you must first [download and run a model](#local-llms).**  | `OLLAMA_HOST`                                                                                                                                                                       |
 | [Ollama Cloud](https://ollama.com/)                                         | Access hosted models on ollama.com via OpenAI-compatible API. Requires an Ollama account and API key.  | `OLLAMA_CLOUD_API_KEY`                                                                                                                                                                       |
+| [Onysoft AI Gateway](https://api.onysoft.com/) | Turkish AI gateway: 780+ models from Anthropic, OpenAI, Google, xAI, DeepSeek, Qwen, GLM, Kimi and more through one OpenAI-compatible API, plus Türkiye-hosted open models (:tr) and TRY billing. | `ONYSOFT_API_KEY` |
 | [OpenAI](https://platform.openai.com/api-keys)                              | Provides gpt-4o, o1, and other advanced language models. Also supports OpenAI-compatible endpoints (e.g., self-hosted LLaMA, vLLM, KServe). **o1-mini and o1-preview are not supported because goose uses tool calling.** | `OPENAI_API_KEY`, `OPENAI_HOST` (optional), `OPENAI_ORGANIZATION` (optional), `OPENAI_PROJECT` (optional), `OPENAI_CUSTOM_HEADERS` (optional)                                       |
 | [OpenRouter](https://openrouter.ai/)                                        | API gateway for unified access to various models with features like rate-limiting management.                                                                                                                             | `OPENROUTER_API_KEY`, `OPENROUTER_HOST` (optional), `OPENROUTER_PARAMETERS` (optional)                                                                                              |
 | [Perplexity](https://www.perplexity.ai/)                                    | Chat models with built-in real-time web search grounding. OpenAI-compatible chat completions API at `https://api.perplexity.ai`.                                                                                          | `PERPLEXITY_API_KEY`                                                                                                                                                                |
@@ -71,6 +75,10 @@ goose is compatible with a wide range of LLM providers, allowing you to choose a
 :::tip Prompt Caching for Claude Models
 goose automatically enables Anthropic's [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) when using Claude models via Anthropic, Amazon Bedrock, Databricks, OpenRouter, and LiteLLM providers. This adds `cache_control` markers to requests, which can reduce costs for longer conversations by caching frequently-used context. See the [provider implementations](https://github.com/aaif-goose/goose/tree/main/crates/goose/src/providers) for technical details.
 :::
+
+### GCP Vertex AI credential refresh
+
+goose keeps using the Application Default Credentials source selected when the provider starts. File-backed credentials are reloaded from the same path after authentication failures, including 401 and 403 responses. Replacing that file after `gcloud` reauthentication is supported, including an intentional account change. If the file disappears or becomes invalid, authentication fails instead of falling back to a VM service account. Providers that start with metadata credentials continue refreshing from metadata. Restart or reconfigure the provider to select a different credential source.
 
 ### CLI Providers
 
@@ -127,45 +135,22 @@ To configure your chosen provider, see available options, or select a model, vis
   <OnboardingProviderSetup />
 
   <Tabs groupId="setup">
-    <TabItem value="apikey" label="Quick Setup" default>
-    1. Choose `Quick Setup with API Key`.
-    2. Enter your API key from your provider (for example, OpenAI, Anthropic, or Google).
-    3. goose will automatically detect your provider and configure the connection.
+    <TabItem value="provider" label="Connect to a Provider" default>
+    1. Choose `Connect to a Provider`.
+    2. Select your provider. The most common providers are listed first; type in the box to find any other. If your provider isn't there, choose `Add a custom provider` to [configure a custom provider](#configure-custom-provider).
+    3. Depending on your provider, enter your API Key, API Host, or other optional [parameters](#available-providers), or sign in when goose opens a browser window. Providers such as ChatGPT Codex and GitHub Copilot use a login instead of an API key.
     4. When setup is complete, you're ready to begin your first session.
-    </TabItem>
-
-    <TabItem value="chatgpt" label="ChatGPT Subscription">
-    1. Choose `ChatGPT Subscription`.
-    2. goose will open a browser window for you to sign in with the credentials of your active ChatGPT Plus or Pro subscription.
-    3. Authorize goose to access your ChatGPT subscription.
-    4. When you return to goose Desktop, you're ready to begin your first session.
-    </TabItem>
-    <TabItem value="tetrate" label="Agent Router">
-    We recommend new users start with Agent Router by Tetrate. Tetrate provides access to multiple AI models with built-in rate limiting and automatic failover.
-
-    :::info Free Credits Offer
-    You'll receive $10 in free credits the first time you automatically authenticate with Tetrate through goose. This offer is available to both new and existing Tetrate users.
-    :::
-    1. Choose `Agent Router by Tetrate`.
-    2. goose will open a browser window for you to authenticate with Tetrate, or create a new account if you don't have one already.
-    3. When you return to goose Desktop, you're ready to begin your first session.
-    </TabItem>
-
-    <TabItem value="openrouter" label="OpenRouter">
-    1. Choose `Automatic setup with OpenRouter`.
-    2. goose will open a browser window for you to authenticate with OpenRouter, or create a new account if you don't have one already.
-    3. When you return to the goose Desktop, you're ready to begin your first session.
-    </TabItem>
-
-    <TabItem value="others" label="Other Providers">
-    1. If you have a specific provider you want to use with goose, and an API key from that provider, choose `Other Providers`.
-    2. Find the provider of your choice and click its `Configure` button. If you don't see your provider in the list, click `Add Custom Provider` at the bottom of the window to [configure a custom provider](#configure-custom-provider).
-    3. Depending on your provider, you'll need to input your API Key, API Host, or other optional [parameters](#available-providers). Click the `Submit` button to authenticate and begin your first session.
 
     :::info Ollama Model Detection
     For Ollama users, all locally installed models display automatically in the model selection dropdown.
     :::
 
+    </TabItem>
+
+    <TabItem value="local" label="Use a Local Model">
+    1. Choose `Use a Local Model`.
+    2. Pick a model to download. goose recommends one that fits your device.
+    3. When the download is complete, you're ready to begin your first session. No API key or account is needed.
     </TabItem>
   </Tabs>
   **To update your LLM provider and API key:**
@@ -173,7 +158,7 @@ To configure your chosen provider, see available options, or select a model, vis
   2. Click the `Settings` button on the sidebar
   3. Click the `Models` tab
   4. Click `Configure providers`
-  5. Click your provider in the list
+  5. Click your provider in the list. The list shows the most common providers and the ones you have already set up; use the search box to find any other, including providers from the [models.dev](https://models.dev) catalog
   6. Add your API key and other required configurations, then click `Submit`
 
   **To change your current model:**
@@ -218,7 +203,7 @@ To configure your chosen provider, see available options, or select a model, vis
        │  ○ goose Settings
        └
        ```
-    3. Choose a model provider and press `Enter`. Use the arrow keys (↑/↓) to move through the options, or start typing to filter the list.
+    3. Choose a model provider and press `Enter`. Use the arrow keys (↑/↓) to move through the options. The list shows the most common providers; choose `Search all providers...` at the bottom to find any other, including providers from the [models.dev](https://models.dev) catalog.
 
        ```
        ┌   goose-configure
@@ -228,13 +213,13 @@ To configure your chosen provider, see available options, or select a model, vis
        │
        ◆  Which model provider should we use?
        │  ○ Amazon Bedrock
-       │  ○ Amazon SageMaker TGI
        // highlight-start
        │  ● Anthropic (Claude and other models from Anthropic)
        // highlight-end
-       │  ○ Azure OpenAI
-       │  ○ Claude Code CLI
+       │  ○ Azure AI Foundry
+       │  ○ ChatGPT Codex
        │  ○ ...
+       │  ○ Search all providers...
        └
        ```
     4. Enter your API key (and any other configuration details) when prompted.
@@ -276,7 +261,7 @@ To configure your chosen provider, see available options, or select a model, vis
        │
        ◇  Select a model:
        // highlight-start
-       │  claude-sonnet-4-5 (default)
+       │  claude-sonnet-5-5 (default)
        // highlight-end
        │
        ◒  Checking your configuration...
@@ -293,7 +278,7 @@ To configure your chosen provider, see available options, or select a model, vis
   Set the model for an individual session using the [`run` command](/docs/guides/goose-cli-commands#run-options):
 
   ```bash
-  goose run --model claude-sonnet-4-0 -t "initial prompt"
+  goose run --model claude-sonnet-4-6 -t "initial prompt"
   ```
   :::
 
@@ -330,6 +315,7 @@ You can reach a [LiteLLM](https://docs.litellm.ai/) proxy in either of two ways�
 | `OPENAI_PROJECT` | No | Project identifier for resource management |
 | `OPENAI_CUSTOM_HEADERS` | No | Additional headers to include in the request. Can be set via environment variable, configuration file, or CLI, in the format `HEADER_A=VALUE_A,HEADER_B=VALUE_B`. |
 | `OPENAI_STORE` | No | Whether to persist the generated Responses API response for later retrieval via API. Defaults to `false`. |
+| `OPENAI_DAYBREAK` | No | Set to `true` to send OpenAI's [Daybreak](https://developers.openai.com/api/docs/guides/daybreak) access program on every request, including subagents and background requests. goose picks `access_programs.cyber` from the model using the guide's model table; models not in the table get no field. Requires an API key from a Daybreak-enabled project. Defaults to `false`. |
 
 #### Example Configurations
 
@@ -357,6 +343,14 @@ You can reach a [LiteLLM](https://docs.litellm.ai/) proxy in either of two ways�
     OPENAI_ORGANIZATION=org-id123
     OPENAI_PROJECT=compliance-approved
     ```
+  </TabItem>
+  <TabItem value="fikra" label="Fikra API">
+    For hosted inference on DeepSeek-family and GLM/Kimi/StepFun models through the OpenAI-compatible Fikra API:
+    ```sh
+    OPENAI_HOST=https://fikraapi.co.ke
+    OPENAI_API_KEY=your-fikra-api-key
+    ```
+    Model ids come from `https://fikraapi.co.ke/v1/models`, for example `GOOSE_MODEL=deepseek-v4.1-flash`. Served models include DeepSeek V4.1 Flash ($0.045 per 1M input, $0.09 per 1M output, 1M context), GLM 5.3, GLM 5.3 Flash, GLM 5.2, Kimi K3 and StepFun Step 5. Pricing is per-token USD with a $1 minimum top-up (M-Pesa and cards), documented at https://fikraapi.co.ke/pricing (verified 2026-10-19).
   </TabItem>
   <TabItem value="custom-headers" label="Custom Headers">
     For OpenAI-compatible endpoints that require custom headers:
@@ -548,6 +542,30 @@ Custom providers must use OpenAI, Anthropic, or Ollama compatible API formats. T
 
   </TabItem>
 </Tabs>
+
+### Custom Model Prices
+
+Each model in a custom provider's JSON file can declare prices in USD **per token**:
+
+```json
+{
+  "name": "my-model",
+  "input_token_cost": 0.00000242,
+  "output_token_cost": 0.00001,
+  "cache_read_token_cost": 0.000000242,
+  "cache_write_token_cost": 0.000003025
+}
+```
+
+Both `input_token_cost` and `output_token_cost` must be present for goose to
+use a model's configured pricing. If either is missing, goose falls back to
+catalog pricing for the model.
+
+Cache-read and cache-write prices are independently optional. Supplied cache
+prices, including `0`, override catalog cache rates. Omitted cache prices use
+catalog cache rates when available, otherwise the input price. Declaring both
+input and output prices as `0` keeps the model free unless you explicitly set
+a cache price. Provider-reported costs take precedence over estimates.
 
 ### Command-Based Authentication
 
@@ -755,12 +773,11 @@ These free options are a great way to get started with goose and explore its cap
 Groq provides free access to open source (open weight) models with high-speed inference. To use Groq with goose, you need an API key from [Groq Console](https://console.groq.com/keys).
 
 Groq offers several open source models that support tool calling, including:
-- **moonshotai/kimi-k2-instruct-0905** - Mixture-of-Experts model with 1 trillion parameters, optimized for agentic intelligence and tool use
-- **qwen/qwen3-32b** - 32.8 billion parameter model with advanced reasoning and multilingual capabilities
-- **llama-3.3-70b-versatile** - Meta's Llama 3.3 model for versatile applications
-- **llama-3.1-8b-instant** - Meta's Llama 3.1 model for fast inference
+- **openai/gpt-oss-120b** - OpenAI's flagship open-weight Mixture-of-Experts model with 120 billion total parameters, designed for agentic use
+- **openai/gpt-oss-20b** - OpenAI's compact open-weight Mixture-of-Experts model with 20 billion total parameters, optimized for cost-efficient agentic workflows
+- **qwen/qwen3.8-27b** (preview) - 27 billion parameter multimodal (text and image) model with thinking and instruct modes and long-horizon tool use
 
-For the complete list of supported Groq models, see [groq.json](https://github.com/aaif-goose/goose/blob/main/crates/goose-providers/src/declarative/definitions/groq.json).
+For the complete list of supported Groq models, see [groq.json](https://github.com/aaif-goose/goose/blob/main/crates/oi-kit-providers/src/declarative/definitions/groq.json).
 
 To set up Groq with goose, follow these steps:
 
@@ -790,20 +807,11 @@ To set up Groq with goose, follow these steps:
 </Tabs>
 
 ### EmpirioLabs AI
-[EmpirioLabs AI](https://empiriolabs.ai/) provides access to frontier open and proprietary chat models through a single OpenAI-compatible API with streaming. To use EmpirioLabs with goose, you need an API key from [EmpirioLabs](https://platform.empiriolabs.ai/dashboard/api-keys).
+[EmpirioLabs AI](https://empiriolabs.ai/) offers specialized AI model hosting for open, proprietary, and custom stacks, with streaming chat models. To use EmpirioLabs AI with goose, you need an API key from [EmpirioLabs AI](https://platform.empiriolabs.ai/dashboard/api-keys).
 
-EmpirioLabs offers models that support tool calling, including:
-- **qwen3-7-plus** - Qwen3.7 Plus with a 1M context window
-- **qwen3-7-max** - Qwen3.7 Max with a 1M context window
-- **deepseek-v4-pro** - DeepSeek V4 Pro with a 1M context window
-- **deepseek-v4-flash** - DeepSeek V4 Flash with a 1M context window
-- **glm-5-1** - GLM-5.1 with a 202K context window
-- **kimi-k2-7-code** - Kimi K2.7 Code with a 256K context window
-- **minimax-m3** - MiniMax M3 with a 524K context window
+EmpirioLabs AI serves chat models that support tool calling. The [model catalog](https://empiriolabs.ai/models) lists the current models and their context windows, and the live list is also available at `https://api.empiriolabs.ai/v1/models`. For the EmpirioLabs AI models configured in goose, see [empiriolabs.json](https://github.com/aaif-goose/goose/blob/main/crates/oi-kit-providers/src/declarative/definitions/empiriolabs.json). For more details, see the [EmpirioLabs AI documentation](https://docs.empiriolabs.ai).
 
-The full live catalog is available at `https://api.empiriolabs.ai/v1/models`. For the complete list of EmpirioLabs models configured in goose, see [empiriolabs.json](https://github.com/aaif-goose/goose/blob/main/crates/goose-providers/src/declarative/definitions/empiriolabs.json). For more details, see the [EmpirioLabs documentation](https://docs.empiriolabs.ai).
-
-To set up EmpirioLabs with goose, follow these steps:
+To set up EmpirioLabs AI with goose, follow these steps:
 
 <Tabs groupId="interface">
   <TabItem value="ui" label="goose Desktop" default>
@@ -815,7 +823,7 @@ To set up EmpirioLabs with goose, follow these steps:
     4. Click `Configure Providers`
     5. Choose `EmpirioLabs AI` as provider from the list.
     6. Click `Configure`, enter your API key, and click `Submit`.
-    7. Select the EmpirioLabs model of your choice.
+    7. Select the EmpirioLabs AI model of your choice.
 
   </TabItem>
   <TabItem value="cli" label="goose CLI">
@@ -826,7 +834,7 @@ To set up EmpirioLabs with goose, follow these steps:
     2. Select `Configure Providers` from the menu.
     3. Follow the prompts to choose `EmpirioLabs AI` as the provider.
     4. Enter your API key when prompted.
-    5. Select the EmpirioLabs model of your choice.
+    5. Select the EmpirioLabs AI model of your choice.
   </TabItem>
 </Tabs>
 
@@ -840,7 +848,7 @@ FuturMix offers models that support tool calling, including:
 - **deepseek-chat** - DeepSeek V3 with 131K context
 - **claude-haiku-4-20250514** - Anthropic Claude Haiku 4 with 200K context
 
-For the complete list of supported FuturMix models, see [futurmix.json](https://github.com/aaif-goose/goose/blob/main/crates/goose-providers/src/declarative/definitions/futurmix.json).
+For the complete list of supported FuturMix models, see [futurmix.json](https://github.com/aaif-goose/goose/blob/main/crates/oi-kit-providers/src/declarative/definitions/futurmix.json).
 
 To set up FuturMix with goose, follow these steps:
 
@@ -879,7 +887,7 @@ Novita AI offers many models that support tool calling, including:
 - **deepseek/deepseek-v3.2** - DeepSeek V3.2 with 164K context
 - **google/gemma-4-31b-it** - Google Gemma 4 31B with 262K context
 
-For the complete list of supported Novita AI models, see [novita.json](https://github.com/aaif-goose/goose/blob/main/crates/goose-providers/src/declarative/definitions/novita.json).
+For the complete list of supported Novita AI models, see [novita.json](https://github.com/aaif-goose/goose/blob/main/crates/oi-kit-providers/src/declarative/definitions/novita.json).
 
 To set up Novita AI with goose, follow these steps:
 
@@ -916,7 +924,7 @@ Routstr aggregates models from many upstream providers, including:
 - **deepseek-v4-pro** — DeepSeek V4 Pro
 - **gemini-3.1-pro-preview** — gemini-3.1 Pro Preview
 
-`/v1/models` is queried at configure time, so the full catalogue your Routstr instance exposes is available in the model picker. For the static defaults shipped with goose, see [routstr.json](https://github.com/aaif-goose/goose/blob/main/crates/goose-providers/src/declarative/definitions/routstr.json).
+`/v1/models` is queried at configure time, so the full catalogue your Routstr instance exposes is available in the model picker. For the static defaults shipped with goose, see [routstr.json](https://github.com/aaif-goose/goose/blob/main/crates/oi-kit-providers/src/declarative/definitions/routstr.json).
 
 To set up Routstr with goose, follow these steps:
 
@@ -1382,6 +1390,110 @@ Here are some local providers we support:
     Make sure the model name you enter in goose matches the model identifier shown in LM Studio's server panel.
     :::
   </TabItem>
+  <TabItem value="lemonade" label="Lemonade">
+    [Lemonade](https://lemonade-server.ai/) lets you run open-source models locally with an OpenAI-compatible API server.
+
+    1. [Download and install Lemonade](https://lemonade-server.ai/).
+    2. Download a model that supports tool calling (e.g., Qwen, Llama, or Mistral variants).
+    3. Start the Lemonade server. The server runs on `http://localhost:13305` by default.
+
+    4. Configure goose to use Lemonade:
+
+    <Tabs groupId="interface">
+      <TabItem value="ui" label="goose Desktop" default>
+        1. Click the <PanelLeft className="inline" size={16} /> button in the top-left to open the sidebar.
+        2. Click the `Settings` button on the sidebar.
+        3. Click the `Models` tab.
+        4. Click `Configure providers`.
+        5. Choose `Lemonade` from the provider list and click `Configure`.
+        6. Click `Submit` (no API key is needed).
+        7. Select the model you have loaded in Lemonade.
+      </TabItem>
+      <TabItem value="cli" label="goose CLI">
+        1. Run:
+        ```sh
+        goose configure
+        ```
+        2. Select `Configure Providers` from the menu.
+        3. Choose `Lemonade` as the provider.
+        4. Enter the model name that matches the model loaded in Lemonade.
+
+        ```
+        ┌   goose-configure
+        │
+        ◇  What would you like to configure?
+        │  Configure Providers
+        │
+        ◇  Which model provider should we use?
+        │  Lemonade
+        │
+        ◇  Enter a model from that provider:
+        │  qwen2.5-7b-instruct
+        │
+        └  Configuration saved successfully
+        ```
+      </TabItem>
+    </Tabs>
+
+    :::tip Model Name
+    Make sure the model name you enter in goose matches the model identifier shown in Lemonade's server panel.
+    :::
+  </TabItem>
+  <TabItem value="llmman" label="llmman">
+    [llmman](https://github.com/llmmanorg/llmman) runs models pulled as OCI artifacts from any container registry and exposes an Ollama-compatible API. Model identifiers are registry references, so the models available are whatever you have pulled.
+
+    1. [Install llmman](https://github.com/llmmanorg/llmman#install).
+    2. Pull a model that supports tool calling, for example:
+        ```sh
+        llmman pull qwen3.8
+        ```
+        Short names resolve to Docker Hub's `ai/` namespace; full references such as `ghcr.io/org/model:tag` or `hf.co/owner/repo` also work.
+    3. Start the server. It listens on `http://127.0.0.1:17434` by default:
+        ```sh
+        llmman serve
+        ```
+    4. Configure goose to use llmman:
+
+    <Tabs groupId="interface">
+      <TabItem value="ui" label="goose Desktop" default>
+        1. Click the <PanelLeft className="inline" size={16} /> button in the top-left to open the sidebar.
+        2. Click the `Settings` button on the sidebar.
+        3. Click the `Models` tab.
+        4. Click `Configure providers`.
+        5. Choose `llmman` from the provider list and click `Configure`.
+        6. Click `Submit` (no API key is needed).
+        7. Select a model you have pulled.
+      </TabItem>
+      <TabItem value="cli" label="goose CLI">
+        1. Run:
+        ```sh
+        goose configure
+        ```
+        2. Select `Configure Providers` from the menu.
+        3. Choose `llmman` as the provider.
+        4. Enter the model reference you pulled.
+
+        ```
+        ┌   goose-configure
+        │
+        ◇  What would you like to configure?
+        │  Configure Providers
+        │
+        ◇  Which model provider should we use?
+        │  llmman
+        │
+        ◇  Enter a model from that provider:
+        │  qwen3.8
+        │
+        └  Configuration saved successfully
+        ```
+      </TabItem>
+    </Tabs>
+
+    :::tip Host
+    If `llmman serve` listens on a different address, set `LLMMAN_HOST` in goose to match (scheme, host, and port only).
+    :::
+  </TabItem>
   <TabItem value="atomic-chat" label="Atomic Chat">
     [Atomic Chat](https://github.com/AtomicBot-ai/Atomic-Chat) lets you run open-source models locally with an OpenAI-compatible API server.
 
@@ -1657,7 +1769,7 @@ Some models expose their internal reasoning or "chain of thought" as part of the
 
 <Tabs groupId="interface">
   <TabItem value="ui" label="goose Desktop" default>
-    Reasoning output appears automatically in a collapsible **"Show reasoning"** toggle above the model's response. Click it to expand and view the model's thought process.
+    Reasoning output appears in a collapsible **Thinking** block above the model's response. Click it to expand and view the model's thought process. To change this, set `Show Thinking` in `Settings` > `Chat` to `Always` (open), `Collapsed` (default), or `Never` (hidden).
   </TabItem>
 
   <TabItem value="cli" label="goose CLI">

@@ -1,9 +1,13 @@
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use futures::stream::BoxStream;
+use futures::StreamExt;
 use reqwest::header::{HeaderName, HeaderValue};
+use sha2::{Digest, Sha256};
 
-pub const SESSION_ID_HEADER: &str = "agent-session-id";
-
-pub const TOOL_CALL_REQUEST_ID_HEADER: &str = "agent-tool-call-request-id";
-pub const WORKING_DIR_HEADER: &str = "agent-working-dir";
+pub use oi_kit_agent::mcp::client::{
+    SESSION_ID_HEADER, TOOL_CALL_REQUEST_ID_HEADER, WORKING_DIR_HEADER,
+};
 
 tokio::task_local! {
     pub static SESSION_ID: Option<String>;
@@ -16,17 +20,37 @@ where
     SESSION_ID.scope(session_id, f).await
 }
 
+pub fn with_session_id_stream<'a, T: Send + 'a>(
+    session_id: Option<String>,
+    stream: BoxStream<'a, T>,
+) -> BoxStream<'a, T> {
+    Box::pin(futures::stream::unfold(
+        (stream, session_id),
+        |(mut stream, session_id)| async move {
+            with_session_id(session_id.clone(), stream.next())
+                .await
+                .map(|item| (item, (stream, session_id)))
+        },
+    ))
+}
+
 pub fn current_session_id() -> Option<String> {
     SESSION_ID.try_with(|id| id.clone()).ok().flatten()
 }
 
-pub fn session_id_request_builder() -> goose_providers::api_client::RequestBuilderDecorator {
+pub fn session_cache_key() -> Option<String> {
+    let session_id = current_session_id().filter(|id| !id.is_empty())?;
+    let key = format!("{}:{session_id}", crate::instance_id::get_instance_id());
+    Some(URL_SAFE_NO_PAD.encode(Sha256::digest(key)))
+}
+
+pub fn session_id_request_builder() -> oi_kit_providers::api_client::RequestBuilderDecorator {
     session_id_request_builder_with_header_name(HeaderName::from_static(SESSION_ID_HEADER))
 }
 
 pub(crate) fn session_id_request_builder_with_header_override(
     header_name_override: Option<&str>,
-) -> Result<goose_providers::api_client::RequestBuilderDecorator, reqwest::header::InvalidHeaderName>
+) -> Result<oi_kit_providers::api_client::RequestBuilderDecorator, reqwest::header::InvalidHeaderName>
 {
     let header_name = match header_name_override {
         Some(header_name) => HeaderName::from_bytes(header_name.as_bytes())?,
@@ -38,7 +62,7 @@ pub(crate) fn session_id_request_builder_with_header_override(
 
 fn session_id_request_builder_with_header_name(
     header_name: HeaderName,
-) -> goose_providers::api_client::RequestBuilderDecorator {
+) -> oi_kit_providers::api_client::RequestBuilderDecorator {
     std::sync::Arc::new(move |request| {
         let (client, request) = request.build_split();
         let mut request = request?;
@@ -138,6 +162,24 @@ mod tests {
             assert_eq!(current_session_id(), Some("persistent-session".to_string()));
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn test_session_id_scopes_each_stream_poll() {
+        let stream = futures::stream::iter([(), ()]).then(|()| async { current_session_id() });
+        let mut stream =
+            with_session_id_stream(Some("stream-session".to_string()), Box::pin(stream));
+
+        assert_eq!(
+            stream.next().await,
+            Some(Some("stream-session".to_string()))
+        );
+        assert_eq!(
+            stream.next().await,
+            Some(Some("stream-session".to_string()))
+        );
+        assert_eq!(stream.next().await, None);
+        assert_eq!(current_session_id(), None);
     }
 
     #[tokio::test]

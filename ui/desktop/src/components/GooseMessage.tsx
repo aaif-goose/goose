@@ -5,6 +5,7 @@ import { formatMessageTimestamp } from '../utils/timeUtils';
 import MarkdownContent from './MarkdownContent';
 import ThinkingContent from './ThinkingContent';
 import ToolCallWithResponse from './ToolCallWithResponse';
+import FinalOutputLine, { isFinalOutputToolRequest } from './FinalOutputLine';
 import {
   getTextAndImageContent,
   getThinkingContent,
@@ -13,6 +14,7 @@ import {
   getElicitationContent,
   type Message,
   type NotificationEvent,
+  type OutputTokenLimitKind,
 } from '../types/message';
 import ToolCallConfirmation from './ToolCallConfirmation';
 import ElicitationRequest from './ElicitationRequest';
@@ -25,6 +27,13 @@ import {
   STREAMING_RENDER_COOLDOWN_MS,
   useThrottledStreamingText,
 } from '../hooks/useThrottledStreamingText';
+
+const OUTPUT_TOKEN_LIMIT_NOTICES: Record<OutputTokenLimitKind, string> = {
+  partial: "Response reached the model's output-token limit and may be incomplete.",
+  empty: "Response reached the model's output-token limit before returning content.",
+  reasoning:
+    "Reasoning used the model's output-token budget before producing an answer. Resend your message or run /compact to continue.",
+};
 
 const MAX_STREAMING_MARKDOWN_LENGTH = 16_000;
 const LARGE_STREAMING_RENDER_COOLDOWN_MS = 250;
@@ -83,9 +92,12 @@ function GooseMessage({
   const elicitationContent = getElicitationContent(message);
   const hasToolConfirmation = toolConfirmationContent !== undefined;
   const hasElicitation = elicitationContent !== undefined;
-  const outputTokenLimitNotice = isOutputTokenLimitFallback
-    ? "Response reached the model's output-token limit before returning content."
-    : "Response reached the model's output-token limit and may be incomplete.";
+  const hasMessageDetails =
+    message.metadata.usage != null || (message.metadata.operationLogs?.length ?? 0) > 0;
+  const outputTokenLimitNotice =
+    OUTPUT_TOKEN_LIMIT_NOTICES[
+      message.metadata.outputTokenLimitKind ?? (isOutputTokenLimitFallback ? 'empty' : 'partial')
+    ];
   const elicitationData =
     elicitationContent?.data.actionType === 'elicitation'
       ? (elicitationContent.data as typeof elicitationContent.data & {
@@ -98,15 +110,30 @@ function GooseMessage({
     <div className="goose-message flex w-[90%] justify-start min-w-0">
       <div className="flex flex-col w-full min-w-0">
         {thinkingContent && (
-          <ThinkingContent
-            content={thinkingContent}
-            isExpanded={
-              isStreaming &&
-              !displayText.trim() &&
-              imagePaths.length === 0 &&
-              toolRequests.length === 0
-            }
-          />
+          <div className="group">
+            <ThinkingContent content={thinkingContent} />
+            {!displayText.trim() && imagePaths.length === 0 && toolRequests.length === 0 && (
+              <div className="relative flex items-center justify-between">
+                <div
+                  className={cn(
+                    'text-xs text-text-secondary pt-1',
+                    hasMessageDetails &&
+                      'transition-all duration-200 group-hover:-translate-y-4 group-hover:opacity-0'
+                  )}
+                >
+                  {!isStreaming && !hideTimestamp && timestamp}
+                </div>
+                {!isStreaming && hasMessageDetails && (
+                  <div className="pt-1 transition-opacity duration-200 opacity-0 group-hover:opacity-100">
+                    <MessageUsageStats
+                      usage={message.metadata.usage}
+                      operationLogs={message.metadata.operationLogs}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         )}
 
         {(displayText.trim() || imagePaths.length > 0) && (
@@ -132,14 +159,17 @@ function GooseMessage({
                     {timestamp}
                   </div>
                 )}
-                {message.content.every((content) => content.type === 'text') && !isStreaming && (
+                {displayText.trim() && !isStreaming && (
                   <div className="absolute left-0 pt-1">
                     <MessageCopyLink text={displayText} contentRef={contentRef} />
                   </div>
                 )}
-                {!isStreaming && message.metadata.usage && (
-                  <div className="pt-1 transition-all duration-200 opacity-0 group-hover:opacity-100 -translate-y-4 group-hover:translate-y-0">
-                    <MessageUsageStats usage={message.metadata.usage} />
+                {!isStreaming && hasMessageDetails && (
+                  <div className="pt-1 transition-opacity duration-200 opacity-0 group-hover:opacity-100">
+                    <MessageUsageStats
+                      usage={message.metadata.usage}
+                      operationLogs={message.metadata.operationLogs}
+                    />
                   </div>
                 )}
               </div>
@@ -159,18 +189,25 @@ function GooseMessage({
                   );
                   return (
                     <div className="goose-message-tool" key={toolRequest.id}>
-                      <ToolCallWithResponse
-                        sessionId={sessionId}
-                        isCancelledMessage={false}
-                        toolRequest={toolRequest}
-                        toolResponse={toolState.response}
-                        notifications={toolNotifications[toolIndex]}
-                        isStreamingMessage={isStreaming}
-                        isPendingApproval={toolState.isPending}
-                        append={append}
-                        confirmationContent={toolState.confirmation}
-                        isApprovalClicked={isApprovalClicked}
-                      />
+                      {isFinalOutputToolRequest(toolRequest) ? (
+                        <FinalOutputLine
+                          toolResponse={toolState.response}
+                          isStreaming={isStreaming}
+                        />
+                      ) : (
+                        <ToolCallWithResponse
+                          sessionId={sessionId}
+                          isCancelledMessage={false}
+                          toolRequest={toolRequest}
+                          toolResponse={toolState.response}
+                          notifications={toolNotifications[toolIndex]}
+                          isStreamingMessage={isStreaming}
+                          isPendingApproval={toolState.isPending}
+                          append={append}
+                          confirmationContent={toolState.confirmation}
+                          isApprovalClicked={isApprovalClicked}
+                        />
+                      )}
                     </div>
                   );
                 })}
@@ -179,15 +216,18 @@ function GooseMessage({
                 <div
                   className={cn(
                     'text-xs text-text-secondary pt-1',
-                    message.metadata.usage &&
+                    hasMessageDetails &&
                       'transition-all duration-200 group-hover:-translate-y-4 group-hover:opacity-0'
                   )}
                 >
                   {!isStreaming && !hideTimestamp && timestamp}
                 </div>
-                {!isStreaming && message.metadata.usage && (
-                  <div className="pt-1 transition-all duration-200 opacity-0 group-hover:opacity-100 -translate-y-4 group-hover:translate-y-0">
-                    <MessageUsageStats usage={message.metadata.usage} />
+                {!isStreaming && hasMessageDetails && (
+                  <div className="pt-1 transition-opacity duration-200 opacity-0 group-hover:opacity-100">
+                    <MessageUsageStats
+                      usage={message.metadata.usage}
+                      operationLogs={message.metadata.operationLogs}
+                    />
                   </div>
                 )}
               </div>

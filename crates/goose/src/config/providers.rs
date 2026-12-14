@@ -48,6 +48,18 @@ pub fn get_provider_entry(config: &Config, name: &str) -> Option<ProviderEntry> 
     get_providers_map(config).get(name).cloned()
 }
 
+pub fn provider_entry_ids(config: &Config) -> Vec<String> {
+    get_providers_map(config).into_keys().collect()
+}
+
+pub fn remove_provider_entry(config: &Config, name: &str) -> Result<(), ConfigError> {
+    config.update_param::<Mapping, _, _>(PROVIDERS_CONFIG_KEY, |raw| {
+        let mut map = parse_providers_map(raw);
+        map.shift_remove(name);
+        map
+    })
+}
+
 pub fn set_provider_entry(
     config: &Config,
     name: &str,
@@ -96,6 +108,27 @@ pub fn set_active_provider(config: &Config, name: &str, model: &str) -> Result<(
     set_provider_entry(config, name, &entry)
 }
 
+pub fn provider_is_set_up(config: &Config, name: &str) -> bool {
+    match get_provider_entry(config, name) {
+        Some(entry) => entry.enabled && entry.configured,
+        None => get_active_provider(config).as_deref() == Some(name),
+    }
+}
+
+pub fn mark_provider_set_up(config: &Config, name: &str) -> Result<(), ConfigError> {
+    let model = if get_active_provider(config).as_deref() == Some(name) {
+        get_active_model(config)
+    } else {
+        get_provider_entry(config, name).map(|entry| entry.model)
+    };
+    let entry = ProviderEntry {
+        enabled: true,
+        model: model.unwrap_or_default(),
+        configured: true,
+    };
+    set_provider_entry(config, name, &entry)
+}
+
 pub fn clear_active_provider(config: &Config) -> Result<(), ConfigError> {
     for key in [ACTIVE_PROVIDER_KEY, "GOOSE_PROVIDER", "GOOSE_MODEL"] {
         match config.delete(key) {
@@ -131,6 +164,40 @@ mod tests {
         assert!(loaded.enabled);
         assert_eq!(loaded.model, "gpt-4o");
         assert!(loaded.configured);
+    }
+
+    #[test]
+    fn a_removed_provider_is_not_set_up_even_while_it_is_active() {
+        let config = new_test_config();
+        config.set_param(ACTIVE_PROVIDER_KEY, "claude-acp").unwrap();
+        assert!(provider_is_set_up(&config, "claude-acp"));
+
+        set_active_provider(&config, "claude-acp", "current").unwrap();
+        assert!(provider_is_set_up(&config, "claude-acp"));
+
+        let removed = ProviderEntry {
+            enabled: false,
+            model: "current".to_string(),
+            configured: false,
+        };
+        set_provider_entry(&config, "claude-acp", &removed).unwrap();
+        assert!(!provider_is_set_up(&config, "claude-acp"));
+    }
+
+    #[test]
+    fn recording_setup_keeps_the_active_model() {
+        let config = new_test_config();
+        config.set_param("GOOSE_PROVIDER", "openai").unwrap();
+        config
+            .set_param("GOOSE_MODEL", "my-existing-model")
+            .unwrap();
+
+        mark_provider_set_up(&config, "openai").unwrap();
+
+        assert_eq!(
+            get_active_model(&config).as_deref(),
+            Some("my-existing-model")
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { GooseSessionNotification_unstable } from '@aaif/goose-acp-client';
-import type { SessionNotification } from '@agentclientprotocol/sdk';
+import type { SessionNotification } from '@agentclientprotocol/sdk/unstable';
 import type { TokenState } from '../types/chat';
 import { ChatState } from '../types/chatState';
 import type { Message, NotificationEvent } from '../types/message';
@@ -237,6 +237,7 @@ function createAcpChatSessionStoreInternal(): AcpChatSessionStoreInternal {
     sessionLoadError
   ) => {
     const entry = getOrCreateEntry(sessionId);
+    resetReplayState(entry);
     entry.sessionLoadError = sessionLoadError;
     entry.progressMessage = undefined;
     entry.chatState = ChatState.Idle;
@@ -743,14 +744,21 @@ function createAdapterForEntry(entry: StoreEntry): AcpSessionNotificationAdapter
   );
 }
 
+// Carries the streamed steer text into a rebuilt adapter, so a chunk that arrives after the
+// rebuild still appends to what the server sent. Only steers the server has started to
+// stream count: queuedSteer also confirms a steer, often before the client has drawn it,
+// and seeding the local text of such a steer would show it twice once the server streams
+// the same text.
 function confirmedLocalSteerTextByMessageId(entry: StoreEntry): Map<string, string> {
   const textByMessageId = new Map<string, string>();
+  const streamedSteerMessageIds = entry.adapter.getStreamedSteerMessageIds();
 
   for (const message of entry.messages) {
     if (
       !message.id ||
       !message.metadata.steer ||
-      entry.pendingLocalSteerMessageIds.has(message.id)
+      entry.pendingLocalSteerMessageIds.has(message.id) ||
+      !streamedSteerMessageIds.has(message.id)
     ) {
       continue;
     }

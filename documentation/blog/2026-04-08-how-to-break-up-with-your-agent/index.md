@@ -4,6 +4,7 @@ description: "ACP lets you keep your favorite editor but swap the AI agent, or k
 authors:
     - codefromthecrypt
 image: /img/blog/how-to-break-up-with-your-agent.png
+tags: [oi-kit]
 ---
 
 ![Editors connect to Goose via ACP, and Goose connects to multiple agents](/img/blog/how-to-break-up-with-your-agent.png)
@@ -37,16 +38,16 @@ acp_providers = {
 
 What flows through ACP goes beyond prompts. Editors can delegate file reads (including files you haven't saved yet), run terminal commands, and present permission dialogs natively. Any MCP servers configured in your editor are automatically added as extensions for that goose session, so you don't have to configure them in two places.
 
-See the [ACP clients guide](/docs/gdk/acp) for more.
+See the [ACP clients guide](/docs/oi-kit/acp) for more.
 
 ## Use Any Agent with Goose
 
-Goose also speaks ACP as a client. It can orchestrate other agents as ACP providers. You keep goose's UI and extensions, but the underlying LLM and MCP calls go through the other agent. Today that includes [Claude Code](https://github.com/zed-industries/claude-agent-acp), [Codex](https://github.com/zed-industries/codex-acp), [Copilot](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server), [Gemini](https://github.com/google-gemini/gemini-cli), [Amp](https://www.npmjs.com/package/amp-acp), and [Pi](https://github.com/svkozak/pi-acp).
+Goose also speaks ACP as a client. It can orchestrate other agents as ACP providers. You keep goose's UI and extensions, but the underlying LLM and MCP calls go through the other agent. Today that includes [Claude Code](https://github.com/agentclientprotocol/claude-agent-acp), [Codex](https://github.com/agentclientprotocol/codex-acp), [Copilot](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server), [Gemini](https://github.com/google-gemini/gemini-cli), [Amp](https://www.npmjs.com/package/amp-acp), and [Pi](https://github.com/svkozak/pi-acp).
 
 Some agents like Gemini and Copilot speak ACP natively. Others like Claude need a small adapter installed first:
 
 ```bash
-npm install -g @zed-industries/claude-agent-acp  # one-time adapter install
+npm install -g @agentclientprotocol/claude-agent-acp  # one-time adapter install
 GOOSE_PROVIDER=claude-acp GOOSE_MODEL=current goose
 ```
 
@@ -79,7 +80,7 @@ I'm walking through this architecture at [AI Native DevCon](https://tessl.io/spe
 
 Pick the UI you like. Pick the agent you like. They don't have to be the same thing.
 
-- [ACP clients guide](/docs/gdk/acp)
+- [ACP clients guide](/docs/oi-kit/acp)
 - [ACP providers guide](/docs/guides/acp-providers)
 - [Goose on GitHub](https://github.com/aaif-goose/goose)
 - [Discord community](https://discord.gg/n8R5VaWDAn)

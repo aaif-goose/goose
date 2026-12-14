@@ -7,7 +7,9 @@ pub use resolver::{
 };
 
 use super::base::{ConfigKey, ModelInfo, Provider, ProviderType};
-use super::canonical::{map_provider_name, map_to_canonical_model, CanonicalModelRegistry};
+use super::canonical::{
+    map_to_canonical_model, maybe_get_canonical_model_with_variant_fallback, CanonicalModelRegistry,
+};
 use crate::config::declarative_providers::{DeclarativeProviderConfig, ProviderEngine};
 use crate::config::Config;
 use crate::session::session_manager::SessionStorage;
@@ -35,6 +37,7 @@ pub struct ProviderInventoryEntry {
     pub configured: bool,
     pub available: bool,
     pub provider_type: ProviderType,
+    pub featured: bool,
     pub acp: bool,
     pub visible_in_setup: bool,
     pub deprecated: bool,
@@ -265,6 +268,7 @@ struct ProviderDescriptor {
     configured: bool,
     available: bool,
     provider_type: ProviderType,
+    featured: bool,
     acp: bool,
     visible_in_setup: bool,
     deprecated: bool,
@@ -291,7 +295,11 @@ impl ProviderInventoryService {
         let Some(descriptor) = self.describe_provider(provider_id).await? else {
             return Ok(None);
         };
-        let snapshot = self.read_snapshot(&descriptor.identity).await?;
+        let snapshot = if descriptor.configured {
+            self.read_snapshot(&descriptor.identity).await?
+        } else {
+            None
+        };
         let refreshing = self
             .refreshing_keys
             .read()
@@ -312,6 +320,7 @@ impl ProviderInventoryService {
             configured: descriptor.configured,
             available: descriptor.available,
             provider_type: descriptor.provider_type,
+            featured: descriptor.featured,
             acp: descriptor.acp,
             visible_in_setup: descriptor.visible_in_setup,
             deprecated: descriptor.deprecated,
@@ -714,10 +723,17 @@ impl ProviderInventoryService {
             Err(_) => return Ok(None),
         };
         let metadata = entry.metadata().clone();
-        let identity = crate::providers::inventory_identity(provider_id)
-            .await
-            .unwrap_or_else(|_| fallback_inventory_identity(provider_id))
-            .into_identity()?;
+        let available = entry.inventory_configured();
+        let configured = crate::config::provider_is_set_up(Config::global(), provider_id)
+            && (available || metadata.setup.as_ref().is_some_and(|setup| setup.acp));
+        let identity = if configured {
+            entry
+                .inventory_identity()
+                .unwrap_or_else(|_| fallback_inventory_identity(provider_id))
+        } else {
+            fallback_inventory_identity(provider_id)
+        }
+        .into_identity()?;
 
         Ok(Some(ProviderDescriptor {
             provider_id: metadata.name.clone(),
@@ -725,14 +741,10 @@ impl ProviderInventoryService {
             description: metadata.description.clone(),
             default_model: metadata.default_model.clone(),
             identity,
-            configured: if metadata.setup.as_ref().is_some_and(|setup| setup.acp) {
-                crate::config::get_provider_entry(Config::global(), provider_id)
-                    .is_some_and(|entry| entry.enabled && entry.configured)
-            } else {
-                entry.inventory_configured()
-            },
-            available: entry.inventory_configured(),
+            configured,
+            available,
             provider_type: entry.provider_type(),
+            featured: metadata.featured,
             acp: metadata.setup.as_ref().is_some_and(|setup| setup.acp),
             visible_in_setup: metadata.deprecated.is_none(),
             deprecated: metadata.deprecated.is_some(),
@@ -924,9 +936,9 @@ pub fn declarative_inventory_identity(
     let global = Config::global();
     let mut identity = InventoryIdentityInput::new(
         config.name.clone(),
-        config
-            .catalog_provider_id
-            .clone()
+        Some(config.catalog_id())
+            .filter(|id| *id != config.name)
+            .map(str::to_string)
             .unwrap_or_else(|| match config.engine {
                 ProviderEngine::OpenAI => "openai".to_string(),
                 ProviderEngine::Anthropic => "anthropic".to_string(),
@@ -1050,7 +1062,7 @@ fn normalize_json_value(value: &serde_json::Value) -> Option<String> {
 fn fallback_inventory_identity(provider_id: &str) -> InventoryIdentityInput {
     InventoryIdentityInput::new(
         provider_id.to_string(),
-        map_provider_name(provider_id).to_string(),
+        super::catalog_provider_id(provider_id),
     )
 }
 
@@ -1180,11 +1192,20 @@ fn enriched_model(
     model_id: &str,
     fallback_context_limit: Option<usize>,
 ) -> InventoryModel {
-    let registry = CanonicalModelRegistry::bundled().ok();
-    let canonical = registry.as_ref().and_then(|registry| {
-        let canonical_id = map_to_canonical_model(provider_family, model_id, registry)?;
+    let catalog_provider = super::catalog_provider_id(provider_family);
+    // The registry guard is dropped inside the closure: the fallback below takes its own
+    // read lock, and a nested read can block behind a queued catalog refresh.
+    let canonical = CanonicalModelRegistry::bundled().ok().and_then(|registry| {
+        let canonical_id = map_to_canonical_model(&catalog_provider, model_id, &registry)?;
         let (provider, model) = canonical_id.split_once('/')?;
         registry.get(provider, model).cloned()
+    });
+    // A variant borrows its base row's metadata but keeps its own id as the name,
+    // so the picker still lists it next to the base model.
+    let metadata = canonical.clone().or_else(|| {
+        maybe_get_canonical_model_with_variant_fallback(&catalog_provider, model_id)
+            .filter(|(_, is_variant_fallback)| *is_variant_fallback)
+            .map(|(model, _)| model)
     });
 
     InventoryModel {
@@ -1193,12 +1214,12 @@ fn enriched_model(
             .as_ref()
             .map(|model| model.name.clone())
             .unwrap_or_else(|| model_id.to_string()),
-        family: canonical.as_ref().and_then(|model| model.family.clone()),
-        context_limit: canonical
+        family: metadata.as_ref().and_then(|model| model.family.clone()),
+        context_limit: metadata
             .as_ref()
             .map(|model| model.limit.context)
             .or(fallback_context_limit),
-        reasoning: canonical.as_ref().and_then(|model| model.reasoning),
+        reasoning: metadata.as_ref().and_then(|model| model.reasoning),
         recommended: false,
     }
 }
@@ -1257,6 +1278,26 @@ mod tests {
             provider_id: provider_id.to_string(),
             provider_family: provider_id.to_string(),
             inventory_key: inventory_key.to_string(),
+        }
+    }
+
+    #[test]
+    fn openrouter_inventory_keeps_base_and_unlisted_variants() {
+        let ids = vec![
+            "deepseek/deepseek-v4-flash".to_string(),
+            "deepseek/deepseek-v4-flash:batch".to_string(),
+            "deepseek/deepseek-v4-flash:free".to_string(),
+        ];
+        let models = enrich_model_ids_with_canonical("openrouter", &ids);
+        assert_eq!(
+            models.iter().map(|model| &model.id).collect::<Vec<_>>(),
+            ids.iter().collect::<Vec<_>>()
+        );
+        for variant in &models[1..] {
+            assert_eq!(variant.name, variant.id);
+            assert_eq!(variant.family, models[0].family);
+            assert_eq!(variant.context_limit, models[0].context_limit);
+            assert_eq!(variant.reasoning, models[0].reasoning);
         }
     }
 
@@ -1346,11 +1387,30 @@ mod tests {
     fn configured_models_use_canonical_enrichment() {
         let models = configured_models_to_inventory(
             "anthropic",
-            &[ModelInfo::new("claude-sonnet-4-5").with_context_limit(0)],
+            &[ModelInfo::new("claude-sonnet-5-5").with_context_limit(0)],
         );
 
         assert_eq!(models.len(), 1);
         assert!(models[0].name.contains("Claude"));
+    }
+
+    #[test]
+    fn refreshed_models_get_catalog_facts_under_the_providers_catalog_id() {
+        let models = enrich_model_ids_with_canonical("kimi_code", &["k3".to_string()]);
+
+        assert_eq!(models[0].name, "Kimi K3");
+        assert!(models[0].context_limit.is_some());
+    }
+
+    #[test]
+    fn vercel_inventory_enriches_gateway_model_ids() {
+        let models =
+            enrich_model_ids_with_canonical("vercel", &["moonshotai/kimi-k2.5".to_string()]);
+
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].name, "Kimi K2.5");
+        assert!(models[0].context_limit.is_some());
+        assert!(models[0].reasoning.is_some());
     }
 
     #[test]
@@ -1376,9 +1436,9 @@ mod tests {
     #[test]
     fn databricks_v2_inventory_preserves_distinct_model_service_fqns() {
         let model_ids = [
-            "alpha.prod.claude-sonnet-4-5",
-            "beta.prod.claude-sonnet-4-5",
-            "alpha.prod.claude-sonnet-4-5",
+            "alpha.prod.claude-sonnet-5-5",
+            "beta.prod.claude-sonnet-5-5",
+            "alpha.prod.claude-sonnet-5-5",
         ]
         .map(String::from);
         let models = enrich_model_ids_with_canonical("databricks_v2", &model_ids);
@@ -1390,8 +1450,8 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "alpha.prod.claude-sonnet-4-5",
-                "beta.prod.claude-sonnet-4-5"
+                "alpha.prod.claude-sonnet-5-5",
+                "beta.prod.claude-sonnet-5-5"
             ]
         );
         assert_eq!(models[0].name, models[1].name);

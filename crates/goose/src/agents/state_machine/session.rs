@@ -1,14 +1,21 @@
+use std::sync::{Arc, Mutex as StdMutex};
+
 use anyhow::Result;
 use async_trait::async_trait;
 
 use crate::agents::state_machine::effects::GooseEffect;
+use crate::agents::state_machine::tool_hooks::{fire_post_tool_hooks, fire_pre_tool_hooks};
 use crate::agents::state_machine::usage;
+use crate::agents::tool_snapshot::ToolSnapshot;
 use crate::agents::AgentEvent;
 use crate::conversation::message::{ActionRequiredData, Message, MessageContent};
 use crate::conversation::Conversation;
+use crate::hooks::HookManager;
 use crate::session::{Session, SessionManager};
-use goose_agent::machine::{EffectHandler, EffectUsage, MachineSession, SessionLoader};
-use goose_agent::operation::{ConversationEffect, Emitter, MachineEffect};
+use oi_kit_agent::machine::{EffectHandler, EffectUsage, MachineSession, SessionLoader};
+use oi_kit_agent::operation::{ConversationEffect, Emitter, MachineEffect, RunStatus};
+
+use super::ops_auto_effort::current_turn_effort;
 
 fn contains_tool_confirmation_request(message: &Message) -> bool {
     message.content.iter().any(|content| {
@@ -25,6 +32,19 @@ impl MachineSession for Session {
     }
     fn conversation(&self) -> Option<&Conversation> {
         self.conversation.as_ref()
+    }
+    fn thinking_effort(&self) -> Option<oi_kit_providers::thinking::ThinkingEffort> {
+        self.conversation
+            .as_ref()
+            .and_then(current_turn_effort)
+            .or_else(|| {
+                self.model_config
+                    .as_ref()
+                    .and_then(|config| config.thinking_effort())
+            })
+    }
+    fn reported_context_tokens(&self) -> Option<i64> {
+        self.usage.total_tokens
     }
 }
 
@@ -46,7 +66,8 @@ impl EffectHandler<Session, GooseEffect> for SessionManager {
         for effect in effects.iter_mut() {
             effect.ensure_message_ids();
         }
-        usage::enrich(session, effects);
+        let compaction = usage::is_compaction(session, effects);
+        usage::enrich(session, effects, compaction);
 
         for effect in effects.iter_mut() {
             match effect {
@@ -62,13 +83,7 @@ impl EffectHandler<Session, GooseEffect> for SessionManager {
                         .apply()
                         .await?;
                 }
-                GooseEffect::CompactConversation {
-                    conversation,
-                    usage: replacement_usage,
-                } => {
-                    if let Some(provider_usage) = replacement_usage {
-                        usage::record(self, session, provider_usage, true).await?;
-                    }
+                GooseEffect::CompactConversation(conversation) => {
                     self.save_compacted_conversation(&session.id, conversation)
                         .await?;
                     self.update(&session.id)
@@ -82,6 +97,18 @@ impl EffectHandler<Session, GooseEffect> for SessionManager {
                 }) => {
                     self.update_tool_request_meta(&session.id, tool_call_id, patch.clone())
                         .await?;
+                }
+                GooseEffect::Conversation(ConversationEffect::SetMessageOperationNote {
+                    message_id,
+                    operation,
+                    key,
+                    value,
+                }) => {
+                    self.update_message_metadata(&session.id, message_id, |mut metadata| {
+                        metadata.set_operation_note(operation, key, value.clone());
+                        metadata
+                    })
+                    .await?;
                 }
                 GooseEffect::Conversation(ConversationEffect::SetMessageVisibility {
                     message_id,
@@ -101,24 +128,26 @@ impl EffectHandler<Session, GooseEffect> for SessionManager {
                         .apply()
                         .await?;
                 }
-                GooseEffect::SetExtensionData(extension_data) => {
-                    self.update(&session.id)
-                        .extension_data(extension_data.clone())
-                        .apply()
+                GooseEffect::SetExtensionState {
+                    extension_name,
+                    version,
+                    value,
+                } => {
+                    self.set_extension_value(&session.id, extension_name, version, value.clone())
                         .await?;
                 }
                 GooseEffect::RecordUsage(provider_usage) => {
-                    usage::record(self, session, provider_usage, false).await?;
+                    usage::record(self, session, provider_usage, compaction).await?;
                 }
             }
         }
 
-        for effect in effects {
+        for (index, effect) in effects.iter().enumerate() {
             match effect {
                 GooseEffect::Conversation(ConversationEffect::AppendMessage(message)) => {
                     if contains_tool_confirmation_request(message) {
                         // Responses can arrive immediately, so publish only after the persistence pass.
-                        emit.emit(AgentEvent::Message(message.clone())).await;
+                        emit.emit(AgentEvent::Message(message.clone()));
                     }
                     if let Some(usage) = message
                         .metadata
@@ -130,19 +159,20 @@ impl EffectHandler<Session, GooseEffect> for SessionManager {
                         emit.emit(AgentEvent::MessageUsage {
                             message_id: message.id.clone(),
                             usage,
-                        })
-                        .await;
+                        });
                     }
                 }
                 GooseEffect::Conversation(ConversationEffect::ReplaceConversation(
                     conversation,
                 ))
-                | GooseEffect::CompactConversation { conversation, .. } => {
-                    emit.emit(AgentEvent::HistoryReplaced(conversation.clone()))
-                        .await;
+                | GooseEffect::CompactConversation(conversation) => {
+                    emit.emit(AgentEvent::HistoryReplaced(replaced_history(
+                        conversation,
+                        &effects[index + 1..],
+                    )));
                 }
                 GooseEffect::RecordUsage(usage) => {
-                    emit.emit(AgentEvent::Usage(usage.clone())).await
+                    emit.emit(AgentEvent::Usage(usage.as_ref().clone()))
                 }
                 _ => {}
             }
@@ -151,16 +181,74 @@ impl EffectHandler<Session, GooseEffect> for SessionManager {
     }
 }
 
+struct TurnRuntime<'a> {
+    session_manager: &'a SessionManager,
+    hook_manager: &'a HookManager,
+    tool_snapshot: &'a StdMutex<Option<Arc<ToolSnapshot>>>,
+    usage: std::sync::Mutex<oi_kit_providers::conversation::token_usage::Usage>,
+}
+
+#[async_trait]
+impl SessionLoader<Session> for TurnRuntime<'_> {
+    async fn load(&self, session_id: &str) -> Result<Session> {
+        self.session_manager.load(session_id).await
+    }
+}
+
+#[async_trait]
+impl EffectHandler<Session, GooseEffect> for TurnRuntime<'_> {
+    async fn apply_effects(
+        &self,
+        session: &Session,
+        effects: &mut [GooseEffect],
+        emit: &Emitter,
+    ) -> Result<()> {
+        self.session_manager
+            .apply_effects(session, effects, emit)
+            .await?;
+        fire_post_tool_hooks(self.hook_manager, self.tool_snapshot, session, effects).await;
+        let mut turn_usage = self.usage.lock().unwrap();
+        for effect in effects.iter() {
+            if let Some(usage) = self.session_manager.usage(effect) {
+                *turn_usage += usage;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Clients swap in the replaced history, so it includes what the same batch appends
+/// after the replacement; those messages were already shown live and would otherwise
+/// vanish (a `/clear` would leave nothing).
+fn replaced_history(replacement: &Conversation, later_effects: &[GooseEffect]) -> Conversation {
+    let mut messages = replacement.messages().clone();
+    messages.extend(
+        later_effects
+            .iter()
+            .take_while(|effect| {
+                !matches!(
+                    effect,
+                    GooseEffect::Conversation(ConversationEffect::ReplaceConversation(_))
+                        | GooseEffect::CompactConversation(_)
+                )
+            })
+            .filter_map(|effect| match effect {
+                GooseEffect::Conversation(ConversationEffect::AppendMessage(message)) => {
+                    Some(message.clone())
+                }
+                _ => None,
+            }),
+    );
+    Conversation::new_unvalidated(messages)
+}
+
 impl EffectUsage<GooseEffect> for SessionManager {
     fn usage(
         &self,
         effect: &GooseEffect,
-    ) -> Option<goose_providers::conversation::token_usage::Usage> {
+    ) -> Option<oi_kit_providers::conversation::token_usage::Usage> {
         match effect {
-            GooseEffect::RecordUsage(usage)
-            | GooseEffect::CompactConversation {
-                usage: Some(usage), ..
-            } => Some(usage.usage),
+            GooseEffect::RecordUsage(usage) => Some(usage.usage),
             _ => None,
         }
     }
@@ -169,6 +257,8 @@ impl EffectUsage<GooseEffect> for SessionManager {
 pub(crate) async fn run(
     machine: &crate::agents::state_machine::StateMachine<'_, Session, GooseEffect>,
     runtime: &SessionManager,
+    hook_manager: &HookManager,
+    tool_snapshot: &StdMutex<Option<Arc<ToolSnapshot>>>,
     session_id: &str,
     emit: &Emitter,
 ) -> Result<Session> {
@@ -194,25 +284,33 @@ pub(crate) async fn run(
         tracing::Span::current().record("trace_input", input.as_str());
     }
 
-    let mut turn_usage = goose_providers::conversation::token_usage::Usage::default();
+    let runtime = TurnRuntime {
+        session_manager: runtime,
+        hook_manager,
+        tool_snapshot,
+        usage: Default::default(),
+    };
     loop {
         let session = runtime.load(session_id).await?;
-        let Some(mut result) = machine.step(&session, emit).await? else {
-            break;
-        };
-        tracing::debug!(target: "goose::state_machine", step = result.applied_step, "applied step");
-        for effect in &result.effects {
-            if let Some(usage) = runtime.usage(effect) {
-                turn_usage += usage;
-            }
+        let mut result = machine.step(&session, emit).await?;
+        let pre_tool_hooks =
+            fire_pre_tool_hooks(hook_manager, tool_snapshot, &session, &result.effects);
+        if let Some(Some(denials)) = emit
+            .cancel_token()
+            .run_until_cancelled(pre_tool_hooks)
+            .await
+        {
+            result.effects.push(emit.message(denials).into());
         }
-        machine.apply(runtime, &session, &mut result, emit).await?;
-        if result.yield_to_client {
+        machine
+            .apply(&runtime, &session, &mut result.effects, emit)
+            .await?;
+        if result.status != RunStatus::Continuing {
             break;
         }
     }
-
-    let session = runtime.load(session_id).await?;
+    let session = machine.finalize(&runtime, session_id, emit).await?;
+    let turn_usage = runtime.usage.into_inner().unwrap();
     let last_assistant_text = session
         .conversation()
         .and_then(|conversation| {

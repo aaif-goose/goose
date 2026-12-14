@@ -25,6 +25,10 @@
         {
           "type": "object",
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "builtin"
+            },
             "name": {
               "type": "string"
             },
@@ -62,10 +66,6 @@
                 "type": "string"
               },
               "description": "Tool allowlist for this extension. Omit this field to allow all tools."
-            },
-            "type": {
-              "type": "string",
-              "const": "builtin"
             }
           },
           "required": [
@@ -76,6 +76,10 @@
         {
           "type": "object",
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "platform"
+            },
             "name": {
               "type": "string"
             },
@@ -106,10 +110,6 @@
                 "type": "string"
               },
               "description": "Tool allowlist for this extension. Omit this field to allow all tools."
-            },
-            "type": {
-              "type": "string",
-              "const": "platform"
             }
           },
           "required": [
@@ -120,6 +120,10 @@
         {
           "type": "object",
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "mcp"
+            },
             "server": {
               "$ref": "#/$defs/McpServer"
             },
@@ -184,10 +188,6 @@
                 "type": "string"
               },
               "description": "Tool allowlist for this extension. Omit this field to allow all tools."
-            },
-            "type": {
-              "type": "string",
-              "const": "mcp"
             }
           },
           "required": [
@@ -1353,6 +1353,13 @@
         "offerSdp": {
           "type": "string"
         },
+        "instructions": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Added after goose's live voice instructions, including any configured\nones, for this interaction only. Blank text adds nothing."
+        },
         "_meta": {
           "type": [
             "object",
@@ -1365,7 +1372,7 @@
         "sessionId",
         "offerSdp"
       ],
-      "description": "Get a diagnostic report for a session.",
+      "description": "Start a live voice interaction for a session.",
       "x-side": "agent",
       "x-method": "_goose/unstable/session/live-voice/start"
     },
@@ -1437,6 +1444,172 @@
       ],
       "x-side": "agent",
       "x-method": "_goose/unstable/diagnostics/get"
+    },
+    "ContextReportRequest_unstable": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "description": "Break down what fills the model's context window if the session were\nprompted right now. Makes no model call.",
+      "x-side": "agent",
+      "x-method": "_goose/unstable/context/report"
+    },
+    "ContextReportResponse_unstable": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "$ref": "#/$defs/ContextReportModel"
+        },
+        "totalTokens": {
+          "type": "integer",
+          "description": "Measured with goose's local tokenizer; always the sum of the segments.",
+          "minimum": 0
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContextSegment"
+          },
+          "description": "Non-overlapping. Prompt and tool segments come in request order; the\nconversation follows grouped by message kind, with each part labelled\nby its position in the request."
+        },
+        "providerManagesContext": {
+          "type": "boolean",
+          "description": "The provider keeps its own history and only receives the latest prompt\n(Claude Code, Gemini CLI), so goose assembles no request to break down;\n`segments` is empty and `total_tokens` is zero."
+        },
+        "autoCompactionPending": {
+          "type": "boolean",
+          "description": "The session is past the auto-compaction threshold, so the loop compacts\nthe conversation before it sends the next request."
+        }
+      },
+      "required": [
+        "model",
+        "totalTokens",
+        "segments",
+        "providerManagesContext",
+        "autoCompactionPending"
+      ],
+      "x-side": "agent",
+      "x-method": "_goose/unstable/context/report"
+    },
+    "ContextReportModel": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modelName": {
+          "type": "string"
+        },
+        "contextLimit": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "modelName",
+        "contextLimit"
+      ]
+    },
+    "ContextSegment": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "$ref": "#/$defs/ContextCategory"
+        },
+        "label": {
+          "type": "string"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Display-only provenance, such as a file path or a tool count."
+        },
+        "tokenCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "contentPreview": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Truncated with a trailing `… (+N more chars)` marker. Omitted when\n`parts` carries the previews."
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContextPart"
+          }
+        }
+      },
+      "required": [
+        "category",
+        "label",
+        "tokenCount"
+      ]
+    },
+    "ContextCategory": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "extension_instructions",
+            "turn_context",
+            "tool_definitions",
+            "compaction_summary",
+            "messages"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "system_prompt",
+          "description": "The base prompt, plus the residual row that reconciles the segments\nwith the request total."
+        },
+        {
+          "type": "string",
+          "const": "additional_instructions",
+          "description": "Hint files, project instructions and other prompt extras."
+        }
+      ]
+    },
+    "ContextPart": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tokenCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "contentPreview": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label",
+        "tokenCount"
+      ],
+      "description": "Parts add up to their segment's `tokenCount`, except where a segment is\nsplit into prose sections; there the headings and framing are carried by\nthe segment alone."
     },
     "ListPromptsRequest_unstable": {
       "type": "object",
@@ -1781,7 +1954,11 @@
         },
         "providerType": {
           "type": "string",
-          "description": "Provider classification such as `Preferred`, `Builtin`, `Declarative`, or `Custom`."
+          "description": "Where the provider comes from: `Builtin`, `Declarative`, `Custom`, or `Catalog`."
+        },
+        "featured": {
+          "type": "boolean",
+          "description": "Whether setup UIs list this provider before the user searches."
         },
         "acp": {
           "type": "boolean",
@@ -1866,6 +2043,7 @@
         "configured",
         "available",
         "providerType",
+        "featured",
         "visibleInSetup",
         "deprecated",
         "configKeys",
@@ -2431,15 +2609,11 @@
         },
         "status": {
           "$ref": "#/$defs/ProviderConfigStatusDto"
-        },
-        "refresh": {
-          "$ref": "#/$defs/RefreshProviderInventoryResponse_unstable"
         }
       },
       "required": [
         "providerId",
-        "status",
-        "refresh"
+        "status"
       ],
       "x-side": "agent",
       "x-method": "_goose/unstable/providers/custom/create"
@@ -2457,56 +2631,6 @@
       "required": [
         "providerId",
         "isConfigured"
-      ]
-    },
-    "RefreshProviderInventoryResponse_unstable": {
-      "type": "object",
-      "properties": {
-        "started": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Which providers will be refreshed."
-        },
-        "skipped": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/RefreshProviderInventorySkipDto"
-          },
-          "description": "Which providers were skipped and why.",
-          "default": []
-        }
-      },
-      "required": [
-        "started"
-      ],
-      "description": "Refresh acknowledgement.",
-      "x-side": "agent",
-      "x-method": "_goose/unstable/providers/inventory/refresh"
-    },
-    "RefreshProviderInventorySkipDto": {
-      "type": "object",
-      "properties": {
-        "providerId": {
-          "type": "string"
-        },
-        "reason": {
-          "$ref": "#/$defs/RefreshProviderInventorySkipReasonDto"
-        }
-      },
-      "required": [
-        "providerId",
-        "reason"
-      ]
-    },
-    "RefreshProviderInventorySkipReasonDto": {
-      "type": "string",
-      "enum": [
-        "unknown_provider",
-        "not_configured",
-        "does_not_support_refresh",
-        "already_refreshing"
       ]
     },
     "CustomProviderReadRequest_unstable": {
@@ -2707,15 +2831,11 @@
         },
         "status": {
           "$ref": "#/$defs/ProviderConfigStatusDto"
-        },
-        "refresh": {
-          "$ref": "#/$defs/RefreshProviderInventoryResponse_unstable"
         }
       },
       "required": [
         "providerId",
-        "status",
-        "refresh"
+        "status"
       ],
       "x-side": "agent",
       "x-method": "_goose/unstable/providers/custom/update"
@@ -2739,14 +2859,10 @@
       "properties": {
         "providerId": {
           "type": "string"
-        },
-        "refresh": {
-          "$ref": "#/$defs/RefreshProviderInventoryResponse_unstable"
         }
       },
       "required": [
-        "providerId",
-        "refresh"
+        "providerId"
       ],
       "x-side": "agent",
       "x-method": "_goose/unstable/providers/custom/delete"
@@ -2759,13 +2875,63 @@
           "items": {
             "type": "string"
           },
-          "description": "Which providers to refresh. Empty means all known providers.",
+          "description": "Providers to refresh. Empty means all known providers.",
           "default": []
         }
       },
-      "description": "Trigger a background refresh of provider inventories.",
+      "description": "Ask providers for their current models and save them. Responds after the\nrefreshes finish. A provider that is already refreshing is skipped, not\nwaited for.",
       "x-side": "agent",
       "x-method": "_goose/unstable/providers/inventory/refresh"
+    },
+    "RefreshProviderInventoryResponse_unstable": {
+      "type": "object",
+      "properties": {
+        "refreshed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Providers that were refreshed, successfully or not."
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RefreshProviderInventorySkipDto"
+          },
+          "description": "Providers that were not refreshed, with the reason.",
+          "default": []
+        }
+      },
+      "required": [
+        "refreshed"
+      ],
+      "description": "The providers refreshed, and the ones skipped.",
+      "x-side": "agent",
+      "x-method": "_goose/unstable/providers/inventory/refresh"
+    },
+    "RefreshProviderInventorySkipDto": {
+      "type": "object",
+      "properties": {
+        "providerId": {
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/RefreshProviderInventorySkipReasonDto"
+        }
+      },
+      "required": [
+        "providerId",
+        "reason"
+      ]
+    },
+    "RefreshProviderInventorySkipReasonDto": {
+      "type": "string",
+      "enum": [
+        "unknown_provider",
+        "not_configured",
+        "does_not_support_refresh",
+        "already_refreshing"
+      ]
     },
     "ProviderReadinessCheckRequest_unstable": {
       "type": "object",
@@ -2936,14 +3102,10 @@
       "properties": {
         "status": {
           "$ref": "#/$defs/ProviderConfigStatusDto"
-        },
-        "refresh": {
-          "$ref": "#/$defs/RefreshProviderInventoryResponse_unstable"
         }
       },
       "required": [
-        "status",
-        "refresh"
+        "status"
       ],
       "x-side": "agent"
     },
@@ -3597,26 +3759,14 @@
       "properties": {
         "input": {
           "type": "string"
-        },
-        "source": {
-          "$ref": "#/$defs/SessionImportSource"
         }
       },
       "required": [
-        "input",
-        "source"
+        "input"
       ],
-      "description": "Import a session from a JSON string or share link.",
+      "description": "Import a session from a serialized session JSON string.",
       "x-side": "agent",
       "x-method": "_goose/unstable/session/import"
-    },
-    "SessionImportSource": {
-      "type": "string",
-      "enum": [
-        "auto",
-        "json",
-        "nostr"
-      ]
     },
     "ImportSessionResponse_unstable": {
       "type": "object",
@@ -3648,55 +3798,6 @@
       "description": "Import session response — metadata about the newly created session.",
       "x-side": "agent",
       "x-method": "_goose/unstable/session/import"
-    },
-    "ShareSessionNostrRequest_unstable": {
-      "type": "object",
-      "properties": {
-        "sessionId": {
-          "type": "string"
-        },
-        "relays": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [
-        "sessionId",
-        "relays"
-      ],
-      "description": "Share a session through Nostr and return its share links.",
-      "x-side": "agent",
-      "x-method": "_goose/unstable/session/share/nostr"
-    },
-    "ShareSessionNostrResponse_unstable": {
-      "type": "object",
-      "properties": {
-        "deeplink": {
-          "type": "string"
-        },
-        "nevent": {
-          "type": "string"
-        },
-        "eventId": {
-          "type": "string"
-        },
-        "relays": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [
-        "deeplink",
-        "nevent",
-        "eventId",
-        "relays"
-      ],
-      "x-side": "agent",
-      "x-method": "_goose/unstable/session/share/nostr"
     },
     "EncodeRecipeRequest_unstable": {
       "type": "object",
@@ -3824,6 +3925,10 @@
         {
           "type": "object",
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "builtin"
+            },
             "name": {
               "type": "string"
             },
@@ -3861,10 +3966,6 @@
                 "type": "string"
               },
               "description": "Tool allowlist for this extension. Omit this field to allow all tools."
-            },
-            "type": {
-              "type": "string",
-              "const": "builtin"
             }
           },
           "required": [
@@ -3875,6 +3976,10 @@
         {
           "type": "object",
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "platform"
+            },
             "name": {
               "type": "string"
             },
@@ -3905,10 +4010,6 @@
                 "type": "string"
               },
               "description": "Tool allowlist for this extension. Omit this field to allow all tools."
-            },
-            "type": {
-              "type": "string",
-              "const": "platform"
             }
           },
           "required": [
@@ -3919,6 +4020,10 @@
         {
           "type": "object",
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "stdio"
+            },
             "name": {
               "type": "string"
             },
@@ -3977,10 +4082,6 @@
                 "type": "string"
               },
               "description": "Tool allowlist for this extension. Omit this field to allow all tools."
-            },
-            "type": {
-              "type": "string",
-              "const": "stdio"
             }
           },
           "required": [
@@ -3992,6 +4093,10 @@
         {
           "type": "object",
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "streamable_http"
+            },
             "name": {
               "type": "string"
             },
@@ -4071,10 +4176,6 @@
                 "type": "string"
               },
               "description": "Tool allowlist for this extension. Omit this field to allow all tools."
-            },
-            "type": {
-              "type": "string",
-              "const": "streamable_http"
             }
           },
           "required": [
@@ -4194,7 +4295,10 @@
       "type": "object",
       "properties": {
         "json_schema": {}
-      }
+      },
+      "required": [
+        "json_schema"
+      ]
     },
     "SubRecipeDto": {
       "type": "object",
@@ -4274,12 +4378,12 @@
         {
           "type": "object",
           "properties": {
-            "command": {
-              "type": "string"
-            },
             "type": {
               "type": "string",
               "const": "shell"
+            },
+            "command": {
+              "type": "string"
             }
           },
           "required": [
@@ -5115,12 +5219,12 @@
         {
           "type": "object",
           "properties": {
-            "projectDir": {
-              "type": "string"
-            },
             "scope": {
               "type": "string",
               "const": "projectDir"
+            },
+            "projectDir": {
+              "type": "string"
             }
           },
           "required": [
@@ -5131,12 +5235,12 @@
         {
           "type": "object",
           "properties": {
-            "projectId": {
-              "type": "string"
-            },
             "scope": {
               "type": "string",
               "const": "projectId"
+            },
+            "projectId": {
+              "type": "string"
             }
           },
           "required": [
@@ -6139,6 +6243,10 @@
         {
           "type": "object",
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "Temperature"
+            },
             "temperature": {
               "type": "number",
               "format": "float"
@@ -6160,10 +6268,6 @@
                 "null"
               ],
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "Temperature"
             }
           },
           "required": [
@@ -6177,6 +6281,10 @@
         {
           "type": "object",
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "MirostatV2"
+            },
             "tau": {
               "type": "number",
               "format": "float"
@@ -6191,10 +6299,6 @@
                 "null"
               ],
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "MirostatV2"
             }
           },
           "required": [
@@ -6230,12 +6334,12 @@
         {
           "type": "object",
           "properties": {
-            "name": {
-              "type": "string"
-            },
             "type": {
               "type": "string",
               "const": "builtin"
+            },
+            "name": {
+              "type": "string"
             }
           },
           "required": [
@@ -6246,12 +6350,12 @@
         {
           "type": "object",
           "properties": {
-            "template": {
-              "type": "string"
-            },
             "type": {
               "type": "string",
               "const": "custom_inline"
+            },
+            "template": {
+              "type": "string"
             }
           },
           "required": [
@@ -6858,12 +6962,12 @@
         {
           "type": "object",
           "properties": {
-            "message": {
-              "type": "string"
-            },
             "type": {
               "type": "string",
               "const": "notice"
+            },
+            "message": {
+              "type": "string"
             }
           },
           "required": [
@@ -6874,12 +6978,12 @@
         {
           "type": "object",
           "properties": {
-            "message": {
-              "type": "string"
-            },
             "type": {
               "type": "string",
               "const": "progress"
+            },
+            "message": {
+              "type": "string"
             }
           },
           "required": [
@@ -6972,7 +7076,7 @@
           "default": false
         }
       },
-      "description": "Wire mirror of the conversation `MessageUsage` (this crate cannot depend on\ngoose-provider-types); field names and serde casing MUST stay in parity."
+      "description": "Wire mirror of the conversation `MessageUsage` (this crate cannot depend on\noi-kit-provider-types); field names and serde casing MUST stay in parity."
     },
     "CostSourceData": {
       "oneOf": [
@@ -7272,6 +7376,15 @@
                   ],
                   "description": "Params for _goose/unstable/diagnostics/get",
                   "title": "DiagnosticsGetRequest_unstable"
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/ContextReportRequest_unstable"
+                    }
+                  ],
+                  "description": "Params for _goose/unstable/context/report",
+                  "title": "ContextReportRequest_unstable"
                 },
                 {
                   "allOf": [
@@ -7641,15 +7754,6 @@
                   ],
                   "description": "Params for _goose/unstable/session/import",
                   "title": "ImportSessionRequest_unstable"
-                },
-                {
-                  "allOf": [
-                    {
-                      "$ref": "#/$defs/ShareSessionNostrRequest_unstable"
-                    }
-                  ],
-                  "description": "Params for _goose/unstable/session/share/nostr",
-                  "title": "ShareSessionNostrRequest_unstable"
                 },
                 {
                   "allOf": [
@@ -8256,6 +8360,14 @@
                     {
                       "allOf": [
                         {
+                          "$ref": "#/$defs/ContextReportResponse_unstable"
+                        }
+                      ],
+                      "title": "ContextReportResponse_unstable"
+                    },
+                    {
+                      "allOf": [
+                        {
                           "$ref": "#/$defs/ListPromptsResponse_unstable"
                         }
                       ],
@@ -8484,14 +8596,6 @@
                         }
                       ],
                       "title": "ImportSessionResponse_unstable"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/$defs/ShareSessionNostrResponse_unstable"
-                        }
-                      ],
-                      "title": "ShareSessionNostrResponse_unstable"
                     },
                     {
                       "allOf": [

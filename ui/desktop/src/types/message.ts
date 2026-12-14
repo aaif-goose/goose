@@ -120,6 +120,7 @@ export type ActionRequiredData =
       id: string;
       message: string;
       requested_schema: unknown;
+      requester?: string;
     }
   | {
       action?: string;
@@ -178,11 +179,15 @@ export type MessageUsage = {
   isCompaction?: boolean;
 };
 
+export type OutputTokenLimitKind = 'partial' | 'empty' | 'reasoning';
+
 export type MessageMetadata = {
   agentVisible: boolean;
   fallbackContent?: boolean;
   inference?: InferenceMetadata | null;
+  operationLogs?: string[];
   outputTokenLimitReached?: boolean;
+  outputTokenLimitKind?: OutputTokenLimitKind;
   steer?: boolean;
   usage?: MessageUsage | null;
   userVisible: boolean;
