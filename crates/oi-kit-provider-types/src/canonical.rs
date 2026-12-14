@@ -80,19 +80,42 @@ pub fn setup_suggestions(
     let Ok(registry) = CanonicalModelRegistry::bundled() else {
         return vec![];
     };
-    let mut names = sorted_wire_names(
+    let models = sorted_models(
         registry
             .provider_models(provider)
             .filter(|model| is_chat_recommendation(provider, &model.id, Some(model), toolshim))
             .filter(|model| model.modalities.output == [Modality::Text])
             .collect(),
     );
+    let mut candidates: Vec<_> = models
+        .into_iter()
+        .map(|model| {
+            let base = same_family_base(&registry, provider, model).map(str::to_owned);
+            (model.wire_id().to_owned(), base)
+        })
+        .collect();
     drop(registry);
-    names.retain(|id| available(id));
-    names
+    candidates.retain(|(id, _)| available(id));
+
+    // Only demote a variant if its base is itself an eligible, available suggestion.
+    let ids: std::collections::HashSet<_> = candidates.iter().map(|(id, _)| id.clone()).collect();
+    candidates.sort_by_key(|(_, base)| base.as_ref().is_some_and(|id| ids.contains(id)));
+    candidates.into_iter().map(|(id, _)| id).collect()
 }
 
-/// Newest compatible catalog entry for a setup prompt, never a runtime fallback.
+fn same_family_base<'a>(
+    registry: &'a CanonicalModelRegistry,
+    provider: &str,
+    model: &CanonicalModel,
+) -> Option<&'a str> {
+    let family = model.family.as_deref().filter(|f| !f.is_empty())?;
+    let (_, name) = model.id.split_once('/')?;
+    let (base, _) = name.rsplit_once('-')?;
+    let base = registry.get(provider, base)?;
+    (base.family.as_deref() == Some(family)).then(|| base.wire_id())
+}
+
+/// Prefer the newest compatible base model for setup, never as a runtime fallback.
 pub fn default_model_suggestion(
     provider: &str,
     toolshim: bool,
@@ -103,13 +126,17 @@ pub fn default_model_suggestion(
         .next()
 }
 
-fn sorted_wire_names(mut models: Vec<&CanonicalModel>) -> Vec<String> {
+fn sorted_models(mut models: Vec<&CanonicalModel>) -> Vec<&CanonicalModel> {
     models.sort_by(|a, b| {
         b.release_date
             .cmp(&a.release_date)
             .then_with(|| a.id.cmp(&b.id))
     });
     models
+}
+
+fn sorted_wire_names(models: Vec<&CanonicalModel>) -> Vec<String> {
+    sorted_models(models)
         .into_iter()
         .map(|model| model.wire_id().to_string())
         .collect()
@@ -413,6 +440,18 @@ mod tests {
         assert_eq!(canonical.limit.context, 1_048_576);
         assert_eq!(canonical.reasoning, Some(true));
         assert_eq!(canonical.temperature, Some(false));
+    }
+
+    #[test]
+    fn setup_prefers_a_same_family_base_only_when_available() {
+        let base = "gpt-6.2-astra";
+        let variant = "gpt-6.2-astra-healthcare";
+        let other = "gpt-6-astra";
+        let suggestions =
+            setup_suggestions("openai", false, |id| [base, variant, other].contains(&id));
+        assert_eq!(suggestions, [base, other, variant]);
+        let suggestions = setup_suggestions("openai", false, |id| [variant, other].contains(&id));
+        assert_eq!(suggestions, [variant, other]);
     }
 
     #[test]
