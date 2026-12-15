@@ -2054,10 +2054,13 @@ pub fn closest_reasoning_effort<S: AsRef<str>>(
         .map(|level| (*level).to_string())
 }
 
-pub(crate) fn openai_reasoning_efforts_for_model(_model_name: &str) -> &'static [&'static str] {
-    // For aliases without catalog effort options, send only widely supported
-    // levels. Catalog entries override this fallback, including `none` and `max`.
-    &["low", "medium", "high"]
+pub(crate) fn openai_reasoning_efforts_for_model(model_name: &str) -> &'static [&'static str] {
+    // Older GPT-5 models can still be configured even after they leave the catalog.
+    match crate::canonical::strip_version_suffix(&model_name.to_ascii_lowercase()).as_str() {
+        "gpt-5" | "gpt-5-mini" | "gpt-5-nano" => &["minimal", "low", "medium", "high"],
+        "gpt-5-pro" => &["high"],
+        _ => &["low", "medium", "high"],
+    }
 }
 
 const MAX_FUNCTION_NAME_LENGTH: usize = 128;
@@ -3760,10 +3763,26 @@ mod tests {
             openai_reasoning_effort_for_thinking("gpt-5.4", ThinkingEffort::Off),
             Some("none".to_string())
         );
-        assert_eq!(
-            openai_reasoning_effort_for_thinking("gpt-5", ThinkingEffort::Off),
-            Some("minimal".to_string())
-        );
+    }
+
+    #[test]
+    fn test_legacy_gpt5_reasoning_effort_fallback() {
+        for model in ["gpt-5", "gpt-5-mini", "gpt-5-nano-2025-08-07"] {
+            assert_eq!(
+                openai_reasoning_effort_for_thinking(model, ThinkingEffort::Off).as_deref(),
+                Some("minimal"),
+                "{model}"
+            );
+        }
+
+        for model in ["gpt-5-pro", "gpt-5-pro-2025-10-06"] {
+            assert_eq!(openai_reasoning_efforts_for_model(model), &["high"]);
+            assert_eq!(
+                openai_reasoning_effort_for_thinking(model, ThinkingEffort::Max).as_deref(),
+                Some("high"),
+                "{model}"
+            );
+        }
     }
 
     #[test]
