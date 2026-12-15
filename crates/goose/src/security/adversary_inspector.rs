@@ -303,6 +303,14 @@ impl AdversaryInspector {
             let entry = crate::providers::get_from_registry(provider_name)
                 .await
                 .map_err(&provider_error)?;
+            // One reviewer instance serves every session, and a session-bound provider keeps
+            // a single conversation, so reviews from different sessions would mix there.
+            if entry.session_bound() {
+                return Err(provider_error(anyhow::anyhow!(
+                    "this provider runs its own agent session, so it can't review tool calls"
+                ))
+                .into());
+            }
             let provider = self
                 .providers
                 .shared(provider_name, &entry)

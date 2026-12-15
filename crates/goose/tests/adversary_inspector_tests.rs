@@ -312,3 +312,18 @@ async fn test_adversary_asks_for_approval_when_provider_cannot_be_created() {
     assert!(prompt.contains("Unknown provider"), "{prompt}");
     assert!(models.is_empty());
 }
+
+#[tokio::test]
+async fn test_adversary_asks_for_approval_when_provider_is_session_bound() {
+    let (action, models) = review_shell_call("provider: codex-acp\n---\nBLOCK bad stuff").await;
+
+    let InspectionAction::RequireApproval(Some(prompt)) = action else {
+        panic!("expected an approval prompt, got {action:?}");
+    };
+    assert!(
+        prompt.contains("`provider: codex-acp` in adversary.md"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("own agent session"), "{prompt}");
+    assert!(models.is_empty());
+}

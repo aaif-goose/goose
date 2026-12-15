@@ -95,6 +95,7 @@ ALLOW normal development operations.
 
 - With only `model:`, the reviewer uses that model with your session's provider.
 - With `provider:`, goose creates that provider from your existing configuration, including custom providers. Without `model:`, it uses the provider's default model.
+- Providers that run their own agent session, such as `claude-acp` or `codex-acp`, can't be the reviewer.
 
 A reviewer from a different model family is less likely to be fooled by the same prompt injection as the main agent. It also lets you keep a strong reviewer while the session uses a cheaper model.
 
