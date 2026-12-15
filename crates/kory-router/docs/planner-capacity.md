@@ -228,6 +228,10 @@ Only a terminal observation for the named revision counts toward repeated-failur
 suspension. An absent, unknown or different-revision observation keeps retries backed
 off without counting the wait as a failure, and clears a prior repeat suspension for
 that wait. Missing prerequisites and explicit holds remain in force.
+The parent census separates a fresh unknown result for the named revision from
+work awaiting manual retry. This preserves backoff during a shared reader outage
+without claiming the build is pending. A stale audit or a different revision
+cannot supply that classification.
 
 ## In-flight wakes
 

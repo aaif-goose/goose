@@ -90,6 +90,25 @@ impl Release {
     pub fn active(&self) -> bool {
         self.superseded_by.is_none() && !matches!(self.stage(), Stage::Disposed | Stage::Abandoned)
     }
+
+    // A reordered merge can change the commit after selection. Only the SHA
+    // may change, and only before any candidate evidence has been recorded.
+    pub(crate) fn corrects_selection(&self, next: &Checkpoint) -> bool {
+        self.active()
+            && next.stage == Stage::Selected
+            && full_sha(&next.revision)
+            && full_sha(&self.candidate)
+            && self.candidate != next.revision
+            && !self.works.is_empty()
+            && self.works == next.works
+            && self.checkpoints.last().is_some_and(|old| {
+                old.stage == Stage::Selected
+                    && old.revision == self.candidate
+                    && old.works == next.works
+                    && old.replaces == next.replaces
+                    && old.evidence == next.evidence
+            })
+    }
 }
 
 fn full_sha(sha: &str) -> bool {
@@ -304,12 +323,55 @@ pub async fn record_in_checkout_with_policy(
     if batch_target == 0 {
         return Err("release batch target must be positive".into());
     }
+    let correction = run
+        .releases
+        .get(id)
+        .is_some_and(|r| r.corrects_selection(checkpoint));
     if let Some((sid, attestation)) = authority {
         validate_attestation(run, sid, id, checkpoint, attestation)?;
-    } else if checkpoint.evidence.contains_key("repair-hold") && !run.releases.contains_key(id) {
+    } else if checkpoint.evidence.contains_key("repair-hold")
+        && (!run.releases.contains_key(id) || correction)
+    {
         return Err("repair hold requires a trusted repository-host attestation".into());
     }
     let superseding = production_supersession(run, id, checkpoint, checkout).await?;
+    if correction {
+        let release = &run.releases[id];
+        let tip = staging_tip(checkout)
+            .await
+            .ok_or("cannot verify remote staging")?;
+        if tip != checkpoint.revision {
+            return Err("selection correction requires the current remote staging tip".into());
+        }
+        let tree = commit_tree(checkout, &release.candidate)
+            .await
+            .ok_or("cannot read selected commit")?;
+        if commit_tree(checkout, &tip).await.as_ref() != Some(&tree) {
+            return Err("selection correction requires the identical Git tree".into());
+        }
+        // Identical files alone do not prove that the reviewed commits landed.
+        for (id, revision) in &release.works {
+            let work = run.works.get(id).ok_or("missing selected work")?;
+            if !finished_revision(work, revision) {
+                return Err(format!(
+                    "selected work {id} is no longer finished at {revision}"
+                ));
+            }
+            for source in std::iter::once(revision).chain(work.spec.ready_dependencies.values()) {
+                if !full_sha(source)
+                    || git_read(checkout, &["merge-base", "--is-ancestor", source, &tip])
+                        .await
+                        .is_none()
+                {
+                    return Err(format!("staging does not carry selected source {source}"));
+                }
+            }
+        }
+        let release = run.releases.get_mut(id).unwrap();
+        release.candidate = tip;
+        release.checkpoints.push(checkpoint.clone());
+        return Ok(());
+    }
     let mut carried = BTreeSet::new();
     if checkpoint.stage == Stage::Selected
         && !run.releases.contains_key(id)
@@ -319,13 +381,7 @@ pub async fn record_in_checkout_with_policy(
         // Pin one actual remote tip and require its commit locally. A stale
         // tracking ref, missing object, failed read or unknown ancestry grants
         // no exemption. Never fetch or mutate repository refs here.
-        if let Some(remote) = git_read(
-            checkout,
-            &["ls-remote", "--exit-code", "origin", "refs/heads/staging"],
-        )
-        .await
-            && let Some(tip) = remote.split_whitespace().next().filter(|tip| full_sha(tip))
-        {
+        if let Some(tip) = staging_tip(checkout).await {
             let revisions = run
                 .works
                 .values()
@@ -335,7 +391,7 @@ pub async fn record_in_checkout_with_policy(
                 .collect::<BTreeSet<_>>();
             for revision in revisions {
                 if full_sha(&revision)
-                    && git_read(checkout, &["merge-base", "--is-ancestor", &revision, tip])
+                    && git_read(checkout, &["merge-base", "--is-ancestor", &revision, &tip])
                         .await
                         .is_some()
                 {
@@ -364,6 +420,22 @@ pub fn batch_target_from_host(reply: &Value) -> Result<usize, String> {
             .filter(|n| *n > 0)
             .ok_or_else(|| "invalid host release_batch_target: expected a positive integer".into()),
     }
+}
+
+async fn staging_tip(checkout: &Path) -> Option<String> {
+    let remote = git_read(
+        checkout,
+        &["ls-remote", "--exit-code", "origin", "refs/heads/staging"],
+    )
+    .await?;
+    let (sha, name) = remote.trim().split_once('\t')?;
+    (full_sha(sha) && name == "refs/heads/staging").then(|| sha.to_owned())
+}
+
+async fn commit_tree(checkout: &Path, revision: &str) -> Option<String> {
+    let output = git_read(checkout, &["show", "-s", "--format=%T", revision, "--"]).await?;
+    let tree = output.trim();
+    full_sha(tree).then(|| tree.to_owned())
 }
 
 async fn git_read(checkout: &Path, args: &[&str]) -> Option<String> {

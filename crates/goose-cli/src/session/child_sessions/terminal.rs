@@ -91,6 +91,11 @@ impl KeyListener {
         self.direct
     }
 
+    #[cfg(test)]
+    pub(super) fn has_queued_key(&self) -> bool {
+        !self.keys.is_empty()
+    }
+
     /// The next key; the one before it counts as handled.
     pub async fn next(&mut self) -> Option<Key> {
         self.handled();

@@ -13893,7 +13893,12 @@ async fn interactive_only_routes_interactive_sessions_but_not_coordinators_or_wo
         init(&cx).await?;
         let sid = new_session(&cx).await?.session_id.0.to_string();
         prompt_text(&cx, &sid, "[router: candidate=plan/sol] hello").await?;
-        assert!(agent_text(&observed, &sid).contains("echo:sol:hello"));
+        let route = routing_meta_for(&observed, &sid).expect("interactive routing disclosure");
+        assert_eq!(route["candidate"], "plan/sol");
+        // The mock joins prompt blocks with newlines, including any router context.
+        let text = agent_text(&observed, &sid);
+        let (_, echo) = text.split_once("echo:sol:").expect("reply from sol");
+        assert!(echo.lines().any(|line| line == "hello"), "{text}");
 
         let coordinator = new_coordinator_session(&cx).await?;
         let error =
@@ -19306,11 +19311,39 @@ async fn planner_wake_carries_the_recorded_human_execution_request() {
                 Ok(())
             })
             .unwrap();
+            let before_input = chrono::Utc::now().timestamp_millis();
             prompt_text(&cx, &sid, "Do not deploy production until I approve it.").await?;
+            let before_wake = chrono::Utc::now().timestamp_millis();
             insert_wake(&shared, &sid, "audit:execution-context");
             wait_for_mock_prompt(&log, "audit:execution-context").await;
             let events = read_log(&log);
             let wake = &events[mock_prompts(&log, "audit:execution-context")[0]];
+            let input =
+                &events[mock_prompts(&log, "Do not deploy production until I approve it.")[0]];
+            let dispatch_utc = |event: &serde_json::Value| {
+                let mut clocks = event["content"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|block| {
+                        block["text"]
+                            .as_str()?
+                            .lines()
+                            .next()?
+                            .strip_prefix("[Router dispatch UTC] ")
+                    });
+                let utc = clocks.next().expect("parent has no dispatch clock");
+                assert!(clocks.next().is_none(), "ambiguous parent clock");
+                assert!(utc.ends_with('Z'));
+                chrono::DateTime::parse_from_rfc3339(utc)
+                    .unwrap()
+                    .timestamp_millis()
+            };
+            // Bound the timestamp by the operation itself, with no duration limit.
+            assert!((before_input..=before_wake).contains(&dispatch_utc(input)));
+            assert!(
+                (before_wake..=chrono::Utc::now().timestamp_millis()).contains(&dispatch_utc(wake))
+            );
             let text = wake["text"].as_str().unwrap();
             assert!(
                 text.contains(&input_id),

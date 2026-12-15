@@ -2602,6 +2602,40 @@ async fn changing_head_after_artifact_blocks_acceptance_but_allows_corrections()
     )
     .await
     .unwrap();
+    planner_workflow::attempt_ended(
+        &fixture.shared,
+        SID,
+        &identity,
+        None,
+        "submitted for review".into(),
+        false,
+    )
+    .unwrap();
+    let status = |works_only| {
+        planner_workflow::operate(
+            &fixture.shared,
+            SID,
+            None,
+            Operation::Status {
+                works_only,
+                offset: 0,
+                work_id: Some("work-1".into()),
+            },
+        )
+    };
+    for compact in [false, true] {
+        let page: serde_json::Value =
+            serde_json::from_str(&status(compact).await.unwrap()).unwrap();
+        let row = &page["works"][0];
+        assert_eq!(row["revision"], revision);
+        let blocker = row["dispatch_blocker"].as_str().unwrap();
+        assert!(blocker.contains("planner_workflow review"));
+        assert!(blocker.contains("delegate_task"));
+    }
+    let refusal = planner_workflow::begin_work(&fixture.shared, SID, "work-1")
+        .await
+        .unwrap_err();
+    assert!(refusal.contains("planner_workflow review"), "{refusal}");
     std::fs::write(workspace.path.join("README.md"), "changed after artifact\n").unwrap();
     git(&workspace.path, &["add", "README.md"]);
     git(
@@ -2640,15 +2674,9 @@ async fn changing_head_after_artifact_blocks_acceptance_but_allows_corrections()
     )
     .await
     .unwrap();
-    planner_workflow::attempt_ended(
-        &fixture.shared,
-        SID,
-        &identity,
-        None,
-        "returned for fresh proof".into(),
-        false,
-    )
-    .unwrap();
+    let page: serde_json::Value = serde_json::from_str(&status(true).await.unwrap()).unwrap();
+    assert_eq!(page["works"][0]["status"], "corrections");
+    assert!(page["works"][0].get("dispatch_blocker").is_none());
     let (replacement, resumed, _, _) = planner_workflow::begin_work(&fixture.shared, SID, "work-1")
         .await
         .unwrap();
@@ -5540,6 +5568,7 @@ async fn a_pending_capacity_wake_follows_the_current_runnable_snapshot() {
         }
         run.capacity.audit = Some(AuditSnapshot {
             at_ms: (last + 61) * 1000,
+            host_defects: None,
             ok: true,
             error: None,
             defects: Vec::new(),
@@ -6352,6 +6381,7 @@ async fn a_waiting_build_rearms_repeat_suspension_only_without_its_terminal_resu
     ] {
         planner_workflow::mutate(shared, SID, |run| {
             run.capacity.audit = Some(kory_router::planner_guard::AuditSnapshot {
+                host_defects: None,
                 at_ms: now * 1000,
                 ok: true,
                 error: None,
@@ -7490,6 +7520,139 @@ async fn a_production_merge_supersedes_the_round_it_carries_only_with_verified_a
     .unwrap();
 }
 
+#[tokio::test]
+async fn release_reselects_only_the_identical_staging_tree_before_candidate_proof() {
+    use kory_router::planner_release::{Checkpoint, Stage, record_in_checkout};
+    let f = fixture(|_| {});
+    let work = finished_work(&f.shared).await;
+    let mut run = planner_workflow::load(&f.shared, SID).unwrap().unwrap();
+    let tree = git(&f.repo, &["rev-parse", &format!("{work}^{{tree}}")]);
+    let candidate = git(
+        &f.repo,
+        &["commit-tree", &tree, "-p", &work, "-m", "selected"],
+    );
+    let pushed = git(
+        &f.repo,
+        &["commit-tree", &tree, "-p", &work, "-m", "reordered"],
+    );
+    let orphan = git(
+        &f.repo,
+        &["commit-tree", &tree, "-m", "without reviewed source"],
+    );
+    let selected = Checkpoint {
+        stage: Stage::Selected,
+        revision: candidate.clone(),
+        works: BTreeMap::from([("work-1".into(), work)]),
+        replaces: None,
+        evidence: BTreeMap::from([("selection".into(), "round.md".into())]),
+    };
+    record_in_checkout(&mut run, "round", &selected, &f.repo)
+        .await
+        .unwrap();
+    let original = run.releases["round"].clone();
+    let push = |sha: &str| {
+        git(
+            &f.repo,
+            &["push", "origin", &format!("+{sha}:refs/heads/staging")],
+        );
+    };
+    let corrected = Checkpoint {
+        revision: pushed.clone(),
+        ..selected.clone()
+    };
+    push(&orphan);
+    for revision in [orphan, pushed.clone()] {
+        let invalid = Checkpoint {
+            revision,
+            ..selected.clone()
+        };
+        assert!(
+            record_in_checkout(&mut run, "round", &invalid, &f.repo)
+                .await
+                .is_err()
+        );
+    }
+    std::fs::write(f.repo.join("other"), "unreviewed").unwrap();
+    git(&f.repo, &["add", "other"]);
+    let changed_tree = git(&f.repo, &["write-tree"]);
+    let changed = git(
+        &f.repo,
+        &[
+            "commit-tree",
+            &changed_tree,
+            "-p",
+            &candidate,
+            "-m",
+            "changed",
+        ],
+    );
+    push(&changed);
+    let invalid = Checkpoint {
+        revision: changed,
+        ..selected.clone()
+    };
+    assert!(
+        record_in_checkout(&mut run, "round", &invalid, &f.repo)
+            .await
+            .is_err()
+    );
+    push(&pushed);
+    for invalid in [
+        Checkpoint {
+            works: BTreeMap::from([("other".into(), pushed.clone())]),
+            ..corrected.clone()
+        },
+        Checkpoint {
+            replaces: Some("other".into()),
+            ..corrected.clone()
+        },
+        Checkpoint {
+            evidence: BTreeMap::from([("selection".into(), "other.md".into())]),
+            ..corrected.clone()
+        },
+    ] {
+        assert!(
+            record_in_checkout(&mut run, "round", &invalid, &f.repo)
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(run.releases["round"], original);
+    let mut passed = Checkpoint {
+        stage: Stage::CandidatePassed,
+        revision: candidate,
+        works: BTreeMap::new(),
+        replaces: None,
+        evidence: BTreeMap::from([("candidate-build".into(), "build.md".into())]),
+    };
+    let mut advanced = run.clone();
+    record_in_checkout(&mut advanced, "round", &passed, &f.repo)
+        .await
+        .unwrap();
+    assert!(
+        record_in_checkout(&mut advanced, "round", &corrected, &f.repo)
+            .await
+            .is_err()
+    );
+    record_in_checkout(&mut run, "round", &corrected, &f.repo)
+        .await
+        .unwrap();
+    record_in_checkout(&mut run, "round", &corrected, &f.repo)
+        .await
+        .unwrap();
+    assert_eq!(run.releases["round"].candidate, pushed);
+    assert_eq!(run.releases["round"].checkpoints, [selected, corrected]);
+    assert!(
+        record_in_checkout(&mut run, "round", &passed, &f.repo)
+            .await
+            .is_err()
+    );
+    passed.revision = pushed;
+    record_in_checkout(&mut run, "round", &passed, &f.repo)
+        .await
+        .unwrap();
+}
+
 // Historical finished heads already on staging must not crowd out new source.
 #[tokio::test]
 async fn release_batching_excludes_only_verified_staging_ancestors() {
@@ -8235,6 +8398,99 @@ fn runtime_worker_capacity_increases_permits_without_disturbing_live_workers() {
 }
 
 #[tokio::test]
+async fn a_new_ci_wait_rejects_cached_and_inflight_branch_results_on_the_same_head() {
+    use kory_router::planner_guard::{ObservationState, audit_tick, works_json};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let reply = tmp.path().join("reply");
+    let log = tmp.path().join("requests");
+    let hold = tmp.path().join("hold");
+    let started = tmp.path().join("started");
+    let f = fixture(|cfg| {
+        let script = format!(
+            "if test -f '{0}'; then touch '{1}'; while test -f '{0}'; do sleep 0.01; done; fi; {2}",
+            hold.display(),
+            started.display(),
+            audit_script(&reply, &log)
+        );
+        audit_host(cfg, script);
+        cfg.routers.planner.audit.as_mut().unwrap().interval_secs = 0;
+    });
+    admit(&f.shared, work("work-1"));
+    let (actor, workspace, _, _) = planner_workflow::begin_work(&f.shared, SID, "work-1")
+        .await
+        .unwrap();
+    let revision = current_revision(&workspace.path);
+    let load = || planner_workflow::load(&f.shared, SID).unwrap().unwrap();
+    let answer = |state: &str, evidence: &str, neighbor: &str| {
+        let result = json!({"defects":[], "observations":{
+            "ci:work-1":{"reference":"wip/work-1","revision":revision,"state":state,"evidence":evidence},
+            "ci:other":{"reference":"wip/other","revision":revision,"state":neighbor,"evidence":"other build"}
+        }});
+        std::fs::write(&reply, result.to_string()).unwrap();
+    };
+    let now = || chrono::Utc::now().timestamp();
+    answer("passed", "branch build 20074", "pending");
+    audit_tick(&f.shared, SID, now()).await;
+    assert_eq!(
+        load().observations["ci:work-1"].state,
+        ObservationState::Passed
+    );
+
+    // Hold the second answer until the worker has handed off and stopped.
+    answer("passed", "branch build 20074", "passed");
+    std::fs::write(&hold, "").unwrap();
+    let audit = audit_tick(&f.shared, SID, now());
+    tokio::pin!(audit);
+    tokio::select! {
+        _ = &mut audit => panic!("host returned before the handoff"),
+        _ = async { while !started.exists() { tokio::task::yield_now().await; } } => {}
+    }
+    planner_workflow::record_handoff(
+        &f.shared,
+        SID,
+        &actor,
+        kory_router::delegate_hook::Handoff {
+            kind: "waiting".into(),
+            message: format!("chordzy-gpu build 113 running ci:work-1@{revision}"),
+        },
+    )
+    .unwrap();
+    planner_workflow::attempt_ended(&f.shared, SID, &actor, None, "waiting".into(), false).unwrap();
+    let check_wait = || {
+        let run = load();
+        assert!(!run.observations.contains_key("ci:work-1"));
+        assert!(!run.capacity.audit.unwrap().observed.contains("ci:work-1"));
+        assert!(run.wakes["observation:ci:work-1"].acknowledged);
+    };
+    check_wait();
+    std::fs::remove_file(hold).unwrap();
+    audit.await;
+    check_wait();
+    assert_eq!(
+        load().observations["ci:other"].state,
+        ObservationState::Passed
+    );
+    assert!(!load().wakes["observation:ci:other"].acknowledged);
+
+    answer("pending", "GPU build 113 pending", "passed");
+    audit_tick(&f.shared, SID, now()).await;
+    assert_eq!(
+        load().observations["ci:work-1"].state,
+        ObservationState::Pending
+    );
+    assert_eq!(works_json(&load())[0]["waiting_build_revision"], revision);
+    answer("passed", "GPU build 113 passed", "passed");
+    audit_tick(&f.shared, SID, now()).await;
+    let finished = load();
+    assert_eq!(
+        finished.observations["ci:work-1"].state,
+        ObservationState::Passed
+    );
+    assert!(!finished.wakes["observation:ci:work-1"].acknowledged);
+}
+
+#[tokio::test]
 async fn a_fresh_exact_ci_observation_parks_a_wait_without_spawning_a_retry() {
     let f = fixture(|_| {});
     admit(&f.shared, work("work-1"));
@@ -8267,6 +8523,7 @@ async fn a_fresh_exact_ci_observation_parks_a_wait_without_spawning_a_retry() {
             },
         );
         run.capacity.audit = Some(kory_router::planner_guard::AuditSnapshot {
+            host_defects: None,
             at_ms: now * 1000,
             ok: true,
             error: None,
@@ -8287,6 +8544,32 @@ async fn a_fresh_exact_ci_observation_parks_a_wait_without_spawning_a_retry() {
     assert_eq!(
         kory_router::planner_guard::works_json(&parked)[0]["waiting_build_revision"],
         revision
+    );
+    // The host can still audit a handoff when its provider read fails.
+    // Keep the ordinary interruption actionable in the same parent wake.
+    let mut outage = parked.clone();
+    outage.observations.get_mut("ci:work-1").unwrap().state =
+        kory_router::planner_guard::ObservationState::Unknown;
+    let mut neighbor = outage.works["work-1"].clone();
+    neighbor.spec.work_id = "other".into();
+    neighbor.handoff = None;
+    outage.works.insert("other".into(), neighbor);
+    let census = kory_router::planner_wake::capacity_line(&f.shared, &outage);
+    let retry = census
+        .split("awaiting retry: ")
+        .nth(1)
+        .unwrap()
+        .split('.')
+        .next()
+        .unwrap();
+    assert!(retry.contains("other") && !retry.contains("work-1"));
+    assert!(census.contains("CI unknown: work-1"));
+    outage.works.remove("other");
+    assert!(kory_router::planner_guard::works_json(&outage)[0]["waiting_build_revision"].is_null());
+    outage.capacity.audit.as_mut().unwrap().observed.clear();
+    assert!(
+        kory_router::planner_wake::capacity_line(&f.shared, &outage)
+            .contains("Interrupted, awaiting retry: work-1")
     );
     for variant in 0..5 {
         let mut changed = parked.clone();
@@ -9465,11 +9748,37 @@ async fn obsolete_worker_retirement_is_verified_terminal_and_not_integration() {
     );
     planner_workflow::attempt_ended(&f.shared, SID, &attempt, None, "stopped".into(), false)
         .unwrap();
+    let branch = "observation:ci:release-old";
+    let neighbors = [
+        "observation:ci:release-old-followup",
+        "observation:ci:staging",
+        "observation:ci:production",
+        "delegate-failed:b-123",
+    ];
+    let pending = || planner_workflow::Wake {
+        work_id: SID.into(),
+        reason: "failed".into(),
+        ..Default::default()
+    };
+    planner_workflow::mutate(&f.shared, SID, |run| {
+        for id in [branch].into_iter().chain(neighbors) {
+            run.wakes.insert(id.into(), pending());
+        }
+        Ok(())
+    })
+    .unwrap();
     assert!(
         planner_workflow::operate(&f.shared, SID, None, operation.clone())
             .await
             .unwrap_err()
             .contains("explicitly acknowledge")
+    );
+    assert!(
+        !planner_workflow::load(&f.shared, SID)
+            .unwrap()
+            .unwrap()
+            .wakes[branch]
+            .acknowledged
     );
     std::fs::write(&verdict, "ok").unwrap();
     planner_workflow::operate(&f.shared, SID, None, operation.clone())
@@ -9484,6 +9793,24 @@ async fn obsolete_worker_retirement_is_verified_terminal_and_not_integration() {
     let run = planner_workflow::load(&f.shared, SID).unwrap().unwrap();
     let retired = &run.works["release-old"];
     assert_eq!(retired.status, WorkStatus::Retired);
+    assert!(run.wakes[branch].acknowledged);
+    assert!(run.wakes[branch].retired_ci_at_ms.is_some());
+    for id in neighbors {
+        assert!(!run.wakes[id].acknowledged, "retirement consumed {id}");
+    }
+    // A repository audit started before the retirement can arrive afterwards.
+    planner_workflow::mutate(&f.shared, SID, |run| {
+        run.wakes.insert(branch.into(), pending());
+        Ok(())
+    })
+    .unwrap();
+    assert!(
+        planner_workflow::load(&f.shared, SID)
+            .unwrap()
+            .unwrap()
+            .wakes[branch]
+            .acknowledged
+    );
     assert!(retired.integration.is_none() && retired.artifact.is_none() && workspace.path.exists());
     assert!(
         planner_workflow::begin_work(&f.shared, SID, "release-old")
@@ -10395,6 +10722,150 @@ async fn actionable_audit_cannot_be_acknowledged_until_fresh_evidence_clears_it(
 }
 
 #[tokio::test]
+async fn repeated_idle_duty_survives_turn_end_until_a_fresh_audit_clears_it() {
+    use kory_router::planner_guard;
+    let tmp = tempfile::tempdir().unwrap();
+    let reply = tmp.path().join("reply");
+    let log = tmp.path().join("audit-log");
+    let f = fixture(|cfg| audit_host(cfg, audit_script(&reply, &log)));
+    authorize(&f.shared);
+    let at = parent_turn_ended(&f.shared) + 10;
+    std::fs::write(
+        &reply,
+        json!({"defects":[
+            {"code":"IDLE_UNDER_LIMIT","detail":"live=0/50","urgent":true},
+            {"code":"DISPATCH_DUE","urgent":true,"blocks_acknowledgement":true}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    planner_guard::parent_turn_ended(&f.shared, SID, at);
+    tick(&f.shared, at).await;
+    let gates = || {
+        wakes_with(&f.shared, "gate:")
+            .into_iter()
+            .filter(|(_, wake)| !wake.acknowledged)
+            .collect::<Vec<_>>()
+    };
+    let first = gates();
+    assert_eq!(first.len(), 1);
+    assert!(first[0].1.reason.contains("DISPATCH_DUE"));
+    planner_workflow::mutate(&f.shared, SID, |run| {
+        run.wakes.get_mut(&first[0].0).unwrap().deliveries = 1;
+        Ok(())
+    })
+    .unwrap();
+    planner_guard::parent_turn_ended(&f.shared, SID, at + 61);
+    tick(&f.shared, at + 61).await;
+    assert_eq!(gates().len(), 1);
+    assert_eq!(gates()[0].0, first[0].0);
+    std::fs::write(&reply, "not-json").unwrap();
+    planner_guard::audit_tick(&f.shared, SID, at + 122).await;
+    assert_eq!(gates().len(), 1);
+    std::fs::write(&reply, defects(&["CI_PENDING"])).unwrap();
+    planner_guard::audit_tick(&f.shared, SID, at + 183).await;
+    assert!(gates().is_empty());
+    assert!(
+        planner_workflow::load(&f.shared, SID)
+            .unwrap()
+            .unwrap()
+            .works
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn starting_a_correction_supersedes_queued_and_late_dispatch_advice() {
+    use kory_router::planner_guard::{audit_findings, audit_tick, audit_wake, gate_tick};
+    let response = json!({"defects":[
+        {"code":"DISPATCH","detail":"resume alpha","urgent":true,"unstarted_correction":"alpha"},
+        {"code":"DISPATCH","detail":"resume beta","urgent":true,"unstarted_correction":"beta"},
+        {"code":"ROUTINE","detail":"regular census"},
+        {"code":"REVIEW","detail":"check alpha artifact","urgent":true,"blocks_acknowledgement":true}
+    ]});
+    let f = fixture(|cfg| audit_host(cfg, format!("cat >/dev/null; echo '{response}'")));
+    admit(&f.shared, work("alpha"));
+    admit(
+        &f.shared,
+        WorkSpec {
+            plan_id: "plan-2".into(),
+            external_id: Some("external-2".into()),
+            ..work("beta")
+        },
+    );
+    pin_parent(&f.shared);
+    planner_workflow::mutate(&f.shared, SID, |run| {
+        for w in run.works.values_mut() {
+            w.status = WorkStatus::Corrections;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let start = parent_turn_ended(&f.shared);
+    audit_tick(&f.shared, SID, start + 1).await;
+    let read = || planner_workflow::load(&f.shared, SID).unwrap().unwrap();
+    let sampled = read();
+    audit_wake(&f.shared, SID, &sampled, start + 120, start);
+    kory_router::planner_guard::parent_turn_ended(&f.shared, SID, start);
+    gate_tick(&f.shared, SID, &sampled, start + 120);
+    for prefix in ["audit:", "gate:"] {
+        assert!(
+            wakes_with(&f.shared, prefix)
+                .iter()
+                .any(|(_, w)| w.reason.contains("resume alpha")),
+            "missing initial {prefix} dispatch request"
+        );
+    }
+    planner_workflow::mutate(&f.shared, SID, |run| {
+        // An abandoned claim from an earlier owner cannot protect stale text.
+        for (id, wake) in &mut run.wakes {
+            if id.starts_with("audit:") {
+                wake.claim_pid = std::process::id();
+                wake.claim_started_at_ms = 1;
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+    let (worker, ..) = planner_workflow::begin_work(&f.shared, SID, "alpha")
+        .await
+        .unwrap();
+    let check = || {
+        let current = read();
+        let findings = audit_findings(&current);
+        let receipt = current.capacity.correction_started.unwrap();
+        assert_eq!(receipt.work_id, worker.work_id);
+        assert_eq!(receipt.attempt_id, worker.attempt_id);
+        let original = current.capacity.audit.unwrap().host_defects.unwrap();
+        assert_eq!(original[0].unstarted_correction.as_deref(), Some("alpha"));
+        assert!(!findings.iter().any(|line| line.contains("resume alpha")));
+        assert!(findings.iter().any(|line| line.contains("resume beta")));
+        for prefix in ["audit:", "gate:"] {
+            let pending: Vec<_> = wakes_with(&f.shared, prefix)
+                .into_iter()
+                .filter(|(_, w)| !w.acknowledged)
+                .collect();
+            assert!(!pending.is_empty());
+            for (_, wake) in pending {
+                assert!(!wake.reason.contains("resume alpha"));
+                assert_eq!(wake.reason.contains("regular census"), prefix == "gate:");
+                assert!(
+                    wake.reason.contains("resume beta")
+                        && wake.reason.contains("check alpha artifact")
+                );
+            }
+        }
+    };
+    check();
+    // An old reader queuing a reminder and a slow host returning the same old
+    // answer must both respect the attempt already committed.
+    audit_wake(&f.shared, SID, &sampled, start + 240, start);
+    audit_tick(&f.shared, SID, start + 300).await;
+    assert!(read().capacity.audit.unwrap().at_ms >= (start + 300) * 1000);
+    check();
+}
+
+#[tokio::test]
 async fn changed_urgent_audit_replaces_an_unacknowledged_obsolete_wake() {
     let tmp = tempfile::tempdir().unwrap();
     let reply = tmp.path().join("reply");
@@ -10640,6 +11111,7 @@ async fn large_audit_bootstrap_is_bounded_and_findings_remain_losslessly_readabl
     let mut defects = (0..1300)
         .map(|i| Defect {
             code: format!("FINDING_{i}"),
+            unstarted_correction: None,
             detail: format!("{} end-{i}", "evidence ".repeat(70)),
             urgent: false,
             blocks_acknowledgement: false,
@@ -10649,6 +11121,7 @@ async fn large_audit_bootstrap_is_bounded_and_findings_remain_losslessly_readabl
     planner_workflow::mutate(&f.shared, SID, |run| {
         run.capacity.audit = Some(AuditSnapshot {
             at_ms: (ended + 1) * 1000,
+            host_defects: None,
             ok: true,
             error: None,
             defects: defects.clone(),

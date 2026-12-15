@@ -73,6 +73,14 @@ Parent `release {key, release_id, checkpoint}` records stage, full revision and 
 Selection also contains nonempty works (work IDs → finished accepted SHAs); a repair
 selection may name replaces (an unreplaced failed release). Later stages omit those fields.
 
+If a merge reorder changes only the commit ID, repeat `selected` under a fresh operation
+key for the same release before `candidate-passed`. Change only the revision to the
+actual remote staging tip. Preserve the original evidence and add the new selection
+marker to its file. Both commits must have identical trees and staging must carry
+every selected head and reviewed dependency. Selection authority and repository
+checks run again. Both selections remain in history and subsequent checkpoints
+must use the corrected candidate until the production merge.
+
 Batching excludes finished revisions already contained in the repository's actual
 `origin` staging branch. Selection reads its remote tip once and verifies ancestry
 using local Git objects; it neither fetches nor writes refs. Missing remote/object

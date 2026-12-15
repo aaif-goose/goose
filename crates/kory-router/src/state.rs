@@ -1240,6 +1240,9 @@ pub struct DelegateSession {
     pub agent: Option<String>,
     pub model: Option<String>,
     pub created_at: Option<String>,
+    /// Latest prompt for a running planner delegate, even outside the bounded log.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_started_at: Option<String>,
     pub updated_at: Option<String>,
     pub tokens_total: u64,
     pub context_used: u64,
@@ -3460,23 +3463,29 @@ impl StateFile {
             .and_then(|detail| Some(detail.get("work_id")?.as_str()?.to_string())))
     }
 
-    /// Each planner work's `(attempt open, status)` for `parent`, without parsing its run.
+    /// Project the latest delegate's lifecycle without loading the whole planner run.
     fn planner_work_states(
         &self,
         parent: &str,
-    ) -> rusqlite::Result<std::collections::HashMap<String, (bool, Option<String>)>> {
+    ) -> rusqlite::Result<std::collections::HashMap<String, Option<String>>> {
         self.conn
             .prepare_cached(
                 "SELECT work.key, json_extract(work.value, '$.attempt.ended'),
-                        json_extract(work.value, '$.status')
+                        json_extract(work.value, '$.status'), json_extract(work.value, '$.paused')
                  FROM planner_runs, json_each(planner_runs.document, '$.works') AS work
                  WHERE planner_runs.session_id = ?1",
             )?
             .query_map([parent], |row| {
-                Ok((
-                    row.get(0)?,
-                    (row.get::<_, Option<bool>>(1)? == Some(false), row.get(2)?),
-                ))
+                let open = row.get::<_, Option<bool>>(1)? == Some(false);
+                let status: Option<String> = row.get(2)?;
+                let paused = row.get::<_, Option<bool>>(3)?.unwrap_or_default();
+                let state = match status.as_deref() {
+                    _ if open => Some("running".into()),
+                    Some("admitted" | "allocating" | "running") if paused => Some("paused".into()),
+                    Some("running" | "allocating") => Some("interrupted".into()),
+                    _ => status,
+                };
+                Ok((row.get(0)?, state))
             })?
             .collect()
     }
@@ -3533,16 +3542,16 @@ impl StateFile {
             }
         }
         let lifecycle = |child: &SessionRecord, work_id: &str| {
-            let (open, status) = runs
+            let state = runs
                 .get(child.session.parent_session_id.as_deref()?)?
                 .get(work_id)?;
             let latest = latest_for_work
                 .get(&(child.session.parent_session_id.clone(), work_id.to_string()))
                 == Some(&child.router_session_id);
-            match (latest, open) {
-                (false, _) => Some("ended".to_string()),
-                (true, true) => Some("running".to_string()),
-                (true, false) => status.clone(),
+            if latest {
+                state.clone()
+            } else {
+                Some("ended".to_string())
             }
         };
 
@@ -3555,6 +3564,18 @@ impl StateFile {
             if logs.live_only && ended && !whole {
                 continue;
             }
+            let turn_started_at = if state.as_deref() == Some("running") {
+                self.conn
+                    .prepare_cached(
+                        "SELECT ts FROM session_log WHERE router_session_id = ?1
+                         AND kind IN ('delegate_task', 'delegate_followup') ORDER BY id DESC LIMIT 1",
+                    )?
+                    .query_row([&child.router_session_id], |row| row.get(0))
+                    .optional()?
+                    .and_then(iso_timestamp)
+            } else {
+                None
+            };
             let log = self.delegate_log(
                 &child.router_session_id,
                 match logs.recent {
@@ -3568,6 +3589,7 @@ impl StateFile {
                 DelegateSession {
                     work_id,
                     state,
+                    turn_started_at,
                     id: child.router_session_id,
                     title: child.session.title.unwrap_or_default(),
                     agent: non_empty(child.session.agent),
@@ -5071,6 +5093,81 @@ mod tests {
         let report = s.delegation_report(10);
         assert_eq!(report.prompted_sessions, 1);
         assert_eq!(report.sessions_that_delegated, 1);
+    }
+
+    #[test]
+    fn planner_delegate_clock_tracks_open_attempt_across_reconciliation_and_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = sharded(dir.path());
+        let parent = store.new_session_id(&dir.path().join("a")).unwrap();
+        store.upsert(parent.clone(), session("claude"));
+        let child = format!("{parent}::delegate-worker");
+        store.upsert(
+            child.clone(),
+            PersistedSession {
+                parent_session_id: Some(parent.clone()),
+                kind: "delegate".into(),
+                ..session("claude")
+            },
+        );
+        store
+            .with_file(&child, |file| {
+                for (ts, kind) in [
+                    (10, "delegate_task"),
+                    (1000, "delegate_followup"),
+                    (1100, "tool_call"),
+                ] {
+                    StateFile::insert_log(
+                        &file.conn,
+                        &child,
+                        ts,
+                        &LogEntry {
+                            kind: kind.into(),
+                            detail: (kind == "delegate_task")
+                                .then(|| serde_json::json!({"work_id":"guide"})),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                }
+            })
+            .unwrap()
+            .unwrap();
+        let mut revision = 0;
+        let mut poll = |work| {
+            let run = serde_json::json!({"works": {"guide": work}});
+            revision = store
+                .save_planner_run_with_wakes(&parent, revision, &run, &[])
+                .unwrap();
+            let mut children = store
+                .delegate_children(
+                    std::slice::from_ref(&parent),
+                    &DelegateLogs {
+                        recent: Some(1),
+                        live_only: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let panel = children.pop().unwrap();
+            (panel.state.unwrap(), panel.turn_started_at)
+        };
+        assert_eq!(
+            poll(serde_json::json!({"status":"admitted","attempt":null})),
+            ("admitted".into(), None)
+        );
+        assert_eq!(
+            poll(serde_json::json!({"status":"admitted","paused":true})),
+            ("paused".into(), None)
+        );
+        assert_eq!(
+            poll(serde_json::json!({"status":"running","attempt":{"ended":true}})),
+            ("interrupted".into(), None)
+        );
+        assert_eq!(
+            poll(serde_json::json!({"status":"allocating","attempt":{"ended":false}})),
+            ("running".into(), Some("1970-01-01T00:16:40Z".into()))
+        );
     }
 
     #[test]

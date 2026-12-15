@@ -119,6 +119,9 @@ pub struct CapacityState {
     /// The audit host's last answer (`routers.planner.audit`).
     #[serde(default)]
     pub audit: Option<crate::planner_guard::AuditSnapshot>,
+    /// Most recent dispatch request withdrawn for a live attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correction_started: Option<crate::planner_guard::CorrectionStarted>,
     #[serde(default)]
     pub last_audit_wake_at: i64,
     /// Audit findings already delivered in full to the current parent context.
@@ -1176,21 +1179,32 @@ fn stopped_early(work: &planner_workflow::Work) -> bool {
 /// Opt-in exact observation identity in a waiting handoff. A stale or failed
 /// observer never parks work indefinitely; normal reconciliation resumes.
 pub(crate) fn waiting_on_build(run: &PlannerRun, work: &planner_workflow::Work, now: i64) -> bool {
+    fresh_build_state(run, work, now) == Some(crate::planner_guard::ObservationState::Pending)
+}
+
+pub(crate) fn fresh_build_state(
+    run: &PlannerRun,
+    work: &planner_workflow::Work,
+    now: i64,
+) -> Option<crate::planner_guard::ObservationState> {
+    let revision = own_build_revision(work)?;
     let id = format!("ci:{}", work.spec.work_id);
-    run.capacity.audit.as_ref().is_some_and(|audit| {
+    run.capacity.audit.as_ref().filter(|audit| {
         audit.ok
             && audit.observed.contains(&id)
             && now * 1000 >= audit.at_ms
             && now * 1000 - audit.at_ms < 120_000
-    }) && run.observations.get(&id).is_some_and(|observation| {
-        observation.state == crate::planner_guard::ObservationState::Pending
-            && work.handoff.as_ref().is_some_and(|handoff| {
-                handoff.kind == "waiting"
-                    && handoff
-                        .message
-                        .split_whitespace()
-                        .any(|word| word == format!("{id}@{}", observation.revision))
-            })
+    })?;
+    let observation = run.observations.get(&id)?;
+    (observation.revision == revision).then_some(observation.state)
+}
+
+pub(crate) fn own_build_revision(work: &planner_workflow::Work) -> Option<&str> {
+    let handoff = work.handoff.as_ref().filter(|h| h.kind == "waiting")?;
+    let prefix = format!("ci:{}@", work.spec.work_id);
+    handoff.message.split_whitespace().find_map(|word| {
+        word.strip_prefix(&prefix)
+            .filter(|sha| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
     })
 }
 
@@ -1201,14 +1215,7 @@ pub(crate) fn waiting_on_build(run: &PlannerRun, work: &planner_workflow::Work, 
 /// recorded Unknown).
 pub(crate) fn parked_on_own_build(run: &PlannerRun, work: &planner_workflow::Work) -> bool {
     let id = format!("ci:{}", work.spec.work_id);
-    let Some(handoff) = work.handoff.as_ref().filter(|h| h.kind == "waiting") else {
-        return false;
-    };
-    let prefix = format!("{id}@");
-    let Some(revision) = handoff.message.split_whitespace().find_map(|word| {
-        word.strip_prefix(&prefix)
-            .filter(|sha| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
-    }) else {
+    let Some(revision) = own_build_revision(work) else {
         return false;
     };
     match run.observations.get(&id) {

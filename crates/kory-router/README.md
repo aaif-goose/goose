@@ -142,6 +142,11 @@ durable parent queue if steering is unavailable, ahead of later wakes. Neither
 fallback cancels the current turn. Explicit cancellation, model controls and
 `send-input --interrupt` retain their existing behavior.
 
+Verified retirement settles the exact work's branch CI wake, including a
+late audit result or a pending notice restored from an older run. The wake
+retains `retired_ci_at_ms` and the original build verdict. Environment
+observations and unrelated delegate failures still require reconciliation.
+
 Planner health readers can inspect `planner_wake_observation` session-log events.
 They report the wake loop's current decision, owning process identity, observation
 time and the time the selected wake became continuously eligible for steering.
@@ -152,6 +157,12 @@ Tool waits, protected turns and items already steered are deferred work, not
 delivery failures. The loop refreshes unchanged decisions every 30 seconds;
 missing or stale observations mean eligibility is unknown. Wake bodies and
 operator messages are excluded from this evidence.
+
+Audit hosts can attach `unstarted_correction` to a dispatch finding. Give each
+correction its own finding with its exact work ID. When that work starts or
+leaves corrections, the router removes its request from late audit replies and
+refreshes pending audit and gate previews. Other findings remain actionable.
+Claimed deliveries keep their original evidence until the claim is released.
 
 Audit and gate wakes use bounded finding previews, including the first wake after
 a hot handoff. Status also bounds audit details and retained audit/gate wake text;
@@ -831,6 +842,12 @@ wakes and are never held in `delegate_await`, but a completed background failure
 collected and records a parent wake. `delegate_result` also reports failed or queued jobs
 before a child session exists. A queued job is not proof that a worker is making progress.
 
+For `review-pending` work, both full and `works_only` status rows include a
+`dispatch_blocker`. Before retrying `delegate_task`, the parent records
+`planner_workflow review` with independent evidence for the submitted revision.
+Acceptance leads to finish-work. Rejection requires bounded corrections that the
+parent can dispatch on the same work ID.
+
 `delegate_followup` also accepts a running `b-…` job id. It queues an agent-origin correction
 named for the owning parent through the existing session-input delivery path, preserving the
 worker and its current attempt. The reply confirms queuing, not delivery; it does not start a
@@ -1006,6 +1023,11 @@ Some hosts run their own multi-agent workflow on top of the router: a parent on 
   evidence also refuses acknowledgement. Ordinary worker and operator receipts stay
   independent. A parent turn ending on an actionable duty is re-prompted immediately;
   a pending build alone is not an actionable duty. Eligibility remains repository policy.
+  A reply alone cannot dismiss a blocking audit. Its turn-end gate remains pending
+  on a 30-second retry until a successful audit clears or replaces the duty.
+  Operator input and release transitions lead the delivery batch, followed by
+  blocking gates before routine branch results. Waiting for a retry does not
+  count as a parent turn.
   A successful repository audit may also set `urgent: true` on a defect to deliver a due
   transition while environments are healthy, including inside a long implementation turn.
   This is delivery metadata, not permission to admit, dispatch, deploy or bypass a gate.
@@ -1024,6 +1046,10 @@ Some hosts run their own multi-agent workflow on top of the router: a parent on 
   The parent capacity census and host work snapshots use the same fresh exact-head CI wait
   as automatic recovery. A parked owner is shown as waiting for CI, not awaiting retry;
   `waiting_build_revision` exposes the verified pending revision for the host to recheck.
+  When a fresh audit returns unknown for the exact handoff, the census lists the
+  wait separately so manual retries do not bypass automatic recovery backoff.
+  A new exact CI wait supersedes the previous result for that work, even at the same
+  revision. An audit started before the attempt parked cannot settle the new wait.
   Failed, completed, stale or mismatched observations restore normal recovery. Pending CI
   is neither a passed gate nor proof that an unrelated environment failure has an owner.
 
@@ -1089,6 +1115,11 @@ Some hosts run their own multi-agent workflow on top of the router: a parent on 
   their identities alongside the delivered originals in the native receipt ledger.
   Legacy attempts use the router's exact delegate/child result header to select the
   recorded account; unrelated historical attempts cannot make that choice ambiguous.
+
+  The router supplies the current UTC time on each framed planner parent turn,
+  including automatic wakes. The time belongs to this dispatch. For later entries,
+  read the clock again. A completed turn records the dispatch time and process
+  identity in `planner_turn_clock` without copying input text.
 
   Ordinary parent wakes and parent `planner_workflow status` also carry the recorded human
   execution input id and original command arguments (or accepted-plan request), independently

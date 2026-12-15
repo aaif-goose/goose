@@ -6,6 +6,7 @@ use std::sync::Arc;
 use agent_client_protocol::schema::v1::{ContentBlock, PromptRequest};
 use serde_json::{Value, json};
 
+use crate::planner_guard::{ACTIONABLE_GATE, AuditSnapshot};
 use crate::planner_skills::PlannerRole;
 use crate::planner_workflow::{self, RunStatus, WorkerIdentity};
 use crate::session::Shared;
@@ -253,6 +254,15 @@ pub(crate) fn spawn(shared: &Arc<Shared>) -> tokio::task::JoinHandle<()> {
                 if run.status != RunStatus::Running
                     || !run.approval_waits.is_empty()
                     || (!queued_input && run.pending_wakes().next().is_none())
+                {
+                    observe_delivery(&shared, &sid, "run-or-approval-gate", None);
+                    continue;
+                }
+                // Dropping an idle claim records a turn end. A retry timer
+                // alone must not keep moving the gate's post-turn audit fence.
+                if !queued_input
+                    && shared.with_session(&sid, |s| s.prompt_activity == 0) == Some(true)
+                    && !run.pending_wakes().any(|(id, wake)| due(wake, id, now))
                 {
                     observe_delivery(&shared, &sid, "run-or-approval-gate", None);
                     continue;
@@ -767,6 +777,21 @@ pub(crate) fn pending_steer(
     pending_steer_at_boundary(queue, wakes, steered, works, None)
 }
 
+pub(crate) fn claimed(wake: &planner_workflow::Wake, id: &str) -> bool {
+    wake.claim_pid != 0
+        && planner_workflow::owner_alive(&planner_workflow::Attempt {
+            id: id.to_string(),
+            router_pid: wake.claim_pid,
+            router_started_at_ms: wake.claim_started_at_ms,
+            delegate_id: None,
+            ended: false,
+        })
+}
+
+fn due(wake: &planner_workflow::Wake, id: &str, now: i64) -> bool {
+    wake.retry_after <= now && !claimed(wake, id)
+}
+
 fn pending_steer_at_boundary(
     queue: &[planner_workflow::QueuedParentInput],
     wakes: &std::collections::BTreeMap<String, planner_workflow::Wake>,
@@ -774,16 +799,6 @@ fn pending_steer_at_boundary(
     works: &std::collections::BTreeMap<String, planner_workflow::Work>,
     parked_at: Option<i64>,
 ) -> Option<(String, String)> {
-    fn claimed(wake: &planner_workflow::Wake, id: &str) -> bool {
-        wake.claim_pid != 0
-            && planner_workflow::owner_alive(&planner_workflow::Attempt {
-                id: id.to_string(),
-                router_pid: wake.claim_pid,
-                router_started_at_ms: wake.claim_started_at_ms,
-                delegate_id: None,
-                ended: false,
-            })
-    }
     let unacknowledged = |input: &&planner_workflow::QueuedParentInput| {
         !wakes
             .get(&format!("input:{}", input.input_id))
@@ -946,31 +961,38 @@ pub fn live_workers(run: &planner_workflow::PlannerRun) -> usize {
 /// The worker census every wake carries, so a parent below its limit sees the
 /// free slots and the interrupted works waiting for a retry.
 pub fn capacity_line(shared: &Arc<Shared>, run: &planner_workflow::PlannerRun) -> String {
+    use crate::planner_guard::ObservationState;
+
     let cap = shared.delegate_limit();
     let live = live_workers(run);
     let now = chrono::Utc::now().timestamp();
-    let waiting = run
-        .works
-        .iter()
-        .filter(|(_, work)| crate::planner_capacity::waiting_on_build(run, work, now))
-        .map(|(id, _)| id.as_str())
-        .collect::<Vec<_>>();
-    let mut interrupted = run
-        .works
-        .iter()
-        .filter(|(id, w)| {
-            w.status == planner_workflow::WorkStatus::Interrupted
-                && !w.paused
-                && !waiting.contains(&id.as_str())
-                && run
-                    .capacity
-                    .resumes
-                    .get(*id)
-                    .is_none_or(|r| r.suspended.is_none())
-        })
-        .map(|(id, _)| id.as_str())
-        .collect::<Vec<_>>();
-    interrupted.sort_unstable();
+    let mut waiting = Vec::new();
+    let mut unknown = Vec::new();
+    let mut interrupted = Vec::new();
+    for (id, work) in &run.works {
+        let state = crate::planner_capacity::fresh_build_state(run, work, now);
+        if state == Some(ObservationState::Pending) {
+            waiting.push(id.as_str());
+        } else if work.status == planner_workflow::WorkStatus::Interrupted
+            && !work.paused
+            && run
+                .capacity
+                .resumes
+                .get(id)
+                .is_none_or(|r| r.suspended.is_none())
+        {
+            // Unavailable CI leaves automatic recovery on backoff. Asking the
+            // parent to retry every waiter here would bypass that backoff.
+            if state == Some(ObservationState::Unknown)
+                && work.attempt.as_ref().is_some_and(|attempt| attempt.ended)
+                && !work.reconciliation.required
+            {
+                unknown.push(id.as_str());
+            } else {
+                interrupted.push(id.as_str());
+            }
+        }
+    }
     let mut line = format!(
         "[Capacity] {live} of {cap} worker slots in use, {} free.",
         cap.saturating_sub(live)
@@ -983,6 +1005,9 @@ pub fn capacity_line(shared: &Arc<Shared>, run: &planner_workflow::PlannerRun) -
     }
     if !waiting.is_empty() {
         line.push_str(&format!(" Waiting for exact-head CI: {}. These owners handed back for fresh pending builds; do not retry unchanged waits merely to occupy worker slots. Resume on changed CI evidence or independent runnable scope.", waiting.join(", ")));
+    }
+    if !unknown.is_empty() {
+        line.push_str(&format!(" Exact-head CI unknown: {}. Leave unchanged waits to automatic recovery with backoff. Recheck CI before manual retry.", unknown.join(", ")));
     }
     let recovery = run
         .capacity
@@ -1037,7 +1062,7 @@ pub fn capacity_line(shared: &Arc<Shared>, run: &planner_workflow::PlannerRun) -
         line.push_str(
             " Re-read the plan source for work that became runnable since your last turn (a \
              changed roadmap, a cleared blocker, recovered host memory or disk), retry \
-             interrupted works, and fill the free slots; a reason recorded in an earlier turn \
+             works listed as awaiting retry, and fill the free slots; a reason recorded in an earlier turn \
              does not hold a slot without being re-checked now. Stopping is correct only when \
              all of the work is done; a claimed blocker is a defect to investigate.",
         );
@@ -1319,6 +1344,10 @@ fn wake_priority(id: &str) -> u8 {
 }
 
 fn delivery_priority(id: &str, work_status: Option<planner_workflow::WorkStatus>) -> u8 {
+    if id.starts_with(ACTIONABLE_GATE) {
+        // After operator and release transitions, before routine branch results.
+        return 3;
+    }
     // Adoption can leave many recovery notices for already-qualified work.
     // Preserve those custody checks, but let stopped repairs and fresh artifacts
     // reach the bounded delivery batch before historical acknowledgments.
@@ -1374,6 +1403,29 @@ pub(crate) fn parent_role(
     )
 }
 
+fn finish_router_wake(
+    id: &str,
+    wake: &mut planner_workflow::Wake,
+    audit: Option<&AuditSnapshot>,
+    now: i64,
+) {
+    // Delivery has ended even when the duty remains actionable.
+    wake.claim_pid = 0;
+    wake.claim_started_at_ms = 0;
+    if (id.starts_with(ACTIONABLE_GATE) || id.starts_with("audit:"))
+        && audit.is_some_and(|a| !a.ok || a.actionable())
+    {
+        // The durable retry must survive an answer that dismissed the audit.
+        // Do not let an unchanged actionable duty reach hourly child backoff.
+        wake.retry_after = now + crate::planner_guard::wake_retry_secs(1);
+    } else if crate::planner_capacity::ROUTER_WAKE_PREFIXES
+        .iter()
+        .any(|prefix| id.starts_with(prefix))
+    {
+        wake.acknowledged = true;
+    }
+}
+
 async fn deliver(shared: &Arc<Shared>, sid: &str) -> Result<(), String> {
     let run = planner_workflow::load(shared, sid)?.ok_or("planner state missing")?;
     if run.status != RunStatus::Running || !run.approval_waits.is_empty() {
@@ -1410,20 +1462,8 @@ async fn deliver(shared: &Arc<Shared>, sid: &str) -> Result<(), String> {
         });
         for id in ordered {
             let wake = run.wakes.get_mut(&id).expect("listed above");
-            if wake.retry_after > now {
+            if !due(wake, &id, now) {
                 continue;
-            }
-            if wake.claim_pid != 0 {
-                let claim = crate::planner_workflow::Attempt {
-                    id: id.clone(),
-                    router_pid: wake.claim_pid,
-                    router_started_at_ms: wake.claim_started_at_ms,
-                    delegate_id: None,
-                    ended: false,
-                };
-                if planner_workflow::owner_alive(&claim) {
-                    continue;
-                }
             }
             wake.claim_pid = pid;
             wake.claim_started_at_ms = started;
@@ -1510,19 +1550,18 @@ async fn deliver(shared: &Arc<Shared>, sid: &str) -> Result<(), String> {
                 && wake.claim_pid == pid
                 && wake.claim_started_at_ms == started
             {
-                wake.claim_pid = 0;
                 if preempted {
+                    wake.claim_pid = 0;
+                    wake.claim_started_at_ms = 0;
                     wake.retry_after = 0;
                     continue;
                 }
-                // Router-owned capacity/in-flight wakes are recreated while
-                // their condition holds; one delivery answers each.
-                if crate::planner_capacity::ROUTER_WAKE_PREFIXES
-                    .iter()
-                    .any(|prefix| id.starts_with(prefix))
-                {
-                    wake.acknowledged = true;
-                }
+                finish_router_wake(
+                    id,
+                    wake,
+                    run.capacity.audit.as_ref(),
+                    chrono::Utc::now().timestamp(),
+                );
             }
         }
         Ok(())
@@ -2305,6 +2344,49 @@ mod steer_tests {
                 "release:corrective"
             ]
         );
+    }
+
+    #[test]
+    fn dismissed_capacity_audit_and_gate_retry_ahead_of_branch_backlog() {
+        let mut audit: AuditSnapshot = serde_json::from_value(json!({
+            "at_ms": 1000, "ok": true, "defects": [
+                {"code":"IDLE_UNDER_LIMIT","detail":"live=0/50","urgent":true},
+                {"code":"RECONCILE_DUE","urgent":true,"blocks_acknowledgement":true}
+            ]
+        }))
+        .unwrap();
+        let gate = format!("{ACTIONABLE_GATE}1");
+        for id in ["audit:release:1", gate.as_str()] {
+            let mut reminder = wake("capacity");
+            reminder.deliveries = 8;
+            reminder.retry_after = 3700;
+            reminder.claim_pid = std::process::id();
+            reminder.claim_started_at_ms = planner_workflow::process_identity().1;
+            finish_router_wake(id, &mut reminder, Some(&audit), 100);
+            assert_eq!((reminder.claim_pid, reminder.claim_started_at_ms), (0, 0));
+            assert!(!reminder.acknowledged);
+            assert!(!due(&reminder, id, 129));
+            assert!(due(&reminder, id, 130));
+        }
+        let mut batch: Vec<_> = (0..40)
+            .map(|i| format!("observation:ci:branch-{i}"))
+            .collect();
+        batch.extend([
+            gate.clone(),
+            "gate:routine".into(),
+            "release:1".into(),
+            "input:1".into(),
+        ]);
+        batch.sort_by_key(|id| delivery_priority(id, None));
+        assert_eq!(&batch[..3], &["input:1", "release:1", gate.as_str()]);
+        assert!(!batch[..32].iter().any(|id| id == "gate:routine"));
+        let mut ordinary = wake("refill");
+        finish_router_wake("capacity:1", &mut ordinary, Some(&audit), 100);
+        assert!(ordinary.acknowledged);
+        audit.defects.pop();
+        let mut advisory = wake("advisory");
+        finish_router_wake("audit:release:2", &mut advisory, Some(&audit), 100);
+        assert!(advisory.acknowledged);
     }
 
     #[test]

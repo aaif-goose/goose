@@ -17,6 +17,8 @@ use crate::session::Shared;
 use crate::state::StateStore;
 
 pub const TOOL_NAME: &str = "planner_workflow";
+pub(crate) const REVIEW_BEFORE_DISPATCH: &str = "For a review-pending work_id, the parent must use planner_workflow review on the submitted revision \
+     before delegate_task. Accept for finish-work or reject with bounded corrections for implementation.";
 
 /// Inventory rows exclude accumulated handoffs, proofs and prior assignments. Those
 /// remain available through a targeted full status read. Even one reconciled work
@@ -42,12 +44,14 @@ pub fn work_census(
     let mut rows = Vec::new();
     let mut bytes = 0;
     for (id, work) in visible.iter().skip(offset).take(32) {
-        let row = json!({"work_id":id, "plan_id":work.spec.plan_id, "status":work.status,
+        let row = work.status.with_dispatch_guidance(
+            json!({"work_id":id, "plan_id":work.spec.plan_id, "status":work.status,
             "child_id":work.child_id, "attempt":work.attempt, "paused":work.paused,
             "revision":work.artifact.as_ref().map(|artifact| &artifact.revision),
             "accepted":work.review.as_ref().map(|review| review.accepted),
             "reconciliation_required":work.reconciliation.required,
-            "ready_at_ms":work.ready_at_ms});
+            "ready_at_ms":work.ready_at_ms}),
+        );
         let size = row.to_string().len();
         if size > 12_000 {
             return Err("planner census identity exceeds page allowance".into());
@@ -220,6 +224,27 @@ pub enum RunStatus {
 }
 
 impl PlannerRun {
+    // CI observations are addressed to the parent, so retiring the child's
+    // own notifications misses them. An audit can also finish after retirement.
+    // Keep the observation and wake as history without claiming a passing build.
+    fn settle_retired_ci(&mut self) {
+        for (id, wake) in &mut self.wakes {
+            if wake.acknowledged {
+                continue;
+            }
+            if let Some(work_id) = id.strip_prefix("observation:ci:")
+                && !matches!(work_id, "staging" | "production")
+                && self
+                    .works
+                    .get(work_id)
+                    .is_some_and(|work| work.status == WorkStatus::Retired)
+            {
+                wake.acknowledged = true;
+                wake.retired_ci_at_ms = Some(chrono::Utc::now().timestamp_millis());
+            }
+        }
+    }
+
     /// Recovery notices on a dormant disposition are historical until the
     /// work becomes runnable again. Keep the notice and the source fence.
     fn dormant_recovery_wake(&self, id: &str) -> bool {
@@ -346,6 +371,13 @@ pub enum WorkStatus {
 }
 
 impl WorkStatus {
+    fn with_dispatch_guidance(self, mut row: Value) -> Value {
+        if self == Self::ReviewPending {
+            row["dispatch_blocker"] = json!(REVIEW_BEFORE_DISPATCH);
+        }
+        row
+    }
+
     pub(crate) fn dormant_disposition(self) -> bool {
         matches!(self, Self::Blocked | Self::Watching)
     }
@@ -649,8 +681,13 @@ pub fn confirm_delivery(shared: &Shared, state_sid: &str) -> Result<(), String> 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Wake {
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correction_preview: Option<crate::planner_guard::CorrectionPreview>,
     pub work_id: String,
     pub acknowledged: bool,
+    /// Exact branch CI notice settled by verified work retirement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired_ci_at_ms: Option<i64>,
     #[serde(default)]
     pub deliveries: u32,
     #[serde(default)]
@@ -797,12 +834,17 @@ fn load_cached(state: &StateStore, sid: &str) -> Result<Option<Arc<PlannerRun>>,
     };
     let mut run: PlannerRun = serde_json::from_value(value).map_err(|e| e.to_string())?;
     run.revision = revision;
+    // Older runs can already contain a pending notice at first delivery.
+    run.settle_retired_ci();
+    crate::planner_guard::reconcile_corrections(&mut run);
     let run = Arc::new(run);
     state.cache_planner_run(sid, run.clone());
     Ok(Some(run))
 }
 
 pub fn save(shared: &Shared, sid: &str, run: &mut PlannerRun) -> Result<(), String> {
+    run.settle_retired_ci();
+    crate::planner_guard::reconcile_corrections(run);
     let state = shared.state.lock().unwrap();
     let mut events = Vec::new();
     if shared.cfg.delegation.lifecycle_hook.is_some() {
@@ -810,9 +852,10 @@ pub fn save(shared: &Shared, sid: &str, run: &mut PlannerRun) -> Result<(), Stri
         // document it was loaded from is what this save replaces.
         let previous = load_cached(&state, sid)?;
         for (wake_id, wake) in &run.wakes {
-            if previous
-                .as_ref()
-                .is_none_or(|previous| !previous.wakes.contains_key(wake_id))
+            if wake.retired_ci_at_ms.is_none()
+                && previous
+                    .as_ref()
+                    .is_none_or(|previous| !previous.wakes.contains_key(wake_id))
             {
                 events.push(wake_event(sid, run, wake_id, wake).to_string());
             }
@@ -2057,7 +2100,7 @@ async fn operate_once(
         };
         let matched_works = run.works.keys().filter(|id| visible(id)).count();
         let works = run.works.iter().filter(|(id, _)| visible(id)).skip(offset).take(32)
-            .map(|(id, work)| json!({"work_id":id,"plan_id":work.spec.plan_id,"child_id":work.child_id,"status":work.status,
+            .map(|(id, work)| work.status.with_dispatch_guidance(json!({"work_id":id,"plan_id":work.spec.plan_id,"child_id":work.child_id,"status":work.status,
                 "attempt":work.attempt,"workspace":work.workspace.as_ref().map(|w| json!({"path":w.path,"lease":w.lease})),"external_id":work.spec.external_id,
                 "revision":work.artifact.as_ref().map(|a| &a.revision),"review":work.review.as_ref().map(|r| json!({"revision":r.revision,"accepted":r.accepted})),
                 "paused":work.paused,"recovery":run.capacity.resumes.get(id),"reconciliation":work.reconciliation,
@@ -2068,7 +2111,7 @@ async fn operate_once(
                 "required_checks":work.spec.required_checks,"required_integration_evidence":work.spec.required_integration_evidence,
                 "unresolved":work.artifact.as_ref().map(|a| &a.unresolved),
                 "integration_requirements":work.artifact.as_ref().map(|a| &a.integration_requirements),"integration":work.integration,
-                "reason":work.reason.as_ref().map(|s| s.chars().take(500).collect::<String>())})).collect::<Vec<_>>();
+                "reason":work.reason.as_ref().map(|s| s.chars().take(500).collect::<String>())}))).collect::<Vec<_>>();
         let inputs = run.inputs.iter().filter(|(_, input)| actor.is_none_or(|a| input.owner.as_deref() == Some(&a.work_id))
                 && work_id.as_ref().is_none_or(|wanted| input.owner.as_ref() == Some(wanted)))
             .skip(offset).take(32).map(|(id, input)| json!({"input_id":id,"origin":input.origin,"replayed_from":input.replayed_from,"owner":input.owner,"acknowledged":input.acknowledged && crate::planner_input::withdrawal(&run, id).is_none(),"withdrawn":crate::planner_input::withdrawal(&run, id),
@@ -2921,7 +2964,10 @@ async fn operate_once(
                 .ok_or("unknown planner session")?;
             let (attestation, batch_target) = if checkpoint.stage
                 == crate::planner_release::Stage::Selected
-                && !run.releases.contains_key(&release_id)
+                && run
+                    .releases
+                    .get(&release_id)
+                    .is_none_or(|release| release.corrects_selection(&checkpoint))
             {
                 // Construct the authority request from durable state, not caller
                 // fields. The host must fail closed on an active unbound hold.
@@ -3641,6 +3687,9 @@ async fn begin_work_once(
             "assignment already has a live owning attempt; send corrections to that child".into(),
         );
     }
+    if snapshot.status == WorkStatus::ReviewPending {
+        return Err(REVIEW_BEFORE_DISPATCH.into());
+    }
     if !matches!(
         snapshot.status,
         WorkStatus::Admitted
@@ -3971,6 +4020,20 @@ pub fn record_handoff(
             .is_some_and(|attempt| attempt.id == actor.attempt_id && !attempt.ended)
         {
             work.handoff = Some(handoff.clone());
+            // The repository may switch pipelines without changing the commit.
+            // Only an audit of the parked attempt can answer this new wait.
+            if !matches!(actor.work_id.as_str(), "staging" | "production")
+                && crate::planner_capacity::own_build_revision(work).is_some()
+            {
+                let id = format!("ci:{}", actor.work_id);
+                run.observations.remove(&id);
+                if let Some(audit) = &mut run.capacity.audit {
+                    audit.observed.remove(&id);
+                }
+                if let Some(wake) = run.wakes.get_mut(&format!("observation:{id}")) {
+                    wake.acknowledged = true;
+                }
+            }
             if matches!(
                 handoff.kind.as_str(),
                 "ownership_requested" | "reassignment_required"
@@ -4046,12 +4109,7 @@ pub fn attempt_ended(
         let wake = run.wakes.entry(wake_id.clone()).or_insert(Wake {
             work_id: actor.work_id.clone(),
             reason: format!("child state: {:?}", work.status),
-            acknowledged: false,
-            deliveries: 0,
-            retry_after: 0,
-            claim_pid: 0,
-            claim_started_at_ms: 0,
-            announced: false,
+            ..Default::default()
         });
         if new_completion {
             wake.reason = format!("child state: {:?}", work.status);

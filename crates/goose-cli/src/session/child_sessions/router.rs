@@ -165,17 +165,7 @@ pub fn dock_rows(delegates: &[RouterDelegate], root: &str, now: DateTime<Utc>) -
         }
         let label = delegate_label(delegate);
         rows.retain(|row| row.label != label);
-        rows.push(ChildRow {
-            id: delegate.id.clone(),
-            label,
-            status: delegate_status(delegate, now),
-            model: delegate
-                .model
-                .clone()
-                .unwrap_or_else(|| "unknown model".to_string()),
-            started_at: delegate.created_at,
-            activity: latest_activity(&delegate.log),
-        });
+        rows.push(delegate_row(delegate, label, now));
     }
     rows
 }
@@ -184,18 +174,27 @@ pub fn rows_for(delegates: &[RouterDelegate], parent: &str, now: DateTime<Utc>) 
     delegates
         .iter()
         .filter(|delegate| delegate.parent_id() == Some(parent))
-        .map(|delegate| ChildRow {
-            id: delegate.id.clone(),
-            label: delegate_label(delegate),
-            status: delegate_status(delegate, now),
-            model: delegate
-                .model
-                .clone()
-                .unwrap_or_else(|| "unknown model".to_string()),
-            started_at: delegate.created_at,
-            activity: latest_activity(&delegate.log),
-        })
+        .map(|delegate| delegate_row(delegate, delegate_label(delegate), now))
         .collect()
+}
+
+fn delegate_row(delegate: &RouterDelegate, label: String, now: DateTime<Utc>) -> ChildRow {
+    let status = delegate_status(delegate, now);
+    ChildRow {
+        id: delegate.id.clone(),
+        label,
+        status,
+        model: delegate
+            .model
+            .clone()
+            .unwrap_or_else(|| "unknown model".to_string()),
+        started_at: if status == ChildStatus::Running {
+            delegate.turn_started_at.or(delegate.created_at)
+        } else {
+            None
+        },
+        activity: latest_activity(&delegate.log),
+    }
 }
 
 pub fn delegate_label(delegate: &RouterDelegate) -> String {
@@ -217,8 +216,10 @@ pub fn delegate_label(delegate: &RouterDelegate) -> String {
 pub fn delegate_status(delegate: &RouterDelegate, _now: DateTime<Utc>) -> ChildStatus {
     if let Some(state) = &delegate.state {
         return match state.as_str() {
-            "running" | "allocating" | "admitted" => ChildStatus::Running,
-            "interrupted" | "blocked" | "corrections" => ChildStatus::Stopped,
+            "running" => ChildStatus::Running,
+            "admitted" => ChildStatus::Admitted,
+            "paused" => ChildStatus::Paused,
+            "allocating" | "interrupted" | "blocked" | "corrections" => ChildStatus::Stopped,
             "review-pending" | "accepted" | "finished" | "integrated" | "watching" | "retired"
             | "ended" => ChildStatus::Completed,
             _ => ChildStatus::Unknown,
@@ -629,6 +630,30 @@ mod tests {
             delegate_status(&worker("c", "x", "interrupted"), long_ago),
             ChildStatus::Stopped
         );
+    }
+
+    #[test]
+    fn admission_does_not_run_a_clock_and_resume_uses_the_new_turn_in_both_views() {
+        let now = at("2026-12-15T14:23:00Z");
+        let mut guide = worker("old", "guide", "admitted");
+        guide.created_at = Some(at("2026-12-13T00:08:34Z"));
+        guide.log = captured().remove(0).log;
+        let mut resumed = worker("other", "followup", "running");
+        resumed.created_at = guide.created_at;
+        let start = at("2026-12-15T14:20:00Z");
+        resumed.turn_started_at = Some(start);
+        let delegates = [guide, worker("paused", "waiting", "paused"), resumed];
+        for rows in [
+            dock_rows(&delegates, ROOT, now),
+            rows_for(&delegates, ROOT, now),
+        ] {
+            assert_eq!(rows[0].status, ChildStatus::Admitted);
+            assert_eq!(rows[0].started_at, None);
+            assert_eq!(rows[1].status, ChildStatus::Paused);
+            assert_eq!(rows[1].started_at, None);
+            assert_eq!(rows[2].status, ChildStatus::Running);
+            assert_eq!(rows[2].started_at, Some(start));
+        }
     }
 
     #[test]

@@ -5,7 +5,14 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-fn status(home: &Path) -> Value {
+// Catalog age and other machine-local diagnostics can differ between CLI calls.
+#[derive(Debug, PartialEq, serde::Deserialize)]
+struct PortableStatus {
+    revision: String,
+    accounts: Vec<Value>,
+}
+
+fn status(home: &Path) -> PortableStatus {
     let output = Command::new(env!("CARGO_BIN_EXE_kory-router-test-cli"))
         .args(["account-status", "--config"])
         .arg(home.join(".config/router-acp/router.yaml"))
@@ -106,7 +113,7 @@ fn copying_only_config_directory_preserves_four_accounts_in_a_different_home() {
         }
     }
     let before = status(&source);
-    let accounts = before["accounts"].as_array().unwrap();
+    let accounts = &before.accounts;
     assert_eq!(accounts.len(), 4);
     for account in accounts {
         assert_eq!(account["credentialPresent"], true);

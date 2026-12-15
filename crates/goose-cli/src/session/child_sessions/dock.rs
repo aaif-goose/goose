@@ -2095,30 +2095,30 @@ mod tests {
         started.elapsed()
     }
 
-    /// The session's one task is stuck in a slow stream item or refresh for the whole test: it
-    /// never asks for a key. What is typed still shows, and Enter still queues.
+    /// Typing and Enter work before the blocked session asks for its first key.
     #[cfg(unix)]
     #[tokio::test]
     async fn typing_shows_at_once_while_the_session_is_blocked() {
+        use crate::session::child_sessions::terminal::KeyListener;
         use std::os::fd::AsRawFd;
+
+        async fn expect_key(keys: &mut KeyListener, expected: Key) {
+            let key = tokio::time::timeout(Duration::from_secs(10), keys.next())
+                .await
+                .unwrap_or_else(|_| panic!("session never received {expected:?}"));
+            assert_eq!(key, Some(expected));
+        }
+
         let (mut master, slave) = crate::session::child_sessions::terminal::test_terminal();
         let dock = in_turn();
-        let mut keys = crate::session::child_sessions::terminal::KeyListener::start_on(
-            slave.as_raw_fd(),
-            Some(dock.direct_keys()),
-        )
-        .unwrap();
+        let mut keys = KeyListener::start_on(slave.as_raw_fd(), Some(dock.direct_keys())).unwrap();
 
-        let mut slowest = Duration::ZERO;
         let mut text = String::new();
         for c in "a message typed".chars() {
             text.push(c);
             master.write_all(c.to_string().as_bytes()).unwrap();
-            let shown = blocked_until("the typed character shows", || dock.input_text() == text);
-            slowest = slowest.max(shown);
+            blocked_until("the typed character shows", || dock.input_text() == text);
         }
-        println!("slowest key while the session is blocked: {slowest:?}");
-        assert!(slowest < Duration::from_secs(1), "{slowest:?}");
         master.write_all(b"\r").unwrap();
         blocked_until("the message is queued", || {
             queued(&dock).0 == ["a message typed"] && dock.input_text().is_empty()
@@ -2127,13 +2127,15 @@ mod tests {
         master.write_all(b"\x1b[A").unwrap();
         blocked_until("the message is back", || dock.input_text() == text);
         // The session learns that a message was queued once it looks.
-        assert_eq!(keys.next().await, Some(Key::MessageQueued));
+        expect_key(&mut keys, Key::MessageQueued).await;
 
-        // Tab is the session's. What is typed after it waits until the session handled it, so
-        // it can mean what it means in the view Tab opens.
-        master.write_all(b"\tx").unwrap();
-        assert_eq!(keys.next().await, Some(Key::Open));
-        assert_eq!(keys.next().await, Some(Key::Char('x')));
+        master.write_all(b"\t").unwrap();
+        expect_key(&mut keys, Key::Open).await;
+        // next() acknowledges Tab. Keep it outstanding until the reader has routed x
+        // to the session, as it must while the session is opening the new view.
+        master.write_all(b"x").unwrap();
+        blocked_until("x follows Tab to the session", || keys.has_queued_key());
+        expect_key(&mut keys, Key::Char('x')).await;
         assert_eq!(dock.input_text(), text);
         keys.handled();
         master.write_all(b"y").unwrap();

@@ -7887,6 +7887,7 @@ async fn run_primary_turn_inner(
                 s.pending_injects.splice(0..0, injects.clone());
             });
         }
+        let mut parent_dispatch = None;
         let effective_prompt = if let Some(text) = native_goal_text {
             vec![ContentBlock::from(text)]
         } else {
@@ -7947,9 +7948,17 @@ async fn run_primary_turn_inner(
             // keeps a restored/switching adapter independent of bounded history.
             if let Some(run) = crate::planner_workflow::load(&shared, &router_sid).map_err(|e| {
                 AcpError::internal_error().data(format!("cannot load execution context: {e}"))
-            })? && let Some(context) = crate::planner_workflow::execution_context_block(&run)
-            {
-                blocks.push(context);
+            })? {
+                if let Some(context) = crate::planner_workflow::execution_context_block(&run) {
+                    blocks.push(context);
+                }
+                // Router-owned wakes bypass the client's turn context. Never reuse
+                // a queued input's time or persist a clock in the human request.
+                let utc = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                blocks.push(ContentBlock::from(format!(
+                    "[Router dispatch UTC] {utc}\nFor later timestamps, read the clock again. Do not extrapolate from earlier notes."
+                )));
+                parent_dispatch = Some(utc);
             }
             if let Some(completion) = background_completion.take() {
                 blocks.extend(completion);
@@ -8085,6 +8094,22 @@ async fn run_primary_turn_inner(
         if result.is_ok() && persistence_error.is_none() && !planner_delivery_persistence_failed {
             crate::planner_workflow::confirm_delivery(&shared, &router_sid)
                 .map_err(|e| AcpError::internal_error().data(e))?;
+            if let Some(utc) = parent_dispatch
+                && matches!(&result, Ok(response) if response.stop_reason == StopReason::EndTurn)
+            {
+                shared.state.lock().unwrap().log(
+                    &router_sid,
+                    &crate::state::LogEntry {
+                        kind: "planner_turn_clock".into(),
+                        role: "router".into(),
+                        detail: Some(json!({
+                            "dispatch_utc": utc,
+                            "owner": crate::planner_workflow::RunOwner::current(),
+                        })),
+                        ..Default::default()
+                    },
+                );
+            }
         }
         shared
             .planner_deliveries

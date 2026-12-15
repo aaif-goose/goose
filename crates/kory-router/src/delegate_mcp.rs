@@ -348,7 +348,7 @@ pub struct DelegateHints {
 fn tool_definition(catalogs: &[crate::config::McpCatalogConfig]) -> Value {
     let mut definition = json!({
         "name": DELEGATE_TOOL_NAME,
-        "description": TOOL_DESCRIPTION,
+        "description": format!("{TOOL_DESCRIPTION} {}", crate::planner_workflow::REVIEW_BEFORE_DISPATCH),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -4138,6 +4138,9 @@ mod tests {
     fn tool_definition_shape() {
         let def = tool_definition(&[]);
         assert_eq!(def["name"], DELEGATE_TOOL_NAME);
+        let description = def["description"].as_str().unwrap();
+        assert!(description.contains("review-pending"));
+        assert!(description.contains("planner_workflow review"));
         assert_eq!(def["inputSchema"]["required"][0], "task");
         assert!(def["inputSchema"]["properties"]["hints"]["properties"]["candidate"].is_object());
         assert!(def["inputSchema"]["properties"]["background"].is_object());

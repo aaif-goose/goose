@@ -517,6 +517,8 @@ pub struct RouterDelegate {
     pub agent: Option<String>,
     pub model: Option<String>,
     pub created_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub turn_started_at: Option<DateTime<Utc>>,
     pub updated_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub has_response: bool,
@@ -953,8 +955,18 @@ agents:
             "log":[{"ts":"2026-10-13T20:32:10Z","kind":"delegate_task","role":"user",
                     "summary":"task","detail":{"work_id":"w"}}]}]}}"#;
         let delegates = parse_delegates(reply).unwrap();
+        assert_eq!(delegates[0].turn_started_at, None);
         assert_eq!(delegates[0].parent_id(), Some("rtr-1"));
         assert_eq!(delegates[0].log[0].kind, "delegate_task");
+
+        let running = br#"{"version":1,"command":"delegates","data":{"children":[{
+            "id":"rtr-1::delegate-d1","state":"running","turnStartedAt":"2026-10-13T20:35:10Z"
+        }]}}"#;
+        let delegates = parse_delegates(running).unwrap();
+        assert_eq!(
+            delegates[0].turn_started_at,
+            Some("2026-10-13T20:35:10Z".parse().unwrap())
+        );
 
         let other = br#"{"version":2,"command":"delegates","data":{"children":[]}}"#;
         assert!(parse_delegates(other).is_err());

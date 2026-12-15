@@ -10,6 +10,8 @@ const WHEEL_LINES: usize = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChildStatus {
     Unknown,
+    Admitted,
+    Paused,
     Running,
     Stopped,
     Completed,
@@ -21,6 +23,8 @@ impl ChildStatus {
     pub(super) fn label(self) -> &'static str {
         match self {
             ChildStatus::Unknown => "unknown",
+            ChildStatus::Admitted => "admitted",
+            ChildStatus::Paused => "paused",
             ChildStatus::Running => "running",
             ChildStatus::Stopped => "stopped",
             ChildStatus::Completed => "done",

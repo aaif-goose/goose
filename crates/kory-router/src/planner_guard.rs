@@ -77,6 +77,9 @@ pub fn unchanged_audit_wait(wait: i64, repeats: u32) -> i64 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Defect {
     pub code: String,
+    /// The host scoped this dispatch request to one unstaffed correction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unstarted_correction: Option<String>,
     #[serde(default)]
     pub detail: String,
     /// The repository owns transition policy; the router only delivers urgency.
@@ -97,11 +100,23 @@ pub struct AuditSnapshot {
     pub error: Option<String>,
     #[serde(default)]
     pub defects: Vec<Defect>,
+    /// Keep the host's ordered answer available for receipt checks when the
+    /// actionable list has advanced since that answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_defects: Option<Vec<Defect>>,
     #[serde(default)]
     pub observed: BTreeSet<String>,
     #[serde(default)]
     pub completed_guides: Option<BTreeSet<String>>,
 }
+
+impl AuditSnapshot {
+    pub(crate) fn actionable(&self) -> bool {
+        self.ok && self.defects.iter().any(|d| d.blocks_acknowledgement)
+    }
+}
+
+pub(crate) const ACTIONABLE_GATE: &str = "gate:actionable:";
 
 /// Turn-end gate state: the backoff step of the next re-prompt. (Which turn
 /// end was last judged is in-process, like the turn ends themselves.)
@@ -168,13 +183,41 @@ fn validate_observations(observations: &BTreeMap<String, Observation>) -> Result
     Ok(())
 }
 
+// An audit can straddle a handoff. The host selects the provider from the
+// parked handoff, so an active attempt's branch result cannot answer it.
+fn current_ci_target(request: &PlannerRun, current: &PlannerRun, id: &str) -> bool {
+    let Some(work_id) = id.strip_prefix("ci:") else {
+        return true;
+    };
+    if matches!(work_id, "staging" | "production") {
+        return true;
+    }
+    let waiting =
+        |work: &&planner_workflow::Work| planner_capacity::own_build_revision(work).is_some();
+    match (
+        request.works.get(work_id).filter(waiting),
+        current.works.get(work_id).filter(waiting),
+    ) {
+        (None, None) => true,
+        (Some(before), Some(after)) => {
+            !before.reconciliation.required
+                && !after.reconciliation.required
+                && before.handoff == after.handoff
+                && matches!((&before.attempt, &after.attempt), (Some(a), Some(b))
+                    if a.ended && b.ended && a.id == b.id)
+        }
+        _ => false,
+    }
+}
+
 fn record_observations(
     run: &mut PlannerRun,
     sid: &str,
     observations: &BTreeMap<String, Observation>,
+    observed: &BTreeSet<String>,
 ) {
     for (id, observation) in observations {
-        if run.observations.get(id) == Some(observation) {
+        if !observed.contains(id) || run.observations.get(id) == Some(observation) {
             continue;
         }
         // One pending wake per observed target; the model sees the latest
@@ -501,6 +544,7 @@ pub async fn audit_tick(shared: &Arc<Shared>, sid: &str, now: i64) {
             ok: true,
             error: None,
             defects: reply.defects,
+            host_defects: None,
             observed: reply.observations.keys().cloned().collect(),
             completed_guides: reply.completed_guides,
         },
@@ -509,16 +553,48 @@ pub async fn audit_tick(shared: &Arc<Shared>, sid: &str, now: i64) {
             ok: false,
             error: Some(error),
             defects: Vec::new(),
+            host_defects: None,
             observed: BTreeSet::new(),
             completed_guides: None,
         },
     };
-    if let Err(error) = planner_workflow::mutate(shared, sid, |run| {
-        record_observations(run, sid, &observations);
-        if run.completed_guides_at_start.is_none() {
-            run.completed_guides_at_start = snapshot.completed_guides.clone();
+    if let Err(error) = planner_workflow::mutate(shared, sid, |current| {
+        let mut accepted = snapshot.clone();
+        retain_unstarted(
+            &mut accepted,
+            &current.works,
+            &mut current.capacity.correction_started,
+        );
+        accepted
+            .observed
+            .retain(|id| current_ci_target(&run, current, id));
+        record_observations(current, sid, &observations, &accepted.observed);
+        if current.completed_guides_at_start.is_none() {
+            current.completed_guides_at_start = accepted.completed_guides.clone();
         }
-        run.capacity.audit = Some(snapshot.clone());
+        // A turn returning is not evidence that its blocking duties cleared.
+        // Retire delivered reminders only on a successful recheck. A changed
+        // duty needs a fresh gate rather than the previous gate's stale text.
+        if accepted.ok {
+            let cleared = !accepted.actionable();
+            let changed = current.capacity.audit.as_ref().is_none_or(|previous| {
+                previous
+                    .defects
+                    .iter()
+                    .filter(|d| d.blocks_acknowledgement)
+                    .ne(accepted.defects.iter().filter(|d| d.blocks_acknowledgement))
+            });
+            for (id, wake) in &mut current.wakes {
+                if !wake.acknowledged
+                    && wake.claim_pid == 0
+                    && ((id.starts_with(ACTIONABLE_GATE) && (cleared || changed))
+                        || (cleared && wake.deliveries > 0 && id.starts_with("audit:")))
+                {
+                    wake.acknowledged = true;
+                }
+            }
+        }
+        current.capacity.audit = Some(accepted);
         Ok(())
     }) {
         tracing::warn!(session = sid, %error, "audit snapshot not saved");
@@ -527,7 +603,11 @@ pub async fn audit_tick(shared: &Arc<Shared>, sid: &str, now: i64) {
 
 /// The audit's open findings, one line each; an unavailable host is one.
 pub fn audit_findings(run: &PlannerRun) -> Vec<String> {
-    match &run.capacity.audit {
+    snapshot_findings(run.capacity.audit.as_ref(), false)
+}
+
+fn snapshot_findings(audit: Option<&AuditSnapshot>, urgent_only: bool) -> Vec<String> {
+    match audit {
         None => Vec::new(),
         Some(a) if !a.ok => vec![format!(
             "audit host UNAVAILABLE ({}): an unavailable audit is never a clean one",
@@ -536,6 +616,7 @@ pub fn audit_findings(run: &PlannerRun) -> Vec<String> {
         Some(a) => a
             .defects
             .iter()
+            .filter(|d| !urgent_only || d.urgent)
             .map(|d| format!("{}: {}", d.code, d.detail))
             .collect(),
     }
@@ -675,11 +756,120 @@ pub fn audit_findings_page(
     )
 }
 
-fn insert_wake(run: &mut PlannerRun, prefix: &str, sid: &str, reason: String) {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CorrectionPreview {
+    targets: BTreeSet<String>,
+    // Preserve independent gate instructions when replacing an obsolete preview.
+    gate_tail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CorrectionStarted {
+    pub work_id: String,
+    pub attempt_id: String,
+    pub at_ms: i64,
+}
+
+fn retain_unstarted(
+    audit: &mut AuditSnapshot,
+    works: &BTreeMap<String, planner_workflow::Work>,
+    started: &mut Option<CorrectionStarted>,
+) {
+    let mut expired = BTreeSet::new();
+    for id in audit
+        .defects
+        .iter()
+        .filter_map(|d| d.unstarted_correction.as_ref())
+    {
+        let Some(work) = works.get(id) else { continue };
+        if let Some(attempt) = work.attempt.as_ref().filter(|a| !a.ended) {
+            *started = Some(CorrectionStarted {
+                work_id: id.clone(),
+                attempt_id: attempt.id.clone(),
+                at_ms: chrono::Utc::now().timestamp_millis(),
+            });
+        } else if work.status == WorkStatus::Corrections {
+            continue;
+        }
+        expired.insert(id.clone());
+    }
+    if !expired.is_empty() {
+        audit
+            .host_defects
+            .get_or_insert_with(|| audit.defects.clone());
+        audit.defects.retain(|d| {
+            d.unstarted_correction
+                .as_ref()
+                .is_none_or(|id| !expired.contains(id))
+        });
+    }
+}
+
+fn correction_targets(run: &PlannerRun) -> BTreeSet<String> {
+    run.capacity
+        .audit
+        .iter()
+        .flat_map(|a| &a.defects)
+        .filter_map(|d| d.unstarted_correction.clone())
+        .collect()
+}
+
+// A queued preview may predate the latest audit. Reconcile on the same revision
+// that commits an attempt, preserving a claimed delivery until its owner releases it.
+pub(crate) fn reconcile_corrections(run: &mut PlannerRun) {
+    if let Some(audit) = &mut run.capacity.audit {
+        retain_unstarted(audit, &run.works, &mut run.capacity.correction_started);
+    }
+    let targets = correction_targets(run);
+    let mut replacements = [None, None];
+    for (id, wake) in &mut run.wakes {
+        if wake.correction_preview.is_none() || crate::planner_wake::claimed(wake, id) {
+            continue;
+        }
+        let preview = wake.correction_preview.as_mut().unwrap();
+        if wake.acknowledged {
+            wake.correction_preview = None;
+            continue;
+        }
+        if preview.targets.is_subset(&targets) {
+            continue;
+        }
+        let urgent_only = id.starts_with("audit:release:")
+            && !crate::planner_wake::failed_environment(&run.observations);
+        let lines = replacements[usize::from(urgent_only)].get_or_insert_with(|| {
+            let findings = snapshot_findings(run.capacity.audit.as_ref(), urgent_only);
+            audit_wake_lines(&findings, &BTreeSet::new()).0
+        });
+        if lines.is_empty() {
+            if preview.gate_tail.is_empty() {
+                wake.acknowledged = true;
+            } else {
+                wake.reason = std::mem::take(&mut preview.gate_tail);
+            }
+            wake.correction_preview = None;
+            continue;
+        }
+        wake.reason = format!(
+            "Dispatch changed. Review the current duties.\n- {}\n{AUDIT_READ_NOTICE}{}",
+            lines.join("\n- "),
+            preview.gate_tail
+        );
+        preview.targets.clone_from(&targets);
+    }
+}
+
+fn insert_wake(run: &mut PlannerRun, prefix: &str, sid: &str, reason: String, gate_tail: &str) {
+    let targets = correction_targets(run);
     run.wakes.insert(
         format!("{prefix}{}", uuid::Uuid::new_v4()),
         Wake {
             reason,
+            correction_preview: (!targets.is_empty()
+                && (prefix.starts_with("audit:") || prefix.starts_with("gate:")))
+            .then(|| CorrectionPreview {
+                targets,
+                gate_tail: gate_tail.to_string(),
+            }),
             work_id: sid.to_string(),
             ..Default::default()
         },
@@ -718,25 +908,10 @@ pub fn audit_wake(shared: &Shared, sid: &str, run: &PlannerRun, now: i64, last: 
     // A changing routine census must not continually re-interrupt an unchanged
     // urgent transition. Ordinary findings still remain in the audit snapshot
     // and turn-end gate; only the host-declared urgent subset goes mid-turn.
-    let findings = if !crate::planner_wake::failed_environment(&run.observations)
-        && run
-            .capacity
-            .audit
-            .as_ref()
-            .is_some_and(|audit| audit.ok && audit.defects.iter().any(|defect| defect.urgent))
-    {
-        run.capacity
-            .audit
-            .as_ref()
-            .unwrap()
-            .defects
-            .iter()
-            .filter(|defect| defect.urgent)
-            .map(|defect| format!("{}: {}", defect.code, defect.detail))
-            .collect()
-    } else {
-        audit_findings(run)
-    };
+    let findings = snapshot_findings(
+        run.capacity.audit.as_ref(),
+        release_audit && !crate::planner_wake::failed_environment(&run.observations),
+    );
     if findings.is_empty() {
         if pending_wake(run, "audit:") {
             let _ = planner_workflow::mutate(shared, sid, |run| {
@@ -845,7 +1020,11 @@ pub fn audit_wake(shared: &Shared, sid: &str, run: &PlannerRun, now: i64, last: 
     {
         return;
     }
+    let sampled = run;
     let _ = planner_workflow::mutate(shared, sid, |run| {
+        if correction_targets(sampled) != correction_targets(run) {
+            return Ok(());
+        }
         // Keep an unchanged notification and any claimed delivery. An unclaimed,
         // obsolete urgent wake must not hide a different current obligation just
         // because the parent has not acknowledged the earlier one yet.
@@ -887,7 +1066,7 @@ pub fn audit_wake(shared: &Shared, sid: &str, run: &PlannerRun, now: i64, last: 
             last_key: key.clone(),
             repeats,
         });
-        insert_wake(run, prefix, sid, reason.clone());
+        insert_wake(run, prefix, sid, reason.clone(), "");
         Ok(())
     });
 }
@@ -933,19 +1112,18 @@ pub fn gate_tick(shared: &Shared, sid: &str, run: &PlannerRun, now: i64) {
         }
         return;
     }
-    let actionable = run.capacity.audit.as_ref().is_some_and(|audit| {
-        audit.ok
-            && audit
-                .defects
-                .iter()
-                .any(|defect| defect.blocks_acknowledgement)
-    });
+    let actionable = run
+        .capacity
+        .audit
+        .as_ref()
+        .is_some_and(AuditSnapshot::actionable);
+    let prefix = if actionable { ACTIONABLE_GATE } else { "gate:" };
     let step = if actionable {
         0
     } else {
         (run.capacity.gate.count as usize).min(GATE_BACKOFF_SECS.len() - 1)
     };
-    if now < ended_at + GATE_BACKOFF_SECS[step] || pending_wake(run, "gate:") {
+    if now < ended_at + GATE_BACKOFF_SECS[step] || pending_wake(run, prefix) {
         return;
     }
     let next = GATE_BACKOFF_SECS[(step + 1).min(GATE_BACKOFF_SECS.len() - 1)];
@@ -961,6 +1139,7 @@ pub fn gate_tick(shared: &Shared, sid: &str, run: &PlannerRun, now: i64) {
             lines.join("\n- ")
         ));
     }
+    let tail_start = text.len();
     if let Some(notice) = &pending {
         text.push_str(notice);
         text.push('\n');
@@ -984,19 +1163,28 @@ pub fn gate_tick(shared: &Shared, sid: &str, run: &PlannerRun, now: i64) {
              (source-conflict, dependency or disk-floor) for each one you skip.\n"
         ));
     }
-    text.push_str(&format!(
-        "Do not end your turn on these. This is turn-end re-prompt {}; while any remains, the \
+    let tail_end = text.len();
+    if actionable {
+        text.push_str("Resolve the blocking duties before acknowledging. An unchanged audit still requires action.\n");
+    } else {
+        text.push_str(&format!(
+            "Do not end your turn on these. This is turn-end re-prompt {}; while any remains, the \
          next comes {next} s after your next turn end (immediately, then 30 s, 2 min, then \
          every 5 min, with no limit).",
-        run.capacity.gate.count + 1
-    ));
+            run.capacity.gate.count + 1
+        ));
+    }
+    let sampled = run;
     let saved = planner_workflow::mutate(shared, sid, |run| {
-        if pending_wake(run, "gate:") {
+        if correction_targets(sampled) != correction_targets(run) {
+            return Err("correction dispatch changed during gate evaluation".into());
+        }
+        if pending_wake(run, prefix) {
             return Ok(());
         }
         run.capacity.gate.count += 1;
         run.capacity.gate.last_at = now;
-        insert_wake(run, "gate:", sid, text.clone());
+        insert_wake(run, prefix, sid, text.clone(), &text[tail_start..tail_end]);
         Ok(())
     });
     if saved.is_ok() {
@@ -1254,7 +1442,7 @@ pub async fn adopt_native_once(shared: &Shared, sid: &str, allocator: &PlannerWo
     };
     let _ = planner_workflow::mutate(shared, sid, |run| {
         run.capacity.native_adoption = Some(record.clone());
-        insert_wake(run, "adopt-native:", sid, reason.clone());
+        insert_wake(run, "adopt-native:", sid, reason.clone(), "");
         Ok(())
     });
 }
