@@ -256,11 +256,7 @@ fn auto_effort_from_config(
     }
 
     let decisions = ConfiguredDecisionModel::from_config(config, Duration::from_secs(2)).ok()?;
-    Some(Arc::new(AutoEffortOperation::new(
-        decisions.provider,
-        decisions.name,
-        efforts,
-    )))
+    Some(Arc::new(AutoEffortOperation::new(decisions, efforts)))
 }
 
 fn provider_creation_error(error: anyhow::Error, context: impl fmt::Display) -> anyhow::Error {

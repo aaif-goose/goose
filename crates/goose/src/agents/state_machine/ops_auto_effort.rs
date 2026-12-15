@@ -1,11 +1,8 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use oi_kit_provider_types::decision::{
-    DecisionAnswer, DecisionProvider, DecisionQuestion, DecisionRequest,
-};
+use oi_kit_provider_types::decision::{DecisionAnswer, DecisionQuestion, DecisionRequest};
 use oi_kit_providers::conversation::{effective_role, Conversation, EffectiveRole};
 use oi_kit_providers::thinking::ThinkingEffort;
 use serde::{Deserialize, Serialize};
@@ -14,6 +11,7 @@ use super::{
     applied, last_effective_role, messages_since_kickoff, not_applicable, ConversationEffect,
     Emitter, GooseEffect, Operation, OperationResult, CLIENT_LOG,
 };
+use crate::agents::services::ConfiguredDecisionModel;
 use crate::session::Session;
 
 const DECISION: &str = "decision";
@@ -39,22 +37,13 @@ impl EffortDecision {
 }
 
 pub struct AutoEffortOperation {
-    provider: Arc<dyn DecisionProvider>,
-    model: String,
+    model: ConfiguredDecisionModel,
     efforts: Vec<ThinkingEffort>,
 }
 
 impl AutoEffortOperation {
-    pub(crate) fn new(
-        provider: Arc<dyn DecisionProvider>,
-        model: String,
-        efforts: Vec<ThinkingEffort>,
-    ) -> Self {
-        Self {
-            provider,
-            model,
-            efforts,
-        }
+    pub(crate) fn new(model: ConfiguredDecisionModel, efforts: Vec<ThinkingEffort>) -> Self {
+        Self { model, efforts }
     }
 
     async fn classify(&self, request: &str) -> Result<EffortDecision> {
@@ -83,9 +72,10 @@ impl AutoEffortOperation {
             })
             .collect();
         let mut response = self
+            .model
             .provider
             .create_decision(&DecisionRequest {
-                model: self.model.clone(),
+                model: self.model.name.clone(),
                 state: request.into(),
                 questions: HashMap::from([(
                     "effort".to_string(),
@@ -190,6 +180,10 @@ impl Operation<Session, GooseEffect> for AutoEffortOperation {
 
         let decision = tokio::select! {
             _ = emit.cancelled() => return not_applicable(),
+            _ = tokio::time::sleep(self.model.timeout) => {
+                tracing::warn!("Automatic effort selection timed out; using configured effort");
+                EffortDecision::fallback()
+            }
             result = self.classify(&request) => match result {
                 Ok(decision) => decision,
                 Err(error) => {
