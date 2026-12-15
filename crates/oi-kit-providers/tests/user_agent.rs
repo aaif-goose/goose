@@ -1,5 +1,4 @@
-//! Isolated in its own test binary: `set_user_agent` sets a process-wide value
-//! that every provider client built in the same process picks up.
+//! Own test binary, because `set_user_agent` is process-wide.
 
 use oi_kit_providers::api_client::{set_user_agent, ApiClient, AuthMethod};
 use reqwest::header::{HeaderMap, HeaderValue};

@@ -21,9 +21,7 @@ pub const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 30;
 
 static USER_AGENT: OnceLock<HeaderValue> = OnceLock::new();
 
-/// Sets the `User-Agent` that provider HTTP clients send, such as `goose/1.62.0`.
-/// Only the first call takes effect. A `User-Agent` set as a client or request
-/// header still replaces it.
+/// Default `User-Agent` for provider clients; only the first call takes effect.
 pub fn set_user_agent(user_agent: HeaderValue) {
     let _ = USER_AGENT.set(user_agent);
 }
