@@ -1052,9 +1052,8 @@ fn tool_request_from_value(
         })
         .unwrap_or_default();
     let kind = describe_json_value(&sanitized);
-    let message = format!(
-        "Tool arguments for {name} (id {id}) must be a JSON object, got {kind}{raw}"
-    );
+    let message =
+        format!("Tool arguments for {name} (id {id}) must be a JSON object, got {kind}{raw}");
     let error = ErrorData::new(ErrorCode::INVALID_PARAMS, message, None);
     Ok(MessageContentBlock::tool_request(id, Err(error)))
 }
@@ -3881,10 +3880,11 @@ mod tests {
         let message = responses_api_to_message(&response).unwrap();
         assert_eq!(message.content.len(), 3);
 
-        for (block, expected_id) in message
-            .content
-            .iter()
-            .zip(["call_truncated", "call_array", "call_number"])
+        for (block, expected_id) in
+            message
+                .content
+                .iter()
+                .zip(["call_truncated", "call_array", "call_number"])
         {
             let MessageContentBlock::ToolRequest(req) = block else {
                 panic!("expected tool request");
