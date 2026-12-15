@@ -232,8 +232,11 @@ impl AzureFoundryProvider {
         );
 
         let (responses, anthropic) = if native_inference {
+            // Project-scoped Responses rejects `reasoning.effort` for models the
+            // resource-scoped route accepts (gpt-6.2), so use the resource route.
+            let hub = endpoint.split("/api/projects/").next().unwrap_or(&endpoint);
             let responses_client = configured_client(
-                endpoint.clone(),
+                hub.to_string(),
                 responses_auth,
                 tls_config.clone(),
                 request_builder.clone(),
@@ -244,7 +247,6 @@ impl AzureFoundryProvider {
                 .skip_canonical_filtering(true)
                 .build();
 
-            let hub = endpoint.split("/api/projects/").next().unwrap_or(&endpoint);
             let anthropic_client = configured_client(
                 format!("{hub}/anthropic"),
                 anthropic_auth,
@@ -1128,7 +1130,7 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("POST"))
-            .and(path("/api/projects/test/openai/v1/responses"))
+            .and(path("/openai/v1/responses"))
             .and(body_partial_json(json!({"model": "production-chat"})))
             .respond_with(
                 ResponseTemplate::new(200)
@@ -1173,7 +1175,7 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("POST"))
-            .and(path("/api/projects/test/openai/v1/responses"))
+            .and(path("/openai/v1/responses"))
             .and(body_partial_json(json!({"model": "gpt-5-high"})))
             .respond_with(
                 ResponseTemplate::new(200)
@@ -1196,6 +1198,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn project_responses_use_the_resource_route() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/projects/test/deployments"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "value": [{
+                    "type": "ModelDeployment",
+                    "name": "gpt-6.2-sol",
+                    "modelName": "gpt-6.2-sol",
+                    "modelPublisher": "OpenAI"
+                }]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/openai/v1/responses"))
+            .and(body_partial_json(json!({
+                "model": "gpt-6.2-sol",
+                "reasoning": {"effort": "medium"}
+            })))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(responses_stream())
+                    .append_header("content-type", "text/event-stream"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let provider = project_provider(&server);
+        let config = ModelConfig::new("gpt-6.2-sol")
+            .with_thinking_effort(crate::thinking::ThinkingEffort::Medium);
+        provider
+            .complete(&config, "system", &[], &[])
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn suffixed_deployment_alias_is_preserved_on_the_wire() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -1211,7 +1252,7 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("POST"))
-            .and(path("/api/projects/test/openai/v1/responses"))
+            .and(path("/openai/v1/responses"))
             .and(body_partial_json(json!({"model": "gpt-5-high"})))
             .respond_with(
                 ResponseTemplate::new(200)
@@ -1384,7 +1425,7 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("POST"))
-            .and(path("/api/projects/test/openai/v1/responses"))
+            .and(path("/openai/v1/responses"))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_string(responses_stream())

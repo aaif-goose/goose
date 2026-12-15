@@ -70,6 +70,8 @@ For a project endpoint, goose routes each deployment using metadata returned by 
 - publisher `Anthropic` → `/anthropic/v1/messages`
 - older OpenAI models and all other publishers → `/openai/v1/chat/completions`
 
+Responses and Anthropic Messages requests are sent to the resource that owns the project (`https://<resource>.services.ai.azure.com`), because the project-scoped Responses route rejects `reasoning.effort` for some models, such as `gpt-6.2-sol`. Deployment discovery and Chat Completions stay on the project endpoint.
+
 If deployment discovery is temporarily unavailable, recognizable Responses-compatible OpenAI and `claude-*` names use their native surfaces. Other names use Chat Completions.
 
 Resource endpoints use the same inference surfaces without deployment discovery: recognizable model-family names select the native protocol. This allows a custom agent's `model:` declaration to select deployments such as `gpt-5.6-sol` without rewriting the name through canonical model resolution.
