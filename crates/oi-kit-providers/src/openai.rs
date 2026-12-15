@@ -388,6 +388,23 @@ impl OpenAiProvider {
         )
     }
 
+    /// DeepSeek thinks by default and has no `none` effort: turning thinking
+    /// off takes `thinking: {"type": "disabled"}`.
+    fn disables_thinking_with_toggle(&self, model_config: &ModelConfig) -> bool {
+        Self::PROVIDERS_WITH_THINKING_TOGGLE.contains(&self.name.as_str())
+            && model_config.thinking_effort() == Some(ThinkingEffort::Off)
+            && model_config.reasoning != Some(false)
+            && !self.sets_reasoning_effort(model_config)
+            && self.catalog_model(model_config).is_some_and(|model| {
+                model.reasoning_toggle
+                    && !model
+                        .reasoning_efforts
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|effort| effort == "none")
+            })
+    }
+
     fn catalog_rejects_temperature(&self, model_config: &ModelConfig) -> bool {
         self.catalog_model(model_config)
             .is_some_and(|model| model.temperature == Some(false))
@@ -595,6 +612,8 @@ impl OpenAiProvider {
 
     const PROVIDERS_NEEDING_TOOL_STREAM: &[&str] = &["zai_coding_plan"];
 
+    const PROVIDERS_WITH_THINKING_TOGGLE: &[&str] = &["custom_deepseek"];
+
     const PROVIDERS_NEEDING_RESPONSES_REASONING_EFFORT_MAPPING: &[&str] = &["perplexity"];
 
     pub fn maps_all_responses_thinking_efforts(provider_name: &str) -> bool {
@@ -628,7 +647,10 @@ impl OpenAiProvider {
         model_config: &ModelConfig,
     ) -> serde_json::Value {
         if let Some(obj) = payload.as_object_mut() {
-            if let Some(effort) = self.catalog_reasoning_effort(model_config) {
+            if self.disables_thinking_with_toggle(model_config) {
+                obj.remove("reasoning_effort");
+                obj.entry("thinking").or_insert(json!({"type": "disabled"}));
+            } else if let Some(effort) = self.catalog_reasoning_effort(model_config) {
                 obj.insert("reasoning_effort".to_string(), json!(effort));
             }
             if self.catalog_rejects_temperature(model_config) {
@@ -1210,6 +1232,57 @@ mod tests {
             native_openai: false,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    fn deepseek_provider() -> OpenAiProvider {
+        OpenAiProvider {
+            catalog_provider_id: Some("deepseek".to_string()),
+            ..make_provider("custom_deepseek")
+        }
+    }
+
+    fn deepseek_payload(model_config: &ModelConfig) -> serde_json::Value {
+        deepseek_provider()
+            .sanitize_request_for_compat(json!({"model": "deepseek-flash"}), model_config)
+    }
+
+    #[test]
+    fn deepseek_thinking_off_sends_thinking_disabled() {
+        for model in [
+            "deepseek-flash",
+            "deepseek-v4-flash",
+            "deepseek-v4-flash-vision-exp",
+        ] {
+            let payload = deepseek_payload(
+                &ModelConfig::new(model).with_thinking_effort(ThinkingEffort::Off),
+            );
+            assert_eq!(payload["thinking"], json!({"type": "disabled"}), "{model}");
+            assert!(payload.get("reasoning_effort").is_none(), "{model}");
+        }
+    }
+
+    #[test]
+    fn deepseek_thinking_levels_keep_thinking_on() {
+        for (effort, expected) in [
+            (ThinkingEffort::Low, "low"),
+            (ThinkingEffort::Medium, "high"),
+            (ThinkingEffort::High, "high"),
+            (ThinkingEffort::Max, "max"),
+        ] {
+            let payload =
+                deepseek_payload(&ModelConfig::new("deepseek-flash").with_thinking_effort(effort));
+            assert_eq!(payload["reasoning_effort"], json!(expected), "{effort:?}");
+            assert!(payload.get("thinking").is_none(), "{effort:?}");
+        }
+    }
+
+    #[test]
+    fn deepseek_thinking_off_respects_explicit_thinking() {
+        let payload = deepseek_provider().sanitize_request_for_compat(
+            json!({"model": "deepseek-flash", "thinking": {"type": "enabled"}}),
+            &ModelConfig::new("deepseek-flash").with_thinking_effort(ThinkingEffort::Off),
+        );
+        assert_eq!(payload["thinking"], json!({"type": "enabled"}));
     }
 
     #[test]
