@@ -8,8 +8,10 @@ use crate::documents::{
 use crate::errors::ProviderError;
 use crate::formats::anthropic::thinking_block_is_stale;
 use crate::formats::openai::{
-    extract_reasoning_effort, openai_reasoning_effort_for_thinking, sanitize_function_name,
+    describe_json_value, extract_reasoning_effort, openai_reasoning_effort_for_thinking,
+    sanitize_function_name,
 };
+use crate::json::{parse_tool_arguments, truncation_error_message};
 use crate::maybe_send::MaybeSend;
 use crate::mcp_utils::extract_text_from_resource;
 use crate::model::{is_goose_internal_request_param, ModelConfig};
@@ -18,7 +20,7 @@ use anyhow::{anyhow, Error};
 use async_stream::try_stream;
 use chrono;
 use futures::Stream;
-use rmcp::model::{object, CallToolRequestParams, ContentBlock, Role, Tool};
+use rmcp::model::{object, CallToolRequestParams, ContentBlock, ErrorCode, ErrorData, Role, Tool};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -1031,15 +1033,46 @@ fn sanitize_tool_arguments(value: Value) -> anyhow::Result<Value> {
     }
 }
 
-fn parse_tool_arguments(arguments: &str) -> anyhow::Result<Value> {
-    if arguments.is_empty() {
-        Ok(json!({}))
-    } else {
-        match serde_json::from_str(arguments) {
-            Ok(value) => sanitize_tool_arguments(value),
-            Err(_) => Ok(json!({})),
-        }
+fn tool_request_from_value(
+    id: String,
+    name: &str,
+    value: Value,
+    raw_arguments: Option<&str>,
+) -> anyhow::Result<MessageContentBlock> {
+    let name = strip_unicode_tags(name);
+    let sanitized = sanitize_tool_arguments(value)?;
+    if sanitized.is_object() {
+        let call = CallToolRequestParams::new(name).with_arguments(object(sanitized));
+        return Ok(MessageContentBlock::tool_request(id, Ok(call)));
     }
+    let raw = raw_arguments
+        .map(|args| {
+            let sanitized_raw = strip_unicode_tags(args);
+            format!(". Raw arguments: '{sanitized_raw}'")
+        })
+        .unwrap_or_default();
+    let kind = describe_json_value(&sanitized);
+    let message = format!(
+        "Tool arguments for {name} (id {id}) must be a JSON object, got {kind}{raw}"
+    );
+    let error = ErrorData::new(ErrorCode::INVALID_PARAMS, message, None);
+    Ok(MessageContentBlock::tool_request(id, Err(error)))
+}
+
+fn tool_request_from_arguments(
+    id: String,
+    name: &str,
+    arguments: &str,
+) -> anyhow::Result<MessageContentBlock> {
+    if let Some(value) = parse_tool_arguments(arguments) {
+        return tool_request_from_value(id, name, value, Some(arguments));
+    }
+    let message_text = truncation_error_message(arguments).unwrap_or_else(|| {
+        let sanitized = strip_unicode_tags(arguments);
+        format!("Could not interpret tool use parameters for id {id}: '{sanitized}'")
+    });
+    let error = ErrorData::new(ErrorCode::INVALID_PARAMS, message_text, None);
+    Ok(MessageContentBlock::tool_request(id, Err(error)))
 }
 
 fn sanitize_tool_request_id(id: &str, seen_ids: &mut HashSet<String>) -> anyhow::Result<String> {
@@ -1095,13 +1128,8 @@ pub fn responses_api_to_message(response: &ResponsesApiResponse) -> anyhow::Resu
                         }
                         ResponseContentBlock::ToolCall { id, name, input } => {
                             let id = sanitize_tool_request_id(id, &mut tool_request_ids)?;
-                            content.push(MessageContentBlock::tool_request(
-                                id,
-                                Ok(CallToolRequestParams::new(strip_unicode_tags(name))
-                                    .with_arguments(object(sanitize_tool_arguments(
-                                        input.clone(),
-                                    )?))),
-                            ));
+                            let block = tool_request_from_value(id, name, input.clone(), None)?;
+                            content.push(block);
                         }
                     }
                 }
@@ -1117,13 +1145,8 @@ pub fn responses_api_to_message(response: &ResponsesApiResponse) -> anyhow::Resu
                     anyhow!("Responses function_call output missing call_id and id")
                 })?;
                 let request_id = sanitize_tool_request_id(&request_id, &mut tool_request_ids)?;
-                let parsed_args = parse_tool_arguments(arguments)?;
-
-                content.push(MessageContentBlock::tool_request(
-                    request_id,
-                    Ok(CallToolRequestParams::new(strip_unicode_tags(name))
-                        .with_arguments(object(parsed_args))),
-                ));
+                let block = tool_request_from_arguments(request_id, name, arguments)?;
+                content.push(block);
             }
         }
     }
@@ -1189,13 +1212,8 @@ fn process_streaming_output_items(
                             arguments,
                         } => {
                             let id = sanitize_tool_request_id(&id, &mut tool_request_ids)?;
-                            let parsed_args = parse_tool_arguments(&arguments)?;
-
-                            content.push(MessageContentBlock::tool_request(
-                                id,
-                                Ok(CallToolRequestParams::new(strip_unicode_tags(&name))
-                                    .with_arguments(object(parsed_args))),
-                            ));
+                            let block = tool_request_from_arguments(id, &name, &arguments)?;
+                            content.push(block);
                         }
                     }
                 }
@@ -1211,13 +1229,8 @@ fn process_streaming_output_items(
                     anyhow!("Responses function_call output missing call_id and id")
                 })?;
                 let request_id = sanitize_tool_request_id(&request_id, &mut tool_request_ids)?;
-                let parsed_args = parse_tool_arguments(&arguments)?;
-
-                content.push(MessageContentBlock::tool_request(
-                    request_id,
-                    Ok(CallToolRequestParams::new(strip_unicode_tags(&name))
-                        .with_arguments(object(parsed_args))),
-                ));
+                let block = tool_request_from_arguments(request_id, &name, &arguments)?;
+                content.push(block);
             }
         }
     }
@@ -1389,17 +1402,14 @@ where
                     );
 
                     if !response.output.is_empty() {
-                        output_items = response
-                            .output
-                            .into_iter()
-                            .filter(|item| match item {
-                                ResponseOutputItemInfo::FunctionCall { status, .. } => {
-                                    status.as_deref() == Some("completed")
-                                }
-                                _ => true,
-                            })
-                            .collect();
+                        output_items = response.output;
                     }
+                    output_items.retain(|item| match item {
+                        ResponseOutputItemInfo::FunctionCall { status, .. } => {
+                            status.as_deref() == Some("completed")
+                        }
+                        _ => true,
+                    });
 
                     break 'outer;
                 }
@@ -3827,6 +3837,137 @@ mod tests {
             ),
             None
         );
+        Ok(())
+    }
+
+    #[test]
+    fn responses_api_reports_malformed_and_non_object_tool_arguments() {
+        let response = ResponsesApiResponse {
+            id: "resp_invalid_args".to_string(),
+            object: "response".to_string(),
+            created_at: 0.0,
+            status: "completed".to_string(),
+            model: "gpt-5.3-codex".to_string(),
+            output: vec![
+                ResponseOutputItem::FunctionCall {
+                    id: None,
+                    status: Some("completed".to_string()),
+                    call_id: Some("call_truncated".to_string()),
+                    name: "read_file".to_string(),
+                    arguments: r#"{"path":"README.md""#.to_string(),
+                },
+                ResponseOutputItem::FunctionCall {
+                    id: None,
+                    status: Some("completed".to_string()),
+                    call_id: Some("call_array".to_string()),
+                    name: "read_file".to_string(),
+                    arguments: "[1, 2]".to_string(),
+                },
+                ResponseOutputItem::Message {
+                    id: Some("msg_1".to_string()),
+                    status: Some("completed".to_string()),
+                    role: "assistant".to_string(),
+                    content: vec![ResponseContentBlock::ToolCall {
+                        id: "call_number".to_string(),
+                        name: "shell".to_string(),
+                        input: json!(42),
+                    }],
+                },
+            ],
+            reasoning: None,
+            usage: None,
+        };
+
+        let message = responses_api_to_message(&response).unwrap();
+        assert_eq!(message.content.len(), 3);
+
+        for (block, expected_id) in message
+            .content
+            .iter()
+            .zip(["call_truncated", "call_array", "call_number"])
+        {
+            let MessageContentBlock::ToolRequest(req) = block else {
+                panic!("expected tool request");
+            };
+            assert_eq!(req.id, expected_id);
+            let err = req.tool_call.as_ref().unwrap_err();
+            assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+            if expected_id != "call_truncated" {
+                assert!(err.message.contains("must be a JSON object"));
+            }
+        }
+    }
+
+    #[test]
+    fn streaming_output_items_report_invalid_tool_arguments() -> anyhow::Result<()> {
+        let output_items = vec![
+            ResponseOutputItemInfo::Message {
+                id: Some("msg_1".to_string()),
+                status: Some("completed".to_string()),
+                role: "assistant".to_string(),
+                content: vec![ContentBlockPart::ToolCall {
+                    id: "call_bad".to_string(),
+                    name: "shell".to_string(),
+                    arguments: "{bad".to_string(),
+                }],
+            },
+            ResponseOutputItemInfo::FunctionCall {
+                id: None,
+                status: Some("completed".to_string()),
+                call_id: Some("call_null".to_string()),
+                name: "shell".to_string(),
+                arguments: "null".to_string(),
+            },
+        ];
+
+        let content = process_streaming_output_items(output_items, false)?;
+        assert_eq!(content.len(), 2);
+
+        for (block, expected_id) in content.iter().zip(["call_bad", "call_null"]) {
+            let MessageContentBlock::ToolRequest(req) = block else {
+                panic!("expected tool request");
+            };
+            assert_eq!(req.id, expected_id);
+            let err = req.tool_call.as_ref().unwrap_err();
+            assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+            if expected_id == "call_null" {
+                assert!(err.message.contains("must be a JSON object"));
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn responses_stream_drops_incomplete_calls_when_output_empty() -> anyhow::Result<()> {
+        let lines = vec![
+            r#"data: {"type":"response.created","sequence_number":1,"response":{"id":"resp_1","object":"response","created_at":1737368310,"status":"in_progress","model":"gpt-5.2-pro","output":[]}}"#.to_string(),
+            r#"data: {"type":"response.output_item.done","sequence_number":2,"output_index":0,"item":{"type":"function_call","id":"fc_complete","status":"completed","call_id":"call_complete","name":"read_file","arguments":"{\"path\":\"README.md\"}"}}"#.to_string(),
+            r#"data: {"type":"response.output_item.done","sequence_number":3,"output_index":1,"item":{"type":"function_call","id":"fc_partial","status":"in_progress","call_id":"call_partial","name":"shell","arguments":"{\"command\":\"echo"}}"#.to_string(),
+            r#"data: {"type":"response.incomplete","sequence_number":4,"response":{"id":"resp_1","object":"response","created_at":1737368310,"status":"incomplete","model":"gpt-5.2-pro","output":[],"incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}}"#.to_string(),
+            "data: [DONE]".to_string(),
+        ];
+
+        let response_stream = tokio_stream::iter(lines.into_iter().map(Ok));
+        let messages = responses_api_to_streaming_message(response_stream);
+        futures::pin_mut!(messages);
+
+        let mut tool_request_ids = Vec::new();
+        let mut output_token_limit_reached = false;
+
+        while let Some(item) = messages.next().await {
+            let (message, _) = item?;
+            if let Some(msg) = message {
+                output_token_limit_reached |= msg.metadata.output_token_limit_reached;
+                for content in msg.content {
+                    if let MessageContentBlock::ToolRequest(request) = content {
+                        tool_request_ids.push(request.id);
+                    }
+                }
+            }
+        }
+
+        assert_eq!(tool_request_ids, vec!["call_complete"]);
+        assert!(output_token_limit_reached);
         Ok(())
     }
 }
