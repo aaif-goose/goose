@@ -2142,6 +2142,62 @@ ipcMain.handle('get-wakelock-state', () => {
   }
 });
 
+ipcMain.handle('start-power-save-blocker', (event) => {
+  try {
+    const settings = getSettings();
+    if (!settings.enableWakelock) {
+      return null;
+    }
+
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) {
+      return null;
+    }
+
+    const windowId = window.id;
+    const existingBlockerId = windowPowerSaveBlockers.get(windowId);
+    if (existingBlockerId !== undefined) {
+      if (powerSaveBlocker.isStarted(existingBlockerId)) {
+        return existingBlockerId;
+      }
+      windowPowerSaveBlockers.delete(windowId);
+    }
+
+    const blockerId = powerSaveBlocker.start('prevent-app-suspension');
+    windowPowerSaveBlockers.set(windowId, blockerId);
+    console.log(`[Main] Started power save blocker ${blockerId} for window ${windowId}`);
+    return blockerId;
+  } catch (error) {
+    console.error('[Main] Failed to start power save blocker:', error);
+    return null;
+  }
+});
+
+ipcMain.handle('stop-power-save-blocker', (event) => {
+  try {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) {
+      return false;
+    }
+
+    const windowId = window.id;
+    const blockerId = windowPowerSaveBlockers.get(windowId);
+    if (blockerId === undefined) {
+      return false;
+    }
+
+    windowPowerSaveBlockers.delete(windowId);
+    if (powerSaveBlocker.isStarted(blockerId)) {
+      powerSaveBlocker.stop(blockerId);
+      console.log(`[Main] Stopped power save blocker ${blockerId} for window ${windowId}`);
+    }
+    return true;
+  } catch (error) {
+    console.error('[Main] Failed to stop power save blocker:', error);
+    return false;
+  }
+});
+
 ipcMain.handle('set-spellcheck', async (_event, enable: boolean) => {
   updateSettings((s) => {
     s.spellcheckEnabled = enable;
