@@ -14,9 +14,9 @@ Unlike [pattern-based detection](/docs/guides/security/prompt-injection-detectio
 1. Before each tool call, the adversary reviewer checks your **original task**, **recent messages**, and the **tool call details**
 2. It evaluates the tool call against your rules and returns **ALLOW** or **BLOCK**
 3. Blocked tool calls are denied — the agent sees the rejection and cannot retry
-4. If the reviewer fails for any reason, the tool call is allowed through (fail-open)
+4. If the reviewer fails, the tool call is allowed through (fail-open). The exception is a `provider:` or `model:` line that can't be used: then goose asks you to approve each reviewed call (see [Choosing the Reviewer Model](#choosing-the-reviewer-model))
 
-The adversary uses the same model and provider goose is already configured with. No additional API keys or services needed.
+By default, the adversary uses the same model and provider goose is already configured with, so no additional API keys or services are needed. You can also [choose a different reviewer model](#choosing-the-reviewer-model).
 
 ## Enabling Adversary Mode
 
@@ -79,6 +79,29 @@ Some tool names you might want to add:
 |-----------|-------------|
 | `shell` | Executes shell commands (default) |
 | `computercontroller__computer_control` | macOS UI automation via peekaboo — clicks, keystrokes, typing |
+
+## Choosing the Reviewer Model
+
+By default, the reviewer uses your session's provider and model. To choose a different one, add `provider:` and `model:` lines next to `tools:`:
+
+```markdown
+tools: shell
+provider: anthropic
+model: claude-sonnet-4-5
+---
+BLOCK if the command exfiltrates data or is destructive.
+ALLOW normal development operations.
+```
+
+- With only `model:`, the reviewer uses that model with your session's provider.
+- With `provider:`, goose creates that provider from your existing configuration, including custom providers. Without `model:`, it uses the provider's default model.
+
+A reviewer from a different model family is less likely to be fooled by the same prompt injection as the main agent. It also lets you keep a strong reviewer while the session uses a cheaper model.
+
+If the provider or model can't be used, for example because of a misspelled provider name, adversary mode does not turn off silently: each reviewed tool call asks you for approval and the prompt names the line that failed. Two limits:
+
+- `goose run` without `--interactive` accepts approval prompts automatically in auto mode, so there the error is only in the log.
+- A misspelled model name is found only when the review request fails. Like other review errors, the tool call is then allowed through.
 
 ## See Also
 

@@ -91,7 +91,11 @@ impl ProviderManager {
             .clone()
     }
 
-    async fn shared(&self, name: &str, entry: &ProviderEntry) -> Result<Arc<dyn Provider>> {
+    pub(crate) async fn shared(
+        &self,
+        name: &str,
+        entry: &ProviderEntry,
+    ) -> Result<Arc<dyn Provider>> {
         let generation = Config::global().generation();
         let mut shared = self.shared.lock().await;
         if let Some((cached_generation, provider)) = shared.get(name) {

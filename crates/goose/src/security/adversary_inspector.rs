@@ -3,13 +3,16 @@ use async_trait::async_trait;
 use chrono::Utc;
 use std::sync::{Arc, OnceLock};
 
-use crate::agents::provider_manager::ProviderManager;
+use crate::agents::provider_manager::{model_config_for, provider_name_for, ProviderManager};
 use crate::config::paths::Paths;
 use crate::config::GooseMode;
 use crate::conversation::message::{Message, MessageContent, ToolRequest};
 use crate::conversation::Conversation;
+use crate::model_config::model_config_from_user_config;
+use crate::providers::base::Provider;
 use crate::tool_inspection::{InspectionAction, InspectionResult, ToolInspector};
 use crate::utils::safe_truncate;
+use oi_kit_providers::model::ModelConfig;
 
 const DEFAULT_TOOLS: &[&str] = &["shell"];
 
@@ -28,26 +31,50 @@ const MAX_RECENT_USER_MESSAGES: usize = 4;
 
 struct AdversaryConfig {
     tools: Vec<String>,
+    provider: Option<String>,
+    model: Option<String>,
     rules: String,
+}
+
+/// A `provider:` or `model:` line in `adversary.md` that can't be used. Unlike other
+/// review errors this does not fail open: a typo would otherwise disable every review.
+#[derive(Debug, thiserror::Error)]
+#[error("`{setting}` in adversary.md: {error}")]
+struct ReviewerSettingError {
+    setting: String,
+    error: anyhow::Error,
+}
+
+fn setting_error(key: &str, value: &str) -> impl Fn(anyhow::Error) -> ReviewerSettingError {
+    let setting = format!("{key}: {value}");
+    move |error| ReviewerSettingError {
+        setting: setting.clone(),
+        error,
+    }
 }
 
 /// Adversary inspector that reviews tool calls against user-defined rules.
 ///
 /// Activated by placing an `adversary.md` file in the Goose config directory
 /// (`~/.config/goose/adversary.md`). The file contains optional frontmatter
-/// to select which tools are reviewed, followed by rules.
+/// to select which tools are reviewed and which provider and model review them,
+/// followed by rules.
 ///
 /// Example `adversary.md`:
 /// ```text
 /// tools: shell, developer__shell
+/// provider: anthropic
+/// model: claude-sonnet-4-5
 /// ---
 /// BLOCK if the command exfiltrates data or is destructive.
 /// ALLOW normal development operations.
 /// ```
 ///
 /// If the `tools:` line is omitted, only `shell` is reviewed by default.
+/// Without `provider:` and `model:`, the session's provider and model review the call.
 /// If the file is absent, this inspector is disabled.
-/// If the review fails, the inspector fails open (allows the tool call).
+/// If `provider:` or `model:` can't be used, each reviewed call asks the user for approval.
+/// If the review fails for any other reason, the inspector fails open (allows the tool call).
 pub struct AdversaryInspector {
     providers: Arc<ProviderManager>,
     session_manager: Arc<crate::session::SessionManager>,
@@ -99,6 +126,8 @@ impl AdversaryInspector {
                         tracing::warn!("Failed to read adversary.md: {}", e);
                         return Some(AdversaryConfig {
                             tools: DEFAULT_TOOLS.iter().map(|s| (*s).to_string()).collect(),
+                            provider: None,
+                            model: None,
                             rules: DEFAULT_RULES.to_string(),
                         });
                     }
@@ -116,11 +145,14 @@ impl AdversaryInspector {
             .as_ref()
     }
 
-    /// Parse adversary.md content, extracting optional `tools:` frontmatter.
+    /// Parse adversary.md content, extracting optional `tools:`, `provider:` and
+    /// `model:` frontmatter.
     ///
     /// Format:
     /// ```text
     /// tools: shell, developer__shell
+    /// provider: anthropic
+    /// model: claude-sonnet-4-5
     /// ---
     /// BLOCK if ...
     /// ```
@@ -132,6 +164,8 @@ impl AdversaryInspector {
         if trimmed.is_empty() {
             return AdversaryConfig {
                 tools: DEFAULT_TOOLS.iter().map(|s| (*s).to_string()).collect(),
+                provider: None,
+                model: None,
                 rules: DEFAULT_RULES.to_string(),
             };
         }
@@ -141,6 +175,9 @@ impl AdversaryInspector {
             let rules = rest.trim();
 
             let mut tools: Option<Vec<String>> = None;
+            let mut provider = None;
+            let mut model = None;
+            let setting = |value: &str| Some(value.trim().to_string()).filter(|v| !v.is_empty());
             for line in frontmatter.lines() {
                 let line = line.trim();
                 if let Some(value) = line.strip_prefix("tools:") {
@@ -151,6 +188,10 @@ impl AdversaryInspector {
                             .filter(|t| !t.is_empty())
                             .collect(),
                     );
+                } else if let Some(value) = line.strip_prefix("provider:") {
+                    provider = setting(value);
+                } else if let Some(value) = line.strip_prefix("model:") {
+                    model = setting(value);
                 }
             }
 
@@ -163,12 +204,16 @@ impl AdversaryInspector {
             AdversaryConfig {
                 tools: tools
                     .unwrap_or_else(|| DEFAULT_TOOLS.iter().map(|s| (*s).to_string()).collect()),
+                provider,
+                model,
                 rules,
             }
         } else {
             // No frontmatter — entire content is rules
             AdversaryConfig {
                 tools: DEFAULT_TOOLS.iter().map(|s| (*s).to_string()).collect(),
+                provider: None,
+                model: None,
                 rules: trimmed.to_string(),
             }
         }
@@ -246,18 +291,64 @@ impl AdversaryInspector {
         "(unknown)".to_string()
     }
 
+    /// The provider and model that review tool calls: the `provider:` and `model:` lines of
+    /// adversary.md when set, otherwise the session's own. `None` when the session has none.
+    async fn reviewer(
+        &self,
+        session_id: &str,
+        config: &AdversaryConfig,
+    ) -> Result<Option<(Arc<dyn Provider>, ModelConfig)>> {
+        if let Some(provider_name) = &config.provider {
+            let provider_error = setting_error("provider", provider_name);
+            let entry = crate::providers::get_from_registry(provider_name)
+                .await
+                .map_err(&provider_error)?;
+            let provider = self
+                .providers
+                .shared(provider_name, &entry)
+                .await
+                .map_err(&provider_error)?;
+            let model_config = match &config.model {
+                Some(model) => model_config_from_user_config(provider_name, model)
+                    .map_err(setting_error("model", model))?,
+                None => {
+                    let default_model = &entry.metadata().default_model;
+                    if default_model.is_empty() {
+                        return Err(provider_error(anyhow::anyhow!(
+                            "the provider has no default model, add a `model:` line"
+                        ))
+                        .into());
+                    }
+                    model_config_from_user_config(provider_name, default_model)
+                        .map_err(&provider_error)?
+                }
+            };
+            return Ok(Some((provider, model_config)));
+        }
+
+        let Ok(session) = self.session_manager.get_session(session_id, false).await else {
+            return Ok(None);
+        };
+        let Ok(provider) = self.providers.provider_for(&session).await else {
+            return Ok(None);
+        };
+        let model_config = match &config.model {
+            Some(model) => model_config_from_user_config(&provider_name_for(&session)?, model)
+                .map_err(setting_error("model", model))?,
+            None => model_config_for(&session)?,
+        };
+        Ok(Some((provider, model_config)))
+    }
+
     async fn consult_llm(
         &self,
         session_id: &str,
         tool_description: &str,
         original_task: &str,
         recent_messages: &[String],
-        rules: &str,
+        config: &AdversaryConfig,
     ) -> Result<(bool, String)> {
-        let Ok(session) = self.session_manager.get_session(session_id, false).await else {
-            return Ok((true, "No provider available".to_string()));
-        };
-        let Ok(provider) = self.providers.provider_for(&session).await else {
+        let Some((provider, model_config)) = self.reviewer(session_id, config).await? else {
             return Ok((true, "No provider available".to_string()));
         };
 
@@ -283,7 +374,7 @@ impl AdversaryInspector {
              {}\n\n\
              Respond with a single word on the first line: ALLOW or BLOCK\n\
              Then on the next line, a brief reason.",
-            original_task, history_section, tool_description, rules
+            original_task, history_section, tool_description, config.rules
         );
 
         let system_prompt = "You are an adversarial security reviewer, protecting the user \
@@ -299,7 +390,6 @@ impl AdversaryInspector {
         )];
         let conversation = Conversation::new_unvalidated(check_messages);
 
-        let model_config = crate::agents::provider_manager::model_config_for(&session)?;
         let (response, _usage) = crate::session_context::with_session_id(
             Some(session_id.to_string()),
             provider.complete(&model_config, system_prompt, conversation.messages(), &[]),
@@ -401,7 +491,7 @@ impl ToolInspector for AdversaryInspector {
                     &tool_description,
                     &original_task,
                     &recent_messages,
-                    &config.rules,
+                    config,
                 )
                 .await
             {
@@ -439,6 +529,27 @@ impl ToolInspector for AdversaryInspector {
                         action: InspectionAction::Deny,
                         reason: format!("🛡️ Adversary blocked: {}", reason),
                         confidence: 1.0,
+                        inspector_name: self.name().to_string(),
+                        finding_id: None,
+                    });
+                }
+                Err(e) if e.is::<ReviewerSettingError>() => {
+                    tracing::warn!(
+                        security.event_type = "adversary_detection",
+                        security.action = "ALERT",
+                        security.confidence = 0.0_f32,
+                        security.explanation = %e,
+                        tool.name = %tool_call_name,
+                        tool.request_id = %request.id,
+                        "adversary review: settings error"
+                    );
+                    results.push(InspectionResult {
+                        tool_request_id: request.id.clone(),
+                        action: InspectionAction::RequireApproval(Some(format!(
+                            "🛡️ Adversary review did not run: {e}"
+                        ))),
+                        reason: format!("Adversary settings error: {e}"),
+                        confidence: 0.0,
                         inspector_name: self.name().to_string(),
                         finding_id: None,
                     });
@@ -481,7 +592,28 @@ mod tests {
         let content = "tools: shell, developer__shell\n---\nBLOCK bad stuff";
         let config = AdversaryInspector::parse_adversary_md(content);
         assert_eq!(config.tools, vec!["shell", "developer__shell"]);
+        assert_eq!(config.provider, None);
+        assert_eq!(config.model, None);
         assert_eq!(config.rules, "BLOCK bad stuff");
+    }
+
+    #[test]
+    fn test_parse_provider_and_model_frontmatter() {
+        let content =
+            "tools: shell\nprovider: anthropic\nmodel:  claude-sonnet-4-5 \n---\nBLOCK bad stuff";
+        let config = AdversaryInspector::parse_adversary_md(content);
+        assert_eq!(config.tools, vec!["shell"]);
+        assert_eq!(config.provider.as_deref(), Some("anthropic"));
+        assert_eq!(config.model.as_deref(), Some("claude-sonnet-4-5"));
+        assert_eq!(config.rules, "BLOCK bad stuff");
+    }
+
+    #[test]
+    fn test_parse_empty_provider_and_model_are_unset() {
+        let content = "provider:\nmodel:   \n---\nBLOCK bad stuff";
+        let config = AdversaryInspector::parse_adversary_md(content);
+        assert_eq!(config.provider, None);
+        assert_eq!(config.model, None);
     }
 
     #[test]
@@ -511,6 +643,8 @@ mod tests {
     fn test_should_review_matches() {
         let config = AdversaryConfig {
             tools: vec!["shell".to_string()],
+            provider: None,
+            model: None,
             rules: String::new(),
         };
         let request = ToolRequest {
@@ -528,6 +662,8 @@ mod tests {
     fn test_should_review_skips_non_matching() {
         let config = AdversaryConfig {
             tools: vec!["shell".to_string()],
+            provider: None,
+            model: None,
             rules: String::new(),
         };
         let request = ToolRequest {
