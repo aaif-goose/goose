@@ -20,8 +20,7 @@ use crate::formats::openai_responses::{
 use crate::http_status::{extract_request_id, read_json_response};
 use crate::images::ImageFormat;
 use crate::openai_compatible::{
-    annotate_request_id, handle_response_openai_compat, handle_status, stream_openai_compat,
-    stream_responses_compat,
+    annotate_request_id, handle_status, stream_openai_compat, stream_responses_compat,
 };
 use crate::request_log::{start_log, LoggerHandleExt};
 use crate::thinking::ThinkingEffort;
@@ -736,7 +735,7 @@ impl OpenAiProvider {
         }
     }
 
-    async fn fetch_models_from_api(&self) -> Result<Vec<String>, ProviderError> {
+    async fn fetch_models_from_api(&self) -> Result<Vec<serde_json::Value>, ProviderError> {
         let models_path =
             Self::map_base_path(&self.base_path, "models", OPEN_AI_DEFAULT_MODELS_PATH);
         let response = self.api_client.request(&models_path).response_get().await?;
@@ -763,66 +762,99 @@ impl OpenAiProvider {
             return Err(ProviderError::Authentication(msg.to_string()));
         }
 
-        parse_model_ids(&json)
+        let models = model_entries(json)?;
+        if let Ok(mut cache) = self.n_ctx_cache.lock() {
+            for model in &models {
+                if let (Some(id), Some(limit)) =
+                    (model["id"].as_str(), discovered_context_limit(model))
+                {
+                    cache.insert(id.to_owned(), CachedContextLimit::Success(Some(limit)));
+                }
+            }
+        }
+        Ok(models)
+    }
+
+    async fn model_ids(
+        &self,
+        include: impl Fn(&str, &serde_json::Value) -> bool,
+    ) -> Result<Vec<String>, ProviderError> {
+        if self.dynamic_models == Some(false) {
+            return Ok(self.fallback_model_names());
+        }
+        let models = self.fetch_models_from_api().await?;
+        let mut ids: Vec<_> = models
+            .iter()
+            .filter_map(|model| {
+                let id = model["id"].as_str()?;
+                include(id, model).then(|| id.to_owned())
+            })
+            .collect();
+        ids.sort();
+        Ok(ids)
+    }
+
+    fn model_info(&self, names: &[String]) -> Vec<ModelInfo> {
+        let mut models = crate::base::merge_configured_model_info(
+            self.catalog_provider_id(),
+            names,
+            self.configured_models(),
+        );
+        let Ok(cache) = self.n_ctx_cache.lock() else {
+            return models;
+        };
+        for model in &mut models {
+            if self.declared_model(&model.name).is_some()
+                && model.context_limit.is_some_and(|limit| limit > 0)
+            {
+                continue;
+            }
+            if let Some(CachedContextLimit::Success(Some(limit))) = cache.get(&model.name) {
+                model.context_limit = Some(*limit);
+            }
+        }
+        models
     }
 
     async fn fetch_n_ctx_from_api(&self, model_name: &str) -> Result<Option<usize>, ProviderError> {
-        let models_path =
-            Self::map_base_path(&self.base_path, "models", OPEN_AI_DEFAULT_MODELS_PATH);
-        let response = self.api_client.request(&models_path).response_get().await?;
-        if response.status() == StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-        let json = handle_response_openai_compat(response).await.map_err(|error| {
-            if matches!(&error, ProviderError::RequestFailed(message) if message.contains("not valid JSON")) {
-                ProviderError::EndpointNotFound(error.to_string())
-            } else {
-                error
-            }
-        })?;
-        Ok(parse_n_ctx_from_models(&json, model_name))
+        let models = self.fetch_models_from_api().await?;
+        Ok(parse_n_ctx_from_models(&models, model_name))
     }
 }
 
-fn parse_model_ids(json: &serde_json::Value) -> Result<Vec<String>, ProviderError> {
-    let models = json
-        .get("data")
-        .and_then(|value| value.as_array())
-        .or_else(|| json.as_array())
-        .ok_or_else(|| {
-            ProviderError::RequestFailed("Missing models array in JSON response".into())
-        })?;
-    let mut model_ids: Vec<String> = models
-        .iter()
-        .filter_map(|m| m.get("id").and_then(|v| v.as_str()).map(str::to_string))
-        .collect();
-    model_ids.sort();
-    Ok(model_ids)
+// Plain OpenAI-compatible listings only promise IDs. Missing fields are not negative evidence.
+fn advertises(values: &serde_json::Value, capability: &str) -> bool {
+    values
+        .as_array()
+        .is_none_or(|items| items.iter().any(|item| item == capability))
 }
 
-fn parse_n_ctx_from_models(json: &serde_json::Value, model_name: &str) -> Option<usize> {
-    let data = json.get("data")?.as_array()?;
-
-    let n_ctx = |entry: &serde_json::Value| -> Option<usize> {
-        entry
-            .get("meta")?
-            .get("n_ctx")?
-            .as_u64()
-            .map(|v| v as usize)
-    };
-
-    if let Some(entry) = data
-        .iter()
-        .find(|e| e.get("id").and_then(|v| v.as_str()) == Some(model_name))
-    {
-        return n_ctx(entry);
+fn model_entries(mut json: serde_json::Value) -> Result<Vec<serde_json::Value>, ProviderError> {
+    if let Some(data) = json.get_mut("data") {
+        json = data.take();
     }
+    match json {
+        serde_json::Value::Array(models) => Ok(models),
+        _ => Err(ProviderError::RequestFailed(
+            "Missing models array in JSON response".into(),
+        )),
+    }
+}
 
-    // For single-model servers without --alias, llama.cpp reports the loaded model
-    // file path as id rather than the client's alias, so no entry matches above.
-    // Fall back to the sole entry's n_ctx.
-    match data.as_slice() {
-        [only] => n_ctx(only),
+fn discovered_context_limit(model: &serde_json::Value) -> Option<usize> {
+    [&model["meta"]["n_ctx"], &model["context_length"]]
+        .into_iter()
+        .filter_map(|value| usize::try_from(value.as_u64()?).ok())
+        .find(|limit| *limit > 0)
+}
+
+fn parse_n_ctx_from_models(models: &[serde_json::Value], model_name: &str) -> Option<usize> {
+    if let Some(entry) = models.iter().find(|entry| entry["id"] == model_name) {
+        return discovered_context_limit(entry);
+    }
+    // llama.cpp can advertise a file path instead of the requested alias.
+    match models {
+        [only] => usize::try_from(only["meta"]["n_ctx"].as_u64()?).ok(),
         _ => None,
     }
 }
@@ -945,19 +977,41 @@ impl Provider for OpenAiProvider {
     }
 
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        if self.dynamic_models == Some(false) {
-            return Ok(self.fallback_model_names());
-        }
-        self.fetch_models_from_api().await
+        self.model_ids(|_, _| true).await
+    }
+
+    async fn fetch_recommended_models(&self, toolshim: bool) -> Result<Vec<String>, ProviderError> {
+        let candidates = self
+            .model_ids(|id, model| {
+                let endpoint = if self.should_use_responses_api_for_provider(id) {
+                    "responses"
+                } else {
+                    "chat.completions"
+                };
+                advertises(&model["supported_api_endpoints"], endpoint)
+                    && advertises(&model["architecture"]["input_modalities"], "text")
+                    && (toolshim || advertises(&model["supported_parameters"], "tools"))
+            })
+            .await?;
+        crate::base::recommended_model_ids(
+            self.catalog_provider_id(),
+            candidates,
+            self.skip_canonical_filtering(),
+            toolshim,
+        )
     }
 
     async fn fetch_supported_model_info(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         let names = self.fetch_supported_models().await?;
-        Ok(crate::base::merge_configured_model_info(
-            self.catalog_provider_id(),
-            &names,
-            self.custom_models.as_deref().unwrap_or_default(),
-        ))
+        Ok(self.model_info(&names))
+    }
+
+    async fn fetch_recommended_model_info(
+        &self,
+        toolshim: bool,
+    ) -> Result<Vec<ModelInfo>, ProviderError> {
+        let names = self.fetch_recommended_models(toolshim).await?;
+        Ok(self.model_info(&names))
     }
 
     async fn stream(
@@ -1462,33 +1516,52 @@ mod tests {
     }
 
     #[test]
-    fn parse_model_ids_accepts_openai_response() {
-        let response = json!({"data": [{"id": "model-b"}, {"id": "model-a"}]});
-
-        assert_eq!(parse_model_ids(&response).unwrap(), ["model-a", "model-b"]);
+    fn model_entries_accepts_bare_arrays() {
+        let models = model_entries(json!([{"id":"model-a", "type":"chat"}])).unwrap();
+        assert_eq!(models[0]["id"], "model-a");
     }
 
-    #[test]
-    fn parse_model_ids_accepts_together_response() {
-        let response = json!([
-            {"id": "meta-llama/Llama-3.3-70B-Instruct-Turbo", "type": "chat"},
-            {"id": "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8", "type": "code"}
-        ]);
-
+    #[tokio::test]
+    async fn discovery_only_filters_recommendations_using_advertised_capabilities() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let response = json!({"data": [
+            {"id": "plain"},
+            {"id": "embed", "supported_api_endpoints": ["embeddings"]},
+            {"id": "audio", "architecture": {"input_modalities": ["audio"]}},
+            {"id": "no-tools", "supported_parameters": ["stream"]},
+            {
+                "id": "chat",
+                "supported_api_endpoints": ["chat.completions"],
+                "supported_parameters": ["tools"],
+                "context_length": 64000
+            },
+            {"id": "gpt-5", "supported_api_endpoints": ["responses"]}
+        ]});
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .expect(3)
+            .mount(&server)
+            .await;
+        let provider =
+            make_provider_with_custom_models(&server.uri(), "v1/chat/completions", vec![]);
         assert_eq!(
-            parse_model_ids(&response).unwrap(),
-            [
-                "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8",
-                "meta-llama/Llama-3.3-70B-Instruct-Turbo"
-            ]
+            provider.fetch_supported_models().await.unwrap(),
+            ["audio", "chat", "embed", "gpt-5", "no-tools", "plain"]
         );
-    }
-
-    #[test]
-    fn parse_model_ids_rejects_unknown_response() {
-        let response = json!({"models": []});
-
-        assert!(parse_model_ids(&response).is_err());
+        assert_eq!(
+            provider.fetch_recommended_models(false).await.unwrap(),
+            ["chat", "gpt-5", "plain"]
+        );
+        let models = provider.fetch_recommended_model_info(true).await.unwrap();
+        assert_eq!(
+            models.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+            ["chat", "gpt-5", "no-tools", "plain"]
+        );
+        assert_eq!(models[0].context_limit, Some(64000));
+        assert_eq!(provider.get_context_limit("chat", None).await, 64000);
     }
 
     #[test]
@@ -1648,7 +1721,10 @@ mod tests {
                 { "id": "/models/qwen3.gguf", "meta": { "n_ctx": 32768 } }
             ]
         });
-        assert_eq!(parse_n_ctx_from_models(&body, "qwen3"), Some(32768));
+        assert_eq!(
+            parse_n_ctx_from_models(&model_entries(body).unwrap(), "qwen3"),
+            Some(32768)
+        );
     }
 
     #[test]
@@ -1659,7 +1735,10 @@ mod tests {
                 { "id": "model-b", "meta": { "n_ctx": 8192 } }
             ]
         });
-        assert_eq!(parse_n_ctx_from_models(&body, "model-c"), None);
+        assert_eq!(
+            parse_n_ctx_from_models(&model_entries(body).unwrap(), "model-c"),
+            None
+        );
     }
 
     #[test]

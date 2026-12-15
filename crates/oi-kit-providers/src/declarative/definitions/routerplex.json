@@ -5,7 +5,7 @@
   "description": "Hosted gateway for Claude, GPT, Gemini, DeepSeek, Kimi, GLM and other models through one OpenAI-compatible API, billed from a prepaid balance at vendor list price with per-key USD budgets",
   "api_key_env": "ROUTERPLEX_API_KEY",
   "base_url": "https://api.routerplex.com/v1",
-  "dynamic_models": false,
+  "dynamic_models": true,
   "supports_streaming": true,
   "model_doc_link": "https://routerplex.com/api/models",
   "setup_steps": [

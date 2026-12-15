@@ -440,6 +440,49 @@ pub fn resolve_model_inventory<T>(
     })
 }
 
+/// Apply catalog eligibility and ordering after provider-specific discovery filtering.
+pub fn recommended_model_ids(
+    provider_name: &str,
+    mut all_models: Vec<String>,
+    skip_canonical_filtering: bool,
+    toolshim: bool,
+) -> Result<Vec<String>, ProviderError> {
+    if skip_canonical_filtering {
+        all_models.retain(|model| is_chat_recommendation(provider_name, model, None, toolshim));
+        return Ok(all_models);
+    }
+
+    let registry = CanonicalModelRegistry::bundled().map_err(|e| {
+        ProviderError::ExecutionError(format!("Failed to load canonical registry: {}", e))
+    })?;
+
+    let mut models_with_dates: Vec<(String, Option<String>)> = all_models
+        .into_iter()
+        .filter_map(|model| {
+            let canonical_model = map_to_canonical_model(provider_name, &model, &registry)
+                .and_then(|canonical_id| {
+                    let (provider, model_name) = canonical_id.split_once('/')?;
+                    registry.get(provider, model_name)
+                });
+            is_chat_recommendation(provider_name, &model, canonical_model, toolshim)
+                .then(|| (model, canonical_model.and_then(|m| m.release_date.clone())))
+        })
+        .collect();
+
+    // Sort by release date (most recent first), then alphabetically for models without dates
+    models_with_dates.sort_by(|a, b| match (&a.1, &b.1) {
+        (Some(date_a), Some(date_b)) => date_b.cmp(date_a),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => a.0.cmp(&b.0),
+    });
+
+    Ok(models_with_dates
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect())
+}
+
 /// Keep authentication errors visible rather than treating them as unsupported discovery.
 pub fn with_catalog_fallback<T>(
     discovered: Result<Vec<T>, ProviderError>,
@@ -659,43 +702,12 @@ pub trait Provider: MaybeSend + MaybeSync {
     /// When `toolshim` is true, models that lack native tool-call support are
     /// retained because the toolshim layer emulates tool calling.
     async fn fetch_recommended_models(&self, toolshim: bool) -> Result<Vec<String>, ProviderError> {
-        let mut all_models = self.fetch_supported_models().await?;
-        let provider_name = self.catalog_provider_id();
-
-        if self.skip_canonical_filtering() {
-            all_models.retain(|model| is_chat_recommendation(provider_name, model, None, toolshim));
-            return Ok(all_models);
-        }
-
-        let registry = CanonicalModelRegistry::bundled().map_err(|e| {
-            ProviderError::ExecutionError(format!("Failed to load canonical registry: {}", e))
-        })?;
-
-        let mut models_with_dates: Vec<(String, Option<String>)> = all_models
-            .into_iter()
-            .filter_map(|model| {
-                let canonical_model = map_to_canonical_model(provider_name, &model, &registry)
-                    .and_then(|canonical_id| {
-                        let (provider, model_name) = canonical_id.split_once('/')?;
-                        registry.get(provider, model_name)
-                    });
-                is_chat_recommendation(provider_name, &model, canonical_model, toolshim)
-                    .then(|| (model, canonical_model.and_then(|m| m.release_date.clone())))
-            })
-            .collect();
-
-        // Sort by release date (most recent first), then alphabetically for models without dates
-        models_with_dates.sort_by(|a, b| match (&a.1, &b.1) {
-            (Some(date_a), Some(date_b)) => date_b.cmp(date_a),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => a.0.cmp(&b.0),
-        });
-
-        Ok(models_with_dates
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect())
+        recommended_model_ids(
+            self.catalog_provider_id(),
+            self.fetch_supported_models().await?,
+            self.skip_canonical_filtering(),
+            toolshim,
+        )
     }
 
     async fn fetch_recommended_model_info(

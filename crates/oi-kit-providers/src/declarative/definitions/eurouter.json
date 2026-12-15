@@ -9,7 +9,7 @@
     "http-referer": "https://goose-docs.ai",
     "x-eurouter-title": "goose"
   },
-  "dynamic_models": false,
+  "dynamic_models": true,
   "supports_streaming": true,
   "preserves_thinking": true,
   "model_doc_link": "https://www.eurouter.ai/models",
