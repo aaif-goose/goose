@@ -470,9 +470,6 @@ pub fn to_bedrock_json(value: &Value) -> Document {
     }
 }
 
-/// Bedrock accepts only alphanumerics, single spaces, hyphens, parentheses and
-/// square brackets in a document name (at most 200 characters), so map every
-/// other character to a hyphen and collapse whitespace.
 fn bedrock_document_name(raw: &str) -> String {
     let mut name = String::with_capacity(raw.len());
     for c in raw.chars() {
@@ -1083,7 +1080,6 @@ mod tests {
 
     #[test]
     fn test_to_bedrock_tool_result_document_name_uses_allowed_characters() -> Result<()> {
-        // Bedrock rejects the names main builds for these files with a ValidationException.
         for (uri, expected) in [
             (
                 "file:///work/my%20notes.md",
