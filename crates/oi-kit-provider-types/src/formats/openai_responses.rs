@@ -548,6 +548,12 @@ fn add_message_items(
     supports_vision: bool,
     current_model: &str,
 ) {
+    let answered_tool_ids: HashSet<&str> = messages
+        .iter()
+        .filter(|m| m.is_agent_visible())
+        .flat_map(Message::get_tool_response_ids)
+        .collect();
+
     for message in messages.iter().filter(|m| m.is_agent_visible()) {
         let role = match message.role {
             Role::User => "user",
@@ -612,11 +618,20 @@ fn add_message_items(
                             }));
                         }
                         Err(e) => {
-                            input_items.push(json!({
-                                "type": "function_call_output",
-                                "call_id": request.id,
-                                "output": format!("Error: {}", e.message)
-                            }));
+                            if answered_tool_ids.contains(request.id.as_str()) {
+                                input_items.push(json!({
+                                    "type": "function_call",
+                                    "call_id": request.id,
+                                    "name": "unparseable_tool_call",
+                                    "arguments": "{}"
+                                }));
+                            } else {
+                                input_items.push(json!({
+                                    "type": "function_call_output",
+                                    "call_id": request.id,
+                                    "output": format!("Error: {}", e.message)
+                                }));
+                            }
                         }
                     }
                 }
@@ -3704,6 +3719,33 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("invalid arguments"));
+    }
+
+    #[test]
+    fn test_tool_request_error_with_response_emits_single_pair() {
+        use rmcp::model::CallToolResult;
+
+        let msg = "invalid arguments";
+        let err = ErrorData::new(ErrorCode::INVALID_PARAMS, msg, None);
+        let err_text = ContentBlock::text("parse error");
+        let err_result = CallToolResult::error(vec![err_text]);
+        let messages = vec![
+            Message::assistant().with_tool_request("call_err1", Err(err)),
+            Message::user().with_tool_response("call_err1", Ok(err_result)),
+        ];
+
+        let model_config = ModelConfig::new("gpt-5.5");
+        let result = create_responses_request(&model_config, "", &messages, &[]).unwrap();
+        let input = result["input"].as_array().unwrap();
+
+        assert_eq!(input.len(), 2);
+        assert_eq!(input[0]["type"], "function_call");
+        assert_eq!(input[0]["call_id"], "call_err1");
+        assert_eq!(input[0]["name"], "unparseable_tool_call");
+        assert_eq!(input[0]["arguments"], "{}");
+        assert_eq!(input[1]["type"], "function_call_output");
+        assert_eq!(input[1]["call_id"], "call_err1");
+        assert_eq!(input[1]["output"], "parse error");
     }
 
     #[tokio::test]
