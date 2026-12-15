@@ -3893,6 +3893,9 @@
   "settings.help.title": {
     "defaultMessage": "Aide et commentaires"
   },
+  "settings.language.catalan": {
+    "defaultMessage": "Catalan"
+  },
   "settings.language.description": {
     "defaultMessage": "Choisissez la langue d'affichage de goose"
   },

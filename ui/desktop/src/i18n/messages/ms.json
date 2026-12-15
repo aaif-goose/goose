@@ -3893,6 +3893,9 @@
   "settings.help.title": {
     "defaultMessage": "Bantuan & maklum balas"
   },
+  "settings.language.catalan": {
+    "defaultMessage": "Bahasa Catalonia"
+  },
   "settings.language.description": {
     "defaultMessage": "Pilih bahasa paparan untuk goose"
   },

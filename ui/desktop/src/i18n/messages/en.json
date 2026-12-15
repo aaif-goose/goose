@@ -4088,6 +4088,9 @@
   "settings.help.title": {
     "defaultMessage": "Help & feedback"
   },
+  "settings.language.catalan": {
+    "defaultMessage": "Catalan"
+  },
   "settings.language.description": {
     "defaultMessage": "Choose the display language for goose"
   },

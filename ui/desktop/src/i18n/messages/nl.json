@@ -4088,6 +4088,9 @@
   "settings.help.title": {
     "defaultMessage": "Hulp en feedback"
   },
+  "settings.language.catalan": {
+    "defaultMessage": "Catalaans"
+  },
   "settings.language.description": {
     "defaultMessage": "Kies in welke taal goose je dingen laat zien"
   },

@@ -14,6 +14,13 @@ const labelsByLocale: Record<string, ExternalLinkLabels> = {
     open: 'Open',
     cancel: 'Cancel',
   },
+  ca: {
+    title: "Obre l'enllaç extern",
+    message: "Vols obrir l'enllaç {protocol}?",
+    detail: "S'obrirà: {href}",
+    open: 'Obre',
+    cancel: 'Cancel·la',
+  },
   de: {
     title: 'Externen Link öffnen',
     message: '{protocol}-Link öffnen?',

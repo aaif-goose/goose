@@ -3893,6 +3893,9 @@
   "settings.help.title": {
     "defaultMessage": "Trợ giúp & phản hồi"
   },
+  "settings.language.catalan": {
+    "defaultMessage": "Tiếng Catalan"
+  },
   "settings.language.description": {
     "defaultMessage": "Chọn ngôn ngữ hiển thị cho goose"
   },

@@ -1,0 +1,4784 @@
+{
+  "acpReadinessPanel.adapterFound": {
+    "defaultMessage": "S'ha trobat l'adaptador ACP"
+  },
+  "acpReadinessPanel.adapterNotFound": {
+    "defaultMessage": "No s'ha trobat l'adaptador ACP"
+  },
+  "acpReadinessPanel.authenticationHelp": {
+    "defaultMessage": "Inicia la sessió amb la CLI del proveïdor i torna-ho a comprovar."
+  },
+  "acpReadinessPanel.checkAgain": {
+    "defaultMessage": "Torna-ho a comprovar"
+  },
+  "acpReadinessPanel.checking": {
+    "defaultMessage": "S'està comprovant..."
+  },
+  "acpReadinessPanel.connected": {
+    "defaultMessage": "Connectat correctament"
+  },
+  "acpReadinessPanel.connectionNotChecked": {
+    "defaultMessage": "Comprova la connexió del teu compte abans de continuar."
+  },
+  "announcementModal.gotIt": {
+    "defaultMessage": "Entesos!"
+  },
+  "appLayout.collapseNavigation": {
+    "defaultMessage": "Replega la navegació"
+  },
+  "appLayout.openNavigation": {
+    "defaultMessage": "Obre la navegació"
+  },
+  "appsView.customApp": {
+    "defaultMessage": "App personalitzada"
+  },
+  "appsView.deleteApp": {
+    "defaultMessage": "Suprimeix l'app"
+  },
+  "appsView.deleteConfirm": {
+    "defaultMessage": "Vols suprimir \"{name}\"? Aquesta acció no es pot desfer."
+  },
+  "appsView.description": {
+    "defaultMessage": "Aplicacions dels teus servidors MCP i apps creades pel mateix goose. Pots demanar-li que creï apps noves des de la interfície de xat i apareixeran aquí."
+  },
+  "appsView.errorLoading": {
+    "defaultMessage": "Error en carregar les apps: {error}"
+  },
+  "appsView.errorPrefix": {
+    "defaultMessage": "Error: {error}"
+  },
+  "appsView.importApp": {
+    "defaultMessage": "Importa una app"
+  },
+  "appsView.launch": {
+    "defaultMessage": "Obre"
+  },
+  "appsView.loading": {
+    "defaultMessage": "S'estan carregant les apps..."
+  },
+  "appsView.noAppsDescription": {
+    "defaultMessage": "Obre un xat i demana a goose l'app que vols tenir. Te la pot crear i apareixerà aquí. O, si algú ha compartit una app, la pots importar amb el botó de dalt."
+  },
+  "appsView.noAppsTitle": {
+    "defaultMessage": "No hi ha cap app disponible"
+  },
+  "appsView.retiredChatApp": {
+    "defaultMessage": "App de xat retirada"
+  },
+  "appsView.retiredChatAppDetail": {
+    "defaultMessage": "Hem retirat aquesta funció perquè el mostreig MCP ja no és compatible."
+  },
+  "appsView.retry": {
+    "defaultMessage": "Torna-ho a provar"
+  },
+  "appsView.title": {
+    "defaultMessage": "Apps"
+  },
+  "authSettings.activeProviderWarning": {
+    "defaultMessage": "Aquest és el proveïdor actiu. Les sol·licituds noves poden fallar fins que configuris una altra credencial."
+  },
+  "authSettings.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "authSettings.delete": {
+    "defaultMessage": "Suprimeix"
+  },
+  "authSettings.deleteCredential": {
+    "defaultMessage": "Suprimeix la credencial"
+  },
+  "authSettings.deleteMessage": {
+    "defaultMessage": "Vols suprimir la credencial {name} de {provider}?"
+  },
+  "authSettings.deleteTitle": {
+    "defaultMessage": "Suprimeix la credencial"
+  },
+  "authSettings.deleted": {
+    "defaultMessage": "S'ha suprimit la credencial"
+  },
+  "authSettings.description": {
+    "defaultMessage": "Gestiona les credencials dels proveïdors que goose desa localment."
+  },
+  "authSettings.empty": {
+    "defaultMessage": "No s'ha trobat cap credencial de proveïdor desada localment."
+  },
+  "authSettings.expiresAt": {
+    "defaultMessage": "Caduca el {date}"
+  },
+  "authSettings.failedToConfigure": {
+    "defaultMessage": "No s'ha pogut configurar la credencial: {error}"
+  },
+  "authSettings.failedToDelete": {
+    "defaultMessage": "No s'ha pogut suprimir la credencial: {error}"
+  },
+  "authSettings.failedToLoad": {
+    "defaultMessage": "No s'han pogut carregar les credencials dels proveïdors"
+  },
+  "authSettings.loading": {
+    "defaultMessage": "S'estan carregant les credencials..."
+  },
+  "authSettings.reauthorize": {
+    "defaultMessage": "Torna a autoritzar"
+  },
+  "authSettings.signIn": {
+    "defaultMessage": "Inicia la sessió"
+  },
+  "authSettings.signedIn": {
+    "defaultMessage": "Credencial configurada"
+  },
+  "authSettings.storageProviderCache": {
+    "defaultMessage": "Memòria cau del proveïdor"
+  },
+  "authSettings.storageSecretStore": {
+    "defaultMessage": "Magatzem de secrets"
+  },
+  "authSettings.title": {
+    "defaultMessage": "Credencials dels proveïdors"
+  },
+  "backButton.back": {
+    "defaultMessage": "Enrere"
+  },
+  "baseChat.failedToLoadSession": {
+    "defaultMessage": "No s'ha pogut carregar la sessió"
+  },
+  "baseChat.goHome": {
+    "defaultMessage": "Ves a l'inici"
+  },
+  "baseChat.reconnecting": {
+    "defaultMessage": "S'ha perdut la connexió. S'està reconnectant…"
+  },
+  "baseChat.retry": {
+    "defaultMessage": "Torna-ho a provar"
+  },
+  "bottomMenuExtensionSelection.extensionUpdated": {
+    "defaultMessage": "Extensió actualitzada"
+  },
+  "bottomMenuExtensionSelection.extensionWillBeDisabled": {
+    "defaultMessage": "{name} es desactivarà als xats nous"
+  },
+  "bottomMenuExtensionSelection.extensionWillBeEnabled": {
+    "defaultMessage": "{name} s'activarà als xats nous"
+  },
+  "bottomMenuExtensionSelection.extensionsForNewChats": {
+    "defaultMessage": "Extensions per als xats nous"
+  },
+  "bottomMenuExtensionSelection.extensionsForThisSession": {
+    "defaultMessage": "Extensions per a aquesta sessió de xat"
+  },
+  "bottomMenuExtensionSelection.manageExtensions": {
+    "defaultMessage": "gestiona les extensions"
+  },
+  "bottomMenuExtensionSelection.noExtensionsAvailable": {
+    "defaultMessage": "no hi ha cap extensió disponible"
+  },
+  "bottomMenuExtensionSelection.noExtensionsFound": {
+    "defaultMessage": "no s'ha trobat cap extensió"
+  },
+  "bottomMenuExtensionSelection.searchExtensions": {
+    "defaultMessage": "cerca extensions..."
+  },
+  "cardButtons.configure": {
+    "defaultMessage": "Configura"
+  },
+  "cardButtons.launch": {
+    "defaultMessage": "Obre"
+  },
+  "chat.notification.taskComplete.body": {
+    "defaultMessage": "Fes clic aquí per tornar a posar el focus a Goose."
+  },
+  "chat.notification.taskComplete.title": {
+    "defaultMessage": "Goose ha acabat la tasca."
+  },
+  "chatInput.dictationError": {
+    "defaultMessage": "Error de dictat"
+  },
+  "chatInput.failedToReadImage": {
+    "defaultMessage": "No s'ha pogut llegir el fitxer d'imatge"
+  },
+  "chatInput.navigationShortcut": {
+    "defaultMessage": "{prefix}↑/{prefix}↓ per navegar pels missatges"
+  },
+  "chatInput.processingDroppedFiles": {
+    "defaultMessage": "S'estan processant els fitxers deixats anar..."
+  },
+  "chatInput.recording": {
+    "defaultMessage": "S'està enregistrant..."
+  },
+  "chatInput.removeFile": {
+    "defaultMessage": "Treu el fitxer"
+  },
+  "chatInput.removeImage": {
+    "defaultMessage": "Treu la imatge"
+  },
+  "chatInput.restartingSession": {
+    "defaultMessage": "S'està reiniciant la sessió..."
+  },
+  "chatInput.send": {
+    "defaultMessage": "Envia"
+  },
+  "chatInput.transcribing": {
+    "defaultMessage": "S'està transcrivint..."
+  },
+  "chatInput.typeMessage": {
+    "defaultMessage": "Escriu un missatge per enviar"
+  },
+  "chatInput.unknownType": {
+    "defaultMessage": "Tipus desconegut"
+  },
+  "chatInput.viewEditRecipe": {
+    "defaultMessage": "Mostra/edita la recepta"
+  },
+  "chatInput.waitingForCancellation": {
+    "defaultMessage": "S'està esperant que acabi la cancel·lació"
+  },
+  "chatInput.waitingForImages": {
+    "defaultMessage": "S'està esperant que es desin les imatges..."
+  },
+  "chatSettings.modeDescription": {
+    "defaultMessage": "Tria el mode predeterminat que Goose fa servir a les sessions noves. Les sessions existents mantenen el mode actual."
+  },
+  "chatSettings.modeTitle": {
+    "defaultMessage": "Mode predeterminat"
+  },
+  "chatSettings.responseStylesDescription": {
+    "defaultMessage": "Tria el format i l'estil que Goose ha de donar a les seves respostes"
+  },
+  "chatSettings.responseStylesTitle": {
+    "defaultMessage": "Estils de resposta"
+  },
+  "configSettings.configReset": {
+    "defaultMessage": "Configuració restablerta"
+  },
+  "configSettings.configResetMsg": {
+    "defaultMessage": "S'han revertit tots els canvis"
+  },
+  "configSettings.configUpdated": {
+    "defaultMessage": "Configuració actualitzada"
+  },
+  "configSettings.configUpdatedMsg": {
+    "defaultMessage": "S'ha desat \"{name}\" correctament"
+  },
+  "configSettings.configurationEditor": {
+    "defaultMessage": "Editor de configuració"
+  },
+  "configSettings.description": {
+    "defaultMessage": "Edita la configuració de goose"
+  },
+  "configSettings.descriptionWithProvider": {
+    "defaultMessage": "Edita la configuració de goose (configuració actual de {provider})"
+  },
+  "configSettings.done": {
+    "defaultMessage": "Fet"
+  },
+  "configSettings.editConfiguration": {
+    "defaultMessage": "Edita la configuració"
+  },
+  "configSettings.enterValue": {
+    "defaultMessage": "Introdueix {name}"
+  },
+  "configSettings.noSettings": {
+    "defaultMessage": "No s'ha trobat cap paràmetre de configuració."
+  },
+  "configSettings.resetChanges": {
+    "defaultMessage": "Restableix els canvis"
+  },
+  "configSettings.saveFailed": {
+    "defaultMessage": "No s'ha pogut desar"
+  },
+  "configSettings.saveFailedMsg": {
+    "defaultMessage": "No s'ha pogut desar \"{name}\""
+  },
+  "configSettings.saving": {
+    "defaultMessage": "S'està desant..."
+  },
+  "configSettings.title": {
+    "defaultMessage": "Configuració"
+  },
+  "configureApproveMode.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "configureApproveMode.description": {
+    "defaultMessage": "L'aprovació es pot aplicar a totes les sol·licituds d'eines o determinar quines accions poden necessitar integració"
+  },
+  "configureApproveMode.manualApproval": {
+    "defaultMessage": "Aprovació manual"
+  },
+  "configureApproveMode.manualApprovalDescription": {
+    "defaultMessage": "Totes les eines, extensions i modificacions de fitxers requeriran l'aprovació d'una persona"
+  },
+  "configureApproveMode.save": {
+    "defaultMessage": "Desa"
+  },
+  "configureApproveMode.saving": {
+    "defaultMessage": "S'està desant..."
+  },
+  "configureApproveMode.smartApproval": {
+    "defaultMessage": "Aprovació intel·ligent"
+  },
+  "configureApproveMode.smartApprovalDescription": {
+    "defaultMessage": "Determina de manera intel·ligent quines accions necessiten aprovació segons el nivell de risc"
+  },
+  "configureApproveMode.title": {
+    "defaultMessage": "Configura el mode d'aprovació"
+  },
+  "confirmationModal.defaultCancel": {
+    "defaultMessage": "No"
+  },
+  "confirmationModal.defaultConfirm": {
+    "defaultMessage": "Sí"
+  },
+  "confirmationModal.processing": {
+    "defaultMessage": "S'està processant..."
+  },
+  "contextWindowIndicator.open": {
+    "defaultMessage": "{used} de {limit} tokens utilitzats. Mostra què hi ha a la finestra de context"
+  },
+  "contextXray.autoCompactionPending": {
+    "defaultMessage": "S'ha superat el llindar de compactació automàtica: la conversa es compacta abans d'enviar la sol·licitud següent."
+  },
+  "contextXray.category.additionalInstructions": {
+    "defaultMessage": "Instruccions i suggeriments"
+  },
+  "contextXray.category.compactionSummary": {
+    "defaultMessage": "Resum de compactació"
+  },
+  "contextXray.category.extensionInstructions": {
+    "defaultMessage": "Instruccions de les extensions"
+  },
+  "contextXray.category.messages": {
+    "defaultMessage": "Conversa"
+  },
+  "contextXray.category.systemPrompt": {
+    "defaultMessage": "Prompt del sistema"
+  },
+  "contextXray.category.toolDefinitions": {
+    "defaultMessage": "Definicions d'eines"
+  },
+  "contextXray.category.turnContext": {
+    "defaultMessage": "Context del torn"
+  },
+  "contextXray.compactNow": {
+    "defaultMessage": "Compacta ara"
+  },
+  "contextXray.free": {
+    "defaultMessage": "Lliure"
+  },
+  "contextXray.loadError": {
+    "defaultMessage": "No s'ha pogut carregar l'informe de context."
+  },
+  "contextXray.modelSummary": {
+    "defaultMessage": "{model} · finestra de context de {limit} tokens"
+  },
+  "contextXray.providerManagesContext": {
+    "defaultMessage": "{provider} manté el seu propi historial de conversa i només rep de goose l'últim prompt, de manera que no hi ha cap sol·licitud per desglossar."
+  },
+  "contextXray.refresh": {
+    "defaultMessage": "Actualitza"
+  },
+  "contextXray.retry": {
+    "defaultMessage": "Torna-ho a provar"
+  },
+  "contextXray.title": {
+    "defaultMessage": "Finestra de context"
+  },
+  "contextXray.tokenizerNote": {
+    "defaultMessage": "El recompte de tokens s'estima amb el tokenitzador o200k."
+  },
+  "contextXray.usage": {
+    "defaultMessage": "de {limit} tokens · {percent} de la finestra de context"
+  },
+  "conversationLimitsDropdown.conversationLimits": {
+    "defaultMessage": "Límits de conversa"
+  },
+  "conversationLimitsDropdown.maxTurns": {
+    "defaultMessage": "Torns màxims"
+  },
+  "conversationLimitsDropdown.maxTurnsDescription": {
+    "defaultMessage": "Torns màxims de l'agent abans que Goose demani la intervenció de l'usuari"
+  },
+  "costTracker.costUnavailable": {
+    "defaultMessage": "No hi ha dades de cost per a {model} ({inputTokens} tokens d'entrada, {outputTokens} de sortida)"
+  },
+  "costTracker.inputOutputTooltip": {
+    "defaultMessage": "Entrada: {inputTokens} tokens ({inputCost}) | Sortida: {outputTokens} tokens ({outputCost})"
+  },
+  "costTracker.pricingUnavailable": {
+    "defaultMessage": "No hi ha dades de preus per a {model}"
+  },
+  "costTracker.totalSessionCost": {
+    "defaultMessage": "Cost total de la sessió: {cost}"
+  },
+  "createEditRecipe.clickToGenerateDeeplink": {
+    "defaultMessage": "Fes clic per generar l'enllaç profund"
+  },
+  "createEditRecipe.close": {
+    "defaultMessage": "Tanca"
+  },
+  "createEditRecipe.copied": {
+    "defaultMessage": "Copiat!"
+  },
+  "createEditRecipe.copy": {
+    "defaultMessage": "Copia"
+  },
+  "createEditRecipe.copyLinkDescription": {
+    "defaultMessage": "Copia aquest enllaç per compartir-lo amb amics o enganxa'l directament a Chrome per obrir-lo"
+  },
+  "createEditRecipe.createRecipeTitle": {
+    "defaultMessage": "Crea una recepta"
+  },
+  "createEditRecipe.createSubtitle": {
+    "defaultMessage": "Crea una recepta nova per definir el comportament i les capacitats de l'agent en sessions de xat reutilitzables."
+  },
+  "createEditRecipe.editSubtitle": {
+    "defaultMessage": "Pots editar la recepta de sota per canviar el comportament de l'agent en una sessió nova."
+  },
+  "createEditRecipe.generatingDeeplink": {
+    "defaultMessage": "S'està generant l'enllaç profund..."
+  },
+  "createEditRecipe.learnMore": {
+    "defaultMessage": "Més informació"
+  },
+  "createEditRecipe.recipeSavedAndLaunchedMsg": {
+    "defaultMessage": "La recepta s'ha desat i obert correctament"
+  },
+  "createEditRecipe.recipeSavedMsg": {
+    "defaultMessage": "La recepta s'ha desat correctament"
+  },
+  "createEditRecipe.saveAndRunFailed": {
+    "defaultMessage": "No s'ha pogut desar i executar"
+  },
+  "createEditRecipe.saveAndRunFailedMsg": {
+    "defaultMessage": "No s'ha pogut desar i executar la recepta: {error}"
+  },
+  "createEditRecipe.saveAndRunRecipe": {
+    "defaultMessage": "Desa i executa la recepta"
+  },
+  "createEditRecipe.saveFailed": {
+    "defaultMessage": "No s'ha pogut desar"
+  },
+  "createEditRecipe.saveFailedMsg": {
+    "defaultMessage": "No s'ha pogut desar la recepta: {error}"
+  },
+  "createEditRecipe.saveRecipe": {
+    "defaultMessage": "Desa la recepta"
+  },
+  "createEditRecipe.saving": {
+    "defaultMessage": "S'està desant..."
+  },
+  "createEditRecipe.validationFailed": {
+    "defaultMessage": "La validació ha fallat"
+  },
+  "createEditRecipe.validationMsg": {
+    "defaultMessage": "Omple tots els camps obligatoris i assegura't que l'esquema JSON sigui vàlid."
+  },
+  "createEditRecipe.viewEditRecipeTitle": {
+    "defaultMessage": "Mostra/edita la recepta"
+  },
+  "createSubRecipeInline.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "createSubRecipeInline.closeModal": {
+    "defaultMessage": "Tanca la finestra de creació de subrecepta"
+  },
+  "createSubRecipeInline.createAndAdd": {
+    "defaultMessage": "Crea i afegeix la subrecepta"
+  },
+  "createSubRecipeInline.createdSuccess": {
+    "defaultMessage": "La subrecepta s'ha creat correctament"
+  },
+  "createSubRecipeInline.creating": {
+    "defaultMessage": "S'està creant..."
+  },
+  "createSubRecipeInline.duplicateName": {
+    "defaultMessage": "Nom duplicat"
+  },
+  "createSubRecipeInline.duplicateNameMsg": {
+    "defaultMessage": "Ja existeix una subrecepta anomenada \"{name}\". Fes servir un nom únic."
+  },
+  "createSubRecipeInline.instructionsLabel": {
+    "defaultMessage": "Instruccions"
+  },
+  "createSubRecipeInline.instructionsPlaceholder": {
+    "defaultMessage": "Instruccions per a la IA quan es cridi aquesta subrecepta..."
+  },
+  "createSubRecipeInline.nameHint": {
+    "defaultMessage": "Identificador únic que s'utilitza per generar el nom de l'eina"
+  },
+  "createSubRecipeInline.nameLabel": {
+    "defaultMessage": "Nom"
+  },
+  "createSubRecipeInline.namePlaceholder": {
+    "defaultMessage": "p. ex., security_scan"
+  },
+  "createSubRecipeInline.preconfiguredValues": {
+    "defaultMessage": "Valors preconfigurats"
+  },
+  "createSubRecipeInline.preconfiguredValuesHint": {
+    "defaultMessage": "Valors de paràmetres opcionals que sempre es passen a la subrecepta"
+  },
+  "createSubRecipeInline.recipeDescriptionLabel": {
+    "defaultMessage": "Descripció de la recepta"
+  },
+  "createSubRecipeInline.recipeDescriptionPlaceholder": {
+    "defaultMessage": "Què fa aquesta recepta quan s'executa"
+  },
+  "createSubRecipeInline.recipeTitleLabel": {
+    "defaultMessage": "Títol de la recepta"
+  },
+  "createSubRecipeInline.recipeTitlePlaceholder": {
+    "defaultMessage": "p. ex., Eina d'anàlisi de seguretat"
+  },
+  "createSubRecipeInline.saveFailed": {
+    "defaultMessage": "No s'ha pogut desar"
+  },
+  "createSubRecipeInline.saveFailedMsg": {
+    "defaultMessage": "No s'ha pogut desar la subrecepta: {error}"
+  },
+  "createSubRecipeInline.sequentialHint": {
+    "defaultMessage": "(Força l'execució seqüencial de diverses instàncies)"
+  },
+  "createSubRecipeInline.sequentialLabel": {
+    "defaultMessage": "Seqüencial quan es repeteix"
+  },
+  "createSubRecipeInline.subtitle": {
+    "defaultMessage": "Crea una recepta senzilla per fer-la servir com a eina invocable a la teva recepta principal"
+  },
+  "createSubRecipeInline.title": {
+    "defaultMessage": "Crea una subrecepta nova"
+  },
+  "createSubRecipeInline.toolDescriptionLabel": {
+    "defaultMessage": "Descripció de l'eina"
+  },
+  "createSubRecipeInline.toolDescriptionPlaceholder": {
+    "defaultMessage": "Descripció opcional que es mostra quan es crida com a eina"
+  },
+  "createSubRecipeInline.validationFailed": {
+    "defaultMessage": "La validació ha fallat"
+  },
+  "createSubRecipeInline.validationMsg": {
+    "defaultMessage": "El nom, el títol, la descripció de la recepta i les instruccions són obligatoris."
+  },
+  "creditsExhaustedNotification.addCredits": {
+    "defaultMessage": "Afegeix crèdits"
+  },
+  "creditsExhaustedNotification.insufficientCredits": {
+    "defaultMessage": "Crèdits insuficients"
+  },
+  "cronPicker.april": {
+    "defaultMessage": "Abril"
+  },
+  "cronPicker.at": {
+    "defaultMessage": "a les"
+  },
+  "cronPicker.atMinute": {
+    "defaultMessage": "al minut"
+  },
+  "cronPicker.atSecond": {
+    "defaultMessage": "al segon"
+  },
+  "cronPicker.august": {
+    "defaultMessage": "Agost"
+  },
+  "cronPicker.cronExpression": {
+    "defaultMessage": "Expressió cron"
+  },
+  "cronPicker.custom": {
+    "defaultMessage": "Cron personalitzat"
+  },
+  "cronPicker.day": {
+    "defaultMessage": "Dia"
+  },
+  "cronPicker.december": {
+    "defaultMessage": "Desembre"
+  },
+  "cronPicker.emptyCronError": {
+    "defaultMessage": "L'expressió cron no pot estar buida"
+  },
+  "cronPicker.every": {
+    "defaultMessage": "Cada"
+  },
+  "cronPicker.february": {
+    "defaultMessage": "Febrer"
+  },
+  "cronPicker.friday": {
+    "defaultMessage": "Divendres"
+  },
+  "cronPicker.hour": {
+    "defaultMessage": "Hora"
+  },
+  "cronPicker.inMonth": {
+    "defaultMessage": "a"
+  },
+  "cronPicker.invalidDayOfMonth": {
+    "defaultMessage": "El dia ha de ser entre 1 i {max}"
+  },
+  "cronPicker.january": {
+    "defaultMessage": "Gener"
+  },
+  "cronPicker.july": {
+    "defaultMessage": "Juliol"
+  },
+  "cronPicker.june": {
+    "defaultMessage": "Juny"
+  },
+  "cronPicker.march": {
+    "defaultMessage": "Març"
+  },
+  "cronPicker.may": {
+    "defaultMessage": "Maig"
+  },
+  "cronPicker.minute": {
+    "defaultMessage": "Minut"
+  },
+  "cronPicker.mode": {
+    "defaultMessage": "Mode"
+  },
+  "cronPicker.monday": {
+    "defaultMessage": "Dilluns"
+  },
+  "cronPicker.month": {
+    "defaultMessage": "Mes"
+  },
+  "cronPicker.november": {
+    "defaultMessage": "Novembre"
+  },
+  "cronPicker.october": {
+    "defaultMessage": "Octubre"
+  },
+  "cronPicker.on": {
+    "defaultMessage": "el"
+  },
+  "cronPicker.onDay": {
+    "defaultMessage": "el dia"
+  },
+  "cronPicker.quarter": {
+    "defaultMessage": "Trimestre"
+  },
+  "cronPicker.saturday": {
+    "defaultMessage": "Dissabte"
+  },
+  "cronPicker.september": {
+    "defaultMessage": "Setembre"
+  },
+  "cronPicker.startingMonth": {
+    "defaultMessage": "mes d'inici"
+  },
+  "cronPicker.sunday": {
+    "defaultMessage": "Diumenge"
+  },
+  "cronPicker.thursday": {
+    "defaultMessage": "Dijous"
+  },
+  "cronPicker.tuesday": {
+    "defaultMessage": "Dimarts"
+  },
+  "cronPicker.wednesday": {
+    "defaultMessage": "Dimecres"
+  },
+  "cronPicker.week": {
+    "defaultMessage": "Setmana"
+  },
+  "cronPicker.year": {
+    "defaultMessage": "Any"
+  },
+  "customProviderForm.add": {
+    "defaultMessage": "Afegeix"
+  },
+  "customProviderForm.alwaysUseToolshim": {
+    "defaultMessage": "Utilitza sempre Toolshim per a aquest proveïdor"
+  },
+  "customProviderForm.anthropicCompatible": {
+    "defaultMessage": "Compatible amb Anthropic"
+  },
+  "customProviderForm.apiBasePath": {
+    "defaultMessage": "Camí base de l'API (opcional)"
+  },
+  "customProviderForm.apiBasePathHint": {
+    "defaultMessage": "Substitueix el camí predeterminat de l'API. Deixa-ho en blanc per utilitzar el camí predeterminat del proveïdor."
+  },
+  "customProviderForm.apiBasePathPlaceholder": {
+    "defaultMessage": "p. ex., v1/chat/completions o project_id/v1"
+  },
+  "customProviderForm.apiKey": {
+    "defaultMessage": "Clau d'API"
+  },
+  "customProviderForm.apiKeyPlaceholderExisting": {
+    "defaultMessage": "Deixa-ho en blanc per mantenir la clau actual"
+  },
+  "customProviderForm.apiKeyPlaceholderNew": {
+    "defaultMessage": "La teva clau d'API"
+  },
+  "customProviderForm.apiKeyRequired": {
+    "defaultMessage": "La clau d'API és obligatòria"
+  },
+  "customProviderForm.apiUrl": {
+    "defaultMessage": "URL de l'API"
+  },
+  "customProviderForm.apiUrlPlaceholder": {
+    "defaultMessage": "https://api.example.com"
+  },
+  "customProviderForm.apiUrlRequired": {
+    "defaultMessage": "L'URL de l'API és obligatori"
+  },
+  "customProviderForm.authHint": {
+    "defaultMessage": "Els LLM locals com Ollama normalment no requereixen cap clau d'API."
+  },
+  "customProviderForm.authentication": {
+    "defaultMessage": "Autenticació"
+  },
+  "customProviderForm.availableModels": {
+    "defaultMessage": "Models disponibles (separats per comes)"
+  },
+  "customProviderForm.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "customProviderForm.cannotDeleteActive": {
+    "defaultMessage": "No pots suprimir aquest proveïdor mentre s'està utilitzant. Canvia primer a un altre model."
+  },
+  "customProviderForm.confirmDelete": {
+    "defaultMessage": "Confirma la supressió"
+  },
+  "customProviderForm.createProvider": {
+    "defaultMessage": "Crea el proveïdor"
+  },
+  "customProviderForm.customHeaders": {
+    "defaultMessage": "Capçaleres personalitzades"
+  },
+  "customProviderForm.customHeadersHint": {
+    "defaultMessage": "Afegeix capçaleres HTTP personalitzades per incloure-les a les sol·licituds al proveïdor. Fes clic al botó \"+\" per afegir-les després d'omplir tots dos camps."
+  },
+  "customProviderForm.deleteConfirmation": {
+    "defaultMessage": "Segur que vols suprimir aquest proveïdor personalitzat? S'eliminaran permanentment el proveïdor i la clau d'API desada. Aquesta acció no es pot desfer."
+  },
+  "customProviderForm.deleteProvider": {
+    "defaultMessage": "Suprimeix el proveïdor"
+  },
+  "customProviderForm.displayName": {
+    "defaultMessage": "Nom visible"
+  },
+  "customProviderForm.displayNamePlaceholder": {
+    "defaultMessage": "Nom del teu proveïdor"
+  },
+  "customProviderForm.displayNameRequired": {
+    "defaultMessage": "El nom visible és obligatori"
+  },
+  "customProviderForm.headerBothRequired": {
+    "defaultMessage": "Cal introduir el nom i el valor de la capçalera"
+  },
+  "customProviderForm.headerDuplicate": {
+    "defaultMessage": "Ja existeix una capçalera amb aquest nom"
+  },
+  "customProviderForm.headerNamePlaceholder": {
+    "defaultMessage": "Nom de la capçalera"
+  },
+  "customProviderForm.headerNoSpaces": {
+    "defaultMessage": "El nom de la capçalera no pot contenir espais"
+  },
+  "customProviderForm.modelsPlaceholder": {
+    "defaultMessage": "model-a, model-b, model-c"
+  },
+  "customProviderForm.modelsRequired": {
+    "defaultMessage": "Cal com a mínim un model"
+  },
+  "customProviderForm.ollamaCompatible": {
+    "defaultMessage": "Compatible amb Ollama"
+  },
+  "customProviderForm.openaiCompatible": {
+    "defaultMessage": "Compatible amb OpenAI"
+  },
+  "customProviderForm.providerType": {
+    "defaultMessage": "Tipus de proveïdor"
+  },
+  "customProviderForm.requiresApiKey": {
+    "defaultMessage": "Aquest proveïdor requereix una clau d'API"
+  },
+  "customProviderForm.submitError": {
+    "defaultMessage": "No s'ha pogut desar el proveïdor. Revisa la configuració i torna-ho a provar."
+  },
+  "customProviderForm.supportsStreaming": {
+    "defaultMessage": "El proveïdor admet respostes en streaming"
+  },
+  "customProviderForm.updateProvider": {
+    "defaultMessage": "Actualitza el proveïdor"
+  },
+  "customProviderForm.valuePlaceholder": {
+    "defaultMessage": "Valor"
+  },
+  "defaultCardButtons.configureSettings": {
+    "defaultMessage": "Configura els paràmetres de {name}"
+  },
+  "defaultCardButtons.deleteSettings": {
+    "defaultMessage": "Suprimeix els paràmetres de {name}"
+  },
+  "defaultCardButtons.editSettings": {
+    "defaultMessage": "Edita els paràmetres de {name}"
+  },
+  "defaultCardButtons.getStarted": {
+    "defaultMessage": "Comença amb goose!"
+  },
+  "defaultProviderSetupForm.apiHostLabel": {
+    "defaultMessage": "Amfitrió de l'API"
+  },
+  "defaultProviderSetupForm.apiHostPlaceholder": {
+    "defaultMessage": "https://api.example.com"
+  },
+  "defaultProviderSetupForm.apiKeyLabel": {
+    "defaultMessage": "Clau d'API"
+  },
+  "defaultProviderSetupForm.apiKeyPlaceholder": {
+    "defaultMessage": "La teva clau d'API"
+  },
+  "defaultProviderSetupForm.hideOptions": {
+    "defaultMessage": "Amaga {count} opcions"
+  },
+  "defaultProviderSetupForm.loadingConfig": {
+    "defaultMessage": "S'estan carregant els valors de configuració..."
+  },
+  "defaultProviderSetupForm.modelsLabel": {
+    "defaultMessage": "Models"
+  },
+  "defaultProviderSetupForm.modelsPlaceholder": {
+    "defaultMessage": "model-a, model-b"
+  },
+  "defaultProviderSetupForm.noConfigParameters": {
+    "defaultMessage": "No hi ha paràmetres de configuració per a aquest proveïdor."
+  },
+  "defaultProviderSetupForm.showOptions": {
+    "defaultMessage": "Mostra {count} opcions"
+  },
+  "diagnosticsModal.attachHint": {
+    "defaultMessage": "Si informes d'un error, et recomanem que hi adjuntis l'informe de diagnòstic."
+  },
+  "diagnosticsModal.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "diagnosticsModal.configSettings": {
+    "defaultMessage": "Paràmetres de configuració"
+  },
+  "diagnosticsModal.description": {
+    "defaultMessage": "Pots baixar un informe de diagnòstic en JSON per compartir-lo amb l'equip o informar d'un error directament a GitHub amb les dades del sistema ja emplenades. Un informe de diagnòstic conté el següent:"
+  },
+  "diagnosticsModal.diagnosticsErrorMsg": {
+    "defaultMessage": "No s'ha pogut baixar l'informe de diagnòstic"
+  },
+  "diagnosticsModal.diagnosticsErrorTitle": {
+    "defaultMessage": "Error de diagnòstic"
+  },
+  "diagnosticsModal.download": {
+    "defaultMessage": "Baixa"
+  },
+  "diagnosticsModal.downloading": {
+    "defaultMessage": "S'està baixant..."
+  },
+  "diagnosticsModal.fileBug": {
+    "defaultMessage": "Informa d'un error a GitHub"
+  },
+  "diagnosticsModal.logFiles": {
+    "defaultMessage": "Fitxers de registre recents"
+  },
+  "diagnosticsModal.opening": {
+    "defaultMessage": "S'està obrint..."
+  },
+  "diagnosticsModal.reportProblem": {
+    "defaultMessage": "Informa d'un problema"
+  },
+  "diagnosticsModal.sensitiveWarning": {
+    "defaultMessage": "Si la sessió conté informació confidencial, no comparteixis públicament el fitxer de diagnòstic."
+  },
+  "diagnosticsModal.sessionMessages": {
+    "defaultMessage": "Els missatges de la sessió actual"
+  },
+  "diagnosticsModal.systemInfo": {
+    "defaultMessage": "Informació bàsica del sistema"
+  },
+  "diagnosticsModal.systemInfoErrorMsg": {
+    "defaultMessage": "No s'ha pogut obtenir la informació del sistema"
+  },
+  "diagnosticsModal.systemInfoErrorTitle": {
+    "defaultMessage": "Error"
+  },
+  "dialog.close": {
+    "defaultMessage": "Tanca"
+  },
+  "dictationSettings.addApiKey": {
+    "defaultMessage": "Afegeix una clau d'API"
+  },
+  "dictationSettings.apiKey": {
+    "defaultMessage": "Clau d'API"
+  },
+  "dictationSettings.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "dictationSettings.chooseVoiceConversion": {
+    "defaultMessage": "Tria com es converteix la veu en text"
+  },
+  "dictationSettings.configureApiKey": {
+    "defaultMessage": "Configura la clau d'API a <b>{settingsPath}</b>"
+  },
+  "dictationSettings.configured": {
+    "defaultMessage": "(Configurada)"
+  },
+  "dictationSettings.configuredIn": {
+    "defaultMessage": "✓ Configurada a {settingsPath}"
+  },
+  "dictationSettings.disabled": {
+    "defaultMessage": "Desactivat"
+  },
+  "dictationSettings.enterApiKey": {
+    "defaultMessage": "Introdueix la clau d'API"
+  },
+  "dictationSettings.notConfigured": {
+    "defaultMessage": "(no configurada)"
+  },
+  "dictationSettings.removeApiKey": {
+    "defaultMessage": "Elimina la clau d'API"
+  },
+  "dictationSettings.requiredForTranscription": {
+    "defaultMessage": "Necessària per a la transcripció"
+  },
+  "dictationSettings.save": {
+    "defaultMessage": "Desa"
+  },
+  "dictationSettings.updateApiKey": {
+    "defaultMessage": "Actualitza la clau d'API"
+  },
+  "dictationSettings.voiceDictationProvider": {
+    "defaultMessage": "Proveïdor de dictat per veu"
+  },
+  "dirSwitcher.chooseDirectory": {
+    "defaultMessage": "Tria un directori…"
+  },
+  "dirSwitcher.currentDirectory": {
+    "defaultMessage": "Directori actual"
+  },
+  "dirSwitcher.enterPath": {
+    "defaultMessage": "Introdueix el camí"
+  },
+  "dirSwitcher.enterPathInvalid": {
+    "defaultMessage": "El directori de treball ha de ser un camí absolut"
+  },
+  "dirSwitcher.enterPathPlaceholder": {
+    "defaultMessage": "Introdueix un camí absolut (p. ex. /home/goose/workspace)"
+  },
+  "dirSwitcher.failedToUpdateWorkingDir": {
+    "defaultMessage": "No s'ha pogut actualitzar el directori de treball"
+  },
+  "dirSwitcher.gitWorktrees": {
+    "defaultMessage": "Worktrees de Git"
+  },
+  "dirSwitcher.noWorktreesFound": {
+    "defaultMessage": "No s'han trobat worktrees"
+  },
+  "dirSwitcher.openInFinder": {
+    "defaultMessage": "Obre al gestor de fitxers"
+  },
+  "dirSwitcher.recentDirectories": {
+    "defaultMessage": "Directoris recents"
+  },
+  "elicitationRequest.accept": {
+    "defaultMessage": "Accepta"
+  },
+  "elicitationRequest.cancelled": {
+    "defaultMessage": "S'ha cancel·lat la sol·licitud d'informació."
+  },
+  "elicitationRequest.defaultMessage": {
+    "defaultMessage": "Cal més informació."
+  },
+  "elicitationRequest.expired": {
+    "defaultMessage": "Aquesta sol·licitud ha caducat. El sol·licitant l'haurà de tornar a fer."
+  },
+  "elicitationRequest.requestedBy": {
+    "defaultMessage": "Ho demana: {requester}"
+  },
+  "elicitationRequest.submit": {
+    "defaultMessage": "Envia"
+  },
+  "elicitationRequest.submitError": {
+    "defaultMessage": "Aquesta sol·licitud ja no està activa. El sol·licitant l'haurà de tornar a fer."
+  },
+  "elicitationRequest.submitted": {
+    "defaultMessage": "Informació enviada"
+  },
+  "elicitationRequest.unknownRequester": {
+    "defaultMessage": "Servidor ACP desconegut"
+  },
+  "elicitationRequest.waitingForResponse": {
+    "defaultMessage": "S'espera la teva resposta (en queden {timeRemaining})"
+  },
+  "envVarsSection.add": {
+    "defaultMessage": "Afegeix"
+  },
+  "envVarsSection.bothRequired": {
+    "defaultMessage": "Cal introduir el nom i el valor de la variable"
+  },
+  "envVarsSection.envVarsDescription": {
+    "defaultMessage": "Afegeix parells clau-valor per a les variables d'entorn. Fes clic al botó \"+\" per afegir-los després d'omplir tots dos camps. Per modificar valors secrets existents, fes clic al botó d'edició."
+  },
+  "envVarsSection.environmentVariables": {
+    "defaultMessage": "Variables d'entorn"
+  },
+  "envVarsSection.noSpaces": {
+    "defaultMessage": "El nom de la variable no pot contenir espais"
+  },
+  "envVarsSection.value": {
+    "defaultMessage": "Valor"
+  },
+  "envVarsSection.variableName": {
+    "defaultMessage": "Nom de la variable"
+  },
+  "environmentBadge.dev": {
+    "defaultMessage": "Dev"
+  },
+  "errorBoundary.errorGeneric": {
+    "defaultMessage": "S'ha produït un error."
+  },
+  "errorBoundary.errorWithVersion": {
+    "defaultMessage": "S'ha produït un error a Goose v{version}."
+  },
+  "errorBoundary.heading": {
+    "defaultMessage": "Honk!"
+  },
+  "errorBoundary.reload": {
+    "defaultMessage": "Torna a carregar"
+  },
+  "extensionConfigFields.commandLabel": {
+    "defaultMessage": "Ordre"
+  },
+  "extensionConfigFields.commandPlaceholder": {
+    "defaultMessage": "p. ex. npx -y @modelcontextprotocol/my-extension [filepath]"
+  },
+  "extensionConfigFields.commandRequired": {
+    "defaultMessage": "L'ordre és obligatòria"
+  },
+  "extensionConfigFields.endpointLabel": {
+    "defaultMessage": "Endpoint"
+  },
+  "extensionConfigFields.endpointPlaceholder": {
+    "defaultMessage": "Introdueix l'URL de l'endpoint..."
+  },
+  "extensionConfigFields.endpointRequired": {
+    "defaultMessage": "L'URL de l'endpoint és obligatori"
+  },
+  "extensionInfoFields.descriptionLabel": {
+    "defaultMessage": "Descripció"
+  },
+  "extensionInfoFields.descriptionPlaceholder": {
+    "defaultMessage": "Descripció opcional..."
+  },
+  "extensionInfoFields.extensionName": {
+    "defaultMessage": "Nom de l'extensió"
+  },
+  "extensionInfoFields.extensionNamePlaceholder": {
+    "defaultMessage": "Introdueix el nom de l'extensió..."
+  },
+  "extensionInfoFields.nameRequired": {
+    "defaultMessage": "El nom és obligatori"
+  },
+  "extensionInfoFields.typeHttp": {
+    "defaultMessage": "HTTP"
+  },
+  "extensionInfoFields.typeLabel": {
+    "defaultMessage": "Tipus"
+  },
+  "extensionInfoFields.typeStandardIo": {
+    "defaultMessage": "Standard IO (STDIO)"
+  },
+  "extensionInfoFields.typeStdio": {
+    "defaultMessage": "STDIO"
+  },
+  "extensionInfoFields.typeStreamableHttp": {
+    "defaultMessage": "Streamable HTTP"
+  },
+  "extensionInstallModal.alreadyInstalledMessage": {
+    "defaultMessage": "L'extensió ''{name}'' ja s'ha instal·lat correctament. Inicia una sessió de xat nova per utilitzar-la."
+  },
+  "extensionInstallModal.alreadyInstalledTitle": {
+    "defaultMessage": "L'extensió ''{name}'' ja està instal·lada"
+  },
+  "extensionInstallModal.blockedMessage": {
+    "defaultMessage": "Aquesta ordre d'extensió no és a la llista permesa i se n'ha bloquejat la instal·lació. Extensió: {name} Ordre: {command} Contacta amb l'administrador per sol·licitar l'aprovació d'aquesta extensió."
+  },
+  "extensionInstallModal.blockedTitle": {
+    "defaultMessage": "Instal·lació de l'extensió bloquejada"
+  },
+  "extensionInstallModal.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "extensionInstallModal.installAnyway": {
+    "defaultMessage": "Instal·la igualment"
+  },
+  "extensionInstallModal.installing": {
+    "defaultMessage": "S'està instal·lant..."
+  },
+  "extensionInstallModal.no": {
+    "defaultMessage": "No"
+  },
+  "extensionInstallModal.ok": {
+    "defaultMessage": "D'acord"
+  },
+  "extensionInstallModal.policyErrorMessage": {
+    "defaultMessage": "No s'ha pogut obtenir la política de la llista d'extensions permeses. La instal·lació d'extensions està bloquejada fins que la política estigui disponible. Contacta amb l'administrador perquè revisi la configuració de GOOSE_ALLOWLIST."
+  },
+  "extensionInstallModal.policyErrorTitle": {
+    "defaultMessage": "Política d'extensions no disponible"
+  },
+  "extensionInstallModal.trustedMessage": {
+    "defaultMessage": "Segur que vols instal·lar l'extensió {name}? Ordre: {command}"
+  },
+  "extensionInstallModal.trustedTitle": {
+    "defaultMessage": "Confirma la instal·lació de l'extensió"
+  },
+  "extensionInstallModal.unknownCommand": {
+    "defaultMessage": "Ordre desconeguda"
+  },
+  "extensionInstallModal.untrustedMessageWithCommand": {
+    "defaultMessage": "{securityMessage} Extensió: {name} Ordre: {command} Contacta amb l'administrador si no n'estàs segur."
+  },
+  "extensionInstallModal.untrustedMessageWithUrl": {
+    "defaultMessage": "{securityMessage} Extensió: {name} URL: {url} Contacta amb l'administrador si no n'estàs segur."
+  },
+  "extensionInstallModal.untrustedSecurityMessage": {
+    "defaultMessage": "Aquesta ordre d'extensió no és a la llista permesa i podrà accedir a les teves converses i oferir funcionalitats addicionals. Instal·lar extensions de fonts no fiables pot comportar riscos de seguretat."
+  },
+  "extensionInstallModal.untrustedTitle": {
+    "defaultMessage": "Vols instal·lar una extensió no fiable?"
+  },
+  "extensionInstallModal.yes": {
+    "defaultMessage": "Sí"
+  },
+  "extensionItem.configureExtension": {
+    "defaultMessage": "Configura l'extensió {name}"
+  },
+  "extensionItem.toggleExtension": {
+    "defaultMessage": "Activa o desactiva l'extensió {name}"
+  },
+  "extensionList.availableExtensions": {
+    "defaultMessage": "Extensions disponibles ({count})"
+  },
+  "extensionList.builtInExtension": {
+    "defaultMessage": "Extensió integrada"
+  },
+  "extensionList.defaultExtensions": {
+    "defaultMessage": "Extensions predeterminades ({count})"
+  },
+  "extensionList.noExtensions": {
+    "defaultMessage": "No hi ha extensions disponibles"
+  },
+  "extensionModal.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "extensionModal.closeWithoutSaving": {
+    "defaultMessage": "Tanca sense desar"
+  },
+  "extensionModal.confirmRemoval": {
+    "defaultMessage": "Confirma l'eliminació"
+  },
+  "extensionModal.deleteDescription": {
+    "defaultMessage": "S'eliminaran permanentment aquesta extensió i tots els seus paràmetres."
+  },
+  "extensionModal.deleteExtensionTitle": {
+    "defaultMessage": "Suprimeix l'extensió \"{name}\""
+  },
+  "extensionModal.installationNotes": {
+    "defaultMessage": "Notes d'instal·lació"
+  },
+  "extensionModal.removeExtension": {
+    "defaultMessage": "Suprimeix l'extensió"
+  },
+  "extensionModal.unsavedChangesMessage": {
+    "defaultMessage": "Tens canvis sense desar a la configuració de l'extensió. Segur que vols tancar sense desar?"
+  },
+  "extensionModal.unsavedChangesTitle": {
+    "defaultMessage": "Canvis sense desar"
+  },
+  "extensionTimeoutField.timeoutLabel": {
+    "defaultMessage": "Temps d'espera"
+  },
+  "extensionsSection.addCustomExtension": {
+    "defaultMessage": "Afegeix una extensió personalitzada"
+  },
+  "extensionsSection.addExtension": {
+    "defaultMessage": "Afegeix una extensió"
+  },
+  "extensionsSection.browseExtensions": {
+    "defaultMessage": "Explora extensions"
+  },
+  "extensionsSection.saveChanges": {
+    "defaultMessage": "Desa els canvis"
+  },
+  "extensionsSection.updateExtension": {
+    "defaultMessage": "Actualitza l'extensió"
+  },
+  "extensionsView.addCustomExtension": {
+    "defaultMessage": "Afegeix una extensió personalitzada"
+  },
+  "extensionsView.addExtension": {
+    "defaultMessage": "Afegeix una extensió"
+  },
+  "extensionsView.browseExtensions": {
+    "defaultMessage": "Explora extensions"
+  },
+  "extensionsView.defaultNote": {
+    "defaultMessage": "Les extensions activades aquí s'utilitzen per defecte als xats nous. També pots activar o desactivar extensions durant el xat."
+  },
+  "extensionsView.description": {
+    "defaultMessage": "Aquestes extensions utilitzen el Model Context Protocol (MCP). Poden ampliar les capacitats de Goose mitjançant tres components principals: prompts, recursos i eines. {searchShortcut} per cercar."
+  },
+  "extensionsView.heading": {
+    "defaultMessage": "Extensions"
+  },
+  "extensionsView.searchPlaceholder": {
+    "defaultMessage": "Cerca extensions..."
+  },
+  "externalBackendSection.certFingerprint": {
+    "defaultMessage": "Empremta del certificat (opcional)"
+  },
+  "externalBackendSection.certFingerprintHelp": {
+    "defaultMessage": "Fixa una empremta de certificat TLS concreta. Si s'omet, el certificat es considera de confiança en el primer ús (TOFU)."
+  },
+  "externalBackendSection.certFingerprintPlaceholder": {
+    "defaultMessage": "AA:BB:CC:... o sha256/base64"
+  },
+  "externalBackendSection.description": {
+    "defaultMessage": "Per defecte, Goose inicia un backend local. Fes servir aquesta opció per connectar-te a un backend extern compatible amb ACP."
+  },
+  "externalBackendSection.fingerprintRequiresHttps": {
+    "defaultMessage": "L'empremta del certificat requereix un URL https"
+  },
+  "externalBackendSection.restartNote": {
+    "defaultMessage": "Els canvis s'apliquen a les finestres de xat noves. Reinicia Goose per actualitzar les finestres existents."
+  },
+  "externalBackendSection.secretKey": {
+    "defaultMessage": "Clau secreta"
+  },
+  "externalBackendSection.secretKeyHelp": {
+    "defaultMessage": "La clau secreta configurada al backend extern (GOOSE_SERVER__SECRET_KEY)."
+  },
+  "externalBackendSection.secretKeyPlaceholder": {
+    "defaultMessage": "Introdueix la clau secreta del servidor"
+  },
+  "externalBackendSection.serverUrl": {
+    "defaultMessage": "URL base del backend"
+  },
+  "externalBackendSection.serverUrlHelp": {
+    "defaultMessage": "Introdueix l'URL base HTTP(S). Goose comprova /status i es connecta a /acp sota aquesta base."
+  },
+  "externalBackendSection.title": {
+    "defaultMessage": "Backend extern (ACP)"
+  },
+  "externalBackendSection.urlBaseError": {
+    "defaultMessage": "L'URL ha de ser l'URL base del backend abans de /acp, sense paràmetres de consulta ni fragments"
+  },
+  "externalBackendSection.urlFormatError": {
+    "defaultMessage": "Format d'URL no vàlid"
+  },
+  "externalBackendSection.urlProtocolError": {
+    "defaultMessage": "L'URL ha d'utilitzar el protocol http o https"
+  },
+  "externalBackendSection.useExternalServer": {
+    "defaultMessage": "Utilitza un backend extern"
+  },
+  "externalBackendSection.useExternalServerDescription": {
+    "defaultMessage": "Connecta't a un backend compatible amb ACP que s'executa en un altre lloc."
+  },
+  "externalBackendSection.workingDir": {
+    "defaultMessage": "Directori de treball remot (opcional)"
+  },
+  "externalBackendSection.workingDirHelp": {
+    "defaultMessage": "Camí absolut al backend extern. Deixa-ho en blanc per enviar el directori de treball local."
+  },
+  "externalBackendSection.workingDirPlaceholder": {
+    "defaultMessage": "/home/goose/workspace"
+  },
+  "fileDrop.remoteAttachmentUnsupported": {
+    "defaultMessage": "Quan hi ha connexió amb un backend extern només es poden adjuntar imatges"
+  },
+  "finalOutputLine.notCollected": {
+    "defaultMessage": "No s'ha recollit el resultat estructurat"
+  },
+  "finalOutputLine.rejected": {
+    "defaultMessage": "S'ha rebutjat el resultat estructurat"
+  },
+  "finalOutputLine.returned": {
+    "defaultMessage": "S'ha retornat el resultat estructurat"
+  },
+  "finalOutputLine.returning": {
+    "defaultMessage": "S'està retornant el resultat estructurat…"
+  },
+  "gitBranchIndicator.failedToSwitch": {
+    "defaultMessage": "No s'ha pogut canviar a {branch}"
+  },
+  "gitBranchIndicator.noBranchesFound": {
+    "defaultMessage": "No s'ha trobat cap branca"
+  },
+  "gitBranchIndicator.searchBranches": {
+    "defaultMessage": "Cerca branques…"
+  },
+  "gitBranchIndicator.uncommittedChanges": {
+    "defaultMessage": "És possible que tinguis canvis sense confirmar."
+  },
+  "goosehintsModal.close": {
+    "defaultMessage": "Tanca"
+  },
+  "goosehintsModal.developer": {
+    "defaultMessage": "Developer"
+  },
+  "goosehintsModal.dialogDescription": {
+    "defaultMessage": "Proporciona context addicional sobre el teu projecte per millorar la comunicació amb Goose"
+  },
+  "goosehintsModal.dialogTitle": {
+    "defaultMessage": "Configura les pistes del projecte (.goosehints)"
+  },
+  "goosehintsModal.errorReading": {
+    "defaultMessage": "Error en llegir el fitxer .goosehints: {error}"
+  },
+  "goosehintsModal.failedToAccess": {
+    "defaultMessage": "No s'ha pogut accedir al fitxer .goosehints"
+  },
+  "goosehintsModal.failedToSave": {
+    "defaultMessage": "No s'ha pogut desar el fitxer .goosehints"
+  },
+  "goosehintsModal.fileCreating": {
+    "defaultMessage": "S'està creant un fitxer .goosehints nou a: {filePath}"
+  },
+  "goosehintsModal.fileFound": {
+    "defaultMessage": "S'ha trobat el fitxer .goosehints a: {filePath}"
+  },
+  "goosehintsModal.helpText1": {
+    "defaultMessage": ".goosehints és un fitxer de text que serveix per proporcionar context addicional sobre el teu projecte i millorar la comunicació amb Goose."
+  },
+  "goosehintsModal.helpText2": {
+    "defaultMessage": "Assegura't que l'extensió {bold} està activada a la pàgina d'extensions. Aquesta extensió és necessària per utilitzar .goosehints. Hauràs de reiniciar la sessió perquè els canvis a .goosehints tinguin efecte."
+  },
+  "goosehintsModal.helpText3": {
+    "defaultMessage": "Consulta {link} per a més informació."
+  },
+  "goosehintsModal.helpTextLink": {
+    "defaultMessage": "com utilitzar .goosehints"
+  },
+  "goosehintsModal.placeholder": {
+    "defaultMessage": "Introdueix aquí les pistes del projecte..."
+  },
+  "goosehintsModal.save": {
+    "defaultMessage": "Desa"
+  },
+  "goosehintsModal.savedSuccessfully": {
+    "defaultMessage": "S'ha desat correctament"
+  },
+  "goosehintsModal.saving": {
+    "defaultMessage": "S'està desant..."
+  },
+  "goosehintsSection.configure": {
+    "defaultMessage": "Configura"
+  },
+  "goosehintsSection.description": {
+    "defaultMessage": "Configura el fitxer .goosehints del projecte per proporcionar context addicional a Goose"
+  },
+  "goosehintsSection.title": {
+    "defaultMessage": "Pistes del projecte (.goosehints)"
+  },
+  "groupedExtensionLoadingToast.askGoose": {
+    "defaultMessage": "Pregunta a goose"
+  },
+  "groupedExtensionLoadingToast.collapseDetails": {
+    "defaultMessage": "Replega els detalls"
+  },
+  "groupedExtensionLoadingToast.copied": {
+    "defaultMessage": "Copiat!"
+  },
+  "groupedExtensionLoadingToast.copyError": {
+    "defaultMessage": "Copia l'error"
+  },
+  "groupedExtensionLoadingToast.expandDetails": {
+    "defaultMessage": "Desplega els detalls"
+  },
+  "groupedExtensionLoadingToast.failedToAddExtension": {
+    "defaultMessage": "No s'ha pogut afegir l'extensió"
+  },
+  "groupedExtensionLoadingToast.failedToLoad": {
+    "defaultMessage": "{count,plural,one{No s'ha pogut carregar # extensió} other{No s'han pogut carregar # extensions}}"
+  },
+  "groupedExtensionLoadingToast.loadingExtensions": {
+    "defaultMessage": "{count,plural,one{S'està carregant # extensió...} other{S'estan carregant # extensions...}}"
+  },
+  "groupedExtensionLoadingToast.partiallyLoaded": {
+    "defaultMessage": "{totalCount,plural,one{S'ha carregat {successCount}/# extensió} other{S'han carregat {successCount}/# extensions}}"
+  },
+  "groupedExtensionLoadingToast.showDetails": {
+    "defaultMessage": "Mostra els detalls"
+  },
+  "groupedExtensionLoadingToast.showLess": {
+    "defaultMessage": "Mostra'n menys"
+  },
+  "groupedExtensionLoadingToast.successfullyLoaded": {
+    "defaultMessage": "{count,plural,one{S'ha carregat correctament # extensió} other{S'han carregat correctament # extensions}}"
+  },
+  "headersSection.add": {
+    "defaultMessage": "Afegeix"
+  },
+  "headersSection.bothRequired": {
+    "defaultMessage": "Cal introduir tant el nom com el valor de la capçalera"
+  },
+  "headersSection.duplicateHeader": {
+    "defaultMessage": "Ja existeix una capçalera amb aquest nom"
+  },
+  "headersSection.headerName": {
+    "defaultMessage": "Nom de la capçalera"
+  },
+  "headersSection.headersDescription": {
+    "defaultMessage": "Afegeix capçaleres HTTP personalitzades per incloure-les a les sol·licituds al servidor MCP. Fes clic al botó \"+\" per afegir-les després d'omplir tots dos camps."
+  },
+  "headersSection.noSpaces": {
+    "defaultMessage": "El nom de la capçalera no pot contenir espais"
+  },
+  "headersSection.requestHeaders": {
+    "defaultMessage": "Capçaleres de la sol·licitud"
+  },
+  "headersSection.value": {
+    "defaultMessage": "Valor"
+  },
+  "hub.goodAfternoon": {
+    "defaultMessage": "Bona tarda"
+  },
+  "hub.goodEvening": {
+    "defaultMessage": "Bon vespre"
+  },
+  "hub.goodMorning": {
+    "defaultMessage": "Bon dia"
+  },
+  "huggingFaceModelSearch.download": {
+    "defaultMessage": "Baixa"
+  },
+  "huggingFaceModelSearch.downloaded": {
+    "defaultMessage": "Baixat"
+  },
+  "huggingFaceModelSearch.downloading": {
+    "defaultMessage": "S'està baixant…"
+  },
+  "huggingFaceModelSearch.loadingVariants": {
+    "defaultMessage": "S'estan carregant les variants..."
+  },
+  "huggingFaceModelSearch.noGgufModels": {
+    "defaultMessage": "No s'ha trobat cap model local compatible per a aquesta cerca."
+  },
+  "huggingFaceModelSearch.recommended": {
+    "defaultMessage": "Recomanat"
+  },
+  "huggingFaceModelSearch.searchError": {
+    "defaultMessage": "Error de cerca: {details}"
+  },
+  "huggingFaceModelSearch.searchFailed": {
+    "defaultMessage": "La cerca ha fallat. Torna-ho a provar."
+  },
+  "huggingFaceModelSearch.searchHuggingFace": {
+    "defaultMessage": "Cerca a HuggingFace"
+  },
+  "huggingFaceModelSearch.searchNoData": {
+    "defaultMessage": "La cerca no ha retornat cap dada."
+  },
+  "huggingFaceModelSearch.searchPlaceholder": {
+    "defaultMessage": "Cerca models locals..."
+  },
+  "huggingFaceModelSearch.tooLarge": {
+    "defaultMessage": "Pot ser que no hi càpiga a la memòria (model de {size}, {available} disponibles)"
+  },
+  "huggingFaceSignInPrompt.failedToConfigure": {
+    "defaultMessage": "No s'ha pogut iniciar la sessió a Hugging Face: {error}"
+  },
+  "huggingFaceSignInPrompt.signIn": {
+    "defaultMessage": "Inicia la sessió"
+  },
+  "huggingFaceSignInPrompt.signedIn": {
+    "defaultMessage": "Sessió iniciada a Hugging Face"
+  },
+  "huggingFaceSignInPrompt.signingIn": {
+    "defaultMessage": "S'està iniciant la sessió..."
+  },
+  "huggingFaceSignInPrompt.title": {
+    "defaultMessage": "Hugging Face"
+  },
+  "imagePreview.altText": {
+    "defaultMessage": "imatge de goose"
+  },
+  "imagePreview.clickToCollapse": {
+    "defaultMessage": "Fes clic per reduir"
+  },
+  "imagePreview.clickToExpand": {
+    "defaultMessage": "Fes clic per ampliar"
+  },
+  "imagePreview.unableToLoad": {
+    "defaultMessage": "No s'ha pogut carregar la imatge"
+  },
+  "importRecipeForm.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "importRecipeForm.deeplinkHint": {
+    "defaultMessage": "Enganxa un enllaç profund de recepta que comenci per \"goose://recipe?config=\""
+  },
+  "importRecipeForm.deeplinkPlaceholder": {
+    "defaultMessage": "Enganxa aquí l'enllaç profund goose://recipe?config=..."
+  },
+  "importRecipeForm.example": {
+    "defaultMessage": "exemple"
+  },
+  "importRecipeForm.expectedRecipeStructure": {
+    "defaultMessage": "Estructura esperada de la recepta"
+  },
+  "importRecipeForm.importRecipeButton": {
+    "defaultMessage": "Importa la recepta"
+  },
+  "importRecipeForm.importRecipeTitle": {
+    "defaultMessage": "Importa una recepta"
+  },
+  "importRecipeForm.importing": {
+    "defaultMessage": "S'està important..."
+  },
+  "importRecipeForm.or": {
+    "defaultMessage": "O"
+  },
+  "importRecipeForm.recipeDeeplinkLabel": {
+    "defaultMessage": "Enllaç profund de la recepta"
+  },
+  "importRecipeForm.recipeFileHint": {
+    "defaultMessage": "Puja un fitxer YAML o JSON que contingui l'estructura de la recepta"
+  },
+  "importRecipeForm.recipeFileLabel": {
+    "defaultMessage": "Fitxer de recepta"
+  },
+  "importRecipeForm.reviewWarning": {
+    "defaultMessage": "Assegura't de revisar el contingut dels fitxers de recepta abans d'afegir-los a la teva interfície de goose."
+  },
+  "importRecipeForm.schemaDescription": {
+    "defaultMessage": "El fitxer YAML o JSON ha de seguir aquesta estructura. Els camps obligatoris són: title, description i, o bé instructions, o bé prompt."
+  },
+  "inlineEditText.clickToEdit": {
+    "defaultMessage": "Fes clic per editar"
+  },
+  "inlineEditText.doubleClickToEdit": {
+    "defaultMessage": "Fes doble clic per editar"
+  },
+  "inlineEditText.enterText": {
+    "defaultMessage": "Introdueix text"
+  },
+  "inlineEditText.failedToSave": {
+    "defaultMessage": "No s'ha pogut desar"
+  },
+  "instructionsEditor.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "instructionsEditor.insertExample": {
+    "defaultMessage": "Insereix un exemple"
+  },
+  "instructionsEditor.label": {
+    "defaultMessage": "Instruccions"
+  },
+  "instructionsEditor.placeholder": {
+    "defaultMessage": "Instruccions detallades per a la IA, ocultes per a l'usuari"
+  },
+  "instructionsEditor.save": {
+    "defaultMessage": "Desa les instruccions"
+  },
+  "instructionsEditor.syntaxHelp": {
+    "defaultMessage": "Utilitza la sintaxi {code} per definir paràmetres que els usuaris poden omplir"
+  },
+  "instructionsEditor.title": {
+    "defaultMessage": "Editor d'instruccions"
+  },
+  "jsonSchemaEditor.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "jsonSchemaEditor.description": {
+    "defaultMessage": "Defineix l'estructura esperada de la resposta de la IA amb el format JSON Schema"
+  },
+  "jsonSchemaEditor.insertExample": {
+    "defaultMessage": "Insereix un exemple"
+  },
+  "jsonSchemaEditor.invalidJson": {
+    "defaultMessage": "Format JSON no vàlid"
+  },
+  "jsonSchemaEditor.label": {
+    "defaultMessage": "JSON Schema de la resposta"
+  },
+  "jsonSchemaEditor.save": {
+    "defaultMessage": "Desa l'esquema"
+  },
+  "jsonSchemaEditor.title": {
+    "defaultMessage": "Editor de JSON Schema"
+  },
+  "jsonSchemaForm.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "jsonSchemaForm.fieldRequired": {
+    "defaultMessage": "Aquest camp és obligatori"
+  },
+  "jsonSchemaForm.maxLength": {
+    "defaultMessage": "La longitud màxima és {maxLength}"
+  },
+  "jsonSchemaForm.maxValue": {
+    "defaultMessage": "El valor màxim és {maximum}"
+  },
+  "jsonSchemaForm.minLength": {
+    "defaultMessage": "La longitud mínima és {minLength}"
+  },
+  "jsonSchemaForm.minValue": {
+    "defaultMessage": "El valor mínim és {minimum}"
+  },
+  "jsonSchemaForm.noFields": {
+    "defaultMessage": "No hi ha cap camp per mostrar"
+  },
+  "jsonSchemaForm.selectPlaceholder": {
+    "defaultMessage": "Selecciona..."
+  },
+  "jsonSchemaForm.submit": {
+    "defaultMessage": "Envia"
+  },
+  "keyValueEditor.addValue": {
+    "defaultMessage": "Afegeix un valor preconfigurat"
+  },
+  "keyValueEditor.defaultKeyPlaceholder": {
+    "defaultMessage": "Nom del paràmetre..."
+  },
+  "keyValueEditor.defaultValuePlaceholder": {
+    "defaultMessage": "Valor del paràmetre..."
+  },
+  "keyValueEditor.removeValue": {
+    "defaultMessage": "Suprimeix el valor preconfigurat {key}"
+  },
+  "keyboardShortcuts.alwaysOnTopDescription": {
+    "defaultMessage": "Activa o desactiva la finestra sempre visible"
+  },
+  "keyboardShortcuts.alwaysOnTopLabel": {
+    "defaultMessage": "Sempre visible"
+  },
+  "keyboardShortcuts.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "keyboardShortcuts.categoryApplication": {
+    "defaultMessage": "Dreceres de l'aplicació"
+  },
+  "keyboardShortcuts.categoryApplicationDescription": {
+    "defaultMessage": "Aquestes dreceres funcionen quan Goose és l'aplicació activa"
+  },
+  "keyboardShortcuts.categoryGlobal": {
+    "defaultMessage": "Dreceres globals"
+  },
+  "keyboardShortcuts.categoryGlobalDescription": {
+    "defaultMessage": "Aquestes dreceres funcionen a tot el sistema, fins i tot quan Goose no té el focus"
+  },
+  "keyboardShortcuts.categorySearch": {
+    "defaultMessage": "Dreceres de cerca"
+  },
+  "keyboardShortcuts.categorySearchDescription": {
+    "defaultMessage": "Aquestes dreceres funcionen quan cerques en una conversa"
+  },
+  "keyboardShortcuts.categoryWindow": {
+    "defaultMessage": "Dreceres de finestra"
+  },
+  "keyboardShortcuts.categoryWindowDescription": {
+    "defaultMessage": "Aquestes dreceres controlen el comportament de la finestra"
+  },
+  "keyboardShortcuts.change": {
+    "defaultMessage": "Canvia"
+  },
+  "keyboardShortcuts.disabled": {
+    "defaultMessage": "Desactivada"
+  },
+  "keyboardShortcuts.dismiss": {
+    "defaultMessage": "Descarta"
+  },
+  "keyboardShortcuts.findDescription": {
+    "defaultMessage": "Obre la cerca a la conversa"
+  },
+  "keyboardShortcuts.findLabel": {
+    "defaultMessage": "Cerca"
+  },
+  "keyboardShortcuts.findNextDescription": {
+    "defaultMessage": "Salta al resultat de cerca següent"
+  },
+  "keyboardShortcuts.findNextLabel": {
+    "defaultMessage": "Cerca el següent"
+  },
+  "keyboardShortcuts.findPreviousDescription": {
+    "defaultMessage": "Salta al resultat de cerca anterior"
+  },
+  "keyboardShortcuts.findPreviousLabel": {
+    "defaultMessage": "Cerca l'anterior"
+  },
+  "keyboardShortcuts.focusWindowDescription": {
+    "defaultMessage": "Porta la finestra de Goose al davant des de qualsevol lloc"
+  },
+  "keyboardShortcuts.focusWindowLabel": {
+    "defaultMessage": "Enfoca la finestra de Goose"
+  },
+  "keyboardShortcuts.loading": {
+    "defaultMessage": "S'està carregant..."
+  },
+  "keyboardShortcuts.newChatDescription": {
+    "defaultMessage": "Crea un xat nou a la finestra actual"
+  },
+  "keyboardShortcuts.newChatLabel": {
+    "defaultMessage": "Xat nou"
+  },
+  "keyboardShortcuts.newChatWindowDescription": {
+    "defaultMessage": "Obre una finestra nova de Goose"
+  },
+  "keyboardShortcuts.newChatWindowLabel": {
+    "defaultMessage": "Finestra de xat nova"
+  },
+  "keyboardShortcuts.openDirectoryDescription": {
+    "defaultMessage": "Obre el diàleg de selecció de directori"
+  },
+  "keyboardShortcuts.openDirectoryLabel": {
+    "defaultMessage": "Obre un directori"
+  },
+  "keyboardShortcuts.quickLauncherDescription": {
+    "defaultMessage": "Obre el llançador ràpid superposat"
+  },
+  "keyboardShortcuts.quickLauncherLabel": {
+    "defaultMessage": "Llançador ràpid"
+  },
+  "keyboardShortcuts.reassignShortcut": {
+    "defaultMessage": "Reassigna la drecera"
+  },
+  "keyboardShortcuts.resetAllShortcuts": {
+    "defaultMessage": "Restableix totes les dreceres"
+  },
+  "keyboardShortcuts.resetShortcutsDetail": {
+    "defaultMessage": "Això restaurarà totes les dreceres a la seva configuració original."
+  },
+  "keyboardShortcuts.resetShortcutsMessage": {
+    "defaultMessage": "Vols restablir totes les dreceres de teclat als valors per defecte?"
+  },
+  "keyboardShortcuts.resetShortcutsTitle": {
+    "defaultMessage": "Restableix les dreceres de teclat"
+  },
+  "keyboardShortcuts.resetToDefaultsDescription": {
+    "defaultMessage": "Restaura totes les dreceres de teclat a la seva configuració original"
+  },
+  "keyboardShortcuts.resetToDefaultsHeading": {
+    "defaultMessage": "Restableix els valors per defecte"
+  },
+  "keyboardShortcuts.restartDescription": {
+    "defaultMessage": "Els canvis a les dreceres de l'aplicació (com Xat nou, Configuració, etc.) requereixen reiniciar Goose per tenir efecte. Les dreceres globals (Enfoca la finestra, Llançador ràpid) funcionen immediatament."
+  },
+  "keyboardShortcuts.restartRequired": {
+    "defaultMessage": "Cal reiniciar"
+  },
+  "keyboardShortcuts.settingsDescription": {
+    "defaultMessage": "Obre el tauler de configuració"
+  },
+  "keyboardShortcuts.settingsLabel": {
+    "defaultMessage": "Configuració"
+  },
+  "keyboardShortcuts.shortcutConflictSaveDetail": {
+    "defaultMessage": "Si ho deses, es traurà la drecera de \"{conflictLabel}\" i s'assignarà a \"{targetLabel}\". Vols continuar?"
+  },
+  "keyboardShortcuts.shortcutConflictTitle": {
+    "defaultMessage": "Conflicte de dreceres"
+  },
+  "keyboardShortcuts.shortcutConflictToggleDetail": {
+    "defaultMessage": "Si ho actives, es traurà la drecera de \"{conflictLabel}\" i s'assignarà a \"{targetLabel}\". Vols continuar?"
+  },
+  "keyboardShortcuts.shortcutConflictToggleMessage": {
+    "defaultMessage": "La drecera {shortcut} ja està assignada a \"{conflictLabel}\"."
+  },
+  "keyboardShortcuts.toggleNavigationDescription": {
+    "defaultMessage": "Mostra o amaga el menú de navegació"
+  },
+  "keyboardShortcuts.toggleNavigationLabel": {
+    "defaultMessage": "Commuta la navegació"
+  },
+  "launcher.placeholder": {
+    "defaultMessage": "Pregunta qualsevol cosa a goose..."
+  },
+  "liveVoice.connecting": {
+    "defaultMessage": "S'està connectant la veu en directe"
+  },
+  "liveVoice.emptyComposerRequired": {
+    "defaultMessage": "Esborra el missatge i els adjunts per fer servir la veu en directe"
+  },
+  "liveVoice.error": {
+    "defaultMessage": "La veu en directe ha fallat. Torna-ho a provar"
+  },
+  "liveVoice.live": {
+    "defaultMessage": "Atura la veu en directe"
+  },
+  "liveVoice.mute": {
+    "defaultMessage": "Silencia el micròfon"
+  },
+  "liveVoice.returnToActive": {
+    "defaultMessage": "Torna a la veu en directe activa"
+  },
+  "liveVoice.stopping": {
+    "defaultMessage": "S'està aturant la veu en directe"
+  },
+  "liveVoice.unmute": {
+    "defaultMessage": "Activa el micròfon"
+  },
+  "liveVoiceSettings.description": {
+    "defaultMessage": "Mantén una conversa de veu en temps real amb Goose"
+  },
+  "liveVoiceSettings.title": {
+    "defaultMessage": "Veu en directe"
+  },
+  "loadingGoose.compacting": {
+    "defaultMessage": "goose està compactant la conversa..."
+  },
+  "loadingGoose.idle": {
+    "defaultMessage": "goose hi està treballant…"
+  },
+  "loadingGoose.loadingConversation": {
+    "defaultMessage": "s'està carregant la conversa..."
+  },
+  "loadingGoose.restartingAgent": {
+    "defaultMessage": "s'està reiniciant la sessió..."
+  },
+  "loadingGoose.streaming": {
+    "defaultMessage": "goose hi està treballant…"
+  },
+  "loadingGoose.thinking": {
+    "defaultMessage": "goose està pensant…"
+  },
+  "loadingGoose.waiting": {
+    "defaultMessage": "goose està esperant…"
+  },
+  "localInferenceSettings.deleteConfirm": {
+    "defaultMessage": "Vols suprimir aquest model? El pots tornar a baixar més endavant."
+  },
+  "localInferenceSettings.description": {
+    "defaultMessage": "Baixa i gestiona models LLM locals per a inferència sense claus d'API. Cerca models GGUF o MLX a Hugging Face."
+  },
+  "localInferenceSettings.dismiss": {
+    "defaultMessage": "Descarta"
+  },
+  "localInferenceSettings.downloadCancelled": {
+    "defaultMessage": "Baixada cancel·lada"
+  },
+  "localInferenceSettings.downloadFailed": {
+    "defaultMessage": "La baixada ha fallat"
+  },
+  "localInferenceSettings.downloadProgress": {
+    "defaultMessage": "{downloaded} / {total} ({percent}%)"
+  },
+  "localInferenceSettings.downloadedModels": {
+    "defaultMessage": "Models baixats"
+  },
+  "localInferenceSettings.downloading": {
+    "defaultMessage": "S'està baixant"
+  },
+  "localInferenceSettings.evictFromMemory": {
+    "defaultMessage": "Allibera de la memòria"
+  },
+  "localInferenceSettings.huggingFaceSignInNote": {
+    "defaultMessage": "Inicia la sessió per augmentar els límits d'ús en cercar i baixar models, i per accedir a repositoris de Hugging Face privats o restringits."
+  },
+  "localInferenceSettings.loadedInMemory": {
+    "defaultMessage": "Carregat a la memòria"
+  },
+  "localInferenceSettings.modelSettings": {
+    "defaultMessage": "Configuració del model"
+  },
+  "localInferenceSettings.modelSettingsTitle": {
+    "defaultMessage": "Configuració del model"
+  },
+  "localInferenceSettings.noModels": {
+    "defaultMessage": "No hi ha cap model disponible"
+  },
+  "localInferenceSettings.recommended": {
+    "defaultMessage": "Recomanat"
+  },
+  "localInferenceSettings.remaining": {
+    "defaultMessage": "Queden {time}"
+  },
+  "localInferenceSettings.retry": {
+    "defaultMessage": "Torna-ho a provar"
+  },
+  "localInferenceSettings.title": {
+    "defaultMessage": "Models d'inferència local"
+  },
+  "localInferenceSettings.vision": {
+    "defaultMessage": "Visió"
+  },
+  "localInferenceSettings.visionEncoderDownloading": {
+    "defaultMessage": "S'està baixant el codificador de visió…"
+  },
+  "localInferenceSettings.visionEncoderNotDownloaded": {
+    "defaultMessage": "Codificador de visió no baixat"
+  },
+  "localModelManager.active": {
+    "defaultMessage": "Actiu"
+  },
+  "localModelManager.deleteConfirm": {
+    "defaultMessage": "Vols suprimir aquest model? El pots tornar a baixar més endavant."
+  },
+  "localModelManager.download": {
+    "defaultMessage": "Baixa"
+  },
+  "localModelManager.downloaded": {
+    "defaultMessage": "Baixat"
+  },
+  "localModelManager.gpuAcceleration": {
+    "defaultMessage": "Admet acceleració per GPU (CUDA per a NVIDIA, Metal per a Apple Silicon). Les funcions de GPU s'han d'activar en compilar per obtenir acceleració per maquinari."
+  },
+  "localModelManager.noModels": {
+    "defaultMessage": "No hi ha cap model disponible"
+  },
+  "localModelManager.recommended": {
+    "defaultMessage": "Recomanat"
+  },
+  "localModelManager.recommendedForHardware": {
+    "defaultMessage": "Recomanat per al teu maquinari"
+  },
+  "localModelManager.showAllModels": {
+    "defaultMessage": "Mostra tots els models ({count} més)"
+  },
+  "localModelManager.showRecommendedOnly": {
+    "defaultMessage": "Mostra només els recomanats"
+  },
+  "localModelPicker.bestForMachine": {
+    "defaultMessage": "El millor per al teu ordinador"
+  },
+  "localModelPicker.cancelDownload": {
+    "defaultMessage": "Cancel·la la baixada"
+  },
+  "localModelPicker.checkingModels": {
+    "defaultMessage": "S'estan comprovant els models disponibles..."
+  },
+  "localModelPicker.downloadModel": {
+    "defaultMessage": "Baixa {modelId} ({size})"
+  },
+  "localModelPicker.downloading": {
+    "defaultMessage": "S'està baixant {modelId}"
+  },
+  "localModelPicker.failedToLoad": {
+    "defaultMessage": "No s'han pogut carregar els models disponibles. Torna-ho a provar."
+  },
+  "localModelPicker.failedToStartDownload": {
+    "defaultMessage": "No s'ha pogut iniciar la baixada. Torna-ho a provar."
+  },
+  "localModelPicker.hideOtherSizes": {
+    "defaultMessage": "Amaga les altres mides"
+  },
+  "localModelPicker.localModelsNote": {
+    "defaultMessage": "Els models locals ho mantenen tot al teu ordinador per a una privadesa total. El rendiment i la mida de la finestra de context poden variar respecte als proveïdors al núvol segons el teu maquinari i la mida del model."
+  },
+  "localModelPicker.lostConnection": {
+    "defaultMessage": "S'ha perdut la connexió amb la baixada. Torna-ho a provar."
+  },
+  "localModelPicker.modelNotFound": {
+    "defaultMessage": "No s'ha trobat el model"
+  },
+  "localModelPicker.ready": {
+    "defaultMessage": "Preparat"
+  },
+  "localModelPicker.selectModel": {
+    "defaultMessage": "Selecciona un model"
+  },
+  "localModelPicker.showOtherSizes": {
+    "defaultMessage": "Mostra {count} mides més"
+  },
+  "localModelPicker.startingDownload": {
+    "defaultMessage": "S'està iniciant la baixada..."
+  },
+  "localModelPicker.tryAgain": {
+    "defaultMessage": "Torna-ho a provar"
+  },
+  "localModelPicker.useModel": {
+    "defaultMessage": "Fes servir {modelId}"
+  },
+  "markdownContent.copyCode": {
+    "defaultMessage": "Copia el codi"
+  },
+  "markdownContent.failedToOpenLink": {
+    "defaultMessage": "No s'ha pogut obrir l'enllaç"
+  },
+  "markdownContent.noApplicationFound": {
+    "defaultMessage": "No s'ha trobat cap aplicació per obrir aquest enllaç."
+  },
+  "mcpAppRenderer.appFallbackTitle": {
+    "defaultMessage": "Aplicació"
+  },
+  "mcpAppRenderer.close": {
+    "defaultMessage": "Tanca"
+  },
+  "mcpAppRenderer.exitFullscreen": {
+    "defaultMessage": "Surt de la pantalla completa"
+  },
+  "mcpAppRenderer.exitFullscreenTitle": {
+    "defaultMessage": "Surt de la pantalla completa (Esc)"
+  },
+  "mcpAppRenderer.failedToInitSandbox": {
+    "defaultMessage": "No s'ha pogut inicialitzar el servidor intermediari de l'entorn aïllat"
+  },
+  "mcpAppRenderer.failedToLoadResource": {
+    "defaultMessage": "No s'ha pogut carregar el recurs"
+  },
+  "mcpAppRenderer.fullscreen": {
+    "defaultMessage": "Pantalla completa"
+  },
+  "mcpAppRenderer.invalidUrl": {
+    "defaultMessage": "URL no vàlid"
+  },
+  "mcpAppRenderer.movePipWindow": {
+    "defaultMessage": "Mou la finestra d'imatge sobre imatge"
+  },
+  "mcpAppRenderer.pictureInPicture": {
+    "defaultMessage": "Imatge sobre imatge"
+  },
+  "mcpAppRenderer.playingInPip": {
+    "defaultMessage": "S'està reproduint en imatge sobre imatge"
+  },
+  "mcpAppRenderer.resizePipWindow": {
+    "defaultMessage": "Canvia la mida de la finestra d'imatge sobre imatge"
+  },
+  "mentionPopover.itemsFound": {
+    "defaultMessage": "{count,plural,one{S'ha trobat # element} other{S'han trobat # elements}}"
+  },
+  "mentionPopover.loadingCommands": {
+    "defaultMessage": "S'estan carregant les ordres..."
+  },
+  "mentionPopover.noCommandsFound": {
+    "defaultMessage": "No s'ha trobat cap ordre que coincideixi amb \"{query}\""
+  },
+  "mentionPopover.noItemsFound": {
+    "defaultMessage": "No s'ha trobat cap element que coincideixi amb \"{query}\""
+  },
+  "mentionPopover.scanningFiles": {
+    "defaultMessage": "S'estan analitzant els fitxers..."
+  },
+  "messageCopyLink.copied": {
+    "defaultMessage": "Copiat!"
+  },
+  "messageCopyLink.copy": {
+    "defaultMessage": "Copia"
+  },
+  "messageList.hiddenMessages": {
+    "defaultMessage": "{count,plural,one{# missatge amagat} other{# missatges amagats}}"
+  },
+  "messageList.modelChanged": {
+    "defaultMessage": "Model canviat: {previousModel} → {currentModel}"
+  },
+  "messageList.requestedModel": {
+    "defaultMessage": "{model} (sol·licitat)"
+  },
+  "messageList.showAllMessages": {
+    "defaultMessage": "Mostra-ho tot"
+  },
+  "messageQueue.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "messageQueue.cannotSendWhileEditing": {
+    "defaultMessage": "No es pot enviar mentre edites"
+  },
+  "messageQueue.clearAll": {
+    "defaultMessage": "Esborra-ho tot"
+  },
+  "messageQueue.clickToEdit": {
+    "defaultMessage": "{content} (Fes clic per editar)"
+  },
+  "messageQueue.collapseQueue": {
+    "defaultMessage": "Replega la cua"
+  },
+  "messageQueue.dragToReorder": {
+    "defaultMessage": "Arrossega els missatges per reordenar la prioritat"
+  },
+  "messageQueue.expandQueue": {
+    "defaultMessage": "Desplega la cua"
+  },
+  "messageQueue.messageCount": {
+    "defaultMessage": "{count,plural,one{# missatge {status}} other{# missatges {status}}}"
+  },
+  "messageQueue.messageQueue": {
+    "defaultMessage": "Cua de missatges"
+  },
+  "messageQueue.next": {
+    "defaultMessage": "Següent"
+  },
+  "messageQueue.paused": {
+    "defaultMessage": "En pausa"
+  },
+  "messageQueue.queuePaused": {
+    "defaultMessage": "Cua en pausa"
+  },
+  "messageQueue.queuePausedCompact": {
+    "defaultMessage": "Cua en pausa: fes clic a \"Envia\" o afegeix un missatge nou per reprendre-la"
+  },
+  "messageQueue.queuePausedExpanded": {
+    "defaultMessage": "Cua en pausa per una interrupció. Fes servir \"Envia ara\" o afegeix un missatge nou per reprendre-la."
+  },
+  "messageQueue.queued": {
+    "defaultMessage": "a la cua"
+  },
+  "messageQueue.removeFromQueue": {
+    "defaultMessage": "Treu aquest missatge de la cua"
+  },
+  "messageQueue.save": {
+    "defaultMessage": "Desa"
+  },
+  "messageQueue.sendNow": {
+    "defaultMessage": "Envia aquest missatge ara"
+  },
+  "messageQueue.stopAndSend": {
+    "defaultMessage": "Atura el processament actual i envia aquest missatge ara"
+  },
+  "messageQueue.waiting": {
+    "defaultMessage": "en espera"
+  },
+  "messageUsageStats.cacheHitRate": {
+    "defaultMessage": "({percent}% de l'entrada)"
+  },
+  "messageUsageStats.cacheRead": {
+    "defaultMessage": "lectura de memòria cau"
+  },
+  "messageUsageStats.cacheWrite": {
+    "defaultMessage": "escriptura de memòria cau"
+  },
+  "messageUsageStats.compaction": {
+    "defaultMessage": "Compactació"
+  },
+  "messageUsageStats.cost": {
+    "defaultMessage": "Cost"
+  },
+  "messageUsageStats.estimated": {
+    "defaultMessage": "(estimat)"
+  },
+  "messageUsageStats.firstToken": {
+    "defaultMessage": "Primer token"
+  },
+  "messageUsageStats.input": {
+    "defaultMessage": "Entrada"
+  },
+  "messageUsageStats.output": {
+    "defaultMessage": "Sortida"
+  },
+  "messageUsageStats.reported": {
+    "defaultMessage": "(informat)"
+  },
+  "messageUsageStats.speed": {
+    "defaultMessage": "Velocitat"
+  },
+  "messageUsageStats.tokenUnit": {
+    "defaultMessage": "tok"
+  },
+  "messageUsageStats.tokensPerSecondUnit": {
+    "defaultMessage": "tok/s"
+  },
+  "messageUsageStats.total": {
+    "defaultMessage": "Total"
+  },
+  "messageUsageStats.totalTime": {
+    "defaultMessage": "Temps total"
+  },
+  "microphoneSelector.chooseDescription": {
+    "defaultMessage": "Tria quin micròfon vols fer servir per al dictat"
+  },
+  "microphoneSelector.grantAccess": {
+    "defaultMessage": "Concedeix accés"
+  },
+  "microphoneSelector.grantAccessDescription": {
+    "defaultMessage": "Concedeix accés per veure els micròfons disponibles"
+  },
+  "microphoneSelector.microphone": {
+    "defaultMessage": "Micròfon"
+  },
+  "microphoneSelector.microphoneLabel": {
+    "defaultMessage": "Micròfon {index}"
+  },
+  "microphoneSelector.selectedMicrophone": {
+    "defaultMessage": "Micròfon seleccionat"
+  },
+  "microphoneSelector.speakToTest": {
+    "defaultMessage": "Parla per provar el micròfon ({seconds}s)"
+  },
+  "microphoneSelector.stop": {
+    "defaultMessage": "Atura"
+  },
+  "microphoneSelector.systemDefault": {
+    "defaultMessage": "Predeterminat del sistema"
+  },
+  "microphoneSelector.test": {
+    "defaultMessage": "Prova"
+  },
+  "modeSelectionItem.autonomousDescription": {
+    "defaultMessage": "Capacitat completa de modificar fitxers: edita, crea i suprimeix fitxers lliurement."
+  },
+  "modeSelectionItem.autonomousLabel": {
+    "defaultMessage": "Autònom"
+  },
+  "modeSelectionItem.manualDescription": {
+    "defaultMessage": "Totes les eines, extensions i modificacions de fitxers requeriran l'aprovació d'una persona"
+  },
+  "modeSelectionItem.manualLabel": {
+    "defaultMessage": "Manual"
+  },
+  "modeSelectionItem.smartDescription": {
+    "defaultMessage": "Determina de manera intel·ligent quines accions necessiten aprovació segons el nivell de risc"
+  },
+  "modeSelectionItem.smartLabel": {
+    "defaultMessage": "Intel·ligent"
+  },
+  "modelAndProviderContext.modelChangeFailed": {
+    "defaultMessage": "{provider}/{model} ha fallat"
+  },
+  "modelAndProviderContext.modelChangedTitle": {
+    "defaultMessage": "Model canviat"
+  },
+  "modelAndProviderContext.selectModel": {
+    "defaultMessage": "Selecciona el model"
+  },
+  "modelAndProviderContext.switchModelSuccess": {
+    "defaultMessage": "S'ha canviat de model correctament: s'està fent servir {model} de {provider}"
+  },
+  "modelAndProviderContext.unknownProviderMsg": {
+    "defaultMessage": "Proveïdor desconegut a la configuració: revisa el config.yaml"
+  },
+  "modelAndProviderContext.unknownProviderTitle": {
+    "defaultMessage": "Cerca del nom del proveïdor"
+  },
+  "modelSettingsButtons.configureProviders": {
+    "defaultMessage": "Configura els proveïdors"
+  },
+  "modelSettingsButtons.switchModels": {
+    "defaultMessage": "Canvia de model"
+  },
+  "modelSettingsPanel.batchSize": {
+    "defaultMessage": "Mida del lot"
+  },
+  "modelSettingsPanel.batchSizeDescription": {
+    "defaultMessage": "Lot de processament del prompt"
+  },
+  "modelSettingsPanel.builtinChatTemplate": {
+    "defaultMessage": "Plantilla integrada"
+  },
+  "modelSettingsPanel.builtinChatTemplateDescription": {
+    "defaultMessage": "Selecciona el nom d'una plantilla integrada de llama.cpp"
+  },
+  "modelSettingsPanel.chatTemplate": {
+    "defaultMessage": "Plantilla de xat"
+  },
+  "modelSettingsPanel.chatTemplateBuiltin": {
+    "defaultMessage": "Integrada"
+  },
+  "modelSettingsPanel.chatTemplateCustomInline": {
+    "defaultMessage": "Personalitzada en línia"
+  },
+  "modelSettingsPanel.chatTemplateDescription": {
+    "defaultMessage": "Fes servir les metadades GGUF incrustades, una plantilla integrada de llama.cpp o Jinja en línia"
+  },
+  "modelSettingsPanel.chatTemplateEmbedded": {
+    "defaultMessage": "Incrustada"
+  },
+  "modelSettingsPanel.contextAndGeneration": {
+    "defaultMessage": "Context i generació"
+  },
+  "modelSettingsPanel.contextSize": {
+    "defaultMessage": "Mida del context"
+  },
+  "modelSettingsPanel.contextSizeDescription": {
+    "defaultMessage": "Finestra de context màxima (0 = valor per defecte del model)"
+  },
+  "modelSettingsPanel.customChatTemplate": {
+    "defaultMessage": "Plantilla de xat personalitzada"
+  },
+  "modelSettingsPanel.customChatTemplateDescription": {
+    "defaultMessage": "Enganxa el codi font complet de la plantilla de xat Jinja"
+  },
+  "modelSettingsPanel.etaLearningRate": {
+    "defaultMessage": "Eta (taxa d'aprenentatge)"
+  },
+  "modelSettingsPanel.flashAttention": {
+    "defaultMessage": "Flash attention"
+  },
+  "modelSettingsPanel.flashAttentionDescription": {
+    "defaultMessage": "Activa l'optimització flash attention"
+  },
+  "modelSettingsPanel.frequencyPenalty": {
+    "defaultMessage": "Penalització per freqüència"
+  },
+  "modelSettingsPanel.frequencyPenaltyDescription": {
+    "defaultMessage": "0.0 = desactivat"
+  },
+  "modelSettingsPanel.gpuLayers": {
+    "defaultMessage": "Capes de GPU"
+  },
+  "modelSettingsPanel.gpuLayersDescription": {
+    "defaultMessage": "Capes que es descarreguen a la GPU"
+  },
+  "modelSettingsPanel.loadingSettings": {
+    "defaultMessage": "S'està carregant la configuració..."
+  },
+  "modelSettingsPanel.lockModelInRam": {
+    "defaultMessage": "Bloca el model a la RAM (mlock)"
+  },
+  "modelSettingsPanel.lockModelInRamDescription": {
+    "defaultMessage": "Evita que el model es mogui al disc (swap)"
+  },
+  "modelSettingsPanel.maxOutputTokens": {
+    "defaultMessage": "Màxim de tokens de sortida"
+  },
+  "modelSettingsPanel.maxOutputTokensDescription": {
+    "defaultMessage": "Límit de tokens generats"
+  },
+  "modelSettingsPanel.minP": {
+    "defaultMessage": "Min P"
+  },
+  "modelSettingsPanel.performance": {
+    "defaultMessage": "Rendiment"
+  },
+  "modelSettingsPanel.presencePenalty": {
+    "defaultMessage": "Penalització per presència"
+  },
+  "modelSettingsPanel.presencePenaltyDescription": {
+    "defaultMessage": "0.0 = desactivat"
+  },
+  "modelSettingsPanel.repeatPenalty": {
+    "defaultMessage": "Penalització per repetició"
+  },
+  "modelSettingsPanel.repeatPenaltyDescription": {
+    "defaultMessage": "1.0 = desactivat"
+  },
+  "modelSettingsPanel.repeatWindow": {
+    "defaultMessage": "Finestra de repetició"
+  },
+  "modelSettingsPanel.repeatWindowDescription": {
+    "defaultMessage": "Tokens anteriors que es tenen en compte"
+  },
+  "modelSettingsPanel.repetitionPenalty": {
+    "defaultMessage": "Penalització per repetició"
+  },
+  "modelSettingsPanel.reset": {
+    "defaultMessage": "Restableix"
+  },
+  "modelSettingsPanel.resetToDefaults": {
+    "defaultMessage": "Restableix els valors predeterminats"
+  },
+  "modelSettingsPanel.samplingStrategy": {
+    "defaultMessage": "Estratègia de mostreig"
+  },
+  "modelSettingsPanel.saving": {
+    "defaultMessage": "S'està desant..."
+  },
+  "modelSettingsPanel.seed": {
+    "defaultMessage": "Llavor"
+  },
+  "modelSettingsPanel.tauTargetEntropy": {
+    "defaultMessage": "Tau (entropia objectiu)"
+  },
+  "modelSettingsPanel.temperature": {
+    "defaultMessage": "Temperatura"
+  },
+  "modelSettingsPanel.threads": {
+    "defaultMessage": "Fils"
+  },
+  "modelSettingsPanel.threadsDescription": {
+    "defaultMessage": "Fils de CPU per a la generació"
+  },
+  "modelSettingsPanel.toolCalling": {
+    "defaultMessage": "Crida d'eines"
+  },
+  "modelSettingsPanel.toolCallingAuto": {
+    "defaultMessage": "Automàtic"
+  },
+  "modelSettingsPanel.toolCallingDescription": {
+    "defaultMessage": "Tria com seleccionen els models locals la crida d'eines nativa o emulada"
+  },
+  "modelSettingsPanel.toolCallingForceEmulated": {
+    "defaultMessage": "Força l'emulada"
+  },
+  "modelSettingsPanel.toolCallingForceNative": {
+    "defaultMessage": "Força la nativa"
+  },
+  "modelSettingsPanel.topK": {
+    "defaultMessage": "Top K"
+  },
+  "modelSettingsPanel.topP": {
+    "defaultMessage": "Top P"
+  },
+  "modelsBottomBar.changeModel": {
+    "defaultMessage": "Canvia el model"
+  },
+  "modelsBottomBar.currentModel": {
+    "defaultMessage": "Model actual"
+  },
+  "modelsBottomBar.loadingModel": {
+    "defaultMessage": "S'està carregant el model..."
+  },
+  "modelsBottomBar.localModelSettings": {
+    "defaultMessage": "Configuració del model local"
+  },
+  "modelsBottomBar.localModelSettingsTitle": {
+    "defaultMessage": "Configuració del model local — {modelName}"
+  },
+  "modelsBottomBar.recentModels": {
+    "defaultMessage": "Recents"
+  },
+  "modelsBottomBar.resolvedModel": {
+    "defaultMessage": "Model resolt"
+  },
+  "modelsBottomBar.selectModel": {
+    "defaultMessage": "Selecciona el model"
+  },
+  "modelsSection.resetDescription": {
+    "defaultMessage": "Esborra el model i la configuració del proveïdor seleccionats per començar de zero"
+  },
+  "modelsSection.resetTitle": {
+    "defaultMessage": "Restableix el proveïdor i el model"
+  },
+  "navigation.itemApps": {
+    "defaultMessage": "Apps"
+  },
+  "navigation.itemExtensions": {
+    "defaultMessage": "Extensions"
+  },
+  "navigation.itemHome": {
+    "defaultMessage": "Xat nou"
+  },
+  "navigation.itemRecipes": {
+    "defaultMessage": "Receptes"
+  },
+  "navigation.itemScheduler": {
+    "defaultMessage": "Programador"
+  },
+  "navigation.itemSessions": {
+    "defaultMessage": "Historial de sessions"
+  },
+  "navigation.itemSettings": {
+    "defaultMessage": "Configuració"
+  },
+  "navigation.itemSkills": {
+    "defaultMessage": "Habilitats"
+  },
+  "navigationPanel.chats": {
+    "defaultMessage": "Xats"
+  },
+  "navigationPanel.loadingChats": {
+    "defaultMessage": "S'estan carregant els xats…"
+  },
+  "navigationPanel.metaCreated": {
+    "defaultMessage": "Creat"
+  },
+  "navigationPanel.metaDirectory": {
+    "defaultMessage": "Directori"
+  },
+  "navigationPanel.metaModel": {
+    "defaultMessage": "Model"
+  },
+  "navigationPanel.metaStatus": {
+    "defaultMessage": "Estat"
+  },
+  "navigationPanel.metaUpdated": {
+    "defaultMessage": "Actualitzat"
+  },
+  "navigationPanel.noChats": {
+    "defaultMessage": "No hi ha xats recents"
+  },
+  "navigationPanel.statusError": {
+    "defaultMessage": "Error"
+  },
+  "navigationPanel.statusIdle": {
+    "defaultMessage": "Inactiu"
+  },
+  "navigationPanel.statusStreaming": {
+    "defaultMessage": "En curs"
+  },
+  "navigationPanel.statusUnread": {
+    "defaultMessage": "Activitat no llegida"
+  },
+  "navigationPanel.untitledSession": {
+    "defaultMessage": "Sessió sense títol"
+  },
+  "onboardingGuard.checkProviderErrorDescription": {
+    "defaultMessage": "Pot ser que el servidor s'estigui iniciant o que no estigui disponible temporalment."
+  },
+  "onboardingGuard.checkProviderErrorTitle": {
+    "defaultMessage": "No s'ha pogut connectar amb el servidor de Goose"
+  },
+  "onboardingGuard.retry": {
+    "defaultMessage": "Torna-ho a provar"
+  },
+  "onboardingGuard.welcomeDescription": {
+    "defaultMessage": "El teu agent d'IA local. Connecta un proveïdor de models d'IA per començar."
+  },
+  "onboardingGuard.welcomeTitle": {
+    "defaultMessage": "Et donem la benvinguda a goose"
+  },
+  "onboardingSuccess.allSet": {
+    "defaultMessage": "Tot és a punt per començar a fer servir goose."
+  },
+  "onboardingSuccess.connectedTo": {
+    "defaultMessage": "Connectat a {providerName}"
+  },
+  "onboardingSuccess.getStarted": {
+    "defaultMessage": "Comença"
+  },
+  "onboardingSuccess.learnMore": {
+    "defaultMessage": "Més informació"
+  },
+  "onboardingSuccess.localModelReady": {
+    "defaultMessage": "Model local a punt"
+  },
+  "onboardingSuccess.privacyDescription": {
+    "defaultMessage": "Les dades d'ús anònimes ajuden a millorar goose. Mai no recollim les teves converses, el teu codi ni dades personals."
+  },
+  "onboardingSuccess.privacyTitle": {
+    "defaultMessage": "Privadesa"
+  },
+  "onboardingSuccess.shareUsageData": {
+    "defaultMessage": "Comparteix dades d'ús anònimes"
+  },
+  "parameterInput.defaultValue": {
+    "defaultMessage": "Valor per defecte"
+  },
+  "parameterInput.defaultValuePlaceholder": {
+    "defaultMessage": "Introdueix el valor per defecte"
+  },
+  "parameterInput.deleteParameter": {
+    "defaultMessage": "Suprimeix el paràmetre: {key}"
+  },
+  "parameterInput.description": {
+    "defaultMessage": "descripció"
+  },
+  "parameterInput.descriptionHelp": {
+    "defaultMessage": "Aquest és el missatge que veurà l'usuari final."
+  },
+  "parameterInput.descriptionPlaceholder": {
+    "defaultMessage": "P. ex., \"Introdueix el nom del component nou\""
+  },
+  "parameterInput.inputType": {
+    "defaultMessage": "Tipus d'entrada"
+  },
+  "parameterInput.optional": {
+    "defaultMessage": "Opcional"
+  },
+  "parameterInput.optionsHelp": {
+    "defaultMessage": "Introdueix cada opció en una línia nova. Es mostraran com a opcions d'un menú desplegable."
+  },
+  "parameterInput.optionsLabel": {
+    "defaultMessage": "Opcions (una per línia)"
+  },
+  "parameterInput.optionsPlaceholder": {
+    "defaultMessage": "Opció 1 Opció 2 Opció 3"
+  },
+  "parameterInput.required": {
+    "defaultMessage": "Obligatori"
+  },
+  "parameterInput.requirement": {
+    "defaultMessage": "Requisit"
+  },
+  "parameterInput.typeBoolean": {
+    "defaultMessage": "Booleà"
+  },
+  "parameterInput.typeNumber": {
+    "defaultMessage": "Número"
+  },
+  "parameterInput.typeSelect": {
+    "defaultMessage": "Selecció"
+  },
+  "parameterInput.typeString": {
+    "defaultMessage": "Cadena"
+  },
+  "parameterInput.unused": {
+    "defaultMessage": "No utilitzat"
+  },
+  "parameterInput.unusedWarningTitle": {
+    "defaultMessage": "Aquest paràmetre no s'utilitza a les instruccions ni al prompt. Estarà disponible per a l'entrada manual, però pot ser que no calgui."
+  },
+  "parameterInputModal.backToForm": {
+    "defaultMessage": "Torna al formulari de paràmetres"
+  },
+  "parameterInputModal.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "parameterInputModal.cancelRecipeSetup": {
+    "defaultMessage": "Cancel·la la configuració de la recepta"
+  },
+  "parameterInputModal.enterValue": {
+    "defaultMessage": "Introdueix el valor per a {key}..."
+  },
+  "parameterInputModal.false": {
+    "defaultMessage": "Fals"
+  },
+  "parameterInputModal.recipeParameters": {
+    "defaultMessage": "Paràmetres de la recepta"
+  },
+  "parameterInputModal.select": {
+    "defaultMessage": "Selecciona..."
+  },
+  "parameterInputModal.selectOption": {
+    "defaultMessage": "Selecciona una opció..."
+  },
+  "parameterInputModal.startNewChat": {
+    "defaultMessage": "Inicia un xat nou (sense recepta)"
+  },
+  "parameterInputModal.startRecipe": {
+    "defaultMessage": "Inicia la recepta"
+  },
+  "parameterInputModal.true": {
+    "defaultMessage": "Cert"
+  },
+  "parameterInputModal.whatToDo": {
+    "defaultMessage": "Què vols fer?"
+  },
+  "permissionModal.alwaysAllow": {
+    "defaultMessage": "Permet sempre"
+  },
+  "permissionModal.askBefore": {
+    "defaultMessage": "Pregunta abans"
+  },
+  "permissionModal.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "permissionModal.close": {
+    "defaultMessage": "Tanca"
+  },
+  "permissionModal.failedToLoadTools": {
+    "defaultMessage": "No s'han pogut carregar les eines"
+  },
+  "permissionModal.failedToLoadToolsDescription": {
+    "defaultMessage": "No s'han pogut carregar les eines d'aquesta extensió. Pot ser que l'extensió no estigui carregada a la sessió actual."
+  },
+  "permissionModal.neverAllow": {
+    "defaultMessage": "No permetis mai"
+  },
+  "permissionModal.noActiveSession": {
+    "defaultMessage": "No hi ha cap sessió activa"
+  },
+  "permissionModal.noActiveSessionDescription": {
+    "defaultMessage": "Inicia primer una sessió de xat per configurar els permisos de les eines d'aquesta extensió. Els permisos de les eines es carreguen des de les extensions de la sessió activa."
+  },
+  "permissionModal.noToolsAvailable": {
+    "defaultMessage": "No hi ha eines disponibles per a aquesta extensió."
+  },
+  "permissionModal.saveChanges": {
+    "defaultMessage": "Desa els canvis"
+  },
+  "permissionRulesModal.description": {
+    "defaultMessage": "Configura els permisos de les eines de les extensions per controlar com interactuen amb el teu sistema."
+  },
+  "permissionRulesModal.extensionRules": {
+    "defaultMessage": "Regles de les extensions"
+  },
+  "permissionRulesModal.title": {
+    "defaultMessage": "Regles de permisos"
+  },
+  "permissionSetting.extensionRules": {
+    "defaultMessage": "Regles de les extensions"
+  },
+  "permissionSetting.permissionRules": {
+    "defaultMessage": "Regles de permisos"
+  },
+  "permissionSetting.permissionRulesDescription": {
+    "defaultMessage": "Instruccions ocultes que es passaran al proveïdor per ajudar a orientar les teves respostes i afegir-hi context."
+  },
+  "privacyInfoModal.collectErrors": {
+    "defaultMessage": "Tipus d'error (p. ex., \"rate_limit\", \"auth\" - sense detalls)"
+  },
+  "privacyInfoModal.collectExtensions": {
+    "defaultMessage": "Extensions i recomptes d'ús de les eines (només noms)"
+  },
+  "privacyInfoModal.collectOs": {
+    "defaultMessage": "Sistema operatiu, versió i arquitectura"
+  },
+  "privacyInfoModal.collectProvider": {
+    "defaultMessage": "Proveïdor i model utilitzats"
+  },
+  "privacyInfoModal.collectSession": {
+    "defaultMessage": "Mètriques de sessió (durada, nombre d'interaccions, ús de tokens)"
+  },
+  "privacyInfoModal.collectVersion": {
+    "defaultMessage": "Versió de goose i mètode d'instal·lació"
+  },
+  "privacyInfoModal.description": {
+    "defaultMessage": "Les dades d'ús anònimes ens ajuden a entendre com es fa servir goose i a identificar aspectes que cal millorar."
+  },
+  "privacyInfoModal.neverCollect": {
+    "defaultMessage": "Mai no recollim les teves converses, el teu codi, els arguments de les eines, els missatges d'error ni cap dada personal. Pots canviar aquesta opció en qualsevol moment a Configuració."
+  },
+  "privacyInfoModal.title": {
+    "defaultMessage": "Detalls de privadesa"
+  },
+  "privacyInfoModal.whatWeCollect": {
+    "defaultMessage": "Què recollim:"
+  },
+  "promptsSettings.allPromptsReset": {
+    "defaultMessage": "S'han restablert tots els prompts als valors per defecte"
+  },
+  "promptsSettings.backToList": {
+    "defaultMessage": "Torna a la llista"
+  },
+  "promptsSettings.confirmReplaceWithDefault": {
+    "defaultMessage": "Vols substituir el contingut actual pel predeterminat? Es perdran els teus canvis."
+  },
+  "promptsSettings.confirmResetAll": {
+    "defaultMessage": "Segur que vols restablir tots els prompts als valors per defecte? Aquesta acció no es pot desfer."
+  },
+  "promptsSettings.confirmResetOne": {
+    "defaultMessage": "Segur que vols restablir aquest prompt al valor per defecte? Aquesta acció no es pot desfer."
+  },
+  "promptsSettings.confirmUnsavedBack": {
+    "defaultMessage": "Tens canvis sense desar. Segur que vols tornar enrere?"
+  },
+  "promptsSettings.customized": {
+    "defaultMessage": "Personalitzat"
+  },
+  "promptsSettings.edit": {
+    "defaultMessage": "Edita"
+  },
+  "promptsSettings.editPromptTitle": {
+    "defaultMessage": "Edita: {name}"
+  },
+  "promptsSettings.editingLabel": {
+    "defaultMessage": "S'està editant: {name}"
+  },
+  "promptsSettings.enterPromptContent": {
+    "defaultMessage": "Introdueix el contingut del prompt..."
+  },
+  "promptsSettings.failedToLoadPrompt": {
+    "defaultMessage": "No s'ha pogut carregar el prompt"
+  },
+  "promptsSettings.failedToLoadPrompts": {
+    "defaultMessage": "No s'han pogut carregar els prompts"
+  },
+  "promptsSettings.failedToResetPrompt": {
+    "defaultMessage": "No s'ha pogut restablir el prompt"
+  },
+  "promptsSettings.failedToResetPrompts": {
+    "defaultMessage": "No s'han pogut restablir els prompts"
+  },
+  "promptsSettings.failedToSavePrompt": {
+    "defaultMessage": "No s'ha pogut desar el prompt"
+  },
+  "promptsSettings.promptEditingDescription": {
+    "defaultMessage": "Personalitza els prompts que defineixen el comportament de goose en diferents contextos. Aquests prompts fan servir la sintaxi de plantilles Jinja2. Vés amb compte en modificar les variables de plantilla, ja que els canvis incorrectes poden trencar la funcionalitat. Comparteix qualsevol millora amb la comunitat."
+  },
+  "promptsSettings.promptEditingTitle": {
+    "defaultMessage": "Edició de prompts"
+  },
+  "promptsSettings.promptResetToDefault": {
+    "defaultMessage": "S'ha restablert el prompt al valor per defecte"
+  },
+  "promptsSettings.promptSaved": {
+    "defaultMessage": "S'ha desat el prompt"
+  },
+  "promptsSettings.resetAll": {
+    "defaultMessage": "Restableix-ho tot"
+  },
+  "promptsSettings.resetToDefault": {
+    "defaultMessage": "Restableix el valor per defecte"
+  },
+  "promptsSettings.restoreDefault": {
+    "defaultMessage": "Restaura el valor per defecte"
+  },
+  "promptsSettings.save": {
+    "defaultMessage": "Desa"
+  },
+  "promptsSettings.templateTip": {
+    "defaultMessage": "Les variables de plantilla com {extensionsExample} o {forExample} se substitueixen pels valors reals en temps d'execució. Vés amb compte de no suprimir les variables obligatòries."
+  },
+  "promptsSettings.unsavedChanges": {
+    "defaultMessage": "Tens canvis sense desar"
+  },
+  "providerCard.deprecatedReplacement": {
+    "defaultMessage": "Obsolet — fes servir {replacement}."
+  },
+  "providerCard.unknownProvider": {
+    "defaultMessage": "Proveïdor desconegut"
+  },
+  "providerConfigForm.browserWindowOpen": {
+    "defaultMessage": "S'obrirà una finestra del navegador perquè completis l'inici de sessió."
+  },
+  "providerConfigForm.configuring": {
+    "defaultMessage": "S'està configurant..."
+  },
+  "providerConfigForm.continue": {
+    "defaultMessage": "Continua"
+  },
+  "providerConfigForm.deviceCodeAndEnter": {
+    "defaultMessage": "i introdueix:"
+  },
+  "providerConfigForm.deviceCodeCopy": {
+    "defaultMessage": "Copia"
+  },
+  "providerConfigForm.deviceCodeFlowHint": {
+    "defaultMessage": "S'obrirà una finestra del navegador. El codi de verificació apareixerà aquí perquè el puguis introduir i completar l'inici de sessió."
+  },
+  "providerConfigForm.deviceCodeVisit": {
+    "defaultMessage": "Visita"
+  },
+  "providerConfigForm.noApiKey": {
+    "defaultMessage": "No tens cap clau d'API?"
+  },
+  "providerConfigForm.signInWith": {
+    "defaultMessage": "Inicia la sessió amb {providerName}"
+  },
+  "providerConfigForm.signingIn": {
+    "defaultMessage": "S'està iniciant la sessió..."
+  },
+  "providerConfigurationModal.addApiKeyDescription": {
+    "defaultMessage": "Afegeix les claus d'API d'aquest proveïdor per integrar-lo a goose"
+  },
+  "providerConfigurationModal.browserWindowHint": {
+    "defaultMessage": "S'obrirà una finestra del navegador perquè completis l'inici de sessió."
+  },
+  "providerConfigurationModal.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "providerConfigurationModal.cannotDeleteActive": {
+    "defaultMessage": "No pots suprimir aquest proveïdor mentre s'està fent servir. Primer canvia a un altre model."
+  },
+  "providerConfigurationModal.checkConfigAgain": {
+    "defaultMessage": "Torna a comprovar la configuració per fer servir aquest proveïdor."
+  },
+  "providerConfigurationModal.chooseModel": {
+    "defaultMessage": "Tria el model"
+  },
+  "providerConfigurationModal.close": {
+    "defaultMessage": "Tanca"
+  },
+  "providerConfigurationModal.configureHeader": {
+    "defaultMessage": "Configura {providerName}"
+  },
+  "providerConfigurationModal.deleteConfigHeader": {
+    "defaultMessage": "Suprimeix la configuració de {providerName}"
+  },
+  "providerConfigurationModal.deleteConfirmation": {
+    "defaultMessage": "Això suprimirà permanentment la configuració actual del proveïdor."
+  },
+  "providerConfigurationModal.deviceCodeAndEnter": {
+    "defaultMessage": "i introdueix:"
+  },
+  "providerConfigurationModal.deviceCodeCopy": {
+    "defaultMessage": "Copia"
+  },
+  "providerConfigurationModal.deviceCodeFlowHint": {
+    "defaultMessage": "S'obrirà una finestra del navegador. El codi de verificació apareixerà aquí perquè el puguis introduir i completar l'inici de sessió."
+  },
+  "providerConfigurationModal.deviceCodeVisit": {
+    "defaultMessage": "Visita"
+  },
+  "providerConfigurationModal.errorCheckingConfig": {
+    "defaultMessage": "S'ha produït un error en comprovar la configuració d'aquest proveïdor."
+  },
+  "providerConfigurationModal.errorTitle": {
+    "defaultMessage": "Error"
+  },
+  "providerConfigurationModal.externalSetupIntro": {
+    "defaultMessage": "Aquest proveïdor es configura fora de goose. Segueix aquests passos:"
+  },
+  "providerConfigurationModal.goBack": {
+    "defaultMessage": "Torna enrere"
+  },
+  "providerConfigurationModal.huggingFaceOAuthDescription": {
+    "defaultMessage": "Inicia la sessió per fer servir els Inference Providers de Hugging Face sense haver d'introduir manualment un token d'API."
+  },
+  "providerConfigurationModal.oauthLoginFailed": {
+    "defaultMessage": "Ha fallat l'inici de sessió amb OAuth: {error}"
+  },
+  "providerConfigurationModal.oauthSignInDescription": {
+    "defaultMessage": "Inicia la sessió amb el teu compte de {providerName} per fer servir aquest proveïdor"
+  },
+  "providerConfigurationModal.parameterRequired": {
+    "defaultMessage": "{paramName} és obligatori"
+  },
+  "providerConfigurationModal.removeConfiguration": {
+    "defaultMessage": "Elimina la configuració"
+  },
+  "providerConfigurationModal.seeDocumentation": {
+    "defaultMessage": "Consulta la <link>documentació</link> per a més detalls."
+  },
+  "providerConfigurationModal.signInWith": {
+    "defaultMessage": "Inicia la sessió amb {providerName}"
+  },
+  "providerConfigurationModal.signingIn": {
+    "defaultMessage": "S'està iniciant la sessió..."
+  },
+  "providerGrid.addProvider": {
+    "defaultMessage": "Afegeix un proveïdor"
+  },
+  "providerGrid.addProviderTitle": {
+    "defaultMessage": "Afegeix un proveïdor"
+  },
+  "providerGrid.chooseModel": {
+    "defaultMessage": "Tria el model"
+  },
+  "providerGrid.configureProvider": {
+    "defaultMessage": "Configura el proveïdor"
+  },
+  "providerGrid.editProvider": {
+    "defaultMessage": "Edita el proveïdor"
+  },
+  "providerGrid.noMatch": {
+    "defaultMessage": "Cap proveïdor no coincideix amb \"{query}\""
+  },
+  "providerGrid.searchPlaceholder": {
+    "defaultMessage": "Cerca proveïdors..."
+  },
+  "providerLogo.alt": {
+    "defaultMessage": "Logotip de {providerName}"
+  },
+  "providerSelector.addCustomProvider": {
+    "defaultMessage": "Afegeix un proveïdor personalitzat"
+  },
+  "providerSelector.addCustomProviderTitle": {
+    "defaultMessage": "Afegeix un proveïdor personalitzat"
+  },
+  "providerSelector.connectProvider": {
+    "defaultMessage": "Connecta't a un proveïdor"
+  },
+  "providerSelector.connectProviderDescription": {
+    "defaultMessage": "Connecta OpenAI, Anthropic, Google, etc."
+  },
+  "providerSelector.localModelDescription": {
+    "defaultMessage": "Baixa un model i executa'l en aquest dispositiu. No cal cap clau d'API ni cap compte."
+  },
+  "providerSelector.selectProvider": {
+    "defaultMessage": "Selecciona un proveïdor"
+  },
+  "providerSelector.useLocalModel": {
+    "defaultMessage": "Fes servir un model local"
+  },
+  "providerSettings.configurationSettings": {
+    "defaultMessage": "Configuració del proveïdor"
+  },
+  "providerSettings.loadingProviders": {
+    "defaultMessage": "S'estan carregant els proveïdors..."
+  },
+  "providerSettings.onboardingDescription": {
+    "defaultMessage": "Selecciona un proveïdor de models d'IA per començar amb goose. Hauràs de fer servir claus d'API generades per cada proveïdor, que es xifraran i es desaran localment. Pots canviar de proveïdor en qualsevol moment a la configuració."
+  },
+  "providerSettings.otherProviders": {
+    "defaultMessage": "Altres proveïdors"
+  },
+  "providerSetupActions.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "providerSetupActions.cannotDeleteActive": {
+    "defaultMessage": "No pots suprimir {providerName} mentre s'està fent servir. Canvia a un altre model abans de suprimir aquest proveïdor."
+  },
+  "providerSetupActions.confirmDelete": {
+    "defaultMessage": "Confirma la supressió"
+  },
+  "providerSetupActions.confirmDeleteMessage": {
+    "defaultMessage": "Segur que vols suprimir els paràmetres de configuració de {providerName}? Aquesta acció no es pot desfer."
+  },
+  "providerSetupActions.deleteProvider": {
+    "defaultMessage": "Suprimeix el proveïdor"
+  },
+  "providerSetupActions.enableProvider": {
+    "defaultMessage": "Activa el proveïdor"
+  },
+  "providerSetupActions.ok": {
+    "defaultMessage": "D'acord"
+  },
+  "providerSetupActions.submit": {
+    "defaultMessage": "Envia"
+  },
+  "recipeActivityEditor.activitiesDescription": {
+    "defaultMessage": "Els prompts principals i els botons d'activitat que es mostraran a la finestra de xat de la recepta."
+  },
+  "recipeActivityEditor.activitiesLabel": {
+    "defaultMessage": "Activitats"
+  },
+  "recipeActivityEditor.activityButtonsDescription": {
+    "defaultMessage": "Botons clicables que apareixeran sota el missatge per ajudar els usuaris a interactuar amb la recepta."
+  },
+  "recipeActivityEditor.activityButtonsLabel": {
+    "defaultMessage": "Botons d'activitat"
+  },
+  "recipeActivityEditor.addActivity": {
+    "defaultMessage": "Afegeix una activitat"
+  },
+  "recipeActivityEditor.addNewActivityPlaceholder": {
+    "defaultMessage": "Afegeix una activitat nova..."
+  },
+  "recipeActivityEditor.messageDescription": {
+    "defaultMessage": "Un missatge amb format que apareixerà a la part superior de la recepta. Admet format Markdown."
+  },
+  "recipeActivityEditor.messageLabel": {
+    "defaultMessage": "Missatge"
+  },
+  "recipeActivityEditor.messagePlaceholder": {
+    "defaultMessage": "Introdueix un missatge d'introducció per a l'usuari de la recepta (admet **negreta**, *cursiva*, `code`, etc.)"
+  },
+  "recipeExtensionSelector.description": {
+    "defaultMessage": "Selecciona quines extensions han d'estar disponibles en executar aquesta recepta. Deixa-ho buit per fer servir les extensions per defecte."
+  },
+  "recipeExtensionSelector.extensionsSelected": {
+    "defaultMessage": "{count,plural,one{# extensió seleccionada} other{# extensions seleccionades}}"
+  },
+  "recipeExtensionSelector.label": {
+    "defaultMessage": "Extensions (opcional)"
+  },
+  "recipeExtensionSelector.noExtensionsAvailable": {
+    "defaultMessage": "No hi ha cap extensió disponible"
+  },
+  "recipeExtensionSelector.noExtensionsFound": {
+    "defaultMessage": "No s'ha trobat cap extensió"
+  },
+  "recipeExtensionSelector.searchPlaceholder": {
+    "defaultMessage": "Cerca extensions..."
+  },
+  "recipeFormFields.addParameter": {
+    "defaultMessage": "Afegeix un paràmetre"
+  },
+  "recipeFormFields.advancedOptions": {
+    "defaultMessage": "Opcions avançades"
+  },
+  "recipeFormFields.advancedOptionsHint": {
+    "defaultMessage": "Activitats, paràmetres, model, extensions, esquema de resposta, subreceptes"
+  },
+  "recipeFormFields.descriptionLabel": {
+    "defaultMessage": "Descripció"
+  },
+  "recipeFormFields.descriptionPlaceholder": {
+    "defaultMessage": "Breu descripció del que fa aquesta recepta"
+  },
+  "recipeFormFields.enterValueFor": {
+    "defaultMessage": "Introdueix el valor per a {key}"
+  },
+  "recipeFormFields.initialPrompt": {
+    "defaultMessage": "Prompt inicial"
+  },
+  "recipeFormFields.instructionsLabel": {
+    "defaultMessage": "Instruccions"
+  },
+  "recipeFormFields.instructionsPlaceholder": {
+    "defaultMessage": "Instruccions detallades per a la IA, ocultes per a l'usuari"
+  },
+  "recipeFormFields.openEditor": {
+    "defaultMessage": "Obre l'editor"
+  },
+  "recipeFormFields.parameterNamePlaceholder": {
+    "defaultMessage": "Introdueix el nom del paràmetre..."
+  },
+  "recipeFormFields.parametersDescription": {
+    "defaultMessage": "Els paràmetres es detectaran automàticament a partir de la sintaxi '{{parameter_name}}' a les instruccions, el prompt o les activitats, o bé els pots afegir manualment a continuació."
+  },
+  "recipeFormFields.parametersLabel": {
+    "defaultMessage": "Paràmetres"
+  },
+  "recipeFormFields.promptOptionalHint": {
+    "defaultMessage": "(Opcional: calen les instruccions o el prompt)"
+  },
+  "recipeFormFields.promptPlaceholder": {
+    "defaultMessage": "Prompt emplenat prèviament quan s'inicia la recepta"
+  },
+  "recipeFormFields.responseJsonSchema": {
+    "defaultMessage": "Esquema JSON de resposta"
+  },
+  "recipeFormFields.responseJsonSchemaDescription": {
+    "defaultMessage": "Defineix l'estructura esperada de la resposta de la IA amb el format JSON Schema"
+  },
+  "recipeFormFields.templateVarHint": {
+    "defaultMessage": "Fes servir '{{parameter_name}}' per definir paràmetres que es puguin emplenar en executar la recepta."
+  },
+  "recipeFormFields.titleLabel": {
+    "defaultMessage": "Títol"
+  },
+  "recipeFormFields.titlePlaceholder": {
+    "defaultMessage": "Títol de la recepta"
+  },
+  "recipeHeader.recipeLabel": {
+    "defaultMessage": "Recepta"
+  },
+  "recipeModelSelector.backToModelList": {
+    "defaultMessage": "Torna a la llista de models"
+  },
+  "recipeModelSelector.enterCustomModel": {
+    "defaultMessage": "Introdueix un nom de model personalitzat"
+  },
+  "recipeModelSelector.enterModelNotListed": {
+    "defaultMessage": "Introdueix un model que no és a la llista..."
+  },
+  "recipeModelSelector.fetchError": {
+    "defaultMessage": "No s'han pogut obtenir els models. Torna-ho a provar més tard."
+  },
+  "recipeModelSelector.loadingModels": {
+    "defaultMessage": "S'estan carregant els models…"
+  },
+  "recipeModelSelector.modelHint": {
+    "defaultMessage": "Deixa-ho buit per fer servir el model per defecte del proveïdor seleccionat"
+  },
+  "recipeModelSelector.modelLabel": {
+    "defaultMessage": "Model (opcional)"
+  },
+  "recipeModelSelector.providerHint": {
+    "defaultMessage": "Deixa-ho buit per fer servir el proveïdor per defecte definit a la configuració"
+  },
+  "recipeModelSelector.providerLabel": {
+    "defaultMessage": "Proveïdor (opcional)"
+  },
+  "recipeModelSelector.selectModel": {
+    "defaultMessage": "Selecciona un model"
+  },
+  "recipeModelSelector.selectProvider": {
+    "defaultMessage": "Selecciona un proveïdor"
+  },
+  "recipeModelSelector.useDefaultProvider": {
+    "defaultMessage": "Fes servir el proveïdor per defecte"
+  },
+  "recipeWarningModal.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "recipeWarningModal.descriptionLabel": {
+    "defaultMessage": "Descripció:"
+  },
+  "recipeWarningModal.firstTimeDescription": {
+    "defaultMessage": "Estàs a punt d'executar una recepta que no has executat mai."
+  },
+  "recipeWarningModal.hiddenCharsWarning": {
+    "defaultMessage": "Aquesta recepta conté caràcters ocults que s'ignoraran per seguretat, ja que es podrien fer servir amb finalitats malicioses."
+  },
+  "recipeWarningModal.instructionsLabel": {
+    "defaultMessage": "Instruccions:"
+  },
+  "recipeWarningModal.newRecipeWarningTitle": {
+    "defaultMessage": "⚠️ Avís de recepta nova"
+  },
+  "recipeWarningModal.recipePreview": {
+    "defaultMessage": "Previsualització de la recepta:"
+  },
+  "recipeWarningModal.securityWarningTitle": {
+    "defaultMessage": "⚠️ Avís de seguretat"
+  },
+  "recipeWarningModal.titleLabel": {
+    "defaultMessage": "Títol:"
+  },
+  "recipeWarningModal.trustAndExecute": {
+    "defaultMessage": "Confia-hi i executa"
+  },
+  "recipeWarningModal.trustSource": {
+    "defaultMessage": "Continua només si confies en l'origen d'aquesta recepta."
+  },
+  "recipesView.addSchedule": {
+    "defaultMessage": "Afegeix una programació"
+  },
+  "recipesView.addSlashCommand": {
+    "defaultMessage": "Afegeix una ordre de barra"
+  },
+  "recipesView.adjustSearchTerms": {
+    "defaultMessage": "Prova d'ajustar els termes de cerca"
+  },
+  "recipesView.allFiles": {
+    "defaultMessage": "Tots els fitxers"
+  },
+  "recipesView.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "recipesView.copyDeeplink": {
+    "defaultMessage": "Copia l'enllaç profund"
+  },
+  "recipesView.copyDeeplinkFailedMsg": {
+    "defaultMessage": "No s'ha pogut copiar l'enllaç profund al porta-retalls"
+  },
+  "recipesView.copyFailedTitle": {
+    "defaultMessage": "No s'ha pogut copiar"
+  },
+  "recipesView.copyYaml": {
+    "defaultMessage": "Copia el YAML"
+  },
+  "recipesView.copyYamlFailedMsg": {
+    "defaultMessage": "No s'ha pogut copiar el YAML de la recepta al porta-retalls"
+  },
+  "recipesView.createRecipe": {
+    "defaultMessage": "Crea una recepta"
+  },
+  "recipesView.deeplinkCopiedMsg": {
+    "defaultMessage": "L'enllaç profund de la recepta s'ha copiat al porta-retalls"
+  },
+  "recipesView.deeplinkCopiedTitle": {
+    "defaultMessage": "Enllaç profund copiat"
+  },
+  "recipesView.deleteRecipe": {
+    "defaultMessage": "Suprimeix la recepta"
+  },
+  "recipesView.deleteRecipeConfirm": {
+    "defaultMessage": "Segur que vols suprimir \"{title}\"?"
+  },
+  "recipesView.deleteRecipeDetail": {
+    "defaultMessage": "Se suprimirà el fitxer de la recepta."
+  },
+  "recipesView.deleteRecipeTitle": {
+    "defaultMessage": "Suprimeix la recepta"
+  },
+  "recipesView.editRecipe": {
+    "defaultMessage": "Edita la recepta"
+  },
+  "recipesView.editSchedule": {
+    "defaultMessage": "Edita la programació"
+  },
+  "recipesView.editSlashCommand": {
+    "defaultMessage": "Edita l'ordre de barra"
+  },
+  "recipesView.errorLoadingRecipes": {
+    "defaultMessage": "Error en carregar les receptes"
+  },
+  "recipesView.exportFailedMsg": {
+    "defaultMessage": "No s'ha pogut exportar la recepta al fitxer"
+  },
+  "recipesView.exportFailedTitle": {
+    "defaultMessage": "No s'ha pogut exportar"
+  },
+  "recipesView.exportRecipeDialogTitle": {
+    "defaultMessage": "Exporta la recepta"
+  },
+  "recipesView.exportToFile": {
+    "defaultMessage": "Exporta a un fitxer"
+  },
+  "recipesView.noMatchingRecipes": {
+    "defaultMessage": "No s'ha trobat cap recepta coincident"
+  },
+  "recipesView.noSavedRecipes": {
+    "defaultMessage": "No hi ha receptes desades"
+  },
+  "recipesView.noSavedRecipesDescription": {
+    "defaultMessage": "Les receptes desades apareixeran aquí."
+  },
+  "recipesView.openInNewWindow": {
+    "defaultMessage": "Obre en una finestra nova"
+  },
+  "recipesView.recipeDeletedSuccess": {
+    "defaultMessage": "La recepta s'ha suprimit correctament"
+  },
+  "recipesView.recipeExportedMsg": {
+    "defaultMessage": "Recepta desada a {filePath}"
+  },
+  "recipesView.recipeExportedTitle": {
+    "defaultMessage": "Recepta exportada"
+  },
+  "recipesView.recipesDescription": {
+    "defaultMessage": "Consulta i gestiona les receptes desades per iniciar ràpidament sessions noves amb configuracions predefinides. {shortcut} per cercar."
+  },
+  "recipesView.recipesTitle": {
+    "defaultMessage": "Receptes"
+  },
+  "recipesView.remove": {
+    "defaultMessage": "Elimina"
+  },
+  "recipesView.removeSchedule": {
+    "defaultMessage": "Elimina la programació"
+  },
+  "recipesView.runs": {
+    "defaultMessage": "S'executa {schedule}"
+  },
+  "recipesView.save": {
+    "defaultMessage": "Desa"
+  },
+  "recipesView.scheduleDialogTitle": {
+    "defaultMessage": "{action} la programació"
+  },
+  "recipesView.scheduleRemovedMsg": {
+    "defaultMessage": "La recepta ja no s'executarà automàticament"
+  },
+  "recipesView.scheduleRemovedTitle": {
+    "defaultMessage": "Programació eliminada"
+  },
+  "recipesView.scheduleSavedMsg": {
+    "defaultMessage": "La recepta s'executarà {schedule}"
+  },
+  "recipesView.scheduleSavedTitle": {
+    "defaultMessage": "Programació desada"
+  },
+  "recipesView.searchRecipesPlaceholder": {
+    "defaultMessage": "Cerca receptes..."
+  },
+  "recipesView.shareRecipe": {
+    "defaultMessage": "Comparteix la recepta"
+  },
+  "recipesView.slashCommandDescription": {
+    "defaultMessage": "Defineix una ordre de barra per executar ràpidament aquesta recepta des de qualsevol xat"
+  },
+  "recipesView.slashCommandPlaceholder": {
+    "defaultMessage": "nom-ordre"
+  },
+  "recipesView.slashCommandRemovedMsg": {
+    "defaultMessage": "S'ha eliminat l'ordre de barra de la recepta"
+  },
+  "recipesView.slashCommandRemovedTitle": {
+    "defaultMessage": "Ordre de barra eliminada"
+  },
+  "recipesView.slashCommandSavedMsg": {
+    "defaultMessage": "Fes servir /{command} per executar aquesta recepta"
+  },
+  "recipesView.slashCommandSavedTitle": {
+    "defaultMessage": "Ordre de barra desada"
+  },
+  "recipesView.slashCommandTitle": {
+    "defaultMessage": "Ordre de barra"
+  },
+  "recipesView.slashCommandUsageHint": {
+    "defaultMessage": "Fes servir /{command} en qualsevol xat per executar aquesta recepta"
+  },
+  "recipesView.tryAgain": {
+    "defaultMessage": "Torna-ho a provar"
+  },
+  "recipesView.useRecipe": {
+    "defaultMessage": "Fes servir la recepta"
+  },
+  "recipesView.yamlCopiedMsg": {
+    "defaultMessage": "El YAML de la recepta s'ha copiat al porta-retalls"
+  },
+  "recipesView.yamlCopiedTitle": {
+    "defaultMessage": "YAML copiat"
+  },
+  "recipesView.yamlFiles": {
+    "defaultMessage": "Fitxers YAML"
+  },
+  "resetProviderSection.resetButton": {
+    "defaultMessage": "Restableix el proveïdor i el model"
+  },
+  "resetProviderSection.resetDescription": {
+    "defaultMessage": "Això esborrarà la configuració del model i del proveïdor seleccionats. Si no hi ha valors per defecte disponibles, aniràs a la pantalla de benvinguda per configurar-los de nou."
+  },
+  "responseStyle.conciseDescription": {
+    "defaultMessage": "Les crides a eines es mostren tancades per defecte i només indiquen l'eina utilitzada"
+  },
+  "responseStyle.conciseLabel": {
+    "defaultMessage": "Concís"
+  },
+  "responseStyle.detailedDescription": {
+    "defaultMessage": "Les crides a eines es mostren obertes per defecte per veure'n els detalls"
+  },
+  "responseStyle.detailedLabel": {
+    "defaultMessage": "Detallat"
+  },
+  "scheduleDetailView.actions": {
+    "defaultMessage": "Accions"
+  },
+  "scheduleDetailView.cannotModifyRunning": {
+    "defaultMessage": "No es pot activar ni modificar una programació mentre s'està executant."
+  },
+  "scheduleDetailView.completedSession": {
+    "defaultMessage": "Sessió: {sessionId}"
+  },
+  "scheduleDetailView.created": {
+    "defaultMessage": "Creada: {date}"
+  },
+  "scheduleDetailView.cronExpression": {
+    "defaultMessage": "Expressió cron:"
+  },
+  "scheduleDetailView.currentSession": {
+    "defaultMessage": "Sessió actual:"
+  },
+  "scheduleDetailView.currentlyRunning": {
+    "defaultMessage": "En execució"
+  },
+  "scheduleDetailView.dir": {
+    "defaultMessage": "Dir.: {path}"
+  },
+  "scheduleDetailView.editSchedule": {
+    "defaultMessage": "Edita la programació"
+  },
+  "scheduleDetailView.errorPrefix": {
+    "defaultMessage": "Error: {error}"
+  },
+  "scheduleDetailView.idLabel": {
+    "defaultMessage": "ID:"
+  },
+  "scheduleDetailView.inspectJobError": {
+    "defaultMessage": "Error en inspeccionar la tasca"
+  },
+  "scheduleDetailView.inspectNoInfo": {
+    "defaultMessage": "No hi ha informació detallada disponible"
+  },
+  "scheduleDetailView.inspectRunningJob": {
+    "defaultMessage": "Inspecciona la tasca en execució"
+  },
+  "scheduleDetailView.jobCancelled": {
+    "defaultMessage": "Tasca cancel·lada"
+  },
+  "scheduleDetailView.jobCancelledMsg": {
+    "defaultMessage": "La tasca s'ha cancel·lat durant l'inici."
+  },
+  "scheduleDetailView.jobInspection": {
+    "defaultMessage": "Inspecció de la tasca"
+  },
+  "scheduleDetailView.jobKilled": {
+    "defaultMessage": "Tasca aturada"
+  },
+  "scheduleDetailView.killJobError": {
+    "defaultMessage": "Error en aturar la tasca"
+  },
+  "scheduleDetailView.killRunningJob": {
+    "defaultMessage": "Atura la tasca en execució"
+  },
+  "scheduleDetailView.lastRun": {
+    "defaultMessage": "Última execució:"
+  },
+  "scheduleDetailView.loadingSchedule": {
+    "defaultMessage": "S'està carregant la programació..."
+  },
+  "scheduleDetailView.loadingSessions": {
+    "defaultMessage": "S'estan carregant les sessions..."
+  },
+  "scheduleDetailView.messages": {
+    "defaultMessage": "Missatges: {count}"
+  },
+  "scheduleDetailView.noScheduleId": {
+    "defaultMessage": "No s'ha proporcionat cap ID de programació. Torna a la llista de programacions."
+  },
+  "scheduleDetailView.noSessions": {
+    "defaultMessage": "No s'ha trobat cap sessió per a aquesta programació."
+  },
+  "scheduleDetailView.pauseSchedule": {
+    "defaultMessage": "Posa en pausa la programació"
+  },
+  "scheduleDetailView.pauseUnpauseError": {
+    "defaultMessage": "Error en pausar/reprendre"
+  },
+  "scheduleDetailView.paused": {
+    "defaultMessage": "En pausa"
+  },
+  "scheduleDetailView.pausedMsg": {
+    "defaultMessage": "S'ha posat en pausa \"{id}\""
+  },
+  "scheduleDetailView.pausedWarning": {
+    "defaultMessage": "Aquesta programació està en pausa i no s'executarà automàticament. Fes servir \"Executa la programació ara\" per activar-la manualment o reprèn-la per tornar a l'execució automàtica."
+  },
+  "scheduleDetailView.processStarted": {
+    "defaultMessage": "Procés iniciat:"
+  },
+  "scheduleDetailView.recentSessions": {
+    "defaultMessage": "Sessions recents"
+  },
+  "scheduleDetailView.recipeSource": {
+    "defaultMessage": "Origen de la recepta:"
+  },
+  "scheduleDetailView.runScheduleError": {
+    "defaultMessage": "Error en executar la programació"
+  },
+  "scheduleDetailView.runScheduleNow": {
+    "defaultMessage": "Executa la programació ara"
+  },
+  "scheduleDetailView.scheduleCompleted": {
+    "defaultMessage": "Execució completada"
+  },
+  "scheduleDetailView.scheduleDetails": {
+    "defaultMessage": "Detalls de la programació"
+  },
+  "scheduleDetailView.scheduleInformation": {
+    "defaultMessage": "Informació de la programació"
+  },
+  "scheduleDetailView.scheduleLabel": {
+    "defaultMessage": "Programació:"
+  },
+  "scheduleDetailView.scheduleNotFound": {
+    "defaultMessage": "No s'ha trobat la programació"
+  },
+  "scheduleDetailView.scheduleNotFoundError": {
+    "defaultMessage": "No s'ha trobat la programació"
+  },
+  "scheduleDetailView.schedulePaused": {
+    "defaultMessage": "Programació en pausa"
+  },
+  "scheduleDetailView.scheduleUnpaused": {
+    "defaultMessage": "Programació represa"
+  },
+  "scheduleDetailView.scheduleUpdated": {
+    "defaultMessage": "Programació actualitzada"
+  },
+  "scheduleDetailView.sessionId": {
+    "defaultMessage": "ID de sessió: {id}"
+  },
+  "scheduleDetailView.unpauseSchedule": {
+    "defaultMessage": "Reprèn la programació"
+  },
+  "scheduleDetailView.unpausedMsg": {
+    "defaultMessage": "S'ha reprès \"{id}\""
+  },
+  "scheduleDetailView.updateScheduleError": {
+    "defaultMessage": "Error en actualitzar la programació"
+  },
+  "scheduleDetailView.updatedMsg": {
+    "defaultMessage": "S'ha actualitzat \"{id}\""
+  },
+  "scheduleDetailView.viewingScheduleId": {
+    "defaultMessage": "Es mostra l'ID de programació: {id}"
+  },
+  "scheduleModal.alreadyScheduledOption": {
+    "defaultMessage": "{title} (ja programada)"
+  },
+  "scheduleModal.browseYaml": {
+    "defaultMessage": "Cerca un fitxer YAML..."
+  },
+  "scheduleModal.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "scheduleModal.createNewSchedule": {
+    "defaultMessage": "Crea una programació nova"
+  },
+  "scheduleModal.createSchedule": {
+    "defaultMessage": "Crea la programació"
+  },
+  "scheduleModal.creating": {
+    "defaultMessage": "S'està creant..."
+  },
+  "scheduleModal.deepLink": {
+    "defaultMessage": "Enllaç profund"
+  },
+  "scheduleModal.deepLinkPlaceholder": {
+    "defaultMessage": "Enganxa aquí l'enllaç goose://recipe..."
+  },
+  "scheduleModal.editSchedule": {
+    "defaultMessage": "Edita la programació"
+  },
+  "scheduleModal.failedLoadRecipes": {
+    "defaultMessage": "No s'han pogut carregar les receptes."
+  },
+  "scheduleModal.failedParseRecipe": {
+    "defaultMessage": "No s'ha pogut analitzar la recepta del fitxer."
+  },
+  "scheduleModal.failedReadFile": {
+    "defaultMessage": "No s'ha pogut llegir el fitxer seleccionat."
+  },
+  "scheduleModal.invalidDeepLink": {
+    "defaultMessage": "Enllaç profund no vàlid. Fes servir un enllaç goose://recipe."
+  },
+  "scheduleModal.invalidFileType": {
+    "defaultMessage": "Tipus de fitxer no vàlid: selecciona un fitxer YAML (.yaml o .yml)"
+  },
+  "scheduleModal.loadingRecipes": {
+    "defaultMessage": "S'estan carregant les receptes..."
+  },
+  "scheduleModal.nameLabel": {
+    "defaultMessage": "Nom:"
+  },
+  "scheduleModal.namePlaceholder": {
+    "defaultMessage": "p. ex., resum-diari"
+  },
+  "scheduleModal.noSavedRecipes": {
+    "defaultMessage": "No s'ha trobat cap recepta desada."
+  },
+  "scheduleModal.provideValidRecipe": {
+    "defaultMessage": "Proporciona un origen de recepta vàlid."
+  },
+  "scheduleModal.recipeAlreadyScheduled": {
+    "defaultMessage": "Aquesta recepta ja té una programació. Edita-la des de la llista de Receptes."
+  },
+  "scheduleModal.recipeDescription": {
+    "defaultMessage": "Descripció: {description}"
+  },
+  "scheduleModal.recipeParsed": {
+    "defaultMessage": "Recepta analitzada correctament"
+  },
+  "scheduleModal.recipeTitle": {
+    "defaultMessage": "Títol: {title}"
+  },
+  "scheduleModal.savedRecipes": {
+    "defaultMessage": "Receptes desades"
+  },
+  "scheduleModal.scheduleIdRequired": {
+    "defaultMessage": "Cal l'ID de la programació."
+  },
+  "scheduleModal.scheduleLabel": {
+    "defaultMessage": "Programació:"
+  },
+  "scheduleModal.selectRecipePlaceholder": {
+    "defaultMessage": "Selecciona una recepta desada"
+  },
+  "scheduleModal.selected": {
+    "defaultMessage": "Seleccionat: {path}"
+  },
+  "scheduleModal.sourceLabel": {
+    "defaultMessage": "Origen:"
+  },
+  "scheduleModal.updateSchedule": {
+    "defaultMessage": "Actualitza la programació"
+  },
+  "scheduleModal.updating": {
+    "defaultMessage": "S'està actualitzant..."
+  },
+  "scheduleModal.yaml": {
+    "defaultMessage": "YAML"
+  },
+  "schedulesView.confirmDelete": {
+    "defaultMessage": "Vols treure la programació \"{id}\"? Es conservarà la recepta."
+  },
+  "schedulesView.createSchedule": {
+    "defaultMessage": "Crea una programació"
+  },
+  "schedulesView.description": {
+    "defaultMessage": "Crea i gestiona tasques programades per executar receptes automàticament a les hores indicades."
+  },
+  "schedulesView.edit": {
+    "defaultMessage": "Edita"
+  },
+  "schedulesView.errorPrefix": {
+    "defaultMessage": "Error: {error}"
+  },
+  "schedulesView.inspect": {
+    "defaultMessage": "Inspecciona"
+  },
+  "schedulesView.inspectError": {
+    "defaultMessage": "Error en inspeccionar la tasca"
+  },
+  "schedulesView.inspectNoInfo": {
+    "defaultMessage": "No hi ha informació detallada disponible per a aquesta tasca"
+  },
+  "schedulesView.jobInspection": {
+    "defaultMessage": "Inspecció de la tasca"
+  },
+  "schedulesView.jobKilled": {
+    "defaultMessage": "Tasca aturada"
+  },
+  "schedulesView.kill": {
+    "defaultMessage": "Atura"
+  },
+  "schedulesView.killError": {
+    "defaultMessage": "Error en aturar la tasca"
+  },
+  "schedulesView.lastRun": {
+    "defaultMessage": "Última execució: {date}"
+  },
+  "schedulesView.noSchedules": {
+    "defaultMessage": "Encara no hi ha programacions"
+  },
+  "schedulesView.pause": {
+    "defaultMessage": "Posa en pausa"
+  },
+  "schedulesView.pauseError": {
+    "defaultMessage": "Error en posar en pausa la programació"
+  },
+  "schedulesView.paused": {
+    "defaultMessage": "En pausa"
+  },
+  "schedulesView.refresh": {
+    "defaultMessage": "Actualitza"
+  },
+  "schedulesView.refreshing": {
+    "defaultMessage": "S'està actualitzant..."
+  },
+  "schedulesView.resume": {
+    "defaultMessage": "Reprèn"
+  },
+  "schedulesView.running": {
+    "defaultMessage": "En execució"
+  },
+  "schedulesView.schedulePaused": {
+    "defaultMessage": "Programació en pausa"
+  },
+  "schedulesView.schedulePausedMsg": {
+    "defaultMessage": "S'ha posat en pausa la programació \"{id}\""
+  },
+  "schedulesView.scheduleUnpaused": {
+    "defaultMessage": "Programació represa"
+  },
+  "schedulesView.scheduleUnpausedMsg": {
+    "defaultMessage": "S'ha reprès la programació \"{id}\""
+  },
+  "schedulesView.scheduleUpdated": {
+    "defaultMessage": "Programació actualitzada"
+  },
+  "schedulesView.scheduleUpdatedMsg": {
+    "defaultMessage": "S'ha actualitzat la programació \"{id}\""
+  },
+  "schedulesView.scheduler": {
+    "defaultMessage": "Programador"
+  },
+  "schedulesView.unpauseError": {
+    "defaultMessage": "Error en reprendre la programació"
+  },
+  "searchBar.caseSensitive": {
+    "defaultMessage": "Distingeix majúscules"
+  },
+  "searchBar.close": {
+    "defaultMessage": "Tanca ({shortcut})"
+  },
+  "searchBar.next": {
+    "defaultMessage": "Següent ({shortcut})"
+  },
+  "searchBar.placeholder": {
+    "defaultMessage": "Cerca a la conversa..."
+  },
+  "searchBar.previous": {
+    "defaultMessage": "Anterior ({shortcut})"
+  },
+  "secureStorageNotice.defaultMessage": {
+    "defaultMessage": "Les claus es desen de manera segura al clauer"
+  },
+  "securityToggle.apiTokenDescription": {
+    "defaultMessage": "Token d'autenticació per al servei de classificació"
+  },
+  "securityToggle.apiTokenOptional": {
+    "defaultMessage": "Token d'API (opcional)"
+  },
+  "securityToggle.classificationEndpoint": {
+    "defaultMessage": "Endpoint de classificació"
+  },
+  "securityToggle.classificationEndpointDescription": {
+    "defaultMessage": "Introdueix l'URL complet del servei de classificació"
+  },
+  "securityToggle.commandClassifierActive": {
+    "defaultMessage": "Classificador d'ordres actiu (configurat automàticament des de l'entorn)"
+  },
+  "securityToggle.commandEndpointDescription": {
+    "defaultMessage": "Introdueix l'URL complet del servei de classificació d'injecció d'ordres"
+  },
+  "securityToggle.commandInjectionDescription": {
+    "defaultMessage": "Utilitza models d'ML per detectar ordres de shell malicioses"
+  },
+  "securityToggle.detectionModel": {
+    "defaultMessage": "Model de detecció"
+  },
+  "securityToggle.detectionModelDescription": {
+    "defaultMessage": "Selecciona quin model d'ML vols fer servir per detectar la injecció de prompts"
+  },
+  "securityToggle.detectionThreshold": {
+    "defaultMessage": "Llindar de detecció"
+  },
+  "securityToggle.enableCommandInjection": {
+    "defaultMessage": "Activa la detecció d'injecció d'ordres amb ML"
+  },
+  "securityToggle.enablePromptInjection": {
+    "defaultMessage": "Activa la detecció d'injecció de prompts"
+  },
+  "securityToggle.enablePromptInjectionMl": {
+    "defaultMessage": "Activa la detecció d'injecció de prompts amb ML"
+  },
+  "securityToggle.mlEndpointDescription": {
+    "defaultMessage": "Introdueix l'URL complet del servei de classificació amb ML (inclòs l'identificador del model)"
+  },
+  "securityToggle.mlTokenDescription": {
+    "defaultMessage": "Token d'autenticació per al servei d'ML (p. ex., token de HuggingFace)"
+  },
+  "securityToggle.overrideNotice": {
+    "defaultMessage": "Aquesta opció la gestiona la teva organització i no es pot canviar."
+  },
+  "securityToggle.promptInjectionDescription": {
+    "defaultMessage": "Detecta i evita possibles atacs d'injecció de prompts"
+  },
+  "securityToggle.promptInjectionMlDescription": {
+    "defaultMessage": "Utilitza models d'ML per detectar possibles injeccions de prompts al xat"
+  },
+  "securityToggle.thresholdDescription": {
+    "defaultMessage": "Els valors més baixos són més estrictes (0.01 = màxima exigència, 1.0 = molt permissiu)"
+  },
+  "securityToggle.warpNotice": {
+    "defaultMessage": "La detecció d'injecció d'ordres funciona millor amb connexió a WARP (necessària per arribar al servei de classificació)."
+  },
+  "sessionActionsHeader.actionsLabel": {
+    "defaultMessage": "Accions de la sessió"
+  },
+  "sessionActionsHeader.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "sessionActionsHeader.close": {
+    "defaultMessage": "Tanca"
+  },
+  "sessionActionsHeader.copiedJson": {
+    "defaultMessage": "S'ha copiat el JSON de la sessió"
+  },
+  "sessionActionsHeader.copiedModelInteractions": {
+    "defaultMessage": "S'han copiat les interaccions recents del model"
+  },
+  "sessionActionsHeader.copiedText": {
+    "defaultMessage": "S'ha copiat el text"
+  },
+  "sessionActionsHeader.copyJson": {
+    "defaultMessage": "Copia el JSON"
+  },
+  "sessionActionsHeader.copyText": {
+    "defaultMessage": "Copia el text"
+  },
+  "sessionActionsHeader.duplicateFailed": {
+    "defaultMessage": "No s'ha pogut duplicar la sessió: {error}"
+  },
+  "sessionActionsHeader.duplicateSession": {
+    "defaultMessage": "Duplica la sessió"
+  },
+  "sessionActionsHeader.duplicated": {
+    "defaultMessage": "S'ha duplicat la sessió"
+  },
+  "sessionActionsHeader.fullTextTitle": {
+    "defaultMessage": "Valor del text"
+  },
+  "sessionActionsHeader.jsonFailed": {
+    "defaultMessage": "No s'ha pogut carregar el JSON de la sessió: {error}"
+  },
+  "sessionActionsHeader.jsonTitle": {
+    "defaultMessage": "JSON de la sessió"
+  },
+  "sessionActionsHeader.loadingJson": {
+    "defaultMessage": "S'està carregant el JSON..."
+  },
+  "sessionActionsHeader.modelInteractionsFailed": {
+    "defaultMessage": "No s'han pogut carregar les interaccions del model: {error}"
+  },
+  "sessionActionsHeader.modelInteractionsTitle": {
+    "defaultMessage": "Interaccions recents del model"
+  },
+  "sessionActionsHeader.renameFailed": {
+    "defaultMessage": "No s'ha pogut canviar el nom de la sessió: {error}"
+  },
+  "sessionActionsHeader.renamePlaceholder": {
+    "defaultMessage": "Introdueix el nom de la sessió"
+  },
+  "sessionActionsHeader.renameSession": {
+    "defaultMessage": "Canvia el nom de la sessió"
+  },
+  "sessionActionsHeader.renameTitle": {
+    "defaultMessage": "Canvia el nom de la sessió"
+  },
+  "sessionActionsHeader.renamed": {
+    "defaultMessage": "S'ha canviat el nom de la sessió"
+  },
+  "sessionActionsHeader.save": {
+    "defaultMessage": "Desa"
+  },
+  "sessionActionsHeader.saving": {
+    "defaultMessage": "S'està desant..."
+  },
+  "sessionActionsHeader.viewJson": {
+    "defaultMessage": "Mostra el JSON de la sessió"
+  },
+  "sessionActionsHeader.viewModelInteractions": {
+    "defaultMessage": "Mostra les interaccions recents del model"
+  },
+  "sessionIndicators.error": {
+    "defaultMessage": "La sessió ha trobat un error"
+  },
+  "sessionIndicators.newActivity": {
+    "defaultMessage": "Té activitat nova"
+  },
+  "sessionIndicators.streaming": {
+    "defaultMessage": "En curs"
+  },
+  "sessions.acpBadge": {
+    "defaultMessage": "ACP"
+  },
+  "sessions.action.delete": {
+    "defaultMessage": "Suprimeix la sessió"
+  },
+  "sessions.action.duplicate": {
+    "defaultMessage": "Duplica la sessió"
+  },
+  "sessions.action.editName": {
+    "defaultMessage": "Edita el nom de la sessió"
+  },
+  "sessions.action.export": {
+    "defaultMessage": "Exporta la sessió"
+  },
+  "sessions.action.exportJson": {
+    "defaultMessage": "JSON"
+  },
+  "sessions.action.exportMarkdown": {
+    "defaultMessage": "Markdown"
+  },
+  "sessions.action.openNewWindow": {
+    "defaultMessage": "Obre en una finestra nova"
+  },
+  "sessions.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "sessions.chatHistory": {
+    "defaultMessage": "Historial de xats"
+  },
+  "sessions.chatHistoryDesc": {
+    "defaultMessage": "Consulta i cerca les teves converses anteriors amb Goose. {shortcut} per cercar."
+  },
+  "sessions.close": {
+    "defaultMessage": "Tanca"
+  },
+  "sessions.delete.message": {
+    "defaultMessage": "Segur que vols suprimir la sessió \"{name}\"? Aquesta acció no es pot desfer."
+  },
+  "sessions.delete.title": {
+    "defaultMessage": "Suprimeix la sessió"
+  },
+  "sessions.edit.placeholder": {
+    "defaultMessage": "Introdueix la descripció de la sessió"
+  },
+  "sessions.edit.title": {
+    "defaultMessage": "Edita la descripció de la sessió"
+  },
+  "sessions.empty.description": {
+    "defaultMessage": "L'historial de xats apareixerà aquí"
+  },
+  "sessions.empty.title": {
+    "defaultMessage": "No s'han trobat sessions de xat"
+  },
+  "sessions.error.loading": {
+    "defaultMessage": "Error en carregar les sessions"
+  },
+  "sessions.error.tryAgain": {
+    "defaultMessage": "Torna-ho a provar"
+  },
+  "sessions.import": {
+    "defaultMessage": "Importa una sessió"
+  },
+  "sessions.includeAcp": {
+    "defaultMessage": "Inclou les sessions ACP"
+  },
+  "sessions.loadingMore": {
+    "defaultMessage": "S'estan carregant més sessions..."
+  },
+  "sessions.save": {
+    "defaultMessage": "Desa"
+  },
+  "sessions.saving": {
+    "defaultMessage": "S'està desant..."
+  },
+  "sessions.scheduledJobs": {
+    "defaultMessage": "Tasques programades"
+  },
+  "sessions.scheduledJobsCount": {
+    "defaultMessage": "{count,plural,one{{count} tasca} other{{count} tasques}}"
+  },
+  "sessions.search.noResults": {
+    "defaultMessage": "No s'han trobat sessions coincidents"
+  },
+  "sessions.search.noResultsDesc": {
+    "defaultMessage": "Prova d'ajustar els termes de cerca"
+  },
+  "sessions.searchPlaceholder": {
+    "defaultMessage": "Cerca a l'historial..."
+  },
+  "sessions.toast.copied": {
+    "defaultMessage": "S'ha copiat al porta-retalls"
+  },
+  "sessions.toast.deleteFailed": {
+    "defaultMessage": "No s'ha pogut suprimir la sessió \"{name}\": {error}"
+  },
+  "sessions.toast.deleted": {
+    "defaultMessage": "S'ha suprimit la sessió"
+  },
+  "sessions.toast.duplicateFailed": {
+    "defaultMessage": "No s'ha pogut duplicar la sessió: {error}"
+  },
+  "sessions.toast.duplicated": {
+    "defaultMessage": "S'ha duplicat la sessió \"{name}\""
+  },
+  "sessions.toast.exportFailed": {
+    "defaultMessage": "No s'ha pogut exportar la sessió: {error}"
+  },
+  "sessions.toast.exported": {
+    "defaultMessage": "S'ha exportat la sessió"
+  },
+  "sessions.toast.importFailed": {
+    "defaultMessage": "No s'ha pogut importar la sessió: {error}"
+  },
+  "sessions.toast.imported": {
+    "defaultMessage": "S'ha importat la sessió"
+  },
+  "sessions.toast.updateFailed": {
+    "defaultMessage": "No s'ha pogut actualitzar la descripció de la sessió: {error}"
+  },
+  "sessions.toast.updated": {
+    "defaultMessage": "S'ha actualitzat la descripció de la sessió"
+  },
+  "settings.agentLoop.operations.auto.placeholder": {
+    "defaultMessage": "Automàtic"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.configured": {
+    "defaultMessage": "Configurada"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.label": {
+    "defaultMessage": "Clau d'API de TypeSafe"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.placeholder": {
+    "defaultMessage": "Introdueix la clau d'API"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.remove": {
+    "defaultMessage": "Suprimeix la clau"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.save": {
+    "defaultMessage": "Desa la clau"
+  },
+  "settings.agentLoop.operations.autoEffort.description": {
+    "defaultMessage": "Utilitza Jev per triar l'esforç de raonament de cada sol·licitud. El text de la sol·licitud s'envia a TypeSafe AI; les ordres de barra d'habilitats i receptes inclouen les seves instruccions locals expandides."
+  },
+  "settings.agentLoop.operations.autoEffort.title": {
+    "defaultMessage": "Esforç de raonament automàtic"
+  },
+  "settings.agentLoop.operations.blockLimit.label": {
+    "defaultMessage": "Límit de blocatges"
+  },
+  "settings.agentLoop.operations.contextCompaction.description": {
+    "defaultMessage": "Resumeix l'historial de la conversa abans que s'ompli la finestra de context."
+  },
+  "settings.agentLoop.operations.contextCompaction.title": {
+    "defaultMessage": "Compactació del context"
+  },
+  "settings.agentLoop.operations.cutoff.label": {
+    "defaultMessage": "Límit"
+  },
+  "settings.agentLoop.operations.enable": {
+    "defaultMessage": "Activa {operation}"
+  },
+  "settings.agentLoop.operations.failureTimeout.label": {
+    "defaultMessage": "Temps d'espera per error"
+  },
+  "settings.agentLoop.operations.heading": {
+    "defaultMessage": "Operacions configurables"
+  },
+  "settings.agentLoop.operations.maxTurns.description": {
+    "defaultMessage": "Atura el treball autònom i pregunta a l'usuari abans de continuar."
+  },
+  "settings.agentLoop.operations.maxTurns.title": {
+    "defaultMessage": "Màxim de torns"
+  },
+  "settings.agentLoop.operations.recipeRetry.description": {
+    "defaultMessage": "Torna a executar les comprovacions de la recepta quan falla una comprovació d'èxit configurada."
+  },
+  "settings.agentLoop.operations.recipeRetry.title": {
+    "defaultMessage": "Reintent de recepta"
+  },
+  "settings.agentLoop.operations.retryTimeout.label": {
+    "defaultMessage": "Temps d'espera del reintent"
+  },
+  "settings.agentLoop.operations.slashCommands.description": {
+    "defaultMessage": "Reconeix ordres com /compact, /skills i dreceres de receptes."
+  },
+  "settings.agentLoop.operations.slashCommands.title": {
+    "defaultMessage": "Ordres de barra"
+  },
+  "settings.agentLoop.operations.stopHooks.description": {
+    "defaultMessage": "Permet que els hooks bloquegin la finalització i evita cicles d'aturada infinits."
+  },
+  "settings.agentLoop.operations.stopHooks.title": {
+    "defaultMessage": "Hooks d'aturada"
+  },
+  "settings.agentLoop.operations.threshold.label": {
+    "defaultMessage": "Llindar %"
+  },
+  "settings.agentLoop.operations.tokenLimit.label": {
+    "defaultMessage": "Límit de tokens"
+  },
+  "settings.agentLoop.operations.toolPairCompaction.description": {
+    "defaultMessage": "Resumeix les sol·licituds i respostes d'eines antigues per estalviar context. Si es deixa en blanc, el límit és automàtic."
+  },
+  "settings.agentLoop.operations.toolPairCompaction.title": {
+    "defaultMessage": "Compactació de parells d'eines"
+  },
+  "settings.agentLoop.operations.turns.label": {
+    "defaultMessage": "Torns"
+  },
+  "settings.agentLoop.title": {
+    "defaultMessage": "Bucle de l'agent"
+  },
+  "settings.appearance.description": {
+    "defaultMessage": "Configura com es mostra goose al sistema"
+  },
+  "settings.appearance.title": {
+    "defaultMessage": "Aparença"
+  },
+  "settings.close": {
+    "defaultMessage": "Tanca"
+  },
+  "settings.costTracking.description": {
+    "defaultMessage": "Mostra els preus del model i els costos d'ús"
+  },
+  "settings.costTracking.title": {
+    "defaultMessage": "Seguiment de costos"
+  },
+  "settings.dockIcon.description": {
+    "defaultMessage": "Mostra goose al Dock"
+  },
+  "settings.dockIcon.title": {
+    "defaultMessage": "Icona al Dock"
+  },
+  "settings.help.description": {
+    "defaultMessage": "Ajuda'ns a millorar goose informant de problemes o sol·licitant funcions noves"
+  },
+  "settings.help.reportBug": {
+    "defaultMessage": "Informa d'un error"
+  },
+  "settings.help.requestFeature": {
+    "defaultMessage": "Sol·licita una funció"
+  },
+  "settings.help.title": {
+    "defaultMessage": "Ajuda i comentaris"
+  },
+  "settings.language.catalan": {
+    "defaultMessage": "Català"
+  },
+  "settings.language.description": {
+    "defaultMessage": "Tria l'idioma de la interfície de goose"
+  },
+  "settings.language.dutch": {
+    "defaultMessage": "Neerlandès"
+  },
+  "settings.language.english": {
+    "defaultMessage": "Anglès"
+  },
+  "settings.language.french": {
+    "defaultMessage": "Francès"
+  },
+  "settings.language.german": {
+    "defaultMessage": "Alemany"
+  },
+  "settings.language.hindi": {
+    "defaultMessage": "Hindi"
+  },
+  "settings.language.indonesian": {
+    "defaultMessage": "Indonesi"
+  },
+  "settings.language.italian": {
+    "defaultMessage": "Italià"
+  },
+  "settings.language.japanese": {
+    "defaultMessage": "Japonès"
+  },
+  "settings.language.korean": {
+    "defaultMessage": "Coreà"
+  },
+  "settings.language.malay": {
+    "defaultMessage": "Malai"
+  },
+  "settings.language.portuguese": {
+    "defaultMessage": "Portuguès"
+  },
+  "settings.language.russian": {
+    "defaultMessage": "Rus"
+  },
+  "settings.language.spanish": {
+    "defaultMessage": "Espanyol"
+  },
+  "settings.language.systemDefault": {
+    "defaultMessage": "Predeterminat del sistema"
+  },
+  "settings.language.title": {
+    "defaultMessage": "Idioma"
+  },
+  "settings.language.turkish": {
+    "defaultMessage": "Turc"
+  },
+  "settings.language.vietnamese": {
+    "defaultMessage": "Vietnamita"
+  },
+  "settings.language.zhCN": {
+    "defaultMessage": "Xinès (simplificat)"
+  },
+  "settings.language.zhTW": {
+    "defaultMessage": "Xinès (tradicional)"
+  },
+  "settings.menuBarIcon.description": {
+    "defaultMessage": "Mostra goose a la barra de menús"
+  },
+  "settings.menuBarIcon.title": {
+    "defaultMessage": "Icona a la barra de menús"
+  },
+  "settings.notifications.configGuide": {
+    "defaultMessage": "Guia de configuració"
+  },
+  "settings.notifications.description": {
+    "defaultMessage": "Les notificacions les gestiona el sistema operatiu - {link}"
+  },
+  "settings.notifications.modal.macInstructions": {
+    "defaultMessage": "Per activar les notificacions a macOS:"
+  },
+  "settings.notifications.modal.macStep1": {
+    "defaultMessage": "Obre Preferències del Sistema"
+  },
+  "settings.notifications.modal.macStep2": {
+    "defaultMessage": "Fes clic a Notificacions"
+  },
+  "settings.notifications.modal.macStep3": {
+    "defaultMessage": "Cerca i selecciona goose a la llista d'aplicacions"
+  },
+  "settings.notifications.modal.macStep4": {
+    "defaultMessage": "Activa les notificacions i ajusta la configuració com vulguis"
+  },
+  "settings.notifications.modal.title": {
+    "defaultMessage": "Com activar les notificacions"
+  },
+  "settings.notifications.modal.winInstructions": {
+    "defaultMessage": "Per activar les notificacions al Windows:"
+  },
+  "settings.notifications.modal.winStep1": {
+    "defaultMessage": "Obre la Configuració"
+  },
+  "settings.notifications.modal.winStep2": {
+    "defaultMessage": "Ves a Sistema > Notificacions"
+  },
+  "settings.notifications.modal.winStep3": {
+    "defaultMessage": "Cerca i selecciona goose a la llista d'aplicacions"
+  },
+  "settings.notifications.modal.winStep4": {
+    "defaultMessage": "Activa les notificacions i ajusta la configuració com vulguis"
+  },
+  "settings.notifications.openSettings": {
+    "defaultMessage": "Obre la configuració"
+  },
+  "settings.notifications.task.description": {
+    "defaultMessage": "Notifica quan Goose acabi una tasca mentre la finestra és en segon pla"
+  },
+  "settings.notifications.task.title": {
+    "defaultMessage": "Notificacions de tasques completades"
+  },
+  "settings.notifications.title": {
+    "defaultMessage": "Notificacions"
+  },
+  "settings.preventSleep.description": {
+    "defaultMessage": "Mantén l'ordinador actiu mentre goose executa una tasca (la pantalla encara es pot bloquejar)"
+  },
+  "settings.preventSleep.title": {
+    "defaultMessage": "Evita la suspensió"
+  },
+  "settings.theme.description": {
+    "defaultMessage": "Personalitza l'aspecte de goose"
+  },
+  "settings.theme.title": {
+    "defaultMessage": "Tema"
+  },
+  "settings.updates.description": {
+    "defaultMessage": "Cerca i instal·la actualitzacions perquè goose funcioni al màxim"
+  },
+  "settings.updates.title": {
+    "defaultMessage": "Actualitzacions"
+  },
+  "settings.version.title": {
+    "defaultMessage": "Versió"
+  },
+  "settingsView.tabApp": {
+    "defaultMessage": "Aplicació"
+  },
+  "settingsView.tabAuth": {
+    "defaultMessage": "Autenticació"
+  },
+  "settingsView.tabChat": {
+    "defaultMessage": "Xat"
+  },
+  "settingsView.tabExternalBackend": {
+    "defaultMessage": "Agent"
+  },
+  "settingsView.tabKeyboard": {
+    "defaultMessage": "Teclat"
+  },
+  "settingsView.tabLocalInference": {
+    "defaultMessage": "Inferència local"
+  },
+  "settingsView.tabModels": {
+    "defaultMessage": "Models"
+  },
+  "settingsView.tabPrompts": {
+    "defaultMessage": "Prompts"
+  },
+  "settingsView.title": {
+    "defaultMessage": "Configuració"
+  },
+  "shortcutRecorder.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "shortcutRecorder.clickToRecord": {
+    "defaultMessage": "Fes clic per enregistrar..."
+  },
+  "shortcutRecorder.conflictWarning": {
+    "defaultMessage": "Aquesta drecera ja la fa servir {label}. Si deses, s'assignarà a aquesta acció."
+  },
+  "shortcutRecorder.pressShortcut": {
+    "defaultMessage": "Prem la drecera..."
+  },
+  "shortcutRecorder.save": {
+    "defaultMessage": "Desa"
+  },
+  "showThinkingSetting.always": {
+    "defaultMessage": "Sempre"
+  },
+  "showThinkingSetting.collapsed": {
+    "defaultMessage": "Replegat"
+  },
+  "showThinkingSetting.description": {
+    "defaultMessage": "Mostra el raonament del model al xat. \"Replegat\" el manté tancat fins que l'obris."
+  },
+  "showThinkingSetting.never": {
+    "defaultMessage": "Mai"
+  },
+  "showThinkingSetting.title": {
+    "defaultMessage": "Mostra el raonament"
+  },
+  "skillsView.addSkill": {
+    "defaultMessage": "Afegeix una habilitat"
+  },
+  "skillsView.adjustSearchTerms": {
+    "defaultMessage": "Prova d'ajustar els termes de cerca"
+  },
+  "skillsView.comingSoon": {
+    "defaultMessage": "Properament"
+  },
+  "skillsView.errorLoadingSkills": {
+    "defaultMessage": "Error en carregar les habilitats"
+  },
+  "skillsView.noMatchingSkills": {
+    "defaultMessage": "No s'ha trobat cap habilitat coincident"
+  },
+  "skillsView.noSkillsDescription": {
+    "defaultMessage": "Les habilitats es carreguen des de fitxers SKILL.md a ~/.config/agents/skills/, .goose/skills/ o altres directoris compatibles."
+  },
+  "skillsView.noSkillsInstalled": {
+    "defaultMessage": "No hi ha cap habilitat instal·lada"
+  },
+  "skillsView.searchSkillsPlaceholder": {
+    "defaultMessage": "Cerca habilitats..."
+  },
+  "skillsView.skillsDescription": {
+    "defaultMessage": "Consulta les habilitats instal·lades que amplien les capacitats de Goose. {shortcut} per cercar."
+  },
+  "skillsView.skillsTitle": {
+    "defaultMessage": "Habilitats"
+  },
+  "skillsView.tryAgain": {
+    "defaultMessage": "Torna-ho a provar"
+  },
+  "spellcheckToggle.description": {
+    "defaultMessage": "Revisa l'ortografia al camp d'entrada del xat. Cal reiniciar perquè tingui efecte."
+  },
+  "spellcheckToggle.title": {
+    "defaultMessage": "Activa la correcció ortogràfica"
+  },
+  "standaloneAppView.failedToLoad": {
+    "defaultMessage": "No s'ha pogut carregar l'aplicació"
+  },
+  "standaloneAppView.initializing": {
+    "defaultMessage": "S'està inicialitzant l'aplicació..."
+  },
+  "standaloneAppView.missingParams": {
+    "defaultMessage": "Falten paràmetres obligatoris"
+  },
+  "stringUtils.configuredProvider": {
+    "defaultMessage": "El proveïdor {name} està configurat"
+  },
+  "subRecipeEditor.addExisting": {
+    "defaultMessage": "Afegeix-ne una d'existent"
+  },
+  "subRecipeEditor.createNew": {
+    "defaultMessage": "Crea una subrecepta nova"
+  },
+  "subRecipeEditor.deleteSubrecipe": {
+    "defaultMessage": "Suprimeix la subrecepta {name}"
+  },
+  "subRecipeEditor.description": {
+    "defaultMessage": "Les subreceptes són receptes que es poden invocar com a eines durant l'execució. Permeten fluxos de treball de diversos passos i components reutilitzables."
+  },
+  "subRecipeEditor.duplicateName": {
+    "defaultMessage": "Nom duplicat"
+  },
+  "subRecipeEditor.duplicateNameMsg": {
+    "defaultMessage": "Ja existeix una subrecepta anomenada \"{name}\". Fes servir un nom únic."
+  },
+  "subRecipeEditor.editSubrecipe": {
+    "defaultMessage": "Edita la subrecepta {name}"
+  },
+  "subRecipeEditor.label": {
+    "defaultMessage": "Subreceptes"
+  },
+  "subRecipeEditor.preconfiguredValues": {
+    "defaultMessage": "Valors preconfigurats:"
+  },
+  "subRecipeEditor.sequential": {
+    "defaultMessage": "Seqüencial"
+  },
+  "subRecipeModal.addTitle": {
+    "defaultMessage": "Afegeix una subrecepta"
+  },
+  "subRecipeModal.apply": {
+    "defaultMessage": "Aplica"
+  },
+  "subRecipeModal.browse": {
+    "defaultMessage": "Examina"
+  },
+  "subRecipeModal.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "subRecipeModal.closeModal": {
+    "defaultMessage": "Tanca la finestra de subrecepta"
+  },
+  "subRecipeModal.configureTitle": {
+    "defaultMessage": "Configura la subrecepta"
+  },
+  "subRecipeModal.descriptionLabel": {
+    "defaultMessage": "Descripció"
+  },
+  "subRecipeModal.descriptionPlaceholder": {
+    "defaultMessage": "Descripció opcional del que fa aquesta subrecepta..."
+  },
+  "subRecipeModal.invalidFile": {
+    "defaultMessage": "Fitxer no vàlid"
+  },
+  "subRecipeModal.invalidFileMsg": {
+    "defaultMessage": "Selecciona un fitxer YAML (.yaml o .yml)."
+  },
+  "subRecipeModal.nameHint": {
+    "defaultMessage": "Identificador únic que s'utilitza per generar el nom de l'eina"
+  },
+  "subRecipeModal.nameLabel": {
+    "defaultMessage": "Nom"
+  },
+  "subRecipeModal.namePlaceholder": {
+    "defaultMessage": "p. ex., security_scan"
+  },
+  "subRecipeModal.pathHint": {
+    "defaultMessage": "Cerca un fitxer de recepta existent o introdueix un camí manualment"
+  },
+  "subRecipeModal.pathLabel": {
+    "defaultMessage": "Camí"
+  },
+  "subRecipeModal.pathPlaceholder": {
+    "defaultMessage": "p. ex., ./subrecipes/security-analysis.yaml"
+  },
+  "subRecipeModal.preconfiguredValues": {
+    "defaultMessage": "Valors preconfigurats"
+  },
+  "subRecipeModal.preconfiguredValuesHint": {
+    "defaultMessage": "Valors de paràmetres opcionals que sempre es passen a la subrecepta"
+  },
+  "subRecipeModal.sequentialHint": {
+    "defaultMessage": "(Força l'execució seqüencial de diverses instàncies de la subrecepta)"
+  },
+  "subRecipeModal.sequentialLabel": {
+    "defaultMessage": "Seqüencial quan es repeteix"
+  },
+  "subRecipeModal.subtitle": {
+    "defaultMessage": "Configura una subrecepta que es pugui invocar com a eina durant l'execució de la recepta"
+  },
+  "subagentSessionNotice.loadLatestProgress": {
+    "defaultMessage": "Carrega el progrés més recent"
+  },
+  "subagentSessionNotice.notice": {
+    "defaultMessage": "El progrés del subagent no es mostra en directe aquí."
+  },
+  "switchModelModal.backToModelList": {
+    "defaultMessage": "Torna a la llista de models"
+  },
+  "switchModelModal.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "switchModelModal.checkProviderConfig": {
+    "defaultMessage": "Revisa la configuració del proveïdor a Configuració → Proveïdors"
+  },
+  "switchModelModal.chooseModel": {
+    "defaultMessage": "Tria un model:"
+  },
+  "switchModelModal.claudeAdaptive": {
+    "defaultMessage": "Adaptatiu - Claude decideix quan i quant pensa"
+  },
+  "switchModelModal.claudeDisabled": {
+    "defaultMessage": "Desactivat - Sense raonament estès"
+  },
+  "switchModelModal.claudeEffortHigh": {
+    "defaultMessage": "Alt - Raonament profund (per defecte)"
+  },
+  "switchModelModal.claudeEffortLow": {
+    "defaultMessage": "Baix - Raonament mínim, respostes més ràpides"
+  },
+  "switchModelModal.claudeEffortMax": {
+    "defaultMessage": "Màxim - Sense límits de profunditat de raonament"
+  },
+  "switchModelModal.claudeEffortMedium": {
+    "defaultMessage": "Mitjà - Raonament moderat"
+  },
+  "switchModelModal.claudeEnabled": {
+    "defaultMessage": "Activat - Pressupost fix de tokens per pensar"
+  },
+  "switchModelModal.couldNotContactProvider": {
+    "defaultMessage": "No s'ha pogut contactar amb el proveïdor"
+  },
+  "switchModelModal.customModelName": {
+    "defaultMessage": "Nom de model personalitzat"
+  },
+  "switchModelModal.description": {
+    "defaultMessage": "Selecciona un proveïdor i un model per a les teves converses."
+  },
+  "switchModelModal.enterModelNotListed": {
+    "defaultMessage": "Introdueix un model que no és a la llista..."
+  },
+  "switchModelModal.extendedThinking": {
+    "defaultMessage": "Raonament estès"
+  },
+  "switchModelModal.geminiOnly": {
+    "defaultMessage": "(Només models Gemini 3)"
+  },
+  "switchModelModal.goToSettings": {
+    "defaultMessage": "Ves a Configuració"
+  },
+  "switchModelModal.loadingModels": {
+    "defaultMessage": "S'estan carregant els models…"
+  },
+  "switchModelModal.localModelsDescription": {
+    "defaultMessage": "Per utilitzar la inferència local, primer has de baixar un model a l'ordinador. Ves a Configuració → Models per gestionar els models locals."
+  },
+  "switchModelModal.localModelsTitle": {
+    "defaultMessage": "Primer cal baixar els models locals"
+  },
+  "switchModelModal.providerPlaceholder": {
+    "defaultMessage": "Proveïdor, escriu per cercar"
+  },
+  "switchModelModal.quickStartGuide": {
+    "defaultMessage": "Guia d'inici ràpid"
+  },
+  "switchModelModal.recommended": {
+    "defaultMessage": "Recomanat"
+  },
+  "switchModelModal.selectEffortLevel": {
+    "defaultMessage": "Selecciona el nivell d'esforç"
+  },
+  "switchModelModal.selectModel": {
+    "defaultMessage": "Selecciona un model"
+  },
+  "switchModelModal.selectModelButton": {
+    "defaultMessage": "Selecciona el model"
+  },
+  "switchModelModal.selectModelPlaceholder": {
+    "defaultMessage": "Selecciona un model, escriu per cercar"
+  },
+  "switchModelModal.selectOrEnterModel": {
+    "defaultMessage": "Selecciona o introdueix un model"
+  },
+  "switchModelModal.selectProvider": {
+    "defaultMessage": "Selecciona un proveïdor"
+  },
+  "switchModelModal.selectThinkingLevel": {
+    "defaultMessage": "Selecciona el nivell de raonament"
+  },
+  "switchModelModal.selectThinkingMode": {
+    "defaultMessage": "Selecciona el mode de raonament"
+  },
+  "switchModelModal.thinkingBudget": {
+    "defaultMessage": "Pressupost de raonament (tokens)"
+  },
+  "switchModelModal.thinkingEffort": {
+    "defaultMessage": "Esforç de raonament"
+  },
+  "switchModelModal.thinkingEffortOff": {
+    "defaultMessage": "Desactivat - Sense raonament estès"
+  },
+  "switchModelModal.thinkingLevel": {
+    "defaultMessage": "Nivell de raonament"
+  },
+  "switchModelModal.thinkingLevelHigh": {
+    "defaultMessage": "Alt - Raonament més profund, més latència"
+  },
+  "switchModelModal.thinkingLevelLow": {
+    "defaultMessage": "Baix - Menys latència, raonament més lleuger"
+  },
+  "switchModelModal.title": {
+    "defaultMessage": "Canvia de model"
+  },
+  "switchModelModal.typeModelName": {
+    "defaultMessage": "Escriu aquí el nom del model"
+  },
+  "switchModelModal.useOtherProvider": {
+    "defaultMessage": "Utilitza un altre proveïdor"
+  },
+  "telemetryConsentPrompt.description": {
+    "defaultMessage": "Vols compartir dades d'ús anònimes per ajudar a millorar goose? Mai no recollim les teves converses, el teu codi ni dades personals."
+  },
+  "telemetryConsentPrompt.heading": {
+    "defaultMessage": "Ajuda a millorar goose"
+  },
+  "telemetryConsentPrompt.learnMore": {
+    "defaultMessage": "Més informació"
+  },
+  "telemetryConsentPrompt.optIn": {
+    "defaultMessage": "Sí, comparteix dades d'ús anònimes"
+  },
+  "telemetryConsentPrompt.optOut": {
+    "defaultMessage": "No, gràcies"
+  },
+  "telemetrySettings.configErrorTitle": {
+    "defaultMessage": "Error de configuració"
+  },
+  "telemetrySettings.description": {
+    "defaultMessage": "Controla com s'utilitzen les teves dades"
+  },
+  "telemetrySettings.learnMore": {
+    "defaultMessage": "Més informació"
+  },
+  "telemetrySettings.loadError": {
+    "defaultMessage": "No s'ha pogut carregar la configuració de telemetria."
+  },
+  "telemetrySettings.title": {
+    "defaultMessage": "Privadesa"
+  },
+  "telemetrySettings.toggleDescription": {
+    "defaultMessage": "Ajuda a millorar goose compartint estadístiques d'ús anònimes."
+  },
+  "telemetrySettings.toggleLabel": {
+    "defaultMessage": "Dades d'ús anònimes"
+  },
+  "telemetrySettings.updateError": {
+    "defaultMessage": "No s'ha pogut actualitzar la configuració de telemetria."
+  },
+  "themeSelector.aura": {
+    "defaultMessage": "Aura"
+  },
+  "themeSelector.dark": {
+    "defaultMessage": "Fosc"
+  },
+  "themeSelector.light": {
+    "defaultMessage": "Clar"
+  },
+  "themeSelector.system": {
+    "defaultMessage": "Sistema"
+  },
+  "themeSelector.theme": {
+    "defaultMessage": "Tema"
+  },
+  "toolApprovalButtons.allowOnce": {
+    "defaultMessage": "Permet una vegada"
+  },
+  "toolApprovalButtons.allowedOnce": {
+    "defaultMessage": "Permès una vegada"
+  },
+  "toolApprovalButtons.alwaysAllow": {
+    "defaultMessage": "Permet sempre"
+  },
+  "toolApprovalButtons.alwaysAllowed": {
+    "defaultMessage": "Permès sempre"
+  },
+  "toolApprovalButtons.cancelled": {
+    "defaultMessage": "Cancel·lat"
+  },
+  "toolApprovalButtons.denied": {
+    "defaultMessage": "Denegat"
+  },
+  "toolApprovalButtons.deniedOnce": {
+    "defaultMessage": "Denegat una vegada"
+  },
+  "toolApprovalButtons.deny": {
+    "defaultMessage": "Denega"
+  },
+  "toolApprovalButtons.staleApprovalRequest": {
+    "defaultMessage": "Aquesta sol·licitud d'aprovació ja no està activa."
+  },
+  "toolCallStatusIndicator.toolStatus": {
+    "defaultMessage": "Estat de l'eina: {status}"
+  },
+  "toolCallWithResponse.activityCount": {
+    "defaultMessage": "Activitat ({count})"
+  },
+  "toolCallWithResponse.code": {
+    "defaultMessage": "Codi"
+  },
+  "toolCallWithResponse.loadingSpinner": {
+    "defaultMessage": "Indicador de càrrega"
+  },
+  "toolCallWithResponse.logs": {
+    "defaultMessage": "Registres"
+  },
+  "toolCallWithResponse.output": {
+    "defaultMessage": "Sortida"
+  },
+  "toolCallWithResponse.toolDetails": {
+    "defaultMessage": "Detalls de l'eina"
+  },
+  "toolCallWithResponse.toolResultAlt": {
+    "defaultMessage": "Resultat de l'eina"
+  },
+  "toolCallWithResponse.viewSubagentSession": {
+    "defaultMessage": "Mostra la sessió del subagent"
+  },
+  "toolConfirmation.allowToolCallWithName": {
+    "defaultMessage": "Vols permetre {toolName}?"
+  },
+  "toolConfirmation.gooseWouldLikeToCallWithName": {
+    "defaultMessage": "Goose vol invocar {toolName}. Ho permets?"
+  },
+  "updateSection.autoDownload": {
+    "defaultMessage": "Goose baixarà l'actualització en segon pla i la instal·larà la propera vegada que surtis o reiniciïs."
+  },
+  "updateSection.autoDownloadDisabledByEnv": {
+    "defaultMessage": "Les baixades automàtiques estan desactivades mitjançant la variable d'entorn GOOSE_DISABLE_AUTO_DOWNLOAD."
+  },
+  "updateSection.autoDownloadDisabledNote": {
+    "defaultMessage": "La baixada automàtica està desactivada. Fes clic a \"Baixa ara\" per baixar-la manualment."
+  },
+  "updateSection.checkForUpdates": {
+    "defaultMessage": "Cerca actualitzacions"
+  },
+  "updateSection.checking": {
+    "defaultMessage": "S'estan cercant actualitzacions..."
+  },
+  "updateSection.currentVersion": {
+    "defaultMessage": "Versió actual"
+  },
+  "updateSection.disableAutoDownload": {
+    "defaultMessage": "Desactiva la baixada automàtica d'actualitzacions"
+  },
+  "updateSection.disableAutoDownloadDesc": {
+    "defaultMessage": "Si s'activa, Goose t'avisarà de les versions noves però no les baixarà automàticament."
+  },
+  "updateSection.downloadNow": {
+    "defaultMessage": "Baixa ara"
+  },
+  "updateSection.downloadReady": {
+    "defaultMessage": "Actualització baixada i a punt per instal·lar!"
+  },
+  "updateSection.downloadingProgress": {
+    "defaultMessage": "S'està baixant l'actualització... {percent}%"
+  },
+  "updateSection.downloadingUpdate": {
+    "defaultMessage": "S'està baixant l'actualització..."
+  },
+  "updateSection.installAndRestart": {
+    "defaultMessage": "Instal·la i reinicia"
+  },
+  "updateSection.latestVersion": {
+    "defaultMessage": "Tens la versió més recent!"
+  },
+  "updateSection.loading": {
+    "defaultMessage": "S'està carregant..."
+  },
+  "updateSection.upToDate": {
+    "defaultMessage": "(actualitzat)"
+  },
+  "updateSection.updateAvailable": {
+    "defaultMessage": "Hi ha una actualització disponible!"
+  },
+  "updateSection.versionAvailable": {
+    "defaultMessage": "→ {version} disponible"
+  },
+  "updateSection.versionIsAvailable": {
+    "defaultMessage": "La versió {version} està disponible"
+  },
+  "userMessage.cancel": {
+    "defaultMessage": "Cancel·la"
+  },
+  "userMessage.cancelAriaLabel": {
+    "defaultMessage": "Cancel·la l'edició"
+  },
+  "userMessage.editAriaLabel": {
+    "defaultMessage": "Edita el contingut del missatge"
+  },
+  "userMessage.editButton": {
+    "defaultMessage": "Edita"
+  },
+  "userMessage.editImagesHeading": {
+    "defaultMessage": "Imatges adjuntes:"
+  },
+  "userMessage.editInPlace": {
+    "defaultMessage": "Edita al lloc"
+  },
+  "userMessage.editInPlaceAriaLabel": {
+    "defaultMessage": "Edita el missatge al lloc"
+  },
+  "userMessage.editInPlaceDescription": {
+    "defaultMessage": "<b>Edita al lloc</b> actualitza aquesta sessió • <b>Bifurca la sessió</b> crea una sessió nova"
+  },
+  "userMessage.editInPlaceTitle": {
+    "defaultMessage": "Actualitza el missatge en aquesta sessió"
+  },
+  "userMessage.editMessageAriaLabel": {
+    "defaultMessage": "Edita el missatge: {preview}"
+  },
+  "userMessage.editMessageTitle": {
+    "defaultMessage": "Edita el missatge"
+  },
+  "userMessage.editPlaceholder": {
+    "defaultMessage": "Edita el teu missatge..."
+  },
+  "userMessage.emptyError": {
+    "defaultMessage": "El missatge no pot estar buit"
+  },
+  "userMessage.forkSession": {
+    "defaultMessage": "Bifurca la sessió"
+  },
+  "userMessage.forkSessionAriaLabel": {
+    "defaultMessage": "Bifurca la sessió amb el missatge editat"
+  },
+  "userMessage.forkSessionTitle": {
+    "defaultMessage": "Crea una sessió nova amb el missatge editat"
+  },
+  "userMessage.removeImageFromEdit": {
+    "defaultMessage": "Elimina la imatge del missatge"
+  }
+}

@@ -3893,6 +3893,9 @@
   "settings.help.title": {
     "defaultMessage": "Yardım ve geri bildirim"
   },
+  "settings.language.catalan": {
+    "defaultMessage": "Katalanca"
+  },
   "settings.language.description": {
     "defaultMessage": "goose için görüntüleme dilini seçin"
   },

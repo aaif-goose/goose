@@ -3893,6 +3893,9 @@
   "settings.help.title": {
     "defaultMessage": "सहायता एवं प्रतिक्रिया"
   },
+  "settings.language.catalan": {
+    "defaultMessage": "कातालान"
+  },
   "settings.language.description": {
     "defaultMessage": "goose के लिए प्रदर्शन भाषा चुनें"
   },
