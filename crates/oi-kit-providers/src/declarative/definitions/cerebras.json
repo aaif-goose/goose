@@ -29,6 +29,22 @@
       "request_params": {
         "reasoning_format": "parsed"
       }
+    },
+    {
+      "name": "qwen-3.8-27b",
+      "context_limit": 131072,
+      "thinking_preservation_format": "content_prepend",
+      "request_params": {
+        "reasoning_format": "parsed"
+      }
+    },
+    {
+      "name": "inkling-2-small",
+      "context_limit": 262144,
+      "thinking_preservation_format": "content_xml",
+      "request_params": {
+        "reasoning_format": "parsed"
+      }
     }
   ],
   "supports_streaming": true,
