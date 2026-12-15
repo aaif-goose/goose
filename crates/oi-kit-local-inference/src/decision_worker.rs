@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use oi_kit_provider_types::decision::{DecisionRequest, DecisionResponse};
 use oi_kit_provider_types::errors::ProviderError;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::mlx::DecisionModel;
 
@@ -13,18 +13,23 @@ enum Command {
         DecisionRequest,
         oneshot::Sender<Result<DecisionResponse, ProviderError>>,
     ),
-    Loaded(oneshot::Sender<Option<String>>),
     Evict(String, oneshot::Sender<bool>),
 }
 
-static WORKER: Mutex<Option<mpsc::Sender<Command>>> = Mutex::new(None);
+#[derive(Clone)]
+struct Worker {
+    commands: mpsc::Sender<Command>,
+    loaded: watch::Receiver<Option<String>>,
+}
 
-fn existing_worker() -> Option<mpsc::Sender<Command>> {
+static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
+
+fn existing_worker() -> Option<Worker> {
     WORKER
         .lock()
         .expect("decision worker lock poisoned")
         .as_ref()
-        .filter(|tx| !tx.is_closed())
+        .filter(|worker| !worker.commands.is_closed())
         .cloned()
 }
 
@@ -36,6 +41,7 @@ struct Resident {
 
 fn evaluate_on_worker(
     resident: &mut Option<Resident>,
+    loaded: &watch::Sender<Option<String>>,
     path: PathBuf,
     request: DecisionRequest,
 ) -> Result<DecisionResponse, ProviderError> {
@@ -44,19 +50,19 @@ fn evaluate_on_worker(
             return current.model.evaluate(request);
         }
     }
+    loaded.send_replace(None);
     drop(resident.take());
     let model = DecisionModel::load(&path)?;
-    resident
-        .insert(Resident {
-            id: request.model.clone(),
-            path,
-            model,
-        })
-        .model
-        .evaluate(request)
+    let current = resident.insert(Resident {
+        id: request.model.clone(),
+        path,
+        model,
+    });
+    loaded.send_replace(Some(current.id.clone()));
+    current.model.evaluate(request)
 }
 
-fn run(mut requests: mpsc::Receiver<Command>) {
+fn run(mut requests: mpsc::Receiver<Command>, loaded: watch::Sender<Option<String>>) {
     let mut resident = None;
     while let Some(command) = requests.blocking_recv() {
         match command {
@@ -64,14 +70,15 @@ fn run(mut requests: mpsc::Receiver<Command>) {
                 if reply.is_closed() {
                     continue;
                 }
-                let result = evaluate_on_worker(&mut resident, path, request);
+                let result = evaluate_on_worker(&mut resident, &loaded, path, request);
                 let _ = reply.send(result);
             }
-            Command::Loaded(reply) => {
-                let _ = reply.send(resident.as_ref().map(|current| current.id.clone()));
-            }
             Command::Evict(id, reply) => {
-                let evicted = resident.take_if(|current| current.id == id).is_some();
+                let evicted = resident.as_ref().is_some_and(|current| current.id == id);
+                if evicted {
+                    loaded.send_replace(None);
+                    resident = None;
+                }
                 let _ = reply.send(evicted);
             }
         }
@@ -88,15 +95,19 @@ pub(crate) async fn evaluate(
 ) -> Result<DecisionResponse, ProviderError> {
     let worker = {
         let mut slot = WORKER.lock().expect("decision worker lock poisoned");
-        if let Some(worker) = slot.as_ref().filter(|tx| !tx.is_closed()) {
-            worker.clone()
+        if let Some(worker) = slot.as_ref().filter(|worker| !worker.commands.is_closed()) {
+            worker.commands.clone()
         } else {
             let (tx, rx) = mpsc::channel(1);
+            let (status, loaded) = watch::channel(None);
             std::thread::Builder::new()
                 .name("goose-local-decisions".into())
-                .spawn(move || run(rx))
+                .spawn(move || run(rx, status))
                 .map_err(|error| ProviderError::ExecutionError(error.to_string()))?;
-            *slot = Some(tx.clone());
+            *slot = Some(Worker {
+                commands: tx.clone(),
+                loaded,
+            });
             tx
         }
     };
@@ -108,13 +119,8 @@ pub(crate) async fn evaluate(
     rx.await.map_err(stopped)?
 }
 
-pub(crate) async fn loaded() -> Result<Option<String>, ProviderError> {
-    let Some(worker) = existing_worker() else {
-        return Ok(None);
-    };
-    let (tx, rx) = oneshot::channel();
-    worker.send(Command::Loaded(tx)).await.map_err(stopped)?;
-    rx.await.map_err(stopped)
+pub(crate) fn loaded() -> Option<String> {
+    existing_worker()?.loaded.borrow().clone()
 }
 
 pub(crate) async fn evict(id: &str) -> Result<bool, ProviderError> {
@@ -123,6 +129,7 @@ pub(crate) async fn evict(id: &str) -> Result<bool, ProviderError> {
     };
     let (tx, rx) = oneshot::channel();
     worker
+        .commands
         .send(Command::Evict(id.to_owned(), tx))
         .await
         .map_err(stopped)?;

@@ -147,7 +147,7 @@ pub async fn is_model_loaded(model_name: &str) -> Result<bool, ProviderError> {
 }
 
 pub async fn loaded_model_ids() -> Result<HashSet<String>, ProviderError> {
-    let mut loaded: HashSet<_> = decision_worker::loaded().await?.into_iter().collect();
+    let mut loaded: HashSet<_> = decision_worker::loaded().into_iter().collect();
     let Some(runtime) = current_runtime() else {
         return Ok(loaded);
     };

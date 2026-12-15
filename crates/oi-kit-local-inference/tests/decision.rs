@@ -41,7 +41,10 @@ async fn d1_answers_typed_questions() -> anyhow::Result<()> {
 #[ignore = "requires a cached LiquidAI/d1-2B checkpoint and a supported GPU"]
 async fn d1_stays_bound_across_provider_instances_until_evicted() -> anyhow::Result<()> {
     use oi_kit_local_inference::{evict_model, hf_models::cached_local_model, is_model_loaded};
-    use std::{fs, time::Instant};
+    use std::{
+        fs,
+        time::{Duration, Instant},
+    };
 
     let _guard = GPU.lock().await;
     let snapshot = cached_local_model("LiquidAI/d1-2B")
@@ -74,7 +77,16 @@ async fn d1_stays_bound_across_provider_instances_until_evicted() -> anyhow::Res
         };
         Ok::<_, anyhow::Error>((choice.clone(), start.elapsed()))
     };
-    let (color, cold) = decide(request.clone()).await?;
+    // A cold load must not block chat progress or the local model list.
+    let cold_request = decide(request.clone());
+    tokio::pin!(cold_request);
+    let (color, cold) = tokio::select! {
+        result = &mut cold_request => result?,
+        _ = tokio::time::sleep(Duration::from_millis(100)) => {
+            tokio::time::timeout(Duration::from_secs(1), is_model_loaded("unrelated-chat")).await??;
+            cold_request.await?
+        }
+    };
     assert_eq!(color, "red");
     assert!(is_model_loaded(model).await?);
 
@@ -88,6 +100,7 @@ async fn d1_stays_bound_across_provider_instances_until_evicted() -> anyhow::Res
     assert!(evict_model(model).await?);
     assert!(!is_model_loaded(model).await?);
     assert!(decide(request.clone()).await.is_err());
+    assert!(!is_model_loaded(model).await?);
     fs::rename(hidden, calibration)?;
     let (color, rebound) = decide(request).await?;
     assert_eq!(color, "blue");
