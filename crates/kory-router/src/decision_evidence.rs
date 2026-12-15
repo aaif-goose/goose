@@ -3,7 +3,8 @@
 //! `link_anchor`.
 //!
 //! Kory Source labels a decision human when a span it quotes appears in a
-//! person event of the record's session or of a session that spawned it. The
+//! person event of the record's session or of its lineage: the sessions that
+//! spawned it and the earlier legs it was continued from. The
 //! transcripts live only on this box (`$KORY_CODE_ROOT/sessions`), so the
 //! broker reads them and sends the person events as reserved JSON-RPC
 //! metadata under the configured key, `params._meta[<meta_key>]`:
@@ -19,8 +20,10 @@
 //! gateway URL, for the Kory Code session that owns the calling router session.
 //! The gateway adds the box owner's subject itself.
 //!
-//! The walk goes from the owning session up its parent chain. A missing or
-//! unreadable file, ambiguous owner, or cycle omits the chain, and Kory Source
+//! The walk goes from the owning session back through every `spawnedBy` and
+//! `continueFrom` link of the relay-written sidecars, never forward to a later
+//! leg or sideways to a sibling. A missing or unreadable file, ambiguous
+//! owner, or cycle omits the chain, and Kory Source
 //! records an agent decision. Evidence is never truncated or capped: dropping a
 //! person event would mislabel that person's decision as an agent's. Each
 //! transcript is streamed once. Transcript text is never logged.
@@ -31,7 +34,7 @@
 //! - an `elicitation_answered` event with `action: "accept"`,
 //!   `origin: "human"`, an `id`, and non-empty answer text.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -138,23 +141,58 @@ pub fn attach(config: &DecisionEvidenceConfig, message: &mut Value, evidence: Va
 /// The evidence for router session `router_sid`, or why there is none.
 pub fn collect(dir: &Path, router_sid: &str) -> Result<Value, &'static str> {
     let owner = owning_session(dir, router_sid)?;
-    let (mut events, mut seen) = (Vec::new(), Vec::<String>::new());
-    let mut next = Some(owner.clone());
-    while let Some(id) = next.take() {
-        if seen.contains(&id) {
+    let mut events = Vec::new();
+    // Depth-first over the lineage. A session reached twice through different
+    // links (a continued child whose legs share a spawner) is read once; only
+    // a link back into the current path is a cycle.
+    let mut path = vec![visit(dir, &owner, &mut events)?];
+    let mut on_path = HashSet::from([owner.clone()]);
+    let mut done = HashSet::new();
+    while let Some(top) = path.last_mut() {
+        let Some(link) = top.links.pop() else {
+            let finished = path.pop().map(|leg| leg.id).unwrap_or_default();
+            on_path.remove(&finished);
+            done.insert(finished);
+            continue;
+        };
+        if on_path.contains(&link) {
             return Err("session chain has a cycle");
         }
-        let meta = read_meta(dir, &id)?;
-        let parent = match meta.get("spawnedBy") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(p)) if is_session_id(p) => Some(p.clone()),
-            Some(_) => return Err("unreadable spawnedBy"),
-        };
-        person_events(dir, &id, parent.is_some(), &mut events)?;
-        seen.push(id);
-        next = parent;
+        if done.contains(&link) {
+            continue;
+        }
+        path.push(visit(dir, &link, &mut events)?);
+        on_path.insert(link);
     }
     Ok(json!({"session": owner, "events": events}))
+}
+
+struct Visited {
+    id: String,
+    /// Sessions still to walk from this one, last first.
+    links: Vec<String>,
+}
+
+/// Emit session `id`'s person events and return the sessions it links back to:
+/// the earlier leg it continues and the session that spawned it, both written
+/// by the relay into its sidecar.
+fn visit(dir: &Path, id: &str, out: &mut Vec<Value>) -> Result<Visited, &'static str> {
+    let meta = read_meta(dir, id)?;
+    let spawned_by = link(&meta, "spawnedBy", "unreadable spawnedBy")?;
+    let continue_from = link(&meta, "continueFrom", "unreadable continueFrom")?;
+    person_events(dir, id, spawned_by.is_some(), out)?;
+    Ok(Visited {
+        id: id.to_string(),
+        links: spawned_by.into_iter().chain(continue_from).collect(),
+    })
+}
+
+fn link(meta: &Value, key: &str, unreadable: &'static str) -> Result<Option<String>, &'static str> {
+    match meta.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(id)) if is_session_id(id) => Ok(Some(id.clone())),
+        Some(_) => Err(unreadable),
+    }
 }
 
 fn owning_session(dir: &Path, router_sid: &str) -> Result<String, &'static str> {
@@ -393,6 +431,15 @@ pub(crate) mod tests {
         fs::write(dir.join(format!("{id}.jsonl")), lines).unwrap();
     }
 
+    /// Mark `id` as a later leg continued from `from`, as the relay records it.
+    pub(crate) fn continue_from(dir: &Path, id: &str, from: &str) {
+        let path = dir.join(format!("{id}.meta.json"));
+        let mut meta: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        meta["continueFrom"] = json!(from);
+        meta["leg"] = json!(2);
+        fs::write(path, meta.to_string()).unwrap();
+    }
+
     /// An example session chain: the child's brief and its own agent noise,
     /// the parent's human pick plus every look-alike that must not count.
     pub(crate) fn fixture(dir: &Path) {
@@ -457,6 +504,185 @@ pub(crate) mod tests {
                 (PARENT.into(), "el-pick".into(), PICK.to_owned()),
             ]
         );
+    }
+
+    const LEG_ONE: &str = "00000000-0000-4000-8000-000000000011";
+    const LEG_TWO: &str = "00000000-0000-4000-8000-000000000012";
+    const UNRELATED: &str = "00000000-0000-4000-8000-000000000099";
+
+    #[test]
+    fn a_continued_session_carries_its_earlier_legs_owner_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        write_session(
+            dir.path(),
+            LEG_ONE,
+            None,
+            &["rtr-leg-one"],
+            &[
+                json!({"type":"user","origin":"human","inputId":"in-leg-one","content":"Start the rollout."}),
+                json!({"type":"elicitation_answered","id":"el-leg-one","action":"accept","origin":"human","answers":{"q":PICK}}),
+            ],
+        );
+        write_session(
+            dir.path(),
+            LEG_TWO,
+            None,
+            &[ROUTER],
+            &[json!({"type":"user","origin":"human","inputId":"in-leg-two","content":"Carry on."})],
+        );
+        continue_from(dir.path(), LEG_TWO, LEG_ONE);
+        let evidence = collect(dir.path(), ROUTER).unwrap();
+        assert_eq!(evidence["session"], LEG_TWO);
+        assert_eq!(
+            events(&evidence),
+            vec![
+                (LEG_TWO.into(), "in-leg-two".into(), "Carry on.".into()),
+                (
+                    LEG_ONE.into(),
+                    "in-leg-one".into(),
+                    "Start the rollout.".into()
+                ),
+                (LEG_ONE.into(), "el-leg-one".into(), PICK.to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn unrelated_later_and_sibling_sessions_are_never_included() {
+        let dir = tempfile::tempdir().unwrap();
+        let human = |id: &str| json!({"type":"user","origin":"human","inputId":id,"content":PICK});
+        write_session(dir.path(), LEG_ONE, None, &[ROUTER], &[human("in-leg-one")]);
+        write_session(
+            dir.path(),
+            LEG_TWO,
+            None,
+            &["rtr-leg-two"],
+            &[human("in-leg-two")],
+        );
+        continue_from(dir.path(), LEG_TWO, LEG_ONE);
+        write_session(
+            dir.path(),
+            UNRELATED,
+            None,
+            &["rtr-other"],
+            &[human("in-other")],
+        );
+        write_session(
+            dir.path(),
+            CHILD,
+            Some(LEG_ONE),
+            &["rtr-child"],
+            &[human("in-brief"), human("in-child")],
+        );
+        assert_eq!(
+            events(&collect(dir.path(), ROUTER).unwrap()),
+            vec![(LEG_ONE.into(), "in-leg-one".into(), PICK.into())]
+        );
+    }
+
+    #[test]
+    fn a_continued_child_keeps_its_spawner_and_reads_it_once() {
+        let dir = tempfile::tempdir().unwrap();
+        fixture(dir.path());
+        write_session(
+            dir.path(),
+            LEG_TWO,
+            Some(PARENT),
+            &["rtr-child-two"],
+            &[
+                json!({"type":"user","origin":"human","inputId":"in-leg-two","content":"Resume the child."}),
+            ],
+        );
+        continue_from(dir.path(), LEG_TWO, CHILD);
+        let evidence = collect(dir.path(), "rtr-child-two").unwrap();
+        assert_eq!(
+            events(&evidence),
+            vec![
+                (CHILD.into(), "in-child".into(), "Keep it.".into()),
+                (
+                    PARENT.into(),
+                    "in-root".into(),
+                    "Build the attribution plan.".into()
+                ),
+                (PARENT.into(), "el-pick".into(), PICK.to_owned()),
+            ],
+            "the second leg's own first turn is a spawn brief; the parent is read once"
+        );
+
+        fs::write(
+            dir.path().join(format!("{LEG_TWO}.meta.json")),
+            json!({"id": LEG_TWO, "spawnedBy": null, "continueFrom": CHILD, "routerIds": ["rtr-child-two"]}).to_string(),
+        )
+        .unwrap();
+        let events = events(&collect(dir.path(), "rtr-child-two").unwrap());
+        assert_eq!(
+            events[0],
+            (
+                LEG_TWO.into(),
+                "in-leg-two".into(),
+                "Resume the child.".into()
+            )
+        );
+        assert_eq!(
+            events[1],
+            (CHILD.into(), "in-child".into(), "Keep it.".into())
+        );
+        assert_eq!(events.len(), 4);
+    }
+
+    #[test]
+    fn a_broken_continue_link_attaches_nothing() {
+        let cycle = tempfile::tempdir().unwrap();
+        write_session(cycle.path(), LEG_ONE, None, &[], &[]);
+        write_session(cycle.path(), LEG_TWO, None, &[ROUTER], &[]);
+        continue_from(cycle.path(), LEG_TWO, LEG_ONE);
+        continue_from(cycle.path(), LEG_ONE, LEG_TWO);
+        assert_eq!(
+            collect(cycle.path(), ROUTER),
+            Err("session chain has a cycle")
+        );
+
+        let bad = tempfile::tempdir().unwrap();
+        write_session(bad.path(), LEG_TWO, None, &[ROUTER], &[]);
+        continue_from(bad.path(), LEG_TWO, "../etc");
+        assert_eq!(collect(bad.path(), ROUTER), Err("unreadable continueFrom"));
+
+        let missing = tempfile::tempdir().unwrap();
+        write_session(missing.path(), LEG_TWO, None, &[ROUTER], &[]);
+        continue_from(missing.path(), LEG_TWO, LEG_ONE);
+        assert_eq!(
+            collect(missing.path(), ROUTER),
+            Err("session sidecar unreadable")
+        );
+    }
+
+    #[test]
+    fn many_legs_are_all_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let legs = 300;
+        let id = |i: usize| format!("00000000-0000-4000-8000-{i:012x}");
+        for i in 0..legs {
+            let router = if i == legs - 1 {
+                ROUTER.to_string()
+            } else {
+                format!("rtr-{i}")
+            };
+            write_session(
+                dir.path(),
+                &id(i),
+                None,
+                &[&router],
+                &[
+                    json!({"type":"user","origin":"human","inputId":format!("in-{i}"),"content":"go"}),
+                ],
+            );
+            if i > 0 {
+                continue_from(dir.path(), &id(i), &id(i - 1));
+            }
+        }
+        let events = events(&collect(dir.path(), ROUTER).unwrap());
+        assert_eq!(events.len(), legs);
+        assert_eq!(events[legs - 1], (id(0), "in-0".into(), "go".into()));
     }
 
     #[test]
