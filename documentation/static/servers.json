@@ -648,6 +648,18 @@
     "environmentVariables": []
   },
   {
+    "id": "senpi",
+    "name": "Senpi",
+    "description": "Non-custodial AI trading agent: Hyperliquid market signals, smart-money positioning and Senpi HyperSim strategy simulations",
+    "url": "https://mcp.senpi.ai/mcp",
+    "link": "https://github.com/Senpi-ai/senpi-mcp",
+    "installation_notes": "Hosted remote server. Sign in with your Senpi account via OAuth on first connect. No tool trades real money or moves funds.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [],
+    "type": "streamable-http"
+  },
+  {
     "id": "square-mcp",
     "name": "Square",
     "description": "Square API for payments and business management",
