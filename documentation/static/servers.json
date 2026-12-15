@@ -68,6 +68,18 @@
     ]
   },
   {
+    "id": "autotouch-ai",
+    "name": "Autotouch AI",
+    "description": "Research B2B accounts, enrich contacts, manage leads and companies, and run multichannel outbound sequences with Autotouch AI",
+    "url": "https://app.autotouch.ai/api/connected-apps/mcp",
+    "link": "https://www.autotouch.ai/docs/api/connect-chatgpt-claude",
+    "installation_notes": "Hosted remote server. Sign in with your Autotouch AI account via OAuth on first connect.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [],
+    "type": "streamable-http"
+  },
+  {
     "id": "autovisualiser",
     "name": "Auto Visualiser",
     "description": "Automatic data visualisation via MCP-UI",
