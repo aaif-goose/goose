@@ -341,8 +341,22 @@ impl AdversaryInspector {
             return Ok(None);
         };
         let model_config = match &config.model {
-            Some(model) => model_config_from_user_config(&provider_name_for(&session)?, model)
-                .map_err(setting_error("model", model))?,
+            Some(model) => {
+                let provider_name = provider_name_for(&session)?;
+                let model_error = setting_error("model", model);
+                // A session-bound provider applies the requested model to the user's own agent
+                // conversation, so a reviewer model would switch the model there on every review.
+                if crate::providers::get_from_registry(&provider_name)
+                    .await
+                    .is_ok_and(|entry| entry.session_bound())
+                {
+                    return Err(model_error(anyhow::anyhow!(
+                        "the session's provider runs its own agent session, so add a `provider:` line for the reviewer"
+                    ))
+                    .into());
+                }
+                model_config_from_user_config(&provider_name, model).map_err(model_error)?
+            }
             None => model_config_for(&session)?,
         };
         Ok(Some((provider, model_config)))

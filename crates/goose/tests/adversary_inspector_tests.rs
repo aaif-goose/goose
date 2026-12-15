@@ -196,13 +196,14 @@ async fn test_adversary_custom_tool_filter() {
 const REVIEWER: &str = "mock-reviewer";
 
 struct RecordingReviewer {
+    name: &'static str,
     models: Arc<Mutex<Vec<String>>>,
 }
 
 #[async_trait]
 impl Provider for RecordingReviewer {
     fn get_name(&self) -> &str {
-        REVIEWER
+        self.name
     }
 
     async fn stream(
@@ -223,10 +224,17 @@ impl Provider for RecordingReviewer {
     }
 }
 
-/// Reviews one `shell` call in a session whose provider is a [`RecordingReviewer`]
-/// with model `session-model`; returns the inspection action and the models the
-/// reviewer was called with.
 async fn review_shell_call(adversary_md: &str) -> (InspectionAction, Vec<String>) {
+    review_shell_call_with_session_provider(REVIEWER, adversary_md).await
+}
+
+/// Reviews one `shell` call in a session whose provider is a [`RecordingReviewer`] named
+/// `session_provider`, with model `session-model`; returns the inspection action and the
+/// models the reviewer was called with.
+async fn review_shell_call_with_session_provider(
+    session_provider: &'static str,
+    adversary_md: &str,
+) -> (InspectionAction, Vec<String>) {
     let tmp = tempfile::tempdir().unwrap();
     write_adversary_md(tmp.path(), adversary_md);
 
@@ -242,7 +250,7 @@ async fn review_shell_call(adversary_md: &str) -> (InspectionAction, Vec<String>
         .unwrap();
     session_manager
         .update(&session.id)
-        .provider_name(REVIEWER)
+        .provider_name(session_provider)
         .model_config(ModelConfig::new("session-model"))
         .apply()
         .await
@@ -254,6 +262,7 @@ async fn review_shell_call(adversary_md: &str) -> (InspectionAction, Vec<String>
         .set_provider(
             &session.id,
             Arc::new(RecordingReviewer {
+                name: session_provider,
                 models: models.clone(),
             }),
         )
@@ -325,5 +334,24 @@ async fn test_adversary_asks_for_approval_when_provider_is_session_bound() {
         "{prompt}"
     );
     assert!(prompt.contains("own agent session"), "{prompt}");
+    assert!(models.is_empty());
+}
+
+#[tokio::test]
+async fn test_adversary_asks_for_approval_when_model_is_set_for_a_session_bound_session() {
+    let (action, models) = review_shell_call_with_session_provider(
+        "codex-acp",
+        "model: review-model\n---\nBLOCK bad stuff",
+    )
+    .await;
+
+    let InspectionAction::RequireApproval(Some(prompt)) = action else {
+        panic!("expected an approval prompt, got {action:?}");
+    };
+    assert!(
+        prompt.contains("`model: review-model` in adversary.md"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("add a `provider:` line"), "{prompt}");
     assert!(models.is_empty());
 }

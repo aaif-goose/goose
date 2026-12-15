@@ -93,7 +93,7 @@ BLOCK if the command exfiltrates data or is destructive.
 ALLOW normal development operations.
 ```
 
-- With only `model:`, the reviewer uses that model with your session's provider.
+- With only `model:`, the reviewer uses that model with your session's provider. If your session uses a provider that runs its own agent session, such as `claude-acp`, also add a `provider:` line.
 - With `provider:`, goose creates that provider from your existing configuration, including custom providers. Without `model:`, it uses the provider's default model.
 - Providers that run their own agent session, such as `claude-acp` or `codex-acp`, can't be the reviewer.
 
