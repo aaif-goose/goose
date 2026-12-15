@@ -344,6 +344,55 @@ describe('acpChatSessionController.submitMessage', () => {
 
     expect(onFinish).toHaveBeenCalledWith({ status: 'failed', message: 'Session not found' });
   });
+
+  it('holds a wake lock while the run is in flight', async () => {
+    let finishPrompt!: (value: never) => void;
+    vi.mocked(acpPromptSession).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishPrompt = resolve;
+        }) as ReturnType<typeof acpPromptSession>
+    );
+
+    const submit = acpChatSessionController.submitMessage(SESSION_ID, userMessage(), {
+      getCurrentSnapshot: () => snapshotWithActivePrompt(null),
+      onFinish: vi.fn(),
+    });
+
+    expect(window.electron.startPowerSaveBlocker).toHaveBeenCalledTimes(1);
+    expect(window.electron.stopPowerSaveBlocker).not.toHaveBeenCalled();
+
+    finishPrompt({ stopReason: 'end_turn' } as never);
+    await submit;
+
+    expect(window.electron.stopPowerSaveBlocker).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases the wake lock when the run is cancelled', async () => {
+    vi.mocked(acpChatSessionActions.clearPromptCancellation).mockReturnValueOnce(
+      snapshotWithActivePrompt(null)
+    );
+
+    await acpChatSessionController.submitMessage(SESSION_ID, userMessage(), {
+      getCurrentSnapshot: () => snapshotWithActivePrompt(null),
+      onFinish: vi.fn(),
+    });
+
+    expect(window.electron.startPowerSaveBlocker).toHaveBeenCalledTimes(1);
+    expect(window.electron.stopPowerSaveBlocker).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases the wake lock when the run fails', async () => {
+    vi.mocked(acpPromptSession).mockRejectedValueOnce(new Error('Session not found'));
+
+    await acpChatSessionController.submitMessage(SESSION_ID, userMessage(), {
+      getCurrentSnapshot: () => snapshotWithActivePrompt(null),
+      onFinish: vi.fn(),
+    });
+
+    expect(window.electron.startPowerSaveBlocker).toHaveBeenCalledTimes(1);
+    expect(window.electron.stopPowerSaveBlocker).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('acpChatSessionController.updateMessage', () => {

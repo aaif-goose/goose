@@ -318,4 +318,20 @@ describe('ACP connection ownership', () => {
 
     expect(listener).toHaveBeenLastCalledWith(false);
   });
+
+  it('releases run wake locks when the connection drops', async () => {
+    const { getAcpClient } = await import('../acpConnection');
+    const { syncRunWakelock } = await import('../runWakelock');
+    vi.mocked(window.electron.startPowerSaveBlocker).mockClear();
+    vi.mocked(window.electron.stopPowerSaveBlocker).mockClear();
+
+    await getAcpClient();
+    syncRunWakelock('session-1', true);
+    expect(window.electron.startPowerSaveBlocker).toHaveBeenCalledTimes(1);
+
+    mockClientFactory.instances[0].resolveClosed();
+    await Promise.resolve();
+
+    expect(window.electron.stopPowerSaveBlocker).toHaveBeenCalledTimes(1);
+  });
 });

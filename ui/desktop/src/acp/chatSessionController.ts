@@ -4,6 +4,7 @@ import { AppEvents } from '../constants/events';
 import { ChatState } from '../types/chatState';
 import type { Session } from '../types/session';
 import { showExtensionLoadResults } from '../utils/extensionErrorUtils';
+import { acquireWakelock } from '../utils/wakelock';
 import {
   createUserMessage,
   getPendingToolConfirmationIds,
@@ -186,8 +187,12 @@ async function submitMessage(
 
   const promptAttemptId = uuidv7();
   acpChatSessionActions.startPromptAttempt(sessionId, promptAttemptId);
+  let releaseWakelock: (() => void) | undefined;
 
   try {
+    // Hold a wake lock for as long as the run is in flight. The main process
+    // only creates the blocker when the "Prevent Sleep" setting is enabled.
+    releaseWakelock = acquireWakelock();
     await acpPromptSession(sessionId, userMessage);
     if (acpChatSessionActions.clearPromptCancellation(sessionId, promptAttemptId)) {
       return;
@@ -221,6 +226,8 @@ async function submitMessage(
     if (acpChatSessionActions.finishPromptAttemptIfCurrent(sessionId, promptAttemptId)) {
       void options.onFinish({ status: 'failed', message });
     }
+  } finally {
+    releaseWakelock?.();
   }
 }
 

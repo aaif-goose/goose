@@ -12,6 +12,7 @@ import {
 } from './sessionNotificationAdapter';
 import type { ElicitationStatus } from './adapter/elicitations';
 import { cloneMessage } from './adapter/shared';
+import { clearRunWakelocks, syncRunWakelock } from './runWakelock';
 import type { AcpElicitationRequest } from './elicitationRequests';
 import type { AcpPermissionRequest } from './permissionRequestTypes';
 
@@ -113,6 +114,7 @@ export interface AcpChatSessionActions {
   finishPromptAttemptIfCurrent(sessionId: string, promptAttemptId: string): boolean;
   clearActivePromptAttempt(sessionId: string): AcpChatSessionSnapshot | undefined;
   isCurrentPromptAttempt(sessionId: string, promptAttemptId: string): boolean;
+  clearActiveRunIds(): void;
 }
 
 interface AcpChatSessionStoreInternal extends AcpChatSessionStore, AcpChatSessionActions {
@@ -163,6 +165,7 @@ function createAcpChatSessionStoreInternal(): AcpChatSessionStoreInternal {
 
   const deleteSnapshot: AcpChatSessionActions['deleteSnapshot'] = (sessionId) => {
     sessionsById.delete(sessionId);
+    syncRunWakelock(sessionId, false);
   };
 
   const getOrCreateEntry = (sessionId: string): StoreEntry => {
@@ -193,6 +196,7 @@ function createAcpChatSessionStoreInternal(): AcpChatSessionStoreInternal {
   };
 
   const notify = (sessionId: string, entry: StoreEntry): AcpChatSessionSnapshot => {
+    syncRunWakelock(sessionId, entry.activeRunId !== null);
     const snapshot = snapshotFromEntry(entry);
     entry.lastSnapshot = snapshot;
     const listeners = listenersBySessionId.get(sessionId);
@@ -544,10 +548,25 @@ function createAcpChatSessionStoreInternal(): AcpChatSessionStoreInternal {
     return notify(sessionId, entry);
   };
 
+  // Run state reported over a connection that is gone can never be cleared by
+  // that connection, so drop it everywhere: a later update for an evicted
+  // session must not re-take a lease for a run that already ended.
+  const clearActiveRunIds: AcpChatSessionActions['clearActiveRunIds'] = () => {
+    for (const [sessionId, entry] of sessionsById) {
+      if (entry.activeRunId === null) {
+        continue;
+      }
+      entry.activeRunId = null;
+      notify(sessionId, entry);
+    }
+    clearRunWakelocks();
+  };
+
   return {
     getSnapshot,
     subscribe,
     deleteSnapshot,
+    clearActiveRunIds,
     setSessionMetadata,
     startSessionLoad,
     finishSessionLoad,
@@ -622,6 +641,7 @@ function storeFromInternal(store: AcpChatSessionStoreInternal): AcpChatSessionSt
 function actionsFromStore(store: AcpChatSessionStoreInternal): AcpChatSessionActions {
   return {
     deleteSnapshot: store.deleteSnapshot,
+    clearActiveRunIds: store.clearActiveRunIds,
     applyAcpSessionNotification: store.applyAcpSessionNotification,
     applyAcpGooseSessionNotification: store.applyAcpGooseSessionNotification,
     applyPermissionRequest: store.applyPermissionRequest,
