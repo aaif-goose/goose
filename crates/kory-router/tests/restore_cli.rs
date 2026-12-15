@@ -341,6 +341,12 @@ async fn select_m2_high(client: &mut Client, session_id: &str) {
             .await,
         "set candidate",
     );
+    select_high(client, session_id).await;
+}
+
+/// A `router.candidate` pin makes prompt text data, so sessions that also
+/// steer with `[router: …]` directives name their model in the directive.
+async fn select_high(client: &mut Client, session_id: &str) {
     assert_success(
         &client.set_option(session_id, "router.effort", "high").await,
         "set effort",
@@ -372,12 +378,14 @@ async fn resume_after_router_exit_provides_sqlite_lookup_and_keeps_router_settin
         "router session/new must advertise its config options: {created}"
     );
     let source = session_id(&created);
-    select_m2_high(&mut first, &source).await;
+    select_high(&mut first, &source).await;
     assert_success(
         &first
             .prompt(
                 &source,
-                &format!("[router: version=m2-saved, phase=planning]\n{original}"),
+                &format!(
+                    "[router: candidate=mock/m2, version=m2-saved, phase=planning]\n{original}"
+                ),
                 Some(router_meta(Some("coordinator"), None)),
             )
             .await,
@@ -591,12 +599,14 @@ async fn continue_from_creates_a_new_restorable_router_session_without_kory_cont
     let mut source_client = spawn(&fixture);
     source_client.initialize().await;
     let source = session_id(&source_client.new_session(&fixture.home, None).await);
-    select_m2_high(&mut source_client, &source).await;
+    select_high(&mut source_client, &source).await;
     assert_success(
         &source_client
             .prompt(
                 &source,
-                &format!("[router: version=m2-saved]\nTEXT:source assistant reply\n{source_text}"),
+                &format!(
+                    "[router: candidate=mock/m2, version=m2-saved]\nTEXT:source assistant reply\n{source_text}"
+                ),
                 None,
             )
             .await,

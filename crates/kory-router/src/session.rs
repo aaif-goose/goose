@@ -436,6 +436,11 @@ pub struct RouterSession {
     /// human-picked model is left there; any other off-pool pin is switched
     /// back to `planning_candidates`.
     pub pin_user_pick: bool,
+    /// A client named a concrete model through the `router.candidate` session
+    /// option. That pin is exact and the prompt is data: completion callers
+    /// send transcripts that quote `[router: …]` tags and slash commands,
+    /// which must never re-route the call or start a planner run.
+    pub config_pin: bool,
 }
 
 /// What the outgoing model is asked to write when handing a session off.
@@ -603,6 +608,7 @@ impl RouterSession {
                 .and_then(|r| r.get("user_pick"))
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
+            config_pin: false,
         }
     }
 
@@ -687,6 +693,7 @@ impl RouterSession {
             host_coordinator: meta_marks_coordinator(req.meta.as_ref()),
             external_worker: meta_marks_worker(req.meta.as_ref()),
             pin_user_pick: false,
+            config_pin: false,
         }
     }
 }
@@ -5621,6 +5628,10 @@ fn plan_route(
     } else {
         (override_, override_source)
     };
+    let config_pin = shared
+        .with_session(router_sid, |s| s.config_pin)
+        .unwrap_or(false);
+    let config_pinned = override_.clone().filter(|_| config_pin);
     // A failover must not keep re-selecting the failed candidate even when
     // it was explicitly pinned via router.candidate.
     let override_ = override_.filter(|o| !exclude.contains(o));
@@ -5660,10 +5671,31 @@ fn plan_route(
         (None, Some(pick))
             if exclude.contains(&pick) || seat_unavailable(shared, &pick).is_some() =>
         {
-            carry_human_pick(shared, router_sid, &pick, profile.class, &required, exclude)
+            carry_human_pick(
+                shared,
+                router_sid,
+                &pick,
+                profile.class,
+                &required,
+                exclude,
+                config_pin,
+            )
         }
         (override_, _) => override_,
     };
+    // `router.candidate` is an exact model request: only a seat of the same
+    // model may run it, never the static candidate or the strategy's pick.
+    if let Some(pin) = &config_pinned
+        && override_.is_none()
+    {
+        let why = seat_unavailable(shared, pin)
+            .unwrap_or_else(|| "it failed on this account".to_string());
+        return Err(AcpError::invalid_params().data(format!(
+            "router.candidate `{pin}` cannot run ({why}) and no other account serves {}; \
+             pick another model or set router.candidate to auto",
+            pin.model
+        )));
+    }
     // With Model=Auto, an explicit effort is a routing requirement rather
     // than a post-selection preference. A concrete candidate remains allowed
     // to normalize to its nearest provider-supported level.
@@ -5928,7 +5960,8 @@ fn plan_route(
     // it into "candidate not routeable" (which becomes Invalid params). Other
     // agents may still be healthy, so the earlier empty-pool auth check cannot
     // catch this mixed-provider case.
-    if strategy_kind == StrategyKind::Static && !shared.cfg.routers.static_.allow_fallback {
+    let allow_fallback = shared.cfg.routers.static_.allow_fallback && !config_pin;
+    if strategy_kind == StrategyKind::Static && !allow_fallback {
         let static_candidate = override_.clone().or_else(|| {
             shared
                 .cfg
@@ -5947,16 +5980,25 @@ fn plan_route(
             )));
         }
     }
-    let mut ranked = make_strategy(strategy_kind, &shared.cfg)
-        .rank(&ctx, &pool)
-        .map_err(|e| {
-            let message = if strategy_kind == StrategyKind::Static {
-                static_unrouteable_message(shared, &e.0, override_.as_ref())
-            } else {
-                e.to_string()
-            };
-            AcpError::invalid_params().data(message)
-        })?;
+    let strategy_impl: Box<dyn crate::strategies::RouterStrategy> =
+        if config_pin && strategy_kind == StrategyKind::Static {
+            Box::new(crate::strategies::StaticStrategy::new(
+                crate::config::StaticRouterConfig {
+                    allow_fallback: false,
+                    ..shared.cfg.routers.static_.clone()
+                },
+            ))
+        } else {
+            make_strategy(strategy_kind, &shared.cfg)
+        };
+    let mut ranked = strategy_impl.rank(&ctx, &pool).map_err(|e| {
+        let message = if strategy_kind == StrategyKind::Static {
+            static_unrouteable_message(shared, &e.0, override_.as_ref())
+        } else {
+            e.to_string()
+        };
+        AcpError::invalid_params().data(message)
+    })?;
 
     // Soft preference (`[router: prefer=...]`): if the preferred candidate
     // survived filtering, move it to the front of the fallback chain; if it
@@ -9071,6 +9113,7 @@ fn carry_human_pick(
     class: TaskClass,
     required: &RequiredCaps,
     exclude: &[CandidateId],
+    exact: bool,
 ) -> Option<CandidateId> {
     let mut excluded = shared
         .with_session(router_sid, |s| s.excluded.clone())
@@ -9113,6 +9156,7 @@ fn carry_human_pick(
                 format!("kory · keeping your pick: {pick} cannot run ({why}); {seat} runs it"),
             );
         }
+        None if exact => {}
         None => {
             if recovers {
                 shared.with_session(router_sid, |s| {
@@ -9156,9 +9200,11 @@ fn seat_unavailable(shared: &Arc<Shared>, candidate: &CandidateId) -> Option<Str
 /// automatic routing. Ties prefer the stronger model, then config order. With
 /// no eligible substitute the pick stays and failover ranks normally.
 fn adopt_capacity_substitute(shared: &Arc<Shared>, router_sid: &str, failed: &CandidateId) {
+    // A `router.candidate` pin names its model exactly; it never moves to a
+    // nearby one.
     let Some((class, excluded, coordinator)) = shared
         .with_session(router_sid, |s| {
-            human_pick(s, failed).then(|| {
+            (human_pick(s, failed) && !s.config_pin).then(|| {
                 let mut excluded = s.excluded.clone();
                 excluded.push(failed.to_string());
                 (
@@ -9742,12 +9788,12 @@ fn maybe_update_planner_phase(
 ) -> bool {
     use crate::config::{PlannerPhase, StrategyKind};
 
-    let (strategy, current) =
-        match shared.with_session(router_sid, |s| (s.strategy, s.planner_phase)) {
+    let (strategy, current, config_pin) =
+        match shared.with_session(router_sid, |s| (s.strategy, s.planner_phase, s.config_pin)) {
             Some(v) => v,
             None => return false,
         };
-    if strategy != StrategyKind::Planner {
+    if strategy != StrategyKind::Planner || config_pin {
         return false;
     }
     // A coordinator retains its planner models. Explicit workflow phase is
@@ -12044,6 +12090,7 @@ async fn on_set_config_option(
                                 if value == "auto" {
                                     session.candidate_override = None;
                                     session.candidate_override_source = None;
+                                    session.config_pin = false;
                                     Action::RouterUpdated
                                 } else {
                                     match shared.cfg.resolve_reference(&value).into_iter().next() {
@@ -12051,6 +12098,7 @@ async fn on_set_config_option(
                                             session.candidate_override = Some(id);
                                             session.candidate_override_source =
                                                 Some(OverrideSource::UserPick);
+                                            session.config_pin = true;
                                             Action::RouterUpdated
                                         }
                                         None => Action::BadValue(format!(
@@ -12292,6 +12340,12 @@ fn prompt_requests_model_switch(
     router_sid: &str,
     prompt: &[ContentBlock],
 ) -> bool {
+    if shared
+        .with_session(router_sid, |s| s.config_pin)
+        .unwrap_or(false)
+    {
+        return false;
+    }
     if let Ok(Some((directives, stripped))) = parse_prompt_directives(prompt) {
         return directives.switch.is_some()
             || (directives.phase.is_some()
@@ -12532,19 +12586,25 @@ fn prepare_parent_prompt_inner(
     let already_pinned = shared
         .with_session(&router_sid, |s| s.pin.is_some())
         .unwrap_or(false);
+    let prompt_is_data = shared
+        .with_session(&router_sid, |s| s.config_pin)
+        .unwrap_or(false);
     // An explicit `/plan` or `/implement` opts this session into the planner
     // workflow whatever the configured router, so `router: auto` sessions keep
     // ordinary routing until the operator asks for a plan or a run.
-    let mut undirected = req.clone();
-    if let Ok(Some((_, stripped))) = parse_prompt_directives(&req.prompt) {
-        undirected.prompt = stripped;
+    if !prompt_is_data {
+        let mut undirected = req.clone();
+        if let Ok(Some((_, stripped))) = parse_prompt_directives(&req.prompt) {
+            undirected.prompt = stripped;
+        }
+        if crate::planner_workflow::explicit_command(&undirected) {
+            shared.with_session(&router_sid, |s| s.strategy = StrategyKind::Planner);
+        }
     }
-    if crate::planner_workflow::explicit_command(&undirected) {
-        shared.with_session(&router_sid, |s| s.strategy = StrategyKind::Planner);
-    }
-    if shared
-        .with_session(&router_sid, |s| s.strategy == StrategyKind::Planner)
-        .unwrap_or(false)
+    if !prompt_is_data
+        && shared
+            .with_session(&router_sid, |s| s.strategy == StrategyKind::Planner)
+            .unwrap_or(false)
     {
         let meta = req.meta.get_or_insert_with(Default::default);
         let router = meta.entry("router_acp").or_insert_with(|| json!({}));
@@ -12590,7 +12650,10 @@ fn prepare_parent_prompt_inner(
             s.coordinator |= meta_marks_coordinator(req.meta.as_ref());
             s.host_coordinator |= meta_marks_coordinator(req.meta.as_ref());
             s.external_worker |= meta_marks_worker(req.meta.as_ref());
-            (s.coordinator, s.strategy == StrategyKind::Planner)
+            (
+                s.coordinator,
+                s.strategy == StrategyKind::Planner && !s.config_pin,
+            )
         })
         .unwrap_or((false, false));
     if coordinator
@@ -12614,7 +12677,13 @@ fn prepare_parent_prompt_inner(
     // Routing directives: `[router: ...]` anywhere in the prompt. Always
     // stripped (the downstream model never sees them); only applied before
     // the pin.
-    match parse_prompt_directives(&req.prompt) {
+    let directives = if prompt_is_data {
+        Ok(None)
+    } else {
+        parse_prompt_directives(&req.prompt)
+    };
+    match directives {
+        Ok(None) if prompt_is_data => {}
         Ok(None) => {
             // Model shorthand: a prompt beginning with `model:` (e.g. `opus:`,
             // `codex/gpt-5.5:`, `sonnet: fix this`) is a switch (post-pin) or a
@@ -12936,9 +13005,10 @@ fn prepare_parent_prompt_inner(
 
     // Parse control directives from the authentic request before expanding
     // repository guidance. Bracketed examples in skills are never controls.
-    if shared
-        .with_session(&router_sid, |s| s.strategy == StrategyKind::Planner)
-        .unwrap_or(false)
+    if !prompt_is_data
+        && shared
+            .with_session(&router_sid, |s| s.strategy == StrategyKind::Planner)
+            .unwrap_or(false)
     {
         if let Err(err) = crate::planner_workflow::ensure(&shared, &router_sid) {
             return Err(AcpError::invalid_params().data(err));
@@ -13116,7 +13186,9 @@ async fn dispatch_prompt(
     // first, as the initial pin does.
     revive_dead_targets(&shared).await;
     if shared
-        .with_session(&router_sid, |s| s.strategy == StrategyKind::Planner)
+        .with_session(&router_sid, |s| {
+            s.strategy == StrategyKind::Planner && !s.config_pin
+        })
         .unwrap_or(false)
         && let Err(err) = crate::planner_workflow::ensure(&shared, &router_sid)
     {
@@ -13281,6 +13353,12 @@ fn detect_prompt_skill_route<'a>(
     router_sid: &str,
     req: &PromptRequest,
 ) -> Option<&'a SkillRoute> {
+    if shared
+        .with_session(router_sid, |s| s.config_pin)
+        .unwrap_or(false)
+    {
+        return None;
+    }
     let internal_role = req
         .meta
         .as_ref()

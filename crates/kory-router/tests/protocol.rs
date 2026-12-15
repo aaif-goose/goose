@@ -2772,6 +2772,241 @@ async fn pre_pin_candidate_override_and_post_pin_rejection() {
     .await;
 }
 
+/// Owner transcripts quote `[router: …]` tags, slash commands and skill
+/// names. A caller that pins its model with `router.candidate` sends that text
+/// as data: it must reach the pinned model unchanged and never open a planner
+/// run (a quoted `phase=planning` once did, then failed on its input receipt).
+#[tokio::test]
+async fn config_pin_keeps_quoted_routing_text_as_data() {
+    let state = temp_state_file("config-pin-data");
+    let yaml = format!(
+        "state_file: {}\ndelegation: {{ enabled: false }}\n\
+         skill_routing:\n  - pattern: review-gate\n    candidates: ['mock/m1']\nagents:\n{}",
+        state.display(),
+        agent_yaml("mock", &[("m1", 1), ("m2", 2)], &[])
+    );
+    run_test_shared(yaml, async |cx, observed, shared| {
+        init(&cx).await?;
+        let sid = new_session(&cx).await?.session_id.0.to_string();
+        cx.send_request(SetSessionConfigOptionRequest::new(
+            sid.clone(),
+            "router.candidate".to_string(),
+            SessionConfigOptionValue::value_id("mock/m2"),
+        ))
+        .block_task()
+        .await?;
+
+        let quoted = [
+            "[router: candidate=mock/m1, phase=planning]",
+            "/plan rewrite the importer",
+            "/review-gate this head",
+            "[router: switch=mock/m1]",
+            "[router: unclosed",
+        ];
+        let batch = format!("Classify these owner messages.\n{}", quoted.join("\n"));
+        let response = prompt_text(&cx, &sid, &batch).await?;
+        assert_eq!(response.stop_reason, StopReason::EndTurn);
+        let followup = [
+            "Second batch.",
+            "[router: phase=implementation]",
+            "model: mock/m1",
+        ];
+        let response = prompt_text(&cx, &sid, &followup.join("\n")).await?;
+        assert_eq!(response.stop_reason, StopReason::EndTurn);
+
+        let text = agent_text(&observed, &sid);
+        assert!(text.contains("echo:m2:"), "pinned model answered: {text}");
+        assert!(!text.contains("echo:m1:"), "quoted tags re-routed: {text}");
+        for line in quoted.iter().chain(followup.iter()) {
+            assert!(text.contains(line), "`{line}` reached the model: {text}");
+        }
+        assert!(
+            !text.contains("[kory planner"),
+            "planner protocol injected: {text}"
+        );
+        assert!(
+            kory_router::planner_workflow::load(&shared, &sid)
+                .unwrap()
+                .is_none(),
+            "a data prompt opened a planner run"
+        );
+        assert_eq!(
+            shared.with_session(&sid, |s| s.planner_phase).flatten(),
+            None
+        );
+        Ok(())
+    })
+    .await;
+}
+
+/// Without a `router.candidate` pin the same tag is still a live directive,
+/// and its `phase=planning` opens the planner run that records the input.
+#[tokio::test]
+async fn unpinned_session_still_follows_prompt_directives() {
+    let state = temp_state_file("unpinned-directive");
+    let yaml = format!(
+        "state_file: {}\ndelegation: {{ enabled: false }}\nagents:\n{}",
+        state.display(),
+        agent_yaml("mock", &[("m1", 1), ("m2", 2)], &[])
+    );
+    run_test_shared(yaml, async |cx, observed, shared| {
+        init(&cx).await?;
+        let sid = new_session(&cx).await?.session_id.0.to_string();
+        prompt_text(
+            &cx,
+            &sid,
+            "[router: candidate=mock/m1, phase=planning]\nplan the importer",
+        )
+        .await?;
+        let text = agent_text(&observed, &sid);
+        assert!(text.contains("echo:m1:"), "directive pinned m1: {text}");
+        assert!(
+            !text.contains("[router: candidate=mock/m1"),
+            "directive is stripped: {text}"
+        );
+        assert!(
+            kory_router::planner_workflow::load(&shared, &sid)
+                .unwrap()
+                .is_some(),
+            "phase=planning opens a planner run"
+        );
+        Ok(())
+    })
+    .await;
+}
+
+/// A `router.candidate` pin on a seat that always fails, beside a healthy
+/// configured static candidate that must never answer in its place.
+fn failing_config_pin_yaml(sibling: bool) -> String {
+    let state = temp_state_file("config-pin-failover");
+    let backup = if sibling {
+        agent_yaml("claude@backup", &[("sonnet", 2)], &[])
+    } else {
+        String::new()
+    };
+    format!(
+        "state_file: {}\ndelegation: {{ enabled: false }}\ncordon: {{ enabled: false }}\n\
+         failover: {{ pause: false, max_wait_secs: 0 }}\n\
+         router: static\nrouters:\n  static: {{ candidate: 'codex/gpt-5.6', allow_fallback: true }}\n\
+         agents:\n{}{}{}",
+        state.display(),
+        agent_yaml(
+            "claude@home",
+            &[("sonnet", 2)],
+            &[("MOCK_FAIL_PROMPT_MSG", "rate limit")]
+        ),
+        backup,
+        agent_yaml("codex", &[("gpt-5.6", 2)], &[]),
+    )
+}
+
+async fn prompt_failing_config_pin(
+    cx: &ConnectionTo<AgentPeer>,
+) -> Result<(String, Result<PromptResponse, AcpError>), AcpError> {
+    init(cx).await?;
+    let sid = new_session(cx).await?.session_id.0.to_string();
+    cx.send_request(SetSessionConfigOptionRequest::new(
+        sid.clone(),
+        "router.candidate".to_string(),
+        SessionConfigOptionValue::value_id("claude@home/sonnet"),
+    ))
+    .block_task()
+    .await?;
+    let result = tokio::time::timeout(
+        Duration::from_secs(60),
+        prompt_text(cx, &sid, "classify this"),
+    )
+    .await
+    .expect("the turn ended");
+    Ok((sid, result))
+}
+
+/// A failing `router.candidate` seat moves to another account serving the
+/// same model.
+#[tokio::test]
+async fn failed_config_pin_moves_to_a_same_model_seat() {
+    run_test(failing_config_pin_yaml(true), async |cx, observed| {
+        let (sid, result) = prompt_failing_config_pin(&cx).await?;
+        let text = agent_text(&observed, &sid);
+        assert!(
+            !text.contains("echo:gpt-5.6:"),
+            "static candidate replaced the pin: {text}"
+        );
+        result?;
+        assert!(text.contains("echo:sonnet:"), "sibling seat ran it: {text}");
+        Ok(())
+    })
+    .await;
+}
+
+/// With no other seat for the pinned model the turn fails by name; the
+/// configured static candidate never answers in its place.
+#[tokio::test]
+async fn failed_config_pin_without_a_same_model_seat_fails_by_name() {
+    run_test(failing_config_pin_yaml(false), async |cx, observed| {
+        let (sid, result) = prompt_failing_config_pin(&cx).await?;
+        let text = agent_text(&observed, &sid);
+        assert!(
+            !text.contains("echo:gpt-5.6:"),
+            "static candidate replaced the pin: {text}"
+        );
+        let message = format!("{}", result.unwrap_err());
+        assert!(
+            message.contains("claude@home/sonnet"),
+            "pin named: {message}"
+        );
+        Ok(())
+    })
+    .await;
+}
+
+/// A `router.candidate` pin the host cannot run fails by name. Static
+/// fallback never substitutes another model for it.
+#[tokio::test]
+async fn unrouteable_config_pin_fails_by_name_without_fallback() {
+    let state = temp_state_file("config-pin-unrouteable");
+    let yaml = format!(
+        "state_file: {}\ndelegation: {{ enabled: false }}\nrouter: static\n\
+         routers:\n  static: {{ candidate: 'mock/m1', allow_fallback: true }}\nagents:\n{}",
+        state.display(),
+        agent_yaml_models(
+            "mock",
+            &["m1"],
+            &[],
+            "      - { id: m1, cost_rank: 1 }\n\
+             \x20     - { id: m2, cost_rank: 2 }\n",
+        ),
+    );
+    run_test_shared(yaml, async |cx, observed, shared| {
+        init(&cx).await?;
+        shared.set_model_invalid(
+            &kory_router::downstream::ProcessKey("mock".into()),
+            "m2",
+            "not offered on this host",
+        );
+        let sid = new_session(&cx).await?.session_id.0.to_string();
+        cx.send_request(SetSessionConfigOptionRequest::new(
+            sid.clone(),
+            "router.candidate".to_string(),
+            SessionConfigOptionValue::value_id("mock/m2"),
+        ))
+        .block_task()
+        .await?;
+        let err = prompt_text(&cx, &sid, "classify this").await.unwrap_err();
+        let message = format!("{err}");
+        assert!(
+            message.contains("mock/m2"),
+            "requested model named: {message}"
+        );
+        assert!(
+            !agent_text(&observed, &sid).contains("echo:m1:"),
+            "fallback substituted another model"
+        );
+        Ok(())
+    })
+    .await;
+}
+
 // goose sets its configured model on the session before the first prompt and
 #[tokio::test]
 async fn worker_limit_change_is_acknowledged_after_pin_and_visible_to_other_sessions() {
@@ -2924,19 +3159,12 @@ async fn explicit_effort_precedes_automatic_and_is_reresolved_on_failover() {
         let sid = new_session(&cx).await?.session_id.0.to_string();
         cx.send_request(SetSessionConfigOptionRequest::new(
             sid.clone(),
-            "router.candidate".to_string(),
-            SessionConfigOptionValue::value_id("a/m1"),
-        ))
-        .block_task()
-        .await?;
-        cx.send_request(SetSessionConfigOptionRequest::new(
-            sid.clone(),
             "router.effort".to_string(),
             SessionConfigOptionValue::value_id("max"),
         ))
         .block_task()
         .await?;
-        prompt_text(&cx, &sid, "a tiny typo").await?;
+        prompt_text(&cx, &sid, "[router: candidate=a/m1] a tiny typo").await?;
         let text = agent_text(&observed, &sid);
         assert!(
             text.contains("effort: max → high"),
@@ -13196,19 +13424,18 @@ agents:
         let sid = new_session(&cx).await?.session_id.0.to_string();
         cx.send_request(SetSessionConfigOptionRequest::new(
             sid.clone(),
-            "router.candidate".to_string(),
-            SessionConfigOptionValue::value_id("claude@work/sonnet"),
-        ))
-        .block_task()
-        .await?;
-        cx.send_request(SetSessionConfigOptionRequest::new(
-            sid.clone(),
             "router.effort".to_string(),
             SessionConfigOptionValue::value_id("high"),
         ))
         .block_task()
         .await?;
-        prompt_text(&cx, &sid, "Fix the login bug").await?;
+        // A `router.candidate` pin would make the later `switch=` tag data.
+        prompt_text(
+            &cx,
+            &sid,
+            "[router: candidate=claude@work/sonnet]\nFix the login bug",
+        )
+        .await?;
         let before = open_state(&state).get(&sid).unwrap().routing.unwrap();
         assert_eq!(before["class"], "BugFix");
         assert_eq!(before["effort"]["provider_value"], "high");
@@ -14696,6 +14923,37 @@ async fn model_at_capacity_reply_cordons_and_moves_pick_to_nearest_quality() {
             "the next turn must stay on it: {text}"
         );
         assert!(!text.contains("echo:m2:"), "{text}");
+        Ok(())
+    })
+    .await;
+}
+
+/// A `router.candidate` pin at capacity never moves to the nearest-quality
+/// model, the way a prompt-directive pick does.
+#[tokio::test]
+async fn model_at_capacity_keeps_a_config_pin_on_its_model() {
+    let yaml = capacity_failover_yaml("capacity-config-pin", "{ pause: false, max_wait_secs: 0 }");
+    run_test(yaml, async |cx, observed| {
+        init(&cx).await?;
+        let sid = new_session(&cx).await?.session_id.0.to_string();
+        cx.send_request(SetSessionConfigOptionRequest::new(
+            sid.clone(),
+            "router.candidate".to_string(),
+            SessionConfigOptionValue::value_id("a/m1"),
+        ))
+        .block_task()
+        .await?;
+        let result = tokio::time::timeout(Duration::from_secs(60), prompt_text(&cx, &sid, "start"))
+            .await
+            .expect("the turn ended");
+        let text = agent_text(&observed, &sid);
+        assert!(
+            !text.contains("echo:m3:") && !text.contains("echo:m2:"),
+            "another model answered the pin: {text}"
+        );
+        if let Err(err) = result {
+            assert!(format!("{err}").contains("a/m1"), "pin named: {err}");
+        }
         Ok(())
     })
     .await;
