@@ -2,7 +2,7 @@
 //! lease is unaffected by selection changes and tool-list changes; only a newly
 //! resolved lease sees them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -772,14 +772,20 @@ async fn list_all_resources(
 ) -> Result<Vec<Resource>, ServiceError> {
     let mut resources = Vec::new();
     let mut cursor = None;
+    let mut seen_cursors = HashSet::new();
     loop {
         let page = client
             .list_resources(scope_id, cursor, cancellation_token.clone())
             .await?;
         resources.extend(page.resources);
         cursor = page.next_cursor;
-        if cursor.is_none() {
-            return Ok(resources);
+        match &cursor {
+            None => return Ok(resources),
+            Some(next) if !seen_cursors.insert(next.clone()) => {
+                warn!(cursor = %next, "MCP server repeated a resources/list cursor; stopping pagination");
+                return Ok(resources);
+            }
+            Some(_) => {}
         }
     }
 }
@@ -791,14 +797,20 @@ async fn list_all_prompts(
 ) -> Result<Vec<Prompt>, ServiceError> {
     let mut prompts = Vec::new();
     let mut cursor = None;
+    let mut seen_cursors = HashSet::new();
     loop {
         let page = client
             .list_prompts(scope_id, cursor, cancellation_token.clone())
             .await?;
         prompts.extend(page.prompts);
         cursor = page.next_cursor;
-        if cursor.is_none() {
-            return Ok(prompts);
+        match &cursor {
+            None => return Ok(prompts),
+            Some(next) if !seen_cursors.insert(next.clone()) => {
+                warn!(cursor = %next, "MCP server repeated a prompts/list cursor; stopping pagination");
+                return Ok(prompts);
+            }
+            Some(_) => {}
         }
     }
 }

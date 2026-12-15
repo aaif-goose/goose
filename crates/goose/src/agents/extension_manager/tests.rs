@@ -227,7 +227,10 @@ impl McpClientTrait for ResourceClient {
     }
 }
 
-struct PagedClient;
+/// Two pages; with `repeat_cursor` the second page hands back its own cursor again.
+struct PagedClient {
+    repeat_cursor: bool,
+}
 
 #[async_trait::async_trait]
 impl McpClientTrait for PagedClient {
@@ -237,9 +240,11 @@ impl McpClientTrait for PagedClient {
         next_cursor: Option<String>,
         _cancellation_token: CancellationToken,
     ) -> Result<ListResourcesResult, Error> {
+        // Yield so the test's timeout can fire if pagination never stops.
+        tokio::task::yield_now().await;
         let (name, next_cursor) = match next_cursor.as_deref() {
             None => ("first", Some("page-2".to_string())),
-            Some(_) => ("second", None),
+            Some(_) => ("second", self.repeat_cursor.then(|| "page-2".to_string())),
         };
         Ok(ListResourcesResult {
             resources: vec![Resource::new(format!("resource://{name}"), name)],
@@ -254,9 +259,11 @@ impl McpClientTrait for PagedClient {
         next_cursor: Option<String>,
         _cancellation_token: CancellationToken,
     ) -> Result<ListPromptsResult, Error> {
+        // Yield so the test's timeout can fire if pagination never stops.
+        tokio::task::yield_now().await;
         let (name, next_cursor) = match next_cursor.as_deref() {
             None => ("first", Some("page-2".to_string())),
-            Some(_) => ("second", None),
+            Some(_) => ("second", self.repeat_cursor.then(|| "page-2".to_string())),
         };
         Ok(ListPromptsResult {
             prompts: vec![rmcp::model::Prompt::new(name, None::<String>, None)],
@@ -1545,6 +1552,26 @@ async fn extension_manager_resource_tools_use_the_calling_lease() {
 
 #[tokio::test]
 async fn resources_and_prompts_follow_next_cursor() {
+    assert_lists_both_pages(PagedClient {
+        repeat_cursor: false,
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn resources_and_prompts_stop_on_a_repeated_cursor() {
+    // Without the guard the listing never returns.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        assert_lists_both_pages(PagedClient {
+            repeat_cursor: true,
+        }),
+    )
+    .await
+    .expect("pagination did not stop on a repeated cursor");
+}
+
+async fn assert_lists_both_pages(client: PagedClient) {
     let temp_dir = tempfile::tempdir().unwrap();
     let extension_manager = StateMachineServices::for_tool_tests(temp_dir.path().to_path_buf());
     let session = session_selecting(&extension_manager, temp_dir.path(), vec![]).await;
@@ -1566,7 +1593,7 @@ async fn resources_and_prompts_follow_next_cursor() {
         .add_test_client(
             &session.id,
             builtin_config("paged", vec![]),
-            Arc::new(PagedClient),
+            Arc::new(client),
             Some(InitializeResult::new(
                 rmcp::model::ServerCapabilities::builder()
                     .enable_resources()
