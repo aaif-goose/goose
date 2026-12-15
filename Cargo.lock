@@ -5408,9 +5408,9 @@ dependencies = [
 
 [[package]]
 name = "jsonschema"
-version = "0.64.1"
+version = "0.65.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6721332ada72b7f5856796590e1b2f99983663135c59dd8e151989f4d7ecdb3"
+checksum = "d9bcaf4377b58ea1100d926fb8eb86426bd6ec2e2dba8fe6fd2ffcbebdbf4049"
 dependencies = [
  "ahash",
  "bytecount",
@@ -5419,20 +5419,32 @@ dependencies = [
  "fancy-regex 0.20.2",
  "getrandom 0.3.4",
  "itoa",
- "jsonschema-regex 0.64.1",
- "jsonschema-value 0.64.1",
+ "jsonschema-graph",
+ "jsonschema-regex 0.65.0",
+ "jsonschema-value 0.65.0",
  "num-bigint 0.4.8",
- "num-cmp",
  "num-integer",
  "num-traits",
  "percent-encoding",
- "referencing 0.64.1",
+ "referencing 0.65.0",
  "regex",
  "serde",
  "serde_json",
  "strum 0.28.0",
  "unicode-general-category",
  "uuid-simd",
+]
+
+[[package]]
+name = "jsonschema-graph"
+version = "0.65.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b933a381d46fa64864c0f9ed8655bb9d57def0cd41345002e03364fca17f731"
+dependencies = [
+ "ahash",
+ "jsonschema-value 0.65.0",
+ "referencing 0.65.0",
+ "serde_json",
 ]
 
 [[package]]
@@ -5446,9 +5458,9 @@ dependencies = [
 
 [[package]]
 name = "jsonschema-regex"
-version = "0.64.1"
+version = "0.65.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d513bd86526493cd60c1ff718e3d648289fb4f95e47f897bbecb1cae42d4ff2"
+checksum = "723d58cb08051f479662f756ae2ed535afd0314bcc0381631f5a863c7d4268ed"
 dependencies = [
  "regex-syntax",
 ]
@@ -5472,15 +5484,14 @@ dependencies = [
 
 [[package]]
 name = "jsonschema-value"
-version = "0.64.1"
+version = "0.65.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74afb691bf8e8dbd9b4aba7734be50012862ac330497c0d77df58509d48963db"
+checksum = "3bf0874ee12e88106e6ff7e09563af209e45a16deca387eac7cd54e30345cbe5"
 dependencies = [
  "ahash",
  "bytecount",
  "getrandom 0.3.4",
  "memchr",
- "num-cmp",
  "num-traits",
  "serde_json",
  "zmij",
@@ -6706,12 +6717,12 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference"
-version = "0.4.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cd7e6120471046d58f960a90d550f44b7a07aa430d022ff83ac2eeb554a9d2e"
+checksum = "a0de867aeade32aaaeec93f3a4eebef0d9b9368843580824f4ea94203b59ce56"
 dependencies = [
  "anyhow",
- "jsonschema 0.64.1",
+ "jsonschema 0.65.0",
  "llguidance",
  "oi-kit-inference-architectures",
  "oi-kit-inference-backend-candle",
@@ -6733,9 +6744,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-architectures"
-version = "0.4.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6dc84f198daf8460522b297421f496e6258f2041c552a404791f929a608d3eaf"
+checksum = "cce6533b8adcdb4d6616e760782a54d19329c8838e514f968db5b3f942f907c7"
 dependencies = [
  "aho-corasick",
  "bytemuck",
@@ -6759,9 +6770,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-backend-candle"
-version = "0.3.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a13fc22be743720a73e19d454a5e564390d9e943e131a72a4951cdf9237a25c4"
+checksum = "3558c8061c4ab6a5ac311638dc8118482e4a7827031f4dba45d94e3e6032459a"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -6776,9 +6787,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-backend-mlx"
-version = "0.3.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2142ac03cdbb2c3481ab402053a7cc3382912e5e1e47722ab5c186cdf2341501"
+checksum = "9b62b1ff7625a544a734e3e9a0584e46c958edc78595c6e0f89444d5c5e5fc40"
 dependencies = [
  "bytemuck",
  "half",
@@ -6811,9 +6822,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-checkpoint"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6ecbbf5d89c920f7f8d4225cd3f43e88474e1e444e0d56e382680f482ffabe9"
+checksum = "1c0b5d05fe61cd6e18063b405a46705d61fcd7adaf9d15f41764e753e6dd8069"
 dependencies = [
  "half",
  "oi-kit-inference-failure",
@@ -6828,9 +6839,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-codec"
-version = "0.4.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b97e8d846455974073995e47cc91cb1698a74acf8222242b80736692bd11123"
+checksum = "7a49c2da3b89b98c05de50ac11791b5e79b609fe953f917df7003a26bfe9a671"
 dependencies = [
  "oi-kit-inference-checkpoint",
  "oi-kit-inference-core",
@@ -6845,9 +6856,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-core"
-version = "0.3.1"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47536347ade073709109170d818e13cf1771e2b7ca44380517879dcbfaf61798"
+checksum = "b79ae81d11e1004dc9dc26eb46901cbba0ef7224b4a31ac6cb87e32d2c6fe262"
 dependencies = [
  "oi-kit-inference-checkpoint",
  "oi-kit-inference-gguf",
@@ -6863,15 +6874,15 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-failure"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c64287aa7a6402b0a346b6220c2e5e9081a65d921704a125f39625651b6a5f1"
+checksum = "57bcff17d937cbe45b88f21610d623dc357e1cb504cce532d2f7c7b5f482c918"
 
 [[package]]
 name = "oi-kit-inference-gguf"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "85c039b6b8684395c7abbfe8366e3b8a3447d0547f8616413e0319d4dde80ca7"
+checksum = "18ca221d6f73b2010ec69519a073b443cc55b735b37293686056b18db9059e28"
 dependencies = [
  "half",
  "thiserror 2.0.21",
@@ -6879,9 +6890,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-media"
-version = "0.3.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "991283d2944b2cf3add801ee89b4ee85c21d9a15333603a53c4dd78f67411886"
+checksum = "b1c399b87619f4e41970aebde48a530a5a66f27662f93b9c6559ace00dd91333"
 dependencies = [
  "image 0.25.10",
  "oi-kit-inference-core",
@@ -6890,9 +6901,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-nn"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eff302f9c55b8791e9441bfc183d9de431bfe4c30640158a441e6e0ca2eef344"
+checksum = "f21542b4c4fa812e6aee63eeb1ac7121c4a944b684e2bbdc2c57aaefc886127c"
 dependencies = [
  "half",
  "libm",
@@ -6917,9 +6928,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-runtime"
-version = "0.4.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "785457c43869a71d75ab911f3882d964dec0fab16814143dc9071ed6d8aded28"
+checksum = "3b2703cabae59be234efa4a801422a1c5ce8483c936f708c241961b71126b099"
 dependencies = [
  "oi-kit-inference-checkpoint",
  "oi-kit-inference-core",
@@ -6934,9 +6945,9 @@ dependencies = [
 
 [[package]]
 name = "oi-kit-inference-text"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "672a04d11b5c0f51a14f7b8a38c28de0e684422523ca4dafc3d5a545f621294e"
+checksum = "229021546342212cb69eaef575ba021554ac0e126a9b50144305fe4754b37dc6"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -8237,9 +8248,9 @@ dependencies = [
 
 [[package]]
 name = "referencing"
-version = "0.64.1"
+version = "0.65.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eaa17476671ba3b2a03813bd53e8bc71bfa749a617abf5ab6f7fbdbbd6bbae63"
+checksum = "78ac21c72f1472ef75c8e9dda4102edc47b74103543e22244bacd186f1e117a2"
 dependencies = [
  "ahash",
  "fluent-uri",
@@ -8703,9 +8714,9 @@ checksum = "3944826ff8fa8093089aba3acb4ef44b9446a99a16f3bf4e74af3f77d340ab7d"
 
 [[package]]
 name = "safemlx"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "780a97d0eee25b6716c09959b1b85e127e16e9b3adda395f510d9be64848a970"
+checksum = "13bb5a1a045a672ebe4fc53754697884218105977b8da24ec855c654c41b7e0f"
 dependencies = [
  "bytemuck",
  "half",
@@ -8738,9 +8749,9 @@ dependencies = [
 
 [[package]]
 name = "safemlx-sys"
-version = "0.3.1"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b65b908fadb060508d689971c551777c308edb66895ecc164e251e0afa112238"
+checksum = "9eefc6919081ed8029ebb8e0d1f6e79579d18da8ceaebb1574824bbf9439357b"
 dependencies = [
  "cmake",
 ]
