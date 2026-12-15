@@ -1,38 +1,31 @@
 # PatBeam
 
-**PatBeam** is an open-source (Apache-2.0) autonomous Patent AI Agent forked from [aaif-goose/goose](https://github.com/aaif-goose/goose), built as a standalone companion product alongside **PatLeap** (FlowLeap's IP management system).
+**PatBeam** is an open-source (Apache-2.0), **zero-login** autonomous Patent AI Agent forked from [aaif-goose/goose](https://github.com/aaif-goose/goose), built as a standalone companion product alongside **PatLeap** (`flowleap-firm`).
+
+See [ADR 0001 — PatBeam v1 Architecture](docs/adr/0001-patbeam-v1-architecture.md) for the full design and execution slices.
 
 ## Why Goose?
 
-- **Provider-agnostic**: works with any LLM provider Goose supports (Anthropic, OpenAI, Google, OpenRouter, Ollama / local models).
+- **Zero login, provider-agnostic**: no FlowLeap account or backend required — bring any LLM provider Goose supports (Anthropic, OpenAI, Google, OpenRouter, Ollama / local models).
 - **CLI + Desktop + ACP server**: ships a Rust CLI (`patbeam` / `goose`), an Electron desktop app (`PatBeam`), and an ACP server (`patbeam serve`) from one core runtime (`crates/goose`).
-- **MCP-native**: connects to any patent data source through standard Model Context Protocol (`streamable_http` or `stdio`) extensions.
+- **MCP-native & MCP Apps**: connects directly from your machine to patent offices via standard Model Context Protocol (`stdio` / `streamable_http`) and renders rich patent UIs inline.
 - **User-owned skills**: built-in skills (`builtin://skills/*`) load lazily and are always overridden by a user's own `SKILL.md` in `~/.agents/skills/` or `<project>/.agents/skills/`.
 
-## Leaner, Better System Prompt
+## Modular, Lean Patent Prompt (~88% Smaller Than `flowleap-agent-v2`)
 
-Compared with `flowleap-agent-v2` (whose VS Code/Copilot-coupled `patentAIPrompt.tsx` grew to ~10,168 words across 948 lines of TSX with duplicated tool decision trees and pasted API guides), PatBeam distills the hard-won patent doctrine into **`crates/goose/src/prompts/system.md` (~1,290 words — ~87% smaller)** and **`crates/goose/src/prompts/subagent_system.md` (~186 words)**, following FlowLeap ADR 0018:
+Rather than bloating `system.md` (which causes merge conflicts with upstream Goose) or duplicating API guides like `flowleap-agent-v2`'s ~10,168-word `patentAIPrompt.tsx`, PatBeam uses Goose's native modular `Operation` architecture:
 
-- **Tools carry their own schemas and hints** — the prompt acts as a concise table of contents (Documents vs. Aggregates vs. Known-Patent Lookups vs. NPL vs. Patent Law), not a duplicate API manual.
-- **Smart jurisdiction gate** — clarifies genuine single-office ambiguity without stalling prior-art, novelty, FTO, invalidity, or landscape work.
-- **Persistence & key-gate honesty** — bounded escalation ladder (reformulate → alternate route → web fetch-and-verify), separating outages/rate limits from clean zeroes and from missing-key/auth stops (never silently bypassing a key-gated office with web scraping).
-- **Zero-fabrication evidence discipline** — only cite numbers/dates/quotes returned in tool results, preserve publication kind codes (`A1`/`A2` vs `B1`/`B2`), verbatim completeness on full-text requests, exact table counts, and untrusted-data boundaries.
-- **Claim & examination rigor** — independent vs. dependent claim scope, genus vs. species, antecedent basis, novelty (35 USC 102 / Art. 54 EPC) vs. obviousness/inventive step (35 USC 103 / Art. 56 EPC).
+- **`crates/goose/src/prompts/system.md`** (~100 words): PatBeam identity, `<turn-context>`, and extension catalog — stays near-identical to upstream Goose.
+- **`crates/goose/src/prompts/patent_doctrine.md`** (~1,150 words): registered, user-editable patent doctrine (zero-fabrication grounding, publication kind-code preservation, smart non-stalling jurisdiction gate, bounded escalation ladder, missing-key honesty, claim/examination rigor, untrusted-data boundary, confidentiality, `notes.md` memory).
+- **`crates/goose/src/agents/state_machine/ops_patent.rs`** (`PatentOperation`):
+  - Contributes `patent_doctrine.md` via `Operation::prompt_parts()` (cache-stable across turns, visible as its own row in Context X-Ray).
+  - Contributes live direct-to-office key **presence booleans only** (`EPO OPS`, `USPTO ODP`, `Mistral OCR`, `DPMA` — never secret values) via `Operation::moim_parts()` into per-turn `<turn-context>`, so adding a key mid-session takes effect immediately without busting LLM prompt caching.
+- **`crates/goose/src/prompts/subagent_system.md`** (~186 words): focused subagent instructions with patent evidence discipline.
 
-## Connecting Patent Data (MCP Extensions)
+## Zero-Login Patent Data
 
-PatBeam avoids vendor lock-in and supports multiple patent data configurations:
-
-1. **FlowLeap Patent Data MCP** *(bundled in Desktop Settings → Extensions)*
-   - Type: `streamable_http`
-   - URI: `https://api.flowleap.co/mcp` (OAuth 2.1, 51 read-only tools across EPO OPS, USPTO ODP, PATSTAT, OpenAlex/NPL, OCR)
-2. **FlowLeap CLI MCP** *(bundled in Desktop Settings → Extensions)*
-   - Type: `stdio`
-   - Command: `flowleap mcp` (uses your local `flowleap-cli` auth/config)
-3. **PatLeap Firm MCP** *(when running alongside PatLeap / `flowleap-firm`)*
-   - Add your firm installation's MCP endpoint as a `streamable_http` extension to work directly on firm matters, letters, and dockets.
-4. **Local Open-Source BYOK Patent MCP** *(roadmap)*
-   - A local `stdio` MCP server over `@flowleap/connectors` (or native Rust in `crates/goose-mcp`) using your own free EPO OPS, USPTO ODP, and OpenAlex API keys with zero backend dependency.
+- **Default (Slice 2 — in progress)**: local `patbeam-mcp` (`packages/patbeam-mcp/`, `stdio`, enabled by default) running directly on the user's machine over MIT `@flowleap/connectors` — keyless OpenAlex/arXiv/law on minute 1, plus direct-to-office EPO OPS & USPTO ODP with the user's own free office keys stored in the OS keyring.
+- **Optional opt-in MCP servers**: users who want PATSTAT analytics or firm docketing can manually add a FlowLeap Data or PatLeap Firm MCP URL in Settings → Extensions; nothing FlowLeap-hosted is shipped or enabled by default.
 
 ## Patent Method Skills
 
@@ -42,14 +35,14 @@ PatBeam avoids vendor lock-in and supports multiple patent data configurations:
 
 ## Staying Cleanly Synced with Upstream Goose
 
-Fork changes are intentionally kept to a small, documented surface so merges/rebases from `upstream` (`aaif-goose/goose`) stay painless:
+Fork changes stay isolated to a minimal surface:
 
-- `crates/goose/src/prompts/system.md` and `subagent_system.md` (+ prompt snapshots)
+- `crates/goose/src/prompts/{system.md,patent_doctrine.md,subagent_system.md}` (+ prompt snapshots & registry)
+- `crates/goose/src/agents/state_machine/ops_patent.rs` (+ 1-line registration in `mod.rs`, `state_machine_builder.rs`, `context_report.rs`)
 - `crates/goose/src/skills/builtins/patent_search_method.md`
-- `crates/goose-cli/Cargo.toml` (`patbeam` CLI binary entry)
-- `ui/desktop/` packaging metadata (`package.json`, `forge.config.ts`, `index.html`, desktop/NSIS/updater files, `bundled-extensions.json`) and primary UI strings
-- `.agents/skills/` (patent method skills)
-- `PATBEAM.md`
+- `crates/goose-cli/Cargo.toml` + `crates/goose-cli/src/bin/patbeam.rs`
+- `ui/desktop/` packaging metadata & primary UI strings
+- `.agents/skills/`, `docs/adr/`, `PATBEAM.md`
 
 ```bash
 git fetch upstream

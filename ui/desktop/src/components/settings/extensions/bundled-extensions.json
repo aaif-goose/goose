@@ -44,31 +44,6 @@
     "bundled": true
   },
   {
-    "id": "flowleap-patent-data",
-    "name": "flowleap-patent-data",
-    "display_name": "FlowLeap Patent Data",
-    "description": "Hosted read-only patent MCP server (EPO OPS, USPTO ODP, PATSTAT analytics, OpenAlex NPL, OCR). Signs in with OAuth 2.1.",
-    "enabled": false,
-    "type": "streamable_http",
-    "uri": "https://api.flowleap.co/mcp",
-    "env_keys": [],
-    "timeout": 300,
-    "bundled": true
-  },
-  {
-    "id": "flowleap-cli",
-    "name": "flowleap-cli",
-    "display_name": "FlowLeap CLI MCP",
-    "description": "Local stdio MCP bridge via the `flowleap mcp` CLI for patent office lookups, citations, and drawings.",
-    "enabled": false,
-    "type": "stdio",
-    "cmd": "flowleap",
-    "args": ["mcp"],
-    "env_keys": [],
-    "timeout": 300,
-    "bundled": true
-  },
-  {
     "id": "tutorial",
     "name": "tutorial",
     "display_name": "Tutorial",

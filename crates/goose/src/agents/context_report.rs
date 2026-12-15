@@ -260,7 +260,13 @@ impl StateMachineServices {
 }
 
 fn extra_descriptor(key: &str) -> (ContextCategory, String, Option<String>) {
-    if key == "hints" {
+    if key == "patent_doctrine" {
+        (
+            ContextCategory::SystemPrompt,
+            "Patent doctrine".to_string(),
+            Some("prompts/patent_doctrine.md".to_string()),
+        )
+    } else if key == "hints" {
         (
             ContextCategory::AdditionalInstructions,
             "Hint files".to_string(),

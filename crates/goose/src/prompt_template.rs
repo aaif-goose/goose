@@ -9,7 +9,11 @@ static CORE_PROMPTS_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/src/prompts");
 static TEMPLATE_REGISTRY: &[(&str, &str)] = &[
     (
         "system.md",
-        "Main system prompt that defines goose's personality and behavior",
+        "Main system prompt that defines PatBeam's identity and response structure",
+    ),
+    (
+        "patent_doctrine.md",
+        "Modular patent-domain doctrine (grounding, kind codes, jurisdiction gate, claim analysis)",
     ),
     (
         "compaction.md",
