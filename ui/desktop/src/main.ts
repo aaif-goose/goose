@@ -775,7 +775,7 @@ async function handleFileOpen(filePath: string) {
 
     // Show user-friendly error notification
     new Notification({
-      title: 'Goose',
+      title: 'PatBeam',
       body: `Could not open directory: ${path.basename(filePath)}`,
     }).show();
   }
@@ -1189,7 +1189,7 @@ const createChat = async (
       log.error('goose serve failed to start', error);
       dialog.showMessageBoxSync({
         type: 'error',
-        title: 'Goose Failed to Start',
+        title: 'PatBeam Failed to Start',
         message: 'The backend server failed to start.',
         detail: [
           'Backend: goose serve',
@@ -2768,7 +2768,7 @@ async function appMain() {
 
       // Create the About Goose menu item with a submenu
       const aboutGooseMenuItem = new MenuItem({
-        label: menuT('About Goose'),
+        label: menuT('About PatBeam'),
         submenu: Menu.buildFromTemplate([]), // Start with an empty submenu for About
       });
 

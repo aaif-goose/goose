@@ -12,6 +12,10 @@ description.workspace = true
 workspace = true
 
 [[bin]]
+name = "patbeam"
+path = "src/bin/patbeam.rs"
+
+[[bin]]
 name = "goose"
 path = "src/main.rs"
 

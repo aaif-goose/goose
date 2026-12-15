@@ -5,7 +5,7 @@ description: "Core method for patent prior-art, novelty, invalidity, and claim-m
 
 # Patent Search & Claim Mapping Method
 
-An optional, user-overridable method compiled into FlowLeap Patent Agent. Place your own copy in `~/.agents/skills/patent-search-method/SKILL.md` to customize it (your copy always overrides this built-in skill).
+An optional, user-overridable method compiled into PatBeam. Place your own copy in `~/.agents/skills/patent-search-method/SKILL.md` to customize it (your copy always overrides this built-in skill).
 
 ## Steps
 
