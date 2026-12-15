@@ -33,6 +33,7 @@
     {
       "name": "qwen-3.8-27b",
       "context_limit": 131072,
+      "reasoning": true,
       "thinking_preservation_format": "content_prepend",
       "request_params": {
         "reasoning_format": "parsed"
