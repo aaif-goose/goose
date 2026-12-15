@@ -186,6 +186,7 @@ fn provider_secret_mutations_and_inventory_refresh_invalidate_global_secret_cach
             .get_secret::<String>("ANTHROPIC_API_KEY")
             .is_err());
 
+        goose::config::mark_provider_set_up(Config::global(), "anthropic").unwrap();
         write_secrets(&config_dir, "ANTHROPIC_API_KEY: anthropic-key\n");
 
         let refresh = send_custom(

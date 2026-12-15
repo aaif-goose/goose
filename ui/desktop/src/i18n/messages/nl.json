@@ -719,9 +719,6 @@
   "customProviderForm.apiUrlRequired": {
     "defaultMessage": "Een API-URL is verplicht"
   },
-  "customProviderForm.attachments": {
-    "defaultMessage": "Bijlagen"
-  },
   "customProviderForm.authHint": {
     "defaultMessage": "Lokale LLM's zoals Ollama hebben meestal geen API-sleutel nodig."
   },
@@ -731,26 +728,11 @@
   "customProviderForm.availableModels": {
     "defaultMessage": "Beschikbare modellen (met komma's gescheiden)"
   },
-  "customProviderForm.back": {
-    "defaultMessage": "← Terug"
-  },
   "customProviderForm.cancel": {
     "defaultMessage": "Annuleren"
   },
   "customProviderForm.cannotDeleteActive": {
     "defaultMessage": "Je kunt deze provider niet verwijderen zolang hij in gebruik is. Schakel eerst over naar een ander model."
-  },
-  "customProviderForm.chooseSetup": {
-    "defaultMessage": "Kies hoe je je provider wilt instellen."
-  },
-  "customProviderForm.clear": {
-    "defaultMessage": "Leegmaken"
-  },
-  "customProviderForm.configureManually": {
-    "defaultMessage": "Zelf instellen"
-  },
-  "customProviderForm.configureManuallyDesc": {
-    "defaultMessage": "Vul alle gegevens van de provider zelf in"
   },
   "customProviderForm.confirmDelete": {
     "defaultMessage": "Verwijderen bevestigen"
@@ -779,9 +761,6 @@
   "customProviderForm.displayNameRequired": {
     "defaultMessage": "Een weergavenaam is verplicht"
   },
-  "customProviderForm.docs": {
-    "defaultMessage": "Documentatie"
-  },
   "customProviderForm.headerBothRequired": {
     "defaultMessage": "Vul zowel de naam als de waarde van de header in"
   },
@@ -809,17 +788,8 @@
   "customProviderForm.providerType": {
     "defaultMessage": "Soort provider"
   },
-  "customProviderForm.reasoning": {
-    "defaultMessage": "Redeneren"
-  },
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Deze provider heeft een API-sleutel nodig"
-  },
-  "customProviderForm.startFromTemplate": {
-    "defaultMessage": "Begin met een providersjabloon"
-  },
-  "customProviderForm.startFromTemplateDesc": {
-    "defaultMessage": "Kies een bekende provider; wij vullen de configuratie voor je in"
   },
   "customProviderForm.submitError": {
     "defaultMessage": "Provider opslaan mislukt. Controleer je configuratie en probeer het opnieuw."
@@ -827,14 +797,8 @@
   "customProviderForm.supportsStreaming": {
     "defaultMessage": "Provider ondersteunt streaming antwoorden"
   },
-  "customProviderForm.toolCalling": {
-    "defaultMessage": "Tools aanroepen"
-  },
   "customProviderForm.updateProvider": {
     "defaultMessage": "Provider bijwerken"
-  },
-  "customProviderForm.usingTemplate": {
-    "defaultMessage": "Sjabloon in gebruik: {name}"
   },
   "customProviderForm.valuePlaceholder": {
     "defaultMessage": "Waarde"
@@ -2819,42 +2783,6 @@
   "providerCard.unknownProvider": {
     "defaultMessage": "Onbekende provider"
   },
-  "providerCatalogPicker.anthropicCompatible": {
-    "defaultMessage": "Anthropic-compatibel"
-  },
-  "providerCatalogPicker.apiFormat": {
-    "defaultMessage": "API-formaat"
-  },
-  "providerCatalogPicker.chooseProvider": {
-    "defaultMessage": "Kies een provider"
-  },
-  "providerCatalogPicker.errorPrefix": {
-    "defaultMessage": "Fout: {error}"
-  },
-  "providerCatalogPicker.loadingProviders": {
-    "defaultMessage": "Bezig met laden van providers..."
-  },
-  "providerCatalogPicker.modelsAvailable": {
-    "defaultMessage": "{count} modellen beschikbaar"
-  },
-  "providerCatalogPicker.noProvidersAvailable": {
-    "defaultMessage": "Geen providers beschikbaar"
-  },
-  "providerCatalogPicker.noProvidersFound": {
-    "defaultMessage": "Geen providers gevonden voor \"{query}\""
-  },
-  "providerCatalogPicker.openaiCompatible": {
-    "defaultMessage": "OpenAI-compatibel"
-  },
-  "providerCatalogPicker.requiresEnvVar": {
-    "defaultMessage": "• Heeft {envVar} nodig"
-  },
-  "providerCatalogPicker.searchProviders": {
-    "defaultMessage": "Zoek providers..."
-  },
-  "providerCatalogPicker.selectFormatDescription": {
-    "defaultMessage": "Kies een API-formaat en een provider. Wij vullen de configuratie voor je in."
-  },
   "providerConfigForm.browserWindowOpen": {
     "defaultMessage": "Er gaat een browservenster open waarin je kunt inloggen."
   },
@@ -2977,9 +2905,6 @@
   },
   "providerGrid.editProvider": {
     "defaultMessage": "Provider bewerken"
-  },
-  "providerGrid.fromTemplateOrManual": {
-    "defaultMessage": "Via een sjabloon of zelf instellen"
   },
   "providerGrid.noMatch": {
     "defaultMessage": "Geen providers gevonden voor \"{query}\""

@@ -82,6 +82,10 @@ export function applyContentChunk(
     };
     applyInferenceMeta(message, gooseMeta);
     state.messages.push(message);
+    // A steer this client never drew still streams; the next chunk appends to this one.
+    if (gooseMeta.steer && role === 'user' && messageId && content.type === 'text') {
+      state.localSteerTextByMessageId.set(messageId, content.text);
+    }
   }
 
   return messagesChange(state);

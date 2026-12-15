@@ -673,6 +673,7 @@ export const zProviderInventoryEntryDto = z.object({
     configured: z.boolean(),
     available: z.boolean(),
     providerType: z.string(),
+    featured: z.boolean(),
     acp: z.boolean().optional().default(false),
     visibleInSetup: z.boolean(),
     deprecated: z.boolean(),

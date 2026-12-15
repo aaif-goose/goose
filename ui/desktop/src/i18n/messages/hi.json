@@ -641,9 +641,6 @@
   "customProviderForm.apiUrlRequired": {
     "defaultMessage": "API URL आवश्यक है"
   },
-  "customProviderForm.attachments": {
-    "defaultMessage": "अनुलग्नक"
-  },
   "customProviderForm.authHint": {
     "defaultMessage": "Ollama जैसे स्थानीय एलएलएम को आमतौर पर API कुंजी की आवश्यकता नहीं होती है।"
   },
@@ -653,26 +650,11 @@
   "customProviderForm.availableModels": {
     "defaultMessage": "उपलब्ध मॉडल (अल्पविराम से अलग)"
   },
-  "customProviderForm.back": {
-    "defaultMessage": "← वापस"
-  },
   "customProviderForm.cancel": {
     "defaultMessage": "रद्द करें"
   },
   "customProviderForm.cannotDeleteActive": {
     "defaultMessage": "आप इस प्रदाता को तब तक नहीं हटा सकते जब तक यह वर्तमान में उपयोग में है। कृपया पहले किसी भिन्न मॉडल पर स्विच करें."
-  },
-  "customProviderForm.chooseSetup": {
-    "defaultMessage": "चुनें कि आप अपने प्रदाता को कैसे स्थापित करना चाहेंगे।"
-  },
-  "customProviderForm.clear": {
-    "defaultMessage": "स्पष्ट"
-  },
-  "customProviderForm.configureManually": {
-    "defaultMessage": "मैन्युअल रूप से कॉन्फ़िगर करें"
-  },
-  "customProviderForm.configureManuallyDesc": {
-    "defaultMessage": "सभी प्रदाता विवरण स्वयं दर्ज करें"
   },
   "customProviderForm.confirmDelete": {
     "defaultMessage": "हटाने की पुष्टि करें"
@@ -701,9 +683,6 @@
   "customProviderForm.displayNameRequired": {
     "defaultMessage": "प्रदर्शन नाम आवश्यक है"
   },
-  "customProviderForm.docs": {
-    "defaultMessage": "दस्तावेज़"
-  },
   "customProviderForm.headerBothRequired": {
     "defaultMessage": "हेडर नाम और मान दोनों दर्ज किए जाने चाहिए"
   },
@@ -731,17 +710,8 @@
   "customProviderForm.providerType": {
     "defaultMessage": "प्रदाता प्रकार"
   },
-  "customProviderForm.reasoning": {
-    "defaultMessage": "तर्क"
-  },
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "इस प्रदाता को API कुंजी की आवश्यकता है"
-  },
-  "customProviderForm.startFromTemplate": {
-    "defaultMessage": "प्रदाता टेम्पलेट से प्रारंभ करें"
-  },
-  "customProviderForm.startFromTemplateDesc": {
-    "defaultMessage": "एक ज्ञात प्रदाता चुनें और हम कॉन्फ़िगरेशन को स्वतः भर देंगे"
   },
   "customProviderForm.submitError": {
     "defaultMessage": "प्रदाता को सहेजने में विफल. कृपया अपना कॉन्फ़िगरेशन जांचें और पुनः प्रयास करें।"
@@ -749,14 +719,8 @@
   "customProviderForm.supportsStreaming": {
     "defaultMessage": "प्रदाता स्ट्रीमिंग प्रतिक्रियाओं का समर्थन करता है"
   },
-  "customProviderForm.toolCalling": {
-    "defaultMessage": "टूल कॉलिंग"
-  },
   "customProviderForm.updateProvider": {
     "defaultMessage": "अद्यतन प्रदाता"
-  },
-  "customProviderForm.usingTemplate": {
-    "defaultMessage": "टेम्पलेट का उपयोग करना: {name}"
   },
   "customProviderForm.valuePlaceholder": {
     "defaultMessage": "मूल्य"
@@ -2735,42 +2699,6 @@
   "providerCard.unknownProvider": {
     "defaultMessage": "अज्ञात प्रदाता"
   },
-  "providerCatalogPicker.anthropicCompatible": {
-    "defaultMessage": "Anthropic संगत"
-  },
-  "providerCatalogPicker.apiFormat": {
-    "defaultMessage": "API प्रारूप"
-  },
-  "providerCatalogPicker.chooseProvider": {
-    "defaultMessage": "प्रदाता चुनें"
-  },
-  "providerCatalogPicker.errorPrefix": {
-    "defaultMessage": "त्रुटि: {error}"
-  },
-  "providerCatalogPicker.loadingProviders": {
-    "defaultMessage": "प्रदाता लोड हो रहे हैं..."
-  },
-  "providerCatalogPicker.modelsAvailable": {
-    "defaultMessage": "{count} मॉडल उपलब्ध हैं"
-  },
-  "providerCatalogPicker.noProvidersAvailable": {
-    "defaultMessage": "कोई प्रदाता उपलब्ध नहीं है"
-  },
-  "providerCatalogPicker.noProvidersFound": {
-    "defaultMessage": "\"{query}\" के लिए कोई प्रदाता नहीं मिला"
-  },
-  "providerCatalogPicker.openaiCompatible": {
-    "defaultMessage": "OpenAI संगत"
-  },
-  "providerCatalogPicker.requiresEnvVar": {
-    "defaultMessage": "• {envVar} की आवश्यकता है"
-  },
-  "providerCatalogPicker.searchProviders": {
-    "defaultMessage": "प्रदाता खोजें..."
-  },
-  "providerCatalogPicker.selectFormatDescription": {
-    "defaultMessage": "एक API प्रारूप और प्रदाता चुनें। हम आपके लिए कॉन्फ़िगरेशन स्वतः भर देंगे."
-  },
   "providerConfigForm.browserWindowOpen": {
     "defaultMessage": "लॉगिन पूरा करने के लिए आपके लिए एक ब्राउज़र विंडो खुलेगी।"
   },
@@ -2872,9 +2800,6 @@
   },
   "providerGrid.editProvider": {
     "defaultMessage": "प्रदाता संपादित करें"
-  },
-  "providerGrid.fromTemplateOrManual": {
-    "defaultMessage": "टेम्प्लेट या मैन्युअल सेटअप से"
   },
   "providerGrid.noMatch": {
     "defaultMessage": "\"{query}\" से मेल खाने वाला कोई प्रदाता नहीं"

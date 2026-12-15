@@ -641,9 +641,6 @@
   "customProviderForm.apiUrlRequired": {
     "defaultMessage": "La URL de la API es obligatoria"
   },
-  "customProviderForm.attachments": {
-    "defaultMessage": "Adjuntos"
-  },
   "customProviderForm.authHint": {
     "defaultMessage": "Los LLM locales como Ollama normalmente no requieren una API key."
   },
@@ -653,26 +650,11 @@
   "customProviderForm.availableModels": {
     "defaultMessage": "Modelos disponibles (separados por comas)"
   },
-  "customProviderForm.back": {
-    "defaultMessage": "← Atrás"
-  },
   "customProviderForm.cancel": {
     "defaultMessage": "Cancelar"
   },
   "customProviderForm.cannotDeleteActive": {
     "defaultMessage": "No puedes eliminar este proveedor mientras está en uso. Cambia primero a un modelo diferente."
-  },
-  "customProviderForm.chooseSetup": {
-    "defaultMessage": "Elige cómo quieres configurar tu proveedor."
-  },
-  "customProviderForm.clear": {
-    "defaultMessage": "Limpiar"
-  },
-  "customProviderForm.configureManually": {
-    "defaultMessage": "Configurar manualmente"
-  },
-  "customProviderForm.configureManuallyDesc": {
-    "defaultMessage": "Ingresa tú mismo todos los datos del proveedor"
   },
   "customProviderForm.confirmDelete": {
     "defaultMessage": "Confirmar eliminación"
@@ -701,9 +683,6 @@
   "customProviderForm.displayNameRequired": {
     "defaultMessage": "El nombre visible es obligatorio"
   },
-  "customProviderForm.docs": {
-    "defaultMessage": "Documentación"
-  },
   "customProviderForm.headerBothRequired": {
     "defaultMessage": "Se deben ingresar el nombre y el valor del header"
   },
@@ -731,17 +710,8 @@
   "customProviderForm.providerType": {
     "defaultMessage": "Tipo de proveedor"
   },
-  "customProviderForm.reasoning": {
-    "defaultMessage": "Razonamiento"
-  },
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Este proveedor requiere una API key"
-  },
-  "customProviderForm.startFromTemplate": {
-    "defaultMessage": "Empezar desde una plantilla de proveedor"
-  },
-  "customProviderForm.startFromTemplateDesc": {
-    "defaultMessage": "Elige un proveedor conocido y completaremos la configuración automáticamente"
   },
   "customProviderForm.submitError": {
     "defaultMessage": "No se pudo guardar el proveedor. Revisa tu configuración e inténtalo de nuevo."
@@ -749,14 +719,8 @@
   "customProviderForm.supportsStreaming": {
     "defaultMessage": "El proveedor admite respuestas en streaming"
   },
-  "customProviderForm.toolCalling": {
-    "defaultMessage": "Llamada a herramientas"
-  },
   "customProviderForm.updateProvider": {
     "defaultMessage": "Actualizar proveedor"
-  },
-  "customProviderForm.usingTemplate": {
-    "defaultMessage": "Usando la plantilla: {name}"
   },
   "customProviderForm.valuePlaceholder": {
     "defaultMessage": "Valor"
@@ -2735,42 +2699,6 @@
   "providerCard.unknownProvider": {
     "defaultMessage": "Proveedor desconocido"
   },
-  "providerCatalogPicker.anthropicCompatible": {
-    "defaultMessage": "Compatible con Anthropic"
-  },
-  "providerCatalogPicker.apiFormat": {
-    "defaultMessage": "Formato de API"
-  },
-  "providerCatalogPicker.chooseProvider": {
-    "defaultMessage": "Elegir proveedor"
-  },
-  "providerCatalogPicker.errorPrefix": {
-    "defaultMessage": "Error: {error}"
-  },
-  "providerCatalogPicker.loadingProviders": {
-    "defaultMessage": "Cargando proveedores..."
-  },
-  "providerCatalogPicker.modelsAvailable": {
-    "defaultMessage": "{count} modelos disponibles"
-  },
-  "providerCatalogPicker.noProvidersAvailable": {
-    "defaultMessage": "No hay proveedores disponibles"
-  },
-  "providerCatalogPicker.noProvidersFound": {
-    "defaultMessage": "No se encontraron proveedores para \"{query}\""
-  },
-  "providerCatalogPicker.openaiCompatible": {
-    "defaultMessage": "Compatible con OpenAI"
-  },
-  "providerCatalogPicker.requiresEnvVar": {
-    "defaultMessage": "• Requiere {envVar}"
-  },
-  "providerCatalogPicker.searchProviders": {
-    "defaultMessage": "Buscar proveedores..."
-  },
-  "providerCatalogPicker.selectFormatDescription": {
-    "defaultMessage": "Selecciona un formato de API y un proveedor. Rellenaremos la configuración por ti automáticamente."
-  },
   "providerConfigForm.browserWindowOpen": {
     "defaultMessage": "Se abrirá una ventana del navegador para que completes el inicio de sesión."
   },
@@ -2872,9 +2800,6 @@
   },
   "providerGrid.editProvider": {
     "defaultMessage": "Editar proveedor"
-  },
-  "providerGrid.fromTemplateOrManual": {
-    "defaultMessage": "Desde plantilla o configuración manual"
   },
   "providerGrid.noMatch": {
     "defaultMessage": "Ningún proveedor coincide con \"{query}\""

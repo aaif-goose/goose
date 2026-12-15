@@ -1,8 +1,8 @@
 use async_trait::async_trait;
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use ring::rand::SystemRandom;
-use ring::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -511,7 +511,7 @@ impl GcpAuth {
             URL_SAFE_NO_PAD.encode(claims)
         );
 
-        let mut signature = vec![0; key_pair.public().modulus_len()];
+        let mut signature = vec![0; key_pair.public_modulus_len()];
         key_pair
             .sign(
                 &RSA_PKCS1_SHA256,
@@ -651,6 +651,7 @@ mod tests {
     use super::*;
     use aws_lc_rs::encoding::AsDer;
     use aws_lc_rs::rsa::{KeyPair, KeySize};
+    use aws_lc_rs::signature::{KeyPair as _, UnparsedPublicKey, RSA_PKCS1_2048_8192_SHA256};
     use mockall::predicate::eq;
     use pkcs8::der::Decode;
     use serde_json::Value;
@@ -966,15 +967,12 @@ mod tests {
         );
 
         let key_pair = rsa_key_pair_from_pem(&creds.private_key).unwrap();
-        ring::signature::UnparsedPublicKey::new(
-            &ring::signature::RSA_PKCS1_2048_8192_SHA256,
-            key_pair.public().as_ref(),
-        )
-        .verify(
-            signing_input.as_bytes(),
-            &URL_SAFE_NO_PAD.decode(signature).unwrap(),
-        )
-        .expect("JWT signature should verify with the service account public key");
+        UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, key_pair.public_key().as_ref())
+            .verify(
+                signing_input.as_bytes(),
+                &URL_SAFE_NO_PAD.decode(signature).unwrap(),
+            )
+            .expect("JWT signature should verify with the service account public key");
     }
 
     #[tokio::test]

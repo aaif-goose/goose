@@ -719,9 +719,6 @@
   "customProviderForm.apiUrlRequired": {
     "defaultMessage": "API URL is required"
   },
-  "customProviderForm.attachments": {
-    "defaultMessage": "Attachments"
-  },
   "customProviderForm.authHint": {
     "defaultMessage": "Local LLMs like Ollama typically don't require an API key."
   },
@@ -731,26 +728,11 @@
   "customProviderForm.availableModels": {
     "defaultMessage": "Available Models (comma-separated)"
   },
-  "customProviderForm.back": {
-    "defaultMessage": "← Back"
-  },
   "customProviderForm.cancel": {
     "defaultMessage": "Cancel"
   },
   "customProviderForm.cannotDeleteActive": {
     "defaultMessage": "You cannot delete this provider while it's currently in use. Please switch to a different model first."
-  },
-  "customProviderForm.chooseSetup": {
-    "defaultMessage": "Choose how you'd like to set up your provider."
-  },
-  "customProviderForm.clear": {
-    "defaultMessage": "Clear"
-  },
-  "customProviderForm.configureManually": {
-    "defaultMessage": "Configure manually"
-  },
-  "customProviderForm.configureManuallyDesc": {
-    "defaultMessage": "Enter all provider details yourself"
   },
   "customProviderForm.confirmDelete": {
     "defaultMessage": "Confirm Delete"
@@ -779,9 +761,6 @@
   "customProviderForm.displayNameRequired": {
     "defaultMessage": "Display name is required"
   },
-  "customProviderForm.docs": {
-    "defaultMessage": "Docs"
-  },
   "customProviderForm.headerBothRequired": {
     "defaultMessage": "Both header name and value must be entered"
   },
@@ -809,17 +788,8 @@
   "customProviderForm.providerType": {
     "defaultMessage": "Provider Type"
   },
-  "customProviderForm.reasoning": {
-    "defaultMessage": "Reasoning"
-  },
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "This provider requires an API key"
-  },
-  "customProviderForm.startFromTemplate": {
-    "defaultMessage": "Start from a provider template"
-  },
-  "customProviderForm.startFromTemplateDesc": {
-    "defaultMessage": "Pick a known provider and we'll auto-fill the configuration"
   },
   "customProviderForm.submitError": {
     "defaultMessage": "Failed to save provider. Please check your configuration and try again."
@@ -827,14 +797,8 @@
   "customProviderForm.supportsStreaming": {
     "defaultMessage": "Provider supports streaming responses"
   },
-  "customProviderForm.toolCalling": {
-    "defaultMessage": "Tool calling"
-  },
   "customProviderForm.updateProvider": {
     "defaultMessage": "Update Provider"
-  },
-  "customProviderForm.usingTemplate": {
-    "defaultMessage": "Using template: {name}"
   },
   "customProviderForm.valuePlaceholder": {
     "defaultMessage": "Value"
@@ -2819,42 +2783,6 @@
   "providerCard.unknownProvider": {
     "defaultMessage": "Unknown Provider"
   },
-  "providerCatalogPicker.anthropicCompatible": {
-    "defaultMessage": "Anthropic Compatible"
-  },
-  "providerCatalogPicker.apiFormat": {
-    "defaultMessage": "API Format"
-  },
-  "providerCatalogPicker.chooseProvider": {
-    "defaultMessage": "Choose Provider"
-  },
-  "providerCatalogPicker.errorPrefix": {
-    "defaultMessage": "Error: {error}"
-  },
-  "providerCatalogPicker.loadingProviders": {
-    "defaultMessage": "Loading providers..."
-  },
-  "providerCatalogPicker.modelsAvailable": {
-    "defaultMessage": "{count} models available"
-  },
-  "providerCatalogPicker.noProvidersAvailable": {
-    "defaultMessage": "No providers available"
-  },
-  "providerCatalogPicker.noProvidersFound": {
-    "defaultMessage": "No providers found for \"{query}\""
-  },
-  "providerCatalogPicker.openaiCompatible": {
-    "defaultMessage": "OpenAI Compatible"
-  },
-  "providerCatalogPicker.requiresEnvVar": {
-    "defaultMessage": "• Requires {envVar}"
-  },
-  "providerCatalogPicker.searchProviders": {
-    "defaultMessage": "Search providers..."
-  },
-  "providerCatalogPicker.selectFormatDescription": {
-    "defaultMessage": "Select an API format and provider. We'll auto-fill the configuration for you."
-  },
   "providerConfigForm.browserWindowOpen": {
     "defaultMessage": "A browser window will open for you to complete the login."
   },
@@ -2977,9 +2905,6 @@
   },
   "providerGrid.editProvider": {
     "defaultMessage": "Edit Provider"
-  },
-  "providerGrid.fromTemplateOrManual": {
-    "defaultMessage": "From template or manual setup"
   },
   "providerGrid.noMatch": {
     "defaultMessage": "No providers match \"{query}\""

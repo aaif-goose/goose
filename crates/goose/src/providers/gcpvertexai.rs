@@ -35,6 +35,7 @@ use oi_kit_providers::request_log::{start_log, LoggerHandleExt};
 use rmcp::model::Tool;
 
 const GCP_VERTEX_AI_PROVIDER_NAME: &str = "gcp_vertex_ai";
+const GCP_VERTEX_AI_CATALOG_PROVIDER_ID: &str = "google-vertex";
 /// Base URL for GCP Vertex AI documentation
 const GCP_VERTEX_AI_DOC_URL: &str = "https://cloud.google.com/vertex-ai";
 /// Default initial interval for retry (in milliseconds)
@@ -615,6 +616,7 @@ impl oi_kit_providers::base::ProviderDescriptor for GcpVertexAIProvider {
                 ),
             ],
         )
+        .with_catalog_provider_id(GCP_VERTEX_AI_CATALOG_PROVIDER_ID)
         .with_setup(
             crate::providers::catalog::ProviderSetupMetadata::new(
                 crate::providers::catalog::ProviderSetupCategory::Model,
@@ -642,6 +644,10 @@ impl ProviderDef for GcpVertexAIProvider {
 impl Provider for GcpVertexAIProvider {
     fn get_name(&self) -> &str {
         &self.name
+    }
+
+    fn catalog_provider_id(&self) -> &str {
+        GCP_VERTEX_AI_CATALOG_PROVIDER_ID
     }
 
     /// Completes a model interaction by sending a request and processing the response.
@@ -1154,8 +1160,16 @@ mod tests {
     #[test]
     fn test_provider_metadata() {
         let metadata = GcpVertexAIProvider::metadata();
-        assert!(!metadata.known_models.is_empty());
-        assert_eq!(metadata.default_model, "gemini-2.5-flash");
+        assert_eq!(metadata.default_model, "gemini-3.8-flash");
+        assert!(metadata
+            .known_models
+            .iter()
+            .any(|model| model.name == metadata.default_model));
+        assert!(oi_kit_providers::canonical::maybe_get_canonical_model(
+            "gcp_vertex_ai",
+            &metadata.default_model,
+        )
+        .is_some());
         assert_eq!(metadata.config_keys.len(), 6);
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "oi-kit-provider-types"
-version = "0.1.0-alpha.16"
+version = "0.1.0-alpha.17"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -16,7 +16,7 @@ anyhow = { workspace = true }
 async-stream = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
-chrono = { workspace = true }
+chrono = { workspace = true, features = ["now"] }
 futures = { workspace = true }
 once_cell = { workspace = true }
 rand = { workspace = true }
@@ -47,4 +47,5 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 tokio-stream = { workspace = true }
 
 [build-dependencies]
+serde_json = { workspace = true, features = ["preserve_order", "arbitrary_precision"] }
 zstd = "0.14.3"

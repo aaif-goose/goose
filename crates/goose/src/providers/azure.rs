@@ -8,6 +8,7 @@ use super::openai_compatible::OpenAiCompatibleProvider;
 use futures::future::BoxFuture;
 
 const AZURE_PROVIDER_NAME: &str = "azure_openai";
+const AZURE_CATALOG_PROVIDER_ID: &str = "azure";
 pub const AZURE_DEFAULT_MODEL: &str = "gpt-4o";
 pub const AZURE_DOC_URL: &str =
     "https://learn.microsoft.com/en-us/azure/ai-services/openai/concepts/models";
@@ -66,6 +67,7 @@ impl oi_kit_providers::base::ProviderDescriptor for AzureProvider {
                 ConfigKey::new("AZURE_OPENAI_AD_TOKEN", false, true, Some(""), true),
             ],
         )
+        .with_catalog_provider_id(AZURE_CATALOG_PROVIDER_ID)
         .with_setup(
             crate::providers::catalog::ProviderSetupMetadata::new(
                 crate::providers::catalog::ProviderSetupCategory::Model,
@@ -131,7 +133,8 @@ impl ProviderDef for AzureProvider {
                 AZURE_PROVIDER_NAME.to_string(),
                 api_client,
                 format!("deployments/{}/", deployment_name),
-            ))
+            )
+            .with_catalog_provider_id(AZURE_CATALOG_PROVIDER_ID))
         })
     }
 }

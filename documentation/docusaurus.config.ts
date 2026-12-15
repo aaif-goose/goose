@@ -149,6 +149,15 @@ const config: Config = {
       } satisfies Preset.Options,
     ],
   ],
+  themes: [
+    [
+      require.resolve("@easyops-cn/docusaurus-search-local"),
+      {
+        hashed: true,
+        indexBlog: false,
+      },
+    ],
+  ],
   plugins: [
     require.resolve("./plugins/custom-webpack.cjs"),
     [

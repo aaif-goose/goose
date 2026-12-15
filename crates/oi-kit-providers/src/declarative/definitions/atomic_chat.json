@@ -1,5 +1,6 @@
 {
   "name": "atomic_chat",
+  "catalog_provider_id": "atomic-chat",
   "engine": "openai",
   "display_name": "Atomic Chat",
   "description": "Local models through Atomic Chat\u2019s OpenAI-compatible server",

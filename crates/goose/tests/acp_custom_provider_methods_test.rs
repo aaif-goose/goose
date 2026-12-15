@@ -63,11 +63,15 @@ fn acp_catalog_and_custom_provider_methods_use_core_provider_store() {
             .get("providers")
             .and_then(|providers| providers.as_array())
             .expect("catalog response should include providers");
-        assert!(
+        let listed = |id: &str| {
             catalog_providers
                 .iter()
-                .any(|provider| provider.get("providerId") == Some(&serde_json::json!("opencode"))),
-            "OpenAI-compatible catalog should include OpenCode Zen"
+                .any(|provider| provider.get("providerId") == Some(&serde_json::json!(id)))
+        };
+        assert!(listed("302ai"));
+        assert!(
+            !listed("opencode"),
+            "OpenCode Zen is bundled, so the catalog should not offer it a second time"
         );
 
         let setup_catalog = send_custom(
@@ -191,7 +195,7 @@ fn acp_catalog_and_custom_provider_methods_use_core_provider_store() {
             "provider template should expose model templates"
         );
 
-        let configured_status = send_custom(
+        let stored_key_status = send_custom(
             conn.cx(),
             "_goose/unstable/providers/config/status",
             serde_json::json!({ "providerIds": ["xai"] }),
@@ -199,12 +203,31 @@ fn acp_catalog_and_custom_provider_methods_use_core_provider_store() {
         .await
         .expect("provider config status should succeed");
         assert_eq!(
-            configured_status.pointer("/statuses/0"),
+            stored_key_status.pointer("/statuses/0"),
+            Some(&serde_json::json!({
+                "providerId": "xai",
+                "isConfigured": false,
+            })),
+            "a stored key alone should not make a provider configured"
+        );
+
+        let saved = send_custom(
+            conn.cx(),
+            "_goose/unstable/providers/config/save",
+            serde_json::json!({
+                "providerId": "xai",
+                "fields": [{ "key": "XAI_HOST", "value": "https://api.x.ai/v1" }],
+            }),
+        )
+        .await
+        .expect("provider config save should succeed");
+        assert_eq!(
+            saved.get("status"),
             Some(&serde_json::json!({
                 "providerId": "xai",
                 "isConfigured": true,
             })),
-            "provider configured through core config should be configured through ACP"
+            "setting a provider up should make it configured"
         );
 
         let configured_read = send_custom(

@@ -1,5 +1,6 @@
 {
   "name": "zai_coding_plan",
+  "catalog_provider_id": "zai-coding-plan",
   "engine": "openai",
   "display_name": "Z.AI Coding Plan",
   "description": "GLM models through the Z.AI Coding Plan with streaming tool calls",

@@ -35,34 +35,7 @@ pub fn canonical_name(provider: &str, model: &str) -> String {
 }
 
 pub(crate) fn is_meta_provider(provider: &str) -> bool {
-    matches!(
-        provider,
-        "databricks" | "databricks_v2" | "tetrate" | "bedrock" | "azure" | "azure_foundry"
-    )
-}
-
-pub fn map_provider_name(provider: &str) -> &str {
-    match provider {
-        // Goose provider names that differ from models.dev names
-        "xai" | "xai_oauth" => "x-ai",
-        "azure_openai" | "azure_foundry" => "azure",
-        "aws_bedrock" => "amazon-bedrock",
-        "gcp_vertex_ai" => "google-vertex",
-        "gemini_oauth" => "google",
-        "chatgpt_codex" => "openai",
-        "databricks_v2" => "databricks",
-        "zhipu" => "zhipuai",
-        "moonshot" => "moonshotai",
-        "vercel_ai_gateway" => "vercel",
-        "together" => "togetherai",
-        "novita" => "novita-ai",
-        "opencode_go" => "opencode-go",
-        "opencode_zen" => "opencode",
-        "ollama_cloud" => "ollama-cloud",
-        "kimi_code" => "kimi-code-plan-cn",
-        "muse_code" => "meta",
-        _ => provider,
-    }
+    matches!(provider, "databricks" | "tetrate" | "bedrock" | "azure")
 }
 
 /// Strip a trailing OpenRouter variant tag such as `:free` or `:nitro`.
@@ -91,13 +64,13 @@ pub fn strip_ollama_cloud_tag(model: &str) -> Option<&str> {
     None
 }
 
-/// Try to map a provider/model pair to a canonical model
+/// Try to map a model served by a catalog provider to a canonical model
 pub fn map_to_canonical_model(
     provider: &str,
     model: &str,
     registry: &super::CanonicalModelRegistry,
 ) -> Option<String> {
-    let registry_provider = map_provider_name(provider);
+    let registry_provider = provider;
 
     if provider == "ollama" {
         if let Some(base) = strip_ollama_cloud_tag(model) {
@@ -107,7 +80,7 @@ pub fn map_to_canonical_model(
         }
     }
 
-    if provider == "gcp_vertex_ai" {
+    if provider == "google-vertex" {
         let normalized_model = strip_version_suffix(model);
         if let Some(canonical) = registry.get(registry_provider, &normalized_model) {
             return Some(canonical.id.clone());
@@ -121,7 +94,7 @@ pub fn map_to_canonical_model(
     }
 
     // For normal providers (anthropic, openai, google, openrouter, etc.), just do direct lookup
-    if !is_meta_provider(provider) && provider != "gcp_vertex_ai" {
+    if !is_meta_provider(provider) && provider != "google-vertex" {
         let normalized_model = strip_version_suffix(model);
         if let Some(canonical) = registry.get(registry_provider, &normalized_model) {
             return Some(canonical.id.clone());
@@ -376,15 +349,15 @@ mod tests {
 
         // === Direct provider (non-hosting) ===
         assert_eq!(
-            map_to_canonical_model("anthropic", "claude-sonnet-4-5-20250929", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
+            map_to_canonical_model("anthropic", "claude-opus-4-5-20251101", &r),
+            Some("anthropic/claude-opus-4.5".to_string())
         );
         assert_eq!(
             map_to_canonical_model("openai", "gpt-4o-latest", &r),
             Some("openai/gpt-4o".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("xai_oauth", "grok-4.5", &r),
+            map_to_canonical_model("x-ai", "grok-4.5", &r),
             Some("x-ai/grok-4.5".to_string())
         );
         assert_eq!(
@@ -392,19 +365,19 @@ mod tests {
             Some("openai/gpt-4.1".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("chatgpt_codex", "gpt-5.6-sol", &r),
+            map_to_canonical_model("openai", "gpt-5.6-sol", &r),
             Some("openai/gpt-5.6-sol".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("opencode_go", "kimi-k3", &r),
+            map_to_canonical_model("opencode-go", "kimi-k3", &r),
             Some("opencode-go/kimi-k3".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("opencode_zen", "kimi-k3", &r),
+            map_to_canonical_model("opencode", "kimi-k3", &r),
             Some("opencode/kimi-k3".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("vercel_ai_gateway", "anthropic/claude-sonnet-4.5", &r),
+            map_to_canonical_model("vercel", "anthropic/claude-sonnet-4.5", &r),
             Some("vercel/anthropic/claude-sonnet-4.5".to_string())
         );
 
@@ -427,22 +400,22 @@ mod tests {
 
         // === Anthropic Claude - basic ===
         assert_eq!(
-            map_to_canonical_model("databricks", "claude-sonnet-4-5", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
+            map_to_canonical_model("databricks", "claude-opus-4-5", &r),
+            Some("anthropic/claude-opus-4.5".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("databricks", "claude-sonnet-4-5-20250929", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
+            map_to_canonical_model("databricks", "claude-opus-4-5-20251101", &r),
+            Some("anthropic/claude-opus-4.5".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("databricks", "claude-sonnet-4-5-latest", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
+            map_to_canonical_model("databricks", "claude-opus-4-5-latest", &r),
+            Some("anthropic/claude-opus-4.5".to_string())
         );
 
         // 4.x: {version}-{model} → {model}-{version}
         assert_eq!(
-            map_to_canonical_model("databricks", "claude-sonnet-4-5", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
+            map_to_canonical_model("databricks", "claude-4-5-opus", &r),
+            Some("anthropic/claude-opus-4.5".to_string())
         );
 
         // 4.x with minor version + prefix stripping
@@ -453,19 +426,19 @@ mod tests {
 
         // === Claude with platform suffixes ===
         assert_eq!(
-            map_to_canonical_model("databricks", "claude-sonnet-4-5-bedrock", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
+            map_to_canonical_model("databricks", "claude-opus-4-5-bedrock", &r),
+            Some("anthropic/claude-opus-4.5".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("databricks", "goose-claude-sonnet-4-5-bedrock", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
+            map_to_canonical_model("databricks", "goose-claude-opus-4-5-bedrock", &r),
+            Some("anthropic/claude-opus-4.5".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("bedrock", "claude-sonnet-4-5", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
+            map_to_canonical_model("bedrock", "claude-opus-4-5", &r),
+            Some("anthropic/claude-opus-4.5".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("aws_bedrock", "global.anthropic.claude-sonnet-5", &r),
+            map_to_canonical_model("amazon-bedrock", "global.anthropic.claude-sonnet-5", &r),
             Some("amazon-bedrock/global.anthropic.claude-sonnet-5".to_string())
         );
         assert_eq!(
@@ -495,11 +468,11 @@ mod tests {
             Some("openai/gpt-4o".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("azure_foundry", "gpt-4o", &r),
+            map_to_canonical_model("azure", "gpt-4o", &r),
             Some("openai/gpt-4o".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("azure_foundry", "Phi-4", &r),
+            map_to_canonical_model("azure", "Phi-4", &r),
             Some("azure/phi-4".to_string())
         );
 
@@ -571,8 +544,8 @@ mod tests {
 
         // === Provider-prefixed extraction ===
         assert_eq!(
-            map_to_canonical_model("databricks", "anthropic-claude-sonnet-4-5", &r),
-            Some("anthropic/claude-sonnet-4.5".to_string())
+            map_to_canonical_model("databricks", "anthropic-claude-opus-4-5", &r),
+            Some("anthropic/claude-opus-4.5".to_string())
         );
         assert_eq!(
             map_to_canonical_model("databricks", "openai-gpt-4o", &r),
@@ -597,51 +570,47 @@ mod tests {
 
         // === Zhipu AI ===
         assert_eq!(
-            map_to_canonical_model("zhipu", "glm-4.7", &r),
+            map_to_canonical_model("zhipuai", "glm-4.7", &r),
             Some("zhipuai/glm-4.7".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("zhipu", "glm-5", &r),
+            map_to_canonical_model("zhipuai", "glm-5", &r),
             Some("zhipuai/glm-5".to_string())
         );
 
         // === Kimi Code ===
         assert_eq!(
-            map_to_canonical_model("kimi_code", "kimi-for-coding", &r),
+            map_to_canonical_model("kimi-code-plan-cn", "kimi-for-coding", &r),
             Some("kimi-code-plan-cn/kimi-for-coding".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("kimi_code", "kimi-for-coding-highspeed", &r),
+            map_to_canonical_model("kimi-code-plan-cn", "kimi-for-coding-highspeed", &r),
             Some("kimi-code-plan-cn/kimi-for-coding-highspeed".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("kimi_code", "k3", &r),
+            map_to_canonical_model("kimi-code-plan-cn", "k3", &r),
             Some("kimi-code-plan-cn/k3".to_string())
         );
 
         // === GCP Vertex AI ===
         assert_eq!(
-            map_to_canonical_model("gcp_vertex_ai", "gemini-2.5-flash", &r),
-            Some("google-vertex/gemini-2.5-flash".to_string())
+            map_to_canonical_model("google-vertex", "gemini-3.8-flash", &r),
+            Some("google-vertex/gemini-3.8-flash".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("gcp_vertex_ai", "gemini-2.5-pro", &r),
-            Some("google-vertex/gemini-2.5-pro".to_string())
+            map_to_canonical_model("google-vertex", "gemini-3.5-flash-lite", &r),
+            Some("google-vertex/gemini-3.5-flash-lite".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("gcp_vertex_ai", "claude-sonnet-4@20250514", &r),
+            map_to_canonical_model("google-vertex", "claude-sonnet-4@20250514", &r),
             Some("google-vertex/claude-sonnet-4".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("gcp_vertex_ai", "claude-sonnet-4-5@20250929", &r),
-            Some("google-vertex/claude-sonnet-4.5".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("gcp_vertex_ai", "claude-opus-4-5@20251101", &r),
+            map_to_canonical_model("google-vertex", "claude-opus-4-5@20251101", &r),
             Some("google-vertex/claude-opus-4.5".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("gcp_vertex_ai", "claude-haiku-4-5@20251001", &r),
+            map_to_canonical_model("google-vertex", "claude-haiku-4-5@20251001", &r),
             Some("google-vertex/claude-haiku-4.5".to_string())
         );
     }
@@ -655,11 +624,11 @@ mod tests {
         let r = super::super::CanonicalModelRegistry::bundled().unwrap();
 
         assert_eq!(
-            map_to_canonical_model("databricks_v2", "databricks-gpt-oss-120b", &r),
+            map_to_canonical_model("databricks", "databricks-gpt-oss-120b", &r),
             Some("databricks/databricks-gpt-oss-120b".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("databricks_v2", "databricks-gpt-oss-20b", &r),
+            map_to_canonical_model("databricks", "databricks-gpt-oss-20b", &r),
             Some("databricks/databricks-gpt-oss-20b".to_string())
         );
         // Legacy provider name resolves identically.
