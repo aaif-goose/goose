@@ -1551,11 +1551,12 @@ mod tests {
             provider.fetch_supported_models().await.unwrap(),
             ["audio", "chat", "embed", "gpt-5", "no-tools", "plain"]
         );
-        assert_eq!(
-            provider.fetch_recommended_models(false).await.unwrap(),
-            ["chat", "gpt-5", "plain"]
-        );
-        let models = provider.fetch_recommended_model_info(true).await.unwrap();
+        let mut recommended = provider.fetch_recommended_models(false).await.unwrap();
+        recommended.sort_unstable();
+        assert_eq!(recommended, ["chat", "gpt-5", "plain"]);
+
+        let mut models = provider.fetch_recommended_model_info(true).await.unwrap();
+        models.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         assert_eq!(
             models.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
             ["chat", "gpt-5", "no-tools", "plain"]
