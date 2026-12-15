@@ -11,7 +11,8 @@ use oi_kit_agent::inference::{
 use oi_kit_agent::machine::{MachineSession, StateMachine, Step};
 use oi_kit_agent::max_turns::{MaxTurnsOperation, MAX_TURNS_MESSAGE};
 use oi_kit_agent::operation::{
-    Emitter, InferenceInput, MachineEffect, Operation, OperationResult, RunStatus,
+    ends_turn, messages_since_kickoff, not_applicable, yielded, Emitter, InferenceInput,
+    MachineEffect, Operation, OperationResult, RunStatus,
 };
 use oi_kit_provider_types::base::{MessageStream, Provider};
 use oi_kit_provider_types::conversation::message::Message;
@@ -260,4 +261,58 @@ async fn successful_tool_completion_before_context_does_not_retry() -> Result<()
         OperationResult::NotApplicable
     ));
     Ok(())
+}
+
+struct StopObserverOperation(Arc<AtomicUsize>);
+
+#[async_trait]
+impl Operation<Session, Effect> for StopObserverOperation {
+    fn name(&self) -> &'static str {
+        "stop_observer"
+    }
+
+    async fn run(
+        &self,
+        _session: &Session,
+        conversation: &Conversation,
+        _emit: &Emitter,
+    ) -> Result<OperationResult<Effect>> {
+        let messages = messages_since_kickoff(conversation)?;
+        if !ends_turn(messages) {
+            return not_applicable();
+        }
+        self.0.fetch_add(1, Ordering::SeqCst);
+        yielded()
+    }
+}
+
+#[tokio::test]
+async fn exhausted_recovery_yields_without_running_later_operations() -> Result<()> {
+    let provider = Arc::new(ScriptedProvider::new([None, None, None, None]));
+    let observer_calls = Arc::new(AtomicUsize::new(0));
+    let runner = InferenceRunner::new(provider.clone(), ModelConfig::new("test"));
+    let steps: Vec<Step<'_, Session, Effect>> = vec![
+        Step::Operation(Arc::new(EmptyResponseOperation)),
+        Step::Operation(Arc::new(StopObserverOperation(observer_calls.clone()))),
+        Step::Inference(Arc::new(runner)),
+    ];
+    let machine: StateMachine<Session, Effect> = StateMachine::new(steps, CancellationToken::new());
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let emit = Emitter::new(tx, CancellationToken::new());
+    let mut session = Session(Conversation::new_unvalidated([
+        Message::user().with_text("hello")
+    ]));
+
+    for _ in 0..12 {
+        let result = machine.step(&session, &emit).await?;
+        apply(&mut session, result.effects);
+        if result.status != RunStatus::Continuing {
+            assert_eq!(provider.calls.load(Ordering::SeqCst), 4);
+            assert_eq!(observer_calls.load(Ordering::SeqCst), 0);
+            let last = session.0.last().unwrap().as_concat_text();
+            assert_eq!(last, EMPTY_RESPONSE_MESSAGE);
+            return Ok(());
+        }
+    }
+    panic!("state machine did not yield");
 }
