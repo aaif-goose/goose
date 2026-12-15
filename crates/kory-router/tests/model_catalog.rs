@@ -77,11 +77,44 @@ async fn serve(fixture: FixtureState) -> String {
 
 fn source(api: &str, token: Option<&str>) -> Source {
     Source {
-        api: api.to_string(),
-        repository: model_catalog::REPOSITORY.to_string(),
+        repository_api: format!("{api}/repos/hickoryai/kory-cli"),
         branch: model_catalog::BRANCH.to_string(),
         token: token.map(str::to_string),
     }
+}
+
+#[tokio::test]
+async fn the_default_source_reads_kory_cli_main_on_github() {
+    let source = Source::github().await;
+    assert_eq!(
+        source.head_url(),
+        "https://api.github.com/repos/hickoryai/kory-cli/commits/main"
+    );
+    assert_eq!(
+        source.contents_url("codex", COMMIT),
+        format!(
+            "https://api.github.com/repos/hickoryai/kory-cli/contents/\
+             crates/kory-router/data/providers/codex.yaml?ref={COMMIT}"
+        )
+    );
+}
+
+#[test]
+fn an_overridden_repository_address_builds_its_own_urls() {
+    let source = Source {
+        repository_api: "http://127.0.0.1:9/repos/someone/fork/".into(),
+        branch: "next".into(),
+        token: None,
+    };
+    assert_eq!(
+        source.head_url(),
+        "http://127.0.0.1:9/repos/someone/fork/commits/next"
+    );
+    assert_eq!(
+        source.contents_url("claude", "abc1234"),
+        "http://127.0.0.1:9/repos/someone/fork/contents/\
+         crates/kory-router/data/providers/claude.yaml?ref=abc1234"
+    );
 }
 
 /// The built-in provider files, codex with a GPT-6.4 Astra row (6.2 Astra's numbers).

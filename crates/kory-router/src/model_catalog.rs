@@ -12,8 +12,9 @@ use crate::candidate::{BUILTIN_PROVIDERS, ModelRow, ScoreTable};
 use crate::config::{AgentConfig, Config, ModelConfig, PricingConfig};
 use crate::session::Shared;
 
-pub const GITHUB_API: &str = "https://api.github.com";
-pub const REPOSITORY: &str = "hickoryai/kory-cli";
+/// The whole address, never an owner and name joined at run time: the public image audit allows
+/// the organization name in the binary only inside this full address.
+pub const REPOSITORY_API: &str = "https://api.github.com/repos/hickoryai/kory-cli";
 pub const BRANCH: &str = "main";
 pub const PROVIDERS_DIR: &str = "crates/kory-router/data/providers";
 pub const REFRESH_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -37,8 +38,8 @@ pub struct Snapshot {
 /// Where the provider files are read from.
 #[derive(Clone)]
 pub struct Source {
-    pub api: String,
-    pub repository: String,
+    /// The repository's GitHub API address, `REPOSITORY_API` unless overridden.
+    pub repository_api: String,
     pub branch: String,
     pub token: Option<String>,
 }
@@ -48,11 +49,25 @@ impl Source {
     /// is one, so the refresh keeps working if the repository is private.
     pub async fn github() -> Self {
         Self {
-            api: GITHUB_API.to_string(),
-            repository: REPOSITORY.to_string(),
+            repository_api: REPOSITORY_API.to_string(),
             branch: BRANCH.to_string(),
             token: github_token().await,
         }
+    }
+
+    pub fn head_url(&self) -> String {
+        format!("{}/commits/{}", self.repository(), self.branch)
+    }
+
+    pub fn contents_url(&self, provider: &str, commit: &str) -> String {
+        format!(
+            "{}/contents/{PROVIDERS_DIR}/{provider}.yaml?ref={commit}",
+            self.repository()
+        )
+    }
+
+    fn repository(&self) -> &str {
+        self.repository_api.trim_end_matches('/')
     }
 }
 
@@ -135,11 +150,7 @@ pub async fn fetch(
             String::from_utf8(body.to_vec()).map_err(|e| e.to_string())
         }
     };
-    let api = source.api.trim_end_matches('/');
-    let head_url = format!(
-        "{api}/repos/{}/commits/{}",
-        source.repository, source.branch
-    );
+    let head_url = source.head_url();
     let head: serde_json::Value = serde_json::from_str(
         &get(head_url, "application/vnd.github+json")
             .await
@@ -166,10 +177,7 @@ pub async fn fetch(
     }
     let mut files = BTreeMap::new();
     for name in provider_names() {
-        let url = format!(
-            "{api}/repos/{}/contents/{PROVIDERS_DIR}/{name}.yaml?ref={commit}",
-            source.repository
-        );
+        let url = source.contents_url(name, &commit);
         let text = get(url, "application/vnd.github.raw+json")
             .await
             .map_err(|e| format!("reading {name}.yaml at {commit}: {e}"))?;
