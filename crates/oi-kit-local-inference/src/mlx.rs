@@ -90,9 +90,9 @@ mod imp {
     use oi_kit_inference_backend_mlx::MlxBackendFactory;
     use oi_kit_inference_core::{
         AutomaticMemoryWorkload, AutomaticPlanRequest, AutomaticPlanner, DraftPlacementPlan,
-        DraftingPlan, GenerationCancellationToken, GenerationConfigOverrides, InputTokenCount,
-        InspectionReadiness, InspectionSeverity, RealizedDrafting, ResidencyPlan, RgbImage,
-        SemanticEvent, TextSamplingStrategy, DEFAULT_MAX_CACHED_SHARDS,
+        DraftingPlan, FinishReason, GenerationCancellationToken, GenerationConfigOverrides,
+        InputTokenCount, InspectionReadiness, InspectionSeverity, RealizedDrafting, ResidencyPlan,
+        RgbImage, SemanticEvent, TextSamplingStrategy, DEFAULT_MAX_CACHED_SHARDS,
     };
     use oi_kit_inference_text::tokenizer::ModelChatTemplate;
     use oi_kit_provider_types::conversation::message::Message;
@@ -660,6 +660,23 @@ mod imp {
         })
     }
 
+    fn check_context_limit(
+        finish: FinishReason,
+        context_limit: usize,
+        input_tokens: usize,
+        output_tokens: usize,
+    ) -> Result<(), ProviderError> {
+        if finish == FinishReason::MaxTokens
+            && context_limit > 0
+            && output_tokens >= context_limit.saturating_sub(input_tokens)
+        {
+            return Err(ProviderError::ContextLengthExceeded(format!(
+                "Generation exhausted the context window ({input_tokens} input + {output_tokens} output tokens, limit {context_limit})"
+            )));
+        }
+        Ok(())
+    }
+
     fn generate(
         session: &mut Session,
         request: &GenerationRequest,
@@ -720,6 +737,12 @@ mod imp {
         );
         let output = session.generate(generation).map_err(error)?;
         let output_tokens = output.token_ids.len();
+        check_context_limit(
+            output.finish_reason(),
+            request.context_limit,
+            input_tokens,
+            output_tokens,
+        )?;
         let timing = *output.timing();
         let draft = output.stats().drafting.as_ref().map(|stats| DraftStats {
             model: request.settings.draft_model.clone(),
@@ -890,6 +913,18 @@ mod imp {
             });
             request.cancellation.cancel();
             assert!(rx.try_recv().is_err());
+        }
+
+        #[test]
+        fn only_context_limited_generation_triggers_compaction() {
+            assert!(matches!(
+                check_context_limit(FinishReason::MaxTokens, 1024, 1000, 24),
+                Err(ProviderError::ContextLengthExceeded(_))
+            ));
+            assert!(check_context_limit(FinishReason::MaxTokens, 1024, 1000, 12).is_ok());
+            assert!(check_context_limit(FinishReason::MaxTokens, 0, 1000, 24).is_ok());
+            assert!(check_context_limit(FinishReason::Eos, 1024, 1000, 24).is_ok());
+            assert!(check_context_limit(FinishReason::Cancelled, 1024, 1000, 24).is_ok());
         }
 
         #[test]
