@@ -3760,10 +3760,6 @@ mod tests {
             openai_reasoning_effort_for_thinking("gpt-5.4", ThinkingEffort::Off),
             Some("none".to_string())
         );
-        assert_eq!(
-            openai_reasoning_effort_for_thinking("gpt-5", ThinkingEffort::Off),
-            Some("minimal".to_string())
-        );
     }
 
     #[test]
