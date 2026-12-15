@@ -12552,7 +12552,7 @@ fn prepare_parent_prompt_inner(
             router["input_id"] = json!(uuid::Uuid::new_v4().to_string());
         }
     }
-    let original_req = req.clone();
+    let mut original_req = req.clone();
     if shared.with_session(&router_sid, |_| ()).is_none() {
         return Err(AcpError::invalid_params().data("unknown session id"));
     }
@@ -13039,15 +13039,23 @@ fn prepare_parent_prompt_inner(
             Err(err) => return Err(AcpError::invalid_params().data(err)),
         }
     }
+    // A directive in this prompt (`phase=planning`, `strategy=planner`) can
+    // open the run after the early assignment above. The receipt
+    // `observe_input` records from `original_req` and the id this turn
+    // reconciles must then be the same one.
     if crate::planner_workflow::load(&shared, &router_sid)
         .ok()
         .flatten()
         .is_some()
+        && crate::planner_workflow::prompt_input_id(&req).is_none()
     {
-        let meta = req.meta.get_or_insert_with(Default::default);
-        let router = meta.entry("router_acp").or_insert_with(|| json!({}));
-        if router.get("input_id").is_none() && router.get("planner_input_id").is_none() {
-            router["input_id"] = json!(uuid::Uuid::new_v4().to_string());
+        let id = json!(uuid::Uuid::new_v4().to_string());
+        for request in [&mut req, &mut original_req] {
+            request
+                .meta
+                .get_or_insert_with(Default::default)
+                .entry("router_acp")
+                .or_insert_with(|| json!({}))["input_id"] = id.clone();
         }
     }
     if let Err(err) = crate::planner_workflow::observe_input(&shared, &router_sid, &original_req) {

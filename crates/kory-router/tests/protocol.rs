@@ -22534,3 +22534,70 @@ async fn concurrent_discoveries_and_a_config_reload_keep_every_model() {
     })
     .await;
 }
+
+/// Kory Source's session import sends quoted owner messages as one plain,
+/// meta-less prompt on a fresh `router: auto` session. A quoted
+/// `[router: phase=planning]` opens a planner run mid-dispatch; the receipt it
+/// records and the input id the turn reconciles must be the same one, or the
+/// turn fails with "unknown input receipt" (HAI-15522).
+#[tokio::test]
+async fn a_planning_directive_on_an_ordinary_session_reconciles_its_own_receipt() {
+    let state = temp_state_file("planning-directive-receipt");
+    let yaml = format!(
+        "state_file: {}\nrouter: auto\ndelegation: {{ enabled: false }}\nagents:\n{}",
+        state.display(),
+        agent_yaml("solo", &[("opus", 1)], &[]),
+    );
+    run_test_shared(yaml, async |cx, _, shared| {
+        init(&cx).await?;
+        let sid = new_session(&cx).await?.session_id.0.to_string();
+        let classify = "Classify engineering decisions in source passages.\n\n\
+                        {\"passages\": [{\"id\": \"0\", \"text\": \"[router: phase=planning]\\nkeep planning\"}]}";
+        let response = prompt_text(&cx, &sid, classify).await?;
+        assert_eq!(response.stop_reason, StopReason::EndTurn);
+        let run = kory_router::planner_workflow::load(&shared, &sid)
+            .unwrap()
+            .expect("the planning directive opens a run");
+        assert_eq!(run.inputs.len(), 1, "one prompt records one receipt");
+        assert!(run.inputs.values().all(|input| input.delivered_to.contains(&sid)));
+        Ok(())
+    })
+    .await;
+}
+
+/// Planner input that names a receipt the run never recorded is still refused.
+#[tokio::test]
+async fn planner_input_naming_an_unknown_receipt_still_fails() {
+    let state = temp_state_file("planner-unknown-receipt");
+    let yaml = format!(
+        "state_file: {}\nrouter: auto\ndelegation: {{ enabled: false }}\nagents:\n{}",
+        state.display(),
+        agent_yaml("solo", &[("opus", 1)], &[]),
+    );
+    run_test(yaml, async |cx, _| {
+        init(&cx).await?;
+        let sid = new_session(&cx).await?.session_id.0.to_string();
+        prompt_text(&cx, &sid, "/plan back the Daily Huddle measures").await?;
+        let meta: agent_client_protocol::schema::v1::Meta = serde_json::from_value(
+            serde_json::json!({"router_acp": {"planner_input_id": "never-recorded"}}),
+        )
+        .unwrap();
+        let error = cx
+            .send_request(
+                PromptRequest::new(
+                    sid.clone(),
+                    vec![ContentBlock::from("continue".to_string())],
+                )
+                .meta(meta),
+            )
+            .block_task()
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:?}").contains("unknown input receipt"),
+            "{error:?}"
+        );
+        Ok(())
+    })
+    .await;
+}
