@@ -13768,22 +13768,54 @@ fn apply_skill_route(shared: &Arc<Shared>, router_sid: &str, route: &SkillRoute)
 fn on_cancel(shared: Arc<Shared>, notif: CancelNotification) -> Result<(), AcpError> {
     let router_sid = sid_str(&notif.session_id);
     crate::accounts::cancel_login(&shared, &router_sid);
-    // Cancelling a planner parent's turn stops that turn only. The run, its
-    // workers and their wakes go on; closing the session is what stops them.
-    let planner = crate::planner_workflow::load(&shared, &router_sid)
-        .map_err(|e| AcpError::internal_error().data(e))?
-        .is_some();
+    let run = crate::planner_workflow::load(&shared, &router_sid)
+        .map_err(|e| AcpError::internal_error().data(e))?;
+    let planner = run.is_some();
+    let cancel = notif.meta.as_ref().and_then(|meta| meta.get("router_acp"));
+    let origin = cancel
+        .and_then(|meta| meta.get("cancel_origin"))
+        .and_then(Value::as_str);
+    // Older ACP clients send a bare cancel for Stop. Only an explicitly
+    // identified human Stop can carry the relay's live Auto-ship state.
+    let human_stop = !matches!(origin, Some("agent" | "lifecycle"));
+    let auto_ship = origin == Some("human_stop")
+        && cancel
+            .and_then(|meta| meta.get("auto_ship_armed"))
+            .and_then(Value::as_bool)
+            == Some(true);
+    let hold = human_stop && !auto_ship && run.as_ref().is_some_and(|run| run.parent_role());
+    let release_hold = auto_ship && run.as_ref().is_some_and(|run| run.stopped_by_client());
+    // Write the hold before interrupting the turn so its next wake sees it.
+    let held = if hold || release_hold {
+        crate::planner_workflow::mutate(&shared, &router_sid, |run| {
+            run.client_stop_at = hold.then(|| chrono::Utc::now().timestamp());
+            Ok(())
+        })
+        .map(drop)
+    } else {
+        Ok(())
+    };
     shared.state.lock().unwrap().log(
         &router_sid,
         &crate::state::LogEntry {
             kind: "client_turn_cancel".into(),
             role: "client".into(),
-            summary: if planner {
-                "Client cancelled the current turn; planner run and workers continue"
-            } else {
-                "Client cancelled the current turn and its delegates"
-            }
-            .into(),
+            summary: match (&held, hold, planner) {
+                (Err(error), ..) => format!(
+                    "Client cancelled the current turn; the Stop hold could not be updated: {error}"
+                ),
+                (Ok(()), true, _) => {
+                    "Client cancelled the current turn; router-started turns wait for \
+                                      the human's next message while workers continue"
+                        .into()
+                }
+                (Ok(()), false, true) => {
+                    "Client cancelled the current turn; planner run and workers continue".into()
+                }
+                (Ok(()), false, false) => {
+                    "Client cancelled the current turn and its delegates".into()
+                }
+            },
             ..Default::default()
         },
     );
@@ -13810,7 +13842,7 @@ fn on_cancel(shared: Arc<Shared>, notif: CancelNotification) -> Result<(), AcpEr
         );
     }
     if planner {
-        return Ok(());
+        return held.map_err(|e| AcpError::internal_error().data(e));
     }
     // An ordinary parent's cancel propagates to its delegated sub-sessions.
     for d in delegates {

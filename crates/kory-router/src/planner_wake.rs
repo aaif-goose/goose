@@ -240,6 +240,11 @@ pub(crate) fn spawn(shared: &Arc<Shared>) -> tokio::task::JoinHandle<()> {
                     observe_delivery(&shared, &sid, "context-handoff", None);
                     continue;
                 }
+                // Neither a new turn nor a steer: the human stopped this coordinator.
+                if run.stopped_by_client() {
+                    observe_delivery(&shared, &sid, "client-stop-hold", None);
+                    continue;
+                }
                 let queued_input = run.parent_queue.first().is_some_and(|input| {
                     run.wakes
                         .get(&format!("input:{}", input.input_id))
@@ -1164,6 +1169,13 @@ pub fn parked_reason(run: &planner_workflow::PlannerRun) -> Option<String> {
     {
         return None;
     }
+    if run.stopped_by_client() {
+        return Some(
+            "your Stop. Your next message resumes the parent; until then its wakes and queued \
+             agent input wait, while admitted workers continue."
+                .into(),
+        );
+    }
     if let Some(hold) = crate::planner_capacity::human_hold(run) {
         return Some(format!(
             "an awaiting-human hold on `{}` quoting {}. Your next message lifts it; until then \
@@ -1426,9 +1438,14 @@ fn finish_router_wake(
     }
 }
 
+/// A Stop can land after the idle loop's read; the claim re-checks it.
+fn deliverable(run: &planner_workflow::PlannerRun) -> bool {
+    run.status == RunStatus::Running && run.approval_waits.is_empty() && !run.stopped_by_client()
+}
+
 async fn deliver(shared: &Arc<Shared>, sid: &str) -> Result<(), String> {
     let run = planner_workflow::load(shared, sid)?.ok_or("planner state missing")?;
-    if run.status != RunStatus::Running || !run.approval_waits.is_empty() {
+    if !deliverable(&run) {
         return Ok(());
     }
     if let Some(input) = run.parent_queue.first() {
@@ -1443,7 +1460,7 @@ async fn deliver(shared: &Arc<Shared>, sid: &str) -> Result<(), String> {
     let mut ids = Vec::new();
     let run = planner_workflow::mutate(shared, sid, |run| {
         ids.clear();
-        if run.status != RunStatus::Running || !run.approval_waits.is_empty() {
+        if !deliverable(run) {
             return Ok(());
         }
         // Keep every durable wake, but actionable release/review transitions
@@ -1581,6 +1598,9 @@ fn claim_queued_input(
     let claimed = planner_workflow::mutate(shared, sid, |run| {
         // Shutdown can begin after the idle loop's read. A queued message
         // survives the drain; it does not authorize resuming the paused run.
+        if run.stopped_by_client() {
+            return Err("planner input waits for the human's next message after Stop".into());
+        }
         if run.status != RunStatus::Running || !run.approval_waits.is_empty() {
             return Err("planner input waits for a resumed running session".into());
         }
@@ -1854,6 +1874,97 @@ mod steer_tests {
         assert!(announcement);
         assert_eq!(claimed.wakes["input:correction"].deliveries, 1);
         assert!(claim_queued_input(&shared, sid, &input).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_client_stop_holds_router_turns_across_a_restart_until_the_human_speaks() {
+        use crate::config::Config;
+        use crate::session::RouterSession;
+        use crate::state::PersistedSession;
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = Config::from_yaml(&format!(
+            "router: planner\nstate_file: {}\nagents:\n  - name: test\n    command:\n      type: stdio\n      command: /bin/true\n    model_selection:\n      type: config-option\n    models:\n      - id: model\n        cost_rank: 1\n",
+            serde_json::to_string(&tmp.path().join("state.db")).unwrap()
+        )).unwrap();
+        let sid = "stopped-parent";
+        let persisted = PersistedSession {
+            agent: "test".into(),
+            model: "model".into(),
+            downstream_session_id: "downstream".into(),
+            cwd: tmp.path().into(),
+            kind: "primary".into(),
+            ..Default::default()
+        };
+        let open = || {
+            let shared = Shared::new(cfg.clone()).unwrap();
+            shared
+                .state
+                .lock()
+                .unwrap()
+                .upsert(sid.into(), persisted.clone());
+            shared.sessions.lock().unwrap().insert(
+                sid.into(),
+                RouterSession::rehydrated(&cfg, &persisted, vec![]),
+            );
+            shared
+        };
+        let shared = open();
+        let agent = PromptRequest::new(sid, vec![ContentBlock::from("review the children")]).meta(
+            serde_json::from_value(
+                json!({"router_acp": {"input_id": "relay", "agent_origin": true}}),
+            )
+            .ok(),
+        );
+        planner_workflow::enqueue_parent_input(&shared, sid, &agent).unwrap();
+        planner_workflow::mutate(&shared, sid, |run| {
+            run.phase = crate::config::PlannerPhase::Implementation;
+            run.coordinator = true;
+            run.client_stop_at = Some(1);
+            // A worker result that lands during the hold.
+            run.wakes.insert(
+                "child:work-1".into(),
+                planner_workflow::Wake {
+                    reason: "worker handed off".into(),
+                    ..Default::default()
+                },
+            );
+            Ok(())
+        })
+        .unwrap();
+        drop(shared);
+
+        let shared = open();
+        let held = planner_workflow::load(&shared, sid).unwrap().unwrap();
+        assert_eq!(held.client_stop_at, Some(1), "the hold survives a restart");
+        assert!(!deliverable(&held));
+        assert!(parked_reason(&held).unwrap().contains("your Stop"));
+        let mut child = held.clone();
+        child.coordinator = false;
+        assert!(!child.parent_role());
+        assert!(
+            !child.stopped_by_client(),
+            "a saved Stop never holds a child"
+        );
+        assert!(deliverable(&child));
+        let input = held.parent_queue[0].clone();
+        assert!(claim_queued_input(&shared, sid, &input).is_err());
+        deliver(&shared, sid).await.unwrap();
+        let after = planner_workflow::load(&shared, sid).unwrap().unwrap();
+        assert_eq!(after.revision, held.revision, "nothing was delivered");
+        assert_eq!(after.wakes["input:relay"].deliveries, 0);
+        assert!(after.pending_wakes().any(|(id, _)| id == "child:work-1"));
+
+        let human = PromptRequest::new(sid, vec![ContentBlock::from("carry on")]);
+        planner_workflow::mutate(&shared, sid, |run| {
+            planner_workflow::record_input(run, &human).map(drop)
+        })
+        .unwrap();
+        let released = planner_workflow::load(&shared, sid).unwrap().unwrap();
+        assert!(released.client_stop_at.is_none());
+        assert!(deliverable(&released));
+        assert!(released.pending_wakes().any(|(id, _)| id == "child:work-1"));
+        let (claimed, _) = claim_queued_input(&shared, sid, &input).unwrap();
+        assert_eq!(claimed.wakes["input:relay"].deliveries, 1);
     }
 
     fn pending_steer(

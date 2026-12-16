@@ -493,8 +493,11 @@ held by the source say why they are refused, and `status` exposes
 `_router/planner_status` with `{"sessionId":"…"}` returns the existing read-only
 capacity census as `{"status":"running","live":2,"admissible":7}`. An unknown
 capacity-host answer gives `admissible:null`. Kory uses it after a turn cancellation
-and before exit: cancelling a parent turn leaves the run's admission and recovery
-loops active. Shutdown drains; exit disconnects and cuts workers off.
+and before exit. Cancelling a parent turn leaves the run's admission and recovery
+loops active. Human Stop on a coordinator with Auto-ship off holds its router-started
+turns until the next human message. Worker results wait as parked wakes. With
+Auto-ship on, the next review can run after the cancelled turn settles. Child runs
+keep receiving wakes. Shutdown drains workers. Exit disconnects and cuts workers off.
 The same distinction holds inside every delegate wait, opening, follow-up and
 failover: interrupting a parent turn preserves its durable planner workers.
 Ordinary delegates still stop with their parent turn. Explicit child stop,

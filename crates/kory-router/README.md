@@ -1038,7 +1038,16 @@ Some hosts run their own multi-agent workflow on top of the router: a parent on 
   the router's parked continuation or the next turn so adapter interruption cannot masquerade as a user refusing an edit;
   direct operator input keeps its interruption authority. Recovery clears audit urgency;
   withdrawing the host's urgency clears it too; ordinary audits retain their idle cadence.
-  Cancelling a parent turn ends that turn while its planner run, workers and later wakes continue.
+  Stop ends the current turn while the planner run and its workers continue. On a coordinator with
+  Auto-ship off, Stop holds wakes, worker results and queued agent input until the next human
+  message on any input path. The hold (`PlannerRun.client_stop_at`) survives a restart. With
+  Auto-ship on, the next review and queued input can run after the cancelled turn settles.
+  Non-coordinator runs do not acquire a hold.
+  The ACP host supplies the origin on `session/cancel` in `_meta.router_acp.cancel_origin`.
+  For `"human_stop"`, it sends the live coordinator grant state as the boolean
+  `_meta.router_acp.auto_ship_armed`. The origins `"agent"` and `"lifecycle"` cancel the turn
+  without changing any existing hold. Bare cancels retain the Auto-ship-off Stop behavior for
+  compatibility with older hosts.
   Recovery prompts distinguish this from shutting down the run and do not treat a cancelled tool's
   message as an operator stop instruction. Client cancellations are recorded as `client_turn_cancel`
   in session logs, separately from router preemption, without recording prompt or tool bodies.

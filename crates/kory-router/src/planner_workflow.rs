@@ -143,6 +143,11 @@ pub struct PlannerRun {
     /// The last deterministic checkpoint (live, handoff or shutdown).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint: Option<CheckpointReceipt>,
+    /// Unix second of a human Stop on this coordinator with Auto-ship off.
+    /// Router-started turns and queued agent input stay parked while workers
+    /// keep running. A hold saved on a non-coordinator run is inert.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_stop_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -257,6 +262,11 @@ impl PlannerRun {
         self.wakes
             .iter()
             .filter(|(id, wake)| !wake.acknowledged && !self.dormant_recovery_wake(id))
+    }
+
+    /// Non-coordinator runs keep receiving corrections and wakes after cancel.
+    pub fn stopped_by_client(&self) -> bool {
+        self.client_stop_at.is_some() && self.parent_role()
     }
 
     /// The session is this run's durable parent and keeps the planning pool.
@@ -1016,6 +1026,7 @@ pub fn ensure(shared: &Shared, sid: &str) -> Result<PlannerRun, String> {
         superseded_by: None,
         continuation: None,
         checkpoint: None,
+        client_stop_at: None,
     };
     if let Err(e) = save(shared, sid, &mut run) {
         if concurrent(&e) {
@@ -1377,11 +1388,17 @@ pub(crate) fn record_input(run: &mut PlannerRun, req: &PromptRequest) -> Result<
     } else {
         run.inputs.insert(id.clone(), receipt);
     }
-    // The human spoke: lift an awaiting-human hold on every input path.
     if human_prompt(req) {
-        crate::planner_capacity::clear_human_hold(run);
+        human_spoke(run);
     }
     Ok(id)
+}
+
+/// The human spoke, on any input path: lift an awaiting-human hold and a
+/// client Stop's hold. The held wakes never backed off, so they are due again.
+pub(crate) fn human_spoke(run: &mut PlannerRun) {
+    crate::planner_capacity::clear_human_hold(run);
+    run.client_stop_at = None;
 }
 
 fn input_receipt(req: &PromptRequest) -> InputReceipt {
@@ -1521,9 +1538,9 @@ pub fn observe_input(shared: &Arc<Shared>, sid: &str, req: &PromptRequest) -> Re
         // phase: a question or an interrupted turn never ends the run. A live
         // drain keeps its run until it is drained.
         if human {
-            crate::planner_capacity::clear_human_hold(run);
+            human_spoke(run);
+            resume_human_input(shared, sid, run);
         }
-        if human { resume_human_input(shared, sid, run); }
         let input_id = if req.meta.as_ref().and_then(|m| m.get("router_acp")).and_then(|m| m.get("planner_input_id")).is_none() {
             Some(record_input(run, req)?)
         } else {
