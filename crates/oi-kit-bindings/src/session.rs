@@ -13,6 +13,7 @@ use oi_kit_agent::{
     machine::{EffectHandler, SessionLoader, StateMachine},
     operation::{ConversationEffect, Emitter},
 };
+use oi_kit_context_management::TokenEstimator;
 use oi_kit_providers::{
     base::{MessageStream, Provider as GooseProvider},
     conversation::message::{Message, MessageContent},
@@ -27,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     bindings::{runtime, OiKitError, Provider},
     conversation::SessionStore,
-    step::{Effect, State, Step, SESSION_ID},
+    step::{Effect, FourCharsPerToken, State, Step, SESSION_ID},
 };
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
@@ -184,7 +185,7 @@ impl Session {
     }
 
     /// Starts a turn. Read it with `next_event` until that returns nothing.
-    pub fn submit(&self, prompt: String) -> Result<(), OiKitError> {
+    pub fn submit(&self, prompt: Vec<crate::bindings::MessageContent>) -> Result<(), OiKitError> {
         let turn_in_progress = || OiKitError::generic("a turn is already in progress");
         let mut turn = self.turn.try_lock().map_err(|_| turn_in_progress())?;
         if turn.as_ref().is_some_and(|turn| !turn.task.is_finished()) {
@@ -200,8 +201,11 @@ impl Session {
             store: self.store.clone(),
             reported_context_tokens: self.reported_context_tokens.clone(),
         };
-        let prompt = Message::user()
-            .with_text(prompt)
+        let prompt = prompt
+            .iter()
+            .try_fold(Message::user(), |message, content| {
+                Ok::<_, OiKitError>(message.with_content(content.to_goose_content()?))
+            })?
             .with_generated_id_if_missing();
 
         let task = runtime()?.spawn(async move {
@@ -240,6 +244,18 @@ impl Session {
                 }
             }
         }
+    }
+
+    /// How many tokens the conversation takes: what the provider last
+    /// reported, or an estimate before the first reply and right after a
+    /// compaction.
+    pub async fn context_tokens(&self) -> Result<i64, OiKitError> {
+        let reported = *self.reported_context_tokens.lock().unwrap();
+        if let Some(reported) = reported {
+            return Ok(reported);
+        }
+        let visible = self.store.load().await?.snapshot().agent_visible_messages();
+        Ok(FourCharsPerToken.count_chat_tokens("", &visible).await as i64)
     }
 
     /// Stops the running turn. `next_event` still returns what was produced

@@ -268,7 +268,7 @@ impl ProviderMessage {
 }
 
 impl MessageContent {
-    fn to_goose_content(&self) -> Result<GooseMessageContent, OiKitError> {
+    pub(crate) fn to_goose_content(&self) -> Result<GooseMessageContent, OiKitError> {
         match self {
             MessageContent::Text { text } => {
                 Ok(GooseMessageContent::text(sanitize_unicode_tags(text)))

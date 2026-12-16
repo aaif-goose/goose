@@ -118,6 +118,12 @@ async fn events(session: &Session) -> Vec<SessionEvent> {
     events
 }
 
+fn prompt(text: &str) -> Vec<MessageContent> {
+    vec![MessageContent::Text {
+        text: text.to_string(),
+    }]
+}
+
 fn text(message_id: &str, text: &str) -> SessionEvent {
     SessionEvent::Text {
         message_id: Some(message_id.to_string()),
@@ -138,7 +144,7 @@ async fn host_tool_results_reach_the_next_inference() {
         },
     ]);
 
-    session.submit("email Jasper".to_string()).unwrap();
+    session.submit(prompt("email Jasper")).unwrap();
     let matches = r#"matches for {"name":"Jasper"}"#;
     assert_eq!(
         events(&session).await,
@@ -157,7 +163,7 @@ async fn host_tool_results_reach_the_next_inference() {
         ]
     );
 
-    session.submit("thanks".to_string()).unwrap();
+    session.submit(prompt("thanks")).unwrap();
     assert_eq!(events(&session).await, [text("reply-1", "second turn")]);
 
     let roles: Vec<MessageRole> = conversation
@@ -183,7 +189,12 @@ async fn a_saved_conversation_is_restored_and_compacted() {
     let (first, saved) = session(vec![ScriptedReply::Text {
         text: "ducks quack".to_string(),
     }]);
-    first.submit("what do ducks say".to_string()).unwrap();
+    let mut with_photo = prompt("what do ducks say");
+    with_photo.push(MessageContent::Image {
+        mime_type: "image/png".to_string(),
+        data: vec![1, 2, 3],
+    });
+    first.submit(with_photo).unwrap();
     events(&first).await;
     let saved: Vec<String> = saved
         .messages()
@@ -197,6 +208,11 @@ async fn a_saved_conversation_is_restored_and_compacted() {
             .map(|json| ConversationMessage::from_json(json).unwrap())
             .collect(),
     );
+    assert!(matches!(
+        &restored.messages()[0].content()[..],
+        [MessageContent::Text { .. }, MessageContent::Image { mime_type, data }]
+            if mime_type == "image/png" && data == &[1, 2, 3]
+    ));
     let provider = scripted_provider(vec![
         ScriptedReply::Text {
             text: "they asked about ducks".to_string(),
@@ -209,7 +225,7 @@ async fn a_saved_conversation_is_restored_and_compacted() {
     with_compaction.extend(steps(provider));
     let second = Session::new(Arc::new(MemoryStore(restored.clone())), with_compaction);
 
-    second.submit("and geese".to_string()).unwrap();
+    second.submit(prompt("and geese")).unwrap();
     let events = events(&second).await;
     assert!(events[..events.len() - 1]
         .iter()
@@ -240,6 +256,44 @@ async fn a_saved_conversation_is_restored_and_compacted() {
 }
 
 #[tokio::test]
+async fn the_compact_command_summarizes_without_asking_the_model_for_a_reply() {
+    let provider = scripted_provider(vec![
+        ScriptedReply::Text {
+            text: "ducks quack".to_string(),
+        },
+        ScriptedReply::Text {
+            text: "they asked about ducks".to_string(),
+        },
+    ]);
+    let conversation = Conversation::new(Vec::new());
+    let mut with_command = vec![Step::compact_command(provider.clone(), model(), 100_000).unwrap()];
+    with_command.extend(steps(provider));
+    let session = Session::new(Arc::new(MemoryStore(conversation.clone())), with_command);
+
+    session.submit(prompt("what do ducks say")).unwrap();
+    events(&session).await;
+    session.submit(prompt("/compact")).unwrap();
+    events(&session).await;
+
+    let seen_by_model = texts(
+        conversation
+            .messages()
+            .into_iter()
+            .filter(|message| message.is_agent_visible()),
+    );
+    assert_eq!(seen_by_model[0], "they asked about ducks");
+    assert!(!seen_by_model.contains(&"ducks quack".to_string()));
+    let shown = texts(
+        conversation
+            .messages()
+            .into_iter()
+            .filter(|message| message.is_user_visible()),
+    );
+    assert_eq!(shown[..2], ["what do ducks say", "ducks quack"]);
+    assert!(session.context_tokens().await.unwrap() > 0);
+}
+
+#[tokio::test]
 async fn cancelling_stops_a_running_tool_and_frees_the_session() {
     let (session, _) = session(vec![
         ScriptedReply::ToolCall {
@@ -251,12 +305,12 @@ async fn cancelling_stops_a_running_tool_and_frees_the_session() {
         },
     ]);
 
-    session.submit("wait".to_string()).unwrap();
+    session.submit(prompt("wait")).unwrap();
     assert!(matches!(
         session.next_event().await.unwrap(),
         Some(SessionEvent::ToolCall { .. })
     ));
-    assert!(session.submit("too early".to_string()).is_err());
+    assert!(session.submit(prompt("too early")).is_err());
 
     session.cancel();
     assert!(matches!(
@@ -264,6 +318,6 @@ async fn cancelling_stops_a_running_tool_and_frees_the_session() {
         [SessionEvent::ToolResult { is_error: true, .. }]
     ));
 
-    session.submit("again".to_string()).unwrap();
+    session.submit(prompt("again")).unwrap();
     assert_eq!(events(&session).await, [text("reply-1", "after cancel")]);
 }

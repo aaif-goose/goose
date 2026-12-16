@@ -5,7 +5,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 use oi_kit_agent::{
-    compaction::{CompactionEffect, CompactionOperation},
+    compaction::{CompactionEffect, CompactionMode, CompactionOperation},
     exit_on_error::ExitOnErrorOperation,
     inference::{
         InferenceEffect, InferenceRequestPreparer, InferenceRunner, PreparedInferenceRequest,
@@ -13,6 +13,7 @@ use oi_kit_agent::{
     machine::{MachineSession, Step as MachineStep},
     max_turns::MaxTurnsOperation,
     operation::{ConversationEffect, Emitter, InferenceInput, MachineEffect},
+    slash_command::SlashCommandOperation,
     tool::{ToolOperation, ToolProvider},
     unhandled_tool_calls::UnhandledToolCallsOperation,
 };
@@ -138,7 +139,7 @@ impl InferenceRequestPreparer<State> for SystemPrompt {
 
 /// Only used until the provider has reported the size of a request, and again
 /// right after a compaction.
-struct FourCharsPerToken;
+pub(crate) struct FourCharsPerToken;
 
 #[async_trait]
 impl TokenEstimator for FourCharsPerToken {
@@ -221,6 +222,30 @@ impl Step {
                 context_limit as usize,
                 threshold,
             ),
+        )))))
+    }
+
+    /// Summarizes the conversation when the prompt is `/compact`. List it first.
+    #[uniffi::constructor]
+    pub fn compact_command(
+        provider: Arc<Provider>,
+        model: ProviderModelConfig,
+        context_limit: u64,
+    ) -> Result<Arc<Self>, OiKitError> {
+        let model = ProviderModel::new(
+            provider.handle.provider.clone(),
+            provider.handle.model_config(&model)?,
+        );
+        let compaction = CompactionOperation::new(
+            Arc::new(model),
+            Arc::new(FourCharsPerToken),
+            context_limit as usize,
+            0.0,
+        )
+        .with_mode(CompactionMode::Standalone)
+        .with_compact_command();
+        Ok(Arc::new(Self(MachineStep::Operation(Arc::new(
+            SlashCommandOperation::new(vec![Arc::new(compaction)]),
         )))))
     }
 
