@@ -423,7 +423,7 @@ impl DatabricksV2Provider {
         // Gemini 1.x and 2.x keep `reasoning_effort` because they don't accept a thinking level.
         if Self::is_gemini_model(&model_config.model_name) {
             gemini_tool_schema::sanitize_chat_tools(&mut payload)
-                .map_err(ProviderError::RequestFailed)?;
+                .map_err(|error| ProviderError::RequestFailed(error.to_string()))?;
             let use_thinking_level = !Self::is_budget_thinking_gemini(&model_config.model_name);
             if let Some(object) = payload.as_object_mut() {
                 object.remove("stream_options");
@@ -1657,6 +1657,19 @@ mod tests {
                 "required": []
             }) ; "type list with an array"
         )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {"mode": {"$ref": "#/$defs/Mode%20Name"}},
+                "required": ["mode"],
+                "$defs": {"Mode Name": {"type": "string", "enum": ["fast", "slow"]}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {"mode": {"type": "string", "enum": ["fast", "slow"]}},
+                "required": ["mode"]
+            }) ; "percent-encoded ref"
+        )]
         #[tokio::test]
         async fn gemini_tool_schemas_keep_their_parameters(schema: Value, expected: Value) {
             let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
@@ -1688,8 +1701,34 @@ mod tests {
             assert_eq!(request["tools"][0]["function"]["parameters"], expected);
         }
 
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {"tree": {"$ref": "#/$defs/Node"}},
+                "$defs": {"Node": {"type": "object", "properties": {"child": {"$ref": "#/$defs/Node"}}}}
+            }),
+            "$ref \"#/$defs/Node\" is recursive, which Gemini tool schemas can't express" ; "recursive"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "$defs": {"Mode": {"type": "string", "enum": ["fast", "slow"]}},
+                "properties": {
+                    "mode": {"$ref": "#/$defs/Mode"},
+                    "embedded": {
+                        "$id": "https://example.com/embedded",
+                        "$defs": {"Mode": {"type": "string", "enum": ["other"]}},
+                        "properties": {"inner": {"$ref": "#/$defs/Mode"}}
+                    }
+                }
+            }),
+            "$ref \"#/$defs/Mode\" is inside an embedded schema resource ($id or $schema), which Gemini tool schemas can't express" ; "embedded resource"
+        )]
         #[tokio::test]
-        async fn gemini_tool_schema_that_cannot_be_inlined_fails_before_sending() {
+        async fn gemini_tool_schema_that_cannot_be_inlined_fails_before_sending(
+            schema: Value,
+            error: &str,
+        ) {
             let server = MockServer::start().await;
             Mock::given(method("POST"))
                 .respond_with(ResponseTemplate::new(200))
@@ -1697,12 +1736,7 @@ mod tests {
                 .mount(&server)
                 .await;
 
-            let schema = json!({
-                "type": "object",
-                "properties": {"tree": {"$ref": "#/$defs/Node"}},
-                "$defs": {"Node": {"type": "object", "properties": {"child": {"$ref": "#/$defs/Node"}}}}
-            });
-            let error = provider(server.uri())
+            let failure = provider(server.uri())
                 .complete(
                     &ModelConfig::new("system.ai.gemini-4-neon"),
                     "system",
@@ -1713,11 +1747,8 @@ mod tests {
                 .expect_err("request should fail");
 
             assert_eq!(
-                error,
-                ProviderError::RequestFailed(
-                    "tool \"channel_list\": $ref \"#/$defs/Node\" is recursive, which Gemini tool schemas can't express"
-                        .to_string()
-                )
+                failure,
+                ProviderError::RequestFailed(format!("tool \"channel_list\": {error}"))
             );
         }
 

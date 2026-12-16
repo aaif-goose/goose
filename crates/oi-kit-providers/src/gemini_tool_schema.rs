@@ -6,10 +6,11 @@
 //! and `"type"` lists. This keeps the fields of Gemini's `Schema`, inlines local
 //! `$ref`s, merges `allOf`, turns `oneOf` into `anyOf`, a string `const` into a
 //! one-value `enum`, and type lists into `nullable`/`anyOf`. A schema it can't
-//! express (a missing, non-local or recursive `$ref`, one past the limits, or
-//! `allOf` entries that conflict) is an error naming the tool, so the request
-//! fails before it is sent.
+//! express (a missing, non-local or recursive `$ref`, one inside an embedded
+//! schema resource, one past the limits, or `allOf` entries that conflict) is
+//! an error naming the tool, so the request fails before it is sent.
 
+use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Map, Value};
 
 /// How many `$ref`s may be expanded inside one another.
@@ -49,8 +50,21 @@ const ANNOTATION_KEYS: [&str; 5] = ["title", "description", "default", "example"
 /// Keys that only apply to arrays, moved onto the array branch of a type list.
 const ARRAY_KEYS: [&str; 3] = ["items", "minItems", "maxItems"];
 
+/// Keys whose values are data, not schemas.
+const DATA_KEYS: [&str; 5] = ["enum", "const", "default", "example", "examples"];
+
+/// Keys whose values map names to schemas.
+const SCHEMA_MAPS: [&str; 5] = [
+    "properties",
+    "$defs",
+    "definitions",
+    "patternProperties",
+    "dependentSchemas",
+];
+
 /// Rewrites one tool's parameter schema for Gemini.
-pub fn sanitize(schema: &Value) -> Result<Value, String> {
+pub fn sanitize(schema: &Value) -> Result<Value> {
+    reject_embedded_refs(schema, false, true)?;
     Cleaner {
         root: schema,
         stack: Vec::new(),
@@ -60,7 +74,7 @@ pub fn sanitize(schema: &Value) -> Result<Value, String> {
 }
 
 /// Rewrites every `tools[].function.parameters` in an OpenAI chat request.
-pub fn sanitize_chat_tools(payload: &mut Value) -> Result<(), String> {
+pub fn sanitize_chat_tools(payload: &mut Value) -> Result<()> {
     let Some(tools) = payload.get_mut("tools").and_then(Value::as_array_mut) else {
         return Ok(());
     };
@@ -75,10 +89,67 @@ pub fn sanitize_chat_tools(payload: &mut Value) -> Result<(), String> {
             .to_string();
         if let Some(parameters) = function.get_mut("parameters") {
             *parameters =
-                sanitize(parameters).map_err(|error| format!("tool \"{name}\": {error}"))?;
+                sanitize(parameters).map_err(|error| anyhow!("tool \"{name}\": {error}"))?;
         }
     }
     Ok(())
+}
+
+/// Fails on a `$ref` inside an embedded schema resource (a non-root `$id` or
+/// `$schema`): its local refs resolve against that resource, not the tool's
+/// root, so inlining them from the root could pick the wrong schema.
+fn reject_embedded_refs(schema: &Value, in_resource: bool, is_root: bool) -> Result<()> {
+    let object = match schema {
+        Value::Object(object) => object,
+        Value::Array(items) => {
+            return items
+                .iter()
+                .try_for_each(|item| reject_embedded_refs(item, in_resource, false));
+        }
+        _ => return Ok(()),
+    };
+    let in_resource = in_resource
+        || (!is_root
+            && ["$id", "$schema"]
+                .iter()
+                .any(|key| object.get(*key).is_some_and(Value::is_string)));
+    if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
+        if in_resource {
+            bail!("$ref \"{reference}\" is inside an embedded schema resource ($id or $schema), which Gemini tool schemas can't express");
+        }
+    }
+    for (key, value) in object {
+        match value {
+            Value::Object(map) if SCHEMA_MAPS.contains(&key.as_str()) => {
+                for schema in map.values() {
+                    reject_embedded_refs(schema, in_resource, false)?;
+                }
+            }
+            _ if DATA_KEYS.contains(&key.as_str()) => {}
+            _ => reject_embedded_refs(value, in_resource, false)?,
+        }
+    }
+    Ok(())
+}
+
+/// Decodes the `%XX` escapes of a `$ref` fragment; `None` when one is malformed.
+fn percent_decode(text: &str) -> Option<String> {
+    let digit = |byte: &u8| (*byte as char).to_digit(16);
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let [first, tail @ ..] = rest {
+        rest = tail;
+        if *first != b'%' {
+            bytes.push(*first);
+            continue;
+        }
+        let [high, low, tail @ ..] = rest else {
+            return None;
+        };
+        bytes.push((digit(high)? * 16 + digit(low)?) as u8);
+        rest = tail;
+    }
+    String::from_utf8(bytes).ok()
 }
 
 fn without(object: &Map<String, Value>, dropped: &[&str]) -> Map<String, Value> {
@@ -125,7 +196,7 @@ fn merge_ref_siblings(base: &mut Map<String, Value>, siblings: Map<String, Value
 }
 
 /// Folds one cleaned `allOf` entry into the schema, failing when they disagree.
-fn merge_all_of(base: &mut Map<String, Value>, entry: Map<String, Value>) -> Result<(), String> {
+fn merge_all_of(base: &mut Map<String, Value>, entry: Map<String, Value>) -> Result<()> {
     for (key, value) in entry {
         let Some(existing) = base.get_mut(&key) else {
             base.insert(key, value);
@@ -167,8 +238,8 @@ fn merge_all_of(base: &mut Map<String, Value>, entry: Map<String, Value>) -> Res
     Ok(())
 }
 
-fn all_of_conflict(key: &str) -> String {
-    format!("allOf entries conflict on \"{key}\", which Gemini tool schemas can't express")
+fn all_of_conflict(key: &str) -> anyhow::Error {
+    anyhow!("allOf entries conflict on \"{key}\", which Gemini tool schemas can't express")
 }
 
 /// Splits `"type": [A, B, ...]` into `anyOf` branches, each still to be cleaned.
@@ -213,44 +284,34 @@ struct Cleaner<'a> {
 }
 
 impl<'a> Cleaner<'a> {
-    fn resolve(&self, reference: &str) -> Result<&'a Value, String> {
-        let Some(pointer) = reference.strip_prefix('#') else {
-            return Err(format!(
-                "$ref \"{reference}\" is not a local reference, which Gemini tool schemas can't express"
-            ));
+    /// Finds a local `$ref`'s target and its decoded JSON Pointer.
+    fn resolve(&self, reference: &str) -> Result<(String, &'a Value)> {
+        let Some(fragment) = reference.strip_prefix('#') else {
+            bail!("$ref \"{reference}\" is not a local reference, which Gemini tool schemas can't express");
         };
-        if pointer.is_empty() {
-            return Ok(self.root);
-        }
-        self.root
-            .pointer(pointer)
-            .ok_or_else(|| format!("$ref \"{reference}\" doesn't resolve in the schema"))
+        percent_decode(fragment)
+            .and_then(|pointer| Some((pointer.clone(), self.root.pointer(&pointer)?)))
+            .ok_or_else(|| anyhow!("$ref \"{reference}\" doesn't resolve in the schema"))
     }
 
-    fn inline(&mut self, reference: &str) -> Result<Value, String> {
-        if self.stack.iter().any(|seen| seen == reference) {
-            return Err(format!(
-                "$ref \"{reference}\" is recursive, which Gemini tool schemas can't express"
-            ));
+    fn inline(&mut self, reference: &str) -> Result<Value> {
+        let (pointer, target) = self.resolve(reference)?;
+        if self.stack.contains(&pointer) {
+            bail!("$ref \"{reference}\" is recursive, which Gemini tool schemas can't express");
         }
         if self.stack.len() >= MAX_REF_DEPTH {
-            return Err(format!(
-                "$ref \"{reference}\" nests more than {MAX_REF_DEPTH} references deep"
-            ));
+            bail!("$ref \"{reference}\" nests more than {MAX_REF_DEPTH} references deep");
         }
-        let target = self.resolve(reference)?;
-        self.stack.push(reference.to_string());
+        self.stack.push(pointer);
         let resolved = self.clean(target);
         self.stack.pop();
         resolved
     }
 
-    fn clean(&mut self, schema: &Value) -> Result<Value, String> {
+    fn clean(&mut self, schema: &Value) -> Result<Value> {
         self.nodes += 1;
         if self.nodes > MAX_EXPANDED_NODES {
-            return Err(format!(
-                "parameters expand to more than {MAX_EXPANDED_NODES} schema nodes after inlining $refs"
-            ));
+            bail!("parameters expand to more than {MAX_EXPANDED_NODES} schema nodes after inlining $refs");
         }
         let Some(object) = schema.as_object() else {
             // `true`/`false` schemas have no Gemini form; accept anything.
@@ -300,7 +361,7 @@ impl<'a> Cleaner<'a> {
                         properties
                             .iter()
                             .map(|(name, property)| Ok((name.clone(), self.clean(property)?)))
-                            .collect::<Result<_, String>>()?,
+                            .collect::<Result<_>>()?,
                     ),
                     None => continue,
                 },
@@ -312,7 +373,7 @@ impl<'a> Cleaner<'a> {
                         options
                             .iter()
                             .map(|option| self.clean(option))
-                            .collect::<Result<_, String>>()?,
+                            .collect::<Result<_>>()?,
                     ),
                     None => continue,
                 },
@@ -447,9 +508,74 @@ mod tests {
         json!({"type": "object", "properties": {"a": {"$ref": "https://example.com/a.json"}}}),
         "$ref \"https://example.com/a.json\" is not a local reference" ; "not local"
     )]
+    #[test_case::test_case(
+        json!({"type": "object", "properties": {"a": {"$ref": "#/$defs/%zz"}}, "$defs": {"%zz": {}}}),
+        "$ref \"#/$defs/%zz\" doesn't resolve" ; "bad percent escape"
+    )]
+    #[test_case::test_case(
+        json!({
+            "type": "object",
+            "$defs": {"Mode": {"type": "string", "enum": ["fast", "slow"]}},
+            "properties": {
+                "mode": {"$ref": "#/$defs/Mode"},
+                "embedded": {
+                    "$id": "https://example.com/embedded",
+                    "$defs": {"Mode": {"type": "string", "enum": ["other"]}},
+                    "properties": {"inner": {"$ref": "#/$defs/Mode"}}
+                }
+            }
+        }),
+        "$ref \"#/$defs/Mode\" is inside an embedded schema resource" ; "embedded id"
+    )]
+    #[test_case::test_case(
+        json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {"a": {"$ref": "#/$defs/A"}},
+            "$defs": {"A": {"$schema": "http://json-schema.org/draft-07/schema#", "items": {"$ref": "#"}}}
+        }),
+        "$ref \"#\" is inside an embedded schema resource" ; "embedded schema"
+    )]
     fn rejects_refs_it_cannot_inline(schema: Value, error: &str) {
-        let message = sanitize(&schema).unwrap_err();
+        let message = sanitize(&schema).unwrap_err().to_string();
         assert!(message.starts_with(error), "{message}");
+    }
+
+    #[test]
+    fn decodes_percent_escapes_in_refs() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "mode": {"$ref": "#/$defs/Mode%20Name"},
+                "path": {"$ref": "#/$defs/a~1b%25"}
+            },
+            "$defs": {
+                "Mode Name": {"type": "string", "enum": ["fast"]},
+                "a/b%": {"type": "integer"}
+            }
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({
+                "type": "object",
+                "properties": {
+                    "mode": {"type": "string", "enum": ["fast"]},
+                    "path": {"type": "integer"}
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn keeps_embedded_resources_without_refs() {
+        let schema = json!({
+            "type": "object",
+            "properties": {"inner": {"$id": "https://example.com/inner", "type": "string", "default": {"$ref": "#"}}}
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({"type": "object", "properties": {"inner": {"type": "string", "default": {"$ref": "#"}}}})
+        );
     }
 
     #[test]
@@ -462,7 +588,7 @@ mod tests {
             })
             .collect();
         let mut schema = json!({"$ref": "#/$defs/L0", "$defs": defs});
-        let message = sanitize(&schema).unwrap_err();
+        let message = sanitize(&schema).unwrap_err().to_string();
         assert!(
             message.contains(&format!("nests more than {MAX_REF_DEPTH}")),
             "{message}"
@@ -485,7 +611,7 @@ mod tests {
             "properties": wide,
             "$defs": {"Wide": {"type": "object", "properties": leaves}}
         });
-        let message = sanitize(&schema).unwrap_err();
+        let message = sanitize(&schema).unwrap_err().to_string();
         assert!(
             message.contains(&format!("more than {MAX_EXPANDED_NODES} schema nodes")),
             "{message}"
@@ -652,7 +778,7 @@ mod tests {
         "allOf entries conflict on \"anyOf\"" ; "two anyOf"
     )]
     fn rejects_all_of_entries_that_conflict(schema: Value, error: &str) {
-        let message = sanitize(&schema).unwrap_err();
+        let message = sanitize(&schema).unwrap_err().to_string();
         assert!(message.starts_with(error), "{message}");
     }
 
@@ -721,7 +847,7 @@ mod tests {
             ]
         });
         assert_eq!(
-            sanitize_chat_tools(&mut payload).unwrap_err(),
+            sanitize_chat_tools(&mut payload).unwrap_err().to_string(),
             "tool \"tree\": $ref \"#\" is recursive, which Gemini tool schemas can't express"
         );
     }
