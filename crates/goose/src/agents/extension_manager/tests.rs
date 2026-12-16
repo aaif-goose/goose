@@ -249,6 +249,7 @@ impl McpClientTrait for PagedClient {
         Ok(ListResourcesResult {
             resources: vec![Resource::new(format!("resource://{name}"), name)],
             next_cursor,
+            meta: Some(MetaObject(object!({ "page": name }))),
             ..Default::default()
         })
     }
@@ -1622,6 +1623,14 @@ async fn assert_lists_both_pages(client: PagedClient) {
         text,
         "paged - first, uri: (resource://first)\npaged - second, uri: (resource://second)"
     );
+
+    let full = lease
+        .list_resources_result_from_extension("paged", CancellationToken::default())
+        .await
+        .unwrap();
+    assert_eq!(full.resources.len(), 2);
+    assert_eq!(full.next_cursor, None);
+    assert_eq!(full.meta, Some(MetaObject(object!({ "page": "first" }))));
 
     let prompts = lease.mcp.list_prompts(CancellationToken::default()).await;
     let names: Vec<_> = prompts["paged"].iter().map(|p| p.name.as_str()).collect();

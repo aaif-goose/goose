@@ -422,6 +422,7 @@ impl<C: ExtensionSpec> ExtensionLease<C> {
             {
                 Ok(listed) => ui_resources.extend(
                     listed
+                        .resources
                         .into_iter()
                         .filter(|resource| resource.uri.starts_with("ui://"))
                         .map(|resource| (extension.key.clone(), resource)),
@@ -440,10 +441,6 @@ impl<C: ExtensionSpec> ExtensionLease<C> {
         let client = self.client(extension_name).await?;
         list_all_resources(client.as_ref(), &self.scope_id, cancellation_token)
             .await
-            .map(|resources| ListResourcesResult {
-                resources,
-                ..Default::default()
-            })
             .map_err(|error| {
                 ErrorData::new(
                     ErrorCode::INTERNAL_ERROR,
@@ -769,25 +766,25 @@ async fn list_all_resources(
     client: &dyn McpClientTrait,
     scope_id: &str,
     cancellation_token: CancellationToken,
-) -> Result<Vec<Resource>, ServiceError> {
-    let mut resources = Vec::new();
-    let mut cursor = None;
+) -> Result<ListResourcesResult, ServiceError> {
+    // Keep the first page's result (and its `_meta`), append the later pages' resources.
+    let mut listed = client
+        .list_resources(scope_id, None, cancellation_token.clone())
+        .await?;
+    let mut cursor = listed.next_cursor.take();
     let mut seen_cursors = HashSet::new();
-    loop {
-        let page = client
-            .list_resources(scope_id, cursor, cancellation_token.clone())
-            .await?;
-        resources.extend(page.resources);
-        cursor = page.next_cursor;
-        match &cursor {
-            None => return Ok(resources),
-            Some(next) if !seen_cursors.insert(next.clone()) => {
-                warn!(cursor = %next, "MCP server repeated a resources/list cursor; stopping pagination");
-                return Ok(resources);
-            }
-            Some(_) => {}
+    while let Some(next) = cursor {
+        if !seen_cursors.insert(next.clone()) {
+            warn!(cursor = %next, "MCP server repeated a resources/list cursor; stopping pagination");
+            break;
         }
+        let page = client
+            .list_resources(scope_id, Some(next), cancellation_token.clone())
+            .await?;
+        listed.resources.extend(page.resources);
+        cursor = page.next_cursor;
     }
+    Ok(listed)
 }
 
 async fn list_all_prompts(
