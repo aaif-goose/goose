@@ -1,4 +1,4 @@
-use crate::api_client::{ApiClient, AuthMethod};
+use crate::api_client::{ApiClient, AuthMethod, DEFAULT_PROVIDER_TIMEOUT_SECS};
 use crate::base::MessageStream;
 use crate::conversation::message::Message;
 use crate::errors::ProviderError;
@@ -6,7 +6,10 @@ use crate::openai_compatible::handle_status;
 use crate::retry::ProviderRetry;
 
 use crate::base::{known_models_from_registry, ConfigKey, Provider, ProviderMetadata};
-use crate::formats::google::{create_request_with_thinking_budget, response_to_streaming_message};
+use crate::formats::google::{
+    create_request_with_thinking_budget, normalize_service_tier, response_to_streaming_message,
+    SERVICE_TIER_KEY,
+};
 use crate::model::ModelConfig;
 use crate::request_log::{start_log, LoggerHandleExt};
 use anyhow::Result;
@@ -17,6 +20,7 @@ use rmcp::model::Tool;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::io;
+use std::time::Duration;
 use tokio::pin;
 use tokio_stream::StreamExt;
 use tokio_util::codec::{FramedRead, LinesCodec};
@@ -64,6 +68,11 @@ impl GoogleProvider {
         })
     }
 
+    pub fn with_timeout(mut self, timeout: Duration) -> Result<Self> {
+        self.api_client = self.api_client.with_timeout(timeout)?;
+        Ok(self)
+    }
+
     async fn post_stream(
         &self,
         model_config: &ModelConfig,
@@ -96,6 +105,14 @@ impl crate::base::ProviderDescriptor for GoogleProvider {
             vec![
                 ConfigKey::new("GOOGLE_API_KEY", true, true, None, true),
                 ConfigKey::new("GOOGLE_HOST", false, false, Some(GOOGLE_API_HOST), false),
+                ConfigKey::new("GOOGLE_SERVICE_TIER", false, false, None, false),
+                ConfigKey::new(
+                    "GOOGLE_TIMEOUT",
+                    false,
+                    false,
+                    Some(&DEFAULT_PROVIDER_TIMEOUT_SECS.to_string()),
+                    false,
+                ),
             ],
         )
         .with_setup_steps(vec![
@@ -176,20 +193,29 @@ impl Provider for GoogleProvider {
                 let _ = log.error(e);
             })?;
 
+        let header_tier = response
+            .headers()
+            .get("x-gemini-service-tier")
+            .and_then(|v| v.to_str().ok())
+            .and_then(normalize_service_tier);
         let stream = response.bytes_stream().map_err(io::Error::other);
 
         Ok(Box::pin(try_stream! {
             let stream_reader = StreamReader::new(stream);
             let framed = FramedRead::new(stream_reader, LinesCodec::new())
                 .map_err(anyhow::Error::from);
-
             let message_stream = response_to_streaming_message(framed);
             pin!(message_stream);
             while let Some(message) = message_stream.next().await {
-                let (message, usage) = message.map_err(|e| {
+                let (message, mut usage) = message.map_err(|e| {
                     e.downcast::<ProviderError>()
                         .unwrap_or_else(ProviderError::stream_decode_error)
                 })?;
+                if let (Some(usage), Some(tier)) = (usage.as_mut(), header_tier.as_ref()) {
+                    let map = usage.additional_data.get_or_insert_with(serde_json::Map::new);
+                    map.entry(SERVICE_TIER_KEY.to_string())
+                        .or_insert_with(|| Value::String(tier.clone()));
+                }
                 if message.is_some() || usage.is_some() {
                     log.write(&message, usage.as_ref().map(|f| f.usage).as_ref())?;
                 }
@@ -220,5 +246,33 @@ mod tests {
             .find(|model| model.name == "gemini-2.5-pro")
             .unwrap();
         assert_eq!(pro.context_limit, Some(1_048_576));
+        assert!(metadata
+            .config_keys
+            .iter()
+            .any(|key| key.name == "GOOGLE_SERVICE_TIER" && !key.required));
+        assert!(metadata
+            .config_keys
+            .iter()
+            .any(|key| key.name == "GOOGLE_TIMEOUT"
+                && !key.required
+                && key.default.as_deref() == Some("600")));
+    }
+
+    #[test]
+    fn with_timeout_updates_underlying_api_client() {
+        let provider = GoogleProvider::new(
+            GOOGLE_API_HOST.to_string(),
+            "test-key".to_string(),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            provider.api_client.timeout(),
+            Duration::from_secs(DEFAULT_PROVIDER_TIMEOUT_SECS)
+        );
+        let provider = provider.with_timeout(Duration::from_secs(900)).unwrap();
+        assert_eq!(provider.api_client.timeout(), Duration::from_secs(900));
     }
 }

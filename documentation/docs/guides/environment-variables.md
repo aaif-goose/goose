@@ -47,6 +47,9 @@ These variables are needed when using custom endpoints, enterprise deployments, 
 | `GOOSE_PROVIDER__HOST` | Custom API endpoint for the provider | URL (e.g., "https://api.openai.com") | Provider-specific default |
 | `GOOSE_PROVIDER__API_KEY` | Authentication key for the provider | API key string | None |
 | `GEMINI3_THINKING_LEVEL` | Sets the [thinking level](/docs/getting-started/providers#gemini-3-thinking-levels) for Gemini 3 models globally | `low`, `high` | `low` |
+| `GOOGLE_SERVICE_TIER` | Service tier sent as `serviceTier` on native Gemini (`google`) requests | `flex`, `standard`, `priority` | Unset |
+| `GOOGLE_TIMEOUT` | Request timeout in seconds for native Gemini (`google`) requests | Positive integer (e.g., `900` for flex) | `600` |
+| `OPENAI_SERVICE_TIER` | Service tier sent as `service_tier` on native OpenAI (`openai`) requests | `auto`, `default`, `flex`, `priority` | Unset |
 
 **Examples**
 
