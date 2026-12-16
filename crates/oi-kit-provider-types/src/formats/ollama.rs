@@ -1342,7 +1342,10 @@ data: [DONE]"#;
             })
             .collect();
         assert_eq!(text_case1, "I'll run it. Now.\n");
-        assert_eq!(commands_case1, vec![("developer__shell".to_string(), json!("ls"))]);
+        assert_eq!(
+            commands_case1,
+            vec![("developer__shell".to_string(), json!("ls"))]
+        );
 
         let chunks_case2 = [
             "I'll",
@@ -1385,7 +1388,10 @@ data: [DONE]"#;
             })
             .collect();
         assert_eq!(text_case2, "I'll run it.");
-        assert_eq!(commands_case2, vec![("developer__shell".to_string(), json!("ls"))]);
+        assert_eq!(
+            commands_case2,
+            vec![("developer__shell".to_string(), json!("ls"))]
+        );
     }
 
     #[tokio::test]
@@ -1435,7 +1441,10 @@ data: [DONE]"#;
             })
             .collect();
         assert_eq!(split_text, "Running ");
-        assert_eq!(split_calls, vec![("developer__shell".to_string(), json!("pwd"))]);
+        assert_eq!(
+            split_calls,
+            vec![("developer__shell".to_string(), json!("pwd"))]
+        );
 
         let false_alarm_lines: Vec<anyhow::Result<String>> = ["Use <fun", "ny syntax"]
             .iter()
@@ -1477,13 +1486,12 @@ data: [DONE]"#;
             Ok(format!("data: {usage_frame}")),
             Ok("data: [DONE]".to_string()),
         ];
-        let eof_items: Vec<_> =
-            response_to_streaming_message_ollama(tokio_stream::iter(eof_lines))
-                .collect::<Vec<_>>()
-                .await
-                .into_iter()
-                .collect::<anyhow::Result<_>>()
-                .unwrap();
+        let eof_items: Vec<_> = response_to_streaming_message_ollama(tokio_stream::iter(eof_lines))
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .collect::<anyhow::Result<_>>()
+            .unwrap();
 
         let eof_text: String = eof_items
             .iter()
