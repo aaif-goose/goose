@@ -3,20 +3,22 @@
 //! Gateways that translate OpenAI-style tools into Gemini `function_declarations`
 //! send each tool's `parameters` as a Gemini `Schema`, which rejects JSON Schema
 //! keys it doesn't know (`$schema`, `$ref`/`$defs`, `uniqueItems`, `examples`, ...)
-//! and `"type"` lists. This keeps the keys Gemini accepts, inlines local `$ref`s,
-//! and turns type lists into `nullable`/`anyOf`. A `$ref` that can't be inlined
-//! (missing, not local, recursive, or past the limits) is an error naming the
-//! tool, so the request fails before it is sent.
+//! and `"type"` lists. This keeps the fields of Gemini's `Schema`, inlines local
+//! `$ref`s, merges `allOf`, turns `oneOf` into `anyOf`, a string `const` into a
+//! one-value `enum`, and type lists into `nullable`/`anyOf`. A schema it can't
+//! express (a missing, non-local or recursive `$ref`, one past the limits, or
+//! `allOf` entries that conflict) is an error naming the tool, so the request
+//! fails before it is sent.
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 /// How many `$ref`s may be expanded inside one another.
 const MAX_REF_DEPTH: usize = 32;
 /// How many schema nodes one tool's parameters may expand to.
 const MAX_EXPANDED_NODES: usize = 10_000;
 
-/// Keys the Gemini `Schema` accepts (or the gateway translates).
-const KEPT_KEYS: [&str; 27] = [
+/// Fields of Gemini's `Schema`.
+const KEPT_KEYS: [&str; 22] = [
     "type",
     "format",
     "title",
@@ -34,17 +36,18 @@ const KEPT_KEYS: [&str; 27] = [
     "pattern",
     "example",
     "anyOf",
-    "oneOf",
-    "allOf",
-    "not",
     "propertyOrdering",
     "default",
     "items",
     "minimum",
     "maximum",
-    "additionalProperties",
-    "const",
 ];
+
+/// Keys that describe a value without constraining it.
+const ANNOTATION_KEYS: [&str; 5] = ["title", "description", "default", "example", "nullable"];
+
+/// Keys that only apply to arrays, moved onto the array branch of a type list.
+const ARRAY_KEYS: [&str; 3] = ["items", "minItems", "maxItems"];
 
 /// Rewrites one tool's parameter schema for Gemini.
 pub fn sanitize(schema: &Value) -> Result<Value, String> {
@@ -76,6 +79,131 @@ pub fn sanitize_chat_tools(payload: &mut Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn without(object: &Map<String, Value>, dropped: &[&str]) -> Map<String, Value> {
+    object
+        .iter()
+        .filter(|(key, _)| !dropped.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+fn add_required(required: &mut Vec<Value>, more: Vec<Value>) {
+    for name in more {
+        if !required.contains(&name) {
+            required.push(name);
+        }
+    }
+}
+
+fn is_open(schema: &Value) -> bool {
+    schema.as_object().is_some_and(Map::is_empty)
+}
+
+/// Applies a `$ref`'s sibling keywords to the inlined schema. `properties` and
+/// `required` are combined (the OpenAI formatter adds empty ones next to a root
+/// `$ref`), annotations override, and other keys keep the referenced value.
+fn merge_ref_siblings(base: &mut Map<String, Value>, siblings: Map<String, Value>) {
+    for (key, value) in siblings {
+        match (base.get_mut(&key), value) {
+            (Some(Value::Object(properties)), Value::Object(more)) if key == "properties" => {
+                properties.extend(more);
+            }
+            (Some(Value::Array(required)), Value::Array(more)) if key == "required" => {
+                add_required(required, more);
+            }
+            (Some(_), value) if ANNOTATION_KEYS.contains(&key.as_str()) => {
+                base.insert(key, value);
+            }
+            (Some(_), _) => {}
+            (None, value) => {
+                base.insert(key, value);
+            }
+        }
+    }
+}
+
+/// Folds one cleaned `allOf` entry into the schema, failing when they disagree.
+fn merge_all_of(base: &mut Map<String, Value>, entry: Map<String, Value>) -> Result<(), String> {
+    for (key, value) in entry {
+        let Some(existing) = base.get_mut(&key) else {
+            base.insert(key, value);
+            continue;
+        };
+        if *existing == value || ANNOTATION_KEYS.contains(&key.as_str()) || is_open(&value) {
+            continue;
+        }
+        if is_open(existing) {
+            *existing = value;
+            continue;
+        }
+        match (key.as_str(), existing, value) {
+            ("properties", Value::Object(properties), Value::Object(more)) => {
+                for (name, schema) in more {
+                    match properties.get_mut(&name) {
+                        None => {
+                            properties.insert(name, schema);
+                        }
+                        Some(Value::Object(current)) if schema.is_object() => {
+                            if let Value::Object(schema) = schema {
+                                merge_all_of(current, schema)?;
+                            }
+                        }
+                        Some(current) if *current == schema => {}
+                        Some(_) => return Err(all_of_conflict(&format!("properties.{name}"))),
+                    }
+                }
+            }
+            ("required", Value::Array(required), Value::Array(more)) => {
+                add_required(required, more);
+            }
+            ("items", Value::Object(current), Value::Object(more)) => {
+                merge_all_of(current, more)?;
+            }
+            (key, _, _) => return Err(all_of_conflict(key)),
+        }
+    }
+    Ok(())
+}
+
+fn all_of_conflict(key: &str) -> String {
+    format!("allOf entries conflict on \"{key}\", which Gemini tool schemas can't express")
+}
+
+/// Splits `"type": [A, B, ...]` into `anyOf` branches, each still to be cleaned.
+fn split_type_list(object: &Map<String, Value>) -> Option<Value> {
+    let types = object.get("type")?.as_array()?;
+    let named: Vec<&Value> = types
+        .iter()
+        .filter(|kind| kind.as_str() != Some("null"))
+        .collect();
+    if named.len() < 2 || object.contains_key("anyOf") || object.contains_key("oneOf") {
+        return None;
+    }
+    let mut dropped = vec!["type"];
+    dropped.extend(ARRAY_KEYS);
+    let mut parent = without(object, &dropped);
+    let options = named
+        .iter()
+        .map(|kind| {
+            let mut option = Map::new();
+            option.insert("type".to_string(), (*kind).clone());
+            if kind.as_str() == Some("array") {
+                for key in ARRAY_KEYS {
+                    if let Some(value) = object.get(key) {
+                        option.insert(key.to_string(), value.clone());
+                    }
+                }
+            }
+            Value::Object(option)
+        })
+        .collect();
+    if named.len() < types.len() {
+        parent.insert("nullable".to_string(), Value::Bool(true));
+    }
+    parent.insert("anyOf".to_string(), Value::Array(options));
+    Some(Value::Object(parent))
 }
 
 struct Cleaner<'a> {
@@ -135,25 +263,38 @@ impl<'a> Cleaner<'a> {
 
         if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
             let mut out = self.inline(reference)?;
-            let siblings: Map<String, Value> = object
-                .iter()
-                .filter(|(key, _)| key.as_str() != "$ref")
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect();
-            if let (Value::Object(base), Value::Object(extra)) =
-                (&mut out, self.clean(&Value::Object(siblings))?)
-            {
-                base.extend(extra);
+            let siblings = self.clean(&Value::Object(without(object, &["$ref"])))?;
+            if let (Value::Object(base), Value::Object(siblings)) = (&mut out, siblings) {
+                merge_ref_siblings(base, siblings);
             }
             return Ok(out);
         }
 
+        if let Some(entries) = object.get("allOf").and_then(Value::as_array) {
+            let mut out = self.clean(&Value::Object(without(object, &["allOf"])))?;
+            for entry in entries {
+                if let (Value::Object(base), Value::Object(entry)) = (&mut out, self.clean(entry)?)
+                {
+                    merge_all_of(base, entry)?;
+                }
+            }
+            return Ok(out);
+        }
+
+        if let Some(split) = split_type_list(object) {
+            return self.clean(&split);
+        }
+
         let mut out = Map::new();
         for (key, value) in object {
-            if !KEPT_KEYS.contains(&key.as_str()) {
-                continue;
-            }
-            let cleaned = match key.as_str() {
+            // `oneOf` becomes `anyOf`; next to an `anyOf` it is dropped.
+            let key = match key.as_str() {
+                "oneOf" if object.contains_key("anyOf") => continue,
+                "oneOf" => "anyOf",
+                key if KEPT_KEYS.contains(&key) => key,
+                _ => continue,
+            };
+            let cleaned = match key {
                 "properties" => match value.as_object() {
                     Some(properties) => Value::Object(
                         properties
@@ -163,9 +304,10 @@ impl<'a> Cleaner<'a> {
                     ),
                     None => continue,
                 },
-                "additionalProperties" if value.is_boolean() => value.clone(),
-                "items" | "not" | "additionalProperties" => self.clean(value)?,
-                "anyOf" | "oneOf" | "allOf" => match value.as_array() {
+                // Tuple form (draft-07): Gemini has no per-position items.
+                "items" if value.is_array() => Value::Object(Map::new()),
+                "items" => self.clean(value)?,
+                "anyOf" => match value.as_array() {
                     Some(options) => Value::Array(
                         options
                             .iter()
@@ -176,7 +318,11 @@ impl<'a> Cleaner<'a> {
                 },
                 _ => value.clone(),
             };
-            out.insert(key.clone(), cleaned);
+            out.insert(key.to_string(), cleaned);
+        }
+
+        if let Some(constant) = object.get("const").and_then(Value::as_str) {
+            out.insert("enum".to_string(), json!([constant]));
         }
 
         if let Some(Value::Array(types)) = out.get("type").cloned() {
@@ -195,19 +341,9 @@ impl<'a> Cleaner<'a> {
                 [only] => {
                     out.insert("type".to_string(), only.clone());
                 }
+                // Several types next to an `anyOf`: leave the choice to the `anyOf`.
                 _ => {
                     out.remove("type");
-                    if !out.contains_key("anyOf") {
-                        let options = named
-                            .into_iter()
-                            .map(|kind| {
-                                let mut option = Map::new();
-                                option.insert("type".to_string(), kind);
-                                Value::Object(option)
-                            })
-                            .collect();
-                        out.insert("anyOf".to_string(), Value::Array(options));
-                    }
                 }
             }
         }
@@ -265,7 +401,7 @@ mod tests {
                     "types": {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}, "minItems": 1},
                     "n": {"type": "integer", "format": "uint32", "minimum": 0},
                     "s": {"type": "string"},
-                    "m": {"type": "object", "additionalProperties": false}
+                    "m": {"type": "object"}
                 },
                 "required": ["types"]
             })
@@ -380,6 +516,156 @@ mod tests {
     }
 
     #[test]
+    fn keeps_ref_fields_when_merging_siblings() {
+        let schema = json!({
+            "type": "object",
+            "$ref": "#/$defs/Args",
+            "$defs": {
+                "Args": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
+            },
+            "properties": {},
+            "required": []
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]})
+        );
+
+        let schema = json!({
+            "$ref": "#/$defs/Args",
+            "$defs": {
+                "Args": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
+            },
+            "properties": {"mode": {"type": "string", "$comment": "c"}},
+            "required": ["mode", "path"]
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({
+                "type": "object",
+                "properties": {"path": {"type": "string"}, "mode": {"type": "string"}},
+                "required": ["path", "mode"]
+            })
+        );
+    }
+
+    #[test]
+    fn gives_array_branches_of_type_lists_their_items() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "one": {"type": ["string", "array"], "items": {"type": "integer", "$comment": "c"}, "minItems": 1},
+                "bare": {"type": ["array", "string", "null"]}
+            }
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({
+                "type": "object",
+                "properties": {
+                    "one": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "integer"}, "minItems": 1}]},
+                    "bare": {"anyOf": [{"type": "array", "items": {}}, {"type": "string"}], "nullable": true}
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn keeps_referenced_items_over_filled_sibling_items() {
+        let schema = json!({
+            "$ref": "#/$defs/List",
+            "type": "array",
+            "description": "outer",
+            "$defs": {"List": {"type": "array", "items": {"type": "string"}, "description": "inner"}}
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({"type": "array", "items": {"type": "string"}, "description": "outer"})
+        );
+    }
+
+    #[test]
+    fn converts_keywords_gemini_lacks() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "one": {"oneOf": [{"type": "string"}, {"type": "array"}]},
+                "both": {"anyOf": [{"type": "string"}], "oneOf": [{"type": "integer"}]},
+                "fixed": {"type": "string", "const": "x"},
+                "fixed_n": {"type": "integer", "const": 3},
+                "neg": {"type": "string", "not": {"enum": ["a"]}},
+                "open": {"type": "object", "additionalProperties": {"type": "string"}}
+            }
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({
+                "type": "object",
+                "properties": {
+                    "one": {"anyOf": [{"type": "string"}, {"type": "array", "items": {}}]},
+                    "both": {"anyOf": [{"type": "string"}]},
+                    "fixed": {"type": "string", "enum": ["x"]},
+                    "fixed_n": {"type": "integer"},
+                    "neg": {"type": "string"},
+                    "open": {"type": "object"}
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn merges_all_of_entries() {
+        let schema = json!({
+            "type": "object",
+            "description": "outer",
+            "allOf": [
+                {"$ref": "#/$defs/Base"},
+                {"properties": {"b": {"type": "integer", "minimum": 0}, "a": {"description": "a"}}, "required": ["b"]},
+                {"type": "object", "description": "ignored"}
+            ],
+            "$defs": {"Base": {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"]}}
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({
+                "type": "object",
+                "description": "outer",
+                "properties": {"a": {"type": "string", "description": "a"}, "b": {"type": "integer", "minimum": 0}},
+                "required": ["a", "b"]
+            })
+        );
+    }
+
+    #[test_case::test_case(
+        json!({"allOf": [{"type": "string"}, {"type": "integer"}]}),
+        "allOf entries conflict on \"type\"" ; "types"
+    )]
+    #[test_case::test_case(
+        json!({"type": "object", "allOf": [
+            {"properties": {"a": {"type": "string"}}},
+            {"properties": {"a": {"type": "integer"}}}
+        ]}),
+        "allOf entries conflict on \"type\"" ; "property types"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [{"anyOf": [{"type": "string"}]}, {"anyOf": [{"type": "integer"}]}]}),
+        "allOf entries conflict on \"anyOf\"" ; "two anyOf"
+    )]
+    fn rejects_all_of_entries_that_conflict(schema: Value, error: &str) {
+        let message = sanitize(&schema).unwrap_err();
+        assert!(message.starts_with(error), "{message}");
+    }
+
+    #[test]
+    fn maps_tuple_items_to_any_item() {
+        let schema = json!({"type": "array", "items": [{"type": "string"}, {"type": "integer"}]});
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({"type": "array", "items": {}})
+        );
+    }
+
+    #[test]
     fn fills_array_items_and_drops_non_string_enums() {
         let schema = json!({
             "type": "object",
@@ -400,7 +686,7 @@ mod tests {
                     "bare": {"type": "array", "items": {}},
                     "tuple": {"type": "array", "items": {}},
                     "mixed": {},
-                    "map": {"type": "object", "additionalProperties": {"type": "string"}}
+                    "map": {"type": "object"}
                 }
             })
         );

@@ -1627,6 +1627,67 @@ mod tests {
             assert_eq!(request["tools"][0]["input_schema"], schema);
         }
 
+        #[test_case::test_case(
+            json!({
+                "$ref": "#/$defs/Args",
+                "$defs": {
+                    "Args": {
+                        "type": "object",
+                        "properties": {"path": {"type": "string"}, "depth": {"type": "integer"}},
+                        "required": ["path"]
+                    }
+                }
+            }),
+            json!({
+                "type": "object",
+                "properties": {"path": {"type": "string"}, "depth": {"type": "integer"}},
+                "required": ["path"]
+            }) ; "root ref"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {"ids": {"type": ["string", "array"], "items": {"type": "string"}}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {
+                    "ids": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}
+                },
+                "required": []
+            }) ; "type list with an array"
+        )]
+        #[tokio::test]
+        async fn gemini_tool_schemas_keep_their_parameters(schema: Value, expected: Value) {
+            let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/ai-gateway/mlflow/v1/chat/completions"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_string(body)
+                        .append_header("content-type", "text/event-stream"),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            provider(server.uri())
+                .complete(
+                    &ModelConfig::new("system.ai.gemini-4-neon"),
+                    "system",
+                    &[],
+                    &[schema_test_tool(&schema)],
+                )
+                .await
+                .expect("request should succeed");
+
+            let requests = server.received_requests().await.unwrap();
+            let request: Value = serde_json::from_slice(&requests[0].body).unwrap();
+            assert_eq!(request["tools"][0]["function"]["parameters"], expected);
+        }
+
         #[tokio::test]
         async fn gemini_tool_schema_that_cannot_be_inlined_fails_before_sending() {
             let server = MockServer::start().await;
