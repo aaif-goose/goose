@@ -39,6 +39,7 @@ pub mod malware_check;
 mod operation;
 mod stdio;
 mod streamable_http;
+#[cfg(feature = "mcp-connection-test")]
 mod test_connection;
 pub mod tool_schema_normalize;
 pub mod tool_unicode_tags;
@@ -51,6 +52,7 @@ pub use host::{
 pub use lease::{CallRequest, ExtensionLease, ExtensionSet, LeaseId};
 pub use operation::{ExtensionOperation, ExtensionSource};
 pub use stdio::{docker_exec, spawn as spawn_stdio};
+#[cfg(feature = "mcp-connection-test")]
 pub use test_connection::ConnectionTestError;
 
 type McpClientBox = Arc<dyn McpClientTrait>;

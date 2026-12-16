@@ -423,15 +423,12 @@ fn test_config_extension_connection_unavailable_in_lean_build() {
     run_test(async {
         let conn = connection_test_client().await;
         let params = http_connection_test("fixture", "http://127.0.0.1:1/mcp", 1);
-        let result = send_custom(conn.cx(), TEST_CONNECTION, params)
+        let error = send_custom(conn.cx(), TEST_CONNECTION, params)
             .await
-            .unwrap();
+            .unwrap_err();
         assert_eq!(
-            result,
-            serde_json::json!({
-                "status": "failed",
-                "message": "MCP connection testing is unavailable in this build.",
-            })
+            error.code,
+            agent_client_protocol::Error::method_not_found().code
         );
     });
 }

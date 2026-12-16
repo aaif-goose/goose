@@ -7,7 +7,7 @@ use tokio::process::Command;
 #[cfg(windows)]
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "mcp-connection-test"))]
 mod probe_group;
 
 #[cfg(target_os = "linux")]
@@ -82,22 +82,18 @@ pub fn configure_subprocess(command: &mut Command) {
     configure_parent_death_signal(command);
 }
 
-pub(crate) fn spawn_mcp_subprocess(
+#[cfg(feature = "mcp-connection-test")]
+pub(crate) fn spawn_probe(
     mut command: Command,
-    probe: bool,
 ) -> io::Result<(TokioChildProcess, Option<ChildStderr>)> {
     configure_subprocess(&mut command);
+    // The probe runtime can exit before rmcp's asynchronous reap runs.
     #[cfg(not(windows))]
-    if probe {
-        // The probe runtime can exit before rmcp's asynchronous reap runs.
-        command.kill_on_drop(true);
-    }
+    command.kill_on_drop(true);
     #[cfg(unix)]
     let command = {
         let mut command = process_wrap::tokio::CommandWrap::from(command);
-        if probe {
-            command.wrap(probe_group::KillProbeGroup);
-        }
+        command.wrap(probe_group::KillProbeGroup);
         command
     };
     #[cfg(windows)]
@@ -105,12 +101,10 @@ pub(crate) fn spawn_mcp_subprocess(
         use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
 
         let mut command = CommandWrap::from(command);
-        if probe {
-            command
-                .wrap(CreationFlags(CREATE_NO_WINDOW))
-                .wrap(KillOnDrop)
-                .wrap(JobObject);
-        }
+        command
+            .wrap(CreationFlags(CREATE_NO_WINDOW))
+            .wrap(KillOnDrop)
+            .wrap(JobObject);
         command
     };
     TokioChildProcess::builder(command)
@@ -134,9 +128,12 @@ fn long_lived_spawn_sender() -> io::Result<mpsc::Sender<LongLivedSpawnRequest>> 
         std::thread::Builder::new()
             .name("goose-extension-spawner".to_owned())
             .spawn(move || {
-                while let Ok(request) = receiver.recv() {
+                while let Ok(mut request) = receiver.recv() {
                     let _runtime_guard = request.runtime.enter();
-                    let result = spawn_mcp_subprocess(request.command, false);
+                    configure_subprocess(&mut request.command);
+                    let result = TokioChildProcess::builder(request.command)
+                        .stderr(std::process::Stdio::piped())
+                        .spawn();
                     let _ = request.response.send(result);
                 }
             })
@@ -169,5 +166,11 @@ pub async fn spawn_long_lived_mcp_subprocess(
     }
 
     #[cfg(not(target_os = "linux"))]
-    spawn_mcp_subprocess(command, false)
+    {
+        let mut command = command;
+        configure_subprocess(&mut command);
+        TokioChildProcess::builder(command)
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+    }
 }

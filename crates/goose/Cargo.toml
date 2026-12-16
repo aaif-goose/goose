@@ -11,7 +11,7 @@ description.workspace = true
 [features]
 default = ["legacy-charsets", "mcp-connection-test"]
 legacy-charsets = ["reqwest/charset"]
-mcp-connection-test = []
+mcp-connection-test = ["oi-kit-agent/mcp-connection-test"]
 online-model-meta = []
 build-canonical-models = ["dep:psl", "rustls-tls"]
 telemetry = []

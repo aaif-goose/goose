@@ -12,7 +12,7 @@ use crate::extension::{ExtensionError, ExtensionResult, ProcessExit};
 use crate::mcp::client::{ConnectContext, McpClient};
 use crate::mcp::container::Container;
 use crate::mcp::malware_check;
-use crate::subprocess::{spawn_long_lived_mcp_subprocess, spawn_mcp_subprocess};
+use crate::subprocess::spawn_long_lived_mcp_subprocess;
 
 pub(super) async fn connect<C: super::ExtensionSpec>(
     host: &dyn ExtensionHost<C>,
@@ -137,11 +137,10 @@ async fn spawn_command(
         );
     }
 
-    let (transport, stderr) = if probe {
-        // Attach process-tree cleanup before a timeout can drop the connection future.
-        spawn_mcp_subprocess(command, true)?
-    } else {
-        spawn_long_lived_mcp_subprocess(command).await?
+    let (transport, stderr) = match probe {
+        #[cfg(feature = "mcp-connection-test")]
+        true => crate::subprocess::spawn_probe(command)?,
+        _ => spawn_long_lived_mcp_subprocess(command).await?,
     };
     let mut stderr = stderr.ok_or_else(|| {
         ExtensionError::SetupError("failed to attach child process stderr".to_owned())

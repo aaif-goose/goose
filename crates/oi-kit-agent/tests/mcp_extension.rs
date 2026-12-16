@@ -47,9 +47,9 @@ use tokio_util::sync::CancellationToken;
 
 const SERVER_FLAG: &str = "--mcp-server";
 const HANDSHAKE_SERVER_FLAG: &str = "--handshake-server";
-#[cfg(windows)]
+#[cfg(all(windows, feature = "mcp-connection-test"))]
 const PROBE_LAUNCHER_FLAG: &str = "--probe-launcher";
-#[cfg(windows)]
+#[cfg(all(windows, feature = "mcp-connection-test"))]
 const PROBE_SERVER_FLAG: &str = "--probe-server";
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -396,6 +396,7 @@ async fn checks_stdio_handshake(mode: &str, expected: &[&str], restarts: bool) -
     Ok(())
 }
 
+#[cfg(feature = "mcp-connection-test")]
 async fn retries_legacy_stdio_handshake_in_probe() -> Result<()> {
     let scratch = tempfile::tempdir()?;
     let trace_path = scratch.path().join("requests.txt");
@@ -426,7 +427,7 @@ async fn retries_legacy_stdio_handshake_in_probe() -> Result<()> {
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "mcp-connection-test"))]
 async fn stops_windows_probe_tree_on_timeout() -> Result<()> {
     use anyhow::Context;
     use tokio::io::AsyncReadExt;
@@ -471,7 +472,7 @@ async fn main() -> Result<()> {
     match args.first().map(String::as_str) {
         Some(SERVER_FLAG) => return serve().await,
         Some(HANDSHAKE_SERVER_FLAG) => return serve_handshake(&args[1], Path::new(&args[2])),
-        #[cfg(windows)]
+        #[cfg(all(windows, feature = "mcp-connection-test"))]
         Some(PROBE_LAUNCHER_FLAG) => {
             use std::process::{Command, Stdio};
 
@@ -483,7 +484,7 @@ async fn main() -> Result<()> {
                 .status()?;
             return Ok(());
         }
-        #[cfg(windows)]
+        #[cfg(all(windows, feature = "mcp-connection-test"))]
         Some(PROBE_SERVER_FLAG) => {
             use std::io::Read;
 
@@ -512,12 +513,15 @@ async fn main() -> Result<()> {
         println!("test stdio_handshake_modern ... ok");
         checks_stdio_handshake("failed-restart", &["server/discover", "initialize"], true).await?;
         println!("test stdio_handshake_failed-restart ... ok");
-        retries_legacy_stdio_handshake_in_probe().await?;
-        println!("test retries_legacy_stdio_handshake_in_probe ... ok");
+        #[cfg(feature = "mcp-connection-test")]
+        {
+            retries_legacy_stdio_handshake_in_probe().await?;
+            println!("test retries_legacy_stdio_handshake_in_probe ... ok");
+        }
         Ok::<(), anyhow::Error>(())
     })
     .await??;
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "mcp-connection-test"))]
     {
         stops_windows_probe_tree_on_timeout().await?;
         println!("test stops_windows_probe_tree_on_timeout ... ok");
