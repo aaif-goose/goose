@@ -23,3 +23,5 @@ public fun Session.confirmToolFlow(
     toolCallId: String,
     permission: ToolPermission
 ): Flow<SessionEvent> = turnFlow { confirmTool(toolCallId, permission) }
+
+public fun Session.resumeFlow(): Flow<SessionEvent> = turnFlow { resume() }

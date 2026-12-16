@@ -1,4 +1,7 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 
 use async_trait::async_trait;
 use oi_kit_bindings::{
@@ -656,4 +659,118 @@ async fn tool_approval_pauses_trigger_turns_and_resumes_after_confirmation() {
             ("call-6".to_string(), ToolPermission::DenyOnce),
         ]
     );
+}
+
+struct FailLoadAfterApply {
+    conversation: Arc<Conversation>,
+    applied: AtomicBool,
+}
+
+#[async_trait]
+impl SessionStore for FailLoadAfterApply {
+    async fn load(&self) -> Result<Arc<Conversation>, OiKitError> {
+        if self.applied.load(Ordering::SeqCst) {
+            return Err(OiKitError::Generic {
+                details: "simulated crash after saving answer".to_string(),
+            });
+        }
+        Ok(self.conversation.clone())
+    }
+
+    async fn apply(&self, effects: Vec<ConversationEffect>) -> Result<(), OiKitError> {
+        effects
+            .into_iter()
+            .try_for_each(|effect| self.conversation.apply(effect))?;
+        self.applied.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn resume_finishes_a_saved_confirmation_answer_and_is_a_noop_when_idle() {
+    let empty_conversation = Conversation::new(Vec::new());
+    let empty_session = Session::new(
+        Arc::new(MemoryStore(empty_conversation)),
+        steps(scripted_provider(Vec::new())),
+    );
+    empty_session.resume().await.unwrap();
+    assert!(events(&empty_session).await.is_empty());
+
+    let conversation = Conversation::new(Vec::new());
+    let approval = Arc::new(TriggerAwareApproval {
+        conversation: conversation.clone(),
+        confirmations: Mutex::new(Vec::new()),
+    });
+    let provider = scripted_provider(vec![
+        ScriptedReply::ToolCall {
+            name: "find_contacts".to_string(),
+            arguments_json: r#"{"name":"Jasper"}"#.to_string(),
+        },
+        ScriptedReply::EchoToolResults,
+    ]);
+    let mut session_steps = vec![Step::tool_approval(approval.clone())];
+    session_steps.extend(steps(provider.clone()));
+
+    let first_session = Session::new(Arc::new(MemoryStore(conversation.clone())), session_steps);
+    let trigger_prompt =
+        ConversationMessage::new(MessageRole::User, prompt("add Jasper"), true, true)
+            .unwrap()
+            .with_operation_note(
+                "trigger".to_string(),
+                "source".to_string(),
+                "photo".to_string(),
+            );
+    first_session.submit_message(trigger_prompt).unwrap();
+    assert!(matches!(
+        events(&first_session).await.last(),
+        Some(SessionEvent::ToolApprovalRequired { id, .. }) if id == "call-2"
+    ));
+
+    let crashing_store = Arc::new(FailLoadAfterApply {
+        conversation: conversation.clone(),
+        applied: AtomicBool::new(false),
+    });
+    let mut crashing_steps = vec![Step::tool_approval(approval.clone())];
+    crashing_steps.extend(steps(provider.clone()));
+    let crashing_session = Session::new(crashing_store, crashing_steps);
+    crashing_session
+        .confirm_tool("call-2".to_string(), ToolPermission::AllowOnce)
+        .await
+        .unwrap();
+    assert!(crashing_session.next_event().await.is_err());
+
+    let mut recovered_steps = vec![Step::tool_approval(approval.clone())];
+    recovered_steps.extend(steps(provider));
+    let recovered_session =
+        Session::new(Arc::new(MemoryStore(conversation.clone())), recovered_steps);
+    assert!(recovered_session
+        .pending_tool_approvals()
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(recovered_session
+        .confirm_tool("call-2".to_string(), ToolPermission::AllowOnce)
+        .await
+        .is_err());
+
+    recovered_session.resume().await.unwrap();
+    let expected = r#"matches for {"name":"Jasper"}"#;
+    assert_eq!(
+        events(&recovered_session).await,
+        [
+            SessionEvent::ToolResult {
+                id: "call-2".to_string(),
+                text: expected.to_string(),
+                is_error: false,
+            },
+            text("reply-1", expected),
+        ]
+    );
+    assert_eq!(
+        *approval.confirmations.lock().unwrap(),
+        vec![("call-2".to_string(), ToolPermission::AllowOnce)]
+    );
+
+    recovered_session.resume().await.unwrap();
+    assert!(events(&recovered_session).await.is_empty());
 }

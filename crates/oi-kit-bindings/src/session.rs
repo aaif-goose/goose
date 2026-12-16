@@ -2,7 +2,7 @@
 //! run one turn at a time.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::VecDeque,
     sync::{Arc, Mutex},
 };
 
@@ -12,16 +12,12 @@ use oi_kit_agent::{
     events::AgentEvent,
     machine::{EffectHandler, SessionLoader, StateMachine},
     operation::{messages_since_kickoff, ConversationEffect, Emitter},
-    tool_approval::{confirmation_response_message, APPROVAL_OPERATION},
-    tool_call_state::pending_tool_requests,
+    tool_approval::{confirmation_response_message, pending_confirmations, PendingConfirmation},
 };
 use oi_kit_context_management::TokenEstimator;
 use oi_kit_providers::{
     base::{MessageStream, Provider as GooseProvider},
-    conversation::{
-        message::{ActionRequiredData, Message, MessageContent},
-        Conversation as AgentConversation,
-    },
+    conversation::message::{ActionRequiredData, Message, MessageContent},
     errors::ProviderError,
     model::ModelConfig,
 };
@@ -44,6 +40,17 @@ pub struct PendingToolApproval {
     pub name: String,
     pub arguments_json: String,
     pub prompt: Option<String>,
+}
+
+impl From<PendingConfirmation> for PendingToolApproval {
+    fn from(confirmation: PendingConfirmation) -> Self {
+        Self {
+            id: confirmation.id,
+            name: confirmation.tool_name,
+            arguments_json: Value::Object(confirmation.arguments).to_string(),
+            prompt: confirmation.prompt,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
@@ -130,62 +137,6 @@ impl EffectHandler<State, Effect> for HostStore {
         }
         Ok(())
     }
-}
-
-fn pending_approvals(conversation: &AgentConversation) -> Vec<PendingToolApproval> {
-    let Ok(messages) = messages_since_kickoff(conversation) else {
-        return Vec::new();
-    };
-    let seen: HashSet<_> = messages
-        .iter()
-        .filter(|message| !message.is_agent_visible() && !message.is_user_visible())
-        .filter_map(|message| message.metadata.operation_note(APPROVAL_OPERATION, "seen"))
-        .filter_map(Value::as_array)
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    let mut confirmations = HashMap::new();
-    let mut answers = HashSet::new();
-    for action in messages
-        .iter()
-        .flat_map(|message| &message.content)
-        .filter_map(|content| match content {
-            MessageContent::ActionRequired(action) => Some(&action.data),
-            _ => None,
-        })
-    {
-        match action {
-            ActionRequiredData::ToolConfirmation {
-                id,
-                tool_name,
-                arguments,
-                prompt,
-            } => {
-                confirmations.insert(
-                    id.as_str(),
-                    PendingToolApproval {
-                        id: id.clone(),
-                        name: tool_name.clone(),
-                        arguments_json: Value::Object(arguments.clone()).to_string(),
-                        prompt: prompt.clone(),
-                    },
-                );
-            }
-            ActionRequiredData::ToolConfirmationResponse { id, .. } => {
-                answers.insert(id.as_str());
-            }
-            _ => {}
-        }
-    }
-    pending_tool_requests(messages)
-        .filter_map(|request| {
-            let id = request.id.as_str();
-            if seen.contains(id) || answers.contains(id) {
-                return None;
-            }
-            confirmations.remove(id)
-        })
-        .collect()
 }
 
 fn has_tool_confirmation(message: &Message) -> bool {
@@ -289,7 +240,7 @@ impl Session {
     fn spawn_turn(
         &self,
         slot: &mut Option<Turn>,
-        initial_message: Message,
+        initial_message: Option<Message>,
     ) -> Result<(), OiKitError> {
         let cancel = CancellationToken::new();
         *self.cancel.lock().unwrap() = cancel.clone();
@@ -302,8 +253,10 @@ impl Session {
         };
 
         let task = runtime()?.spawn(async move {
-            let append = ConversationEffect::AppendMessage(initial_message);
-            store.store.apply(vec![(&append).into()]).await?;
+            if let Some(initial_message) = initial_message {
+                let append = ConversationEffect::AppendMessage(initial_message);
+                store.store.apply(vec![(&append).into()]).await?;
+            }
             let machine = StateMachine::new(steps, cancel.clone());
             let emit = Emitter::new(tx, cancel);
             machine.run(&store, SESSION_ID, &emit).await?;
@@ -319,7 +272,7 @@ impl Session {
 
     fn start_turn(&self, initial_message: Message) -> Result<(), OiKitError> {
         let mut turn = self.acquire_turn()?;
-        self.spawn_turn(&mut turn, initial_message)
+        self.spawn_turn(&mut turn, Some(initial_message))
     }
 }
 
@@ -366,7 +319,11 @@ impl Session {
 
     /// Tool calls from the latest turn that are waiting for `confirm_tool`.
     pub async fn pending_tool_approvals(&self) -> Result<Vec<PendingToolApproval>, OiKitError> {
-        Ok(pending_approvals(&self.store.load().await?.snapshot()))
+        let conversation = self.store.load().await?.snapshot();
+        Ok(pending_confirmations(&conversation)
+            .into_iter()
+            .map(PendingToolApproval::from)
+            .collect())
     }
 
     /// Records the user's answer to a pending tool approval and resumes the
@@ -378,7 +335,7 @@ impl Session {
     ) -> Result<(), OiKitError> {
         let mut turn = self.acquire_turn()?;
         let conversation = self.store.load().await?.snapshot();
-        if !pending_approvals(&conversation)
+        if !pending_confirmations(&conversation)
             .iter()
             .any(|approval| approval.id == tool_call_id)
         {
@@ -388,8 +345,24 @@ impl Session {
         }
         self.spawn_turn(
             &mut turn,
-            confirmation_response_message(&tool_call_id, permission.into()),
+            Some(confirmation_response_message(
+                &tool_call_id,
+                permission.into(),
+            )),
         )
+    }
+
+    /// Continues an unfinished turn already in the store without adding a
+    /// message, such as after a crash between saving an approval answer and
+    /// acting on it. Produces no events when the latest turn is finished or
+    /// the conversation is empty.
+    pub async fn resume(&self) -> Result<(), OiKitError> {
+        let mut turn = self.acquire_turn()?;
+        let conversation = self.store.load().await?.snapshot();
+        if messages_since_kickoff(&conversation).is_err() {
+            return Ok(());
+        }
+        self.spawn_turn(&mut turn, None)
     }
 
     /// The next event of the running turn, or nothing once the turn has ended.
