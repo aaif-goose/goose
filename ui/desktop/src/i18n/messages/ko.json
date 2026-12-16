@@ -1,4 +1,25 @@
 {
+  "acpReadinessPanel.adapterFound": {
+    "defaultMessage": "ACP 어댑터를 찾았습니다"
+  },
+  "acpReadinessPanel.adapterNotFound": {
+    "defaultMessage": "ACP 어댑터를 찾을 수 없습니다"
+  },
+  "acpReadinessPanel.authenticationHelp": {
+    "defaultMessage": "제공업체 CLI에서 로그인한 후 다시 확인하세요."
+  },
+  "acpReadinessPanel.checkAgain": {
+    "defaultMessage": "다시 확인"
+  },
+  "acpReadinessPanel.checking": {
+    "defaultMessage": "확인 중..."
+  },
+  "acpReadinessPanel.connected": {
+    "defaultMessage": "연결되었습니다"
+  },
+  "acpReadinessPanel.connectionNotChecked": {
+    "defaultMessage": "계속하기 전에 계정 연결을 확인하세요."
+  },
   "announcementModal.gotIt": {
     "defaultMessage": "알았어요!"
   },
@@ -307,6 +328,63 @@
   },
   "confirmationModal.processing": {
     "defaultMessage": "처리 중..."
+  },
+  "contextWindowIndicator.open": {
+    "defaultMessage": "{limit} 중 {used} 토큰 사용 중. 컨텍스트 창의 내용 보기"
+  },
+  "contextXray.autoCompactionPending": {
+    "defaultMessage": "자동 압축 임계값을 초과했습니다. 다음 요청을 보내기 전에 대화가 압축됩니다."
+  },
+  "contextXray.category.additionalInstructions": {
+    "defaultMessage": "지침 및 힌트"
+  },
+  "contextXray.category.compactionSummary": {
+    "defaultMessage": "압축 요약"
+  },
+  "contextXray.category.extensionInstructions": {
+    "defaultMessage": "확장 프로그램 지침"
+  },
+  "contextXray.category.messages": {
+    "defaultMessage": "대화"
+  },
+  "contextXray.category.systemPrompt": {
+    "defaultMessage": "시스템 프롬프트"
+  },
+  "contextXray.category.toolDefinitions": {
+    "defaultMessage": "도구 정의"
+  },
+  "contextXray.category.turnContext": {
+    "defaultMessage": "턴 컨텍스트"
+  },
+  "contextXray.compactNow": {
+    "defaultMessage": "지금 압축"
+  },
+  "contextXray.free": {
+    "defaultMessage": "여유"
+  },
+  "contextXray.loadError": {
+    "defaultMessage": "컨텍스트 보고서를 불러올 수 없습니다."
+  },
+  "contextXray.modelSummary": {
+    "defaultMessage": "{model} · {limit} 토큰 컨텍스트 창"
+  },
+  "contextXray.providerManagesContext": {
+    "defaultMessage": "{provider}는 자체 대화 기록을 유지하고 goose에서 최신 프롬프트만 받으므로 분석할 요청이 없습니다."
+  },
+  "contextXray.refresh": {
+    "defaultMessage": "새로 고침"
+  },
+  "contextXray.retry": {
+    "defaultMessage": "다시 시도"
+  },
+  "contextXray.title": {
+    "defaultMessage": "컨텍스트 창"
+  },
+  "contextXray.tokenizerNote": {
+    "defaultMessage": "토큰 수는 o200k 토크나이저로 추정됩니다."
+  },
+  "contextXray.usage": {
+    "defaultMessage": "/ {limit} 토큰 · 컨텍스트 창의 {percent}"
   },
   "conversationLimitsDropdown.conversationLimits": {
     "defaultMessage": "대화 제한"
@@ -875,11 +953,11 @@
   "dirSwitcher.enterPath": {
     "defaultMessage": "Enter path"
   },
-  "dirSwitcher.enterPathPlaceholder": {
-    "defaultMessage": "Enter an absolute path (e.g. /home/goose/workspace)"
-  },
   "dirSwitcher.enterPathInvalid": {
     "defaultMessage": "Working directory must be an absolute path"
+  },
+  "dirSwitcher.enterPathPlaceholder": {
+    "defaultMessage": "Enter an absolute path (e.g. /home/goose/workspace)"
   },
   "dirSwitcher.failedToUpdateWorkingDir": {
     "defaultMessage": "작업 디렉터리를 업데이트하지 못했습니다."
@@ -895,30 +973,6 @@
   },
   "dirSwitcher.recentDirectories": {
     "defaultMessage": "최근 디렉터리"
-  },
-  "finalOutputLine.notCollected": {
-    "defaultMessage": "구조화된 결과를 수집하지 못했습니다"
-  },
-  "finalOutputLine.rejected": {
-    "defaultMessage": "구조화된 결과가 거부되었습니다"
-  },
-  "finalOutputLine.returned": {
-    "defaultMessage": "구조화된 결과를 반환했습니다"
-  },
-  "finalOutputLine.returning": {
-    "defaultMessage": "구조화된 결과를 반환하는 중…"
-  },
-  "gitBranchIndicator.failedToSwitch": {
-    "defaultMessage": "{branch} 브랜치로 전환하지 못했습니다"
-  },
-  "gitBranchIndicator.noBranchesFound": {
-    "defaultMessage": "브랜치를 찾을 수 없습니다"
-  },
-  "gitBranchIndicator.searchBranches": {
-    "defaultMessage": "브랜치 검색…"
-  },
-  "gitBranchIndicator.uncommittedChanges": {
-    "defaultMessage": "커밋되지 않은 변경 사항이 있을 수 있습니다."
   },
   "elicitationRequest.accept": {
     "defaultMessage": "수락"
@@ -1237,6 +1291,30 @@
   },
   "fileDrop.remoteAttachmentUnsupported": {
     "defaultMessage": "외부 백엔드에 연결된 경우 이미지만 첨부할 수 있습니다"
+  },
+  "finalOutputLine.notCollected": {
+    "defaultMessage": "구조화된 결과를 수집하지 못했습니다"
+  },
+  "finalOutputLine.rejected": {
+    "defaultMessage": "구조화된 결과가 거부되었습니다"
+  },
+  "finalOutputLine.returned": {
+    "defaultMessage": "구조화된 결과를 반환했습니다"
+  },
+  "finalOutputLine.returning": {
+    "defaultMessage": "구조화된 결과를 반환하는 중…"
+  },
+  "gitBranchIndicator.failedToSwitch": {
+    "defaultMessage": "{branch} 브랜치로 전환하지 못했습니다"
+  },
+  "gitBranchIndicator.noBranchesFound": {
+    "defaultMessage": "브랜치를 찾을 수 없습니다"
+  },
+  "gitBranchIndicator.searchBranches": {
+    "defaultMessage": "브랜치 검색…"
+  },
+  "gitBranchIndicator.uncommittedChanges": {
+    "defaultMessage": "커밋되지 않은 변경 사항이 있을 수 있습니다."
   },
   "goosehintsModal.close": {
     "defaultMessage": "닫기"
@@ -1973,6 +2051,18 @@
   "messageCopyLink.copy": {
     "defaultMessage": "복사"
   },
+  "messageList.hiddenMessages": {
+    "defaultMessage": "{count, plural, other {#개의 메시지를 숨겼습니다}}"
+  },
+  "messageList.modelChanged": {
+    "defaultMessage": "모델 변경: {previousModel} → {currentModel}"
+  },
+  "messageList.requestedModel": {
+    "defaultMessage": "{model} (요청됨)"
+  },
+  "messageList.showAllMessages": {
+    "defaultMessage": "모두 표시"
+  },
   "messageQueue.cancel": {
     "defaultMessage": "취소"
   },
@@ -2318,6 +2408,9 @@
   "modelsBottomBar.localModelSettingsTitle": {
     "defaultMessage": "로컬 모델 설정 — {modelName}"
   },
+  "modelsBottomBar.recentModels": {
+    "defaultMessage": "최근"
+  },
   "modelsBottomBar.resolvedModel": {
     "defaultMessage": "확인된 모델"
   },
@@ -2374,6 +2467,9 @@
   },
   "navigationPanel.metaUpdated": {
     "defaultMessage": "업데이트됨"
+  },
+  "navigationPanel.moreTools": {
+    "defaultMessage": "More"
   },
   "navigationPanel.noChats": {
     "defaultMessage": "최근 채팅 없음"
@@ -2525,6 +2621,54 @@
   "parameterInputModal.whatToDo": {
     "defaultMessage": "무엇을 하고 싶나요?"
   },
+  "patentDataKeys.clear": {
+    "defaultMessage": "Remove"
+  },
+  "patentDataKeys.clearedToast": {
+    "defaultMessage": "{name} credentials removed."
+  },
+  "patentDataKeys.configured": {
+    "defaultMessage": "Configured"
+  },
+  "patentDataKeys.firmNote": {
+    "defaultMessage": "Working at a firm using PatLeap? Connect the PatLeap MCP extension to use your firm’s shared EPO, USPTO, and DPMA keys automatically without distributing individual credentials."
+  },
+  "patentDataKeys.introDescription": {
+    "defaultMessage": "PatBeam connects directly from your machine to patent offices — no FlowLeap login required. Keys are stored encrypted in your system keychain."
+  },
+  "patentDataKeys.introTitle": {
+    "defaultMessage": "Direct-to-Office Patent Data"
+  },
+  "patentDataKeys.keylessDescription": {
+    "defaultMessage": "OpenAlex non-patent literature, arXiv & Semantic Scholar academic search, and local Word (.docx) / PDF craft tools work out of the box."
+  },
+  "patentDataKeys.keylessTitle": {
+    "defaultMessage": "Always active without keys"
+  },
+  "patentDataKeys.missingRequired": {
+    "defaultMessage": "Enter all fields for {name} before saving."
+  },
+  "patentDataKeys.notSet": {
+    "defaultMessage": "Not set"
+  },
+  "patentDataKeys.optionalBadge": {
+    "defaultMessage": "Optional"
+  },
+  "patentDataKeys.save": {
+    "defaultMessage": "Save to Keychain"
+  },
+  "patentDataKeys.saveFailed": {
+    "defaultMessage": "Failed to update credentials for {name}."
+  },
+  "patentDataKeys.savedPlaceholder": {
+    "defaultMessage": "Stored in system keychain — enter a new value to replace"
+  },
+  "patentDataKeys.savedToast": {
+    "defaultMessage": "{name} credentials saved to system keychain."
+  },
+  "patentDataKeys.saving": {
+    "defaultMessage": "Saving…"
+  },
   "permissionModal.alwaysAllow": {
     "defaultMessage": "항상 허용"
   },
@@ -2606,17 +2750,11 @@
   "privacyInfoModal.whatWeCollect": {
     "defaultMessage": "수집하는 항목:"
   },
-  "messageList.hiddenMessages": {
-    "defaultMessage": "{count, plural, other {#개의 메시지를 숨겼습니다}}"
+  "promptsSettings.advancedEngineHeading": {
+    "defaultMessage": "Advanced engine prompts"
   },
-  "messageList.modelChanged": {
-    "defaultMessage": "모델 변경: {previousModel} → {currentModel}"
-  },
-  "messageList.requestedModel": {
-    "defaultMessage": "{model} (요청됨)"
-  },
-  "messageList.showAllMessages": {
-    "defaultMessage": "모두 표시"
+  "promptsSettings.advancedEngineHint": {
+    "defaultMessage": "Low-level system, compaction, and subagent templates use Jinja2 syntax. Only edit if you know what a template variable does."
   },
   "promptsSettings.allPromptsReset": {
     "defaultMessage": "모든 프롬프트가 기본값으로 재설정되었습니다."
@@ -2666,6 +2804,15 @@
   "promptsSettings.failedToSavePrompt": {
     "defaultMessage": "프롬프트를 저장하지 못했습니다."
   },
+  "promptsSettings.firmStyleLabel": {
+    "defaultMessage": "Firm & Practice Rules"
+  },
+  "promptsSettings.patentDoctrineLabel": {
+    "defaultMessage": "Patent Doctrine"
+  },
+  "promptsSettings.practicePromptsHeading": {
+    "defaultMessage": "Patent Practice"
+  },
   "promptsSettings.promptEditingDescription": {
     "defaultMessage": "다양한 상황에서 goose의 동작을 정의하는 프롬프트를 사용자 지정하세요. 이 프롬프트는 Jinja2 템플릿 구문을 사용합니다. 잘못된 변경으로 인해 기능이 중단될 수 있으므로 템플릿 변수를 수정할 때는 주의하세요. 개선 사항을 커뮤니티와 공유해 주세요."
   },
@@ -2696,6 +2843,9 @@
   "promptsSettings.unsavedChanges": {
     "defaultMessage": "저장되지 않은 변경 사항이 있습니다."
   },
+  "providerCard.deprecatedReplacement": {
+    "defaultMessage": "더 이상 사용되지 않습니다. 대신 {replacement}을(를) 사용하세요."
+  },
   "providerCard.unknownProvider": {
     "defaultMessage": "알 수 없는 제공업체"
   },
@@ -2708,8 +2858,17 @@
   "providerConfigForm.continue": {
     "defaultMessage": "계속"
   },
+  "providerConfigForm.deviceCodeAndEnter": {
+    "defaultMessage": "코드를 입력하세요:"
+  },
+  "providerConfigForm.deviceCodeCopy": {
+    "defaultMessage": "복사"
+  },
   "providerConfigForm.deviceCodeFlowHint": {
     "defaultMessage": "브라우저 창이 열립니다. 인증 코드가 여기에 표시되면 입력하여 로그인을 완료하세요."
+  },
+  "providerConfigForm.deviceCodeVisit": {
+    "defaultMessage": "방문하여"
   },
   "providerConfigForm.noApiKey": {
     "defaultMessage": "API 키가 없나요?"
@@ -2735,6 +2894,9 @@
   "providerConfigurationModal.checkConfigAgain": {
     "defaultMessage": "이 제공업체를 사용하려면 구성을 다시 확인하세요."
   },
+  "providerConfigurationModal.chooseModel": {
+    "defaultMessage": "모델 선택"
+  },
   "providerConfigurationModal.close": {
     "defaultMessage": "닫기"
   },
@@ -2747,8 +2909,17 @@
   "providerConfigurationModal.deleteConfirmation": {
     "defaultMessage": "현재 제공업체 구성이 영구적으로 삭제됩니다."
   },
+  "providerConfigurationModal.deviceCodeAndEnter": {
+    "defaultMessage": "코드를 입력하세요:"
+  },
+  "providerConfigurationModal.deviceCodeCopy": {
+    "defaultMessage": "복사"
+  },
   "providerConfigurationModal.deviceCodeFlowHint": {
     "defaultMessage": "브라우저 창이 열립니다. 인증 코드가 여기에 표시되면 입력하여 로그인을 완료하세요."
+  },
+  "providerConfigurationModal.deviceCodeVisit": {
+    "defaultMessage": "방문하여"
   },
   "providerConfigurationModal.errorCheckingConfig": {
     "defaultMessage": "이 제공업체 구성을 확인하는 동안 오류가 발생했습니다."
@@ -3860,6 +4031,96 @@
   "sessions.toast.updated": {
     "defaultMessage": "세션 설명이 업데이트되었습니다."
   },
+  "settings.agentLoop.operations.auto.placeholder": {
+    "defaultMessage": "자동"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.configured": {
+    "defaultMessage": "구성됨"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.label": {
+    "defaultMessage": "TypeSafe API 키"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.placeholder": {
+    "defaultMessage": "API 키 입력"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.remove": {
+    "defaultMessage": "키 제거"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.save": {
+    "defaultMessage": "키 저장"
+  },
+  "settings.agentLoop.operations.autoEffort.description": {
+    "defaultMessage": "Jev를 사용해 각 요청의 사고 수준을 선택합니다. 요청 텍스트는 TypeSafe AI로 전송되며, 스킬 및 레시피 슬래시 명령에는 확장된 로컬 지침이 포함됩니다."
+  },
+  "settings.agentLoop.operations.autoEffort.title": {
+    "defaultMessage": "자동 사고 수준"
+  },
+  "settings.agentLoop.operations.blockLimit.label": {
+    "defaultMessage": "차단 한도"
+  },
+  "settings.agentLoop.operations.contextCompaction.description": {
+    "defaultMessage": "컨텍스트 창이 가득 차기 전에 대화 기록을 요약합니다."
+  },
+  "settings.agentLoop.operations.contextCompaction.title": {
+    "defaultMessage": "컨텍스트 압축"
+  },
+  "settings.agentLoop.operations.cutoff.label": {
+    "defaultMessage": "컷오프"
+  },
+  "settings.agentLoop.operations.enable": {
+    "defaultMessage": "{operation} 사용"
+  },
+  "settings.agentLoop.operations.failureTimeout.label": {
+    "defaultMessage": "실패 시간 제한"
+  },
+  "settings.agentLoop.operations.heading": {
+    "defaultMessage": "구성 가능한 작업"
+  },
+  "settings.agentLoop.operations.maxTurns.description": {
+    "defaultMessage": "자율 작업을 중지하고 계속하기 전에 사용자에게 묻습니다."
+  },
+  "settings.agentLoop.operations.maxTurns.title": {
+    "defaultMessage": "최대 턴 수"
+  },
+  "settings.agentLoop.operations.recipeRetry.description": {
+    "defaultMessage": "구성된 성공 검사가 실패하면 레시피 검사를 다시 실행합니다."
+  },
+  "settings.agentLoop.operations.recipeRetry.title": {
+    "defaultMessage": "레시피 재시도"
+  },
+  "settings.agentLoop.operations.retryTimeout.label": {
+    "defaultMessage": "재시도 시간 제한"
+  },
+  "settings.agentLoop.operations.slashCommands.description": {
+    "defaultMessage": "/compact, /skills 및 레시피 바로가기와 같은 명령을 인식합니다."
+  },
+  "settings.agentLoop.operations.slashCommands.title": {
+    "defaultMessage": "슬래시 명령"
+  },
+  "settings.agentLoop.operations.stopHooks.description": {
+    "defaultMessage": "무한 중지 순환을 방지하면서 훅이 완료를 차단할 수 있게 합니다."
+  },
+  "settings.agentLoop.operations.stopHooks.title": {
+    "defaultMessage": "중지 훅"
+  },
+  "settings.agentLoop.operations.threshold.label": {
+    "defaultMessage": "임계값 %"
+  },
+  "settings.agentLoop.operations.tokenLimit.label": {
+    "defaultMessage": "토큰 한도"
+  },
+  "settings.agentLoop.operations.toolPairCompaction.description": {
+    "defaultMessage": "이전 도구 요청과 응답을 요약하여 컨텍스트를 절약합니다. 비워 두면 컷오프가 자동으로 설정됩니다."
+  },
+  "settings.agentLoop.operations.toolPairCompaction.title": {
+    "defaultMessage": "도구 쌍 압축"
+  },
+  "settings.agentLoop.operations.turns.label": {
+    "defaultMessage": "턴"
+  },
+  "settings.agentLoop.title": {
+    "defaultMessage": "에이전트 루프"
+  },
   "settings.appearance.description": {
     "defaultMessage": "시스템에서 goose가 표시되는 방식을 설정합니다."
   },
@@ -4051,6 +4312,9 @@
   },
   "settingsView.tabModels": {
     "defaultMessage": "모델"
+  },
+  "settingsView.tabPatentData": {
+    "defaultMessage": "Patent Data"
   },
   "settingsView.tabPrompts": {
     "defaultMessage": "프롬프트"
@@ -4582,200 +4846,5 @@
   },
   "userMessage.removeImageFromEdit": {
     "defaultMessage": "메시지에서 이미지 제거"
-  },
-  "modelsBottomBar.recentModels": {
-    "defaultMessage": "최근"
-  },
-  "providerConfigurationModal.chooseModel": {
-    "defaultMessage": "모델 선택"
-  },
-  "providerCard.deprecatedReplacement": {
-    "defaultMessage": "더 이상 사용되지 않습니다. 대신 {replacement}을(를) 사용하세요."
-  },
-  "acpReadinessPanel.adapterFound": {
-    "defaultMessage": "ACP 어댑터를 찾았습니다"
-  },
-  "acpReadinessPanel.adapterNotFound": {
-    "defaultMessage": "ACP 어댑터를 찾을 수 없습니다"
-  },
-  "acpReadinessPanel.authenticationHelp": {
-    "defaultMessage": "제공업체 CLI에서 로그인한 후 다시 확인하세요."
-  },
-  "acpReadinessPanel.checkAgain": {
-    "defaultMessage": "다시 확인"
-  },
-  "acpReadinessPanel.checking": {
-    "defaultMessage": "확인 중..."
-  },
-  "acpReadinessPanel.connected": {
-    "defaultMessage": "연결되었습니다"
-  },
-  "acpReadinessPanel.connectionNotChecked": {
-    "defaultMessage": "계속하기 전에 계정 연결을 확인하세요."
-  },
-  "providerConfigForm.deviceCodeAndEnter": {
-    "defaultMessage": "코드를 입력하세요:"
-  },
-  "providerConfigForm.deviceCodeCopy": {
-    "defaultMessage": "복사"
-  },
-  "providerConfigForm.deviceCodeVisit": {
-    "defaultMessage": "방문하여"
-  },
-  "providerConfigurationModal.deviceCodeAndEnter": {
-    "defaultMessage": "코드를 입력하세요:"
-  },
-  "providerConfigurationModal.deviceCodeCopy": {
-    "defaultMessage": "복사"
-  },
-  "providerConfigurationModal.deviceCodeVisit": {
-    "defaultMessage": "방문하여"
-  },
-  "contextWindowIndicator.open": {
-    "defaultMessage": "{limit} 중 {used} 토큰 사용 중. 컨텍스트 창의 내용 보기"
-  },
-  "contextXray.compactNow": {
-    "defaultMessage": "지금 압축"
-  },
-  "contextXray.free": {
-    "defaultMessage": "여유"
-  },
-  "contextXray.loadError": {
-    "defaultMessage": "컨텍스트 보고서를 불러올 수 없습니다."
-  },
-  "contextXray.modelSummary": {
-    "defaultMessage": "{model} · {limit} 토큰 컨텍스트 창"
-  },
-  "contextXray.refresh": {
-    "defaultMessage": "새로 고침"
-  },
-  "contextXray.retry": {
-    "defaultMessage": "다시 시도"
-  },
-  "contextXray.title": {
-    "defaultMessage": "컨텍스트 창"
-  },
-  "contextXray.tokenizerNote": {
-    "defaultMessage": "토큰 수는 o200k 토크나이저로 추정됩니다."
-  },
-  "contextXray.usage": {
-    "defaultMessage": "/ {limit} 토큰 · 컨텍스트 창의 {percent}"
-  },
-  "contextXray.category.additionalInstructions": {
-    "defaultMessage": "지침 및 힌트"
-  },
-  "contextXray.category.compactionSummary": {
-    "defaultMessage": "압축 요약"
-  },
-  "contextXray.category.extensionInstructions": {
-    "defaultMessage": "확장 프로그램 지침"
-  },
-  "contextXray.category.messages": {
-    "defaultMessage": "대화"
-  },
-  "contextXray.category.systemPrompt": {
-    "defaultMessage": "시스템 프롬프트"
-  },
-  "contextXray.category.toolDefinitions": {
-    "defaultMessage": "도구 정의"
-  },
-  "contextXray.category.turnContext": {
-    "defaultMessage": "턴 컨텍스트"
-  },
-  "settings.agentLoop.operations.auto.placeholder": {
-    "defaultMessage": "자동"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.configured": {
-    "defaultMessage": "구성됨"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.label": {
-    "defaultMessage": "TypeSafe API 키"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.placeholder": {
-    "defaultMessage": "API 키 입력"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.remove": {
-    "defaultMessage": "키 제거"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.save": {
-    "defaultMessage": "키 저장"
-  },
-  "settings.agentLoop.operations.autoEffort.description": {
-    "defaultMessage": "Jev를 사용해 각 요청의 사고 수준을 선택합니다. 요청 텍스트는 TypeSafe AI로 전송되며, 스킬 및 레시피 슬래시 명령에는 확장된 로컬 지침이 포함됩니다."
-  },
-  "settings.agentLoop.operations.autoEffort.title": {
-    "defaultMessage": "자동 사고 수준"
-  },
-  "settings.agentLoop.operations.blockLimit.label": {
-    "defaultMessage": "차단 한도"
-  },
-  "settings.agentLoop.operations.contextCompaction.description": {
-    "defaultMessage": "컨텍스트 창이 가득 차기 전에 대화 기록을 요약합니다."
-  },
-  "settings.agentLoop.operations.contextCompaction.title": {
-    "defaultMessage": "컨텍스트 압축"
-  },
-  "settings.agentLoop.operations.cutoff.label": {
-    "defaultMessage": "컷오프"
-  },
-  "settings.agentLoop.operations.enable": {
-    "defaultMessage": "{operation} 사용"
-  },
-  "settings.agentLoop.operations.failureTimeout.label": {
-    "defaultMessage": "실패 시간 제한"
-  },
-  "settings.agentLoop.operations.heading": {
-    "defaultMessage": "구성 가능한 작업"
-  },
-  "settings.agentLoop.operations.maxTurns.description": {
-    "defaultMessage": "자율 작업을 중지하고 계속하기 전에 사용자에게 묻습니다."
-  },
-  "settings.agentLoop.operations.maxTurns.title": {
-    "defaultMessage": "최대 턴 수"
-  },
-  "settings.agentLoop.operations.recipeRetry.description": {
-    "defaultMessage": "구성된 성공 검사가 실패하면 레시피 검사를 다시 실행합니다."
-  },
-  "settings.agentLoop.operations.recipeRetry.title": {
-    "defaultMessage": "레시피 재시도"
-  },
-  "settings.agentLoop.operations.retryTimeout.label": {
-    "defaultMessage": "재시도 시간 제한"
-  },
-  "settings.agentLoop.operations.slashCommands.description": {
-    "defaultMessage": "/compact, /skills 및 레시피 바로가기와 같은 명령을 인식합니다."
-  },
-  "settings.agentLoop.operations.slashCommands.title": {
-    "defaultMessage": "슬래시 명령"
-  },
-  "settings.agentLoop.operations.stopHooks.description": {
-    "defaultMessage": "무한 중지 순환을 방지하면서 훅이 완료를 차단할 수 있게 합니다."
-  },
-  "settings.agentLoop.operations.stopHooks.title": {
-    "defaultMessage": "중지 훅"
-  },
-  "settings.agentLoop.operations.threshold.label": {
-    "defaultMessage": "임계값 %"
-  },
-  "settings.agentLoop.operations.tokenLimit.label": {
-    "defaultMessage": "토큰 한도"
-  },
-  "settings.agentLoop.operations.toolPairCompaction.description": {
-    "defaultMessage": "이전 도구 요청과 응답을 요약하여 컨텍스트를 절약합니다. 비워 두면 컷오프가 자동으로 설정됩니다."
-  },
-  "settings.agentLoop.operations.toolPairCompaction.title": {
-    "defaultMessage": "도구 쌍 압축"
-  },
-  "settings.agentLoop.operations.turns.label": {
-    "defaultMessage": "턴"
-  },
-  "settings.agentLoop.title": {
-    "defaultMessage": "에이전트 루프"
-  },
-  "contextXray.providerManagesContext": {
-    "defaultMessage": "{provider}는 자체 대화 기록을 유지하고 goose에서 최신 프롬프트만 받으므로 분석할 요청이 없습니다."
-  },
-  "contextXray.autoCompactionPending": {
-    "defaultMessage": "자동 압축 임계값을 초과했습니다. 다음 요청을 보내기 전에 대화가 압축됩니다."
   }
 }

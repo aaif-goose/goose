@@ -24,7 +24,7 @@ const i18n = defineMessages({
   },
   browseExtensions: {
     id: 'extensionsSection.browseExtensions',
-    defaultMessage: 'Browse extensions',
+    defaultMessage: 'Patent catalog',
   },
   updateExtension: {
     id: 'extensionsSection.updateExtension',
@@ -222,7 +222,7 @@ export default function ExtensionsSection({
             <Button
               className="flex items-center gap-2 justify-center"
               variant="secondary"
-              onClick={() => window.open('https://goose-docs.ai/v1/extensions/', '_blank')}
+              onClick={() => setIsAddModalOpen(true)}
             >
               <GPSIcon size={12} />
               {intl.formatMessage(i18n.browseExtensions)}

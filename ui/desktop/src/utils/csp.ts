@@ -104,7 +104,7 @@ export function buildCSP(externalBackend?: ExternalBackendConfig): string {
     "img-src 'self' data: https:;" +
     `connect-src ${connectSrc};` +
     "object-src 'none';" +
-    "frame-src 'self' https: http:;" +
+    "frame-src 'self' blob: https: http:;" +
     "font-src 'self' data: https:;" +
     "media-src 'self' mediastream:;" +
     "form-action 'none';" +

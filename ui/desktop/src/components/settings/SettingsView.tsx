@@ -7,9 +7,11 @@ import AgentLoopSettings from './AgentLoopSettings';
 import AppSettingsSection from './app/AppSettingsSection';
 import ConfigSettings from './config/ConfigSettings';
 import PromptsSettingsSection from './PromptsSettingsSection';
+import PatentDataKeysSection from './patentData/PatentDataKeysSection';
 import type { ExtensionConfig } from '../../types/extensions';
 import {
   Bot,
+  Database,
   Share2,
   Monitor,
   MessageSquare,
@@ -38,6 +40,10 @@ const i18n = defineMessages({
   tabModels: {
     id: 'settingsView.tabModels',
     defaultMessage: 'Models',
+  },
+  tabPatentData: {
+    id: 'settingsView.tabPatentData',
+    defaultMessage: 'Patent Data',
   },
   tabLocalInference: {
     id: 'settingsView.tabLocalInference',
@@ -95,6 +101,7 @@ export default function SettingsView({
 
   const activeTabTitle = {
     models: intl.formatMessage(i18n.tabModels),
+    'patent-data': intl.formatMessage(i18n.tabPatentData),
     'local-inference': intl.formatMessage(i18n.tabLocalInference),
     chat: intl.formatMessage(i18n.tabChat),
     sharing: intl.formatMessage(i18n.tabAgent),
@@ -116,6 +123,8 @@ export default function SettingsView({
       const sectionToTab: Record<string, string> = {
         update: 'app',
         models: 'models',
+        'patent-data': 'patent-data',
+        patentData: 'patent-data',
         modes: 'chat',
         sharing: 'sharing',
         styles: 'chat',
@@ -194,6 +203,14 @@ export default function SettingsView({
                 <Bot className="h-5 w-5 text-text-secondary" />
                 {intl.formatMessage(i18n.tabModels)}
               </TabsTrigger>
+              <TabsTrigger
+                value="patent-data"
+                className={settingsTabClass}
+                data-testid="settings-patent-data-tab"
+              >
+                <Database className="h-5 w-5 text-text-secondary" />
+                {intl.formatMessage(i18n.tabPatentData)}
+              </TabsTrigger>
               {localInference && (
                 <TabsTrigger
                   value="local-inference"
@@ -270,6 +287,13 @@ export default function SettingsView({
                 className="mt-0 focus-visible:outline-none focus-visible:ring-0"
               >
                 <ModelsSection setView={setView} />
+              </TabsContent>
+
+              <TabsContent
+                value="patent-data"
+                className="mt-0 focus-visible:outline-none focus-visible:ring-0"
+              >
+                <PatentDataKeysSection />
               </TabsContent>
 
               {localInference && (

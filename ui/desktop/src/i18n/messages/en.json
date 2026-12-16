@@ -1200,7 +1200,7 @@
     "defaultMessage": "Add Extension"
   },
   "extensionsSection.browseExtensions": {
-    "defaultMessage": "Browse extensions"
+    "defaultMessage": "Patent catalog"
   },
   "extensionsSection.saveChanges": {
     "defaultMessage": "Save Changes"
@@ -1215,13 +1215,13 @@
     "defaultMessage": "Add Extension"
   },
   "extensionsView.browseExtensions": {
-    "defaultMessage": "Browse extensions"
+    "defaultMessage": "Patent catalog"
   },
   "extensionsView.defaultNote": {
     "defaultMessage": "Extensions enabled here are used as the default for new chats. You can also toggle active extensions during chat."
   },
   "extensionsView.description": {
-    "defaultMessage": "These extensions use the Model Context Protocol (MCP). They can expand Goose's capabilities using three main components: Prompts, Resources, and Tools. {searchShortcut} to search."
+    "defaultMessage": "These extensions use the Model Context Protocol (MCP) to connect PatBeam to patent offices, firm dockets, and document repositories. {searchShortcut} to search."
   },
   "extensionsView.heading": {
     "defaultMessage": "Extensions"
@@ -2433,7 +2433,7 @@
     "defaultMessage": "New Chat"
   },
   "navigation.itemRecipes": {
-    "defaultMessage": "Recipes"
+    "defaultMessage": "Playbooks"
   },
   "navigation.itemScheduler": {
     "defaultMessage": "Scheduler"
@@ -2467,6 +2467,9 @@
   },
   "navigationPanel.metaUpdated": {
     "defaultMessage": "Updated"
+  },
+  "navigationPanel.moreTools": {
+    "defaultMessage": "More"
   },
   "navigationPanel.noChats": {
     "defaultMessage": "No recent chats"
@@ -2618,6 +2621,54 @@
   "parameterInputModal.whatToDo": {
     "defaultMessage": "What would you like to do?"
   },
+  "patentDataKeys.clear": {
+    "defaultMessage": "Remove"
+  },
+  "patentDataKeys.clearedToast": {
+    "defaultMessage": "{name} credentials removed."
+  },
+  "patentDataKeys.configured": {
+    "defaultMessage": "Configured"
+  },
+  "patentDataKeys.firmNote": {
+    "defaultMessage": "Working at a firm using PatLeap? Connect the PatLeap MCP extension to use your firm’s shared EPO, USPTO, and DPMA keys automatically without distributing individual credentials."
+  },
+  "patentDataKeys.introDescription": {
+    "defaultMessage": "PatBeam connects directly from your machine to patent offices — no FlowLeap login required. Keys are stored encrypted in your system keychain."
+  },
+  "patentDataKeys.introTitle": {
+    "defaultMessage": "Direct-to-Office Patent Data"
+  },
+  "patentDataKeys.keylessDescription": {
+    "defaultMessage": "OpenAlex non-patent literature, arXiv & Semantic Scholar academic search, and local Word (.docx) / PDF craft tools work out of the box."
+  },
+  "patentDataKeys.keylessTitle": {
+    "defaultMessage": "Always active without keys"
+  },
+  "patentDataKeys.missingRequired": {
+    "defaultMessage": "Enter all fields for {name} before saving."
+  },
+  "patentDataKeys.notSet": {
+    "defaultMessage": "Not set"
+  },
+  "patentDataKeys.optionalBadge": {
+    "defaultMessage": "Optional"
+  },
+  "patentDataKeys.save": {
+    "defaultMessage": "Save to Keychain"
+  },
+  "patentDataKeys.saveFailed": {
+    "defaultMessage": "Failed to update credentials for {name}."
+  },
+  "patentDataKeys.savedPlaceholder": {
+    "defaultMessage": "Stored in system keychain — enter a new value to replace"
+  },
+  "patentDataKeys.savedToast": {
+    "defaultMessage": "{name} credentials saved to system keychain."
+  },
+  "patentDataKeys.saving": {
+    "defaultMessage": "Saving…"
+  },
   "permissionModal.alwaysAllow": {
     "defaultMessage": "Always allow"
   },
@@ -2699,6 +2750,12 @@
   "privacyInfoModal.whatWeCollect": {
     "defaultMessage": "What we collect:"
   },
+  "promptsSettings.advancedEngineHeading": {
+    "defaultMessage": "Advanced engine prompts"
+  },
+  "promptsSettings.advancedEngineHint": {
+    "defaultMessage": "Low-level system, compaction, and subagent templates use Jinja2 syntax. Only edit if you know what a template variable does."
+  },
   "promptsSettings.allPromptsReset": {
     "defaultMessage": "All prompts reset to defaults"
   },
@@ -2747,11 +2804,20 @@
   "promptsSettings.failedToSavePrompt": {
     "defaultMessage": "Failed to save prompt"
   },
+  "promptsSettings.firmStyleLabel": {
+    "defaultMessage": "Firm & Practice Rules"
+  },
+  "promptsSettings.patentDoctrineLabel": {
+    "defaultMessage": "Patent Doctrine"
+  },
+  "promptsSettings.practicePromptsHeading": {
+    "defaultMessage": "Patent Practice"
+  },
   "promptsSettings.promptEditingDescription": {
-    "defaultMessage": "Customize the prompts that define goose's behavior in different contexts. These prompts use Jinja2 templating syntax. Be careful when modifying template variables, as incorrect changes can break functionality. Please share any improvements with the community."
+    "defaultMessage": "Customize how PatBeam writes and analyzes patents for your practice. Edit Firm & Practice Rules to add house style, or adjust core Patent Doctrine."
   },
   "promptsSettings.promptEditingTitle": {
-    "defaultMessage": "Prompt Editing"
+    "defaultMessage": "Firm Rules & Patent Prompts"
   },
   "promptsSettings.promptResetToDefault": {
     "defaultMessage": "Prompt reset to default"
@@ -4246,6 +4312,9 @@
   },
   "settingsView.tabModels": {
     "defaultMessage": "Models"
+  },
+  "settingsView.tabPatentData": {
+    "defaultMessage": "Patent Data"
   },
   "settingsView.tabPrompts": {
     "defaultMessage": "Prompts"

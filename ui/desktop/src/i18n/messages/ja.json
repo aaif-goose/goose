@@ -1,4 +1,25 @@
 {
+  "acpReadinessPanel.adapterFound": {
+    "defaultMessage": "ACPアダプターが見つかりました"
+  },
+  "acpReadinessPanel.adapterNotFound": {
+    "defaultMessage": "ACPアダプターが見つかりません"
+  },
+  "acpReadinessPanel.authenticationHelp": {
+    "defaultMessage": "プロバイダーのCLIからサインインし、もう一度確認してください。"
+  },
+  "acpReadinessPanel.checkAgain": {
+    "defaultMessage": "もう一度確認"
+  },
+  "acpReadinessPanel.checking": {
+    "defaultMessage": "確認中..."
+  },
+  "acpReadinessPanel.connected": {
+    "defaultMessage": "接続しました"
+  },
+  "acpReadinessPanel.connectionNotChecked": {
+    "defaultMessage": "続行する前にアカウントの接続を確認してください。"
+  },
   "announcementModal.gotIt": {
     "defaultMessage": "了解しました"
   },
@@ -307,6 +328,63 @@
   },
   "confirmationModal.processing": {
     "defaultMessage": "処理中..."
+  },
+  "contextWindowIndicator.open": {
+    "defaultMessage": "{limit} 中 {used} トークンを使用中。コンテキストウィンドウの内容を表示"
+  },
+  "contextXray.autoCompactionPending": {
+    "defaultMessage": "自動コンパクション閾値を超えています。次のリクエストを送信する前に会話がコンパクションされます。"
+  },
+  "contextXray.category.additionalInstructions": {
+    "defaultMessage": "指示とヒント"
+  },
+  "contextXray.category.compactionSummary": {
+    "defaultMessage": "コンパクト化の要約"
+  },
+  "contextXray.category.extensionInstructions": {
+    "defaultMessage": "拡張機能の指示"
+  },
+  "contextXray.category.messages": {
+    "defaultMessage": "会話"
+  },
+  "contextXray.category.systemPrompt": {
+    "defaultMessage": "システムプロンプト"
+  },
+  "contextXray.category.toolDefinitions": {
+    "defaultMessage": "ツール定義"
+  },
+  "contextXray.category.turnContext": {
+    "defaultMessage": "ターンコンテキスト"
+  },
+  "contextXray.compactNow": {
+    "defaultMessage": "今すぐコンパクト化"
+  },
+  "contextXray.free": {
+    "defaultMessage": "空き"
+  },
+  "contextXray.loadError": {
+    "defaultMessage": "コンテキストレポートを読み込めませんでした。"
+  },
+  "contextXray.modelSummary": {
+    "defaultMessage": "{model} · {limit} トークンのコンテキストウィンドウ"
+  },
+  "contextXray.providerManagesContext": {
+    "defaultMessage": "{provider} は独自の会話履歴を保持し、goose からは最新のプロンプトのみを受け取るため、内訳を表示するリクエストはありません。"
+  },
+  "contextXray.refresh": {
+    "defaultMessage": "更新"
+  },
+  "contextXray.retry": {
+    "defaultMessage": "再試行"
+  },
+  "contextXray.title": {
+    "defaultMessage": "コンテキストウィンドウ"
+  },
+  "contextXray.tokenizerNote": {
+    "defaultMessage": "トークン数は o200k トークナイザーによる推定値です。"
+  },
+  "contextXray.usage": {
+    "defaultMessage": "/ {limit} トークン · コンテキストウィンドウの {percent}"
   },
   "conversationLimitsDropdown.conversationLimits": {
     "defaultMessage": "会話制限"
@@ -875,11 +953,11 @@
   "dirSwitcher.enterPath": {
     "defaultMessage": "Enter path"
   },
-  "dirSwitcher.enterPathPlaceholder": {
-    "defaultMessage": "Enter an absolute path (e.g. /home/goose/workspace)"
-  },
   "dirSwitcher.enterPathInvalid": {
     "defaultMessage": "Working directory must be an absolute path"
+  },
+  "dirSwitcher.enterPathPlaceholder": {
+    "defaultMessage": "Enter an absolute path (e.g. /home/goose/workspace)"
   },
   "dirSwitcher.failedToUpdateWorkingDir": {
     "defaultMessage": "作業ディレクトリの更新に失敗しました"
@@ -895,30 +973,6 @@
   },
   "dirSwitcher.recentDirectories": {
     "defaultMessage": "最近のディレクトリ"
-  },
-  "finalOutputLine.notCollected": {
-    "defaultMessage": "構造化された結果は取得されませんでした"
-  },
-  "finalOutputLine.rejected": {
-    "defaultMessage": "構造化された結果が拒否されました"
-  },
-  "finalOutputLine.returned": {
-    "defaultMessage": "構造化された結果を返しました"
-  },
-  "finalOutputLine.returning": {
-    "defaultMessage": "構造化された結果を返しています…"
-  },
-  "gitBranchIndicator.failedToSwitch": {
-    "defaultMessage": "{branch} への切り替えに失敗しました"
-  },
-  "gitBranchIndicator.noBranchesFound": {
-    "defaultMessage": "ブランチが見つかりません"
-  },
-  "gitBranchIndicator.searchBranches": {
-    "defaultMessage": "ブランチを検索…"
-  },
-  "gitBranchIndicator.uncommittedChanges": {
-    "defaultMessage": "コミットされていない変更がある可能性があります。"
   },
   "elicitationRequest.accept": {
     "defaultMessage": "承諾"
@@ -1237,6 +1291,30 @@
   },
   "fileDrop.remoteAttachmentUnsupported": {
     "defaultMessage": "外部バックエンドに接続している場合、添付できるのは画像のみです"
+  },
+  "finalOutputLine.notCollected": {
+    "defaultMessage": "構造化された結果は取得されませんでした"
+  },
+  "finalOutputLine.rejected": {
+    "defaultMessage": "構造化された結果が拒否されました"
+  },
+  "finalOutputLine.returned": {
+    "defaultMessage": "構造化された結果を返しました"
+  },
+  "finalOutputLine.returning": {
+    "defaultMessage": "構造化された結果を返しています…"
+  },
+  "gitBranchIndicator.failedToSwitch": {
+    "defaultMessage": "{branch} への切り替えに失敗しました"
+  },
+  "gitBranchIndicator.noBranchesFound": {
+    "defaultMessage": "ブランチが見つかりません"
+  },
+  "gitBranchIndicator.searchBranches": {
+    "defaultMessage": "ブランチを検索…"
+  },
+  "gitBranchIndicator.uncommittedChanges": {
+    "defaultMessage": "コミットされていない変更がある可能性があります。"
   },
   "goosehintsModal.close": {
     "defaultMessage": "閉じる"
@@ -1973,6 +2051,18 @@
   "messageCopyLink.copy": {
     "defaultMessage": "コピー"
   },
+  "messageList.hiddenMessages": {
+    "defaultMessage": "{count, plural, other {# 件のメッセージを非表示}}"
+  },
+  "messageList.modelChanged": {
+    "defaultMessage": "モデルを変更しました: {previousModel} → {currentModel}"
+  },
+  "messageList.requestedModel": {
+    "defaultMessage": "{model}（リクエスト済み）"
+  },
+  "messageList.showAllMessages": {
+    "defaultMessage": "すべて表示"
+  },
   "messageQueue.cancel": {
     "defaultMessage": "キャンセル"
   },
@@ -2318,6 +2408,9 @@
   "modelsBottomBar.localModelSettingsTitle": {
     "defaultMessage": "ローカルモデル設定 — {modelName}"
   },
+  "modelsBottomBar.recentModels": {
+    "defaultMessage": "最近"
+  },
   "modelsBottomBar.resolvedModel": {
     "defaultMessage": "解決済みモデル"
   },
@@ -2374,6 +2467,9 @@
   },
   "navigationPanel.metaUpdated": {
     "defaultMessage": "更新"
+  },
+  "navigationPanel.moreTools": {
+    "defaultMessage": "More"
   },
   "navigationPanel.noChats": {
     "defaultMessage": "最近のチャットはありません"
@@ -2525,6 +2621,54 @@
   "parameterInputModal.whatToDo": {
     "defaultMessage": "どうしますか？"
   },
+  "patentDataKeys.clear": {
+    "defaultMessage": "Remove"
+  },
+  "patentDataKeys.clearedToast": {
+    "defaultMessage": "{name} credentials removed."
+  },
+  "patentDataKeys.configured": {
+    "defaultMessage": "Configured"
+  },
+  "patentDataKeys.firmNote": {
+    "defaultMessage": "Working at a firm using PatLeap? Connect the PatLeap MCP extension to use your firm’s shared EPO, USPTO, and DPMA keys automatically without distributing individual credentials."
+  },
+  "patentDataKeys.introDescription": {
+    "defaultMessage": "PatBeam connects directly from your machine to patent offices — no FlowLeap login required. Keys are stored encrypted in your system keychain."
+  },
+  "patentDataKeys.introTitle": {
+    "defaultMessage": "Direct-to-Office Patent Data"
+  },
+  "patentDataKeys.keylessDescription": {
+    "defaultMessage": "OpenAlex non-patent literature, arXiv & Semantic Scholar academic search, and local Word (.docx) / PDF craft tools work out of the box."
+  },
+  "patentDataKeys.keylessTitle": {
+    "defaultMessage": "Always active without keys"
+  },
+  "patentDataKeys.missingRequired": {
+    "defaultMessage": "Enter all fields for {name} before saving."
+  },
+  "patentDataKeys.notSet": {
+    "defaultMessage": "Not set"
+  },
+  "patentDataKeys.optionalBadge": {
+    "defaultMessage": "Optional"
+  },
+  "patentDataKeys.save": {
+    "defaultMessage": "Save to Keychain"
+  },
+  "patentDataKeys.saveFailed": {
+    "defaultMessage": "Failed to update credentials for {name}."
+  },
+  "patentDataKeys.savedPlaceholder": {
+    "defaultMessage": "Stored in system keychain — enter a new value to replace"
+  },
+  "patentDataKeys.savedToast": {
+    "defaultMessage": "{name} credentials saved to system keychain."
+  },
+  "patentDataKeys.saving": {
+    "defaultMessage": "Saving…"
+  },
   "permissionModal.alwaysAllow": {
     "defaultMessage": "常に許可"
   },
@@ -2606,17 +2750,11 @@
   "privacyInfoModal.whatWeCollect": {
     "defaultMessage": "収集する内容:"
   },
-  "messageList.hiddenMessages": {
-    "defaultMessage": "{count, plural, other {# 件のメッセージを非表示}}"
+  "promptsSettings.advancedEngineHeading": {
+    "defaultMessage": "Advanced engine prompts"
   },
-  "messageList.modelChanged": {
-    "defaultMessage": "モデルを変更しました: {previousModel} → {currentModel}"
-  },
-  "messageList.requestedModel": {
-    "defaultMessage": "{model}（リクエスト済み）"
-  },
-  "messageList.showAllMessages": {
-    "defaultMessage": "すべて表示"
+  "promptsSettings.advancedEngineHint": {
+    "defaultMessage": "Low-level system, compaction, and subagent templates use Jinja2 syntax. Only edit if you know what a template variable does."
   },
   "promptsSettings.allPromptsReset": {
     "defaultMessage": "すべてのプロンプトをデフォルトにリセットしました"
@@ -2666,6 +2804,15 @@
   "promptsSettings.failedToSavePrompt": {
     "defaultMessage": "プロンプトの保存に失敗しました"
   },
+  "promptsSettings.firmStyleLabel": {
+    "defaultMessage": "Firm & Practice Rules"
+  },
+  "promptsSettings.patentDoctrineLabel": {
+    "defaultMessage": "Patent Doctrine"
+  },
+  "promptsSettings.practicePromptsHeading": {
+    "defaultMessage": "Patent Practice"
+  },
   "promptsSettings.promptEditingDescription": {
     "defaultMessage": "さまざまなコンテキストでのgooseの動作を定義するプロンプトをカスタマイズできます。これらのプロンプトはJinja2テンプレート構文を使用します。テンプレート変数を変更する際は、誤った変更により機能が壊れる可能性があるため注意してください。改善案はコミュニティで共有してください。"
   },
@@ -2696,6 +2843,9 @@
   "promptsSettings.unsavedChanges": {
     "defaultMessage": "未保存の変更があります"
   },
+  "providerCard.deprecatedReplacement": {
+    "defaultMessage": "非推奨です。代わりに {replacement} を使用してください。"
+  },
   "providerCard.unknownProvider": {
     "defaultMessage": "不明なプロバイダー"
   },
@@ -2708,8 +2858,17 @@
   "providerConfigForm.continue": {
     "defaultMessage": "続行"
   },
+  "providerConfigForm.deviceCodeAndEnter": {
+    "defaultMessage": "コードを入力してください："
+  },
+  "providerConfigForm.deviceCodeCopy": {
+    "defaultMessage": "コピー"
+  },
   "providerConfigForm.deviceCodeFlowHint": {
     "defaultMessage": "ブラウザーウィンドウが開きます。確認コードがここに表示されるので、入力してサインインを完了してください。"
+  },
+  "providerConfigForm.deviceCodeVisit": {
+    "defaultMessage": "次のURLにアクセスし、"
   },
   "providerConfigForm.noApiKey": {
     "defaultMessage": "APIキーをお持ちでないですか？"
@@ -2735,6 +2894,9 @@
   "providerConfigurationModal.checkConfigAgain": {
     "defaultMessage": "このプロバイダーを使用するには、設定をもう一度確認してください。"
   },
+  "providerConfigurationModal.chooseModel": {
+    "defaultMessage": "モデルを選択"
+  },
   "providerConfigurationModal.close": {
     "defaultMessage": "閉じる"
   },
@@ -2747,8 +2909,17 @@
   "providerConfigurationModal.deleteConfirmation": {
     "defaultMessage": "現在のプロバイダー設定は完全に削除されます。"
   },
+  "providerConfigurationModal.deviceCodeAndEnter": {
+    "defaultMessage": "コードを入力してください："
+  },
+  "providerConfigurationModal.deviceCodeCopy": {
+    "defaultMessage": "コピー"
+  },
   "providerConfigurationModal.deviceCodeFlowHint": {
     "defaultMessage": "ブラウザーウィンドウが開きます。確認コードがここに表示されるので、入力してサインインを完了してください。"
+  },
+  "providerConfigurationModal.deviceCodeVisit": {
+    "defaultMessage": "次のURLにアクセスし、"
   },
   "providerConfigurationModal.errorCheckingConfig": {
     "defaultMessage": "このプロバイダー設定の確認中にエラーが発生しました。"
@@ -3860,6 +4031,96 @@
   "sessions.toast.updated": {
     "defaultMessage": "セッションの説明を更新しました"
   },
+  "settings.agentLoop.operations.auto.placeholder": {
+    "defaultMessage": "自動"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.configured": {
+    "defaultMessage": "設定済み"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.label": {
+    "defaultMessage": "TypeSafe APIキー"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.placeholder": {
+    "defaultMessage": "APIキーを入力"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.remove": {
+    "defaultMessage": "キーを削除"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.save": {
+    "defaultMessage": "キーを保存"
+  },
+  "settings.agentLoop.operations.autoEffort.description": {
+    "defaultMessage": "Jevを使用してリクエストごとの思考レベルを選択します。リクエストのテキストはTypeSafe AIに送信され、スキルやレシピのスラッシュコマンドには展開されたローカル指示が含まれます。"
+  },
+  "settings.agentLoop.operations.autoEffort.title": {
+    "defaultMessage": "思考レベルの自動選択"
+  },
+  "settings.agentLoop.operations.blockLimit.label": {
+    "defaultMessage": "ブロック上限"
+  },
+  "settings.agentLoop.operations.contextCompaction.description": {
+    "defaultMessage": "コンテキストウィンドウがいっぱいになる前に会話履歴を要約します。"
+  },
+  "settings.agentLoop.operations.contextCompaction.title": {
+    "defaultMessage": "コンテキスト圧縮"
+  },
+  "settings.agentLoop.operations.cutoff.label": {
+    "defaultMessage": "カットオフ"
+  },
+  "settings.agentLoop.operations.enable": {
+    "defaultMessage": "{operation}を有効にする"
+  },
+  "settings.agentLoop.operations.failureTimeout.label": {
+    "defaultMessage": "失敗タイムアウト"
+  },
+  "settings.agentLoop.operations.heading": {
+    "defaultMessage": "設定可能なオペレーション"
+  },
+  "settings.agentLoop.operations.maxTurns.description": {
+    "defaultMessage": "自律作業を停止し、続行する前にユーザーへ確認します。"
+  },
+  "settings.agentLoop.operations.maxTurns.title": {
+    "defaultMessage": "最大ターン数"
+  },
+  "settings.agentLoop.operations.recipeRetry.description": {
+    "defaultMessage": "設定された成功チェックが失敗した場合にレシピのチェックを再実行します。"
+  },
+  "settings.agentLoop.operations.recipeRetry.title": {
+    "defaultMessage": "レシピの再試行"
+  },
+  "settings.agentLoop.operations.retryTimeout.label": {
+    "defaultMessage": "再試行タイムアウト"
+  },
+  "settings.agentLoop.operations.slashCommands.description": {
+    "defaultMessage": "/compact、/skills、レシピのショートカットなどのコマンドを認識します。"
+  },
+  "settings.agentLoop.operations.slashCommands.title": {
+    "defaultMessage": "スラッシュコマンド"
+  },
+  "settings.agentLoop.operations.stopHooks.description": {
+    "defaultMessage": "無限の停止サイクルを防ぎながら、フックによる完了のブロックを許可します。"
+  },
+  "settings.agentLoop.operations.stopHooks.title": {
+    "defaultMessage": "停止フック"
+  },
+  "settings.agentLoop.operations.threshold.label": {
+    "defaultMessage": "しきい値 %"
+  },
+  "settings.agentLoop.operations.tokenLimit.label": {
+    "defaultMessage": "トークン上限"
+  },
+  "settings.agentLoop.operations.toolPairCompaction.description": {
+    "defaultMessage": "古いツールのリクエストとレスポンスを要約してコンテキストを節約します。空欄の場合、カットオフは自動です。"
+  },
+  "settings.agentLoop.operations.toolPairCompaction.title": {
+    "defaultMessage": "ツールペア圧縮"
+  },
+  "settings.agentLoop.operations.turns.label": {
+    "defaultMessage": "ターン"
+  },
+  "settings.agentLoop.title": {
+    "defaultMessage": "エージェントループ"
+  },
   "settings.appearance.description": {
     "defaultMessage": "システム上でのgooseの表示を設定します"
   },
@@ -4051,6 +4312,9 @@
   },
   "settingsView.tabModels": {
     "defaultMessage": "モデル"
+  },
+  "settingsView.tabPatentData": {
+    "defaultMessage": "Patent Data"
   },
   "settingsView.tabPrompts": {
     "defaultMessage": "プロンプト"
@@ -4582,200 +4846,5 @@
   },
   "userMessage.removeImageFromEdit": {
     "defaultMessage": "メッセージから画像を削除"
-  },
-  "modelsBottomBar.recentModels": {
-    "defaultMessage": "最近"
-  },
-  "providerConfigurationModal.chooseModel": {
-    "defaultMessage": "モデルを選択"
-  },
-  "providerCard.deprecatedReplacement": {
-    "defaultMessage": "非推奨です。代わりに {replacement} を使用してください。"
-  },
-  "acpReadinessPanel.adapterFound": {
-    "defaultMessage": "ACPアダプターが見つかりました"
-  },
-  "acpReadinessPanel.adapterNotFound": {
-    "defaultMessage": "ACPアダプターが見つかりません"
-  },
-  "acpReadinessPanel.authenticationHelp": {
-    "defaultMessage": "プロバイダーのCLIからサインインし、もう一度確認してください。"
-  },
-  "acpReadinessPanel.checkAgain": {
-    "defaultMessage": "もう一度確認"
-  },
-  "acpReadinessPanel.checking": {
-    "defaultMessage": "確認中..."
-  },
-  "acpReadinessPanel.connected": {
-    "defaultMessage": "接続しました"
-  },
-  "acpReadinessPanel.connectionNotChecked": {
-    "defaultMessage": "続行する前にアカウントの接続を確認してください。"
-  },
-  "providerConfigForm.deviceCodeAndEnter": {
-    "defaultMessage": "コードを入力してください："
-  },
-  "providerConfigForm.deviceCodeCopy": {
-    "defaultMessage": "コピー"
-  },
-  "providerConfigForm.deviceCodeVisit": {
-    "defaultMessage": "次のURLにアクセスし、"
-  },
-  "providerConfigurationModal.deviceCodeAndEnter": {
-    "defaultMessage": "コードを入力してください："
-  },
-  "providerConfigurationModal.deviceCodeCopy": {
-    "defaultMessage": "コピー"
-  },
-  "providerConfigurationModal.deviceCodeVisit": {
-    "defaultMessage": "次のURLにアクセスし、"
-  },
-  "contextWindowIndicator.open": {
-    "defaultMessage": "{limit} 中 {used} トークンを使用中。コンテキストウィンドウの内容を表示"
-  },
-  "contextXray.compactNow": {
-    "defaultMessage": "今すぐコンパクト化"
-  },
-  "contextXray.free": {
-    "defaultMessage": "空き"
-  },
-  "contextXray.loadError": {
-    "defaultMessage": "コンテキストレポートを読み込めませんでした。"
-  },
-  "contextXray.modelSummary": {
-    "defaultMessage": "{model} · {limit} トークンのコンテキストウィンドウ"
-  },
-  "contextXray.refresh": {
-    "defaultMessage": "更新"
-  },
-  "contextXray.retry": {
-    "defaultMessage": "再試行"
-  },
-  "contextXray.title": {
-    "defaultMessage": "コンテキストウィンドウ"
-  },
-  "contextXray.tokenizerNote": {
-    "defaultMessage": "トークン数は o200k トークナイザーによる推定値です。"
-  },
-  "contextXray.usage": {
-    "defaultMessage": "/ {limit} トークン · コンテキストウィンドウの {percent}"
-  },
-  "contextXray.category.additionalInstructions": {
-    "defaultMessage": "指示とヒント"
-  },
-  "contextXray.category.compactionSummary": {
-    "defaultMessage": "コンパクト化の要約"
-  },
-  "contextXray.category.extensionInstructions": {
-    "defaultMessage": "拡張機能の指示"
-  },
-  "contextXray.category.messages": {
-    "defaultMessage": "会話"
-  },
-  "contextXray.category.systemPrompt": {
-    "defaultMessage": "システムプロンプト"
-  },
-  "contextXray.category.toolDefinitions": {
-    "defaultMessage": "ツール定義"
-  },
-  "contextXray.category.turnContext": {
-    "defaultMessage": "ターンコンテキスト"
-  },
-  "settings.agentLoop.operations.auto.placeholder": {
-    "defaultMessage": "自動"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.configured": {
-    "defaultMessage": "設定済み"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.label": {
-    "defaultMessage": "TypeSafe APIキー"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.placeholder": {
-    "defaultMessage": "APIキーを入力"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.remove": {
-    "defaultMessage": "キーを削除"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.save": {
-    "defaultMessage": "キーを保存"
-  },
-  "settings.agentLoop.operations.autoEffort.description": {
-    "defaultMessage": "Jevを使用してリクエストごとの思考レベルを選択します。リクエストのテキストはTypeSafe AIに送信され、スキルやレシピのスラッシュコマンドには展開されたローカル指示が含まれます。"
-  },
-  "settings.agentLoop.operations.autoEffort.title": {
-    "defaultMessage": "思考レベルの自動選択"
-  },
-  "settings.agentLoop.operations.blockLimit.label": {
-    "defaultMessage": "ブロック上限"
-  },
-  "settings.agentLoop.operations.contextCompaction.description": {
-    "defaultMessage": "コンテキストウィンドウがいっぱいになる前に会話履歴を要約します。"
-  },
-  "settings.agentLoop.operations.contextCompaction.title": {
-    "defaultMessage": "コンテキスト圧縮"
-  },
-  "settings.agentLoop.operations.cutoff.label": {
-    "defaultMessage": "カットオフ"
-  },
-  "settings.agentLoop.operations.enable": {
-    "defaultMessage": "{operation}を有効にする"
-  },
-  "settings.agentLoop.operations.failureTimeout.label": {
-    "defaultMessage": "失敗タイムアウト"
-  },
-  "settings.agentLoop.operations.heading": {
-    "defaultMessage": "設定可能なオペレーション"
-  },
-  "settings.agentLoop.operations.maxTurns.description": {
-    "defaultMessage": "自律作業を停止し、続行する前にユーザーへ確認します。"
-  },
-  "settings.agentLoop.operations.maxTurns.title": {
-    "defaultMessage": "最大ターン数"
-  },
-  "settings.agentLoop.operations.recipeRetry.description": {
-    "defaultMessage": "設定された成功チェックが失敗した場合にレシピのチェックを再実行します。"
-  },
-  "settings.agentLoop.operations.recipeRetry.title": {
-    "defaultMessage": "レシピの再試行"
-  },
-  "settings.agentLoop.operations.retryTimeout.label": {
-    "defaultMessage": "再試行タイムアウト"
-  },
-  "settings.agentLoop.operations.slashCommands.description": {
-    "defaultMessage": "/compact、/skills、レシピのショートカットなどのコマンドを認識します。"
-  },
-  "settings.agentLoop.operations.slashCommands.title": {
-    "defaultMessage": "スラッシュコマンド"
-  },
-  "settings.agentLoop.operations.stopHooks.description": {
-    "defaultMessage": "無限の停止サイクルを防ぎながら、フックによる完了のブロックを許可します。"
-  },
-  "settings.agentLoop.operations.stopHooks.title": {
-    "defaultMessage": "停止フック"
-  },
-  "settings.agentLoop.operations.threshold.label": {
-    "defaultMessage": "しきい値 %"
-  },
-  "settings.agentLoop.operations.tokenLimit.label": {
-    "defaultMessage": "トークン上限"
-  },
-  "settings.agentLoop.operations.toolPairCompaction.description": {
-    "defaultMessage": "古いツールのリクエストとレスポンスを要約してコンテキストを節約します。空欄の場合、カットオフは自動です。"
-  },
-  "settings.agentLoop.operations.toolPairCompaction.title": {
-    "defaultMessage": "ツールペア圧縮"
-  },
-  "settings.agentLoop.operations.turns.label": {
-    "defaultMessage": "ターン"
-  },
-  "settings.agentLoop.title": {
-    "defaultMessage": "エージェントループ"
-  },
-  "contextXray.providerManagesContext": {
-    "defaultMessage": "{provider} は独自の会話履歴を保持し、goose からは最新のプロンプトのみを受け取るため、内訳を表示するリクエストはありません。"
-  },
-  "contextXray.autoCompactionPending": {
-    "defaultMessage": "自動コンパクション閾値を超えています。次のリクエストを送信する前に会話がコンパクションされます。"
   }
 }

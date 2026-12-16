@@ -1,4 +1,25 @@
 {
+  "acpReadinessPanel.adapterFound": {
+    "defaultMessage": "ACP अडैप्टर मिल गया"
+  },
+  "acpReadinessPanel.adapterNotFound": {
+    "defaultMessage": "ACP अडैप्टर नहीं मिला"
+  },
+  "acpReadinessPanel.authenticationHelp": {
+    "defaultMessage": "प्रदाता CLI से साइन इन करें, फिर दोबारा जाँचें।"
+  },
+  "acpReadinessPanel.checkAgain": {
+    "defaultMessage": "दोबारा जाँचें"
+  },
+  "acpReadinessPanel.checking": {
+    "defaultMessage": "जाँच की जा रही है..."
+  },
+  "acpReadinessPanel.connected": {
+    "defaultMessage": "सफलतापूर्वक कनेक्ट हो गया"
+  },
+  "acpReadinessPanel.connectionNotChecked": {
+    "defaultMessage": "आगे बढ़ने से पहले अपने खाते का कनेक्शन जाँचें।"
+  },
   "announcementModal.gotIt": {
     "defaultMessage": "समझ गया!"
   },
@@ -307,6 +328,63 @@
   },
   "confirmationModal.processing": {
     "defaultMessage": "प्रसंस्करण..."
+  },
+  "contextWindowIndicator.open": {
+    "defaultMessage": "{limit} में से {used} टोकन उपयोग में। कॉन्टेक्स्ट विंडो में क्या है, दिखाएँ"
+  },
+  "contextXray.autoCompactionPending": {
+    "defaultMessage": "स्वतः-संकुचन सीमा पार हो गई: अगला अनुरोध भेजने से पहले वार्तालाप को संकुचित किया जाता है।"
+  },
+  "contextXray.category.additionalInstructions": {
+    "defaultMessage": "निर्देश और संकेत"
+  },
+  "contextXray.category.compactionSummary": {
+    "defaultMessage": "संक्षेपण सारांश"
+  },
+  "contextXray.category.extensionInstructions": {
+    "defaultMessage": "एक्सटेंशन निर्देश"
+  },
+  "contextXray.category.messages": {
+    "defaultMessage": "वार्तालाप"
+  },
+  "contextXray.category.systemPrompt": {
+    "defaultMessage": "सिस्टम प्रॉम्प्ट"
+  },
+  "contextXray.category.toolDefinitions": {
+    "defaultMessage": "टूल परिभाषाएँ"
+  },
+  "contextXray.category.turnContext": {
+    "defaultMessage": "टर्न कॉन्टेक्स्ट"
+  },
+  "contextXray.compactNow": {
+    "defaultMessage": "अभी संक्षिप्त करें"
+  },
+  "contextXray.free": {
+    "defaultMessage": "खाली"
+  },
+  "contextXray.loadError": {
+    "defaultMessage": "कॉन्टेक्स्ट रिपोर्ट लोड नहीं हो सकी।"
+  },
+  "contextXray.modelSummary": {
+    "defaultMessage": "{model} · {limit} टोकन कॉन्टेक्स्ट विंडो"
+  },
+  "contextXray.providerManagesContext": {
+    "defaultMessage": "{provider} अपना स्वयं का वार्तालाप इतिहास रखता है और goose से केवल नवीनतम प्रॉम्प्ट प्राप्त करता है, इसलिए विश्लेषण के लिए कोई अनुरोध नहीं है।"
+  },
+  "contextXray.refresh": {
+    "defaultMessage": "रीफ़्रेश करें"
+  },
+  "contextXray.retry": {
+    "defaultMessage": "पुनः प्रयास करें"
+  },
+  "contextXray.title": {
+    "defaultMessage": "कॉन्टेक्स्ट विंडो"
+  },
+  "contextXray.tokenizerNote": {
+    "defaultMessage": "टोकन गिनती o200k टोकनाइज़र से अनुमानित है।"
+  },
+  "contextXray.usage": {
+    "defaultMessage": "{limit} टोकन में से · कॉन्टेक्स्ट विंडो का {percent}"
   },
   "conversationLimitsDropdown.conversationLimits": {
     "defaultMessage": "बातचीत की सीमाएँ"
@@ -875,11 +953,11 @@
   "dirSwitcher.enterPath": {
     "defaultMessage": "Enter path"
   },
-  "dirSwitcher.enterPathPlaceholder": {
-    "defaultMessage": "Enter an absolute path (e.g. /home/goose/workspace)"
-  },
   "dirSwitcher.enterPathInvalid": {
     "defaultMessage": "Working directory must be an absolute path"
+  },
+  "dirSwitcher.enterPathPlaceholder": {
+    "defaultMessage": "Enter an absolute path (e.g. /home/goose/workspace)"
   },
   "dirSwitcher.failedToUpdateWorkingDir": {
     "defaultMessage": "कार्यशील निर्देशिका अद्यतन करने में विफल"
@@ -895,30 +973,6 @@
   },
   "dirSwitcher.recentDirectories": {
     "defaultMessage": "हाल की निर्देशिकाएँ"
-  },
-  "finalOutputLine.notCollected": {
-    "defaultMessage": "संरचित परिणाम एकत्र नहीं किया गया"
-  },
-  "finalOutputLine.rejected": {
-    "defaultMessage": "संरचित परिणाम अस्वीकार कर दिया गया"
-  },
-  "finalOutputLine.returned": {
-    "defaultMessage": "संरचित परिणाम लौटाया गया"
-  },
-  "finalOutputLine.returning": {
-    "defaultMessage": "संरचित परिणाम लौटाया जा रहा है…"
-  },
-  "gitBranchIndicator.failedToSwitch": {
-    "defaultMessage": "{branch} पर स्विच नहीं किया जा सका"
-  },
-  "gitBranchIndicator.noBranchesFound": {
-    "defaultMessage": "कोई ब्रांच नहीं मिली"
-  },
-  "gitBranchIndicator.searchBranches": {
-    "defaultMessage": "ब्रांच खोजें…"
-  },
-  "gitBranchIndicator.uncommittedChanges": {
-    "defaultMessage": "आपके कुछ बदलाव कमिट नहीं हुए हो सकते हैं।"
   },
   "elicitationRequest.accept": {
     "defaultMessage": "स्वीकार करो"
@@ -1237,6 +1291,30 @@
   },
   "fileDrop.remoteAttachmentUnsupported": {
     "defaultMessage": "बाहरी बैकएंड से कनेक्ट होने पर केवल चित्र संलग्न किए जा सकते हैं"
+  },
+  "finalOutputLine.notCollected": {
+    "defaultMessage": "संरचित परिणाम एकत्र नहीं किया गया"
+  },
+  "finalOutputLine.rejected": {
+    "defaultMessage": "संरचित परिणाम अस्वीकार कर दिया गया"
+  },
+  "finalOutputLine.returned": {
+    "defaultMessage": "संरचित परिणाम लौटाया गया"
+  },
+  "finalOutputLine.returning": {
+    "defaultMessage": "संरचित परिणाम लौटाया जा रहा है…"
+  },
+  "gitBranchIndicator.failedToSwitch": {
+    "defaultMessage": "{branch} पर स्विच नहीं किया जा सका"
+  },
+  "gitBranchIndicator.noBranchesFound": {
+    "defaultMessage": "कोई ब्रांच नहीं मिली"
+  },
+  "gitBranchIndicator.searchBranches": {
+    "defaultMessage": "ब्रांच खोजें…"
+  },
+  "gitBranchIndicator.uncommittedChanges": {
+    "defaultMessage": "आपके कुछ बदलाव कमिट नहीं हुए हो सकते हैं।"
   },
   "goosehintsModal.close": {
     "defaultMessage": "बंद करें"
@@ -1973,6 +2051,18 @@
   "messageCopyLink.copy": {
     "defaultMessage": "प्रतिलिपि"
   },
+  "messageList.hiddenMessages": {
+    "defaultMessage": "{count, plural, one {# संदेश छिपाया गया} other {# संदेश छिपाए गए}}"
+  },
+  "messageList.modelChanged": {
+    "defaultMessage": "मॉडल बदला गया: {previousModel} → {currentModel}"
+  },
+  "messageList.requestedModel": {
+    "defaultMessage": "{model} (अनुरोधित)"
+  },
+  "messageList.showAllMessages": {
+    "defaultMessage": "सभी दिखाएँ"
+  },
   "messageQueue.cancel": {
     "defaultMessage": "रद्द करें"
   },
@@ -2318,6 +2408,9 @@
   "modelsBottomBar.localModelSettingsTitle": {
     "defaultMessage": "स्थानीय मॉडल Settings — {modelName}"
   },
+  "modelsBottomBar.recentModels": {
+    "defaultMessage": "हाल के"
+  },
   "modelsBottomBar.resolvedModel": {
     "defaultMessage": "हल किया गया मॉडल"
   },
@@ -2374,6 +2467,9 @@
   },
   "navigationPanel.metaUpdated": {
     "defaultMessage": "अपडेट किया गया"
+  },
+  "navigationPanel.moreTools": {
+    "defaultMessage": "More"
   },
   "navigationPanel.noChats": {
     "defaultMessage": "कोई हालिया चैट नहीं"
@@ -2525,6 +2621,54 @@
   "parameterInputModal.whatToDo": {
     "defaultMessage": "आप क्या करना चाहेंगे?"
   },
+  "patentDataKeys.clear": {
+    "defaultMessage": "Remove"
+  },
+  "patentDataKeys.clearedToast": {
+    "defaultMessage": "{name} credentials removed."
+  },
+  "patentDataKeys.configured": {
+    "defaultMessage": "Configured"
+  },
+  "patentDataKeys.firmNote": {
+    "defaultMessage": "Working at a firm using PatLeap? Connect the PatLeap MCP extension to use your firm’s shared EPO, USPTO, and DPMA keys automatically without distributing individual credentials."
+  },
+  "patentDataKeys.introDescription": {
+    "defaultMessage": "PatBeam connects directly from your machine to patent offices — no FlowLeap login required. Keys are stored encrypted in your system keychain."
+  },
+  "patentDataKeys.introTitle": {
+    "defaultMessage": "Direct-to-Office Patent Data"
+  },
+  "patentDataKeys.keylessDescription": {
+    "defaultMessage": "OpenAlex non-patent literature, arXiv & Semantic Scholar academic search, and local Word (.docx) / PDF craft tools work out of the box."
+  },
+  "patentDataKeys.keylessTitle": {
+    "defaultMessage": "Always active without keys"
+  },
+  "patentDataKeys.missingRequired": {
+    "defaultMessage": "Enter all fields for {name} before saving."
+  },
+  "patentDataKeys.notSet": {
+    "defaultMessage": "Not set"
+  },
+  "patentDataKeys.optionalBadge": {
+    "defaultMessage": "Optional"
+  },
+  "patentDataKeys.save": {
+    "defaultMessage": "Save to Keychain"
+  },
+  "patentDataKeys.saveFailed": {
+    "defaultMessage": "Failed to update credentials for {name}."
+  },
+  "patentDataKeys.savedPlaceholder": {
+    "defaultMessage": "Stored in system keychain — enter a new value to replace"
+  },
+  "patentDataKeys.savedToast": {
+    "defaultMessage": "{name} credentials saved to system keychain."
+  },
+  "patentDataKeys.saving": {
+    "defaultMessage": "Saving…"
+  },
   "permissionModal.alwaysAllow": {
     "defaultMessage": "हमेशा अनुमति दें"
   },
@@ -2606,17 +2750,11 @@
   "privacyInfoModal.whatWeCollect": {
     "defaultMessage": "हम क्या एकत्र करते हैं:"
   },
-  "messageList.hiddenMessages": {
-    "defaultMessage": "{count, plural, one {# संदेश छिपाया गया} other {# संदेश छिपाए गए}}"
+  "promptsSettings.advancedEngineHeading": {
+    "defaultMessage": "Advanced engine prompts"
   },
-  "messageList.modelChanged": {
-    "defaultMessage": "मॉडल बदला गया: {previousModel} → {currentModel}"
-  },
-  "messageList.requestedModel": {
-    "defaultMessage": "{model} (अनुरोधित)"
-  },
-  "messageList.showAllMessages": {
-    "defaultMessage": "सभी दिखाएँ"
+  "promptsSettings.advancedEngineHint": {
+    "defaultMessage": "Low-level system, compaction, and subagent templates use Jinja2 syntax. Only edit if you know what a template variable does."
   },
   "promptsSettings.allPromptsReset": {
     "defaultMessage": "सभी संकेत डिफ़ॉल्ट पर रीसेट हो गए"
@@ -2666,6 +2804,15 @@
   "promptsSettings.failedToSavePrompt": {
     "defaultMessage": "संकेत सहेजने में विफल"
   },
+  "promptsSettings.firmStyleLabel": {
+    "defaultMessage": "Firm & Practice Rules"
+  },
+  "promptsSettings.patentDoctrineLabel": {
+    "defaultMessage": "Patent Doctrine"
+  },
+  "promptsSettings.practicePromptsHeading": {
+    "defaultMessage": "Patent Practice"
+  },
   "promptsSettings.promptEditingDescription": {
     "defaultMessage": "विभिन्न संदर्भों में goose के व्यवहार को परिभाषित करने वाले संकेतों को अनुकूलित करें। ये संकेत Jinja2 टेम्प्लेटिंग सिंटैक्स का उपयोग करते हैं। टेम्प्लेट वेरिएबल्स को संशोधित करते समय सावधान रहें, क्योंकि गलत परिवर्तन कार्यक्षमता को तोड़ सकते हैं। कृपया कोई भी सुधार समुदाय के साथ साझा करें।"
   },
@@ -2696,6 +2843,9 @@
   "promptsSettings.unsavedChanges": {
     "defaultMessage": "आपके पास सहेजे नहीं गए परिवर्तन हैं"
   },
+  "providerCard.deprecatedReplacement": {
+    "defaultMessage": "अप्रचलित — इसके बजाय {replacement} का उपयोग करें।"
+  },
   "providerCard.unknownProvider": {
     "defaultMessage": "अज्ञात प्रदाता"
   },
@@ -2708,8 +2858,17 @@
   "providerConfigForm.continue": {
     "defaultMessage": "जारी रखें"
   },
+  "providerConfigForm.deviceCodeAndEnter": {
+    "defaultMessage": "और दर्ज करें:"
+  },
+  "providerConfigForm.deviceCodeCopy": {
+    "defaultMessage": "कॉपी करें"
+  },
   "providerConfigForm.deviceCodeFlowHint": {
     "defaultMessage": "एक ब्राउज़र विंडो खुलेगी। सत्यापन कोड यहाँ दिखाई देगा, ताकि आप उसे दर्ज करके साइन-इन पूरा कर सकें।"
+  },
+  "providerConfigForm.deviceCodeVisit": {
+    "defaultMessage": "जाएं"
   },
   "providerConfigForm.noApiKey": {
     "defaultMessage": "क्या आपके पास API कुंजी नहीं है?"
@@ -2735,6 +2894,9 @@
   "providerConfigurationModal.checkConfigAgain": {
     "defaultMessage": "इस प्रदाता का उपयोग करने के लिए अपनी कॉन्फ़िगरेशन दोबारा जांचें।"
   },
+  "providerConfigurationModal.chooseModel": {
+    "defaultMessage": "मॉडल चुनें"
+  },
   "providerConfigurationModal.close": {
     "defaultMessage": "बंद करें"
   },
@@ -2747,8 +2909,17 @@
   "providerConfigurationModal.deleteConfirmation": {
     "defaultMessage": "यह वर्तमान प्रदाता कॉन्फ़िगरेशन को स्थायी रूप से हटा देगा।"
   },
+  "providerConfigurationModal.deviceCodeAndEnter": {
+    "defaultMessage": "और दर्ज करें:"
+  },
+  "providerConfigurationModal.deviceCodeCopy": {
+    "defaultMessage": "कॉपी करें"
+  },
   "providerConfigurationModal.deviceCodeFlowHint": {
     "defaultMessage": "एक ब्राउज़र विंडो खुलेगी। सत्यापन कोड यहाँ दिखाई देगा, ताकि आप उसे दर्ज करके साइन-इन पूरा कर सकें।"
+  },
+  "providerConfigurationModal.deviceCodeVisit": {
+    "defaultMessage": "जाएं"
   },
   "providerConfigurationModal.errorCheckingConfig": {
     "defaultMessage": "इस प्रदाता कॉन्फ़िगरेशन की जाँच करने में त्रुटि हुई।"
@@ -3860,6 +4031,96 @@
   "sessions.toast.updated": {
     "defaultMessage": "सत्र विवरण सफलतापूर्वक अपडेट किया गया"
   },
+  "settings.agentLoop.operations.auto.placeholder": {
+    "defaultMessage": "स्वचालित"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.configured": {
+    "defaultMessage": "कॉन्फ़िगर किया गया"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.label": {
+    "defaultMessage": "TypeSafe API कुंजी"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.placeholder": {
+    "defaultMessage": "API कुंजी दर्ज करें"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.remove": {
+    "defaultMessage": "कुंजी हटाएँ"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.save": {
+    "defaultMessage": "कुंजी सहेजें"
+  },
+  "settings.agentLoop.operations.autoEffort.description": {
+    "defaultMessage": "हर अनुरोध के लिए सोचने का स्तर चुनने हेतु Jev का उपयोग करता है। अनुरोध का पाठ TypeSafe AI को भेजा जाता है; स्किल और रेसिपी स्लैश कमांड में उनके विस्तारित स्थानीय निर्देश शामिल होते हैं।"
+  },
+  "settings.agentLoop.operations.autoEffort.title": {
+    "defaultMessage": "स्वचालित सोचने का स्तर"
+  },
+  "settings.agentLoop.operations.blockLimit.label": {
+    "defaultMessage": "ब्लॉक सीमा"
+  },
+  "settings.agentLoop.operations.contextCompaction.description": {
+    "defaultMessage": "कॉन्टेक्स्ट विंडो भरने से पहले बातचीत के इतिहास का सारांश बनाता है।"
+  },
+  "settings.agentLoop.operations.contextCompaction.title": {
+    "defaultMessage": "कॉन्टेक्स्ट संक्षेपण"
+  },
+  "settings.agentLoop.operations.cutoff.label": {
+    "defaultMessage": "कटऑफ"
+  },
+  "settings.agentLoop.operations.enable": {
+    "defaultMessage": "{operation} सक्षम करें"
+  },
+  "settings.agentLoop.operations.failureTimeout.label": {
+    "defaultMessage": "विफलता टाइमआउट"
+  },
+  "settings.agentLoop.operations.heading": {
+    "defaultMessage": "कॉन्फ़िगर करने योग्य ऑपरेशन"
+  },
+  "settings.agentLoop.operations.maxTurns.description": {
+    "defaultMessage": "स्वायत्त काम रोकता है और जारी रखने से पहले उपयोगकर्ता से पूछता है।"
+  },
+  "settings.agentLoop.operations.maxTurns.title": {
+    "defaultMessage": "अधिकतम टर्न"
+  },
+  "settings.agentLoop.operations.recipeRetry.description": {
+    "defaultMessage": "कॉन्फ़िगर की गई सफलता जाँच विफल होने पर रेसिपी जाँच फिर से चलाता है।"
+  },
+  "settings.agentLoop.operations.recipeRetry.title": {
+    "defaultMessage": "रेसिपी पुनः प्रयास"
+  },
+  "settings.agentLoop.operations.retryTimeout.label": {
+    "defaultMessage": "पुनः प्रयास टाइमआउट"
+  },
+  "settings.agentLoop.operations.slashCommands.description": {
+    "defaultMessage": "/compact, /skills और रेसिपी शॉर्टकट जैसे कमांड पहचानता है।"
+  },
+  "settings.agentLoop.operations.slashCommands.title": {
+    "defaultMessage": "स्लैश कमांड"
+  },
+  "settings.agentLoop.operations.stopHooks.description": {
+    "defaultMessage": "हुक को पूर्णता रोकने देता है और अंतहीन स्टॉप चक्रों से बचाता है।"
+  },
+  "settings.agentLoop.operations.stopHooks.title": {
+    "defaultMessage": "स्टॉप हुक"
+  },
+  "settings.agentLoop.operations.threshold.label": {
+    "defaultMessage": "थ्रेशोल्ड %"
+  },
+  "settings.agentLoop.operations.tokenLimit.label": {
+    "defaultMessage": "टोकन सीमा"
+  },
+  "settings.agentLoop.operations.toolPairCompaction.description": {
+    "defaultMessage": "कॉन्टेक्स्ट बचाने के लिए पुराने टूल अनुरोधों और उत्तरों का सारांश बनाता है। खाली छोड़ने पर कटऑफ स्वचालित होता है।"
+  },
+  "settings.agentLoop.operations.toolPairCompaction.title": {
+    "defaultMessage": "टूल पेयर संक्षेपण"
+  },
+  "settings.agentLoop.operations.turns.label": {
+    "defaultMessage": "टर्न"
+  },
+  "settings.agentLoop.title": {
+    "defaultMessage": "एजेंट लूप"
+  },
   "settings.appearance.description": {
     "defaultMessage": "कॉन्फ़िगर करें कि goose आपके सिस्टम पर कैसे दिखाई देता है"
   },
@@ -4051,6 +4312,9 @@
   },
   "settingsView.tabModels": {
     "defaultMessage": "मॉडल"
+  },
+  "settingsView.tabPatentData": {
+    "defaultMessage": "Patent Data"
   },
   "settingsView.tabPrompts": {
     "defaultMessage": "संकेत"
@@ -4582,200 +4846,5 @@
   },
   "userMessage.removeImageFromEdit": {
     "defaultMessage": "संदेश से छवि हटाएँ"
-  },
-  "modelsBottomBar.recentModels": {
-    "defaultMessage": "हाल के"
-  },
-  "providerConfigurationModal.chooseModel": {
-    "defaultMessage": "मॉडल चुनें"
-  },
-  "providerCard.deprecatedReplacement": {
-    "defaultMessage": "अप्रचलित — इसके बजाय {replacement} का उपयोग करें।"
-  },
-  "acpReadinessPanel.adapterFound": {
-    "defaultMessage": "ACP अडैप्टर मिल गया"
-  },
-  "acpReadinessPanel.adapterNotFound": {
-    "defaultMessage": "ACP अडैप्टर नहीं मिला"
-  },
-  "acpReadinessPanel.authenticationHelp": {
-    "defaultMessage": "प्रदाता CLI से साइन इन करें, फिर दोबारा जाँचें।"
-  },
-  "acpReadinessPanel.checkAgain": {
-    "defaultMessage": "दोबारा जाँचें"
-  },
-  "acpReadinessPanel.checking": {
-    "defaultMessage": "जाँच की जा रही है..."
-  },
-  "acpReadinessPanel.connected": {
-    "defaultMessage": "सफलतापूर्वक कनेक्ट हो गया"
-  },
-  "acpReadinessPanel.connectionNotChecked": {
-    "defaultMessage": "आगे बढ़ने से पहले अपने खाते का कनेक्शन जाँचें।"
-  },
-  "providerConfigForm.deviceCodeAndEnter": {
-    "defaultMessage": "और दर्ज करें:"
-  },
-  "providerConfigForm.deviceCodeCopy": {
-    "defaultMessage": "कॉपी करें"
-  },
-  "providerConfigForm.deviceCodeVisit": {
-    "defaultMessage": "जाएं"
-  },
-  "providerConfigurationModal.deviceCodeAndEnter": {
-    "defaultMessage": "और दर्ज करें:"
-  },
-  "providerConfigurationModal.deviceCodeCopy": {
-    "defaultMessage": "कॉपी करें"
-  },
-  "providerConfigurationModal.deviceCodeVisit": {
-    "defaultMessage": "जाएं"
-  },
-  "contextWindowIndicator.open": {
-    "defaultMessage": "{limit} में से {used} टोकन उपयोग में। कॉन्टेक्स्ट विंडो में क्या है, दिखाएँ"
-  },
-  "contextXray.compactNow": {
-    "defaultMessage": "अभी संक्षिप्त करें"
-  },
-  "contextXray.free": {
-    "defaultMessage": "खाली"
-  },
-  "contextXray.loadError": {
-    "defaultMessage": "कॉन्टेक्स्ट रिपोर्ट लोड नहीं हो सकी।"
-  },
-  "contextXray.modelSummary": {
-    "defaultMessage": "{model} · {limit} टोकन कॉन्टेक्स्ट विंडो"
-  },
-  "contextXray.refresh": {
-    "defaultMessage": "रीफ़्रेश करें"
-  },
-  "contextXray.retry": {
-    "defaultMessage": "पुनः प्रयास करें"
-  },
-  "contextXray.title": {
-    "defaultMessage": "कॉन्टेक्स्ट विंडो"
-  },
-  "contextXray.tokenizerNote": {
-    "defaultMessage": "टोकन गिनती o200k टोकनाइज़र से अनुमानित है।"
-  },
-  "contextXray.usage": {
-    "defaultMessage": "{limit} टोकन में से · कॉन्टेक्स्ट विंडो का {percent}"
-  },
-  "contextXray.category.additionalInstructions": {
-    "defaultMessage": "निर्देश और संकेत"
-  },
-  "contextXray.category.compactionSummary": {
-    "defaultMessage": "संक्षेपण सारांश"
-  },
-  "contextXray.category.extensionInstructions": {
-    "defaultMessage": "एक्सटेंशन निर्देश"
-  },
-  "contextXray.category.messages": {
-    "defaultMessage": "वार्तालाप"
-  },
-  "contextXray.category.systemPrompt": {
-    "defaultMessage": "सिस्टम प्रॉम्प्ट"
-  },
-  "contextXray.category.toolDefinitions": {
-    "defaultMessage": "टूल परिभाषाएँ"
-  },
-  "contextXray.category.turnContext": {
-    "defaultMessage": "टर्न कॉन्टेक्स्ट"
-  },
-  "settings.agentLoop.operations.auto.placeholder": {
-    "defaultMessage": "स्वचालित"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.configured": {
-    "defaultMessage": "कॉन्फ़िगर किया गया"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.label": {
-    "defaultMessage": "TypeSafe API कुंजी"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.placeholder": {
-    "defaultMessage": "API कुंजी दर्ज करें"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.remove": {
-    "defaultMessage": "कुंजी हटाएँ"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.save": {
-    "defaultMessage": "कुंजी सहेजें"
-  },
-  "settings.agentLoop.operations.autoEffort.description": {
-    "defaultMessage": "हर अनुरोध के लिए सोचने का स्तर चुनने हेतु Jev का उपयोग करता है। अनुरोध का पाठ TypeSafe AI को भेजा जाता है; स्किल और रेसिपी स्लैश कमांड में उनके विस्तारित स्थानीय निर्देश शामिल होते हैं।"
-  },
-  "settings.agentLoop.operations.autoEffort.title": {
-    "defaultMessage": "स्वचालित सोचने का स्तर"
-  },
-  "settings.agentLoop.operations.blockLimit.label": {
-    "defaultMessage": "ब्लॉक सीमा"
-  },
-  "settings.agentLoop.operations.contextCompaction.description": {
-    "defaultMessage": "कॉन्टेक्स्ट विंडो भरने से पहले बातचीत के इतिहास का सारांश बनाता है।"
-  },
-  "settings.agentLoop.operations.contextCompaction.title": {
-    "defaultMessage": "कॉन्टेक्स्ट संक्षेपण"
-  },
-  "settings.agentLoop.operations.cutoff.label": {
-    "defaultMessage": "कटऑफ"
-  },
-  "settings.agentLoop.operations.enable": {
-    "defaultMessage": "{operation} सक्षम करें"
-  },
-  "settings.agentLoop.operations.failureTimeout.label": {
-    "defaultMessage": "विफलता टाइमआउट"
-  },
-  "settings.agentLoop.operations.heading": {
-    "defaultMessage": "कॉन्फ़िगर करने योग्य ऑपरेशन"
-  },
-  "settings.agentLoop.operations.maxTurns.description": {
-    "defaultMessage": "स्वायत्त काम रोकता है और जारी रखने से पहले उपयोगकर्ता से पूछता है।"
-  },
-  "settings.agentLoop.operations.maxTurns.title": {
-    "defaultMessage": "अधिकतम टर्न"
-  },
-  "settings.agentLoop.operations.recipeRetry.description": {
-    "defaultMessage": "कॉन्फ़िगर की गई सफलता जाँच विफल होने पर रेसिपी जाँच फिर से चलाता है।"
-  },
-  "settings.agentLoop.operations.recipeRetry.title": {
-    "defaultMessage": "रेसिपी पुनः प्रयास"
-  },
-  "settings.agentLoop.operations.retryTimeout.label": {
-    "defaultMessage": "पुनः प्रयास टाइमआउट"
-  },
-  "settings.agentLoop.operations.slashCommands.description": {
-    "defaultMessage": "/compact, /skills और रेसिपी शॉर्टकट जैसे कमांड पहचानता है।"
-  },
-  "settings.agentLoop.operations.slashCommands.title": {
-    "defaultMessage": "स्लैश कमांड"
-  },
-  "settings.agentLoop.operations.stopHooks.description": {
-    "defaultMessage": "हुक को पूर्णता रोकने देता है और अंतहीन स्टॉप चक्रों से बचाता है।"
-  },
-  "settings.agentLoop.operations.stopHooks.title": {
-    "defaultMessage": "स्टॉप हुक"
-  },
-  "settings.agentLoop.operations.threshold.label": {
-    "defaultMessage": "थ्रेशोल्ड %"
-  },
-  "settings.agentLoop.operations.tokenLimit.label": {
-    "defaultMessage": "टोकन सीमा"
-  },
-  "settings.agentLoop.operations.toolPairCompaction.description": {
-    "defaultMessage": "कॉन्टेक्स्ट बचाने के लिए पुराने टूल अनुरोधों और उत्तरों का सारांश बनाता है। खाली छोड़ने पर कटऑफ स्वचालित होता है।"
-  },
-  "settings.agentLoop.operations.toolPairCompaction.title": {
-    "defaultMessage": "टूल पेयर संक्षेपण"
-  },
-  "settings.agentLoop.operations.turns.label": {
-    "defaultMessage": "टर्न"
-  },
-  "settings.agentLoop.title": {
-    "defaultMessage": "एजेंट लूप"
-  },
-  "contextXray.providerManagesContext": {
-    "defaultMessage": "{provider} अपना स्वयं का वार्तालाप इतिहास रखता है और goose से केवल नवीनतम प्रॉम्प्ट प्राप्त करता है, इसलिए विश्लेषण के लिए कोई अनुरोध नहीं है।"
-  },
-  "contextXray.autoCompactionPending": {
-    "defaultMessage": "स्वतः-संकुचन सीमा पार हो गई: अगला अनुरोध भेजने से पहले वार्तालाप को संकुचित किया जाता है।"
   }
 }

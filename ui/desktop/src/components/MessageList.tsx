@@ -17,6 +17,7 @@ import type {
   NotificationEvent,
   SystemNotificationContent,
 } from '../types/message';
+import type { WorkspaceDocumentSummary } from '../utils/workspaceDocuments';
 import { getModelDisplayName } from './settings/models/predefinedModelsUtils';
 import {
   deriveMessageRowContexts,
@@ -86,6 +87,9 @@ interface MessageRowProps {
     userData: Record<string, unknown>
   ) => Promise<boolean>;
   toolNotifications: readonly (NotificationEvent[] | undefined)[];
+  workspaceFiles?: readonly WorkspaceDocumentSummary[];
+  workingDir?: string;
+  onOpenDocument?: (filePath: string) => void;
 }
 
 function MessageRowComponent({
@@ -100,6 +104,9 @@ function MessageRowComponent({
   sessionId,
   submitElicitationResponse,
   toolNotifications,
+  workspaceFiles,
+  workingDir,
+  onOpenDocument,
 }: MessageRowProps) {
   const notification = getSystemNotification(message);
 
@@ -145,6 +152,9 @@ function MessageRowComponent({
             append={append}
             isStreaming={isStreaming}
             submitElicitationResponse={submitElicitationResponse}
+            workspaceFiles={workspaceFiles}
+            workingDir={workingDir}
+            onOpenDocument={onOpenDocument}
           />
         )}
       </div>
@@ -172,6 +182,9 @@ interface MessageListProps {
     elicitationId: string,
     userData: Record<string, unknown>
   ) => Promise<boolean>;
+  workspaceFiles?: readonly WorkspaceDocumentSummary[];
+  workingDir?: string;
+  onOpenDocument?: (filePath: string) => void;
 }
 
 export default function MessageList({
@@ -184,6 +197,9 @@ export default function MessageList({
   onMessageUpdate,
   onRenderingComplete,
   submitElicitationResponse,
+  workspaceFiles,
+  workingDir,
+  onOpenDocument,
 }: MessageListProps) {
   const intl = useIntl();
   const [showAllMessages, setShowAllMessages] = useState(false);
@@ -297,6 +313,9 @@ export default function MessageList({
         sessionId={sessionId}
         submitElicitationResponse={submitElicitationResponse}
         toolNotifications={toolNotifications}
+        workspaceFiles={workspaceFiles}
+        workingDir={workingDir}
+        onOpenDocument={onOpenDocument}
       />
     );
   });

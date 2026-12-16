@@ -1,4 +1,25 @@
 {
+  "acpReadinessPanel.adapterFound": {
+    "defaultMessage": "Adaptador ACP encontrado"
+  },
+  "acpReadinessPanel.adapterNotFound": {
+    "defaultMessage": "Adaptador ACP não encontrado"
+  },
+  "acpReadinessPanel.authenticationHelp": {
+    "defaultMessage": "Inicie sessão através da CLI do fornecedor e verifique novamente."
+  },
+  "acpReadinessPanel.checkAgain": {
+    "defaultMessage": "Verificar novamente"
+  },
+  "acpReadinessPanel.checking": {
+    "defaultMessage": "A verificar..."
+  },
+  "acpReadinessPanel.connected": {
+    "defaultMessage": "Ligação efetuada com sucesso"
+  },
+  "acpReadinessPanel.connectionNotChecked": {
+    "defaultMessage": "Verifique a ligação da sua conta antes de continuar."
+  },
   "announcementModal.gotIt": {
     "defaultMessage": "Entendido!"
   },
@@ -307,6 +328,63 @@
   },
   "confirmationModal.processing": {
     "defaultMessage": "A processar..."
+  },
+  "contextWindowIndicator.open": {
+    "defaultMessage": "{used} de {limit} tokens usados. Mostrar o que está na janela de contexto"
+  },
+  "contextXray.autoCompactionPending": {
+    "defaultMessage": "Limite de compactação automática ultrapassado: a conversa é compactada antes de o próximo pedido ser enviado."
+  },
+  "contextXray.category.additionalInstructions": {
+    "defaultMessage": "Instruções e dicas"
+  },
+  "contextXray.category.compactionSummary": {
+    "defaultMessage": "Resumo da compactação"
+  },
+  "contextXray.category.extensionInstructions": {
+    "defaultMessage": "Instruções das extensões"
+  },
+  "contextXray.category.messages": {
+    "defaultMessage": "Conversa"
+  },
+  "contextXray.category.systemPrompt": {
+    "defaultMessage": "Prompt do sistema"
+  },
+  "contextXray.category.toolDefinitions": {
+    "defaultMessage": "Definições de ferramentas"
+  },
+  "contextXray.category.turnContext": {
+    "defaultMessage": "Contexto do turno"
+  },
+  "contextXray.compactNow": {
+    "defaultMessage": "Compactar agora"
+  },
+  "contextXray.free": {
+    "defaultMessage": "Livre"
+  },
+  "contextXray.loadError": {
+    "defaultMessage": "Não foi possível carregar o relatório de contexto."
+  },
+  "contextXray.modelSummary": {
+    "defaultMessage": "{model} · janela de contexto de {limit} tokens"
+  },
+  "contextXray.providerManagesContext": {
+    "defaultMessage": "{provider} mantém o próprio histórico de conversa e recebe do goose apenas o prompt mais recente, portanto não há pedido para detalhar."
+  },
+  "contextXray.refresh": {
+    "defaultMessage": "Atualizar"
+  },
+  "contextXray.retry": {
+    "defaultMessage": "Tentar novamente"
+  },
+  "contextXray.title": {
+    "defaultMessage": "Janela de contexto"
+  },
+  "contextXray.tokenizerNote": {
+    "defaultMessage": "A contagem de tokens é estimada com o tokenizador o200k."
+  },
+  "contextXray.usage": {
+    "defaultMessage": "de {limit} tokens · {percent} da janela de contexto"
   },
   "conversationLimitsDropdown.conversationLimits": {
     "defaultMessage": "Limites da conversa"
@@ -875,11 +953,11 @@
   "dirSwitcher.enterPath": {
     "defaultMessage": "Enter path"
   },
-  "dirSwitcher.enterPathPlaceholder": {
-    "defaultMessage": "Enter an absolute path (e.g. /home/goose/workspace)"
-  },
   "dirSwitcher.enterPathInvalid": {
     "defaultMessage": "Working directory must be an absolute path"
+  },
+  "dirSwitcher.enterPathPlaceholder": {
+    "defaultMessage": "Enter an absolute path (e.g. /home/goose/workspace)"
   },
   "dirSwitcher.failedToUpdateWorkingDir": {
     "defaultMessage": "Falha ao atualizar o diretório de trabalho"
@@ -895,30 +973,6 @@
   },
   "dirSwitcher.recentDirectories": {
     "defaultMessage": "Diretórios recentes"
-  },
-  "finalOutputLine.notCollected": {
-    "defaultMessage": "O resultado estruturado não foi coletado"
-  },
-  "finalOutputLine.rejected": {
-    "defaultMessage": "O resultado estruturado foi rejeitado"
-  },
-  "finalOutputLine.returned": {
-    "defaultMessage": "Resultado estruturado retornado"
-  },
-  "finalOutputLine.returning": {
-    "defaultMessage": "Retornando resultado estruturado…"
-  },
-  "gitBranchIndicator.failedToSwitch": {
-    "defaultMessage": "Falha ao mudar para {branch}"
-  },
-  "gitBranchIndicator.noBranchesFound": {
-    "defaultMessage": "Nenhum ramo encontrado"
-  },
-  "gitBranchIndicator.searchBranches": {
-    "defaultMessage": "Pesquisar ramos…"
-  },
-  "gitBranchIndicator.uncommittedChanges": {
-    "defaultMessage": "Pode haver alterações sem commit."
   },
   "elicitationRequest.accept": {
     "defaultMessage": "Aceitar"
@@ -1237,6 +1291,30 @@
   },
   "fileDrop.remoteAttachmentUnsupported": {
     "defaultMessage": "Só é possível anexar imagens quando conectado a um backend externo"
+  },
+  "finalOutputLine.notCollected": {
+    "defaultMessage": "O resultado estruturado não foi coletado"
+  },
+  "finalOutputLine.rejected": {
+    "defaultMessage": "O resultado estruturado foi rejeitado"
+  },
+  "finalOutputLine.returned": {
+    "defaultMessage": "Resultado estruturado retornado"
+  },
+  "finalOutputLine.returning": {
+    "defaultMessage": "Retornando resultado estruturado…"
+  },
+  "gitBranchIndicator.failedToSwitch": {
+    "defaultMessage": "Falha ao mudar para {branch}"
+  },
+  "gitBranchIndicator.noBranchesFound": {
+    "defaultMessage": "Nenhum ramo encontrado"
+  },
+  "gitBranchIndicator.searchBranches": {
+    "defaultMessage": "Pesquisar ramos…"
+  },
+  "gitBranchIndicator.uncommittedChanges": {
+    "defaultMessage": "Pode haver alterações sem commit."
   },
   "goosehintsModal.close": {
     "defaultMessage": "Fechar"
@@ -1973,6 +2051,18 @@
   "messageCopyLink.copy": {
     "defaultMessage": "Copiar"
   },
+  "messageList.hiddenMessages": {
+    "defaultMessage": "{count, plural, one {# mensagem oculta} other {# mensagens ocultas}}"
+  },
+  "messageList.modelChanged": {
+    "defaultMessage": "Modelo alterado: {previousModel} → {currentModel}"
+  },
+  "messageList.requestedModel": {
+    "defaultMessage": "{model} (solicitado)"
+  },
+  "messageList.showAllMessages": {
+    "defaultMessage": "Mostrar tudo"
+  },
   "messageQueue.cancel": {
     "defaultMessage": "Cancelar"
   },
@@ -2318,6 +2408,9 @@
   "modelsBottomBar.localModelSettingsTitle": {
     "defaultMessage": "Configurações do Modelo Local — {modelName}"
   },
+  "modelsBottomBar.recentModels": {
+    "defaultMessage": "Recentes"
+  },
   "modelsBottomBar.resolvedModel": {
     "defaultMessage": "Modelo resolvido"
   },
@@ -2374,6 +2467,9 @@
   },
   "navigationPanel.metaUpdated": {
     "defaultMessage": "Atualizado"
+  },
+  "navigationPanel.moreTools": {
+    "defaultMessage": "More"
   },
   "navigationPanel.noChats": {
     "defaultMessage": "Sem conversas recentes"
@@ -2525,6 +2621,54 @@
   "parameterInputModal.whatToDo": {
     "defaultMessage": "O que pretende fazer?"
   },
+  "patentDataKeys.clear": {
+    "defaultMessage": "Remove"
+  },
+  "patentDataKeys.clearedToast": {
+    "defaultMessage": "{name} credentials removed."
+  },
+  "patentDataKeys.configured": {
+    "defaultMessage": "Configured"
+  },
+  "patentDataKeys.firmNote": {
+    "defaultMessage": "Working at a firm using PatLeap? Connect the PatLeap MCP extension to use your firm’s shared EPO, USPTO, and DPMA keys automatically without distributing individual credentials."
+  },
+  "patentDataKeys.introDescription": {
+    "defaultMessage": "PatBeam connects directly from your machine to patent offices — no FlowLeap login required. Keys are stored encrypted in your system keychain."
+  },
+  "patentDataKeys.introTitle": {
+    "defaultMessage": "Direct-to-Office Patent Data"
+  },
+  "patentDataKeys.keylessDescription": {
+    "defaultMessage": "OpenAlex non-patent literature, arXiv & Semantic Scholar academic search, and local Word (.docx) / PDF craft tools work out of the box."
+  },
+  "patentDataKeys.keylessTitle": {
+    "defaultMessage": "Always active without keys"
+  },
+  "patentDataKeys.missingRequired": {
+    "defaultMessage": "Enter all fields for {name} before saving."
+  },
+  "patentDataKeys.notSet": {
+    "defaultMessage": "Not set"
+  },
+  "patentDataKeys.optionalBadge": {
+    "defaultMessage": "Optional"
+  },
+  "patentDataKeys.save": {
+    "defaultMessage": "Save to Keychain"
+  },
+  "patentDataKeys.saveFailed": {
+    "defaultMessage": "Failed to update credentials for {name}."
+  },
+  "patentDataKeys.savedPlaceholder": {
+    "defaultMessage": "Stored in system keychain — enter a new value to replace"
+  },
+  "patentDataKeys.savedToast": {
+    "defaultMessage": "{name} credentials saved to system keychain."
+  },
+  "patentDataKeys.saving": {
+    "defaultMessage": "Saving…"
+  },
   "permissionModal.alwaysAllow": {
     "defaultMessage": "Permitir sempre"
   },
@@ -2606,17 +2750,11 @@
   "privacyInfoModal.whatWeCollect": {
     "defaultMessage": "O que recolhemos:"
   },
-  "messageList.hiddenMessages": {
-    "defaultMessage": "{count, plural, one {# mensagem oculta} other {# mensagens ocultas}}"
+  "promptsSettings.advancedEngineHeading": {
+    "defaultMessage": "Advanced engine prompts"
   },
-  "messageList.modelChanged": {
-    "defaultMessage": "Modelo alterado: {previousModel} → {currentModel}"
-  },
-  "messageList.requestedModel": {
-    "defaultMessage": "{model} (solicitado)"
-  },
-  "messageList.showAllMessages": {
-    "defaultMessage": "Mostrar tudo"
+  "promptsSettings.advancedEngineHint": {
+    "defaultMessage": "Low-level system, compaction, and subagent templates use Jinja2 syntax. Only edit if you know what a template variable does."
   },
   "promptsSettings.allPromptsReset": {
     "defaultMessage": "Todos os prompts repostos para as predefinições"
@@ -2666,6 +2804,15 @@
   "promptsSettings.failedToSavePrompt": {
     "defaultMessage": "Falha ao guardar o prompt"
   },
+  "promptsSettings.firmStyleLabel": {
+    "defaultMessage": "Firm & Practice Rules"
+  },
+  "promptsSettings.patentDoctrineLabel": {
+    "defaultMessage": "Patent Doctrine"
+  },
+  "promptsSettings.practicePromptsHeading": {
+    "defaultMessage": "Patent Practice"
+  },
   "promptsSettings.promptEditingDescription": {
     "defaultMessage": "Personalize os prompts que definem o comportamento do goose em diferentes contextos. Estes prompts usam a sintaxe de templating Jinja2. Tenha cuidado ao modificar as variáveis de template, pois alterações incorretas podem quebrar a funcionalidade. Partilhe quaisquer melhorias com a comunidade."
   },
@@ -2696,6 +2843,9 @@
   "promptsSettings.unsavedChanges": {
     "defaultMessage": "Tem alterações por guardar"
   },
+  "providerCard.deprecatedReplacement": {
+    "defaultMessage": "Obsoleto — use {replacement} em vez disso."
+  },
   "providerCard.unknownProvider": {
     "defaultMessage": "Fornecedor desconhecido"
   },
@@ -2708,8 +2858,17 @@
   "providerConfigForm.continue": {
     "defaultMessage": "Continuar"
   },
+  "providerConfigForm.deviceCodeAndEnter": {
+    "defaultMessage": "e insira:"
+  },
+  "providerConfigForm.deviceCodeCopy": {
+    "defaultMessage": "Copiar"
+  },
   "providerConfigForm.deviceCodeFlowHint": {
     "defaultMessage": "Será aberta uma janela do navegador. O código de verificação aparecerá aqui para que possa introduzi-lo e concluir o início de sessão."
+  },
+  "providerConfigForm.deviceCodeVisit": {
+    "defaultMessage": "Acesse"
   },
   "providerConfigForm.noApiKey": {
     "defaultMessage": "Não tem uma chave de API?"
@@ -2735,6 +2894,9 @@
   "providerConfigurationModal.checkConfigAgain": {
     "defaultMessage": "Verifique novamente a sua configuração para utilizar este fornecedor."
   },
+  "providerConfigurationModal.chooseModel": {
+    "defaultMessage": "Escolher modelo"
+  },
   "providerConfigurationModal.close": {
     "defaultMessage": "Fechar"
   },
@@ -2747,8 +2909,17 @@
   "providerConfigurationModal.deleteConfirmation": {
     "defaultMessage": "Isto irá eliminar permanentemente a configuração atual do fornecedor."
   },
+  "providerConfigurationModal.deviceCodeAndEnter": {
+    "defaultMessage": "e insira:"
+  },
+  "providerConfigurationModal.deviceCodeCopy": {
+    "defaultMessage": "Copiar"
+  },
   "providerConfigurationModal.deviceCodeFlowHint": {
     "defaultMessage": "Será aberta uma janela do navegador. O código de verificação aparecerá aqui para que possa introduzi-lo e concluir o início de sessão."
+  },
+  "providerConfigurationModal.deviceCodeVisit": {
+    "defaultMessage": "Acesse"
   },
   "providerConfigurationModal.errorCheckingConfig": {
     "defaultMessage": "Ocorreu um erro ao verificar a configuração deste fornecedor."
@@ -3860,6 +4031,96 @@
   "sessions.toast.updated": {
     "defaultMessage": "Descrição da sessão atualizada com êxito"
   },
+  "settings.agentLoop.operations.auto.placeholder": {
+    "defaultMessage": "Automático"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.configured": {
+    "defaultMessage": "Configurada"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.label": {
+    "defaultMessage": "Chave de API da TypeSafe"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.placeholder": {
+    "defaultMessage": "Insira a chave de API"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.remove": {
+    "defaultMessage": "Remover chave"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.save": {
+    "defaultMessage": "Salvar chave"
+  },
+  "settings.agentLoop.operations.autoEffort.description": {
+    "defaultMessage": "Usa o Jev para escolher o nível de raciocínio de cada solicitação. O texto é enviado à TypeSafe AI; comandos de barra de habilidades e receitas incluem suas instruções locais expandidas."
+  },
+  "settings.agentLoop.operations.autoEffort.title": {
+    "defaultMessage": "Nível de raciocínio automático"
+  },
+  "settings.agentLoop.operations.blockLimit.label": {
+    "defaultMessage": "Limite de bloqueios"
+  },
+  "settings.agentLoop.operations.contextCompaction.description": {
+    "defaultMessage": "Resume o histórico da conversa antes que a janela de contexto fique cheia."
+  },
+  "settings.agentLoop.operations.contextCompaction.title": {
+    "defaultMessage": "Compactação de contexto"
+  },
+  "settings.agentLoop.operations.cutoff.label": {
+    "defaultMessage": "Limite"
+  },
+  "settings.agentLoop.operations.enable": {
+    "defaultMessage": "Ativar {operation}"
+  },
+  "settings.agentLoop.operations.failureTimeout.label": {
+    "defaultMessage": "Tempo limite de falha"
+  },
+  "settings.agentLoop.operations.heading": {
+    "defaultMessage": "Operações configuráveis"
+  },
+  "settings.agentLoop.operations.maxTurns.description": {
+    "defaultMessage": "Interrompe o trabalho autônomo e pergunta ao usuário antes de continuar."
+  },
+  "settings.agentLoop.operations.maxTurns.title": {
+    "defaultMessage": "Máximo de turnos"
+  },
+  "settings.agentLoop.operations.recipeRetry.description": {
+    "defaultMessage": "Executa novamente as verificações da receita quando uma verificação de sucesso configurada falha."
+  },
+  "settings.agentLoop.operations.recipeRetry.title": {
+    "defaultMessage": "Repetir receita"
+  },
+  "settings.agentLoop.operations.retryTimeout.label": {
+    "defaultMessage": "Tempo limite de nova tentativa"
+  },
+  "settings.agentLoop.operations.slashCommands.description": {
+    "defaultMessage": "Reconhece comandos como /compact, /skills e atalhos de receitas."
+  },
+  "settings.agentLoop.operations.slashCommands.title": {
+    "defaultMessage": "Comandos de barra"
+  },
+  "settings.agentLoop.operations.stopHooks.description": {
+    "defaultMessage": "Permite que hooks bloqueiem a conclusão, evitando ciclos de parada infinitos."
+  },
+  "settings.agentLoop.operations.stopHooks.title": {
+    "defaultMessage": "Hooks de parada"
+  },
+  "settings.agentLoop.operations.threshold.label": {
+    "defaultMessage": "Limite %"
+  },
+  "settings.agentLoop.operations.tokenLimit.label": {
+    "defaultMessage": "Limite de tokens"
+  },
+  "settings.agentLoop.operations.toolPairCompaction.description": {
+    "defaultMessage": "Resume solicitações e respostas antigas de ferramentas para economizar contexto. O limite é automático quando deixado em branco."
+  },
+  "settings.agentLoop.operations.toolPairCompaction.title": {
+    "defaultMessage": "Compactação de pares de ferramentas"
+  },
+  "settings.agentLoop.operations.turns.label": {
+    "defaultMessage": "Turnos"
+  },
+  "settings.agentLoop.title": {
+    "defaultMessage": "Loop do agente"
+  },
   "settings.appearance.description": {
     "defaultMessage": "Configure como o goose aparece no seu sistema"
   },
@@ -4051,6 +4312,9 @@
   },
   "settingsView.tabModels": {
     "defaultMessage": "Modelos"
+  },
+  "settingsView.tabPatentData": {
+    "defaultMessage": "Patent Data"
   },
   "settingsView.tabPrompts": {
     "defaultMessage": "Prompts"
@@ -4582,200 +4846,5 @@
   },
   "userMessage.removeImageFromEdit": {
     "defaultMessage": "Remover imagem da mensagem"
-  },
-  "modelsBottomBar.recentModels": {
-    "defaultMessage": "Recentes"
-  },
-  "providerConfigurationModal.chooseModel": {
-    "defaultMessage": "Escolher modelo"
-  },
-  "providerCard.deprecatedReplacement": {
-    "defaultMessage": "Obsoleto — use {replacement} em vez disso."
-  },
-  "acpReadinessPanel.adapterFound": {
-    "defaultMessage": "Adaptador ACP encontrado"
-  },
-  "acpReadinessPanel.adapterNotFound": {
-    "defaultMessage": "Adaptador ACP não encontrado"
-  },
-  "acpReadinessPanel.authenticationHelp": {
-    "defaultMessage": "Inicie sessão através da CLI do fornecedor e verifique novamente."
-  },
-  "acpReadinessPanel.checkAgain": {
-    "defaultMessage": "Verificar novamente"
-  },
-  "acpReadinessPanel.checking": {
-    "defaultMessage": "A verificar..."
-  },
-  "acpReadinessPanel.connected": {
-    "defaultMessage": "Ligação efetuada com sucesso"
-  },
-  "acpReadinessPanel.connectionNotChecked": {
-    "defaultMessage": "Verifique a ligação da sua conta antes de continuar."
-  },
-  "providerConfigForm.deviceCodeAndEnter": {
-    "defaultMessage": "e insira:"
-  },
-  "providerConfigForm.deviceCodeCopy": {
-    "defaultMessage": "Copiar"
-  },
-  "providerConfigForm.deviceCodeVisit": {
-    "defaultMessage": "Acesse"
-  },
-  "providerConfigurationModal.deviceCodeAndEnter": {
-    "defaultMessage": "e insira:"
-  },
-  "providerConfigurationModal.deviceCodeCopy": {
-    "defaultMessage": "Copiar"
-  },
-  "providerConfigurationModal.deviceCodeVisit": {
-    "defaultMessage": "Acesse"
-  },
-  "contextWindowIndicator.open": {
-    "defaultMessage": "{used} de {limit} tokens usados. Mostrar o que está na janela de contexto"
-  },
-  "contextXray.compactNow": {
-    "defaultMessage": "Compactar agora"
-  },
-  "contextXray.free": {
-    "defaultMessage": "Livre"
-  },
-  "contextXray.loadError": {
-    "defaultMessage": "Não foi possível carregar o relatório de contexto."
-  },
-  "contextXray.modelSummary": {
-    "defaultMessage": "{model} · janela de contexto de {limit} tokens"
-  },
-  "contextXray.refresh": {
-    "defaultMessage": "Atualizar"
-  },
-  "contextXray.retry": {
-    "defaultMessage": "Tentar novamente"
-  },
-  "contextXray.title": {
-    "defaultMessage": "Janela de contexto"
-  },
-  "contextXray.tokenizerNote": {
-    "defaultMessage": "A contagem de tokens é estimada com o tokenizador o200k."
-  },
-  "contextXray.usage": {
-    "defaultMessage": "de {limit} tokens · {percent} da janela de contexto"
-  },
-  "contextXray.category.additionalInstructions": {
-    "defaultMessage": "Instruções e dicas"
-  },
-  "contextXray.category.compactionSummary": {
-    "defaultMessage": "Resumo da compactação"
-  },
-  "contextXray.category.extensionInstructions": {
-    "defaultMessage": "Instruções das extensões"
-  },
-  "contextXray.category.messages": {
-    "defaultMessage": "Conversa"
-  },
-  "contextXray.category.systemPrompt": {
-    "defaultMessage": "Prompt do sistema"
-  },
-  "contextXray.category.toolDefinitions": {
-    "defaultMessage": "Definições de ferramentas"
-  },
-  "contextXray.category.turnContext": {
-    "defaultMessage": "Contexto do turno"
-  },
-  "settings.agentLoop.operations.auto.placeholder": {
-    "defaultMessage": "Automático"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.configured": {
-    "defaultMessage": "Configurada"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.label": {
-    "defaultMessage": "Chave de API da TypeSafe"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.placeholder": {
-    "defaultMessage": "Insira a chave de API"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.remove": {
-    "defaultMessage": "Remover chave"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.save": {
-    "defaultMessage": "Salvar chave"
-  },
-  "settings.agentLoop.operations.autoEffort.description": {
-    "defaultMessage": "Usa o Jev para escolher o nível de raciocínio de cada solicitação. O texto é enviado à TypeSafe AI; comandos de barra de habilidades e receitas incluem suas instruções locais expandidas."
-  },
-  "settings.agentLoop.operations.autoEffort.title": {
-    "defaultMessage": "Nível de raciocínio automático"
-  },
-  "settings.agentLoop.operations.blockLimit.label": {
-    "defaultMessage": "Limite de bloqueios"
-  },
-  "settings.agentLoop.operations.contextCompaction.description": {
-    "defaultMessage": "Resume o histórico da conversa antes que a janela de contexto fique cheia."
-  },
-  "settings.agentLoop.operations.contextCompaction.title": {
-    "defaultMessage": "Compactação de contexto"
-  },
-  "settings.agentLoop.operations.cutoff.label": {
-    "defaultMessage": "Limite"
-  },
-  "settings.agentLoop.operations.enable": {
-    "defaultMessage": "Ativar {operation}"
-  },
-  "settings.agentLoop.operations.failureTimeout.label": {
-    "defaultMessage": "Tempo limite de falha"
-  },
-  "settings.agentLoop.operations.heading": {
-    "defaultMessage": "Operações configuráveis"
-  },
-  "settings.agentLoop.operations.maxTurns.description": {
-    "defaultMessage": "Interrompe o trabalho autônomo e pergunta ao usuário antes de continuar."
-  },
-  "settings.agentLoop.operations.maxTurns.title": {
-    "defaultMessage": "Máximo de turnos"
-  },
-  "settings.agentLoop.operations.recipeRetry.description": {
-    "defaultMessage": "Executa novamente as verificações da receita quando uma verificação de sucesso configurada falha."
-  },
-  "settings.agentLoop.operations.recipeRetry.title": {
-    "defaultMessage": "Repetir receita"
-  },
-  "settings.agentLoop.operations.retryTimeout.label": {
-    "defaultMessage": "Tempo limite de nova tentativa"
-  },
-  "settings.agentLoop.operations.slashCommands.description": {
-    "defaultMessage": "Reconhece comandos como /compact, /skills e atalhos de receitas."
-  },
-  "settings.agentLoop.operations.slashCommands.title": {
-    "defaultMessage": "Comandos de barra"
-  },
-  "settings.agentLoop.operations.stopHooks.description": {
-    "defaultMessage": "Permite que hooks bloqueiem a conclusão, evitando ciclos de parada infinitos."
-  },
-  "settings.agentLoop.operations.stopHooks.title": {
-    "defaultMessage": "Hooks de parada"
-  },
-  "settings.agentLoop.operations.threshold.label": {
-    "defaultMessage": "Limite %"
-  },
-  "settings.agentLoop.operations.tokenLimit.label": {
-    "defaultMessage": "Limite de tokens"
-  },
-  "settings.agentLoop.operations.toolPairCompaction.description": {
-    "defaultMessage": "Resume solicitações e respostas antigas de ferramentas para economizar contexto. O limite é automático quando deixado em branco."
-  },
-  "settings.agentLoop.operations.toolPairCompaction.title": {
-    "defaultMessage": "Compactação de pares de ferramentas"
-  },
-  "settings.agentLoop.operations.turns.label": {
-    "defaultMessage": "Turnos"
-  },
-  "settings.agentLoop.title": {
-    "defaultMessage": "Loop do agente"
-  },
-  "contextXray.providerManagesContext": {
-    "defaultMessage": "{provider} mantém o próprio histórico de conversa e recebe do goose apenas o prompt mais recente, portanto não há pedido para detalhar."
-  },
-  "contextXray.autoCompactionPending": {
-    "defaultMessage": "Limite de compactação automática ultrapassado: a conversa é compactada antes de o próximo pedido ser enviado."
   }
 }

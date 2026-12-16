@@ -9,7 +9,7 @@ import {
 } from '../../acp/prompts';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
-import { AlertTriangle, RotateCcw, ArrowLeft } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, RotateCcw, ArrowLeft, Scale } from 'lucide-react';
 import { toast } from 'react-toastify';
 import { defineMessages, useIntl } from '../../i18n';
 
@@ -107,12 +107,33 @@ const i18n = defineMessages({
   },
   promptEditingTitle: {
     id: 'promptsSettings.promptEditingTitle',
-    defaultMessage: 'Prompt Editing',
+    defaultMessage: 'Firm Rules & Patent Prompts',
   },
   promptEditingDescription: {
     id: 'promptsSettings.promptEditingDescription',
     defaultMessage:
-      "Customize the prompts that define goose's behavior in different contexts. These prompts use Jinja2 templating syntax. Be careful when modifying template variables, as incorrect changes can break functionality. Please share any improvements with the community.",
+      'Customize how PatBeam writes and analyzes patents for your practice. Edit Firm & Practice Rules to add house style, or adjust core Patent Doctrine.',
+  },
+  practicePromptsHeading: {
+    id: 'promptsSettings.practicePromptsHeading',
+    defaultMessage: 'Patent Practice',
+  },
+  advancedEngineHeading: {
+    id: 'promptsSettings.advancedEngineHeading',
+    defaultMessage: 'Advanced engine prompts',
+  },
+  advancedEngineHint: {
+    id: 'promptsSettings.advancedEngineHint',
+    defaultMessage:
+      'Low-level system, compaction, and subagent templates use Jinja2 syntax. Only edit if you know what a template variable does.',
+  },
+  firmStyleLabel: {
+    id: 'promptsSettings.firmStyleLabel',
+    defaultMessage: 'Firm & Practice Rules',
+  },
+  patentDoctrineLabel: {
+    id: 'promptsSettings.patentDoctrineLabel',
+    defaultMessage: 'Patent Doctrine',
   },
   resetAll: {
     id: 'promptsSettings.resetAll',
@@ -131,6 +152,7 @@ export default function PromptsSettingsSection() {
   const [promptData, setPromptData] = useState<PromptContent | null>(null);
   const [content, setContent] = useState('');
   const [hasChanges, setHasChanges] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   const fetchPrompts = useCallback(async () => {
     try {
@@ -242,6 +264,18 @@ export default function PromptsSettingsSection() {
   };
 
   const hasCustomizedPrompts = prompts.some((p) => p.isCustomized);
+  const PRACTICE_PROMPT_ORDER = ['firm_style.md', 'patent_doctrine.md'];
+  const practicePrompts = PRACTICE_PROMPT_ORDER.map((name) =>
+    prompts.find((p) => p.name === name)
+  ).filter((p): p is PromptTemplate => Boolean(p));
+  const enginePrompts = prompts.filter((p) => !PRACTICE_PROMPT_ORDER.includes(p.name));
+  const hasCustomizedEnginePrompts = enginePrompts.some((p) => p.isCustomized);
+
+  const getFriendlyTitle = (promptName: string): string => {
+    if (promptName === 'firm_style.md') return intl.formatMessage(i18n.firmStyleLabel);
+    if (promptName === 'patent_doctrine.md') return intl.formatMessage(i18n.patentDoctrineLabel);
+    return promptName;
+  };
 
   if (selectedPrompt) {
     return (
@@ -332,17 +366,47 @@ export default function PromptsSettingsSection() {
     );
   }
 
+  const renderPromptRow = (prompt: PromptTemplate, friendly = false) => (
+    <div
+      key={prompt.name}
+      className="flex items-center justify-between p-3.5 rounded-lg border border-border-primary hover:bg-background-secondary transition-colors"
+    >
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <h4 className="font-medium text-text-primary truncate">
+            {friendly ? getFriendlyTitle(prompt.name) : prompt.name}
+          </h4>
+          {friendly && (
+            <span className="text-xs font-mono text-text-secondary opacity-70">{prompt.name}</span>
+          )}
+          {prompt.isCustomized && (
+            <span className="px-2 py-0.5 text-xs rounded-full bg-blue-500/20 text-blue-600 dark:text-blue-400">
+              {intl.formatMessage(i18n.customized)}
+            </span>
+          )}
+        </div>
+        <p className="text-sm text-text-secondary mt-0.5">{prompt.description}</p>
+      </div>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => setSelectedPrompt(prompt.name)}
+        className="ml-4 flex-shrink-0"
+      >
+        {intl.formatMessage(i18n.edit)}
+      </Button>
+    </div>
+  );
+
   return (
     <div className="space-y-4 pr-4 pb-8 mt-1">
-      <Card className="pb-2 rounded-lg border-yellow-500/50 bg-yellow-500/10">
+      <Card className="pb-2 rounded-lg border-border-primary">
         <CardHeader className="pb-2">
           <div className="flex items-start gap-3">
-            <AlertTriangle className="h-5 w-5 text-yellow-500 flex-shrink-0 mt-1" />
+            <Scale className="h-5 w-5 text-text-secondary flex-shrink-0 mt-0.5" />
             <div className="flex-1">
-              <CardTitle className="text-yellow-600 dark:text-yellow-400">
-                {intl.formatMessage(i18n.promptEditingTitle)}
-              </CardTitle>
-              <p className="text-sm text-text-secondary mt-2">
+              <CardTitle>{intl.formatMessage(i18n.promptEditingTitle)}</CardTitle>
+              <p className="text-sm text-text-secondary mt-1.5">
                 {intl.formatMessage(i18n.promptEditingDescription)}
               </p>
             </div>
@@ -351,7 +415,7 @@ export default function PromptsSettingsSection() {
                 variant="outline"
                 size="sm"
                 onClick={handleResetAll}
-                className="flex items-center gap-2 border-yellow-500/50 hover:bg-yellow-500/20"
+                className="flex items-center gap-2"
               >
                 <RotateCcw className="h-4 w-4" />
                 {intl.formatMessage(i18n.resetAll)}
@@ -359,37 +423,49 @@ export default function PromptsSettingsSection() {
             )}
           </div>
         </CardHeader>
-        <CardContent className="px-4 pt-4">
-          <div className="space-y-2">
-            {prompts.map((prompt) => (
-              <div
-                key={prompt.name}
-                className="flex items-center justify-between p-3 rounded-lg border border-border-primary hover:bg-background-secondary transition-colors"
-              >
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <h4 className="font-medium text-text-primary truncate">{prompt.name}</h4>
-                    {prompt.isCustomized && (
-                      <span className="px-2 py-0.5 text-xs rounded-full bg-blue-500/20 text-blue-600 dark:text-blue-400">
-                        {intl.formatMessage(i18n.customized)}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-sm text-text-secondary mt-0.5 truncate">
-                    {prompt.description}
-                  </p>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setSelectedPrompt(prompt.name)}
-                  className="ml-4"
-                >
-                  {intl.formatMessage(i18n.edit)}
-                </Button>
+        <CardContent className="px-4 pt-3 space-y-5">
+          {practicePrompts.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs font-semibold uppercase tracking-wider text-text-secondary px-1">
+                {intl.formatMessage(i18n.practicePromptsHeading)}
               </div>
-            ))}
-          </div>
+              {practicePrompts.map((prompt) => renderPromptRow(prompt, true))}
+            </div>
+          )}
+
+          {enginePrompts.length > 0 && (
+            <div className="pt-2 border-t border-border-primary/60">
+              <button
+                type="button"
+                onClick={() => setShowAdvanced((v) => !v)}
+                className="flex items-center gap-2 text-xs font-medium text-text-secondary hover:text-text-primary transition-colors py-1"
+              >
+                {showAdvanced ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {intl.formatMessage(i18n.advancedEngineHeading)} ({enginePrompts.length})
+                </span>
+                {hasCustomizedEnginePrompts && (
+                  <span className="px-2 py-0.5 text-[11px] rounded-full bg-blue-500/20 text-blue-600 dark:text-blue-400">
+                    {intl.formatMessage(i18n.customized)}
+                  </span>
+                )}
+              </button>
+
+              {showAdvanced && (
+                <div className="mt-3 space-y-2.5">
+                  <div className="flex items-start gap-2 rounded-md border border-yellow-500/30 bg-yellow-500/10 px-3 py-2 text-xs text-text-secondary">
+                    <AlertTriangle className="h-4 w-4 text-yellow-600 dark:text-yellow-400 flex-shrink-0 mt-0.5" />
+                    <span>{intl.formatMessage(i18n.advancedEngineHint)}</span>
+                  </div>
+                  {enginePrompts.map((prompt) => renderPromptRow(prompt, false))}
+                </div>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>

@@ -6,7 +6,8 @@ import { useNavigationContext } from './NavigationContext';
 import { useConfig } from '../ConfigContext';
 import { useNavigationSessions } from '../../hooks/useNavigationSessions';
 import {
-  NAV_ITEMS,
+  PRIMARY_NAV_ITEMS,
+  SECONDARY_NAV_ITEMS,
   SETTINGS_NAV_ITEM,
   getNavItemLabel,
   type NavItem,
@@ -84,6 +85,10 @@ const i18n = defineMessages({
   returnToActiveLiveVoice: {
     id: 'liveVoice.returnToActive',
     defaultMessage: 'Return to active Live voice',
+  },
+  moreTools: {
+    id: 'navigationPanel.moreTools',
+    defaultMessage: 'More',
   },
 });
 
@@ -248,14 +253,23 @@ export const Navigation: React.FC<{
 
   const appsExtensionEnabled = !!extensionsList.find((ext) => ext.name === 'apps')?.enabled;
 
-  const visibleItems = useMemo<NavItem[]>(() => {
-    return NAV_ITEMS.filter((item) => {
+  const visiblePrimaryItems = PRIMARY_NAV_ITEMS;
+  const visibleSecondaryItems = useMemo<NavItem[]>(() => {
+    return SECONDARY_NAV_ITEMS.filter((item) => {
       if (item.path === '/apps') return appsExtensionEnabled;
       return true;
     });
   }, [appsExtensionEnabled]);
 
   const isActive = useCallback((path: string) => location.pathname === path, [location.pathname]);
+  const isSecondaryRouteActive = visibleSecondaryItems.some((item) => isActive(item.path));
+  const [isMoreExpanded, setIsMoreExpanded] = useState(isSecondaryRouteActive);
+
+  useEffect(() => {
+    if (isSecondaryRouteActive) {
+      setIsMoreExpanded(true);
+    }
+  }, [isSecondaryRouteActive]);
 
   const {
     recentSessions,
@@ -339,7 +353,7 @@ export const Navigation: React.FC<{
       <div className="h-[48px] no-drag" />
 
       <div className="px-2 flex flex-col gap-0.5">
-        {visibleItems.map((item) => (
+        {visiblePrimaryItems.map((item) => (
           <NavRow
             key={item.id}
             item={item}
@@ -423,7 +437,36 @@ export const Navigation: React.FC<{
         )}
       </div>
 
-      <div className="px-2 pt-2 pb-2 border-t border-border-secondary">
+      <div className="px-2 pt-2 pb-2 border-t border-border-secondary space-y-0.5">
+        {visibleSecondaryItems.length > 0 && (
+          <div className="mb-1">
+            <button
+              type="button"
+              onClick={() => setIsMoreExpanded((v) => !v)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-text-secondary hover:text-text-primary transition-colors w-full rounded-full hover:bg-background-tertiary/40"
+              aria-expanded={isMoreExpanded}
+            >
+              {isMoreExpanded ? (
+                <ChevronDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" />
+              )}
+              <span>{intl.formatMessage(i18n.moreTools)}</span>
+            </button>
+            {isMoreExpanded && (
+              <div className="mt-0.5 flex flex-col gap-0.5 pl-1">
+                {visibleSecondaryItems.map((item) => (
+                  <NavRow
+                    key={item.id}
+                    item={item}
+                    active={isActive(item.path)}
+                    onClick={() => handleNavClick(item.path)}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         <NavRow
           item={SETTINGS_NAV_ITEM}
           active={isActive(SETTINGS_NAV_ITEM.path)}

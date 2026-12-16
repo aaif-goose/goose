@@ -1,6 +1,8 @@
 import { memo, useMemo, useRef } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, ExternalLink, FileSpreadsheet, FileText } from 'lucide-react';
 import ImagePreview from './ImagePreview';
+import type { WorkspaceDocumentSummary } from '../utils/workspaceDocuments';
+import { extractMentionedWorkspaceDocuments } from './workspace/extractMentionedFiles';
 import { formatMessageTimestamp } from '../utils/timeUtils';
 import MarkdownContent from './MarkdownContent';
 import ThinkingContent from './ThinkingContent';
@@ -51,6 +53,9 @@ interface GooseMessageProps {
     elicitationId: string,
     userData: Record<string, unknown>
   ) => Promise<boolean>;
+  workspaceFiles?: readonly WorkspaceDocumentSummary[];
+  workingDir?: string;
+  onOpenDocument?: (filePath: string) => void;
 }
 
 function GooseMessage({
@@ -63,6 +68,9 @@ function GooseMessage({
   append,
   isStreaming,
   submitElicitationResponse,
+  workspaceFiles,
+  workingDir,
+  onOpenDocument,
 }: GooseMessageProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
 
@@ -105,6 +113,13 @@ function GooseMessage({
           isCancelled?: boolean;
         })
       : undefined;
+
+  const mentionedFiles = useMemo(() => {
+    if (isStreaming || !workspaceFiles || workspaceFiles.length === 0 || !onOpenDocument) {
+      return [];
+    }
+    return extractMentionedWorkspaceDocuments(message, workspaceFiles, workingDir);
+  }, [isStreaming, message, onOpenDocument, workingDir, workspaceFiles]);
 
   return (
     <div className="goose-message flex w-[90%] justify-start min-w-0">
@@ -232,6 +247,50 @@ function GooseMessage({
                 )}
               </div>
             </div>
+          </div>
+        )}
+
+        {mentionedFiles.length > 0 && onOpenDocument && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {mentionedFiles.map((file) => {
+              const Icon = file.kind === 'docx' ? FileSpreadsheet : FileText;
+              const badge = file.ext.replace('.', '').toUpperCase() || 'FILE';
+              return (
+                <div
+                  key={file.path}
+                  className="group/filecard flex items-center gap-2 rounded-lg border border-border-primary bg-background-secondary/60 px-2.5 py-1.5 text-xs transition-colors hover:bg-background-secondary"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onOpenDocument(file.path)}
+                    className="flex min-w-0 items-center gap-2 text-left focus-visible:outline-none"
+                    title={`Preview ${file.relativePath}`}
+                  >
+                    <Icon className="size-4 flex-shrink-0 text-text-secondary" />
+                    <span className="max-w-[240px] truncate font-medium text-text-primary">
+                      {file.name}
+                    </span>
+                    <span className="rounded bg-background-tertiary px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-text-secondary">
+                      {badge}
+                    </span>
+                  </button>
+                  {workingDir && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void window.electron.openWorkspaceDocumentExternal(workingDir, file.path);
+                      }}
+                      className="rounded p-1 text-text-secondary opacity-70 transition-opacity hover:bg-background-tertiary hover:text-text-primary group-hover/filecard:opacity-100"
+                      title={file.kind === 'docx' ? 'Open in Word' : 'Open externally'}
+                      aria-label={`Open ${file.name} externally`}
+                    >
+                      <ExternalLink className="size-3.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 

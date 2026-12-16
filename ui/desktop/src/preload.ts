@@ -6,6 +6,10 @@ import type { StartRecipePayload } from './types/recipeDeepLink';
 import type { Settings, SettingKey } from './utils/settings';
 import { defaultSettings } from './utils/settings';
 import type { OpenExternalUrlResult } from './utils/urlSecurity';
+import type {
+  WorkspaceDocumentContent,
+  WorkspaceDocumentSummary,
+} from './utils/workspaceDocuments';
 
 // Mapping from settings keys to their old localStorage keys for lazy migration
 const localStorageKeyMap: Partial<Record<SettingKey, string>> = {
@@ -172,6 +176,16 @@ type ElectronAPI = {
   hasAcceptedRecipeBefore: (recipe: Recipe) => Promise<boolean>;
   recordRecipeHash: (recipe: Recipe) => Promise<boolean>;
   openDirectoryInExplorer: (directoryPath: string) => Promise<boolean>;
+  listWorkspaceDocuments: (dirPath: string) => Promise<WorkspaceDocumentSummary[]>;
+  readWorkspaceDocument: (dirPath: string, filePath: string) => Promise<WorkspaceDocumentContent>;
+  openWorkspaceDocumentExternal: (
+    dirPath: string,
+    filePath: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  revealWorkspaceDocument: (
+    dirPath: string,
+    filePath: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   launchApp: (app: GooseApp) => Promise<void>;
   refreshApp: (app: GooseApp) => Promise<void>;
   closeApp: (appName: string) => Promise<void>;
@@ -332,6 +346,14 @@ const electronAPI: ElectronAPI = {
   recordRecipeHash: (recipe: Recipe) => ipcRenderer.invoke('record-recipe-hash', recipe),
   openDirectoryInExplorer: (directoryPath: string) =>
     ipcRenderer.invoke('open-directory-in-explorer', directoryPath),
+  listWorkspaceDocuments: (dirPath: string) =>
+    ipcRenderer.invoke('list-workspace-documents', dirPath),
+  readWorkspaceDocument: (dirPath: string, filePath: string) =>
+    ipcRenderer.invoke('read-workspace-document', dirPath, filePath),
+  openWorkspaceDocumentExternal: (dirPath: string, filePath: string) =>
+    ipcRenderer.invoke('open-workspace-document-external', dirPath, filePath),
+  revealWorkspaceDocument: (dirPath: string, filePath: string) =>
+    ipcRenderer.invoke('reveal-workspace-document', dirPath, filePath),
   launchApp: (app: GooseApp) => ipcRenderer.invoke('launch-app', app),
   refreshApp: (app: GooseApp) => ipcRenderer.invoke('refresh-app', app),
   closeApp: (appName: string) => ipcRenderer.invoke('close-app', appName),

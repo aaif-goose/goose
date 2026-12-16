@@ -1,5 +1,9 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import {
+  CallToolRequestSchema,
+  ListResourcesRequestSchema,
+  ListToolsRequestSchema,
+} from '@modelcontextprotocol/sdk/types.js';
 import { createCraftMcpTools } from './craft-tools.js';
 import type { PatBeamHostOptions } from './host.js';
 import { createOfficeMcpTools, type McpToolEntry } from './office-bridge.js';
@@ -31,10 +35,15 @@ export function createPatBeamMcpServer(options: PatBeamHostOptions = {}): PatBea
     {
       capabilities: {
         tools: {},
+        resources: {},
       },
       instructions: PATBEAM_MCP_INSTRUCTIONS,
     }
   );
+
+  server.setRequestHandler(ListResourcesRequestSchema, async () => ({
+    resources: [],
+  }));
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: tools.map((tool) => ({

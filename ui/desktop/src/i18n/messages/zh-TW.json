@@ -1,4 +1,25 @@
 {
+  "acpReadinessPanel.adapterFound": {
+    "defaultMessage": "已找到 ACP 轉接器"
+  },
+  "acpReadinessPanel.adapterNotFound": {
+    "defaultMessage": "找不到 ACP 轉接器"
+  },
+  "acpReadinessPanel.authenticationHelp": {
+    "defaultMessage": "請透過提供者 CLI 登入，然後再次檢查。"
+  },
+  "acpReadinessPanel.checkAgain": {
+    "defaultMessage": "再次檢查"
+  },
+  "acpReadinessPanel.checking": {
+    "defaultMessage": "正在檢查…"
+  },
+  "acpReadinessPanel.connected": {
+    "defaultMessage": "連線成功"
+  },
+  "acpReadinessPanel.connectionNotChecked": {
+    "defaultMessage": "請先檢查帳戶連線，然後再繼續。"
+  },
   "announcementModal.gotIt": {
     "defaultMessage": "知道了！"
   },
@@ -307,6 +328,63 @@
   },
   "confirmationModal.processing": {
     "defaultMessage": "正在處理…"
+  },
+  "contextWindowIndicator.open": {
+    "defaultMessage": "已使用 {used} / {limit} 個 token。查看上下文視窗內容"
+  },
+  "contextXray.autoCompactionPending": {
+    "defaultMessage": "已超過自動壓縮閾值：在送出下一個請求之前會先壓縮對話。"
+  },
+  "contextXray.category.additionalInstructions": {
+    "defaultMessage": "指令與提示"
+  },
+  "contextXray.category.compactionSummary": {
+    "defaultMessage": "壓縮摘要"
+  },
+  "contextXray.category.extensionInstructions": {
+    "defaultMessage": "擴充功能指令"
+  },
+  "contextXray.category.messages": {
+    "defaultMessage": "對話"
+  },
+  "contextXray.category.systemPrompt": {
+    "defaultMessage": "系統提示詞"
+  },
+  "contextXray.category.toolDefinitions": {
+    "defaultMessage": "工具定義"
+  },
+  "contextXray.category.turnContext": {
+    "defaultMessage": "回合上下文"
+  },
+  "contextXray.compactNow": {
+    "defaultMessage": "立即壓縮"
+  },
+  "contextXray.free": {
+    "defaultMessage": "空閒"
+  },
+  "contextXray.loadError": {
+    "defaultMessage": "無法載入上下文報告。"
+  },
+  "contextXray.modelSummary": {
+    "defaultMessage": "{model} · {limit} token 上下文視窗"
+  },
+  "contextXray.providerManagesContext": {
+    "defaultMessage": "{provider} 自行保存對話歷史，只從 goose 接收最新的提示，因此沒有可拆解的請求。"
+  },
+  "contextXray.refresh": {
+    "defaultMessage": "重新整理"
+  },
+  "contextXray.retry": {
+    "defaultMessage": "重試"
+  },
+  "contextXray.title": {
+    "defaultMessage": "上下文視窗"
+  },
+  "contextXray.tokenizerNote": {
+    "defaultMessage": "token 數量由 o200k 分詞器估算。"
+  },
+  "contextXray.usage": {
+    "defaultMessage": "/ {limit} 個 token · 佔上下文視窗的 {percent}"
   },
   "conversationLimitsDropdown.conversationLimits": {
     "defaultMessage": "對話限制"
@@ -875,11 +953,11 @@
   "dirSwitcher.enterPath": {
     "defaultMessage": "Enter path"
   },
-  "dirSwitcher.enterPathPlaceholder": {
-    "defaultMessage": "Enter an absolute path (e.g. /home/goose/workspace)"
-  },
   "dirSwitcher.enterPathInvalid": {
     "defaultMessage": "Working directory must be an absolute path"
+  },
+  "dirSwitcher.enterPathPlaceholder": {
+    "defaultMessage": "Enter an absolute path (e.g. /home/goose/workspace)"
   },
   "dirSwitcher.failedToUpdateWorkingDir": {
     "defaultMessage": "無法更新工作目錄"
@@ -895,30 +973,6 @@
   },
   "dirSwitcher.recentDirectories": {
     "defaultMessage": "最近的目錄"
-  },
-  "finalOutputLine.notCollected": {
-    "defaultMessage": "未收集到結構化結果"
-  },
-  "finalOutputLine.rejected": {
-    "defaultMessage": "結構化結果遭到拒絕"
-  },
-  "finalOutputLine.returned": {
-    "defaultMessage": "已傳回結構化結果"
-  },
-  "finalOutputLine.returning": {
-    "defaultMessage": "正在傳回結構化結果…"
-  },
-  "gitBranchIndicator.failedToSwitch": {
-    "defaultMessage": "無法切換至 {branch}"
-  },
-  "gitBranchIndicator.noBranchesFound": {
-    "defaultMessage": "找不到分支"
-  },
-  "gitBranchIndicator.searchBranches": {
-    "defaultMessage": "搜尋分支…"
-  },
-  "gitBranchIndicator.uncommittedChanges": {
-    "defaultMessage": "你可能有尚未提交的變更。"
   },
   "elicitationRequest.accept": {
     "defaultMessage": "接受"
@@ -1237,6 +1291,30 @@
   },
   "fileDrop.remoteAttachmentUnsupported": {
     "defaultMessage": "連線到外部後端時只能附加圖片"
+  },
+  "finalOutputLine.notCollected": {
+    "defaultMessage": "未收集到結構化結果"
+  },
+  "finalOutputLine.rejected": {
+    "defaultMessage": "結構化結果遭到拒絕"
+  },
+  "finalOutputLine.returned": {
+    "defaultMessage": "已傳回結構化結果"
+  },
+  "finalOutputLine.returning": {
+    "defaultMessage": "正在傳回結構化結果…"
+  },
+  "gitBranchIndicator.failedToSwitch": {
+    "defaultMessage": "無法切換至 {branch}"
+  },
+  "gitBranchIndicator.noBranchesFound": {
+    "defaultMessage": "找不到分支"
+  },
+  "gitBranchIndicator.searchBranches": {
+    "defaultMessage": "搜尋分支…"
+  },
+  "gitBranchIndicator.uncommittedChanges": {
+    "defaultMessage": "你可能有尚未提交的變更。"
   },
   "goosehintsModal.close": {
     "defaultMessage": "關閉"
@@ -1973,6 +2051,18 @@
   "messageCopyLink.copy": {
     "defaultMessage": "複製"
   },
+  "messageList.hiddenMessages": {
+    "defaultMessage": "已隱藏 {count, plural, other {# 則訊息}}"
+  },
+  "messageList.modelChanged": {
+    "defaultMessage": "模型已變更：{previousModel} → {currentModel}"
+  },
+  "messageList.requestedModel": {
+    "defaultMessage": "{model} (已請求)"
+  },
+  "messageList.showAllMessages": {
+    "defaultMessage": "全部顯示"
+  },
   "messageQueue.cancel": {
     "defaultMessage": "取消"
   },
@@ -2318,6 +2408,9 @@
   "modelsBottomBar.localModelSettingsTitle": {
     "defaultMessage": "本機模型設定 — {modelName}"
   },
+  "modelsBottomBar.recentModels": {
+    "defaultMessage": "最近"
+  },
   "modelsBottomBar.resolvedModel": {
     "defaultMessage": "已解析的模型"
   },
@@ -2374,6 +2467,9 @@
   },
   "navigationPanel.metaUpdated": {
     "defaultMessage": "更新時間"
+  },
+  "navigationPanel.moreTools": {
+    "defaultMessage": "More"
   },
   "navigationPanel.noChats": {
     "defaultMessage": "沒有最近的交談"
@@ -2525,6 +2621,54 @@
   "parameterInputModal.whatToDo": {
     "defaultMessage": "您想要執行什麼操作？"
   },
+  "patentDataKeys.clear": {
+    "defaultMessage": "Remove"
+  },
+  "patentDataKeys.clearedToast": {
+    "defaultMessage": "{name} credentials removed."
+  },
+  "patentDataKeys.configured": {
+    "defaultMessage": "Configured"
+  },
+  "patentDataKeys.firmNote": {
+    "defaultMessage": "Working at a firm using PatLeap? Connect the PatLeap MCP extension to use your firm’s shared EPO, USPTO, and DPMA keys automatically without distributing individual credentials."
+  },
+  "patentDataKeys.introDescription": {
+    "defaultMessage": "PatBeam connects directly from your machine to patent offices — no FlowLeap login required. Keys are stored encrypted in your system keychain."
+  },
+  "patentDataKeys.introTitle": {
+    "defaultMessage": "Direct-to-Office Patent Data"
+  },
+  "patentDataKeys.keylessDescription": {
+    "defaultMessage": "OpenAlex non-patent literature, arXiv & Semantic Scholar academic search, and local Word (.docx) / PDF craft tools work out of the box."
+  },
+  "patentDataKeys.keylessTitle": {
+    "defaultMessage": "Always active without keys"
+  },
+  "patentDataKeys.missingRequired": {
+    "defaultMessage": "Enter all fields for {name} before saving."
+  },
+  "patentDataKeys.notSet": {
+    "defaultMessage": "Not set"
+  },
+  "patentDataKeys.optionalBadge": {
+    "defaultMessage": "Optional"
+  },
+  "patentDataKeys.save": {
+    "defaultMessage": "Save to Keychain"
+  },
+  "patentDataKeys.saveFailed": {
+    "defaultMessage": "Failed to update credentials for {name}."
+  },
+  "patentDataKeys.savedPlaceholder": {
+    "defaultMessage": "Stored in system keychain — enter a new value to replace"
+  },
+  "patentDataKeys.savedToast": {
+    "defaultMessage": "{name} credentials saved to system keychain."
+  },
+  "patentDataKeys.saving": {
+    "defaultMessage": "Saving…"
+  },
   "permissionModal.alwaysAllow": {
     "defaultMessage": "一律允許"
   },
@@ -2606,17 +2750,11 @@
   "privacyInfoModal.whatWeCollect": {
     "defaultMessage": "我們收集的內容："
   },
-  "messageList.hiddenMessages": {
-    "defaultMessage": "已隱藏 {count, plural, other {# 則訊息}}"
+  "promptsSettings.advancedEngineHeading": {
+    "defaultMessage": "Advanced engine prompts"
   },
-  "messageList.modelChanged": {
-    "defaultMessage": "模型已變更：{previousModel} → {currentModel}"
-  },
-  "messageList.requestedModel": {
-    "defaultMessage": "{model} (已請求)"
-  },
-  "messageList.showAllMessages": {
-    "defaultMessage": "全部顯示"
+  "promptsSettings.advancedEngineHint": {
+    "defaultMessage": "Low-level system, compaction, and subagent templates use Jinja2 syntax. Only edit if you know what a template variable does."
   },
   "promptsSettings.allPromptsReset": {
     "defaultMessage": "所有提示已重設為預設值"
@@ -2666,6 +2804,15 @@
   "promptsSettings.failedToSavePrompt": {
     "defaultMessage": "無法儲存提示"
   },
+  "promptsSettings.firmStyleLabel": {
+    "defaultMessage": "Firm & Practice Rules"
+  },
+  "promptsSettings.patentDoctrineLabel": {
+    "defaultMessage": "Patent Doctrine"
+  },
+  "promptsSettings.practicePromptsHeading": {
+    "defaultMessage": "Patent Practice"
+  },
   "promptsSettings.promptEditingDescription": {
     "defaultMessage": "自訂在不同情境中定義 goose 行為的提示。這些提示使用 Jinja2 範本語法。修改範本變數時請務必小心，因為不正確的變更可能會破壞功能。請與社群分享任何改善內容。"
   },
@@ -2696,6 +2843,9 @@
   "promptsSettings.unsavedChanges": {
     "defaultMessage": "您有未儲存的變更"
   },
+  "providerCard.deprecatedReplacement": {
+    "defaultMessage": "已棄用 — 請改用 {replacement}。"
+  },
   "providerCard.unknownProvider": {
     "defaultMessage": "未知的提供者"
   },
@@ -2708,8 +2858,17 @@
   "providerConfigForm.continue": {
     "defaultMessage": "繼續"
   },
+  "providerConfigForm.deviceCodeAndEnter": {
+    "defaultMessage": "並輸入："
+  },
+  "providerConfigForm.deviceCodeCopy": {
+    "defaultMessage": "複製"
+  },
   "providerConfigForm.deviceCodeFlowHint": {
     "defaultMessage": "將開啟瀏覽器視窗。驗證碼會顯示在此處，輸入驗證碼即可完成登入。"
+  },
+  "providerConfigForm.deviceCodeVisit": {
+    "defaultMessage": "前往"
   },
   "providerConfigForm.noApiKey": {
     "defaultMessage": "沒有 API 金鑰嗎？"
@@ -2735,6 +2894,9 @@
   "providerConfigurationModal.checkConfigAgain": {
     "defaultMessage": "再次檢查您的組態以使用此提供者。"
   },
+  "providerConfigurationModal.chooseModel": {
+    "defaultMessage": "選擇模型"
+  },
   "providerConfigurationModal.close": {
     "defaultMessage": "關閉"
   },
@@ -2747,8 +2909,17 @@
   "providerConfigurationModal.deleteConfirmation": {
     "defaultMessage": "這將永久刪除目前的提供者組態。"
   },
+  "providerConfigurationModal.deviceCodeAndEnter": {
+    "defaultMessage": "並輸入："
+  },
+  "providerConfigurationModal.deviceCodeCopy": {
+    "defaultMessage": "複製"
+  },
   "providerConfigurationModal.deviceCodeFlowHint": {
     "defaultMessage": "將開啟瀏覽器視窗。驗證碼會顯示在此處，輸入驗證碼即可完成登入。"
+  },
+  "providerConfigurationModal.deviceCodeVisit": {
+    "defaultMessage": "前往"
   },
   "providerConfigurationModal.errorCheckingConfig": {
     "defaultMessage": "檢查此提供者組態時發生錯誤。"
@@ -3860,6 +4031,96 @@
   "sessions.toast.updated": {
     "defaultMessage": "已成功更新工作階段描述"
   },
+  "settings.agentLoop.operations.auto.placeholder": {
+    "defaultMessage": "自動"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.configured": {
+    "defaultMessage": "已設定"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.label": {
+    "defaultMessage": "TypeSafe API 金鑰"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.placeholder": {
+    "defaultMessage": "輸入 API 金鑰"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.remove": {
+    "defaultMessage": "移除金鑰"
+  },
+  "settings.agentLoop.operations.autoEffort.apiKey.save": {
+    "defaultMessage": "儲存金鑰"
+  },
+  "settings.agentLoop.operations.autoEffort.description": {
+    "defaultMessage": "使用 Jev 為每個請求選擇思考層級。請求文字會傳送至 TypeSafe AI；技能和配方斜線命令會包含展開後的本機指示。"
+  },
+  "settings.agentLoop.operations.autoEffort.title": {
+    "defaultMessage": "自動思考層級"
+  },
+  "settings.agentLoop.operations.blockLimit.label": {
+    "defaultMessage": "封鎖上限"
+  },
+  "settings.agentLoop.operations.contextCompaction.description": {
+    "defaultMessage": "在內容視窗填滿前摘要對話記錄。"
+  },
+  "settings.agentLoop.operations.contextCompaction.title": {
+    "defaultMessage": "內容壓縮"
+  },
+  "settings.agentLoop.operations.cutoff.label": {
+    "defaultMessage": "截斷值"
+  },
+  "settings.agentLoop.operations.enable": {
+    "defaultMessage": "啟用{operation}"
+  },
+  "settings.agentLoop.operations.failureTimeout.label": {
+    "defaultMessage": "失敗逾時"
+  },
+  "settings.agentLoop.operations.heading": {
+    "defaultMessage": "可設定的操作"
+  },
+  "settings.agentLoop.operations.maxTurns.description": {
+    "defaultMessage": "停止自主工作，並在繼續前詢問使用者。"
+  },
+  "settings.agentLoop.operations.maxTurns.title": {
+    "defaultMessage": "最大回合數"
+  },
+  "settings.agentLoop.operations.recipeRetry.description": {
+    "defaultMessage": "當設定的成功檢查失敗時，重新執行配方檢查。"
+  },
+  "settings.agentLoop.operations.recipeRetry.title": {
+    "defaultMessage": "重試配方"
+  },
+  "settings.agentLoop.operations.retryTimeout.label": {
+    "defaultMessage": "重試逾時"
+  },
+  "settings.agentLoop.operations.slashCommands.description": {
+    "defaultMessage": "辨識 /compact、/skills 和配方捷徑等命令。"
+  },
+  "settings.agentLoop.operations.slashCommands.title": {
+    "defaultMessage": "斜線命令"
+  },
+  "settings.agentLoop.operations.stopHooks.description": {
+    "defaultMessage": "允許掛鉤阻止完成，同時避免無限停止循環。"
+  },
+  "settings.agentLoop.operations.stopHooks.title": {
+    "defaultMessage": "停止掛鉤"
+  },
+  "settings.agentLoop.operations.threshold.label": {
+    "defaultMessage": "閾值 %"
+  },
+  "settings.agentLoop.operations.tokenLimit.label": {
+    "defaultMessage": "詞元上限"
+  },
+  "settings.agentLoop.operations.toolPairCompaction.description": {
+    "defaultMessage": "摘要較早的工具請求和回應以節省內容。留空時自動設定截斷值。"
+  },
+  "settings.agentLoop.operations.toolPairCompaction.title": {
+    "defaultMessage": "工具配對壓縮"
+  },
+  "settings.agentLoop.operations.turns.label": {
+    "defaultMessage": "回合"
+  },
+  "settings.agentLoop.title": {
+    "defaultMessage": "代理程式迴圈"
+  },
   "settings.appearance.description": {
     "defaultMessage": "設定 goose 在您系統上的顯示方式"
   },
@@ -4051,6 +4312,9 @@
   },
   "settingsView.tabModels": {
     "defaultMessage": "模型"
+  },
+  "settingsView.tabPatentData": {
+    "defaultMessage": "Patent Data"
   },
   "settingsView.tabPrompts": {
     "defaultMessage": "提示"
@@ -4582,200 +4846,5 @@
   },
   "userMessage.removeImageFromEdit": {
     "defaultMessage": "從訊息中移除圖片"
-  },
-  "modelsBottomBar.recentModels": {
-    "defaultMessage": "最近"
-  },
-  "providerConfigurationModal.chooseModel": {
-    "defaultMessage": "選擇模型"
-  },
-  "providerCard.deprecatedReplacement": {
-    "defaultMessage": "已棄用 — 請改用 {replacement}。"
-  },
-  "acpReadinessPanel.adapterFound": {
-    "defaultMessage": "已找到 ACP 轉接器"
-  },
-  "acpReadinessPanel.adapterNotFound": {
-    "defaultMessage": "找不到 ACP 轉接器"
-  },
-  "acpReadinessPanel.authenticationHelp": {
-    "defaultMessage": "請透過提供者 CLI 登入，然後再次檢查。"
-  },
-  "acpReadinessPanel.checkAgain": {
-    "defaultMessage": "再次檢查"
-  },
-  "acpReadinessPanel.checking": {
-    "defaultMessage": "正在檢查…"
-  },
-  "acpReadinessPanel.connected": {
-    "defaultMessage": "連線成功"
-  },
-  "acpReadinessPanel.connectionNotChecked": {
-    "defaultMessage": "請先檢查帳戶連線，然後再繼續。"
-  },
-  "providerConfigForm.deviceCodeAndEnter": {
-    "defaultMessage": "並輸入："
-  },
-  "providerConfigForm.deviceCodeCopy": {
-    "defaultMessage": "複製"
-  },
-  "providerConfigForm.deviceCodeVisit": {
-    "defaultMessage": "前往"
-  },
-  "providerConfigurationModal.deviceCodeAndEnter": {
-    "defaultMessage": "並輸入："
-  },
-  "providerConfigurationModal.deviceCodeCopy": {
-    "defaultMessage": "複製"
-  },
-  "providerConfigurationModal.deviceCodeVisit": {
-    "defaultMessage": "前往"
-  },
-  "contextWindowIndicator.open": {
-    "defaultMessage": "已使用 {used} / {limit} 個 token。查看上下文視窗內容"
-  },
-  "contextXray.compactNow": {
-    "defaultMessage": "立即壓縮"
-  },
-  "contextXray.free": {
-    "defaultMessage": "空閒"
-  },
-  "contextXray.loadError": {
-    "defaultMessage": "無法載入上下文報告。"
-  },
-  "contextXray.modelSummary": {
-    "defaultMessage": "{model} · {limit} token 上下文視窗"
-  },
-  "contextXray.refresh": {
-    "defaultMessage": "重新整理"
-  },
-  "contextXray.retry": {
-    "defaultMessage": "重試"
-  },
-  "contextXray.title": {
-    "defaultMessage": "上下文視窗"
-  },
-  "contextXray.tokenizerNote": {
-    "defaultMessage": "token 數量由 o200k 分詞器估算。"
-  },
-  "contextXray.usage": {
-    "defaultMessage": "/ {limit} 個 token · 佔上下文視窗的 {percent}"
-  },
-  "contextXray.category.additionalInstructions": {
-    "defaultMessage": "指令與提示"
-  },
-  "contextXray.category.compactionSummary": {
-    "defaultMessage": "壓縮摘要"
-  },
-  "contextXray.category.extensionInstructions": {
-    "defaultMessage": "擴充功能指令"
-  },
-  "contextXray.category.messages": {
-    "defaultMessage": "對話"
-  },
-  "contextXray.category.systemPrompt": {
-    "defaultMessage": "系統提示詞"
-  },
-  "contextXray.category.toolDefinitions": {
-    "defaultMessage": "工具定義"
-  },
-  "contextXray.category.turnContext": {
-    "defaultMessage": "回合上下文"
-  },
-  "settings.agentLoop.operations.auto.placeholder": {
-    "defaultMessage": "自動"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.configured": {
-    "defaultMessage": "已設定"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.label": {
-    "defaultMessage": "TypeSafe API 金鑰"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.placeholder": {
-    "defaultMessage": "輸入 API 金鑰"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.remove": {
-    "defaultMessage": "移除金鑰"
-  },
-  "settings.agentLoop.operations.autoEffort.apiKey.save": {
-    "defaultMessage": "儲存金鑰"
-  },
-  "settings.agentLoop.operations.autoEffort.description": {
-    "defaultMessage": "使用 Jev 為每個請求選擇思考層級。請求文字會傳送至 TypeSafe AI；技能和配方斜線命令會包含展開後的本機指示。"
-  },
-  "settings.agentLoop.operations.autoEffort.title": {
-    "defaultMessage": "自動思考層級"
-  },
-  "settings.agentLoop.operations.blockLimit.label": {
-    "defaultMessage": "封鎖上限"
-  },
-  "settings.agentLoop.operations.contextCompaction.description": {
-    "defaultMessage": "在內容視窗填滿前摘要對話記錄。"
-  },
-  "settings.agentLoop.operations.contextCompaction.title": {
-    "defaultMessage": "內容壓縮"
-  },
-  "settings.agentLoop.operations.cutoff.label": {
-    "defaultMessage": "截斷值"
-  },
-  "settings.agentLoop.operations.enable": {
-    "defaultMessage": "啟用{operation}"
-  },
-  "settings.agentLoop.operations.failureTimeout.label": {
-    "defaultMessage": "失敗逾時"
-  },
-  "settings.agentLoop.operations.heading": {
-    "defaultMessage": "可設定的操作"
-  },
-  "settings.agentLoop.operations.maxTurns.description": {
-    "defaultMessage": "停止自主工作，並在繼續前詢問使用者。"
-  },
-  "settings.agentLoop.operations.maxTurns.title": {
-    "defaultMessage": "最大回合數"
-  },
-  "settings.agentLoop.operations.recipeRetry.description": {
-    "defaultMessage": "當設定的成功檢查失敗時，重新執行配方檢查。"
-  },
-  "settings.agentLoop.operations.recipeRetry.title": {
-    "defaultMessage": "重試配方"
-  },
-  "settings.agentLoop.operations.retryTimeout.label": {
-    "defaultMessage": "重試逾時"
-  },
-  "settings.agentLoop.operations.slashCommands.description": {
-    "defaultMessage": "辨識 /compact、/skills 和配方捷徑等命令。"
-  },
-  "settings.agentLoop.operations.slashCommands.title": {
-    "defaultMessage": "斜線命令"
-  },
-  "settings.agentLoop.operations.stopHooks.description": {
-    "defaultMessage": "允許掛鉤阻止完成，同時避免無限停止循環。"
-  },
-  "settings.agentLoop.operations.stopHooks.title": {
-    "defaultMessage": "停止掛鉤"
-  },
-  "settings.agentLoop.operations.threshold.label": {
-    "defaultMessage": "閾值 %"
-  },
-  "settings.agentLoop.operations.tokenLimit.label": {
-    "defaultMessage": "詞元上限"
-  },
-  "settings.agentLoop.operations.toolPairCompaction.description": {
-    "defaultMessage": "摘要較早的工具請求和回應以節省內容。留空時自動設定截斷值。"
-  },
-  "settings.agentLoop.operations.toolPairCompaction.title": {
-    "defaultMessage": "工具配對壓縮"
-  },
-  "settings.agentLoop.operations.turns.label": {
-    "defaultMessage": "回合"
-  },
-  "settings.agentLoop.title": {
-    "defaultMessage": "代理程式迴圈"
-  },
-  "contextXray.providerManagesContext": {
-    "defaultMessage": "{provider} 自行保存對話歷史，只從 goose 接收最新的提示，因此沒有可拆解的請求。"
-  },
-  "contextXray.autoCompactionPending": {
-    "defaultMessage": "已超過自動壓縮閾值：在送出下一個請求之前會先壓縮對話。"
   }
 }

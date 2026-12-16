@@ -19,16 +19,23 @@ export interface NavItem {
   icon: LucideIcon;
 }
 
-/** Top-level nav items (excluding Settings which is pinned to the bottom). */
-export const NAV_ITEMS: NavItem[] = [
+/** Primary top-level nav items shown directly in the calm PatBeam sidebar. */
+export const PRIMARY_NAV_ITEMS: NavItem[] = [
   { id: 'home', path: '/', label: 'New Chat', icon: MessageSquarePlus },
-  { id: 'recipes', path: '/recipes', label: 'Recipes', icon: FileText },
+  { id: 'recipes', path: '/recipes', label: 'Playbooks', icon: FileText },
+  { id: 'extensions', path: '/extensions', label: 'Extensions', icon: Puzzle },
+];
+
+/** Secondary utility views tucked behind the sidebar "More" disclosure. */
+export const SECONDARY_NAV_ITEMS: NavItem[] = [
   { id: 'skills', path: '/skills', label: 'Skills', icon: Zap },
   { id: 'apps', path: '/apps', label: 'Apps', icon: AppWindow },
   { id: 'scheduler', path: '/schedules', label: 'Scheduler', icon: Clock },
-  { id: 'extensions', path: '/extensions', label: 'Extensions', icon: Puzzle },
   { id: 'sessions', path: '/sessions', label: 'Session History', icon: History },
 ];
+
+/** All top-level nav items (excluding Settings which is pinned to the bottom). */
+export const NAV_ITEMS: NavItem[] = [...PRIMARY_NAV_ITEMS, ...SECONDARY_NAV_ITEMS];
 
 /** Settings is rendered separately, pinned to the bottom of the sidebar. */
 export const SETTINGS_NAV_ITEM: NavItem = {
@@ -47,7 +54,7 @@ const navItemMessages = defineMessages({
   },
   recipes: {
     id: 'navigation.itemRecipes',
-    defaultMessage: 'Recipes',
+    defaultMessage: 'Playbooks',
   },
   skills: {
     id: 'navigation.itemSkills',

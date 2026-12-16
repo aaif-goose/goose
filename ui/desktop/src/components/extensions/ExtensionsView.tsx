@@ -3,11 +3,11 @@ import ExtensionsSection from '../settings/extensions/ExtensionsSection';
 import type { ExtensionConfig } from '../../types/extensions';
 import { MainPanelLayout } from '../Layout/MainPanelLayout';
 import { Button } from '../ui/button';
-import { Plus } from 'lucide-react';
-import { GPSIcon } from '../ui/icons';
+import { Plus, Compass } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import kebabCase from 'lodash/kebabCase';
 import ExtensionModal from '../settings/extensions/modal/ExtensionModal';
+import PatentExtensionsCatalogDialog from './PatentExtensionsCatalogDialog';
 import {
   getDefaultFormData,
   ExtensionFormData,
@@ -27,7 +27,7 @@ const i18n = defineMessages({
   description: {
     id: 'extensionsView.description',
     defaultMessage:
-      "These extensions use the Model Context Protocol (MCP). They can expand Goose's capabilities using three main components: Prompts, Resources, and Tools. {searchShortcut} to search.",
+      "These extensions use the Model Context Protocol (MCP) to connect PatBeam to patent offices, firm dockets, and document repositories. {searchShortcut} to search.",
   },
   defaultNote: {
     id: 'extensionsView.defaultNote',
@@ -40,7 +40,7 @@ const i18n = defineMessages({
   },
   browseExtensions: {
     id: 'extensionsView.browseExtensions',
-    defaultMessage: 'Browse extensions',
+    defaultMessage: 'Patent catalog',
   },
   searchPlaceholder: {
     id: 'extensionsView.searchPlaceholder',
@@ -58,6 +58,7 @@ export type ExtensionsViewOptions = {
 };
 
 export default function ExtensionsView({
+  setView,
   viewOptions,
 }: {
   onClose: () => void;
@@ -66,9 +67,11 @@ export default function ExtensionsView({
 }) {
   const intl = useIntl();
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isCatalogOpen, setIsCatalogOpen] = useState(false);
+  const [modalInitialData, setModalInitialData] = useState<ExtensionFormData>(getDefaultFormData);
   const [refreshKey, setRefreshKey] = useState(0);
   const [searchTerm, setSearchTerm] = useState('');
-  const { addExtension } = useConfig();
+  const { addExtension, extensionsList } = useConfig();
 
   // Only trigger refresh when deep link config changes AND we don't need to show env vars
   useEffect(() => {
@@ -147,18 +150,21 @@ export default function ExtensionsView({
               <Button
                 className="flex items-center gap-2 justify-center"
                 variant="default"
-                onClick={() => setIsAddModalOpen(true)}
+                onClick={() => setIsCatalogOpen(true)}
               >
-                <Plus className="h-4 w-4" />
-                {intl.formatMessage(i18n.addCustomExtension)}
+                <Compass className="h-4 w-4" />
+                {intl.formatMessage(i18n.browseExtensions)}
               </Button>
               <Button
                 className="flex items-center gap-2 justify-center"
                 variant="secondary"
-                onClick={() => window.open('https://goose-docs.ai/v1/extensions/', '_blank')}
+                onClick={() => {
+                  setModalInitialData(getDefaultFormData());
+                  setIsAddModalOpen(true);
+                }}
               >
-                <GPSIcon size={12} />
-                {intl.formatMessage(i18n.browseExtensions)}
+                <Plus className="h-4 w-4" />
+                {intl.formatMessage(i18n.addCustomExtension)}
               </Button>
             </div>
           </div>
@@ -186,11 +192,27 @@ export default function ExtensionsView({
         <div className="block h-8" />
       </div>
 
+      {/* Curated Patent Extensions Catalog */}
+      <PatentExtensionsCatalogDialog
+        open={isCatalogOpen}
+        onOpenChange={setIsCatalogOpen}
+        installedExtensions={extensionsList}
+        onSelectTemplate={(template) => {
+          setModalInitialData(template);
+          setIsAddModalOpen(true);
+        }}
+        onOpenPatentDataSettings={() => setView('settings', { section: 'patent-data' })}
+        onOpenCustomExtension={() => {
+          setModalInitialData(getDefaultFormData());
+          setIsAddModalOpen(true);
+        }}
+      />
+
       {/* Modal for adding a new extension */}
       {isAddModalOpen && (
         <ExtensionModal
           title={intl.formatMessage(i18n.addCustomExtension)}
-          initialData={getDefaultFormData()}
+          initialData={modalInitialData}
           onClose={handleModalClose}
           onSubmit={handleAddExtension}
           submitLabel={intl.formatMessage(i18n.addExtension)}

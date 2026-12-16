@@ -59,6 +59,11 @@ import type { StartRecipePayload } from './types/recipeDeepLink';
 import installExtension, { REACT_DEVELOPER_TOOLS } from 'electron-devtools-installer';
 import { openExternalUrl } from './utils/openExternalUrl';
 import { buildCSP, leaseBackendOrigin, shouldApplyRendererCsp } from './utils/csp';
+import {
+  listWorkspaceDocuments,
+  readWorkspaceDocument,
+  resolveScopedDocumentPath,
+} from './utils/workspaceDocuments';
 import { resolveWorkingDir } from './utils/workingDir';
 import {
   DesktopFileAccess,
@@ -2960,6 +2965,46 @@ async function appMain() {
       return false;
     }
   });
+
+  ipcMain.handle('list-workspace-documents', async (_event, dirPath: string) => {
+    return listWorkspaceDocuments(dirPath);
+  });
+
+  ipcMain.handle('read-workspace-document', async (_event, dirPath: string, filePath: string) => {
+    return readWorkspaceDocument(dirPath, filePath);
+  });
+
+  ipcMain.handle(
+    'open-workspace-document-external',
+    async (_event, dirPath: string, filePath: string) => {
+      try {
+        const { fileReal } = await resolveScopedDocumentPath(dirPath, filePath);
+        const errorMsg = await shell.openPath(fileReal);
+        return errorMsg ? { ok: false, error: errorMsg } : { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : 'Failed to open document',
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'reveal-workspace-document',
+    async (_event, dirPath: string, filePath: string) => {
+      try {
+        const { fileReal } = await resolveScopedDocumentPath(dirPath, filePath);
+        shell.showItemInFolder(fileReal);
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : 'Failed to reveal document',
+        };
+      }
+    }
+  );
 
   ipcMain.handle('launch-app', async (event, gooseApp: GooseApp) => {
     try {

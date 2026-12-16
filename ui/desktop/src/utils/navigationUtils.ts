@@ -31,6 +31,7 @@ export type ViewOptions = {
   resumeSessionId?: string;
   startLiveVoice?: boolean;
   pendingScheduleDeepLink?: string;
+  section?: string;
 };
 
 export const createNavigationHandler = (navigate: NavigateFunction) => {

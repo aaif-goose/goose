@@ -86,6 +86,7 @@
     "katex": "0.16.47",
     "lodash": "^4.18.1",
     "lucide-react": "^1.77.0",
+    "mammoth": "^1.13.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-icons": "^5.7.0",
