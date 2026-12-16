@@ -17,6 +17,12 @@ const TRANSPORT_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const TRANSPORT_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 const CLOSE_ACKNOWLEDGEMENT_TIMEOUT: Duration = Duration::from_secs(12);
 
+pub struct LiveWebSocketRequest {
+    pub endpoint: String,
+    pub headers: Vec<(String, String)>,
+    pub initial_messages: Vec<Value>,
+}
+
 #[async_trait]
 pub trait LiveTransport: Send + Sync {
     async fn send(&self, message: Value) -> Result<()>;

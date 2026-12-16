@@ -19,6 +19,31 @@ providers, and on the types crate when you only need the contract.
 | `ollama` | Ollama |
 | `local_inference` | On-device models (requires `local-inference`) |
 
+## Gemini Live Duplex 1
+
+Enable `live-websocket` and either `rustls-tls` or `native-tls`. Set
+`GEMINI_API_KEY` or `GOOGLE_API_KEY` on the server.
+
+```rust,ignore
+use oi_kit_providers::gemini_live::{GeminiLiveClient, GeminiLiveSessionConfig};
+
+let client = GeminiLiveClient::from_env()?;
+let mut live = client.websocket(GeminiLiveSessionConfig {
+    instructions: "Greet the user briefly, then listen.".into(),
+    voice: Some("Fola".into()),
+    ..Default::default()
+}).connect().await?;
+```
+
+Clone `live.sender` for microphone input and tool results while reading
+`live.events.recv().await`. Send `GeminiLiveCommand::AppendAudio` with 100 ms
+of 16 kHz mono PCM16LE (3200 bytes) at a time. Missing frames become silence,
+**which is billed as active time**. Play `GeminiLiveEvent::Audio` as 24 kHz
+mono PCM16LE with a shallow buffer (~250 ms). Track overlapping transcripts
+by `transcript_id`; interim text is provisional. On `RequiresReconnection`,
+wait for the transport to end and use `client.existing_session(live.interaction_id).connect().await?`.
+Call `live.sender.close().await?` to finish the interaction normally.
+
 ## Declarative providers
 
 Most OpenAI-compatible services don't need Rust code — they're a JSON file in

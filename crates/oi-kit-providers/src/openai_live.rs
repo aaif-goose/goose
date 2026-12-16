@@ -382,11 +382,7 @@ impl OpenAiLiveExistingSessionConnector {
     }
 }
 
-pub struct OpenAiLiveWebSocketRequest {
-    pub endpoint: String,
-    pub headers: Vec<(String, String)>,
-    pub initial_messages: Vec<Value>,
-}
+pub use crate::live::LiveWebSocketRequest as OpenAiLiveWebSocketRequest;
 
 pub struct OpenAiLiveWebSocketConnector {
     client: OpenAiLiveClient,
