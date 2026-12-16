@@ -1131,10 +1131,12 @@ fn tool_request_from_arguments(
     if let Some(value) = parse_tool_arguments(arguments) {
         return tool_request_from_value(id, name, value, Some(arguments));
     }
-    let message_text = truncation_error_message(arguments).unwrap_or_else(|| {
-        let sanitized = strip_unicode_tags(arguments);
-        format!("Could not interpret tool use parameters for id {id}: '{sanitized}'")
-    });
+    let message_text = truncation_error_message(arguments)
+        .map(|msg| strip_unicode_tags(&msg))
+        .unwrap_or_else(|| {
+            let sanitized = strip_unicode_tags(arguments);
+            format!("Could not interpret tool use parameters for id {id}: '{sanitized}'")
+        });
     let error = ErrorData::new(ErrorCode::INVALID_PARAMS, message_text, None);
     Ok(MessageContentBlock::tool_request(id, Err(error)))
 }
@@ -4082,6 +4084,79 @@ mod tests {
 
         assert_eq!(tool_request_ids, vec!["call_complete"]);
         assert!(output_token_limit_reached);
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_tool_arguments_strip_unicode_tags_from_diagnostics() -> anyhow::Result<()> {
+        let has_tag = |s: &str| s.chars().any(|c| matches!(c, '\u{E0000}'..='\u{E007F}'));
+
+        let response = ResponsesApiResponse {
+            id: "resp_unicode_malformed".to_string(),
+            object: "response".to_string(),
+            created_at: 0.0,
+            status: "completed".to_string(),
+            model: "gpt-5.3-codex".to_string(),
+            output: vec![ResponseOutputItem::FunctionCall {
+                id: None,
+                status: Some("completed".to_string()),
+                call_id: Some("call_trunc".to_string()),
+                name: "read_file".to_string(),
+                arguments: "{\"path\":\"README\u{E0041}.md\"".to_string(),
+            }],
+            reasoning: None,
+            usage: None,
+        };
+
+        let message = responses_api_to_message(&response)?;
+        assert_eq!(message.content.len(), 1);
+        let MessageContentBlock::ToolRequest(trunc_req) = &message.content[0] else {
+            panic!("expected tool request");
+        };
+        let trunc_err = trunc_req.tool_call.as_ref().unwrap_err();
+        assert_eq!(trunc_err.code, ErrorCode::INVALID_PARAMS);
+        assert!(trunc_err.message.contains("truncated"));
+        assert!(trunc_err.message.contains("README.md"));
+        assert!(!has_tag(&trunc_err.message));
+
+        let output_items = vec![
+            ResponseOutputItemInfo::FunctionCall {
+                id: None,
+                status: Some("completed".to_string()),
+                call_id: Some("call_malformed".to_string()),
+                name: "shell".to_string(),
+                arguments: "{\"key\": bad\u{E0042}}".to_string(),
+            },
+            ResponseOutputItemInfo::FunctionCall {
+                id: None,
+                status: Some("completed".to_string()),
+                call_id: Some("call_non_obj".to_string()),
+                name: "shell".to_string(),
+                arguments: "\"hidden\u{E0043}\"".to_string(),
+            },
+        ];
+
+        let content = process_streaming_output_items(output_items, false)?;
+        assert_eq!(content.len(), 2);
+
+        let MessageContentBlock::ToolRequest(malformed_req) = &content[0] else {
+            panic!("expected tool request");
+        };
+        let malformed_err = malformed_req.tool_call.as_ref().unwrap_err();
+        assert_eq!(malformed_err.code, ErrorCode::INVALID_PARAMS);
+        assert!(malformed_err.message.contains("malformed"));
+        assert!(malformed_err.message.contains("bad}"));
+        assert!(!has_tag(&malformed_err.message));
+
+        let MessageContentBlock::ToolRequest(non_obj_req) = &content[1] else {
+            panic!("expected tool request");
+        };
+        let non_obj_err = non_obj_req.tool_call.as_ref().unwrap_err();
+        assert_eq!(non_obj_err.code, ErrorCode::INVALID_PARAMS);
+        assert!(non_obj_err.message.contains("must be a JSON object"));
+        assert!(non_obj_err.message.contains("hidden"));
+        assert!(!has_tag(&non_obj_err.message));
+
         Ok(())
     }
 }
