@@ -1384,12 +1384,12 @@ fn merge_tool_call_delta(calls: &mut ToolCallData, delta: &DeltaToolCall) -> any
                 existing.entry(key.clone()).or_insert(value.clone());
             }
         }
-    } else if let (Some(id), Some(name)) = (&delta.id, &delta.function.name) {
+    } else if let Some(id) = &delta.id {
         calls.insert(
             index,
             (
                 id.clone(),
-                name.clone(),
+                delta.function.name.clone().unwrap_or_default(),
                 delta.function.arguments.clone(),
                 delta.extra.clone(),
             ),
@@ -1625,6 +1625,9 @@ where
 
                 for index in sorted_indices {
                     if let Some((id, function_name, arguments, extra_fields)) = tool_call_data.get(&index) {
+                        if function_name.is_empty() {
+                            continue;
+                        }
                         let metadata = if let Some(sig) = &last_signature {
                             let mut combined = extra_fields.clone().unwrap_or_default();
                             combined.insert(
@@ -5990,6 +5993,48 @@ data: [DONE]"#;
                 .content
                 .iter()
                 .any(|c| matches!(c, MessageContentBlock::ToolRequest(_))))));
+    }
+
+    #[tokio::test]
+    async fn test_streaming_buffers_opening_arguments_until_function_name_arrives() {
+        let response_lines = concat!(
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"arguments":"{\"city\": "}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_b","type":"function","function":{"arguments":"{\"query\": "}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"get_weather","arguments":"\"Paris\"}"}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_b","function":{"name":"search","arguments":"\"rust\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            "\n",
+            "data: [DONE]",
+        );
+
+        let requests = collect_streamed_tool_requests(response_lines).await;
+
+        assert_eq!(requests.len(), 2);
+        let weather = requests[0].tool_call.as_ref().expect("weather args parsed");
+        assert_eq!(weather.name, "get_weather");
+        assert_eq!(weather.arguments, Some(object!({"city": "Paris"})));
+        let search = requests[1].tool_call.as_ref().expect("search args parsed");
+        assert_eq!(search.name, "search");
+        assert_eq!(search.arguments, Some(object!({"query": "rust"})));
+    }
+
+    #[tokio::test]
+    async fn test_streaming_skips_tool_calls_that_never_receive_a_name() {
+        let response_lines = concat!(
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_omitted","type":"function","function":{"arguments":"{\"city\": "}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"Paris\"}"}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_empty","type":"function","function":{"name":"","arguments":"{\"city\": \"Tokyo\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            "\n",
+            "data: [DONE]",
+        );
+
+        let requests = collect_streamed_tool_requests(response_lines).await;
+
+        assert!(requests.is_empty());
     }
 
     // Streaming counterpart: both fields in one delta must parse and yield
