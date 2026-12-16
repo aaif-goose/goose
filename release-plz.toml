@@ -21,19 +21,10 @@ release = true
 version_group = "oi-kit"
 
 [[package]]
-name = "oi-kit-local-inference"
-release = true
-version_group = "oi-kit"
-# cargo-semver-checks builds with --all-features, which turns on cuda and
-# requires a CUDA Toolkit the release runner doesn't have.
-semver_check = false
-
-[[package]]
 name = "oi-kit-providers"
 release = true
 version_group = "oi-kit"
-# Same as oi-kit-local-inference: --all-features pulls in the cuda
-# accelerator feature through the optional local-inference dependency.
+# cargo-semver-checks enables CUDA with --all-features, which requires a CUDA Toolkit.
 semver_check = false
 
 [[package]]

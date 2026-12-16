@@ -1,6 +1,6 @@
 use rmcp::model::Tool;
 
-use crate::model::ModelSettings;
+use crate::local_inference::model::ModelSettings;
 use oi_kit_provider_types::conversation::message::Message;
 use oi_kit_provider_types::request_log::RequestLogHandle;
 

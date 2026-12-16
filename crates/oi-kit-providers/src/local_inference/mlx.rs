@@ -1,7 +1,7 @@
-#[cfg(feature = "hf-hub")]
+#[cfg(feature = "local-inference-hf-hub")]
 use std::collections::{HashMap, HashSet};
 
-#[cfg(feature = "hf-hub")]
+#[cfg(feature = "local-inference-hf-hub")]
 fn safetensors_shard(filename: &str) -> Option<(&str, u32, u32)> {
     let stem = filename.strip_suffix(".safetensors")?;
     let (indexed_name, total) = stem.rsplit_once("-of-")?;
@@ -11,7 +11,7 @@ fn safetensors_shard(filename: &str) -> Option<(&str, u32, u32)> {
     (index > 0 && index <= total).then_some((family, index, total))
 }
 
-#[cfg(feature = "hf-hub")]
+#[cfg(feature = "local-inference-hf-hub")]
 pub(crate) fn snapshot_files_are_complete(
     filenames: &HashSet<&str>,
     index: Option<&serde_json::Value>,
@@ -86,8 +86,8 @@ mod imp {
         GenerationRequest as InferenceRequest, OutputMode, PlannedModel,
         PreparedChatGenerationSettings, PreparedTextModel, TextInspectionOptions, TextModelOptions,
     };
+    use oi_kit_inference::backends::MlxBackendFactory;
     use oi_kit_inference::runtime::chat::{NativeToolSupport, SemanticSupport, ToolChoice};
-    use oi_kit_inference_backend_mlx::MlxBackendFactory;
     use oi_kit_inference_core::{
         AutomaticMemoryWorkload, AutomaticPlanRequest, AutomaticPlanner, DraftPlacementPlan,
         DraftingPlan, FinishReason, GenerationCancellationToken, GenerationConfigOverrides,
@@ -106,9 +106,9 @@ mod imp {
     use rmcp::model::{CallToolRequestParams, Tool};
     use serde_json::{json, Value};
 
-    use crate::backend::LocalGenerationRequest;
-    use crate::model::{ChatTemplate, ModelSettings, SamplingConfig};
-    use crate::{ResolvedModelPaths, StreamSender};
+    use crate::local_inference::backend::LocalGenerationRequest;
+    use crate::local_inference::model::{ChatTemplate, ModelSettings, SamplingConfig};
+    use crate::local_inference::{ResolvedModelPaths, StreamSender};
 
     use oi_kit_inference_architectures::processor_plan::ArtifactArchitecturePlan;
     use oi_kit_inference_core::{
@@ -186,7 +186,7 @@ mod imp {
             use oi_kit_inference::api::decision as native;
             use oi_kit_inference_architectures::decision_task::DecisionInput;
             let model = request.model.clone();
-            let request = crate::decision::input(request);
+            let request = crate::local_inference::decision::input(request);
             if request.questions.is_empty()
                 || request.questions.iter().any(|q| q.id.trim().is_empty())
             {
@@ -239,7 +239,7 @@ mod imp {
                     native::evaluate_refinement(target, &request).map_err(error)?
                 }
             };
-            crate::decision::response(model, result)
+            crate::local_inference::decision::response(model, result)
         }
     }
 
@@ -256,7 +256,7 @@ mod imp {
         Ok(TextModelOptions { chat_template })
     }
 
-    #[cfg(feature = "hf-hub")]
+    #[cfg(feature = "local-inference-hf-hub")]
     pub(crate) fn model_type_unsupported_reason(model_type: Option<&str>) -> Option<String> {
         oi_kit_inference_architectures::ModelKind::resolve_model_type(model_type?)
             .err()
@@ -965,9 +965,9 @@ mod imp {
 )))]
 mod imp {
     use super::*;
-    use crate::backend::LocalGenerationRequest;
-    use crate::model::ModelSettings;
-    use crate::ResolvedModelPaths;
+    use crate::local_inference::backend::LocalGenerationRequest;
+    use crate::local_inference::model::ModelSettings;
+    use crate::local_inference::ResolvedModelPaths;
     use oi_kit_provider_types::errors::ProviderError;
     use std::path::Path;
 
@@ -992,7 +992,7 @@ mod imp {
                 .into(),
         )
     }
-    #[cfg(feature = "hf-hub")]
+    #[cfg(feature = "local-inference-hf-hub")]
     pub(crate) fn model_type_unsupported_reason(_: Option<&str>) -> Option<String> {
         unavailable_reason().map(str::to_owned)
     }
@@ -1028,5 +1028,5 @@ pub(crate) use imp::{
     available_memory_bytes, validate_model_directory, DecisionModel, InferenceModel,
 };
 
-#[cfg(feature = "hf-hub")]
+#[cfg(feature = "local-inference-hf-hub")]
 pub(crate) use imp::model_type_unsupported_reason;

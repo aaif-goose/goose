@@ -1,5 +1,7 @@
-use oi_kit_local_inference::LocalInferenceProvider;
+#![cfg(feature = "local-inference")]
+
 use oi_kit_provider_types::decision::{DecisionAnswer, DecisionProvider, DecisionRequest};
+use oi_kit_providers::local_inference::LocalInferenceProvider;
 use serde_json::json;
 
 static GPU: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -36,11 +38,13 @@ async fn d1_answers_typed_questions() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "hf-hub")]
+#[cfg(feature = "local-inference-hf-hub")]
 #[tokio::test]
 #[ignore = "requires a cached LiquidAI/d1-2B checkpoint and a supported GPU"]
 async fn d1_stays_bound_across_provider_instances_until_evicted() -> anyhow::Result<()> {
-    use oi_kit_local_inference::{evict_model, hf_models::cached_local_model, is_model_loaded};
+    use oi_kit_providers::local_inference::{
+        evict_model, hf_models::cached_local_model, is_model_loaded,
+    };
     use std::{
         fs,
         time::{Duration, Instant},

@@ -122,7 +122,7 @@ pub(crate) fn response(
             output_tokens: Some(result.generated_tokens as u64),
             cost: None,
         },
-        provider: Some(crate::PROVIDER_NAME.into()),
+        provider: Some(crate::local_inference::PROVIDER_NAME.into()),
         id: None,
     })
 }

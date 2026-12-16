@@ -4,8 +4,9 @@ use super::hf_models::{
 };
 use super::model::{ChatTemplate, ModelSettings, SamplingConfig};
 use super::{available_inference_memory_bytes, recommend_local_model, InferenceRuntime};
-use crate::download_manager::{get_download_manager, DownloadProgress, DownloadStatus};
+use crate::local_inference::download_manager;
 use anyhow::{anyhow, Result};
+use download_manager::{get_download_manager, DownloadProgress, DownloadStatus};
 use goose_acp_types::custom_requests::{
     LocalInferenceChatTemplate, LocalInferenceDownloadProgressDto, LocalInferenceDownloadState,
     LocalInferenceHfGgufFileDto, LocalInferenceHfModelInfoDto, LocalInferenceHfModelVariantDto,
@@ -42,7 +43,7 @@ pub async fn list_models() -> Result<LocalInferenceModelsListResponse> {
     let cached_models = hf_models::cached_local_models().await?;
     let recommended_id = recommend_local_model(&runtime, &cached_models);
 
-    let loaded_model_ids = crate::loaded_model_ids()
+    let loaded_model_ids = crate::local_inference::loaded_model_ids()
         .await
         .map_err(|error| anyhow!(error.to_string()))?;
     let mut models: Vec<LocalInferenceModelDto> = cached_models
@@ -158,7 +159,7 @@ pub async fn download_model(
             if let Some(selection) = selection {
                 resolve_local_model_selection(
                     &selection.model_id,
-                    crate::mlx::MLX_BACKEND_ID,
+                    crate::local_inference::mlx::MLX_BACKEND_ID,
                     selection.variant_id.as_deref(),
                 )
                 .await
@@ -206,7 +207,7 @@ pub fn cancel_download(model_id: &str) -> Result<()> {
 }
 
 pub async fn delete_model(model_id: &str) -> Result<()> {
-    if crate::explicit_model_path(model_id)?.is_some() {
+    if crate::local_inference::explicit_model_path(model_id)?.is_some() {
         anyhow::bail!(
             "Model '{}' was loaded from a user-owned path and cannot be deleted by Goose",
             model_id
@@ -216,21 +217,21 @@ pub async fn delete_model(model_id: &str) -> Result<()> {
 }
 
 pub async fn model_exists(model_id: &str) -> Result<bool> {
-    if crate::explicit_model_path(model_id)?.is_some() {
+    if crate::local_inference::explicit_model_path(model_id)?.is_some() {
         return Ok(true);
     }
     Ok(hf_models::cached_local_model(model_id).await?.is_some())
 }
 
 pub async fn evict_model(model_id: &str) -> Result<()> {
-    crate::evict_model(model_id)
+    crate::local_inference::evict_model(model_id)
         .await
         .map(|_| ())
         .map_err(|error| anyhow!(error.to_string()))
 }
 
 pub fn get_model_settings(model_id: &str) -> Result<LocalInferenceModelSettingsReadResponse> {
-    let settings = crate::config_resolver::model_settings(model_id)?;
+    let settings = crate::local_inference::config_resolver::model_settings(model_id)?;
     Ok(LocalInferenceModelSettingsReadResponse {
         settings: model_settings_to_dto(&settings),
     })
@@ -241,7 +242,7 @@ pub fn update_model_settings(
     settings: LocalInferenceModelSettingsDto,
 ) -> Result<LocalInferenceModelSettingsUpdateResponse> {
     let settings = model_settings_from_dto(settings);
-    crate::config_resolver::write_model_settings(model_id, &settings)?;
+    crate::local_inference::config_resolver::write_model_settings(model_id, &settings)?;
     Ok(LocalInferenceModelSettingsUpdateResponse {
         settings: model_settings_to_dto(&settings),
     })
@@ -267,7 +268,8 @@ fn local_model_to_dto(
     recommended_id: Option<&str>,
     loaded_model_ids: &HashSet<String>,
 ) -> LocalInferenceModelDto {
-    let mut settings = crate::config_resolver::model_settings(&model.id).unwrap_or_default();
+    let mut settings =
+        crate::local_inference::config_resolver::model_settings(&model.id).unwrap_or_default();
     settings.backend_id = Some(model.backend_id.clone());
     settings.vision_capable = model.mmproj_path.is_some();
     settings.mmproj_size_bytes = model.mmproj_size_bytes;
@@ -299,8 +301,9 @@ fn active_download_to_dto(model_id: String, progress: &DownloadProgress) -> Loca
         Ok(parsed) => parsed,
         Err(_) => (model_id.clone(), "default".to_string()),
     };
-    let mut settings = crate::config_resolver::model_settings(&model_id).unwrap_or_default();
-    settings.backend_id = Some(crate::mlx::MLX_BACKEND_ID.into());
+    let mut settings =
+        crate::local_inference::config_resolver::model_settings(&model_id).unwrap_or_default();
+    settings.backend_id = Some(crate::local_inference::mlx::MLX_BACKEND_ID.into());
     LocalInferenceModelDto {
         id: model_id,
         repo_id,

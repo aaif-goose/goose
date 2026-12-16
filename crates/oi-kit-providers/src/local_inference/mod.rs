@@ -1,7 +1,7 @@
 pub mod config_resolver;
-#[cfg(feature = "hf-hub")]
+#[cfg(feature = "local-inference-hf-hub")]
 pub use oi_kit_download_manager as download_manager;
-#[cfg(feature = "hf-hub")]
+#[cfg(feature = "local-inference-hf-hub")]
 pub mod huggingface_auth;
 pub mod paths;
 pub mod provider_utils;
@@ -17,9 +17,9 @@ mod backend;
 ))]
 mod decision;
 mod decision_worker;
-#[cfg(feature = "hf-hub")]
+#[cfg(feature = "local-inference-hf-hub")]
 pub mod hf_models;
-#[cfg(feature = "hf-hub")]
+#[cfg(feature = "local-inference-hf-hub")]
 pub mod management;
 mod mlx;
 pub mod model;
@@ -202,7 +202,7 @@ pub const LOCAL_LLM_MODEL_CONFIG_KEY: &str = "LOCAL_LLM_MODEL";
 pub(crate) struct ResolvedModelPaths {
     pub model_path: PathBuf,
     pub context_limit: usize,
-    pub settings: crate::model::ModelSettings,
+    pub settings: crate::local_inference::model::ModelSettings,
     pub mmproj_path: Option<PathBuf>,
     pub draft_model_path: Option<PathBuf>,
 }
@@ -264,12 +264,12 @@ async fn resolve_local_artifact(model_id: &str) -> Result<Option<PathBuf>> {
         return Ok(Some(explicit));
     }
 
-    #[cfg(feature = "hf-hub")]
+    #[cfg(feature = "local-inference-hf-hub")]
     let model_path = hf_models::cached_local_model(model_id)
         .await?
         .map(|model| model.model_path);
 
-    #[cfg(not(feature = "hf-hub"))]
+    #[cfg(not(feature = "local-inference-hf-hub"))]
     let model_path = None;
 
     Ok(model_path)
@@ -285,7 +285,7 @@ pub fn local_context_limit(model_id: &str) -> Option<usize> {
 
 fn configured_draft_model(
     model_id: &str,
-    settings: &crate::model::ModelSettings,
+    settings: &crate::local_inference::model::ModelSettings,
 ) -> Option<String> {
     settings
         .draft_model
@@ -355,7 +355,7 @@ async fn resolve_model_path(model_id: &str) -> Result<Option<ResolvedModelPaths>
         return Ok(Some(resolved));
     }
 
-    #[cfg(feature = "hf-hub")]
+    #[cfg(feature = "local-inference-hf-hub")]
     let resolved = {
         let cached_models = hf_models::cached_local_models().await?;
         let Some(cached) = cached_models.iter().find(|model| model.id == model_id) else {
@@ -388,7 +388,7 @@ async fn resolve_model_path(model_id: &str) -> Result<Option<ResolvedModelPaths>
         })
     };
 
-    #[cfg(not(feature = "hf-hub"))]
+    #[cfg(not(feature = "local-inference-hf-hub"))]
     let resolved = None;
 
     Ok(resolved)
@@ -398,7 +398,7 @@ pub fn available_inference_memory_bytes(_runtime: &InferenceRuntime) -> u64 {
     mlx::available_memory_bytes()
 }
 
-#[cfg(feature = "hf-hub")]
+#[cfg(feature = "local-inference-hf-hub")]
 pub fn recommend_local_model(
     runtime: &InferenceRuntime,
     models: &[hf_models::CachedLocalModel],
@@ -490,7 +490,7 @@ impl Provider for LocalInferenceProvider {
     }
 
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        #[cfg(feature = "hf-hub")]
+        #[cfg(feature = "local-inference-hf-hub")]
         let models = hf_models::cached_local_models()
             .await
             .map_err(|error| ProviderError::ExecutionError(error.to_string()))?
@@ -498,7 +498,7 @@ impl Provider for LocalInferenceProvider {
             .map(|model| model.id)
             .collect();
 
-        #[cfg(not(feature = "hf-hub"))]
+        #[cfg(not(feature = "local-inference-hf-hub"))]
         let models = Vec::new();
 
         Ok(models)
@@ -515,12 +515,12 @@ impl Provider for LocalInferenceProvider {
             .await
             .map_err(|error| ProviderError::ExecutionError(error.to_string()))?
             .ok_or_else(|| {
-                #[cfg(feature = "hf-hub")]
+                #[cfg(feature = "local-inference-hf-hub")]
                 let message = format!(
                     "Model not found in the Hugging Face cache or at the specified path: {}",
                     model_config.model_name
                 );
-                #[cfg(not(feature = "hf-hub"))]
+                #[cfg(not(feature = "local-inference-hf-hub"))]
                 let message = format!(
                     "Model not found at the specified path: {}",
                     model_config.model_name

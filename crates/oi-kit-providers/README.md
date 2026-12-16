@@ -43,8 +43,39 @@ cargo run -p oi-kit-providers --example streaming
 Default is `[]`.
 
 - **TLS (pick one):** `rustls-tls` or `native-tls`.
-- `local-inference` — pulls in [`oi-kit-local-inference`](../oi-kit-local-inference);
-  Apple silicon uses MLX with Metal. The `cuda` feature enables MLX with CUDA on supported x86-64 Linux and Windows hosts.
+- `local-inference` enables [built-in local inference](#built-in-local-inference).
+- `local-inference-hf-hub` adds Hugging Face model discovery and downloads.
+- `cuda` enables local inference on supported x86-64 Linux and Windows hosts.
+
+## Built-in local inference
+
+With `local-inference` enabled, use
+`oi_kit_providers::local_inference::LocalInferenceProvider` to load a compatible
+GGUF file or a SafeTensors checkpoint directory containing its configuration and
+tokenizer. The provider runs `oi-kit-inference` in process using the MLX backend.
+
+Apple silicon builds use Metal and require macOS 14 or newer and Xcode 26.2
+or newer with the Metal compiler. On x86-64 Linux and Windows, enable `cuda`
+and install the CUDA toolkit and cuDNN 9, including the headers required for
+runtime kernel compilation.
+
+When loading a chat or decision model, the runtime selects weight residency based on
+model requirements, backend support, and available memory. It reuses that plan
+while the model is loaded.
+
+The runtime applies the checkpoint's chat template or a custom inline Jinja
+template. It streams text, reasoning, and native tool calls, and supports image
+input on compatible models. Chat models must support native tool calling with the selected
+template, including when a request supplies no tools.
+
+The provider also implements `DecisionProvider`. Pass a decision checkpoint such
+as `LiquidAI/d1-2B` in the request's `model` field to evaluate binary, choice,
+and ordinal score questions. The model can be a cached repository ID or a
+local checkpoint path with its calibration and tokenizer files.
+
+To continue using llama.cpp, run `llama-server -m /path/to/model.gguf` and
+configure an OpenAI-compatible provider in Goose with the server's base URL
+(typically `http://localhost:8080/v1`) and the model ID from `/v1/models`.
 
 ## Shared plumbing
 

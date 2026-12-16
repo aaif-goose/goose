@@ -5,7 +5,7 @@ use oi_kit_provider_types::decision::{DecisionRequest, DecisionResponse};
 use oi_kit_provider_types::errors::ProviderError;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::mlx::DecisionModel;
+use crate::local_inference::mlx::DecisionModel;
 
 enum Command {
     Evaluate(

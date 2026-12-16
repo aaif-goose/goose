@@ -63,6 +63,17 @@ and voice interfaces support applications beyond text completions, with an
 optional WebSocket transport. For native HTTPS connections, enable either
 `rustls-tls` or `native-tls`; neither is enabled by default.
 
+#### Built-in local inference
+
+Enable `local-inference` to use `oi_kit_providers::local_inference::LocalInferenceProvider`
+for chat and decision models. It loads compatible GGUF files and SafeTensors
+checkpoints, shares loaded models across requests, and supports explicit eviction.
+Chat models need native tool calling support in the selected template.
+
+Apple silicon uses Metal. The `cuda` feature enables CUDA on supported x86-64
+Linux and Windows hosts. Enable `local-inference-hf-hub` for Hugging Face
+discovery, downloads, cache inventory, and model management.
+
 ### [oi-kit-context-management](https://docs.rs/oi-kit-context-management/latest/oi_kit_context_management/)
 
 Summarization and conversation compaction for histories that are getting too
@@ -79,24 +90,6 @@ fallback, `CompactingProvider` wraps a provider and retries a context-length
 error once with a summarized history. Compaction does not require the agent
 state machine, and the trait-based API leaves saving the result to your app.
 
-### [oi-kit-local-inference](https://docs.rs/oi-kit-local-inference/latest/oi_kit_local_inference/)
-
-Runs models on the user's machine, using the MLX backend of oi-kit-inference for compatible
-GGUF files and SafeTensors checkpoints. It handles loading models, sharing loaded
-instances, evicting them from memory, and applying chat templates. It also
-interprets model output, including tool calls and reasoning blocks, and handles
-image input for supported models. This is the inference engine, not a separate
-model server your application must launch.
-
-Use it through `oi-kit-providers`' `local-inference` feature to get a
-`LocalInferenceProvider` that implements the same `Provider` interface as remote
-backends. Models can be loaded from local paths; the optional `hf-hub` feature
-adds Hugging Face discovery, downloads, cache inventory, and model-management
-APIs. Apple silicon uses Metal. The `cuda` feature enables CUDA on supported
-x86-64 Linux and Windows hosts. These configurations have
-native build requirements, and the models you can run depend on available
-memory and hardware.
-
 ### [oi-kit-download-manager](https://docs.rs/oi-kit-download-manager/latest/oi_kit_download_manager/)
 
 Background downloads for model files, with progress that an application can
@@ -110,7 +103,7 @@ partial transfers, retries transient failures, and renames completed files into
 place. Bearer-token support lets it fetch files from authenticated endpoints.
 Use this crate when your application already knows the download URLs and
 destination paths. Model discovery and cache inventory belong to the
-`hf-hub` layer in `oi-kit-local-inference`; the download manager itself does not
+`local-inference-hf-hub` feature of `oi-kit-providers`. The download manager does not
 choose a model or load it for inference.
 
 ### [goose-acp-types](https://docs.rs/goose-acp-types/latest/goose_acp_types/)

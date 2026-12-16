@@ -13,9 +13,26 @@ workspace = true
 
 [features]
 default = []
-local-inference = ["dep:oi-kit-local-inference"]
-local-inference-hf-hub = ["local-inference", "oi-kit-local-inference/hf-hub"]
-cuda = ["local-inference", "oi-kit-local-inference/cuda"]
+local-inference = [
+    "dep:etcetera",
+    "tokio/fs",
+    "tokio/rt-multi-thread",
+    "tokio/sync",
+    "tokio/time",
+    "dep:oi-kit-inference",
+    "dep:oi-kit-inference-core",
+    "dep:oi-kit-inference-text",
+    "dep:image",
+    "dep:oi-kit-inference-architectures",
+]
+local-inference-hf-hub = [
+    "local-inference",
+    "dep:oi-kit-download-manager",
+    "dep:goose-acp-types",
+    "dep:hf-hub",
+    "dep:rustls",
+]
+cuda = ["local-inference", "oi-kit-inference/mlx"]
 rustls-tls = [
     "dep:rustls",
     "reqwest/rustls",
@@ -36,7 +53,10 @@ async-stream = { workspace = true }
 chrono = { workspace = true, features = ["now"] }
 futures = { workspace = true }
 oi-kit-provider-types = { version = "0.1.0-alpha.17", path = "../oi-kit-provider-types", default-features = false }
-oi-kit-local-inference = { version = "0.1.0-alpha.17", path = "../oi-kit-local-inference", default-features = false, optional = true }
+etcetera = { workspace = true, optional = true }
+oi-kit-download-manager = { version = "0.1.0-alpha.17", path = "../oi-kit-download-manager", optional = true }
+goose-acp-types = { version = "0.1.0-alpha.17", path = "../goose-acp-types", default-features = false, optional = true }
+hf-hub = { version = "1.0.0", default-features = false, optional = true }
 reqwest = { workspace = true, features = ["json", "stream"] }
 rmcp = { workspace = true, features = ["server", "macros"] }
 serde = { workspace = true }
@@ -56,6 +76,19 @@ sec1 = { version = "0.8", default-features = false, features = ["der", "std"], o
 include_dir = { workspace = true }
 reqwest-websocket = { version = "0.6", default-features = false, optional = true }
 zstd = "0.14.3"
+
+[target.'cfg(any(all(target_os = "macos", target_arch = "aarch64"), all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64")))'.dependencies]
+oi-kit-inference-core = { version = "0.4.1", default-features = false, optional = true }
+oi-kit-inference-text = { version = "0.3.0", default-features = false, optional = true }
+image = { version = "0.25", features = ["png", "jpeg", "webp", "gif"], default-features = false, optional = true }
+oi-kit-inference-architectures = { version = "0.6.0", default-features = false, optional = true }
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+oi-kit-inference = { version = "0.6.0", default-features = false, features = ["mlx", "metal", "onig", "image"], optional = true }
+
+# The facade's cuda feature configures MLX only when the provider enables it.
+[target.'cfg(all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64"))'.dependencies]
+oi-kit-inference = { version = "0.6.0", default-features = false, features = ["cuda", "onig", "image"], optional = true }
 
 [target.'cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))'.dependencies]
 rustls = { workspace = true, optional = true }

@@ -127,7 +127,7 @@ There are two ways to use models running on the same machine:
 | Approach                   | What your application connects to                                                                                                                                   |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Local model server         | An Ollama or OpenAI-compatible HTTP endpoint, such as one exposed by LM Studio. The server owns model loading and inference.                                        |
-| In-process local inference | `LocalInferenceProvider` from `oi-kit-local-inference`, available through the `local-inference` feature on `oi-kit-providers`. Your process loads and runs the model. |
+| In-process local inference | `LocalInferenceProvider` from `oi-kit-providers` with the `local-inference` feature. Your process loads and runs the model. |
 
 In-process inference uses the MLX backend of oi-kit-inference. Apple silicon
 uses Metal, and supported x86-64 Linux and Windows builds can enable CUDA.
@@ -149,7 +149,7 @@ let model = ModelConfig::new("/absolute/path/to/model.gguf");
 
 You can call `stream` or `complete`, or use it for agent inference as above.
 Local placement does not guarantee a model fits in memory or supports reliable
-tool calling. The local-inference crate handles chat templates, parsing, model
+tool calling. The local provider handles chat templates, parsing, model
 residency, and eviction; your application still chooses the model and when to
 use it. [lifewiki](/docs/oi-kit/demos/lifewiki) is an example with an offline path.
 
@@ -163,7 +163,7 @@ The Python and Kotlin bindings expose this provider through
 
 Built-in local inference retains one decision checkpoint per process across requests
 and provider instances. Selecting another decision checkpoint replaces it. Rust
-applications can release it explicitly with `oi_kit_local_inference::evict_model`.
+applications can release it explicitly with `oi_kit_providers::local_inference::evict_model`.
 Chat model residency is managed separately.
 
 In goose, download the checkpoint with `goose local-models download LiquidAI/d1-2B`.
@@ -172,7 +172,7 @@ chat provider and model. Builds without local inference ignore this setting and 
 Typesafe when `TYPESAFE_API_KEY` is configured. Enable auto-effort with `GOOSE_AUTO_EFFORT_ENABLED=true`
 or context-relevance observations with `GOOSE_CONTEXT_RELEVANCE_SHADOW=true`.
 
-See the [local-inference reference](/docs/oi-kit/reference#oi-kit-local-inference)
+See the [local-inference reference](/docs/oi-kit/reference#built-in-local-inference)
 for the engine, features, and model-management APIs.
 
 ## Implementing your own provider

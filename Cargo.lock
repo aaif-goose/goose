@@ -6962,38 +6962,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oi-kit-local-inference"
-version = "0.1.0-alpha.17"
-dependencies = [
- "anyhow",
- "async-stream",
- "async-trait",
- "base64 0.23.1",
- "chrono",
- "env-lock",
- "etcetera",
- "futures",
- "goose-acp-types",
- "hf-hub",
- "image 0.25.10",
- "oi-kit-download-manager",
- "oi-kit-inference",
- "oi-kit-inference-architectures",
- "oi-kit-inference-backend-mlx",
- "oi-kit-inference-core",
- "oi-kit-inference-text",
- "oi-kit-provider-types",
- "rmcp",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "oi-kit-provider-types"
 version = "0.1.0-alpha.17"
 dependencies = [
@@ -7035,11 +7003,19 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "env-lock",
+ "etcetera",
  "flate2",
  "futures",
+ "goose-acp-types",
+ "hf-hub",
  "http 1.5.0",
+ "image 0.25.10",
  "include_dir",
- "oi-kit-local-inference",
+ "oi-kit-download-manager",
+ "oi-kit-inference",
+ "oi-kit-inference-architectures",
+ "oi-kit-inference-core",
+ "oi-kit-inference-text",
  "oi-kit-provider-types",
  "pem",
  "pkcs8",

@@ -1,3 +1,4 @@
+use crate::local_inference::download_manager;
 use anyhow::{bail, Result};
 use futures::StreamExt;
 use hf_hub::progress::{DownloadEvent, FileStatus, ProgressEvent, ProgressHandler};
@@ -8,11 +9,11 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use crate::huggingface_auth;
-use crate::mlx::snapshot_files_are_complete as mlx_snapshot_files_are_complete;
+use crate::local_inference::huggingface_auth;
+use crate::local_inference::mlx::snapshot_files_are_complete as mlx_snapshot_files_are_complete;
 
 const HF_DOWNLOAD_BASE: &str = "https://huggingface.co";
-use crate::mlx::{unavailable_reason, MLX_BACKEND_ID};
+use crate::local_inference::mlx::{unavailable_reason, MLX_BACKEND_ID};
 const GGUF_FORMAT: &str = "gguf";
 const MLX_FORMAT: &str = "mlx-safetensors";
 const MLX_VARIANT_ID: &str = "default";
@@ -1442,10 +1443,10 @@ mod tests {
     fn hf_download_progress_init_preserves_cancelled_reservation() {
         let model_id = "test-cancelled-hf-progress-init";
         let download_id = format!("{}-model", model_id);
-        let manager = crate::download_manager::get_download_manager();
-        manager.set_progress(crate::download_manager::DownloadProgress {
+        let manager = download_manager::get_download_manager();
+        manager.set_progress(download_manager::DownloadProgress {
             model_id: download_id.clone(),
-            status: crate::download_manager::DownloadStatus::Cancelled,
+            status: download_manager::DownloadStatus::Cancelled,
             bytes_downloaded: 0,
             total_bytes: 0,
             progress_percent: 0.0,
@@ -1458,10 +1459,7 @@ mod tests {
         HfDownloadProgress::new(model_id.to_string(), 42).init();
 
         let progress = manager.get_progress(&download_id).expect("progress");
-        assert_eq!(
-            progress.status,
-            crate::download_manager::DownloadStatus::Cancelled
-        );
+        assert_eq!(progress.status, download_manager::DownloadStatus::Cancelled);
         assert!(!progress.task_exited);
 
         manager.update_progress(&download_id, |progress| {
@@ -1473,8 +1471,8 @@ mod tests {
     #[test]
     fn active_download_repo_id_handles_gguf_and_mlx_downloads() {
         let progress =
-            |model_id: &str, status: crate::download_manager::DownloadStatus, task_exited: bool| {
-                crate::download_manager::DownloadProgress {
+            |model_id: &str, status: download_manager::DownloadStatus, task_exited: bool| {
+                download_manager::DownloadProgress {
                     model_id: model_id.to_string(),
                     status,
                     bytes_downloaded: 0,
@@ -1489,21 +1487,21 @@ mod tests {
 
         let gguf = progress(
             "owner/repo:Q4_K_M-model",
-            crate::download_manager::DownloadStatus::Downloading,
+            download_manager::DownloadStatus::Downloading,
             false,
         );
         assert_eq!(active_download_repo_id(&gguf), Some("owner/repo"));
 
         let mlx = progress(
             "owner/repo-model",
-            crate::download_manager::DownloadStatus::Cancelled,
+            download_manager::DownloadStatus::Cancelled,
             false,
         );
         assert_eq!(active_download_repo_id(&mlx), Some("owner/repo"));
 
         let exited = progress(
             "owner/repo-model",
-            crate::download_manager::DownloadStatus::Cancelled,
+            download_manager::DownloadStatus::Cancelled,
             true,
         );
         assert_eq!(active_download_repo_id(&exited), None);
@@ -2116,7 +2114,7 @@ fn mlx_variants_from_model_info(repo_id: &str, info: &ModelInfo) -> Vec<HfModelV
     let variant_id = mlx_variant_id(repo_id, &info.config);
 
     let unsupported_reason =
-        crate::mlx::model_type_unsupported_reason(mlx_model_type(&info.config));
+        crate::local_inference::mlx::model_type_unsupported_reason(mlx_model_type(&info.config));
     vec![HfModelVariant {
         variant_id: variant_id.clone(),
         label: mlx_variant_label(&variant_id),
@@ -2571,12 +2569,12 @@ impl HfDownloadProgress {
     }
 
     fn init(&self) {
-        let manager = crate::download_manager::get_download_manager();
+        let manager = download_manager::get_download_manager();
         let download_id = format!("{}-model", self.model_id);
         if manager.get_progress(&download_id).is_some() {
             manager.update_progress(&download_id, |progress| {
-                if progress.status != crate::download_manager::DownloadStatus::Cancelled {
-                    progress.status = crate::download_manager::DownloadStatus::Downloading;
+                if progress.status != download_manager::DownloadStatus::Cancelled {
+                    progress.status = download_manager::DownloadStatus::Downloading;
                     progress.bytes_downloaded = 0;
                     progress.total_bytes = self.total_bytes;
                     progress.progress_percent = 0.0;
@@ -2587,9 +2585,9 @@ impl HfDownloadProgress {
                 }
             });
         } else {
-            manager.set_progress(crate::download_manager::DownloadProgress {
+            manager.set_progress(download_manager::DownloadProgress {
                 model_id: download_id,
-                status: crate::download_manager::DownloadStatus::Downloading,
+                status: download_manager::DownloadStatus::Downloading,
                 bytes_downloaded: 0,
                 total_bytes: self.total_bytes,
                 progress_percent: 0.0,
@@ -2602,19 +2600,17 @@ impl HfDownloadProgress {
     }
 
     fn is_cancelled(&self) -> bool {
-        crate::download_manager::get_download_manager()
+        download_manager::get_download_manager()
             .get_progress(&format!("{}-model", self.model_id))
-            .is_some_and(|progress| {
-                progress.status == crate::download_manager::DownloadStatus::Cancelled
-            })
+            .is_some_and(|progress| progress.status == download_manager::DownloadStatus::Cancelled)
     }
 
     fn complete(&self) {
-        crate::download_manager::get_download_manager().update_progress(
+        download_manager::get_download_manager().update_progress(
             &format!("{}-model", self.model_id),
             |progress| {
-                if progress.status != crate::download_manager::DownloadStatus::Cancelled {
-                    progress.status = crate::download_manager::DownloadStatus::Completed;
+                if progress.status != download_manager::DownloadStatus::Cancelled {
+                    progress.status = download_manager::DownloadStatus::Completed;
                     progress.progress_percent = 100.0;
                 }
                 progress.task_exited = true;
@@ -2623,11 +2619,11 @@ impl HfDownloadProgress {
     }
 
     fn fail(&self, error: impl ToString) {
-        crate::download_manager::get_download_manager().update_progress(
+        download_manager::get_download_manager().update_progress(
             &format!("{}-model", self.model_id),
             |progress| {
-                if progress.status != crate::download_manager::DownloadStatus::Cancelled {
-                    progress.status = crate::download_manager::DownloadStatus::Failed;
+                if progress.status != download_manager::DownloadStatus::Cancelled {
+                    progress.status = download_manager::DownloadStatus::Failed;
                     progress.error = Some(error.to_string());
                 }
                 progress.task_exited = true;
@@ -2889,9 +2885,9 @@ pub async fn cached_local_model(model_id: &str) -> Result<Option<CachedLocalMode
         .find(|model| model.id == model_id))
 }
 
-fn active_download_repo_id(progress: &crate::download_manager::DownloadProgress) -> Option<&str> {
-    let task_is_active = progress.status == crate::download_manager::DownloadStatus::Downloading
-        || (progress.status == crate::download_manager::DownloadStatus::Cancelled
+fn active_download_repo_id(progress: &download_manager::DownloadProgress) -> Option<&str> {
+    let task_is_active = progress.status == download_manager::DownloadStatus::Downloading
+        || (progress.status == download_manager::DownloadStatus::Cancelled
             && !progress.task_exited);
     if !task_is_active {
         return None;
@@ -2912,7 +2908,7 @@ pub async fn delete_cached_local_model(model_id: &str) -> Result<()> {
         .find(|model| model.id == model_id)
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("Model not found in the Hugging Face cache"))?;
-    if crate::download_manager::get_download_manager()
+    if download_manager::get_download_manager()
         .list_progress()
         .iter()
         .filter_map(active_download_repo_id)
@@ -3010,10 +3006,10 @@ fn update_download_manager_progress(
     total_bytes: u64,
     speed_bps: Option<u64>,
 ) {
-    crate::download_manager::get_download_manager().update_progress(
+    download_manager::get_download_manager().update_progress(
         &format!("{}-model", model_id),
         |progress| {
-            if progress.status == crate::download_manager::DownloadStatus::Cancelled {
+            if progress.status == download_manager::DownloadStatus::Cancelled {
                 return;
             }
             progress.bytes_downloaded = bytes_downloaded;
