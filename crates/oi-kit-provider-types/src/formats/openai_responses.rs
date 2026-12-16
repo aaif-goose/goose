@@ -18,9 +18,11 @@ use anyhow::{anyhow, Error};
 use async_stream::try_stream;
 use chrono;
 use futures::Stream;
+use regex::Regex;
 use rmcp::model::{object, CallToolRequestParams, ContentBlock, Role, Tool};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::OnceLock;
 
 /// Some Responses API backends emit `"content": null` on message items in
 /// `response.output_item.added` where OpenAI emits `[]`. Treat null as empty.
@@ -131,6 +133,42 @@ pub fn is_encrypted_reasoning_error(message: &str) -> bool {
 pub fn strip_reasoning_items(payload: &mut Value) {
     if let Some(input) = payload.get_mut("input").and_then(Value::as_array_mut) {
         input.retain(|item| item["type"] != "reasoning");
+    }
+}
+
+// Earlier OpenAI Responses models (e.g. gpt-5.4, gpt-5.5) reject
+// `prompt_cache_options` with HTTP 400.
+fn supports_prompt_cache_options(model_name: &str) -> bool {
+    let (clean_name, _) = extract_reasoning_effort(model_name);
+    if let Some(canonical) = crate::canonical::maybe_get_canonical_model("openai", &clean_name) {
+        if canonical.id.starts_with("openai/") && canonical.cost.cache_write.is_some() {
+            return true;
+        }
+    }
+
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"(?i)(?:^|[-/.])gpt-(?:5[.-]6|6)(?:$|[-.])").unwrap());
+    re.is_match(&clean_name)
+}
+
+pub fn apply_prompt_cache_disabled(
+    model_config: &ModelConfig,
+    capability_model_name: &str,
+    payload: &mut Value,
+) {
+    if !model_config.prompt_cache_disabled() {
+        return;
+    }
+    let Some(object) = payload.as_object_mut() else {
+        return;
+    };
+    object.remove("prompt_cache_key");
+    object.remove("prompt_cache_retention");
+    if supports_prompt_cache_options(capability_model_name) {
+        object.insert(
+            "prompt_cache_options".to_string(),
+            json!({ "mode": "explicit" }),
+        );
     }
 }
 

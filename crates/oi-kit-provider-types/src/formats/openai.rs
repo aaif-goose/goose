@@ -1973,7 +1973,7 @@ pub fn extract_reasoning_effort(model_name: &str) -> (String, Option<String>) {
 pub fn is_openai_responses_model(model_name: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
-        Regex::new(r"(?i)(?:^|[-/])(?:o\d+(?:$|-)|gpt-(?:5|6)(?:$|[-.]))").unwrap()
+        Regex::new(r"(?i)(?:^|[-/.])(?:o\d+(?:$|-)|gpt-(?:5|6)(?:$|[-.]))").unwrap()
     });
     re.is_match(model_name)
 }
@@ -6053,6 +6053,7 @@ data: [DONE]"#;
             "goose-gpt-5.4-high",
             "gpt-6-astra",
             "data_workflow_tools.goose.goose-gpt-6-astra",
+            "system.ai.gpt-6-3-astra",
             "headless-goose-o3-mini",
         ] {
             assert!(is_openai_responses_model(model), "{model} should match");
