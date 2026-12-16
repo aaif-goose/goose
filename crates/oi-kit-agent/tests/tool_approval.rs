@@ -6,8 +6,8 @@ use oi_kit_agent::{
     events::AgentEvent,
     operation::{ConversationEffect, Emitter, Operation, OperationResult, RunStatus},
     tool_approval::{
-        confirmation_response_message, ApprovalDecision, ToolApproval, ToolApprovalOperation,
-        DEFAULT_DECLINED_MESSAGE,
+        confirmation_response_message, pending_confirmations, ApprovalDecision,
+        PendingConfirmation, ToolApproval, ToolApprovalOperation, DEFAULT_DECLINED_MESSAGE,
     },
     tool_call_state::EXECUTABLE_KEY,
 };
@@ -528,4 +528,44 @@ async fn a_decision_count_that_does_not_match_the_calls_ends_the_run() {
         error.to_string(),
         "tool approval returned 1 decisions for 2 tool calls"
     );
+}
+
+#[tokio::test]
+async fn pending_confirmations_lists_only_unanswered_requests_in_the_current_turn() -> Result<()> {
+    assert!(pending_confirmations(&Conversation::empty()).is_empty());
+
+    let operation = ToolApprovalOperation::new(FakeApproval::new(&[
+        ("a", Reply::Ask(Some("first?"))),
+        ("b", Reply::Ask(None)),
+    ]));
+    let mut messages = vec![kickoff(), calls(&["a", "b"])];
+    let outcome = run(&operation, messages.clone()).await?;
+    messages.extend(outcome.appended);
+
+    let pending = pending_confirmations(&Conversation::new_unvalidated(messages.clone()));
+    assert_eq!(
+        pending,
+        vec![
+            PendingConfirmation {
+                id: "a".to_string(),
+                tool_name: "a".to_string(),
+                arguments: serde_json::Map::new(),
+                prompt: Some("first?".to_string()),
+            },
+            PendingConfirmation {
+                id: "b".to_string(),
+                tool_name: "b".to_string(),
+                arguments: serde_json::Map::new(),
+                prompt: None,
+            },
+        ]
+    );
+
+    messages.push(confirmation_response_message("a", Permission::AllowOnce));
+    let remaining = pending_confirmations(&Conversation::new_unvalidated(messages));
+    assert_eq!(
+        remaining.into_iter().map(|c| c.id).collect::<Vec<_>>(),
+        vec!["b".to_string()]
+    );
+    Ok(())
 }

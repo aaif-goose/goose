@@ -11,25 +11,47 @@ use async_trait::async_trait;
 use oi_kit_agent::{
     events::AgentEvent,
     machine::{EffectHandler, SessionLoader, StateMachine},
-    operation::{ConversationEffect, Emitter},
+    operation::{messages_since_kickoff, ConversationEffect, Emitter},
+    tool_approval::{confirmation_response_message, pending_confirmations, PendingConfirmation},
 };
 use oi_kit_context_management::TokenEstimator;
 use oi_kit_providers::{
     base::{MessageStream, Provider as GooseProvider},
-    conversation::message::{Message, MessageContent},
+    conversation::message::{ActionRequiredData, Message, MessageContent},
     errors::ProviderError,
     model::ModelConfig,
 };
-use rmcp::model::{CallToolRequestParams, CallToolResult, Tool};
+use rmcp::model::{CallToolRequestParams, CallToolResult, Role, Tool};
 use serde_json::Value;
 use tokio::{sync::mpsc, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     bindings::{runtime, OiKitError, Provider},
-    conversation::SessionStore,
-    step::{Effect, FourCharsPerToken, State, Step, SESSION_ID},
+    conversation::{ConversationMessage, SessionStore},
+    step::{
+        tool_request_parts, Effect, FourCharsPerToken, State, Step, ToolPermission, SESSION_ID,
+    },
 };
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PendingToolApproval {
+    pub id: String,
+    pub name: String,
+    pub arguments_json: String,
+    pub prompt: Option<String>,
+}
+
+impl From<PendingConfirmation> for PendingToolApproval {
+    fn from(confirmation: PendingConfirmation) -> Self {
+        Self {
+            id: confirmation.id,
+            name: confirmation.tool_name,
+            arguments_json: Value::Object(confirmation.arguments).to_string(),
+            prompt: confirmation.prompt,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum SessionEvent {
@@ -48,6 +70,14 @@ pub enum SessionEvent {
         id: String,
         text: String,
         is_error: bool,
+    },
+    /// The turn paused because a tool call needs confirmation from the user.
+    /// Answer it with `confirm_tool`.
+    ToolApprovalRequired {
+        id: String,
+        name: String,
+        arguments_json: String,
+        prompt: Option<String>,
     },
     Error {
         message: String,
@@ -79,7 +109,7 @@ impl EffectHandler<State, Effect> for HostStore {
         &self,
         _session: &State,
         effects: &mut [Effect],
-        _emit: &Emitter,
+        emit: &Emitter,
     ) -> Result<()> {
         let mut changes = Vec::new();
         for effect in effects.iter() {
@@ -89,6 +119,11 @@ impl EffectHandler<State, Effect> for HostStore {
                     // that has just been replaced.
                     if matches!(**effect, ConversationEffect::ReplaceConversation(_)) {
                         *self.reported_context_tokens.lock().unwrap() = None;
+                    }
+                    if let ConversationEffect::AppendMessage(message) = effect.as_ref() {
+                        if has_tool_confirmation(message) {
+                            emit.message(message.clone());
+                        }
                     }
                     changes.push(effect.as_ref().into());
                 }
@@ -102,6 +137,16 @@ impl EffectHandler<State, Effect> for HostStore {
         }
         Ok(())
     }
+}
+
+fn has_tool_confirmation(message: &Message) -> bool {
+    message.content.iter().any(|content| {
+        matches!(
+            content,
+            MessageContent::ActionRequired(action)
+                if matches!(action.data, ActionRequiredData::ToolConfirmation { .. })
+        )
+    })
 }
 
 fn tool_result_text(result: &CallToolResult) -> String {
@@ -123,12 +168,11 @@ fn session_events(message: &Message) -> Vec<SessionEvent> {
                 text: text.text.clone(),
             }),
             MessageContent::ToolRequest(request) => {
-                let call = request.tool_call.as_ref().ok()?;
+                let (name, arguments_json) = tool_request_parts(request)?;
                 Some(SessionEvent::ToolCall {
                     id: request.id.clone(),
-                    name: call.name.to_string(),
-                    arguments_json: Value::Object(call.arguments.clone().unwrap_or_default())
-                        .to_string(),
+                    name,
+                    arguments_json,
                 })
             }
             MessageContent::ToolResponse(response) => Some(match &response.tool_result {
@@ -146,6 +190,20 @@ fn session_events(message: &Message) -> Vec<SessionEvent> {
             MessageContent::Error(error) => Some(SessionEvent::Error {
                 message: error.message.clone(),
             }),
+            MessageContent::ActionRequired(action) => match &action.data {
+                ActionRequiredData::ToolConfirmation {
+                    id,
+                    tool_name,
+                    arguments,
+                    prompt,
+                } => Some(SessionEvent::ToolApprovalRequired {
+                    id: id.clone(),
+                    name: tool_name.clone(),
+                    arguments_json: Value::Object(arguments.clone()).to_string(),
+                    prompt: prompt.clone(),
+                }),
+                _ => None,
+            },
             MessageContent::SystemNotification(notification) => Some(SessionEvent::Notice {
                 message: notification.msg.clone(),
             }),
@@ -169,6 +227,55 @@ pub struct Session {
     turn: tokio::sync::Mutex<Option<Turn>>,
 }
 
+impl Session {
+    fn acquire_turn(&self) -> Result<tokio::sync::MutexGuard<'_, Option<Turn>>, OiKitError> {
+        let turn_in_progress = || OiKitError::generic("a turn is already in progress");
+        let turn = self.turn.try_lock().map_err(|_| turn_in_progress())?;
+        if turn.as_ref().is_some_and(|turn| !turn.task.is_finished()) {
+            return Err(turn_in_progress());
+        }
+        Ok(turn)
+    }
+
+    fn spawn_turn(
+        &self,
+        slot: &mut Option<Turn>,
+        initial_message: Option<Message>,
+    ) -> Result<(), OiKitError> {
+        let cancel = CancellationToken::new();
+        *self.cancel.lock().unwrap() = cancel.clone();
+        let (tx, events) = mpsc::unbounded_channel();
+
+        let steps = self.steps.iter().map(|step| step.machine_step()).collect();
+        let store = HostStore {
+            store: self.store.clone(),
+            reported_context_tokens: self.reported_context_tokens.clone(),
+        };
+
+        let task = runtime()?.spawn(async move {
+            if let Some(initial_message) = initial_message {
+                let append = ConversationEffect::AppendMessage(initial_message);
+                store.store.apply(vec![(&append).into()]).await?;
+            }
+            let machine = StateMachine::new(steps, cancel.clone());
+            let emit = Emitter::new(tx, cancel);
+            machine.run(&store, SESSION_ID, &emit).await?;
+            Ok(())
+        });
+        *slot = Some(Turn {
+            events,
+            pending: VecDeque::new(),
+            task,
+        });
+        Ok(())
+    }
+
+    fn start_turn(&self, initial_message: Message) -> Result<(), OiKitError> {
+        let mut turn = self.acquire_turn()?;
+        self.spawn_turn(&mut turn, Some(initial_message))
+    }
+}
+
 #[uniffi::export]
 impl Session {
     /// Every turn runs `steps` in order, over and over, until one of them ends
@@ -186,42 +293,76 @@ impl Session {
 
     /// Starts a turn. Read it with `next_event` until that returns nothing.
     pub fn submit(&self, prompt: Vec<crate::bindings::MessageContent>) -> Result<(), OiKitError> {
-        let turn_in_progress = || OiKitError::generic("a turn is already in progress");
-        let mut turn = self.turn.try_lock().map_err(|_| turn_in_progress())?;
-        if turn.as_ref().is_some_and(|turn| !turn.task.is_finished()) {
-            return Err(turn_in_progress());
-        }
-
-        let cancel = CancellationToken::new();
-        *self.cancel.lock().unwrap() = cancel.clone();
-        let (tx, events) = mpsc::unbounded_channel();
-
-        let steps = self.steps.iter().map(|step| step.machine_step()).collect();
-        let store = HostStore {
-            store: self.store.clone(),
-            reported_context_tokens: self.reported_context_tokens.clone(),
-        };
         let prompt = prompt
             .iter()
             .try_fold(Message::user(), |message, content| {
                 Ok::<_, OiKitError>(message.with_content(content.to_goose_content()?))
             })?
             .with_generated_id_if_missing();
+        self.start_turn(prompt)
+    }
 
-        let task = runtime()?.spawn(async move {
-            let prompt = ConversationEffect::AppendMessage(prompt);
-            store.store.apply(vec![(&prompt).into()]).await?;
-            let machine = StateMachine::new(steps, cancel.clone());
-            let emit = Emitter::new(tx, cancel);
-            machine.run(&store, SESSION_ID, &emit).await?;
-            Ok(())
-        });
-        *turn = Some(Turn {
-            events,
-            pending: VecDeque::new(),
-            task,
-        });
-        Ok(())
+    /// Starts a turn with a user message, preserving its operation notes.
+    pub fn submit_message(&self, message: Arc<ConversationMessage>) -> Result<(), OiKitError> {
+        let message = &message.0;
+        if message.role != Role::User
+            || message.is_tool_response()
+            || !message.is_user_visible()
+            || !message.is_agent_visible()
+        {
+            return Err(OiKitError::generic(
+                "submit_message requires a visible user prompt message",
+            ));
+        }
+        self.start_turn(message.clone().with_generated_id_if_missing())
+    }
+
+    /// Tool calls from the latest turn that are waiting for `confirm_tool`.
+    pub async fn pending_tool_approvals(&self) -> Result<Vec<PendingToolApproval>, OiKitError> {
+        let conversation = self.store.load().await?.snapshot();
+        Ok(pending_confirmations(&conversation)
+            .into_iter()
+            .map(PendingToolApproval::from)
+            .collect())
+    }
+
+    /// Records the user's answer to a pending tool approval and resumes the
+    /// turn. Read the rest of the turn with `next_event`.
+    pub async fn confirm_tool(
+        &self,
+        tool_call_id: String,
+        permission: ToolPermission,
+    ) -> Result<(), OiKitError> {
+        let mut turn = self.acquire_turn()?;
+        let conversation = self.store.load().await?.snapshot();
+        if !pending_confirmations(&conversation)
+            .iter()
+            .any(|approval| approval.id == tool_call_id)
+        {
+            return Err(OiKitError::generic(format!(
+                "tool call '{tool_call_id}' is not waiting for approval"
+            )));
+        }
+        self.spawn_turn(
+            &mut turn,
+            Some(confirmation_response_message(
+                &tool_call_id,
+                permission.into(),
+            )),
+        )
+    }
+
+    /// Continues an unfinished turn already in the store without adding a
+    /// message, such as after a crash between saving an approval answer and
+    /// acting on it. Produces no events when the latest turn is finished or
+    /// the conversation is empty.
+    pub async fn resume(&self) -> Result<(), OiKitError> {
+        let mut turn = self.acquire_turn()?;
+        let conversation = self.store.load().await?.snapshot();
+        if messages_since_kickoff(&conversation).is_err() {
+            return Ok(());
+        }
+        self.spawn_turn(&mut turn, None)
     }
 
     /// The next event of the running turn, or nothing once the turn has ended.

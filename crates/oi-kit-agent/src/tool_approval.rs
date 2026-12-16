@@ -163,6 +163,110 @@ fn confirmation_request(
         .with_generated_id_if_missing()
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingConfirmation {
+    pub id: String,
+    pub tool_name: String,
+    pub arguments: serde_json::Map<String, serde_json::Value>,
+    pub prompt: Option<String>,
+}
+
+struct ApprovalState<'a> {
+    answered: Option<(&'a ToolRequest, &'a Permission)>,
+    legacy_denials: Vec<&'a ToolRequest>,
+    unchecked: Vec<(&'a ToolRequest, &'a CallToolRequestParams)>,
+    pending: Vec<PendingConfirmation>,
+}
+
+fn approval_state(messages: &[Message]) -> ApprovalState<'_> {
+    let seen: HashSet<_> = messages
+        .iter()
+        .filter(|message| !message.is_agent_visible() && !message.is_user_visible())
+        .filter_map(|message| message.metadata.operation_note(APPROVAL_OPERATION, SEEN))
+        .filter_map(serde_json::Value::as_array)
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    let mut confirmations = HashMap::new();
+    let mut answers = HashMap::new();
+    for action in messages
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(|content| match content {
+            MessageContent::ActionRequired(action) => Some(&action.data),
+            _ => None,
+        })
+    {
+        match action {
+            ActionRequiredData::ToolConfirmation {
+                id,
+                tool_name,
+                arguments,
+                prompt,
+            } => {
+                confirmations.insert(
+                    id.as_str(),
+                    PendingConfirmation {
+                        id: id.clone(),
+                        tool_name: tool_name.clone(),
+                        arguments: arguments.clone(),
+                        prompt: prompt.clone(),
+                    },
+                );
+            }
+            ActionRequiredData::ToolConfirmationResponse { id, permission } => {
+                answers.insert(id.as_str(), permission);
+            }
+            _ => {}
+        }
+    }
+
+    let mut state = ApprovalState {
+        answered: None,
+        legacy_denials: Vec::new(),
+        unchecked: Vec::new(),
+        pending: Vec::new(),
+    };
+    for request in pending_tool_requests(messages) {
+        let id = request.id.as_str();
+        let Ok(call) = &request.tool_call else {
+            continue;
+        };
+        let legacy = request_executable(request);
+        if seen.contains(id) {
+            continue;
+        }
+        if let Some(confirmation) = confirmations.remove(id) {
+            if let Some(&permission) = answers.get(id) {
+                if legacy == Some(true)
+                    && matches!(permission, Permission::AllowOnce | Permission::AlwaysAllow)
+                {
+                    continue;
+                }
+                if state.answered.is_none() {
+                    state.answered = Some((request, permission));
+                }
+            } else {
+                state.pending.push(confirmation);
+            }
+        } else if legacy == Some(false) {
+            state.legacy_denials.push(request);
+        } else {
+            state.unchecked.push((request, call));
+        }
+    }
+    state
+}
+
+/// Tool calls from the latest turn that have a confirmation request and no
+/// answer yet.
+pub fn pending_confirmations(conversation: &Conversation) -> Vec<PendingConfirmation> {
+    let Ok(messages) = messages_since_kickoff(conversation) else {
+        return Vec::new();
+    };
+    approval_state(messages).pending
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl<S, E> Operation<S, E> for ToolApprovalOperation<'_, S>
@@ -181,74 +285,25 @@ where
         emit: &Emitter,
     ) -> Result<OperationResult<E>> {
         let messages = messages_since_kickoff(conversation)?;
-        let seen: HashSet<_> = messages
-            .iter()
-            .filter(|message| !message.is_agent_visible() && !message.is_user_visible())
-            .filter_map(|message| message.metadata.operation_note(APPROVAL_OPERATION, SEEN))
-            .filter_map(serde_json::Value::as_array)
-            .flatten()
-            .filter_map(serde_json::Value::as_str)
-            .collect();
-        let mut confirmations = HashSet::new();
-        let mut answers = HashMap::new();
-        for action in messages
-            .iter()
-            .flat_map(|message| &message.content)
-            .filter_map(|content| match content {
-                MessageContent::ActionRequired(action) => Some(&action.data),
-                _ => None,
-            })
-        {
-            match action {
-                ActionRequiredData::ToolConfirmation { id, .. } => {
-                    confirmations.insert(id.as_str());
-                }
-                ActionRequiredData::ToolConfirmationResponse { id, permission } => {
-                    answers.insert(id.as_str(), permission);
-                }
-                _ => {}
-            }
-        }
-
-        let mut unchecked = Vec::new();
-        let mut waiting = false;
-        let mut legacy_denials = Message::user();
-        for request in pending_tool_requests(messages) {
-            let id = request.id.as_str();
-            let Ok(call) = &request.tool_call else {
-                continue;
-            };
-            let legacy = request_executable(request);
-            if seen.contains(id) {
-                continue;
-            }
-            if confirmations.contains(id) {
-                if let Some(&permission) = answers.get(id) {
-                    if legacy == Some(true)
-                        && matches!(permission, Permission::AllowOnce | Permission::AlwaysAllow)
-                    {
-                        continue;
-                    }
-                    return self
-                        .apply_user_answer(session, request, permission, emit)
-                        .await;
-                }
-                waiting = true;
-            } else if legacy == Some(false) {
-                add_error_response(&mut legacy_denials, request, &self.declined_message);
-            } else {
-                unchecked.push((request, call));
-            }
-        }
-        if !legacy_denials.content.is_empty() {
-            return applied([E::from(emit.message(legacy_denials))]);
-        }
-        if !unchecked.is_empty() {
+        let state = approval_state(messages);
+        if let Some((request, permission)) = state.answered {
             return self
-                .check_new_calls(session, conversation, unchecked, emit)
+                .apply_user_answer(session, request, permission, emit)
                 .await;
         }
-        if waiting {
+        if !state.legacy_denials.is_empty() {
+            let mut legacy_denials = Message::user();
+            for request in state.legacy_denials {
+                add_error_response(&mut legacy_denials, request, &self.declined_message);
+            }
+            return applied([E::from(emit.message(legacy_denials))]);
+        }
+        if !state.unchecked.is_empty() {
+            return self
+                .check_new_calls(session, conversation, state.unchecked, emit)
+                .await;
+        }
+        if !state.pending.is_empty() {
             return yielded();
         }
         not_applicable()

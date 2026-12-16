@@ -619,7 +619,13 @@ fn add_message_items(
                     }
                 }
                 MessageContentBlock::Image(image) => {
-                    if supports_vision {
+                    if message.role != Role::User {
+                        text_items.push(json!({
+                            "type": "output_text",
+                            "text": "[Image content removed - not supported in assistant messages]",
+                            "annotations": []
+                        }));
+                    } else if supports_vision {
                         text_items.push(json!({
                             "type": "input_image",
                             "image_url": format!("data:{};base64,{}", image.mime_type, image.data)
@@ -3828,5 +3834,38 @@ mod tests {
             None
         );
         Ok(())
+    }
+
+    #[test]
+    fn test_assistant_image_serializes_as_output_text_placeholder() {
+        use crate::conversation::message::Message;
+
+        let messages = vec![Message::assistant()
+            .with_text("Here is what I saw.")
+            .with_content(MessageContentBlock::image("a+/=", "image/png"))];
+
+        let model_config = ModelConfig {
+            model_name: "gpt-5.5".to_string(),
+            context_limit: None,
+            temperature: None,
+            max_tokens: None,
+            toolshim: false,
+            toolshim_model: None,
+            request_params: None,
+            reasoning: None,
+            supports_vision: Some(true),
+            request_headers: None,
+        };
+
+        let result = create_responses_request(&model_config, "", &messages, &[]).unwrap();
+        let input = result["input"].as_array().unwrap();
+        assert_eq!(input[0]["role"], "assistant");
+        let content = input[0]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[1]["type"], "output_text");
+        assert!(content[1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("not supported in assistant messages"));
     }
 }

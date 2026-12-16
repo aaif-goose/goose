@@ -18,6 +18,27 @@ pub struct ConversationMessage(pub(crate) Message);
 
 #[uniffi::export]
 impl ConversationMessage {
+    #[uniffi::constructor(default(user_visible = true, agent_visible = true))]
+    pub fn new(
+        role: MessageRole,
+        content: Vec<MessageContent>,
+        user_visible: bool,
+        agent_visible: bool,
+    ) -> Result<Arc<Self>, OiKitError> {
+        let base = match role {
+            MessageRole::User | MessageRole::Tool => Message::user(),
+            MessageRole::Assistant => Message::assistant(),
+        };
+        let message = content
+            .iter()
+            .try_fold(base, |message, item| {
+                Ok::<_, OiKitError>(message.with_content(item.to_goose_content()?))
+            })?
+            .with_visibility(user_visible, agent_visible)
+            .with_generated_id_if_missing();
+        Ok(Arc::new(Self(message)))
+    }
+
     #[uniffi::constructor]
     pub fn from_json(json: String) -> Result<Arc<Self>, OiKitError> {
         Ok(Arc::new(Self(serde_json::from_str(&json)?)))
@@ -63,6 +84,24 @@ impl ConversationMessage {
 
     pub fn is_agent_visible(&self) -> bool {
         self.0.is_agent_visible()
+    }
+
+    pub fn operation_note(&self, operation: String, key: String) -> Option<String> {
+        self.0
+            .metadata
+            .operation_note(&operation, &key)
+            .map(|value| match value {
+                serde_json::Value::String(text) => text.clone(),
+                other => other.to_string(),
+            })
+    }
+
+    pub fn with_operation_note(&self, operation: String, key: String, value: String) -> Arc<Self> {
+        let mut message = self.0.clone();
+        message
+            .metadata
+            .set_operation_note(&operation, &key, serde_json::Value::String(value));
+        Arc::new(Self(message))
     }
 }
 
