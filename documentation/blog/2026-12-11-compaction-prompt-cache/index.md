@@ -39,10 +39,4 @@ We checked ten other open-source coding agents alongside goose; eight of the ten
 
 <HarnessTable />
 
-## How it works in `oi-kit`
-
-In `oi-kit`, `CompactionOperation` (`crates/oi-kit-agent/src/compaction/mod.rs`) sits ahead of tool execution in the unrolled agent loop.
-When the context threshold hits, it appends a hidden summary message (`user_visible: false`) and lets the normal inference step send it - so changing tools, system prompts, or thinking settings can never cause compaction's prefix to drift.
-On the next tick, `harvest()` intercepts the reply before tool execution sees it, swaps in the summary, and falls back to a standalone call only on `ContextLengthExceeded` or an unusable reply (empty output, stray tool call, or truncated summary).
-
 <OiKitCallout />
