@@ -422,7 +422,8 @@ impl DatabricksV2Provider {
         // `reasoning_effort` for every Gemini model, but it does pass `thinking_config` through.
         // Gemini 1.x and 2.x keep `reasoning_effort` because they don't accept a thinking level.
         if Self::is_gemini_model(&model_config.model_name) {
-            gemini_tool_schema::sanitize_chat_tools(&mut payload);
+            gemini_tool_schema::sanitize_chat_tools(&mut payload)
+                .map_err(ProviderError::RequestFailed)?;
             let use_thinking_level = !Self::is_budget_thinking_gemini(&model_config.model_name);
             if let Some(object) = payload.as_object_mut() {
                 object.remove("stream_options");
@@ -1512,10 +1513,52 @@ mod tests {
                 .expect("non-Gemini model service should keep stream_options");
         }
 
-        #[test_case::test_case("system.ai.gemini-4-neon", true ; "gemini")]
-        #[test_case::test_case("system.ai.glm-5-3", false ; "not gemini")]
+        fn schema_test_tool(schema: &Value) -> Tool {
+            Tool::new(
+                "channel_list",
+                "list channels",
+                std::sync::Arc::new(schema.as_object().unwrap().clone()),
+            )
+        }
+
+        fn schema_test_input() -> Value {
+            json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                    "types": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+                    "limit": {"type": ["integer", "null"]}
+                }
+            })
+        }
+
+        // Non-Gemini models get only the shared OpenAI normalization
+        // (single nullable types, an empty `required`), as before.
+        #[test_case::test_case(
+            "system.ai.gemini-4-neon",
+            json!({
+                "type": "object",
+                "properties": {
+                    "types": {"type": "array", "items": {"type": "string"}},
+                    "limit": {"type": "integer"}
+                },
+                "required": []
+            }) ; "gemini"
+        )]
+        #[test_case::test_case(
+            "system.ai.glm-5-3",
+            json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                    "types": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+                    "limit": {"type": "integer"}
+                },
+                "required": []
+            }) ; "not gemini"
+        )]
         #[tokio::test]
-        async fn gemini_tool_schemas_drop_keys_gemini_rejects(model: &str, cleaned: bool) {
+        async fn gemini_tool_schemas_drop_keys_gemini_rejects(model: &str, expected: Value) {
             let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
 
             let server = MockServer::start().await;
@@ -1530,50 +1573,91 @@ mod tests {
                 .mount(&server)
                 .await;
 
-            let schema = json!({
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
-                "type": "object",
-                "properties": {
-                    "types": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
-                    "limit": {"type": ["integer", "null"]}
-                }
-            });
             provider(server.uri())
                 .complete(
                     &ModelConfig::new(model),
                     "system",
                     &[],
-                    &[Tool::new(
-                        "channel_list",
-                        "list channels",
-                        std::sync::Arc::new(schema.as_object().unwrap().clone()),
-                    )],
+                    &[schema_test_tool(&schema_test_input())],
                 )
                 .await
                 .expect("request should succeed");
 
             let requests = server.received_requests().await.unwrap();
             let request: Value = serde_json::from_slice(&requests[0].body).unwrap();
-            let parameters = &request["tools"][0]["function"]["parameters"];
-            if cleaned {
-                assert_eq!(
-                    parameters,
-                    &json!({
-                        "type": "object",
-                        "properties": {
-                            "types": {"type": "array", "items": {"type": "string"}},
-                            "limit": {"type": "integer"}
-                        },
-                        "required": []
-                    })
-                );
-            } else {
-                assert_eq!(parameters["$schema"], schema["$schema"]);
-                assert_eq!(
-                    parameters["properties"]["types"]["uniqueItems"],
-                    json!(true)
-                );
-            }
+            assert_eq!(request["tools"][0]["function"]["parameters"], expected);
+        }
+
+        #[tokio::test]
+        async fn claude_tool_schemas_are_sent_unchanged() {
+            let body = concat!(
+                r#"data: {"type":"message_start","message":{"id":"msg_1","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}"#,
+                "\n",
+                r#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}"#,
+                "\n",
+                r#"data: {"type":"message_stop"}"#,
+                "\n",
+            );
+
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/ai-gateway/anthropic/v1/messages"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_string(body)
+                        .append_header("content-type", "text/event-stream"),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            let schema = schema_test_input();
+            provider(server.uri())
+                .complete(
+                    &ModelConfig::new("databricks-claude-opus-4-7"),
+                    "system",
+                    &[Message::user().with_text("hi")],
+                    &[schema_test_tool(&schema)],
+                )
+                .await
+                .expect("request should succeed");
+
+            let requests = server.received_requests().await.unwrap();
+            let request: Value = serde_json::from_slice(&requests[0].body).unwrap();
+            assert_eq!(request["tools"][0]["input_schema"], schema);
+        }
+
+        #[tokio::test]
+        async fn gemini_tool_schema_that_cannot_be_inlined_fails_before_sending() {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(200))
+                .expect(0)
+                .mount(&server)
+                .await;
+
+            let schema = json!({
+                "type": "object",
+                "properties": {"tree": {"$ref": "#/$defs/Node"}},
+                "$defs": {"Node": {"type": "object", "properties": {"child": {"$ref": "#/$defs/Node"}}}}
+            });
+            let error = provider(server.uri())
+                .complete(
+                    &ModelConfig::new("system.ai.gemini-4-neon"),
+                    "system",
+                    &[],
+                    &[schema_test_tool(&schema)],
+                )
+                .await
+                .expect_err("request should fail");
+
+            assert_eq!(
+                error,
+                ProviderError::RequestFailed(
+                    "tool \"channel_list\": $ref \"#/$defs/Node\" is recursive, which Gemini tool schemas can't express"
+                        .to_string()
+                )
+            );
         }
 
         #[tokio::test]

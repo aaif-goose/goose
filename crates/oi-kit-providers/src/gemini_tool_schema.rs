@@ -4,9 +4,16 @@
 //! send each tool's `parameters` as a Gemini `Schema`, which rejects JSON Schema
 //! keys it doesn't know (`$schema`, `$ref`/`$defs`, `uniqueItems`, `examples`, ...)
 //! and `"type"` lists. This keeps the keys Gemini accepts, inlines local `$ref`s,
-//! and turns type lists into `nullable`/`anyOf`.
+//! and turns type lists into `nullable`/`anyOf`. A `$ref` that can't be inlined
+//! (missing, not local, recursive, or past the limits) is an error naming the
+//! tool, so the request fails before it is sent.
 
 use serde_json::{Map, Value};
+
+/// How many `$ref`s may be expanded inside one another.
+const MAX_REF_DEPTH: usize = 32;
+/// How many schema nodes one tool's parameters may expand to.
+const MAX_EXPANDED_NODES: usize = 10_000;
 
 /// Keys the Gemini `Schema` accepts (or the gateway translates).
 const KEPT_KEYS: [&str; 27] = [
@@ -40,147 +47,187 @@ const KEPT_KEYS: [&str; 27] = [
 ];
 
 /// Rewrites one tool's parameter schema for Gemini.
-pub fn sanitize(schema: &Value) -> Value {
-    let mut stack = Vec::new();
-    clean(schema, schema, &mut stack)
+pub fn sanitize(schema: &Value) -> Result<Value, String> {
+    Cleaner {
+        root: schema,
+        stack: Vec::new(),
+        nodes: 0,
+    }
+    .clean(schema)
 }
 
 /// Rewrites every `tools[].function.parameters` in an OpenAI chat request.
-pub fn sanitize_chat_tools(payload: &mut Value) {
+pub fn sanitize_chat_tools(payload: &mut Value) -> Result<(), String> {
     let Some(tools) = payload.get_mut("tools").and_then(Value::as_array_mut) else {
-        return;
+        return Ok(());
     };
     for tool in tools {
-        if let Some(parameters) = tool
-            .get_mut("function")
-            .and_then(|function| function.get_mut("parameters"))
-        {
-            *parameters = sanitize(parameters);
-        }
-    }
-}
-
-fn resolve<'a>(reference: &str, root: &'a Value) -> Option<&'a Value> {
-    let pointer = reference.strip_prefix('#')?;
-    if pointer.is_empty() {
-        return Some(root);
-    }
-    root.pointer(pointer)
-}
-
-fn clean(schema: &Value, root: &Value, stack: &mut Vec<String>) -> Value {
-    let Some(object) = schema.as_object() else {
-        // `true`/`false` schemas have no Gemini form; accept anything.
-        return if schema.is_boolean() {
-            Value::Object(Map::new())
-        } else {
-            schema.clone()
-        };
-    };
-
-    if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
-        let mut out = match resolve(reference, root) {
-            Some(target) if !stack.iter().any(|seen| seen == reference) => {
-                stack.push(reference.to_string());
-                let resolved = clean(target, root, stack);
-                stack.pop();
-                resolved
-            }
-            // Unknown or recursive references become an open schema.
-            _ => Value::Object(Map::new()),
-        };
-        let siblings: Map<String, Value> = object
-            .iter()
-            .filter(|(key, _)| key.as_str() != "$ref")
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        if let (Value::Object(base), Value::Object(extra)) =
-            (&mut out, clean(&Value::Object(siblings), root, stack))
-        {
-            base.extend(extra);
-        }
-        return out;
-    }
-
-    let mut out = Map::new();
-    for (key, value) in object {
-        if !KEPT_KEYS.contains(&key.as_str()) {
+        let Some(function) = tool.get_mut("function").and_then(Value::as_object_mut) else {
             continue;
-        }
-        let cleaned = match key.as_str() {
-            "properties" => match value.as_object() {
-                Some(properties) => Value::Object(
-                    properties
-                        .iter()
-                        .map(|(name, property)| (name.clone(), clean(property, root, stack)))
-                        .collect(),
-                ),
-                None => continue,
-            },
-            "additionalProperties" if value.is_boolean() => value.clone(),
-            "items" | "not" | "additionalProperties" => clean(value, root, stack),
-            "anyOf" | "oneOf" | "allOf" => match value.as_array() {
-                Some(options) => Value::Array(
-                    options
-                        .iter()
-                        .map(|option| clean(option, root, stack))
-                        .collect(),
-                ),
-                None => continue,
-            },
-            _ => value.clone(),
         };
-        out.insert(key.clone(), cleaned);
+        let name = function
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if let Some(parameters) = function.get_mut("parameters") {
+            *parameters =
+                sanitize(parameters).map_err(|error| format!("tool \"{name}\": {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+struct Cleaner<'a> {
+    root: &'a Value,
+    stack: Vec<String>,
+    nodes: usize,
+}
+
+impl<'a> Cleaner<'a> {
+    fn resolve(&self, reference: &str) -> Result<&'a Value, String> {
+        let Some(pointer) = reference.strip_prefix('#') else {
+            return Err(format!(
+                "$ref \"{reference}\" is not a local reference, which Gemini tool schemas can't express"
+            ));
+        };
+        if pointer.is_empty() {
+            return Ok(self.root);
+        }
+        self.root
+            .pointer(pointer)
+            .ok_or_else(|| format!("$ref \"{reference}\" doesn't resolve in the schema"))
     }
 
-    if let Some(Value::Array(types)) = out.get("type").cloned() {
-        let named: Vec<Value> = types
-            .iter()
-            .filter(|kind| kind.as_str() != Some("null"))
-            .cloned()
-            .collect();
-        if named.len() < types.len() {
-            out.insert("nullable".to_string(), Value::Bool(true));
+    fn inline(&mut self, reference: &str) -> Result<Value, String> {
+        if self.stack.iter().any(|seen| seen == reference) {
+            return Err(format!(
+                "$ref \"{reference}\" is recursive, which Gemini tool schemas can't express"
+            ));
         }
-        match named.as_slice() {
-            [] => {
-                out.insert("type".to_string(), Value::String("null".to_string()));
+        if self.stack.len() >= MAX_REF_DEPTH {
+            return Err(format!(
+                "$ref \"{reference}\" nests more than {MAX_REF_DEPTH} references deep"
+            ));
+        }
+        let target = self.resolve(reference)?;
+        self.stack.push(reference.to_string());
+        let resolved = self.clean(target);
+        self.stack.pop();
+        resolved
+    }
+
+    fn clean(&mut self, schema: &Value) -> Result<Value, String> {
+        self.nodes += 1;
+        if self.nodes > MAX_EXPANDED_NODES {
+            return Err(format!(
+                "parameters expand to more than {MAX_EXPANDED_NODES} schema nodes after inlining $refs"
+            ));
+        }
+        let Some(object) = schema.as_object() else {
+            // `true`/`false` schemas have no Gemini form; accept anything.
+            return Ok(if schema.is_boolean() {
+                Value::Object(Map::new())
+            } else {
+                schema.clone()
+            });
+        };
+
+        if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
+            let mut out = self.inline(reference)?;
+            let siblings: Map<String, Value> = object
+                .iter()
+                .filter(|(key, _)| key.as_str() != "$ref")
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            if let (Value::Object(base), Value::Object(extra)) =
+                (&mut out, self.clean(&Value::Object(siblings))?)
+            {
+                base.extend(extra);
             }
-            [only] => {
-                out.insert("type".to_string(), only.clone());
+            return Ok(out);
+        }
+
+        let mut out = Map::new();
+        for (key, value) in object {
+            if !KEPT_KEYS.contains(&key.as_str()) {
+                continue;
             }
-            _ => {
-                out.remove("type");
-                if !out.contains_key("anyOf") {
-                    let options = named
-                        .into_iter()
-                        .map(|kind| {
-                            let mut option = Map::new();
-                            option.insert("type".to_string(), kind);
-                            Value::Object(option)
-                        })
-                        .collect();
-                    out.insert("anyOf".to_string(), Value::Array(options));
+            let cleaned = match key.as_str() {
+                "properties" => match value.as_object() {
+                    Some(properties) => Value::Object(
+                        properties
+                            .iter()
+                            .map(|(name, property)| Ok((name.clone(), self.clean(property)?)))
+                            .collect::<Result<_, String>>()?,
+                    ),
+                    None => continue,
+                },
+                "additionalProperties" if value.is_boolean() => value.clone(),
+                "items" | "not" | "additionalProperties" => self.clean(value)?,
+                "anyOf" | "oneOf" | "allOf" => match value.as_array() {
+                    Some(options) => Value::Array(
+                        options
+                            .iter()
+                            .map(|option| self.clean(option))
+                            .collect::<Result<_, String>>()?,
+                    ),
+                    None => continue,
+                },
+                _ => value.clone(),
+            };
+            out.insert(key.clone(), cleaned);
+        }
+
+        if let Some(Value::Array(types)) = out.get("type").cloned() {
+            let named: Vec<Value> = types
+                .iter()
+                .filter(|kind| kind.as_str() != Some("null"))
+                .cloned()
+                .collect();
+            if named.len() < types.len() {
+                out.insert("nullable".to_string(), Value::Bool(true));
+            }
+            match named.as_slice() {
+                [] => {
+                    out.insert("type".to_string(), Value::String("null".to_string()));
+                }
+                [only] => {
+                    out.insert("type".to_string(), only.clone());
+                }
+                _ => {
+                    out.remove("type");
+                    if !out.contains_key("anyOf") {
+                        let options = named
+                            .into_iter()
+                            .map(|kind| {
+                                let mut option = Map::new();
+                                option.insert("type".to_string(), kind);
+                                Value::Object(option)
+                            })
+                            .collect();
+                        out.insert("anyOf".to_string(), Value::Array(options));
+                    }
                 }
             }
         }
-    }
 
-    // Gemini enums hold strings only.
-    let string_enum = out
-        .get("enum")
-        .and_then(Value::as_array)
-        .is_some_and(|values| values.iter().all(Value::is_string));
-    if out.contains_key("enum") && !string_enum {
-        out.remove("enum");
-    }
+        // Gemini enums hold strings only.
+        let string_enum = out
+            .get("enum")
+            .and_then(Value::as_array)
+            .is_some_and(|values| values.iter().all(Value::is_string));
+        if out.contains_key("enum") && !string_enum {
+            out.remove("enum");
+        }
 
-    // Gemini requires `items` on every array.
-    if out.get("type").and_then(Value::as_str) == Some("array") && !out.contains_key("items") {
-        out.insert("items".to_string(), Value::Object(Map::new()));
-    }
+        // Gemini requires `items` on every array.
+        if out.get("type").and_then(Value::as_str) == Some("array") && !out.contains_key("items") {
+            out.insert("items".to_string(), Value::Object(Map::new()));
+        }
 
-    Value::Object(out)
+        Ok(Value::Object(out))
+    }
 }
 
 #[cfg(test)]
@@ -210,7 +257,7 @@ mod tests {
             "required": ["types"]
         });
         assert_eq!(
-            sanitize(&schema),
+            sanitize(&schema).unwrap(),
             json!({
                 "title": "Params",
                 "type": "object",
@@ -226,35 +273,86 @@ mod tests {
     }
 
     #[test]
-    fn inlines_local_refs_and_breaks_cycles() {
+    fn inlines_local_refs() {
         let schema = json!({
             "type": "object",
             "properties": {
                 "crop": {"anyOf": [{"$ref": "#/$defs/Crop"}, {"type": "null"}], "default": null},
-                "tree": {"$ref": "#/$defs/Node", "description": "root"},
-                "missing": {"$ref": "#/$defs/Nope"}
+                "box": {"$ref": "#/$defs/Box", "description": "outer"}
             },
             "$defs": {
                 "Crop": {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]},
-                "Node": {"type": "object", "properties": {"child": {"$ref": "#/$defs/Node"}}}
+                "Box": {"type": "object", "properties": {"crop": {"$ref": "#/$defs/Crop"}}}
             }
         });
+        let crop =
+            json!({"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]});
         assert_eq!(
-            sanitize(&schema),
+            sanitize(&schema).unwrap(),
             json!({
                 "type": "object",
                 "properties": {
-                    "crop": {
-                        "anyOf": [
-                            {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]},
-                            {"type": "null"}
-                        ],
-                        "default": null
-                    },
-                    "tree": {"type": "object", "properties": {"child": {}}, "description": "root"},
-                    "missing": {}
+                    "crop": {"anyOf": [crop, {"type": "null"}], "default": null},
+                    "box": {"type": "object", "properties": {"crop": crop}, "description": "outer"}
                 }
             })
+        );
+    }
+
+    #[test_case::test_case(
+        json!({"$defs": {"Node": {"type": "object", "properties": {"child": {"$ref": "#/$defs/Node"}}}}, "$ref": "#/$defs/Node"}),
+        "$ref \"#/$defs/Node\" is recursive" ; "recursive"
+    )]
+    #[test_case::test_case(
+        json!({"type": "object", "properties": {"a": {"$ref": "#/$defs/Nope"}}}),
+        "$ref \"#/$defs/Nope\" doesn't resolve" ; "missing"
+    )]
+    #[test_case::test_case(
+        json!({"type": "object", "properties": {"a": {"$ref": "https://example.com/a.json"}}}),
+        "$ref \"https://example.com/a.json\" is not a local reference" ; "not local"
+    )]
+    fn rejects_refs_it_cannot_inline(schema: Value, error: &str) {
+        let message = sanitize(&schema).unwrap_err();
+        assert!(message.starts_with(error), "{message}");
+    }
+
+    #[test]
+    fn rejects_refs_nested_past_the_depth_limit() {
+        let defs: Map<String, Value> = (0..=MAX_REF_DEPTH)
+            .map(|level| {
+                let next = json!({"type": "object", "properties": {"next": {"$ref": format!("#/$defs/L{}", level + 1)}}});
+                let schema = if level == MAX_REF_DEPTH { json!({"type": "string"}) } else { next };
+                (format!("L{level}"), schema)
+            })
+            .collect();
+        let mut schema = json!({"$ref": "#/$defs/L0", "$defs": defs});
+        let message = sanitize(&schema).unwrap_err();
+        assert!(
+            message.contains(&format!("nests more than {MAX_REF_DEPTH}")),
+            "{message}"
+        );
+
+        schema["$ref"] = json!("#/$defs/L1");
+        assert!(sanitize(&schema).is_ok());
+    }
+
+    #[test]
+    fn rejects_schemas_that_expand_past_the_size_limit() {
+        let wide: Map<String, Value> = (0..100)
+            .map(|index| (format!("p{index}"), json!({"$ref": "#/$defs/Wide"})))
+            .collect();
+        let leaves: Map<String, Value> = (0..100)
+            .map(|index| (format!("p{index}"), json!({"type": "string"})))
+            .collect();
+        let schema = json!({
+            "type": "object",
+            "properties": wide,
+            "$defs": {"Wide": {"type": "object", "properties": leaves}}
+        });
+        let message = sanitize(&schema).unwrap_err();
+        assert!(
+            message.contains(&format!("more than {MAX_EXPANDED_NODES} schema nodes")),
+            "{message}"
         );
     }
 
@@ -269,7 +367,7 @@ mod tests {
             }
         });
         assert_eq!(
-            sanitize(&schema),
+            sanitize(&schema).unwrap(),
             json!({
                 "type": "object",
                 "properties": {
@@ -294,7 +392,7 @@ mod tests {
             }
         });
         assert_eq!(
-            sanitize(&schema),
+            sanitize(&schema).unwrap(),
             json!({
                 "type": "object",
                 "properties": {
@@ -316,7 +414,7 @@ mod tests {
                 {"type": "function", "function": {"name": "b"}}
             ]
         });
-        sanitize_chat_tools(&mut payload);
+        sanitize_chat_tools(&mut payload).unwrap();
         assert_eq!(
             payload,
             json!({
@@ -325,6 +423,20 @@ mod tests {
                     {"type": "function", "function": {"name": "b"}}
                 ]
             })
+        );
+    }
+
+    #[test]
+    fn names_the_tool_whose_schema_fails() {
+        let mut payload = json!({
+            "tools": [
+                {"type": "function", "function": {"name": "ok", "parameters": {"type": "object", "properties": {}}}},
+                {"type": "function", "function": {"name": "tree", "parameters": {"$ref": "#", "properties": {"child": {"$ref": "#"}}}}}
+            ]
+        });
+        assert_eq!(
+            sanitize_chat_tools(&mut payload).unwrap_err(),
+            "tool \"tree\": $ref \"#\" is recursive, which Gemini tool schemas can't express"
         );
     }
 }
