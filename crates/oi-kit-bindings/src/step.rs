@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use oi_kit_agent::{
     compaction::{CompactionEffect, CompactionMode, CompactionOperation},
@@ -30,10 +30,7 @@ use oi_kit_providers::{
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorData, Tool};
 use serde_json::Value;
 
-use crate::{
-    bindings::{OiKitError, Provider, ProviderModelConfig, ProviderTool},
-    conversation::Conversation as BoundConversation,
-};
+use crate::bindings::{OiKitError, Provider, ProviderModelConfig, ProviderTool};
 
 pub(crate) const SESSION_ID: &str = "session";
 
@@ -226,19 +223,22 @@ impl From<&Permission> for ToolPermission {
     }
 }
 
-fn bound_tool_request(request: &ToolRequest) -> ToolApprovalRequest {
-    let (name, arguments_json) = match &request.tool_call {
-        Ok(call) => (
-            call.name.to_string(),
-            Value::Object(call.arguments.clone().unwrap_or_default()).to_string(),
-        ),
-        Err(_) => (String::new(), "{}".to_string()),
-    };
-    ToolApprovalRequest {
+pub(crate) fn tool_request_parts(request: &ToolRequest) -> Option<(String, String)> {
+    let call = request.tool_call.as_ref().ok()?;
+    Some((
+        call.name.to_string(),
+        Value::Object(call.arguments.clone().unwrap_or_default()).to_string(),
+    ))
+}
+
+fn bound_tool_request(request: &ToolRequest) -> Result<ToolApprovalRequest> {
+    let (name, arguments_json) = tool_request_parts(request)
+        .ok_or_else(|| anyhow!("tool request '{}' could not be parsed", request.id))?;
+    Ok(ToolApprovalRequest {
         id: request.id.clone(),
         name,
         arguments_json,
-    }
+    })
 }
 
 /// Decides which tool calls may run automatically, which are denied, and which
@@ -248,7 +248,6 @@ fn bound_tool_request(request: &ToolRequest) -> ToolApprovalRequest {
 pub trait ToolApprovalHost: Send + Sync {
     async fn check(
         &self,
-        conversation: Arc<BoundConversation>,
         requests: Vec<ToolApprovalRequest>,
     ) -> Result<Vec<ToolApprovalDecision>, OiKitError>;
 
@@ -266,20 +265,14 @@ impl ToolApproval<State> for HostToolApproval {
     async fn check(
         &self,
         _session: &State,
-        conversation: &Conversation,
+        _conversation: &Conversation,
         requests: &[&ToolRequest],
     ) -> Result<Vec<ApprovalDecision>> {
         let bound_requests = requests
             .iter()
             .map(|request| bound_tool_request(request))
-            .collect();
-        let decisions = self
-            .0
-            .check(
-                BoundConversation::from_agent(conversation.clone()),
-                bound_requests,
-            )
-            .await?;
+            .collect::<Result<Vec<_>>>()?;
+        let decisions = self.0.check(bound_requests).await?;
         Ok(decisions
             .into_iter()
             .map(|decision| match decision {
@@ -297,7 +290,7 @@ impl ToolApproval<State> for HostToolApproval {
         permission: &Permission,
     ) -> Result<()> {
         self.0
-            .on_confirmation(bound_tool_request(request), permission.into())
+            .on_confirmation(bound_tool_request(request)?, permission.into())
             .await?;
         Ok(())
     }

@@ -90,20 +90,18 @@ impl ConversationMessage {
         self.0
             .metadata
             .operation_note(&operation, &key)
-            .map(|value| value.to_string())
+            .map(|value| match value {
+                serde_json::Value::String(text) => text.clone(),
+                other => other.to_string(),
+            })
     }
 
-    pub fn with_operation_note(
-        &self,
-        operation: String,
-        key: String,
-        value_json: String,
-    ) -> Result<Arc<Self>, OiKitError> {
+    pub fn with_operation_note(&self, operation: String, key: String, value: String) -> Arc<Self> {
         let mut message = self.0.clone();
         message
             .metadata
-            .set_operation_note(&operation, &key, serde_json::from_str(&value_json)?);
-        Ok(Arc::new(Self(message)))
+            .set_operation_note(&operation, &key, serde_json::Value::String(value));
+        Arc::new(Self(message))
     }
 }
 
@@ -223,10 +221,6 @@ impl TryFrom<ConversationEffect> for AgentEffect {
 pub struct Conversation(Mutex<AgentConversation>);
 
 impl Conversation {
-    pub(crate) fn from_agent(conversation: AgentConversation) -> Arc<Self> {
-        Arc::new(Self(Mutex::new(conversation)))
-    }
-
     pub(crate) fn snapshot(&self) -> AgentConversation {
         self.0.lock().unwrap().clone()
     }
