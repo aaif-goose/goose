@@ -29,6 +29,12 @@
       "supports_vision": true
     },
     {
+      "name": "Qwen4-35B-A3B",
+      "context_limit": 1048576,
+      "reasoning": true,
+      "supports_vision": true
+    },
+    {
       "name": "Gemma-4-31B-IT",
       "context_limit": 262144,
       "reasoning": true,
