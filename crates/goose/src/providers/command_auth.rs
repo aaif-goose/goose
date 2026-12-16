@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
-use super::api_client::AuthProvider;
+use super::api_client::{ApiClient, AuthProvider};
 use crate::subprocess::configure_subprocess;
 
 const DEFAULT_AUTH_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -240,6 +240,21 @@ impl AuthProvider for CommandAuthProvider {
         *self.cached.write().await = None;
         Ok(())
     }
+}
+
+/// reqwest strips the `Authorization` header when a redirect crosses to
+/// another origin, but not a custom credential header such as
+/// `X-Gateway-Token`. When the auth command overrides the header name,
+/// restrict redirects to the configured origin so the credential cannot be
+/// forwarded to another server.
+pub(crate) fn restrict_redirects_if_custom_header(
+    api_client: ApiClient,
+    auth_config: &AuthConfig,
+) -> Result<ApiClient> {
+    if auth_config.header_name.is_some() {
+        return api_client.with_same_origin_redirects();
+    }
+    Ok(api_client)
 }
 
 #[cfg(test)]

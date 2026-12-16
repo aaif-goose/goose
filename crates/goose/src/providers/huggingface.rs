@@ -3,7 +3,7 @@ use super::base::{
     ConfigKey, MessageStream, ModelInfo, Provider, ProviderDef, ProviderMetadata,
     DEFAULT_PROVIDER_TIMEOUT_SECS,
 };
-use super::command_auth::CommandAuthProvider;
+use super::command_auth::{restrict_redirects_if_custom_header, CommandAuthProvider};
 use super::huggingface_auth;
 use super::openai_compatible::OpenAiCompatibleProvider;
 use crate::config::declarative_providers::DeclarativeProviderConfig;
@@ -112,6 +112,10 @@ impl HuggingFaceProvider {
         )?
         .with_request_builder(request_builder)
         .with_query(query_params);
+
+        if let Some(auth_config) = config.auth.as_ref() {
+            api_client = restrict_redirects_if_custom_header(api_client, auth_config)?;
+        }
 
         if let Some(headers) = &config.headers {
             let mut header_map = reqwest::header::HeaderMap::new();
