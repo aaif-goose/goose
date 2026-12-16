@@ -1,6 +1,6 @@
 # ADR 0001 — PatBeam v1 Architecture (The Patent Attorney's Open-Source Daily Craft Workspace)
 
-- **Status:** Accepted (2026-12-15, revised with Daily Craft Workspace & Standalone-First / Seamless-Together contract)
+- **Status:** Accepted (2026-12-16, finalized after live Goose Desktop review & grill-me)
 - **Repository:** `flowleap-ai/patbeam` (Apache-2.0 fork of `aaif-goose/goose`)
 - **Companion product:** PatLeap (`flowleap-firm`, IP management OS & system of record)
 
@@ -8,50 +8,55 @@
 
 **PatBeam** and **PatLeap** are two independent products that each work completely on their own, and snap together cleanly when a firm uses both:
 
-- **PatBeam alone** = the patent attorney's open-source, **zero-login** daily craft workspace. Open local matter folders containing Word docs (`.docx`), PDFs (office actions, prior art, disclosures), figures, and notes; study side-by-side with the AI agent; have the agent generate structured `.docx`/`.pdf`/`.md` deliverables; export a clean handoff bundle for paralegals or clients.
+- **PatBeam alone** = the patent attorney's open-source, **zero-login** daily craft workspace. Open local matter folders containing Word docs (`.docx`), PDFs (office actions, prior art, disclosures), figures, and notes; study side-by-side with the AI agent; have the agent generate structured `.docx`/`.pdf`/`.md` deliverables; manage local files cleanly (`Open in Word`, `Export .docx/.pdf`, `Reveal in Finder`).
 - **PatLeap alone** = the firm's complete IP management OS (docket, deadlines, official letters, renewals, ethical walls, client records, paralegal workflows, built-in firm agent).
 - **PatBeam + PatLeap together** = seamless attorney craft + firm system of record over **four thin, zero-lock-in seams**:
-  1. **Standard OAuth 2.1 MCP connection (`https://<firm>/mcp`)**: PatBeam itself still has no login; identity and ethical walls live at the firm's PatLeap `/mcp` door (`personOfBearer`). Every query and action runs as that exact attorney with `"PatBeam for <Attorney>"` audit marks and Proposals.
-  2. **Deep links (`patbeam://` ↔ PatLeap matter URL)**: clicking "Open in PatBeam" on a PatLeap matter opens its local craft folder with live matter context; PatBeam's optional top PatLeap strip shows docket ref, next statutory deadline, and links back to PatLeap.
-  3. **Wall-enforced handoff**: "Share to Paralegal" exports a clean local `.docx`/`.pdf` bundle standalone, and when PatLeap MCP is connected also offers "Send to PatLeap Matter" (uploading through PatLeap's `doorFiles` / Proposal path under the attorney's token so paralegals keep control of the formal record, and co-attorneys on the same side of the wall can pull the same files into their own PatBeam).
-  4. **Office-key reuse**: standalone PatBeam uses the user's own free EPO OPS / USPTO ODP keys via local `patbeam-mcp`; when connected to PatLeap, the firm's configured office connectors (`officeDoor` + `dpmaDoor`) are automatically available without double-entering firm credentials.
+  1. **Zero-friction firm connect (`PatLeap → Get PatBeam`)**: PatBeam itself has NO login and NO FlowLeap OAuth wall. On the firm's PatLeap download page (where the attorney is already signed in), the attorney downloads the standard signed PatBeam binary and clicks **"Connect to \<Firm\>"** (`patbeam://connect?...` / MCP OAuth 2.1). That single click configures PatLeap `/mcp` (per-attorney OAuth token enforcing ethical walls and `"PatBeam for <Attorney>"` audit marks), Firm Model Gateway, firm office connectors (`officeDoor` + `dpmaDoor`), and `firm_style.md`.
+  2. **Wall-safe storage rule — Local vs. PatLeap Workspace (NEVER pick a person in PatBeam)**:
+     - Everything stays **local on the attorney's device** by default (private drafts, rough notes, standalone use).
+     - When connected to PatLeap, PatBeam attaches files **only to a PatLeap Workspace** (either a **Matter Workspace** or a non-matter **Project Workspace**) — never to a named paralegal or co-attorney. PatLeap's own workspace walls automatically control which paralegals/attorneys can see it, preventing accidental wall breaches.
+  3. **Interactive PatLeap MCP Apps**: PatLeap's `/mcp` server can return standard MCP App UI resources (`ui://patleap/...`) for Matter Brief cards, Letter pickers, and Proposal confirmations — rendered interactively inside PatBeam with zero PatLeap-specific UI hard-coded in PatBeam.
+  4. **Deep links (`patbeam://` ↔ PatLeap workspace URL)**: one-click jump between a PatLeap matter/project and its local PatBeam craft folder.
 
-## Technical Decisions
+## Technical & UX Decisions
 
-1. **Zero FlowLeap login in the default app.**
-   - PatBeam requires no FlowLeap account, no subscription, and no FlowLeap backend.
-   - Users bring any LLM provider Goose supports (Anthropic, OpenAI, Google, OpenRouter, Ollama / local models) and optional free office developer keys (EPO OPS, USPTO ODP) stored exclusively in the OS keyring via Goose secrets.
-   - Hosted FlowLeap Data (PATSTAT) and PatLeap Firm MCP are NOT shipped in the default bundled list; they are opt-in MCP connections.
+1. **Calm, Goose-Simple Layout + On-Demand Slide-Over Document Sheet (NOT a stiff 3-column IDE).**
+   - **At rest**: keep Goose's calm 2-column simplicity (**Ultra-calm Left Sidebar + Generous Study Canvas**). No permanent VS Code file tree, no cramped right-hand chat sidebar, no tab-bar soup.
+   - **Left Sidebar**: Matters / Study Threads + just **Playbooks** (Recipes), **Extensions**, and **Settings** (tucking Skills, Apps, Scheduler into Settings / `⌘K`).
+   - **Matter Files**: live behind a clean **`Files (N)`** button in the chat header + inline clickable file cards when the agent creates files or you drop PDFs/Word docs.
+   - **50/50 Slide-Over Document Sheet**: opens smoothly *only* when you click a PDF, `.docx`, Markdown report, claim chart, or figure — press `Esc` to return to full calm focus.
+   - **Pragmatic `.docx` & PDF loop**: crisp inline read-only preview for PDF, `.docx` (auto-reloads when saved in Word), Markdown, and figures + 3 clean local actions: `Attach to Chat`, `Open in Word / Preview`, `Export / Reveal in Finder`.
 
-2. **3-Pane Craft Workspace UI (built directly on Goose's `AppLayout.tsx`).**
-   - **Left Rail**: Matters (one local folder = one matter, optionally linked to a PatLeap matter ID) + matter files (`.pdf`, `.docx`, `.md`, figures) + study threads + compact bottom links (Workflows, PatLeap MCP, Settings).
-   - **Center Document Canvas**: tabbed inline viewer for PDFs, `.docx` (clean inline read-only preview + one-click **"Open in Word"** for final Track Changes), Markdown reports, figures, and interactive MCP App claim charts + **"Attach to Agent"** and **"Share to Paralegal"** actions + optional compact PatLeap docket/deadline strip.
-   - **Right Agent Study Pane**: Goose's `BaseChat.tsx` intact (streaming, tool approvals, MCP Apps, live voice, model switcher, Context X-Ray) with attached document chips and clickable agent-created file cards.
+2. **Local Zero-Login Patent Data (`packages/patbeam-mcp/`).**
+   - Bundled local `stdio` MCP server (`@patbeam/mcp`) inside this repo at `packages/patbeam-mcp/`, **enabled by default** in Desktop & CLI, with **zero FlowLeap login**.
+   - Wraps MIT `@flowleap/connectors` (`officeTools()`, `ocrTool()`, optional `dpmaTools()`) — direct-to-office EPO OPS, USPTO ODP, OpenAlex NPL, Semantic Scholar/arXiv, Mistral OCR, `examiner_baseline`, `get_patent_image` (rendered as MCP `image` PNG blocks), `office-action-citations`, `evidence-anchor`.
+   - Adds local attorney-craft document tools: read `.docx` / `.pdf` from the local matter folder, generate clean `.docx` deliverables (headings, claim numbering, comparison tables), and scaffold matter folders (`notes.md` + `outputs/`).
+   - Serves deterministic interactive **MCP Apps UI** (Patent Reader, Claims/Figures Viewer, Element-by-Element Claim Chart Matrix).
+   - `flowleap-ai/flowleap-connectors` will be made public & published to npm for clean external open-source builds.
 
-3. **Local zero-login patent data via `packages/patbeam-mcp/`.**
-   - A bundled local `stdio` MCP server (`@patbeam/mcp`) lives inside this repo at `packages/patbeam-mcp/`, enabled by default in Desktop & CLI.
-   - Wraps MIT `@flowleap/connectors` (to be made public & published on npm) for direct-to-office EPO OPS, USPTO ODP, OpenAlex NPL, Semantic Scholar/arXiv, Mistral OCR, `examiner_baseline`, `get_patent_image` (PDFium → PNG), `office-action-citations`, and `evidence-anchor`, plus local `.docx`/`.pdf` reading & generation and workspace templates.
-   - Serves interactive **MCP Apps UI** (Patent Reader, Claims/Figures Viewer, Element-by-Element Claim Chart Matrix).
+3. **Curated In-App Patent Extensions Catalog (Replacing `goose-docs.ai`).**
+   - Ship a bundled patent-focused extensions catalog inside PatBeam (optionally refreshable from a public JSON registry so third-party IP MCPs like IPRally MCP, DeepIP MCP, PubMed/Chem, Microsoft 365, Google Drive, DPMA, PATSTAT can be added without an app release).
+   - Keep **"Add Custom Extension"** (paste any MCP URL/stdio command) + **`patbeam://extension?...`** 1-click install links from any webpage.
 
-4. **Keep Goose's Code Mode (`code_execution`) enabled & first-class.**
-   - Sandboxed JS execution lets the agent batch/filter patent queries across offices via `tools.call(...)` before hitting the LLM context window — cutting token cost while keeping PatLeap ethical walls, OS-keyring secrets, and tool approvals 100% enforced.
+4. **Modular Prompt, `firm_style.md` & Cache-Safe Live Key State.**
+   - `crates/goose/src/prompts/system.md` (~170 words) stays ultra-thin for minimal-conflict upstream Goose merges.
+   - `crates/goose/src/prompts/firm_style.md` (**Firm & Practice Rules**) — top-level editable prompt for jurisdiction defaults (EPO/USPTO/DPMA), language (EN/DE/FR), drafting style, citation format, and disclaimer text so firms customize house style without overriding core safety rules or blocking upgrades.
+   - `crates/goose/src/prompts/patent_doctrine.md` (~1,120 words) — core anti-hallucination, kind-code, jurisdiction-gate, and claim-analysis rules, editable/inspectable in Settings → Prompts.
+   - Goose engine plumbing prompts (`compaction*`, `apps_*`, `permission_judge`, `tiny_model_system`) tucked under an **"Advanced"** disclosure in Settings → Prompts.
+   - `PatentOperation` (`crates/goose/src/agents/state_machine/ops_patent.rs`) contributes `patent_doctrine.md` + non-empty `firm_style.md` via `prompt_parts()` (cache-stable) and live direct-to-office key **presence booleans only** via `moim_parts()` into per-turn `<turn-context>`.
 
-5. **Soft, skippable first-run key onboarding.**
-   - Right after LLM provider setup, Desktop onboarding presents a skippable "Patent Office Keys" step with direct links to free EPO OPS and USPTO ODP keys, saved straight to Goose's OS keyring.
-   - Skipping works immediately on minute 1 using keyless tools (OpenAlex NPL, arXiv/Semantic Scholar, official patent-law pages, local files).
+5. **Keep Goose's Code Mode (`code_execution`) & Provider Freedom.**
+   - Code Mode stays enabled for cheap sandboxed batching/filtering of multi-office patent searches while preserving walls and approvals.
+   - Curate onboarding around 4 clear attorney model paths: **Cloud API Key** (Anthropic/OpenAI/Gemini/Mistral EU/Azure/Bedrock EU), **Existing Subscription** (`ChatGPT Codex`, `Claude Code ACP`, `Gemini`), **100% Local Offline** (`llama.cpp`/Ollama/LM Studio/oMLX), and **Firm Model Gateway** (`flowleap-os` / custom OpenAI-compatible).
+   - Follow LLM setup with a soft, skippable **"Patent Office Keys"** step (direct links to free EPO OPS & USPTO ODP keys, saved in OS keyring).
 
-6. **Modular prompt & cache-safe live key state (`PatentOperation` — completed in Slice 1).**
-   - `crates/goose/src/prompts/system.md` stays ~170 words for minimal-conflict upstream Goose merges.
-   - `crates/goose/src/prompts/patent_doctrine.md` (~1,120 words, user-editable) is contributed by `PatentOperation::prompt_parts()` (cache-stable, visible in Context X-Ray).
-   - Live direct-to-office key **presence booleans only** (never values) are contributed by `PatentOperation::moim_parts()` into per-turn `<turn-context>`, keeping prompt caching intact.
+6. **Lean Multi-Model Eval Gate (`evals/patbeam/`).**
+   - Deterministic recorded-fixture CI evals + live-office pre-release gate measuring zero-fabrication grounding, kind-code preservation, missing-key honesty, claim-chart rigor, Code Mode compatibility, and tokens/task across 2+ model families.
 
-7. **Lean multi-model eval gate (`evals/patbeam/`).**
-   - Recorded fixtures for deterministic CI + live-office pre-release gate measuring zero-fabrication grounding, publication kind-code preservation, missing-key honesty, claim-chart rigor, Code Mode compatibility, and tokens/task across 2+ BYOK model families.
-
-## Execution Slices
+## Execution Slices (Build Order)
 
 1. **Slice 1 *(Done)*** — Modular `PatentOperation` (`ops_patent.rs`), `patent_doctrine.md`, cache-safe MOIM key state, ultra-thin `system.md`, zero-login default extensions.
-2. **Slice 2** — `packages/patbeam-mcp` over `@flowleap/connectors` + local `.docx`/`.pdf` reading/generation + matter folder templates, wired as default zero-login bundled extension; publish MIT `@flowleap/connectors`.
-3. **Slice 3** — **Desktop Craft Workspace UI** (3-pane `AppLayout`: Matter/File rail + inline PDF/`.docx`/Markdown Document Canvas + "Open in Word" / "Share to Paralegal" + optional PatLeap MCP strip & `patbeam://` deep link).
-4. **Slice 4** — MCP Apps UI (Patent Reader, Figures Viewer, Claim-Chart Matrix) + Desktop onboarding ("Patent Office Keys" step) + 5 core Goose Recipes.
-5. **Slice 5** — `evals/patbeam/` CI fixture suite + multi-model live gate (both direct tool calling and Code Mode).
+2. **Slice 2 *(In Progress)*** — `packages/patbeam-mcp` (zero-login stdio MCP server wrapping `@flowleap/connectors` + local `.docx`/`.pdf` reading & `.docx` generation + matter scaffolding), wired as PatBeam's default bundled extension + `firm_style.md` wired in `PatentOperation`.
+3. **Slice 3** — **Desktop Craft UI**: calm sidebar (Matters/Threads + Playbooks, Extensions, Settings), chat header `Files (N)` + 50/50 slide-over Document Sheet (PDF, `.docx` with live Word reload, Markdown, figures), curated in-app Patent Extensions Catalog, and clean Settings → Prompts UI (`firm_style.md` + Advanced disclosure).
+4. **Slice 4** — Interactive **MCP Apps UI** (Patent Reader, Figures Viewer, Claim-Chart Matrix) + soft skippable onboarding ("Patent Office Keys" + curated 4-path model picker) + 5 core Patent Playbooks (Goose Recipes) + `patbeam://connect` one-click PatLeap firm onboarding.
+5. **Slice 5** — `evals/patbeam/` CI fixture suite + multi-model live gate (direct tools + Code Mode).

@@ -72,6 +72,8 @@ do_not_version/
 /build.ps1
 /build_check.ps1
 /crates/goose/src/agents/snapshots/*.snap.new
+/packages/patbeam-mcp/node_modules
+/packages/patbeam-mcp/dist
 
 # Error log artifacts from mcp replay tests
 crates/goose/tests/mcp_replays/*errors.txt

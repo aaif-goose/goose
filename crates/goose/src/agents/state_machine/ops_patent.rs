@@ -16,6 +16,35 @@ use crate::session::Session;
 
 pub const PATENT_DOCTRINE_PROMPT_KEY: &str = "patent_doctrine";
 pub const PATENT_DOCTRINE_TEMPLATE: &str = "patent_doctrine.md";
+pub const FIRM_STYLE_PROMPT_KEY: &str = "firm_style";
+pub const FIRM_STYLE_TEMPLATE: &str = "firm_style.md";
+
+fn has_non_template_firm_rules(rendered: &str) -> bool {
+    let mut in_comment = false;
+    for raw_line in rendered.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if in_comment {
+            if line.contains("-->") {
+                in_comment = false;
+            }
+            continue;
+        }
+        if line.starts_with("<!--") {
+            if !line.contains("-->") {
+                in_comment = true;
+            }
+            continue;
+        }
+        if line == "# Firm & Practice Rules" {
+            continue;
+        }
+        return true;
+    }
+    false
+}
 
 /// Boolean presence snapshot for direct-to-office patent API keys.
 /// Carries presence flags only — never secret values.
@@ -103,7 +132,18 @@ impl Operation<Session, GooseEffect> for PatentOperation {
             PATENT_DOCTRINE_TEMPLATE,
             &serde_json::json!({}),
         )?;
-        Ok(vec![(PATENT_DOCTRINE_PROMPT_KEY.to_string(), doctrine)])
+        let mut parts = vec![(PATENT_DOCTRINE_PROMPT_KEY.to_string(), doctrine)];
+
+        // Append firm_style.md only when the user/firm added real instructions beyond
+        // the starter heading/HTML comment so empty defaults spend zero tokens.
+        if let Ok(style) =
+            prompt_template::render_template(FIRM_STYLE_TEMPLATE, &serde_json::json!({}))
+        {
+            if has_non_template_firm_rules(&style) {
+                parts.push((FIRM_STYLE_PROMPT_KEY.to_string(), style));
+            }
+        }
+        Ok(parts)
     }
 
     async fn moim_parts(
@@ -168,6 +208,15 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn skips_default_empty_firm_style_and_keeps_custom_rules() {
+        let starter = include_str!("../../prompts/firm_style.md");
+        assert!(!has_non_template_firm_rules(starter));
+        assert!(has_non_template_firm_rules(
+            "# Firm & Practice Rules\n\nDefault jurisdiction: EPO & DE. Write office-action drafts in German when requested."
+        ));
     }
 
     #[test]

@@ -12,6 +12,10 @@ static TEMPLATE_REGISTRY: &[(&str, &str)] = &[
         "Main system prompt that defines PatBeam's identity and response structure",
     ),
     (
+        "firm_style.md",
+        "Firm & Practice Rules (jurisdiction defaults, language, house drafting style, citation format)",
+    ),
+    (
         "patent_doctrine.md",
         "Modular patent-domain doctrine (grounding, kind codes, jurisdiction gate, claim analysis)",
     ),

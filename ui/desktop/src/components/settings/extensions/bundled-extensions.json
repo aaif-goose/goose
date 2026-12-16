@@ -1,5 +1,18 @@
 [
   {
+    "id": "patbeam-patent-data",
+    "name": "patbeam-patent-data",
+    "display_name": "PatBeam Patent Data",
+    "description": "Local zero-login patent tools: EPO OPS, USPTO ODP, optional DPMA, keyless OpenAlex NPL & arXiv, patent figures, examiner baseline, and local Word (.docx) / PDF craft tools.",
+    "enabled": true,
+    "type": "stdio",
+    "cmd": "patbeam-mcp",
+    "args": [],
+    "env_keys": [],
+    "timeout": 300,
+    "bundled": true
+  },
+  {
     "id": "developer",
     "name": "developer",
     "display_name": "Developer",

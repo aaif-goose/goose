@@ -1,0 +1,34 @@
+{
+  "name": "@patbeam/mcp",
+  "version": "0.1.0",
+  "description": "Local zero-login MCP server for PatBeam: EPO OPS, USPTO ODP, DPMA, OpenAlex NPL, patent figures, and local .docx/.pdf attorney craft tools",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/server.js",
+  "types": "./dist/server.d.ts",
+  "bin": {
+    "patbeam-mcp": "./dist/bin.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "start": "node dist/bin.js"
+  },
+  "dependencies": {
+    "@flowleap/connectors": "file:../../../firm-os/flowleap-connectors",
+    "@modelcontextprotocol/sdk": "^1.27.1",
+    "docx": "^9.5.1",
+    "mammoth": "^1.11.0",
+    "pdf-parse": "^2.4.5",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.16"
+  }
+}

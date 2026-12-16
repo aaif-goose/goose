@@ -1,0 +1,65 @@
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { createCraftMcpTools } from './craft-tools.js';
+import type { PatBeamHostOptions } from './host.js';
+import { createOfficeMcpTools, type McpToolEntry } from './office-bridge.js';
+
+export const PATBEAM_MCP_NAME = 'patbeam-mcp';
+export const PATBEAM_MCP_VERSION = '0.1.0';
+
+export const PATBEAM_MCP_INSTRUCTIONS =
+  'PatBeam local zero-login patent tools: direct-to-office EPO OPS, USPTO ODP, optional DPMAconnectPlus, keyless OpenAlex NPL and arXiv/Semantic Scholar, patent figures, examiner baseline, and local Word (.docx) / PDF reading and generation. Call patent_office_status if unsure which free office API keys are set.';
+
+export interface PatBeamMcpInstance {
+  readonly server: Server;
+  readonly tools: readonly McpToolEntry[];
+}
+
+export function createPatBeamMcpServer(options: PatBeamHostOptions = {}): PatBeamMcpInstance {
+  const env = options.env ?? process.env;
+  const tools: McpToolEntry[] = [
+    ...createOfficeMcpTools({ ...options, env }),
+    ...createCraftMcpTools(env),
+  ];
+  const toolMap = new Map<string, McpToolEntry>(tools.map((tool) => [tool.name, tool]));
+
+  const server = new Server(
+    {
+      name: PATBEAM_MCP_NAME,
+      version: PATBEAM_MCP_VERSION,
+    },
+    {
+      capabilities: {
+        tools: {},
+      },
+      instructions: PATBEAM_MCP_INSTRUCTIONS,
+    }
+  );
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+      ...(tool.annotations ? { annotations: tool.annotations } : {}),
+    })),
+  }));
+
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    const entry = toolMap.get(request.params.name);
+    if (!entry) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({ error: `Unknown tool: ${request.params.name}` }),
+          },
+        ],
+      };
+    }
+    return entry.call((request.params.arguments ?? {}) as Record<string, unknown>, extra.signal);
+  });
+
+  return { server, tools };
+}

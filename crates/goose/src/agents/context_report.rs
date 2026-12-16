@@ -266,6 +266,12 @@ fn extra_descriptor(key: &str) -> (ContextCategory, String, Option<String>) {
             "Patent doctrine".to_string(),
             Some("prompts/patent_doctrine.md".to_string()),
         )
+    } else if key == "firm_style" {
+        (
+            ContextCategory::SystemPrompt,
+            "Firm & practice rules".to_string(),
+            Some("prompts/firm_style.md".to_string()),
+        )
     } else if key == "hints" {
         (
             ContextCategory::AdditionalInstructions,
