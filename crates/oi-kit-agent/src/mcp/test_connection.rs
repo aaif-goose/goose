@@ -240,6 +240,9 @@ fn collect_header_value(values: &mut Vec<String>, name: &str, value: &str) {
 fn collect_credential(values: &mut Vec<String>, scheme: &str, credential: &str) {
     let credential = credential.trim();
     values.push(credential.to_owned());
+    if let Ok(url) = url::Url::parse(credential) {
+        collect_url_values(values, &url);
+    }
     if !scheme.eq_ignore_ascii_case("basic") {
         return;
     }
@@ -449,6 +452,12 @@ mod tests {
         "uri": "https://localhost/mcp",
         "headers": {"Authorization": format!("Basic {}", BASE64_STANDARD.encode("auth-fixture-value:"))},
     }); "basic_username")]
+    #[test_case(json!({
+        "type": "streamable_http",
+        "name": "fixture",
+        "uri": "https://localhost/mcp",
+        "headers": {"Authorization": "Bearer nostr+walletconnect://wallet?secret=auth-fixture-value"},
+    }); "bearer_url_query_secret")]
     fn redacts_credentials_from_authorization_values(config: Value) {
         let transport: ExtensionConfig =
             serde_json::from_value(config).expect("valid test configuration");
