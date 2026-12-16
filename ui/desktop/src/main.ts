@@ -972,7 +972,53 @@ function getRegularWindows(): BrowserWindow[] {
 
 const gooseServeLeases = new GooseServeLeaseRegistry(log);
 
+const POWER_SAVE_BLOCKER_TIMEOUT_MS = 15 * 60 * 1000;
 const windowPowerSaveBlockers = new Map<number, number>(); // windowId -> blockerId
+const windowPowerSaveSessions = new Map<number, Map<string, ReturnType<typeof setTimeout>>>(); // windowId -> (sessionId -> timeout)
+
+function stopWindowPowerSaveBlocker(windowId: number): boolean {
+  const blockerId = windowPowerSaveBlockers.get(windowId);
+  if (blockerId === undefined) {
+    return false;
+  }
+  windowPowerSaveBlockers.delete(windowId);
+  try {
+    if (powerSaveBlocker.isStarted(blockerId)) {
+      powerSaveBlocker.stop(blockerId);
+    }
+    return true;
+  } catch (error) {
+    console.error(
+      `[Main] Failed to stop power save blocker ${blockerId} for window ${windowId}:`,
+      error
+    );
+    return false;
+  }
+}
+
+function clearWindowPowerSaveSessions(windowId: number): void {
+  const sessions = windowPowerSaveSessions.get(windowId);
+  if (!sessions) {
+    return;
+  }
+  for (const timer of sessions.values()) {
+    clearTimeout(timer);
+  }
+  windowPowerSaveSessions.delete(windowId);
+}
+
+function ensureWindowPowerSaveBlocker(windowId: number): number {
+  const existingBlockerId = windowPowerSaveBlockers.get(windowId);
+  if (existingBlockerId !== undefined) {
+    if (powerSaveBlocker.isStarted(existingBlockerId)) {
+      return existingBlockerId;
+    }
+    windowPowerSaveBlockers.delete(windowId);
+  }
+  const blockerId = powerSaveBlocker.start('prevent-app-suspension');
+  windowPowerSaveBlockers.set(windowId, blockerId);
+  return blockerId;
+}
 // Track pending initial messages per window
 const pendingInitialMessages = new Map<number, string>(); // windowId -> initialMessage
 const pendingInitialMessageNoAutoSubmit = new Set<number>(); // windowIds whose initialMessage should NOT auto-submit
@@ -1450,6 +1496,7 @@ const createChat = async (
     pendingRecipeDeepLinks.delete(windowId);
     reactReadyWindows.delete(windowId);
 
+    clearWindowPowerSaveSessions(windowId);
     if (windowPowerSaveBlockers.has(windowId)) {
       const blockerId = windowPowerSaveBlockers.get(windowId)!;
       try {
@@ -2111,22 +2158,25 @@ ipcMain.handle('set-wakelock', async (_event, enable: boolean) => {
     s.enableWakelock = enable;
   });
 
-  // Stop all existing power save blockers when disabling the setting
   if (!enable) {
-    for (const [windowId, blockerId] of windowPowerSaveBlockers.entries()) {
-      try {
-        powerSaveBlocker.stop(blockerId);
-        console.log(
-          `[Main] Stopped power save blocker ${blockerId} for window ${windowId} due to wakelock setting disabled`
-        );
-      } catch (error) {
-        console.error(
-          `[Main] Failed to stop power save blocker ${blockerId} for window ${windowId}:`,
-          error
-        );
+    // Stop all existing power save blockers when disabling the setting
+    for (const windowId of [...windowPowerSaveBlockers.keys()]) {
+      stopWindowPowerSaveBlocker(windowId);
+    }
+  } else {
+    // Reacquire blockers for any windows with active sessions
+    for (const [windowId, sessions] of windowPowerSaveSessions.entries()) {
+      if (sessions.size > 0) {
+        try {
+          ensureWindowPowerSaveBlocker(windowId);
+        } catch (error) {
+          console.error(
+            `[Main] Failed to start power save blocker for window ${windowId}:`,
+            error
+          );
+        }
       }
     }
-    windowPowerSaveBlockers.clear();
   }
 
   return true;
@@ -2142,38 +2192,52 @@ ipcMain.handle('get-wakelock-state', () => {
   }
 });
 
-ipcMain.handle('start-power-save-blocker', (event) => {
+ipcMain.handle('start-power-save-blocker', (event, sessionId?: string) => {
   try {
-    const settings = getSettings();
-    if (!settings.enableWakelock) {
-      return null;
-    }
-
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) {
       return null;
     }
 
     const windowId = window.id;
-    const existingBlockerId = windowPowerSaveBlockers.get(windowId);
-    if (existingBlockerId !== undefined) {
-      if (powerSaveBlocker.isStarted(existingBlockerId)) {
-        return existingBlockerId;
-      }
-      windowPowerSaveBlockers.delete(windowId);
+    const key = sessionId ?? 'default';
+    let sessions = windowPowerSaveSessions.get(windowId);
+    if (!sessions) {
+      sessions = new Map();
+      windowPowerSaveSessions.set(windowId, sessions);
     }
 
-    const blockerId = powerSaveBlocker.start('prevent-app-suspension');
-    windowPowerSaveBlockers.set(windowId, blockerId);
-    console.log(`[Main] Started power save blocker ${blockerId} for window ${windowId}`);
-    return blockerId;
+    const existingTimer = sessions.get(key);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+    }
+
+    const timer = setTimeout(() => {
+      const currentSessions = windowPowerSaveSessions.get(windowId);
+      if (!currentSessions) {
+        return;
+      }
+      currentSessions.delete(key);
+      if (currentSessions.size === 0) {
+        windowPowerSaveSessions.delete(windowId);
+        stopWindowPowerSaveBlocker(windowId);
+      }
+    }, POWER_SAVE_BLOCKER_TIMEOUT_MS);
+    sessions.set(key, timer);
+
+    const settings = getSettings();
+    if (!settings.enableWakelock) {
+      return null;
+    }
+
+    return ensureWindowPowerSaveBlocker(windowId);
   } catch (error) {
     console.error('[Main] Failed to start power save blocker:', error);
     return null;
   }
 });
 
-ipcMain.handle('stop-power-save-blocker', (event) => {
+ipcMain.handle('stop-power-save-blocker', (event, sessionId?: string) => {
   try {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) {
@@ -2181,17 +2245,21 @@ ipcMain.handle('stop-power-save-blocker', (event) => {
     }
 
     const windowId = window.id;
-    const blockerId = windowPowerSaveBlockers.get(windowId);
-    if (blockerId === undefined) {
-      return false;
+    const key = sessionId ?? 'default';
+    const sessions = windowPowerSaveSessions.get(windowId);
+    if (sessions) {
+      const timer = sessions.get(key);
+      if (timer) {
+        clearTimeout(timer);
+        sessions.delete(key);
+      }
+      if (sessions.size > 0) {
+        return false;
+      }
+      windowPowerSaveSessions.delete(windowId);
     }
 
-    windowPowerSaveBlockers.delete(windowId);
-    if (powerSaveBlocker.isStarted(blockerId)) {
-      powerSaveBlocker.stop(blockerId);
-      console.log(`[Main] Stopped power save blocker ${blockerId} for window ${windowId}`);
-    }
-    return true;
+    return stopWindowPowerSaveBlocker(windowId);
   } catch (error) {
     console.error('[Main] Failed to stop power save blocker:', error);
     return false;

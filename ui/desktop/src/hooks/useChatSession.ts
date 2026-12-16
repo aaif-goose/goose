@@ -82,16 +82,16 @@ export function useChatSession({
       return;
     }
 
-    void window.electron?.startPowerSaveBlocker?.();
+    void window.electron?.startPowerSaveBlocker?.(sessionId);
     const safetyTimeout = setTimeout(() => {
-      void window.electron?.stopPowerSaveBlocker?.();
+      void window.electron?.stopPowerSaveBlocker?.(sessionId);
     }, POWER_SAVE_BLOCKER_TIMEOUT_MS);
 
     return () => {
       clearTimeout(safetyTimeout);
-      void window.electron?.stopPowerSaveBlocker?.();
+      void window.electron?.stopPowerSaveBlocker?.(sessionId);
     };
-  }, [isTaskRunning]);
+  }, [isTaskRunning, sessionId]);
 
   const snapshotRef = useRef(acpSnapshot);
   snapshotRef.current = acpSnapshot;

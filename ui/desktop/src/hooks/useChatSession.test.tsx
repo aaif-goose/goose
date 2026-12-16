@@ -112,6 +112,7 @@ describe('useChatSession power save blocker', () => {
     mocks.snapshot = { ...baseSnapshot, chatState: ChatState.Thinking };
     rerender();
     expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(startSpy).toHaveBeenCalledWith('sess-1');
     expect(stopSpy).not.toHaveBeenCalled();
 
     // Transitioning Thinking -> Streaming keeps the blocker active without flapping
@@ -123,6 +124,7 @@ describe('useChatSession power save blocker', () => {
     mocks.snapshot = { ...baseSnapshot, chatState: ChatState.Idle };
     rerender();
     expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(stopSpy).toHaveBeenCalledWith('sess-1');
   });
 
   it('releases power save blocker after the 15-minute safety timeout', () => {

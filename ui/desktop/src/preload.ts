@@ -139,8 +139,8 @@ type ElectronAPI = {
   getAcpConnectionInfo: () => Promise<AcpConnectionInfo | null>;
   setWakelock: (enable: boolean) => Promise<boolean>;
   getWakelockState: () => Promise<boolean>;
-  startPowerSaveBlocker: () => Promise<number | null>;
-  stopPowerSaveBlocker: () => Promise<boolean>;
+  startPowerSaveBlocker: (sessionId?: string) => Promise<number | null>;
+  stopPowerSaveBlocker: (sessionId?: string) => Promise<boolean>;
   setSpellcheck: (enable: boolean) => Promise<boolean>;
   getSpellcheckState: () => Promise<boolean>;
   openNotificationsSettings: () => Promise<boolean>;
@@ -263,8 +263,10 @@ const electronAPI: ElectronAPI = {
   getAcpConnectionInfo: () => ipcRenderer.invoke('get-acp-connection-info'),
   setWakelock: (enable: boolean) => ipcRenderer.invoke('set-wakelock', enable),
   getWakelockState: () => ipcRenderer.invoke('get-wakelock-state'),
-  startPowerSaveBlocker: () => ipcRenderer.invoke('start-power-save-blocker'),
-  stopPowerSaveBlocker: () => ipcRenderer.invoke('stop-power-save-blocker'),
+  startPowerSaveBlocker: (sessionId?: string) =>
+    ipcRenderer.invoke('start-power-save-blocker', sessionId),
+  stopPowerSaveBlocker: (sessionId?: string) =>
+    ipcRenderer.invoke('stop-power-save-blocker', sessionId),
   setSpellcheck: (enable: boolean) => ipcRenderer.invoke('set-spellcheck', enable),
   getSpellcheckState: () => ipcRenderer.invoke('get-spellcheck-state'),
   openNotificationsSettings: () => ipcRenderer.invoke('open-notifications-settings'),
