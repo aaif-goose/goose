@@ -19,6 +19,7 @@ import type {
   WorkspaceDocumentSummary,
 } from '../../utils/workspaceDocuments';
 import MarkdownContent from '../MarkdownContent';
+import PdfPreview from './PdfPreview';
 import { Button } from '../ui/button';
 import {
   DropdownMenu,
@@ -179,7 +180,6 @@ export default function DocumentSheet({
   const [content, setContent] = useState<WorkspaceDocumentContent | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const loadedMtimeRef = useRef<number | null>(null);
 
   const selectedSummary = useMemo(() => {
@@ -239,27 +239,6 @@ export default function DocumentSheet({
     }
     void loadDocument(targetPath, false);
   }, [targetPath, loadDocument]);
-
-  // Manage Blob URL for native Chromium PDF preview
-  useEffect(() => {
-    if (content?.kind !== 'pdf' || !content.base64) {
-      setPdfBlobUrl(null);
-      return;
-    }
-
-    const binary = window.atob(content.base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    const blob = new Blob([bytes], { type: 'application/pdf' });
-    const url = URL.createObjectURL(blob);
-    setPdfBlobUrl(url);
-
-    return () => {
-      URL.revokeObjectURL(url);
-    };
-  }, [content]);
 
   // Poll for external edits (e.g. saving in Microsoft Word) and auto-reload preview
   useEffect(() => {
@@ -474,12 +453,8 @@ export default function DocumentSheet({
             srcDoc={docxSrcDoc}
             className="h-full w-full border-0 bg-white"
           />
-        ) : content?.kind === 'pdf' && pdfBlobUrl ? (
-          <iframe
-            title={content.name}
-            src={pdfBlobUrl}
-            className="h-full w-full border-0 bg-background-primary"
-          />
+        ) : content?.kind === 'pdf' && content.base64 ? (
+          <PdfPreview base64={content.base64} />
         ) : content?.kind === 'html' ? (
           <iframe
             title={content.name}
