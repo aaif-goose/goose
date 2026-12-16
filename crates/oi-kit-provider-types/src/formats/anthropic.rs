@@ -19,7 +19,7 @@ use rmcp::model::{
 };
 use rmcp::object as json_object;
 use serde_json::{json, Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -632,8 +632,14 @@ fn flatten(schema: &JsonObject) -> Option<(JsonObject, Option<String>)> {
     for key in SCHEMA_COMBINATORS {
         flattened.remove(key);
     }
-    flattened.entry("type").or_insert_with(|| json!("object"));
-    let required: Vec<Value> = flat.required.iter().map(|name| json!(name)).collect();
+    if !flattened.contains_key("type") {
+        flattened.insert("type".to_string(), Value::from("object"));
+    }
+    let required: Vec<Value> = flat
+        .required
+        .iter()
+        .map(|&name| Value::from(name))
+        .collect();
     if required.is_empty() {
         flattened.remove("required");
     } else {
@@ -688,7 +694,6 @@ fn plain_member(member: &Value) -> Option<&JsonObject> {
 struct FlatSchema<'a> {
     /// Property names in first seen order, each with its distinct definitions.
     properties: Vec<(&'a str, Vec<&'a Value>)>,
-    index: HashMap<&'a str, usize>,
     required: Vec<&'a str>,
     constraints: Vec<String>,
 }
@@ -697,23 +702,24 @@ impl<'a> FlatSchema<'a> {
     /// Reads a schema and the members of its combinators, or `None` if a member isn't plain.
     fn read(object: &'a JsonObject) -> Option<Self> {
         let mut flat = Self::default();
-        let properties = object.get("properties").and_then(Value::as_object);
-        for (name, property) in properties.into_iter().flatten() {
-            flat.add_property(name, property);
+        if let Some(properties) = object.get("properties").and_then(Value::as_object) {
+            for (name, property) in properties {
+                flat.add_property(name, property);
+            }
         }
-        let required = object.get("required").and_then(Value::as_array);
-        for name in required.into_iter().flatten().filter_map(Value::as_str) {
-            flat.require(name);
+        if let Some(required) = object.get("required").and_then(Value::as_array) {
+            for name in required.iter().filter_map(Value::as_str) {
+                flat.require(name);
+            }
         }
         for key in SCHEMA_COMBINATORS {
-            let Some(members) = object.get(key) else {
+            let Some(value) = object.get(key) else {
                 continue;
             };
-            let members = members
-                .as_array()?
-                .iter()
-                .map(|member| Self::read(plain_member(member)?))
-                .collect::<Option<Vec<_>>>()?;
+            let mut members = Vec::new();
+            for member in value.as_array()? {
+                members.push(Self::read(plain_member(member)?)?);
+            }
             if key == "allOf" {
                 for member in members {
                     flat.add_all(member);
@@ -728,18 +734,21 @@ impl<'a> FlatSchema<'a> {
         Some(flat)
     }
 
+    /// Whether one of the first `count` properties is `name`.
+    fn declares(&self, name: &str, count: usize) -> bool {
+        self.properties[..count]
+            .iter()
+            .any(|(known, _)| *known == name)
+    }
+
     fn add_property(&mut self, name: &'a str, definition: &'a Value) {
-        match self.index.get(name) {
-            Some(&slot) => {
-                let variants = &mut self.properties[slot].1;
+        match self.properties.iter_mut().find(|(known, _)| *known == name) {
+            Some((_, variants)) => {
                 if !variants.contains(&definition) {
                     variants.push(definition);
                 }
             }
-            None => {
-                self.index.insert(name, self.properties.len());
-                self.properties.push((name, vec![definition]));
-            }
+            None => self.properties.push((name, vec![definition])),
         }
     }
 
@@ -751,7 +760,7 @@ impl<'a> FlatSchema<'a> {
 
     fn add_all(&mut self, member: Self) {
         for (name, definitions) in member.properties {
-            if !self.index.contains_key(name) {
+            if !self.declares(name, self.properties.len()) {
                 for definition in definitions {
                     self.add_property(name, definition);
                 }
@@ -767,7 +776,7 @@ impl<'a> FlatSchema<'a> {
         let declared = self.properties.len();
         for alternative in alternatives {
             for &(name, ref definitions) in &alternative.properties {
-                if self.index.get(name).is_some_and(|&slot| slot < declared) {
+                if self.declares(name, declared) {
                     continue;
                 }
                 for &definition in definitions {
@@ -784,18 +793,14 @@ impl<'a> FlatSchema<'a> {
             }
         }
 
-        // An alternative that adds no names can't be described, so neither can the choice.
-        let Some(described) = alternatives
-            .iter()
-            .map(Self::describe)
-            .collect::<Option<Vec<_>>>()
-        else {
-            return;
-        };
         let mut distinct: Vec<String> = Vec::new();
-        for alternative in described {
-            if !distinct.contains(&alternative) {
-                distinct.push(alternative);
+        for alternative in alternatives {
+            // An alternative that adds no names can't be described, so neither can the choice.
+            let Some(described) = alternative.describe() else {
+                return;
+            };
+            if !distinct.contains(&described) {
+                distinct.push(described);
             }
         }
         if !distinct.is_empty() {
@@ -832,16 +837,20 @@ impl<'a> FlatSchema<'a> {
     }
 
     fn into_properties(self) -> Map<String, Value> {
-        self.properties
-            .into_iter()
-            .map(|(name, variants)| {
-                let property = match variants.as_slice() {
-                    [only] => (*only).clone(),
-                    _ => json!({ "anyOf": variants }),
-                };
-                (name.to_string(), property)
-            })
-            .collect()
+        let mut properties = Map::new();
+        for (name, variants) in self.properties {
+            let property = match variants.as_slice() {
+                [only] => (*only).clone(),
+                _ => {
+                    let mut any_of = Map::new();
+                    let variants = variants.iter().map(|&variant| variant.clone()).collect();
+                    any_of.insert("anyOf".to_string(), Value::Array(variants));
+                    Value::Object(any_of)
+                }
+            };
+            properties.insert(name.to_string(), property);
+        }
+        properties
     }
 }
 
