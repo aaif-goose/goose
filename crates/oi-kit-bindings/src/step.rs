@@ -15,14 +15,25 @@ use oi_kit_agent::{
     operation::{ConversationEffect, Emitter, InferenceInput, MachineEffect},
     slash_command::SlashCommandOperation,
     tool::{ToolOperation, ToolProvider},
+    tool_approval::{ApprovalDecision, ToolApproval, ToolApprovalOperation},
     unhandled_tool_calls::UnhandledToolCallsOperation,
 };
 use oi_kit_context_management::{ProviderModel, TokenEstimator};
-use oi_kit_providers::conversation::{message::Message, token_usage::ProviderUsage, Conversation};
+use oi_kit_providers::{
+    conversation::{
+        message::{Message, ToolRequest},
+        token_usage::ProviderUsage,
+        Conversation,
+    },
+    permission::Permission,
+};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorData, Tool};
 use serde_json::Value;
 
-use crate::bindings::{OiKitError, Provider, ProviderModelConfig, ProviderTool};
+use crate::{
+    bindings::{OiKitError, Provider, ProviderModelConfig, ProviderTool},
+    conversation::Conversation as BoundConversation,
+};
 
 pub(crate) const SESSION_ID: &str = "session";
 
@@ -168,8 +179,141 @@ impl Step {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ToolApprovalRequest {
+    pub id: String,
+    pub name: String,
+    pub arguments_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum ToolApprovalDecision {
+    Allow,
+    Deny { reason: String },
+    Ask { prompt: Option<String> },
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum ToolPermission {
+    AlwaysAllow,
+    AllowOnce,
+    Cancel,
+    DenyOnce,
+    AlwaysDeny,
+}
+
+impl From<ToolPermission> for Permission {
+    fn from(permission: ToolPermission) -> Self {
+        match permission {
+            ToolPermission::AlwaysAllow => Self::AlwaysAllow,
+            ToolPermission::AllowOnce => Self::AllowOnce,
+            ToolPermission::Cancel => Self::Cancel,
+            ToolPermission::DenyOnce => Self::DenyOnce,
+            ToolPermission::AlwaysDeny => Self::AlwaysDeny,
+        }
+    }
+}
+
+impl From<&Permission> for ToolPermission {
+    fn from(permission: &Permission) -> Self {
+        match permission {
+            Permission::AlwaysAllow => Self::AlwaysAllow,
+            Permission::AllowOnce => Self::AllowOnce,
+            Permission::Cancel => Self::Cancel,
+            Permission::DenyOnce => Self::DenyOnce,
+            Permission::AlwaysDeny => Self::AlwaysDeny,
+        }
+    }
+}
+
+fn bound_tool_request(request: &ToolRequest) -> ToolApprovalRequest {
+    let (name, arguments_json) = match &request.tool_call {
+        Ok(call) => (
+            call.name.to_string(),
+            Value::Object(call.arguments.clone().unwrap_or_default()).to_string(),
+        ),
+        Err(_) => (String::new(), "{}".to_string()),
+    };
+    ToolApprovalRequest {
+        id: request.id.clone(),
+        name,
+        arguments_json,
+    }
+}
+
+/// Decides which tool calls may run automatically, which are denied, and which
+/// pause the turn for confirmation.
+#[uniffi::export(with_foreign)]
+#[async_trait]
+pub trait ToolApprovalHost: Send + Sync {
+    async fn check(
+        &self,
+        conversation: Arc<BoundConversation>,
+        requests: Vec<ToolApprovalRequest>,
+    ) -> Result<Vec<ToolApprovalDecision>, OiKitError>;
+
+    async fn on_confirmation(
+        &self,
+        request: ToolApprovalRequest,
+        permission: ToolPermission,
+    ) -> Result<(), OiKitError>;
+}
+
+struct HostToolApproval(Arc<dyn ToolApprovalHost>);
+
+#[async_trait]
+impl ToolApproval<State> for HostToolApproval {
+    async fn check(
+        &self,
+        _session: &State,
+        conversation: &Conversation,
+        requests: &[&ToolRequest],
+    ) -> Result<Vec<ApprovalDecision>> {
+        let bound_requests = requests
+            .iter()
+            .map(|request| bound_tool_request(request))
+            .collect();
+        let decisions = self
+            .0
+            .check(
+                BoundConversation::from_agent(conversation.clone()),
+                bound_requests,
+            )
+            .await?;
+        Ok(decisions
+            .into_iter()
+            .map(|decision| match decision {
+                ToolApprovalDecision::Allow => ApprovalDecision::Allow,
+                ToolApprovalDecision::Deny { reason } => ApprovalDecision::Deny { reason },
+                ToolApprovalDecision::Ask { prompt } => ApprovalDecision::Ask { prompt },
+            })
+            .collect())
+    }
+
+    async fn on_confirmation(
+        &self,
+        _session: &State,
+        request: &ToolRequest,
+        permission: &Permission,
+    ) -> Result<()> {
+        self.0
+            .on_confirmation(bound_tool_request(request), permission.into())
+            .await?;
+        Ok(())
+    }
+}
+
 #[uniffi::export]
 impl Step {
+    /// Checks pending tool calls with the host before they run. List it before
+    /// `tools`; it yields the turn while any call waits for confirmation.
+    #[uniffi::constructor]
+    pub fn tool_approval(host: Arc<dyn ToolApprovalHost>) -> Arc<Self> {
+        Arc::new(Self(MachineStep::Operation(Arc::new(
+            ToolApprovalOperation::new(Arc::new(HostToolApproval(host))),
+        ))))
+    }
+
     /// Runs the tool calls the model made against the host's tools.
     #[uniffi::constructor]
     pub fn tools(host: Arc<dyn ToolHost>) -> Arc<Self> {

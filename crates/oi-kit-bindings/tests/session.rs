@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use oi_kit_bindings::{
@@ -7,7 +7,10 @@ use oi_kit_bindings::{
     },
     conversation::{Conversation, ConversationEffect, ConversationMessage, SessionStore},
     session::{scripted_provider, ScriptedReply, Session, SessionEvent},
-    step::{default_steps, Step, ToolHost},
+    step::{
+        default_steps, Step, ToolApprovalDecision, ToolApprovalHost, ToolApprovalRequest, ToolHost,
+        ToolPermission,
+    },
 };
 
 struct Contacts;
@@ -320,4 +323,277 @@ async fn cancelling_stops_a_running_tool_and_frees_the_session() {
 
     session.submit(prompt("again")).unwrap();
     assert_eq!(events(&session).await, [text("reply-1", "after cancel")]);
+}
+
+#[tokio::test]
+async fn constructed_messages_preserve_visibility_and_operation_notes() {
+    let context = ConversationMessage::new(
+        MessageRole::User,
+        vec![
+            MessageContent::Text {
+                text: "from the photo trigger".to_string(),
+            },
+            MessageContent::Image {
+                mime_type: "image/jpeg".to_string(),
+                data: vec![4, 5, 6],
+            },
+        ],
+        false,
+        true,
+    )
+    .unwrap();
+    let reply = ConversationMessage::new(
+        MessageRole::Assistant,
+        vec![MessageContent::Text {
+            text: "Looks like a business card.".to_string(),
+        }],
+        true,
+        true,
+    )
+    .unwrap()
+    .with_operation_note(
+        "trigger".to_string(),
+        "source".to_string(),
+        r#""photo""#.to_string(),
+    )
+    .unwrap();
+
+    let conversation = Conversation::new(Vec::new());
+    conversation
+        .apply(ConversationEffect::AppendMessage { message: context })
+        .unwrap();
+    conversation
+        .apply(ConversationEffect::AppendMessage { message: reply })
+        .unwrap();
+
+    let restored: Vec<Arc<ConversationMessage>> = conversation
+        .messages()
+        .into_iter()
+        .map(|message| ConversationMessage::from_json(message.to_json().unwrap()).unwrap())
+        .collect();
+    assert_eq!(restored.len(), 2);
+    assert!(!restored[0].is_user_visible());
+    assert!(restored[0].is_agent_visible());
+    assert!(restored[0].id().is_some());
+    assert!(restored[1].is_user_visible());
+    assert!(restored[1].is_agent_visible());
+    assert_eq!(
+        restored[1].operation_note("trigger".to_string(), "source".to_string()),
+        Some(r#""photo""#.to_string())
+    );
+    assert_eq!(
+        restored[1].operation_note("trigger".to_string(), "missing".to_string()),
+        None
+    );
+}
+
+struct TriggerAwareApproval {
+    confirmations: Mutex<Vec<(String, ToolPermission)>>,
+}
+
+#[async_trait]
+impl ToolApprovalHost for TriggerAwareApproval {
+    async fn check(
+        &self,
+        conversation: Arc<Conversation>,
+        requests: Vec<ToolApprovalRequest>,
+    ) -> Result<Vec<ToolApprovalDecision>, OiKitError> {
+        let from_trigger = conversation
+            .messages()
+            .into_iter()
+            .rev()
+            .find(|message| {
+                message.is_agent_visible() && matches!(message.role(), MessageRole::User)
+            })
+            .and_then(|message| {
+                message.operation_note("trigger".to_string(), "source".to_string())
+            })
+            == Some(r#""photo""#.to_string());
+        Ok(requests
+            .into_iter()
+            .map(|request| {
+                if request.name == "wait_forever" {
+                    ToolApprovalDecision::Deny {
+                        reason: "blocked by policy".to_string(),
+                    }
+                } else if from_trigger {
+                    ToolApprovalDecision::Ask {
+                        prompt: Some("Allow photo trigger tool call?".to_string()),
+                    }
+                } else {
+                    ToolApprovalDecision::Allow
+                }
+            })
+            .collect())
+    }
+
+    async fn on_confirmation(
+        &self,
+        request: ToolApprovalRequest,
+        permission: ToolPermission,
+    ) -> Result<(), OiKitError> {
+        self.confirmations
+            .lock()
+            .unwrap()
+            .push((request.id, permission));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn tool_approval_pauses_trigger_turns_and_resumes_after_confirmation() {
+    let approval = Arc::new(TriggerAwareApproval {
+        confirmations: Mutex::new(Vec::new()),
+    });
+    let conversation = Conversation::new(Vec::new());
+    let store = Arc::new(MemoryStore(conversation.clone()));
+    let provider = scripted_provider(vec![
+        ScriptedReply::ToolCall {
+            name: "find_contacts".to_string(),
+            arguments_json: r#"{"name":"Jasper"}"#.to_string(),
+        },
+        ScriptedReply::EchoToolResults,
+        ScriptedReply::ToolCall {
+            name: "find_contacts".to_string(),
+            arguments_json: r#"{"name":"Ada"}"#.to_string(),
+        },
+        ScriptedReply::EchoToolResults,
+        ScriptedReply::ToolCall {
+            name: "find_contacts".to_string(),
+            arguments_json: r#"{"name":"Grace"}"#.to_string(),
+        },
+        ScriptedReply::EchoToolResults,
+        ScriptedReply::ToolCall {
+            name: "wait_forever".to_string(),
+            arguments_json: "{}".to_string(),
+        },
+        ScriptedReply::EchoToolResults,
+    ]);
+    let build_steps = |provider: Arc<Provider>| {
+        let mut s = vec![Step::tool_approval(approval.clone())];
+        s.extend(steps(provider));
+        s
+    };
+
+    let trigger_prompt = |body: &str| {
+        ConversationMessage::new(MessageRole::User, prompt(body), true, true)
+            .unwrap()
+            .with_operation_note(
+                "trigger".to_string(),
+                "source".to_string(),
+                r#""photo""#.to_string(),
+            )
+            .unwrap()
+    };
+
+    let first_session = Session::new(store.clone(), build_steps(provider.clone()));
+    first_session
+        .submit_message(trigger_prompt("add Jasper from the card"))
+        .unwrap();
+
+    let paused = events(&first_session).await;
+    assert_eq!(
+        paused,
+        [
+            SessionEvent::ToolCall {
+                id: "call-8".to_string(),
+                name: "find_contacts".to_string(),
+                arguments_json: r#"{"name":"Jasper"}"#.to_string(),
+            },
+            SessionEvent::ToolApprovalRequired {
+                id: "call-8".to_string(),
+                name: "find_contacts".to_string(),
+                arguments_json: r#"{"name":"Jasper"}"#.to_string(),
+                prompt: Some("Allow photo trigger tool call?".to_string()),
+            },
+        ]
+    );
+
+    // Resuming works even on a fresh Session over the persisted conversation.
+    let resumed_session = Session::new(store.clone(), build_steps(provider.clone()));
+    resumed_session
+        .confirm_tool("call-8".to_string(), ToolPermission::AllowOnce)
+        .unwrap();
+    let expected = r#"matches for {"name":"Jasper"}"#;
+    assert_eq!(
+        events(&resumed_session).await,
+        [
+            SessionEvent::ToolResult {
+                id: "call-8".to_string(),
+                text: expected.to_string(),
+                is_error: false,
+            },
+            text("reply-7", expected),
+        ]
+    );
+
+    resumed_session
+        .submit_message(trigger_prompt("find Ada from the card"))
+        .unwrap();
+    let paused_again = events(&resumed_session).await;
+    assert!(matches!(
+        paused_again.last(),
+        Some(SessionEvent::ToolApprovalRequired { id, .. }) if id == "call-6"
+    ));
+
+    resumed_session
+        .confirm_tool("call-6".to_string(), ToolPermission::DenyOnce)
+        .unwrap();
+    assert_eq!(
+        events(&resumed_session).await,
+        [
+            SessionEvent::ToolResult {
+                id: "call-6".to_string(),
+                text: "The user declined to run this tool.".to_string(),
+                is_error: true,
+            },
+            text("reply-5", "The user declined to run this tool."),
+        ]
+    );
+
+    // Direct user turns run without pausing, while policy-denied tools fail immediately.
+    resumed_session.submit(prompt("find Grace")).unwrap();
+    let grace = r#"matches for {"name":"Grace"}"#;
+    assert_eq!(
+        events(&resumed_session).await,
+        [
+            SessionEvent::ToolCall {
+                id: "call-4".to_string(),
+                name: "find_contacts".to_string(),
+                arguments_json: r#"{"name":"Grace"}"#.to_string(),
+            },
+            SessionEvent::ToolResult {
+                id: "call-4".to_string(),
+                text: grace.to_string(),
+                is_error: false,
+            },
+            text("reply-3", grace),
+        ]
+    );
+
+    resumed_session.submit(prompt("hang")).unwrap();
+    assert_eq!(
+        events(&resumed_session).await,
+        [
+            SessionEvent::ToolCall {
+                id: "call-2".to_string(),
+                name: "wait_forever".to_string(),
+                arguments_json: "{}".to_string(),
+            },
+            SessionEvent::ToolResult {
+                id: "call-2".to_string(),
+                text: "blocked by policy".to_string(),
+                is_error: true,
+            },
+            text("reply-1", "blocked by policy"),
+        ]
+    );
+
+    assert_eq!(
+        *approval.confirmations.lock().unwrap(),
+        vec![
+            ("call-8".to_string(), ToolPermission::AllowOnce),
+            ("call-6".to_string(), ToolPermission::DenyOnce),
+        ]
+    );
 }

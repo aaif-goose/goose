@@ -18,6 +18,27 @@ pub struct ConversationMessage(pub(crate) Message);
 
 #[uniffi::export]
 impl ConversationMessage {
+    #[uniffi::constructor(default(user_visible = true, agent_visible = true))]
+    pub fn new(
+        role: MessageRole,
+        content: Vec<MessageContent>,
+        user_visible: bool,
+        agent_visible: bool,
+    ) -> Result<Arc<Self>, OiKitError> {
+        let base = match role {
+            MessageRole::User | MessageRole::Tool => Message::user(),
+            MessageRole::Assistant => Message::assistant(),
+        };
+        let message = content
+            .iter()
+            .try_fold(base, |message, item| {
+                Ok::<_, OiKitError>(message.with_content(item.to_goose_content()?))
+            })?
+            .with_visibility(user_visible, agent_visible)
+            .with_generated_id_if_missing();
+        Ok(Arc::new(Self(message)))
+    }
+
     #[uniffi::constructor]
     pub fn from_json(json: String) -> Result<Arc<Self>, OiKitError> {
         Ok(Arc::new(Self(serde_json::from_str(&json)?)))
@@ -63,6 +84,26 @@ impl ConversationMessage {
 
     pub fn is_agent_visible(&self) -> bool {
         self.0.is_agent_visible()
+    }
+
+    pub fn operation_note(&self, operation: String, key: String) -> Option<String> {
+        self.0
+            .metadata
+            .operation_note(&operation, &key)
+            .map(|value| value.to_string())
+    }
+
+    pub fn with_operation_note(
+        &self,
+        operation: String,
+        key: String,
+        value_json: String,
+    ) -> Result<Arc<Self>, OiKitError> {
+        let mut message = self.0.clone();
+        message
+            .metadata
+            .set_operation_note(&operation, &key, serde_json::from_str(&value_json)?);
+        Ok(Arc::new(Self(message)))
     }
 }
 
@@ -182,6 +223,10 @@ impl TryFrom<ConversationEffect> for AgentEffect {
 pub struct Conversation(Mutex<AgentConversation>);
 
 impl Conversation {
+    pub(crate) fn from_agent(conversation: AgentConversation) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(conversation)))
+    }
+
     pub(crate) fn snapshot(&self) -> AgentConversation {
         self.0.lock().unwrap().clone()
     }

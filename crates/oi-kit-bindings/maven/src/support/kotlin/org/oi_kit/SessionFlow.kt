@@ -12,3 +12,20 @@ public fun Session.submitFlow(prompt: List<MessageContent>): Flow<SessionEvent> 
         emit(nextEvent() ?: break)
     }
 }
+
+public fun Session.submitMessageFlow(message: ConversationMessage): Flow<SessionEvent> = flow {
+    submitMessage(message)
+    while (true) {
+        emit(nextEvent() ?: break)
+    }
+}
+
+public fun Session.confirmToolFlow(
+    toolCallId: String,
+    permission: ToolPermission
+): Flow<SessionEvent> = flow {
+    confirmTool(toolCallId, permission)
+    while (true) {
+        emit(nextEvent() ?: break)
+    }
+}

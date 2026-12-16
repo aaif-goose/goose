@@ -491,7 +491,14 @@ fn format_messages_with_options(
                     }
                 }
                 MessageContentBlock::Image(image) => {
-                    content.push(convert_image(image, &ImageFormat::Anthropic));
+                    if message.role != Role::User {
+                        content.push(json!({
+                            TYPE_FIELD: TEXT_TYPE,
+                            TEXT_TYPE: "[Image content removed - not supported in assistant messages]"
+                        }));
+                    } else {
+                        content.push(convert_image(image, &ImageFormat::Anthropic));
+                    }
                 }
                 MessageContentBlock::Document(document) => {
                     if message.role != Role::User {
@@ -3594,5 +3601,22 @@ mod tests {
             let request_messages = req["messages"].as_array().unwrap();
             assert_eq!(breakpoints(request_messages), vec![(0, 1)]);
         }
+    }
+
+    #[test]
+    fn assistant_image_serializes_as_text_placeholder() {
+        let messages = vec![Message::assistant()
+            .with_text("Here is what I saw.")
+            .with_content(MessageContent::image("a+/=", "image/png"))];
+
+        let spec = format_messages(&messages);
+        assert_eq!(spec[0]["role"], "assistant");
+        let content = spec[0]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[1]["type"], "text");
+        assert!(content[1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("not supported in assistant messages"));
     }
 }
