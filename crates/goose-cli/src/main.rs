@@ -25,6 +25,7 @@ async fn run() -> Result<()> {
     goose::model_catalog::initialize();
 
     let result = cli().await;
+    goose::subprocess::stop_extension_processes().await;
 
     #[cfg(feature = "otel")]
     if goose::otel::otlp::is_otlp_initialized() {
