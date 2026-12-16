@@ -31,6 +31,7 @@ interface PairRouteState {
   initialMessage?: UserInput;
   noAutoSubmit?: boolean;
   workingDir?: string;
+  inheritedWorkingDir?: string;
   extensionConfigs?: ExtensionConfig[];
   fromHub?: boolean;
 }
@@ -58,7 +59,7 @@ import { takeHubSubmit, View, ViewOptions } from './utils/navigationUtils';
 
 import { useNavigation } from './hooks/useNavigation';
 import { errorMessage } from './utils/conversionUtils';
-import { getEffectiveWorkingDir, getInitialWorkingDir } from './utils/workingDir';
+import { getEffectiveWorkingDir } from './utils/workingDir';
 import { usePageViewTracking } from './hooks/useAnalytics';
 import { trackErrorWithContext } from './utils/analytics';
 import { AppEvents } from './constants/events';
@@ -123,6 +124,7 @@ export const PairRouteWrapper = ({
   const initialMessage = routeState.initialMessage;
   const noAutoSubmit = routeState.noAutoSubmit;
   const requestedWorkingDir = routeState.workingDir;
+  const inheritedWorkingDir = routeState.inheritedWorkingDir;
   const fromHub = routeState.fromHub === true;
   const isPendingSession =
     !resumeSessionId && Boolean(initialMessage || recipeDeeplinkFromConfig || recipeIdFromConfig);
@@ -147,7 +149,9 @@ export const PairRouteWrapper = ({
     (async () => {
       const stale = () => requestGenerationRef.current !== generation;
       try {
-        const sessionWorkingDir = await getEffectiveWorkingDir(requestedWorkingDir);
+        const sessionWorkingDir = await getEffectiveWorkingDir(
+          requestedWorkingDir ?? inheritedWorkingDir
+        );
         if (stale()) return;
 
         const sessionOptions =
@@ -161,7 +165,13 @@ export const PairRouteWrapper = ({
           scheduledJobId,
           ...sessionOptions,
         });
-        if (stale()) return;
+        if (stale()) {
+          // session/new cannot be cancelled. A leave or a newer generation must not
+          // keep the backend session, including recipe sessions the startup phantom
+          // sweep skips.
+          void acpDeleteSession(newSession.id).catch(() => {});
+          return;
+        }
 
         if (fromHub && draftRef && draftRef.current === draftAtSubmit) {
           draftRef.current = '';
@@ -230,6 +240,7 @@ export const PairRouteWrapper = ({
     setSearchParams,
     extensionsList,
     requestedWorkingDir,
+    inheritedWorkingDir,
     draftRef,
   ]);
 

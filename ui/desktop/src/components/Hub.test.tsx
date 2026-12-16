@@ -8,6 +8,8 @@ import Hub from './Hub';
 import { peekHubSubmit } from '../utils/navigationUtils';
 import { IntlTestWrapper } from '../i18n/test-utils';
 import { createSession } from '../sessions';
+import type { Session } from '../types/session';
+import { acpDeleteSession } from '../acp/sessions';
 import { UserInput } from '../types/message';
 import { acpGetLiveVoiceAvailability } from '../acp/liveVoice';
 import { subscribeToAcpRecovery } from '../acp/acpConnection';
@@ -51,6 +53,10 @@ vi.mock('./ConfigContext', () => ({
 }));
 
 vi.mock('../sessions', () => ({ createSession: vi.fn() }));
+
+vi.mock('../acp/sessions', () => ({
+  acpDeleteSession: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock('../utils/workingDir', () => ({
   getInitialWorkingDir: () => '/tmp/goose',
@@ -127,6 +133,7 @@ describe('Hub', () => {
               disableAnimation: true,
               fromHub: true,
               initialMessage: { msg: DRAFT, images: [] },
+              inheritedWorkingDir: '/projects/website',
             }
       );
     }
@@ -232,6 +239,61 @@ describe('Hub', () => {
       initialMessage: { msg: '', images: [image] },
       workingDir: '/projects/payments',
     });
+  });
+
+  it('starts one Live voice session and ignores a second click or a text submit', async () => {
+    let resolveSession: (session: Session) => void = () => {};
+    vi.mocked(createSession).mockImplementation(
+      () =>
+        new Promise<Session>((resolve) => {
+          resolveSession = resolve;
+        })
+    );
+    const setView = vi.fn();
+    renderHub({ current: '' }, setView);
+
+    await act(async () => {
+      void captured.chatInput?.liveVoice?.start();
+      void captured.chatInput?.liveVoice?.start();
+    });
+    await submit();
+
+    expect(createSession).toHaveBeenCalledTimes(1);
+    expect(setView).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveSession({ id: 'voice-1' } as Session);
+    });
+    expect(setView).toHaveBeenCalledTimes(1);
+    expect(setView).toHaveBeenCalledWith('pair', {
+      disableAnimation: true,
+      resumeSessionId: 'voice-1',
+      startLiveVoice: true,
+    });
+  });
+
+  it('does not navigate after Live voice creation if Hub unmounts', async () => {
+    let resolveSession: (session: Session) => void = () => {};
+    vi.mocked(createSession).mockImplementation(
+      () =>
+        new Promise<Session>((resolve) => {
+          resolveSession = resolve;
+        })
+    );
+    const setView = vi.fn();
+    const view = renderHub({ current: '' }, setView);
+
+    await act(async () => {
+      void captured.chatInput?.liveVoice?.start();
+    });
+    await waitFor(() => expect(createSession).toHaveBeenCalled());
+    view.unmount();
+    await act(async () => {
+      resolveSession({ id: 'voice-late' } as Session);
+    });
+
+    expect(setView).not.toHaveBeenCalled();
+    expect(acpDeleteSession).toHaveBeenCalledWith('voice-late');
   });
 
   it('leaves the draft for Pair to clear after the chat starts', async () => {

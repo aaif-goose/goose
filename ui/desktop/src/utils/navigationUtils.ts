@@ -34,6 +34,8 @@ export type ViewOptions = {
   startLiveVoice?: boolean;
   pendingScheduleDeepLink?: string;
   workingDir?: string;
+  /** Folder Hub was showing but the user did not pick. Pair re-resolves it before session/new. */
+  inheritedWorkingDir?: string;
   extensionConfigs?: ExtensionConfig[];
   /** Set when this /pair navigation came from a Hub submit, so Pair may clear that draft. */
   fromHub?: boolean;
@@ -44,6 +46,7 @@ export type HubSubmitSnapshot = {
   text: string;
   images: UserInput['images'];
   workingDir?: string;
+  inheritedWorkingDir?: string;
   extensionDraft?: NextChatExtensionDraft | null;
 };
 

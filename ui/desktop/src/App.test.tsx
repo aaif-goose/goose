@@ -12,6 +12,7 @@ import { IntlTestWrapper } from './i18n/test-utils';
 import { FeaturesProvider } from './contexts/FeaturesContext';
 import { reconnectAcpAfterSystemResume } from './acp/acpConnection';
 import { createSession } from './sessions';
+import { acpDeleteSession } from './acp/sessions';
 import { RecipeParameterScopesUnsupportedError } from './acp/errors';
 import { getEffectiveWorkingDir } from './utils/workingDir';
 import { acpChatSessionActions, acpChatSessionStore } from './acp/chatSessionStore';
@@ -477,6 +478,7 @@ describe('App Component - Brand New State', () => {
     expect(createSession).toHaveBeenCalledWith('/projects/website', {
       recipeDeeplink: null,
       recipeId: null,
+      scheduledJobId: null,
       allExtensions: configuredExtensions,
     });
 
@@ -508,6 +510,7 @@ describe('App Component - Brand New State', () => {
     expect(createSession).toHaveBeenCalledWith('/resolved/dir', {
       recipeDeeplink: null,
       recipeId: null,
+      scheduledJobId: null,
       extensionConfigs: [],
     });
   });
@@ -547,6 +550,24 @@ describe('App Component - Brand New State', () => {
     await waitFor(() => expect(createSession).toHaveBeenCalled());
     expect(getEffectiveWorkingDir).toHaveBeenCalledWith(undefined);
     expect(createSession).toHaveBeenCalledWith('/resolved/dir', expect.any(Object));
+  });
+
+  it('re-resolves a folder inherited from the previous chat', async () => {
+    mockLocation.state = {
+      initialMessage: { msg: 'hello', images: [] },
+      inheritedWorkingDir: '/projects/website',
+      fromHub: true,
+    };
+    vi.mocked(getEffectiveWorkingDir).mockResolvedValue('/projects/website');
+    vi.mocked(createSession).mockResolvedValue({ id: 'session-1' } as Session);
+
+    render(<PairRouteWrapper activeSessions={[]} setActiveSessions={vi.fn()} />, {
+      wrapper: AppInnerTestWrapper,
+    });
+
+    await waitFor(() => expect(createSession).toHaveBeenCalled());
+    expect(getEffectiveWorkingDir).toHaveBeenCalledWith('/projects/website');
+    expect(createSession).toHaveBeenCalledWith('/projects/website', expect.any(Object));
   });
 
   it('re-resolves an inherited directory instead of treating it as final', async () => {
@@ -609,10 +630,9 @@ describe('App Component - Brand New State', () => {
     );
     const created = vi.fn();
     window.addEventListener('session-created', created);
-    const view = render(
-      <PairRouteWrapper activeSessions={[]} setActiveSessions={vi.fn()} />,
-      { wrapper: AppInnerTestWrapper }
-    );
+    const view = render(<PairRouteWrapper activeSessions={[]} setActiveSessions={vi.fn()} />, {
+      wrapper: AppInnerTestWrapper,
+    });
 
     view.unmount();
     render(<PairRouteWrapper activeSessions={[]} setActiveSessions={vi.fn()} />, {
@@ -671,6 +691,33 @@ describe('App Component - Brand New State', () => {
     expect(created).not.toHaveBeenCalled();
     expect(mockSetSearchParams).not.toHaveBeenCalled();
     window.removeEventListener('session-created', created);
+  });
+
+  it('deletes a session that finishes after leaving /pair', async () => {
+    mockLocation.state = {
+      initialMessage: { msg: 'hello', images: [] },
+      workingDir: '/projects/website',
+    };
+    let resolveSession: (session: Session) => void = () => {};
+    vi.mocked(createSession).mockImplementation(
+      () =>
+        new Promise<Session>((resolve) => {
+          resolveSession = resolve;
+        })
+    );
+    const { unmount } = render(
+      <PairRouteWrapper activeSessions={[]} setActiveSessions={vi.fn()} />,
+      { wrapper: AppInnerTestWrapper }
+    );
+
+    await waitFor(() => expect(createSession).toHaveBeenCalled());
+    unmount();
+    await act(async () => {
+      resolveSession({ id: 'orphan-session' } as Session);
+    });
+
+    expect(acpDeleteSession).toHaveBeenCalledWith('orphan-session');
+    expect(mockSetSearchParams).not.toHaveBeenCalled();
   });
 
   it('should seed recipe sessions with the recipe prompt when no initial message is provided', () => {

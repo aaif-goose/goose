@@ -18,6 +18,8 @@ import { rememberHubSubmit, takeHubSubmit, View, ViewOptions } from '../utils/na
 import { useConfig } from './ConfigContext';
 import { getEffectiveWorkingDir, getInitialWorkingDir } from '../utils/workingDir';
 import { createSession } from '../sessions';
+import { acpDeleteSession } from '../acp/sessions';
+import LoadingGoose from './LoadingGoose';
 import { UserInput } from '../types/message';
 import {
   createNextChatExtensionDraft,
@@ -60,13 +62,17 @@ export default function Hub({
 }) {
   const intl = useIntl();
   const { state } = useLocation();
-  const initialWorkingDir = (state as { workingDir?: string } | null)?.workingDir;
+  const locationWorkingDir = (state as { workingDir?: string } | null)?.workingDir;
   const { extensionsList } = useConfig();
   const pendingSubmit = takeHubSubmit(draftRef);
+  const inheritedWorkingDir = pendingSubmit?.inheritedWorkingDir ?? locationWorkingDir;
   const [workingDir, setWorkingDir] = useState(
-    pendingSubmit?.workingDir ?? initialWorkingDir ?? getInitialWorkingDir()
+    pendingSubmit?.workingDir ?? inheritedWorkingDir ?? getInitialWorkingDir()
   );
   const userSelectedWorkingDirRef = useRef(pendingSubmit?.workingDir !== undefined);
+  const creatingVoiceRef = useRef(false);
+  const voiceGenerationRef = useRef(0);
+  const [isCreatingVoice, setIsCreatingVoice] = useState(false);
   const [liveVoiceAvailability, setLiveVoiceAvailability] =
     useState<LiveVoiceAvailabilityResponse_unstable | null>(null);
   const [nextChatExtensionDraft, setNextChatExtensionDraft] =
@@ -78,13 +84,19 @@ export default function Hub({
   // creation, so a configured remote directory may have changed since then.
   useEffect(() => {
     let active = true;
-    void getEffectiveWorkingDir(initialWorkingDir).then((dir) => {
+    void getEffectiveWorkingDir(inheritedWorkingDir).then((dir) => {
       if (active && !userSelectedWorkingDirRef.current) setWorkingDir(dir);
     });
     return () => {
       active = false;
     };
-  }, [initialWorkingDir]);
+  }, [inheritedWorkingDir]);
+
+  useEffect(() => {
+    return () => {
+      voiceGenerationRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     let requestGeneration = 0;
@@ -144,16 +156,22 @@ export default function Hub({
   }, []);
 
   const handleSubmit = (input: UserInput) => {
+    if (creatingVoiceRef.current) return;
     const { msg: userMessage, images } = input;
     if (!(images.length > 0 || userMessage.trim())) return;
 
     // ChatInput only clears this draft when sessionId !== null, so the text
     // stays put until Pair clears it after session/new succeeds. Images and
     // Hub options are not in that string; Pair puts them back if creation fails.
+    const explicitWorkingDir = userSelectedWorkingDirRef.current ? workingDir : undefined;
     rememberHubSubmit(draftRef, {
       text: userMessage,
       images,
-      workingDir: userSelectedWorkingDirRef.current ? workingDir : undefined,
+      ...(explicitWorkingDir
+        ? { workingDir: explicitWorkingDir }
+        : inheritedWorkingDir
+          ? { inheritedWorkingDir }
+          : {}),
       extensionDraft: nextChatExtensionDraft,
     });
     const sessionOptions = nextChatExtensionDraft
@@ -164,9 +182,13 @@ export default function Hub({
       disableAnimation: true,
       fromHub: true,
       initialMessage: { msg: userMessage, images },
-      // Only an explicit pick is final. Pair re-resolves an automatic directory,
-      // including one inherited from the previous chat, against the backend.
-      ...(userSelectedWorkingDirRef.current ? { workingDir } : {}),
+      // An explicit pick is the directory to use. An inherited folder is not
+      // final: Pair still re-resolves it against the backend.
+      ...(explicitWorkingDir
+        ? { workingDir: explicitWorkingDir }
+        : inheritedWorkingDir
+          ? { inheritedWorkingDir }
+          : {}),
       ...sessionOptions,
     });
   };
@@ -176,16 +198,26 @@ export default function Hub({
       setView('pair', { resumeSessionId: liveVoice.activeSessionId });
       return;
     }
+    if (creatingVoiceRef.current) return;
 
+    creatingVoiceRef.current = true;
+    setIsCreatingVoice(true);
+    const generation = ++voiceGenerationRef.current;
     const sessionOptions = nextChatExtensionDraft
       ? { extensionConfigs: selectNextChatExtensions(extensionsList, nextChatExtensionDraft) }
       : { allExtensions: extensionsList };
-    const dir = userSelectedWorkingDirRef.current
-      ? workingDir
-      : await getEffectiveWorkingDir(initialWorkingDir);
 
     try {
+      const dir = userSelectedWorkingDirRef.current
+        ? workingDir
+        : await getEffectiveWorkingDir(inheritedWorkingDir);
+      if (generation !== voiceGenerationRef.current) return;
+
       const session = await createSession(dir, sessionOptions);
+      if (generation !== voiceGenerationRef.current) {
+        void acpDeleteSession(session.id).catch(() => {});
+        return;
+      }
       setNextChatExtensionDraft(null);
       window.dispatchEvent(new CustomEvent(AppEvents.SESSION_CREATED));
       window.dispatchEvent(
@@ -199,8 +231,14 @@ export default function Hub({
         startLiveVoice: true,
       });
     } catch (error) {
+      if (generation !== voiceGenerationRef.current) return;
       console.error('Failed to create session:', error);
       toastError({ title: "Couldn't start chat", msg: formatAcpError(error) });
+    } finally {
+      if (generation === voiceGenerationRef.current) {
+        creatingVoiceRef.current = false;
+        setIsCreatingVoice(false);
+      }
     }
   };
 
@@ -222,7 +260,7 @@ export default function Hub({
             sessionId={null}
             draftRef={draftRef}
             handleSubmit={handleSubmit}
-            chatState={ChatState.Idle}
+            chatState={isCreatingVoice ? ChatState.LoadingConversation : ChatState.Idle}
             hasActiveRun={false}
             onStop={() => {}}
             initialValue=""
@@ -241,7 +279,7 @@ export default function Hub({
             nextChatExtensionDraft={draftForMenu}
             onNextChatExtensionDraftChange={handleNextChatExtensionDraftChange}
             liveVoice={{
-              availability: liveVoiceAvailability,
+              availability: isCreatingVoice ? null : liveVoiceAvailability,
               phase: 'idle',
               muted: false,
               activeInAnotherSession: liveVoice.activeSessionId !== null,
@@ -253,6 +291,11 @@ export default function Hub({
         </ChatInputCard>
       </div>
 
+      {isCreatingVoice && (
+        <div className="absolute bottom-4 left-4 z-20 pointer-events-none">
+          <LoadingGoose chatState={ChatState.LoadingConversation} />
+        </div>
+      )}
     </div>
   );
 }
