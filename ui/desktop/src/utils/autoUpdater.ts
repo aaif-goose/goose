@@ -34,6 +34,13 @@ let githubUpdateInfo: {
   downloadPath?: string;
 } = {};
 
+// Each update check replaces githubUpdateInfo, so a Restart-now notification keeps the archive it
+// announced rather than reading whatever the latest check left behind.
+interface DownloadedGithubUpdate {
+  version: string;
+  downloadPath: string;
+}
+
 // Both the settings button and the Restart-now notification can start an install. A second swap
 // script racing the first would move the freshly installed app aside, so later callers wait on the
 // install already under way and receive its outcome instead of starting another.
@@ -253,7 +260,11 @@ export function registerUpdateIpcHandlers() {
           githubUpdateInfo.downloadPath = result.downloadPath;
           trackUpdateDownloadCompleted(true, githubUpdateInfo.latestVersion, 'github-fallback');
           sendStatusToWindow('update-downloaded', { version: githubUpdateInfo.latestVersion });
-          showRestartNotification(githubUpdateInfo.latestVersion, restartIntoGithubUpdate);
+          const downloaded = {
+            version: githubUpdateInfo.latestVersion,
+            downloadPath: result.downloadPath,
+          };
+          showRestartNotification(downloaded.version, () => restartIntoGithubUpdate(downloaded));
           return { success: true, error: null };
         } else {
           const errorMsg = result.error || 'Download failed';
@@ -287,7 +298,11 @@ export function registerUpdateIpcHandlers() {
   ipcMain.handle('install-update', async () => {
     try {
       if (isUsingGitHubFallback) {
-        await installGithubUpdate();
+        const { latestVersion, downloadPath } = githubUpdateInfo;
+        if (!downloadPath) {
+          throw new Error('Update file path not found. Please download the update first.');
+        }
+        await installGithubUpdate({ version: latestVersion || 'unknown', downloadPath });
       } else {
         // Use electron-updater's built-in install
         trackUpdateInstallInitiated(
@@ -646,6 +661,8 @@ export function setupAutoUpdater() {
 }
 
 function showRestartNotification(version: string, restart: () => void) {
+  // An older notification would install the archive it was shown for, so only the newest stays.
+  restartNotification?.close();
   restartNotification = new Notification({
     title: 'Update Ready',
     body: `Version ${version} has been downloaded. Click to restart Goose now and install it.`,
@@ -654,8 +671,8 @@ function showRestartNotification(version: string, restart: () => void) {
   restartNotification.show();
 }
 
-function restartIntoGithubUpdate() {
-  installGithubUpdate().catch((error) => {
+function restartIntoGithubUpdate(update: DownloadedGithubUpdate) {
+  installGithubUpdate(update).catch((error) => {
     log.error('Error installing update from notification:', error);
     // The settings page shows install errors inline, but a notification click has nowhere else
     // to report one. A permission failure has already been announced by its own notification.
@@ -680,9 +697,9 @@ async function reportFailedGithubInstall() {
   }).show();
 }
 
-function installGithubUpdate(): Promise<void> {
+function installGithubUpdate(update: DownloadedGithubUpdate): Promise<void> {
   if (!githubInstall) {
-    githubInstall = runGithubInstall().catch((error) => {
+    githubInstall = runGithubInstall(update).catch((error) => {
       githubInstall = null;
       throw error;
     });
@@ -690,13 +707,8 @@ function installGithubUpdate(): Promise<void> {
   return githubInstall;
 }
 
-async function runGithubInstall(): Promise<void> {
-  log.info('Installing update from GitHub fallback...');
-
-  const downloadPath = githubUpdateInfo.downloadPath;
-  if (!downloadPath) {
-    throw new Error('Update file path not found. Please download the update first.');
-  }
+async function runGithubInstall({ version, downloadPath }: DownloadedGithubUpdate): Promise<void> {
+  log.info(`Installing update ${version} from GitHub fallback...`);
 
   try {
     await fs.access(downloadPath);
@@ -704,11 +716,7 @@ async function runGithubInstall(): Promise<void> {
     throw new Error('Update file not found. Please download the update first.');
   }
 
-  trackUpdateInstallInitiated(
-    githubUpdateInfo.latestVersion || 'unknown',
-    'github-fallback',
-    'auto_swap_and_relaunch'
-  );
+  trackUpdateInstallInitiated(version, 'github-fallback', 'auto_swap_and_relaunch');
 
   const result = await githubUpdater.installUpdate(downloadPath);
   if (!result.success) {
@@ -761,10 +769,11 @@ async function githubAutoDownload(
     );
 
     if (downloadResult.success && downloadResult.downloadPath) {
-      githubUpdateInfo.downloadPath = downloadResult.downloadPath;
+      const downloaded = { version: latestVersion, downloadPath: downloadResult.downloadPath };
+      githubUpdateInfo.downloadPath = downloaded.downloadPath;
       trackUpdateDownloadCompleted(true, latestVersion, 'github-fallback');
       sendStatusToWindow('update-downloaded', { version: latestVersion });
-      showRestartNotification(latestVersion, restartIntoGithubUpdate);
+      showRestartNotification(latestVersion, () => restartIntoGithubUpdate(downloaded));
     } else {
       trackUpdateDownloadCompleted(false, latestVersion, 'github-fallback', downloadResult.error);
       log.error(

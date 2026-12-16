@@ -7,10 +7,12 @@ type InstallResult = { success: boolean; needsPermission: boolean; error?: strin
 
 const mocks = vi.hoisted(() => {
   const handlers = new Map<string, (event: unknown) => Promise<unknown>>();
-  const notifications: Array<{ title: string; emit: (event: string) => void }> = [];
+  const notifications: Array<{ title: string; closed: boolean; emit: (event: string) => void }> =
+    [];
 
   class FakeNotification {
     readonly title: string;
+    closed = false;
     private readonly listeners = new Map<string, () => void>();
 
     constructor(options: { title: string }) {
@@ -24,6 +26,10 @@ const mocks = vi.hoisted(() => {
     }
 
     show() {}
+
+    close() {
+      this.closed = true;
+    }
 
     emit(event: string) {
       this.listeners.get(event)?.();
@@ -98,11 +104,14 @@ vi.mock('./logger', () => ({
 
 vi.mock('./recentDirs', () => ({ loadRecentDirs: () => [] }));
 
-import { registerUpdateIpcHandlers } from './autoUpdater';
-
 let workspace = '';
 
+// The updater keeps its state in module variables, so each test loads a fresh copy.
 beforeEach(async () => {
+  vi.resetModules();
+  mocks.notifications.length = 0;
+  mocks.installUpdate.mockReset();
+  mocks.quit.mockReset();
   workspace = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'goose-autoupdater-'));
   mocks.downloadPath.value = path.join(workspace, 'Goose-2.0.0.zip');
   await fs.writeFile(mocks.downloadPath.value, 'zip');
@@ -122,6 +131,7 @@ function handler(channel: string) {
 
 describe('GitHub fallback install', () => {
   it('gives every caller the outcome of the install already under way', async () => {
+    const { registerUpdateIpcHandlers } = await import('./autoUpdater');
     registerUpdateIpcHandlers();
     await handler('check-for-updates')({});
     const restartNotification = mocks.notifications.find(({ title }) => title === 'Update Ready');
@@ -155,5 +165,36 @@ describe('GitHub fallback install', () => {
     await expect(handler('install-update')({})).resolves.toEqual({ success: true, error: null });
     expect(mocks.installUpdate).toHaveBeenCalledTimes(2);
     await vi.waitFor(() => expect(mocks.quit).toHaveBeenCalledTimes(1));
+  });
+
+  it('installs the archive a Restart notification announced after a later check', async () => {
+    const { registerUpdateIpcHandlers, setAutoDownloadDisabled } = await import('./autoUpdater');
+    setAutoDownloadDisabled(true);
+    registerUpdateIpcHandlers();
+    await handler('check-for-updates')({});
+    await expect(handler('download-update')({})).resolves.toEqual({ success: true, error: null });
+    const restartNotification = mocks.notifications.find(({ title }) => title === 'Update Ready');
+    expect(restartNotification).toBeDefined();
+
+    await handler('check-for-updates')({});
+    mocks.installUpdate.mockResolvedValueOnce({ success: true, needsPermission: false });
+    restartNotification!.emit('click');
+
+    await vi.waitFor(() => expect(mocks.quit).toHaveBeenCalledTimes(1));
+    expect(mocks.installUpdate).toHaveBeenCalledWith(mocks.downloadPath.value);
+    expect(mocks.notifications.map(({ title }) => title)).not.toContain('Update failed');
+  });
+
+  it('closes an older Restart notification when a newer download is ready', async () => {
+    const { registerUpdateIpcHandlers, setAutoDownloadDisabled } = await import('./autoUpdater');
+    setAutoDownloadDisabled(true);
+    registerUpdateIpcHandlers();
+    await handler('check-for-updates')({});
+    await handler('download-update')({});
+    await handler('download-update')({});
+
+    const [older, newer] = mocks.notifications.filter(({ title }) => title === 'Update Ready');
+    expect(older.closed).toBe(true);
+    expect(newer.closed).toBe(false);
   });
 });
