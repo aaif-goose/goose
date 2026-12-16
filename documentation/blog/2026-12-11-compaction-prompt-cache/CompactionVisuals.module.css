@@ -183,6 +183,21 @@
   background: var(--c-accent-soft);
 }
 
+.tableWrap code {
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border: 0;
+  background: var(--c-surface-2);
+}
+
+.tableWrap tr.highlightRow code {
+  background: rgba(109, 74, 255, 0.14);
+}
+
+[data-theme='dark'] .tableWrap tr.highlightRow code {
+  background: rgba(179, 146, 255, 0.2);
+}
+
 .patternCell {
   white-space: nowrap;
 }

@@ -11,6 +11,7 @@ import {
   PrefixWireDiagram,
   StatStrip,
   HarnessTable,
+  StrategyTable,
   OiKitCallout,
 } from './CompactionVisuals';
 
@@ -38,5 +39,19 @@ Across 23 real compaction calls from my own sessions on `gemini-4-neon` (8 befor
 We checked ten other open-source coding agents alongside goose; eight of the ten break the prompt cache by default.
 
 <HarnessTable />
+
+## Picking a compaction strategy in `oi-kit`
+
+Same-prefix compaction isn't always the only algorithm you want.
+If you offload summarization to a cheaper separate model, there is no shared cache to preserve.
+If a request has already overflowed the context window (`ContextLengthExceeded`), the live prefix no longer fits at all.
+And for a thin wrapper around a single provider, you may not want a full agent loop managing thresholds.
+
+Because context management in `oi-kit` is pluggable instead of hardcoded into the loop, you pick the strategy that fits.
+
+<StrategyTable />
+
+In `oi-kit-agent`, `CompactionOperation` defaults to `CompactionMode::InBand` and falls back to `Standalone` on overflow or an unusable reply.
+And because it's just an `Operation` in the unrolled agent loop, you can swap it out, stack additional context-management steps (like summarizing old tool call pairs before full compaction), or omit it altogether when a provider manages its own context.
 
 <OiKitCallout />

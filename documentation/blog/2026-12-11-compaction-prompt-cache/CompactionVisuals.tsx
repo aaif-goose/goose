@@ -336,6 +336,67 @@ export function HarnessTable(): React.ReactElement {
   );
 }
 
+export function StrategyTable(): React.ReactElement {
+  return (
+    <div className={`${styles.scope} ${styles.tableWrap}`}>
+      <table>
+        <thead>
+          <tr>
+            <th>Strategy</th>
+            <th>Best for</th>
+            <th>Cache</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr className={styles.highlightRow}>
+            <td className={styles.patternCell}>
+              <strong>In-band (same-prefix)</strong>
+              <div className={styles.patternSub}>
+                <code>CompactionMode::InBand</code>
+              </div>
+            </td>
+            <td>
+              Default for frontier coding agents; compacts proactively on the live prefix before hitting the limit
+            </td>
+            <td>
+              <span className={`${styles.badge} ${styles.badgeYes}`}>Yes</span>
+            </td>
+          </tr>
+          <tr>
+            <td className={styles.patternCell}>
+              <strong>Standalone (fresh-prompt)</strong>
+              <div className={styles.patternSub}>
+                <code>CompactionMode::Standalone</code> / <code>summarize</code>
+              </div>
+            </td>
+            <td>
+              Separate cheaper summarizer models, overflow recovery, or fallback when an in-band reply is unusable
+            </td>
+            <td>
+              <span className={`${styles.badge} ${styles.badgeNo}`}>No</span>
+            </td>
+          </tr>
+          <tr>
+            <td className={styles.patternCell}>
+              <strong>Reactive provider wrapper</strong>
+              <div className={styles.patternSub}>
+                <code>CompactingProvider</code>
+              </div>
+            </td>
+            <td>
+              Simple apps without an agent loop; intercepts <code>ContextLengthExceeded</code>, compacts, and retries
+              once
+            </td>
+            <td>
+              <span className={`${styles.badge} ${styles.badgeNo}`}>No</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function OiKitCallout(): React.ReactElement {
   return (
     <div className={`${styles.scope} ${styles.ctaBox}`}>
@@ -343,9 +404,9 @@ export function OiKitCallout(): React.ReactElement {
         Build with <code>oi-kit</code>
       </div>
       <p>
-        Same-prefix compaction is the kind of detail that&apos;s easy to miss when rolling an agent loop from scratch.
-        Build on <code>oi-kit</code> - the same Rust runtime powering goose - and you get it out of the box alongside
-        providers, tools, and the unrolled agent loop.
+        Context management is easier to evolve when it&apos;s a swappable step instead of hardcoded into your loop.
+        Build on <code>oi-kit</code> - the same Rust runtime powering goose - to pick the compaction strategy that fits
+        your agent, or plug in your own <code>Operation</code> alongside providers and tools.
       </p>
       <div className={styles.ctaLinks}>
         <Link className={styles.ctaPrimary} to="/docs/oi-kit/hello-world">
