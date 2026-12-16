@@ -73,6 +73,7 @@ struct SkillClient {
     as_blob: bool,
     listing_description: Option<&'static str>,
     pages_forever: bool,
+    lists_nothing: bool,
     list_gate: Option<Arc<Barrier>>,
     list_calls: Arc<AtomicUsize>,
     reads: Arc<AtomicUsize>,
@@ -91,6 +92,7 @@ impl SkillClient {
             as_blob: false,
             listing_description: None,
             pages_forever: false,
+            lists_nothing: false,
             list_gate: None,
             list_calls: Arc::new(AtomicUsize::new(0)),
             reads: Arc::new(AtomicUsize::new(0)),
@@ -119,6 +121,12 @@ impl SkillClient {
     /// `skills/list` advertises another description than `skills/get`.
     fn listing_description(mut self, description: &'static str) -> Self {
         self.listing_description = Some(description);
+        self
+    }
+
+    /// Lists no skills, while still serving any it is asked for by URI.
+    fn listing_nothing(mut self) -> Self {
+        self.lists_nothing = true;
         self
     }
 
@@ -183,7 +191,7 @@ impl McpClientTrait for SkillClient {
         Ok(ListSkillsResult {
             result_type: Some(ResultType::COMPLETE),
             ttl_ms: Some(300_000),
-            skills: if self.pages_forever {
+            skills: if self.pages_forever || self.lists_nothing {
                 Vec::new()
             } else {
                 vec![self.manifest(SKILL_URI, description)]
@@ -634,6 +642,34 @@ async fn file_links_keep_working_after_a_name_collision_renames_the_skill() {
 
     assert!(!is_error, "{text}");
     assert!(text.contains(NOTES));
+}
+
+#[tokio::test]
+async fn same_named_skills_loaded_by_uri_in_one_batch_get_distinct_names() {
+    let operation = operation(SkillClient::new().listing_nothing());
+
+    let response = step(
+        &operation,
+        &conversation([batch(&[
+            load("first", "acme::skill://one/billing/SKILL.md"),
+            load("second", "acme::skill://two/billing/SKILL.md"),
+        ])]),
+    )
+    .await;
+
+    let texts: Vec<String> = responses(&response)
+        .into_iter()
+        .map(|(_, is_error, text)| {
+            assert!(!is_error, "{text}");
+            text
+        })
+        .collect();
+    assert!(texts[0].contains("load_skill(name: \\\"acme::billing/notes.md\\\")"));
+    assert!(
+        texts[1].contains("load_skill(name: \\\"acme::skill://two/billing/SKILL.md/notes.md\\\")"),
+        "{}",
+        texts[1]
+    );
 }
 
 #[tokio::test]

@@ -281,7 +281,7 @@ where
     {
         let lease = self.lease(session).await;
         let mut active = activations(conversation);
-        let catalog = self.catalog(session, lease.as_ref(), &active).await?;
+        let mut catalog = self.catalog(session, lease.as_ref(), &active).await?;
         let mut response = Message::user();
         let mut activated = Vec::new();
         for (request, params) in pending {
@@ -292,6 +292,9 @@ where
             let result = match loaded {
                 Ok((content, activation)) => {
                     if let Some(activation) = activation {
+                        // Later loads in the batch are named against this one,
+                        // so two skills never publish the same file links.
+                        catalog.push(source_entry(&activation.skill, &activation.published_name));
                         active.push(activation.clone());
                         activated.push(activation);
                     }
