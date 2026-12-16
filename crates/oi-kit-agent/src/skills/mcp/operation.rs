@@ -444,18 +444,18 @@ where
             .filter_map(|request| mcp_load_name(request))
             .filter(|name| !reads_active_file(name))
             .collect();
+        // `run` loads a name that is itself a skill URI as that skill, so only
+        // a name that cannot be one reads the files of a load in its batch.
+        let reads_file_of = |name: &str, loads: &[String]| {
+            direct_skill_reference(name).is_none()
+                && loads.iter().any(|load| names_file_of(name, load).is_some())
+        };
         let loads: Vec<String> = candidates
             .iter()
-            .filter(|name| {
-                !candidates
-                    .iter()
-                    .any(|other| names_file_of(name, other).is_some())
-            })
+            .filter(|name| !reads_file_of(name, &candidates))
             .cloned()
             .collect();
-        let reads_loaded_file = |name: &str| {
-            reads_active_file(name) || loads.iter().any(|load| names_file_of(name, load).is_some())
-        };
+        let reads_loaded_file = |name: &str| reads_active_file(name) || reads_file_of(name, &loads);
         let acting = !active.is_empty() || !loads.is_empty();
         Ok(requests
             .iter()

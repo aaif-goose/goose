@@ -671,6 +671,22 @@ async fn calls_in_the_same_batch_as_a_load_are_gated() {
 }
 
 #[tokio::test]
+async fn loads_whose_uris_share_a_prefix_each_need_approval() {
+    let operation = operation(SkillClient::new());
+
+    let gated = gate(
+        &operation,
+        vec![batch(&[
+            load("parent", "acme::https://host/root"),
+            load("child", "acme::https://host/root/child"),
+        ])],
+    )
+    .await;
+
+    assert!(gated.iter().all(Option::is_some), "{gated:?}");
+}
+
+#[tokio::test]
 async fn an_active_skill_gates_calls_and_further_loads_after_a_reload() {
     let (messages, _) = loaded(
         &operation(SkillClient::new()),
