@@ -1421,14 +1421,14 @@
   "imagePreview.altText": {
     "defaultMessage": "goose 圖片"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "按一下以收合"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "按一下以展開"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "無法載入圖片"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "圖片檢視器"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "取消"

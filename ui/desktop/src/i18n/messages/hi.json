@@ -1421,14 +1421,14 @@
   "imagePreview.altText": {
     "defaultMessage": "goose छवि"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "संक्षिप्त करने के लिए क्लिक करें"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "विस्तार करने के लिए क्लिक करें"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "छवि लोड करने में असमर्थ"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "छवि व्यूअर"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "रद्द करें"

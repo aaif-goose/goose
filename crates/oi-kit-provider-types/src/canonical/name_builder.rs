@@ -476,16 +476,6 @@ mod tests {
             Some("azure/phi-4".to_string())
         );
 
-        // === OpenAI O-series ===
-        assert_eq!(
-            map_to_canonical_model("databricks", "kgoose-o3", &r),
-            Some("openai/o3".to_string())
-        );
-        assert_eq!(
-            map_to_canonical_model("databricks", "headless-goose-o3-pro", &r),
-            Some("openai/o3-pro".to_string())
-        );
-
         // === Google Gemini ===
         assert_eq!(
             map_to_canonical_model("databricks", "gemini-2-5-flash", &r),
@@ -613,6 +603,27 @@ mod tests {
             map_to_canonical_model("google-vertex", "claude-haiku-4-5@20251001", &r),
             Some("google-vertex/claude-haiku-4.5".to_string())
         );
+    }
+
+    #[test]
+    fn test_databricks_o_series_aliases_resolve_to_openai() {
+        let r = super::super::CanonicalModelRegistry::from_json(
+            r#"[
+                {"id": "openai/o3", "name": "o3"},
+                {"id": "openai/o3-pro", "name": "o3 Pro"}
+            ]"#,
+        )
+        .unwrap();
+
+        for (alias, id) in [
+            ("kgoose-o3", "openai/o3"),
+            ("headless-goose-o3-pro", "openai/o3-pro"),
+        ] {
+            assert_eq!(
+                map_to_canonical_model("databricks", alias, &r).as_deref(),
+                Some(id)
+            );
+        }
     }
 
     // Databricks-native open-weight ids are keyed under the meta-provider itself

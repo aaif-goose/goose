@@ -20,9 +20,11 @@ use anyhow::{anyhow, Error};
 use async_stream::try_stream;
 use chrono;
 use futures::Stream;
+use regex::Regex;
 use rmcp::model::{object, CallToolRequestParams, ContentBlock, ErrorCode, ErrorData, Role, Tool};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::OnceLock;
 
 /// Some Responses API backends emit `"content": null` on message items in
 /// `response.output_item.added` where OpenAI emits `[]`. Treat null as empty.
@@ -133,6 +135,42 @@ pub fn is_encrypted_reasoning_error(message: &str) -> bool {
 pub fn strip_reasoning_items(payload: &mut Value) {
     if let Some(input) = payload.get_mut("input").and_then(Value::as_array_mut) {
         input.retain(|item| item["type"] != "reasoning");
+    }
+}
+
+// Earlier OpenAI Responses models (e.g. gpt-5.4, gpt-5.5) reject
+// `prompt_cache_options` with HTTP 400.
+fn supports_prompt_cache_options(model_name: &str) -> bool {
+    let (clean_name, _) = extract_reasoning_effort(model_name);
+    if let Some(canonical) = crate::canonical::maybe_get_canonical_model("openai", &clean_name) {
+        if canonical.id.starts_with("openai/") && canonical.cost.cache_write.is_some() {
+            return true;
+        }
+    }
+
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"(?i)(?:^|[-/.])gpt-(?:5[.-]6|6)(?:$|[-.])").unwrap());
+    re.is_match(&clean_name)
+}
+
+pub fn apply_prompt_cache_disabled(
+    model_config: &ModelConfig,
+    capability_model_name: &str,
+    payload: &mut Value,
+) {
+    if !model_config.prompt_cache_disabled() {
+        return;
+    }
+    let Some(object) = payload.as_object_mut() else {
+        return;
+    };
+    object.remove("prompt_cache_key");
+    object.remove("prompt_cache_retention");
+    if supports_prompt_cache_options(capability_model_name) {
+        object.insert(
+            "prompt_cache_options".to_string(),
+            json!({ "mode": "explicit" }),
+        );
     }
 }
 
@@ -888,10 +926,6 @@ pub fn create_responses_request_for_model(
             .insert("reasoning".to_string(), Value::Object(reasoning));
     }
 
-    if openai_shape {
-        payload["include"] = json!(["reasoning.encrypted_content"]);
-    }
-
     if !tools.is_empty() {
         let tools_spec: Vec<Value> = tools
             .iter()
@@ -998,6 +1032,22 @@ pub fn create_responses_request_for_model(
                 continue;
             }
             object.insert(key.clone(), value.clone());
+        }
+    }
+
+    // Reasoning is replayed from its encrypted content, also when store is
+    // enabled, since requests do not reference stored items.
+    if openai_shape {
+        const ENCRYPTED_REASONING: &str = "reasoning.encrypted_content";
+        let include = payload
+            .as_object_mut()
+            .unwrap()
+            .entry("include")
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .ok_or_else(|| anyhow!("include must be an array"))?;
+        if !include.iter().any(|item| item == ENCRYPTED_REASONING) {
+            include.push(json!(ENCRYPTED_REASONING));
         }
     }
 
@@ -2795,6 +2845,28 @@ mod tests {
         let result = create_responses_request(&model_config, "", &[], &[]).unwrap();
 
         assert_eq!(result["store"], true);
+        assert_eq!(result["include"], json!(["reasoning.encrypted_content"]));
+    }
+
+    #[test]
+    fn test_request_params_include_keeps_encrypted_reasoning() {
+        let include_for = |include: Value| {
+            let mut model_config = ModelConfig::new("o3");
+            model_config.request_params = Some(std::collections::HashMap::from([(
+                "include".to_string(),
+                include,
+            )]));
+            create_responses_request(&model_config, "", &[], &[]).unwrap()["include"].clone()
+        };
+
+        assert_eq!(
+            include_for(json!(["file_search_call.results"])),
+            json!(["file_search_call.results", "reasoning.encrypted_content"])
+        );
+        assert_eq!(
+            include_for(json!(["reasoning.encrypted_content"])),
+            json!(["reasoning.encrypted_content"])
+        );
     }
 
     #[test]

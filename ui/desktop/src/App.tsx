@@ -446,24 +446,6 @@ export function AppInner() {
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const isMac = window.electron.platform === 'darwin';
-      if ((isMac ? event.metaKey : event.ctrlKey) && event.key === 'n') {
-        event.preventDefault();
-        try {
-          window.electron.createChatWindow({ dir: getInitialWorkingDir() });
-        } catch (error) {
-          console.error('Error creating new window:', error);
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, []);
-
   // Prevent default drag and drop behavior globally to avoid opening files in new windows
   // but allow our React components to handle drops in designated areas
   useEffect(() => {
