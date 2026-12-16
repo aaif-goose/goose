@@ -75,7 +75,7 @@ use rmcp::model::{
     Annotations as RmcpAnnotations, ImageContent as RmcpImageContent, Role,
     TextContent as RmcpTextContent,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
@@ -591,24 +591,51 @@ fn mcp_server_configs(
         .map_err(|message| agent_client_protocol::Error::invalid_params().data(message))
 }
 
+/// Tracks extension keys supplied by an ACP client via `mcpServers`
+/// (`session/new`, `session/load`, `session/fork`) so subsequent
+/// `session/load` and `session/fork` calls replace only the client-supplied set
+/// without disturbing built-in, recipe, plugin, or user-configured extensions.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct AcpClientMcpServersState {
+    keys: Vec<String>,
+}
+
+impl ExtensionState for AcpClientMcpServersState {
+    const EXTENSION_NAME: &'static str = "acp_client_mcp_servers";
+    const VERSION: &'static str = "v0";
+}
+
 fn add_mcp_servers(
     extensions: &mut Vec<ExtensionConfig>,
     mcp_servers: Vec<McpServer>,
-) -> Result<(), agent_client_protocol::Error> {
+) -> Result<Vec<String>, agent_client_protocol::Error> {
+    let mut keys = Vec::new();
     for extension in mcp_server_configs(mcp_servers)? {
+        let key = extension.key();
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
         push_or_replace_extension(extensions, extension);
     }
-    Ok(())
+    Ok(keys)
 }
 
 fn enabled_extensions_data(
     session: &Session,
     extensions: Vec<ExtensionConfig>,
+    client_mcp_keys: Vec<String>,
 ) -> Result<ExtensionData, agent_client_protocol::Error> {
     let mut extension_data = session.extension_data.clone();
     EnabledExtensionsState::new(extensions)
         .to_extension_data(&mut extension_data)
         .internal_err_ctx("Failed to initialize session extensions")?;
+    if !client_mcp_keys.is_empty() {
+        AcpClientMcpServersState {
+            keys: client_mcp_keys,
+        }
+        .to_extension_data(&mut extension_data)
+        .internal_err_ctx("Failed to record client MCP servers")?;
+    }
     Ok(extension_data)
 }
 
@@ -631,6 +658,7 @@ fn selected_builtin_extensions(
     extensions
 }
 
+#[cfg(test)]
 fn initial_session_extensions(
     config: &Config,
     builtin_selection: &AcpBuiltinSelection,
@@ -639,6 +667,25 @@ fn initial_session_extensions(
     goose_extensions: Option<Vec<GooseExtension>>,
     recipe_extensions: Option<&[ExtensionConfig]>,
 ) -> Result<Vec<ExtensionConfig>, agent_client_protocol::Error> {
+    initial_session_extensions_with_client_keys(
+        config,
+        builtin_selection,
+        project_root,
+        mcp_servers,
+        goose_extensions,
+        recipe_extensions,
+    )
+    .map(|(extensions, _)| extensions)
+}
+
+fn initial_session_extensions_with_client_keys(
+    config: &Config,
+    builtin_selection: &AcpBuiltinSelection,
+    project_root: &Path,
+    mcp_servers: Vec<McpServer>,
+    goose_extensions: Option<Vec<GooseExtension>>,
+    recipe_extensions: Option<&[ExtensionConfig]>,
+) -> Result<(Vec<ExtensionConfig>, Vec<String>), agent_client_protocol::Error> {
     // A selection the client sends is the whole session: an empty list starts no
     // extensions, and `[memory]` starts Memory without the default built-ins.
     if let (None, Some(goose_extensions)) = (recipe_extensions, goose_extensions) {
@@ -646,10 +693,11 @@ fn initial_session_extensions(
         for extension in extensions::goose_extensions_to_configs(goose_extensions)? {
             push_or_replace_extension(&mut selected, extension);
         }
-        return Ok(selected);
+        return Ok((selected, Vec::new()));
     }
 
     let mut extensions = selected_builtin_extensions(config, builtin_selection);
+    let mut client_mcp_keys = Vec::new();
 
     if let Some(recipe_extensions) = recipe_extensions {
         for extension in recipe_extensions {
@@ -663,10 +711,10 @@ fn initial_session_extensions(
         {
             push_or_replace_extension(&mut extensions, extension);
         }
-        add_mcp_servers(&mut extensions, mcp_servers)?;
+        client_mcp_keys = add_mcp_servers(&mut extensions, mcp_servers)?;
     }
 
-    Ok(extensions)
+    Ok((extensions, client_mcp_keys))
 }
 
 fn push_or_replace_extension(extensions: &mut Vec<ExtensionConfig>, extension: ExtensionConfig) {
@@ -1164,17 +1212,40 @@ impl AcpConnection {
             session_needs_update = true;
         }
 
-        if !mcp_servers.is_empty() {
-            let extensions = mcp_server_configs(mcp_servers)?;
-            self.services
-                .session_manager
-                .update_enabled_extensions(&session.id, |selected| {
-                    for extension in extensions {
-                        push_or_replace_extension(selected, extension);
+        let new_client_extensions = mcp_server_configs(mcp_servers)?;
+        let extensions_changed = self
+            .services
+            .session_manager
+            .update_extension_data(&session.id, |data| {
+                let previous_client_keys = AcpClientMcpServersState::from_extension_data(data)
+                    .map(|state| state.keys)
+                    .unwrap_or_default();
+                if previous_client_keys.is_empty() && new_client_extensions.is_empty() {
+                    return Ok(false);
+                }
+                let mut selected = EnabledExtensionsState::from_extension_data(data)
+                    .map(|state| state.extensions)
+                    .unwrap_or_default();
+                selected.retain(|ext| !previous_client_keys.contains(&ext.key()));
+                let mut new_client_keys = Vec::new();
+                for extension in new_client_extensions {
+                    let key = extension.key();
+                    if !new_client_keys.contains(&key) {
+                        new_client_keys.push(key);
                     }
-                })
-                .await
-                .internal_err_ctx("Failed to add the client's MCP servers")?;
+                    push_or_replace_extension(&mut selected, extension);
+                }
+                EnabledExtensionsState::check_unique_keys(&selected)?;
+                EnabledExtensionsState::new(selected).to_extension_data(data)?;
+                AcpClientMcpServersState {
+                    keys: new_client_keys,
+                }
+                .to_extension_data(data)?;
+                Ok(true)
+            })
+            .await
+            .internal_err_ctx("Failed to reconcile the client's MCP servers")?;
+        if extensions_changed {
             session_needs_update = true;
         }
 
@@ -1209,7 +1280,7 @@ impl AcpConnection {
         goose_extensions: Option<Vec<GooseExtension>>,
         recipe_extensions: Option<&[ExtensionConfig]>,
     ) -> Result<ExtensionData, agent_client_protocol::Error> {
-        let extensions = initial_session_extensions(
+        let (extensions, client_mcp_keys) = initial_session_extensions_with_client_keys(
             config,
             &self.builtin_selection,
             &session.working_dir,
@@ -1217,7 +1288,7 @@ impl AcpConnection {
             goose_extensions,
             recipe_extensions,
         )?;
-        enabled_extensions_data(session, extensions)
+        enabled_extensions_data(session, extensions, client_mcp_keys)
     }
 
     async fn register_acp_session(&self, session_id: String) {

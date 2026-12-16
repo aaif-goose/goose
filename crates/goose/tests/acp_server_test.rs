@@ -1909,3 +1909,94 @@ fn test_mcp_header_is_sent_but_not_stored() {
         }
     });
 }
+
+#[test]
+fn test_load_session_reconciles_client_mcp_servers() {
+    run_test(async {
+        let configured_mcp = McpFixture::new().await;
+        let client_mcp_a = McpFixture::new().await;
+        let client_mcp_b = McpFixture::new().await;
+        let expected_session_id = AcpServerConnection::expected_session_id();
+        let openai = OpenAiFixture::new(vec![], expected_session_id.clone()).await;
+
+        let data_root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            data_root.path().join("config.yaml"),
+            format!(
+                "GOOSE_MODEL: gpt-5-nano\nGOOSE_PROVIDER: openai\nextensions:\n  developer:\n    enabled: true\n    type: platform\n    name: developer\n    description: Developer\n    display_name: Developer\n    bundled: true\n    available_tools: []\n  configured-mcp:\n    enabled: true\n    type: streamable_http\n    name: configured-mcp\n    description: User configured MCP\n    uri: \"{}\"\n",
+                configured_mcp.url
+            ),
+        )
+        .unwrap();
+
+        let config = TestConnectionConfig {
+            data_root: data_root.path().to_path_buf(),
+            mcp_servers: vec![McpServer::Http(McpServerHttp::new(
+                "client-mcp-a",
+                &client_mcp_a.url,
+            ))],
+            ..Default::default()
+        };
+        let mut conn = AcpServerConnection::new(config, openai).await;
+        let SessionData { session, .. } = conn.new_session().await.unwrap();
+        let session_id = session.session_id().0.to_string();
+        expected_session_id.set(&session_id);
+
+        let stored_names = |root: &Path, sid: &str| {
+            let root = root.to_path_buf();
+            let sid = sid.to_string();
+            async move {
+                let stored = SessionManager::new(root)
+                    .get_session(&sid, false)
+                    .await
+                    .unwrap();
+                goose::session::EnabledExtensionsState::from_extension_data(&stored.extension_data)
+                    .unwrap()
+                    .extensions
+                    .into_iter()
+                    .map(|ext| ext.name())
+                    .collect::<Vec<_>>()
+            }
+        };
+
+        let names = stored_names(data_root.path(), &session_id).await;
+        assert!(names.iter().any(|n| n == "developer"), "{names:?}");
+        assert!(names.iter().any(|n| n == "configured-mcp"), "{names:?}");
+        assert!(names.iter().any(|n| n == "client-mcp-a"), "{names:?}");
+        assert!(client_mcp_a.request_count() > 0);
+
+        // Replacing with a different client MCP drops client-mcp-a, starts client-mcp-b,
+        // and preserves developer + user-configured extensions.
+        let count_a_before_replace = client_mcp_a.request_count();
+        let _ = conn
+            .load_session(
+                &session_id,
+                vec![McpServer::Http(McpServerHttp::new(
+                    "client-mcp-b",
+                    &client_mcp_b.url,
+                ))],
+            )
+            .await
+            .unwrap();
+        let names = stored_names(data_root.path(), &session_id).await;
+        assert!(names.iter().any(|n| n == "developer"), "{names:?}");
+        assert!(names.iter().any(|n| n == "configured-mcp"), "{names:?}");
+        assert!(!names.iter().any(|n| n == "client-mcp-a"), "{names:?}");
+        assert!(names.iter().any(|n| n == "client-mcp-b"), "{names:?}");
+        assert_eq!(client_mcp_a.request_count(), count_a_before_replace);
+        assert!(client_mcp_b.request_count() > 0);
+
+        // Loading with an empty mcpServers list removes all client-supplied MCP servers
+        // without disturbing built-in or user-configured extensions.
+        let count_a_before_clear = client_mcp_a.request_count();
+        let count_b_before_clear = client_mcp_b.request_count();
+        let _ = conn.load_session(&session_id, vec![]).await.unwrap();
+        let names = stored_names(data_root.path(), &session_id).await;
+        assert!(names.iter().any(|n| n == "developer"), "{names:?}");
+        assert!(names.iter().any(|n| n == "configured-mcp"), "{names:?}");
+        assert!(!names.iter().any(|n| n == "client-mcp-a"), "{names:?}");
+        assert!(!names.iter().any(|n| n == "client-mcp-b"), "{names:?}");
+        assert_eq!(client_mcp_a.request_count(), count_a_before_clear);
+        assert_eq!(client_mcp_b.request_count(), count_b_before_clear);
+    });
+}

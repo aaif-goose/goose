@@ -801,6 +801,22 @@ impl SessionManager {
             .await
     }
 
+    /// Reads, changes and writes `extension_data` in one transaction, so
+    /// concurrent changes from other connections are not lost.
+    pub async fn update_extension_data<R>(
+        &self,
+        session_id: &str,
+        update: impl FnOnce(&mut ExtensionData) -> Result<R>,
+    ) -> Result<R> {
+        let mut outcome = None;
+        self.storage
+            .update_json_column(session_id, "extension_data", |data: &mut ExtensionData| {
+                outcome = Some(update(data));
+            })
+            .await?;
+        outcome.expect("the update ran")
+    }
+
     /// Reads, changes and writes the selection in one transaction, so
     /// concurrent changes from other connections are not lost.
     pub async fn update_enabled_extensions<R>(
