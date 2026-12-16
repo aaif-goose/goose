@@ -77,13 +77,6 @@
   display: block;
 }
 
-.figureCaption {
-  margin-top: 10px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--c-text-muted);
-}
-
 .statStrip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
