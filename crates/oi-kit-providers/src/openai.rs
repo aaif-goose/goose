@@ -17,8 +17,9 @@ use crate::formats::openai::{
     OpenAiFormatOptions,
 };
 use crate::formats::openai_responses::{
-    create_responses_request_for_model, get_responses_usage, is_encrypted_reasoning_error,
-    responses_api_to_message, strip_reasoning_items, ResponsesApiResponse,
+    apply_prompt_cache_disabled, create_responses_request_for_model, get_responses_usage,
+    is_encrypted_reasoning_error, responses_api_to_message, strip_reasoning_items,
+    ResponsesApiResponse,
 };
 use crate::http_status::{extract_request_id, read_json_response};
 use crate::images::ImageFormat;
@@ -340,6 +341,9 @@ impl OpenAiProvider {
             payload.as_object_mut().unwrap().remove("temperature");
         }
         self.insert_responses_reasoning_effort(&mut payload, model_config);
+        if self.native_openai {
+            apply_prompt_cache_disabled(model_config, capability_model, &mut payload);
+        }
         self.stream_responses_payload(model_config, payload).await
     }
 
@@ -430,7 +434,10 @@ impl OpenAiProvider {
         }
     }
 
-    fn insert_prompt_cache_key(&self, payload: &mut serde_json::Value) {
+    fn insert_prompt_cache_key(&self, model_config: &ModelConfig, payload: &mut serde_json::Value) {
+        if model_config.prompt_cache_disabled() {
+            return;
+        }
         let Some(session_id) = self
             .session_id_provider
             .as_ref()
@@ -474,7 +481,7 @@ impl OpenAiProvider {
         model_config: &ModelConfig,
         mut payload: serde_json::Value,
     ) -> Result<MessageStream, ProviderError> {
-        self.insert_prompt_cache_key(&mut payload);
+        self.insert_prompt_cache_key(model_config, &mut payload);
         let mut log = start_log(model_config, &payload)?;
         let response = match self.post_responses(model_config, &payload).await {
             Err(ProviderError::RequestFailed(message))
