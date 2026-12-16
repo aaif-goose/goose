@@ -2378,6 +2378,15 @@
   "navigationPanel.noChats": {
     "defaultMessage": "没有最近的聊天"
   },
+  "navigationPanel.projectCostPartial": {
+    "defaultMessage": "至少 {cost}，{total, number} 个会话中有 {known, number} 个提供费用数据"
+  },
+  "navigationPanel.projectCostTotal": {
+    "defaultMessage": "{total, number} 个会话的总费用为 {cost}"
+  },
+  "navigationPanel.projectCostUnavailable": {
+    "defaultMessage": "费用不可用"
+  },
   "navigationPanel.statusError": {
     "defaultMessage": "错误"
   },

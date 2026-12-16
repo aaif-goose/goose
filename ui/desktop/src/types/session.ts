@@ -57,4 +57,5 @@ export type Session = {
   user_recipe_values?: Record<string, string> | null;
   user_set_name?: boolean;
   working_dir: string;
+  working_directory_group_key?: string;
 };

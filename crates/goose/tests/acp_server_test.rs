@@ -32,7 +32,8 @@ use common_tests::{
 use goose::config::GooseMode;
 use goose::conversation::message::{Message, MessageMetadata};
 use goose::custom_requests::{
-    GetSessionInfoRequest, GetSessionInfoResponse, UpdateSessionProjectRequest,
+    GetSessionInfoRequest, GetSessionInfoResponse, SessionCostAggregateGroupBy,
+    SessionCostAggregateRequest, UpdateSessionProjectRequest,
 };
 use goose::recipe::{Recipe, Settings};
 use goose::recipe_deeplink;
@@ -110,6 +111,98 @@ async fn list_sessions_request(
         .block_task()
         .await
         .map_err(Into::into)
+}
+
+#[test]
+fn test_session_cost_aggregate_uses_list_group_key_and_includes_history() {
+    run_test(async {
+        verify_session_cost_aggregate().await.unwrap();
+    });
+}
+
+async fn verify_session_cost_aggregate() -> anyhow::Result<()> {
+    let data = tempfile::tempdir()?;
+    let directory = tempfile::tempdir()?;
+    let cwd = directory.path();
+    let alternate_cwd = std::path::PathBuf::from(format!("{}/", cwd.display()));
+    let manager = SessionManager::new(data.path().to_path_buf());
+    seed_list_sessions(data.path(), cwd, 55).await;
+
+    for (name, path, cost, archived) in [
+        (
+            "With trailing separator",
+            alternate_cwd.as_path(),
+            1.5,
+            false,
+        ),
+        ("Archived", cwd, 2.5, true),
+        ("Deleted", cwd, 99.0, false),
+        ("Zero", &cwd.join("zero"), 0.0, false),
+    ] {
+        let session = manager
+            .create_session(
+                path.to_path_buf(),
+                name.to_string(),
+                SessionType::Scheduled,
+                GooseMode::default(),
+            )
+            .await?;
+        manager
+            .add_message(&session.id, &Message::user().with_text(name))
+            .await?;
+        manager
+            .update(&session.id)
+            .accumulated_cost(Some(cost))
+            .archived_at(archived.then(chrono::Utc::now))
+            .apply()
+            .await?;
+        if name == "Deleted" {
+            manager.delete_session(&session.id).await?;
+        }
+    }
+    let unknown = cwd.join("unknown");
+    seed_list_sessions(data.path(), &unknown, 1).await;
+
+    let conn = new_connection(data.path()).await;
+    let list = list_sessions_request(
+        &conn,
+        ListSessionsRequest::new().meta(serde_json::Map::from_iter([(
+            "query".to_owned(),
+            serde_json::json!("With trailing separator"),
+        )])),
+    )
+    .await?;
+    assert_eq!(list.sessions.len(), 1);
+    let listed = &list.sessions[0];
+    assert_eq!(listed.cwd.as_os_str(), alternate_cwd.as_os_str());
+    let group_key = listed.meta.as_ref().unwrap()["workingDirectoryGroupKey"]
+        .as_str()
+        .unwrap();
+    assert_eq!(group_key, cwd.to_str().unwrap());
+
+    let aggregate = conn
+        .cx()
+        .send_request(SessionCostAggregateRequest {
+            group_by: SessionCostAggregateGroupBy::WorkingDirectory,
+        })
+        .block_task()
+        .await?;
+    assert_eq!(aggregate.groups.len(), 3);
+    let groups: std::collections::HashMap<_, _> = aggregate
+        .groups
+        .iter()
+        .map(|group| (group.group_key.as_str(), group))
+        .collect();
+    let project = groups[group_key];
+    assert_eq!(project.session_count, 57);
+    assert_eq!(project.sessions_with_cost, 2);
+    assert_eq!(project.total_cost, Some(4.0));
+    assert_eq!(
+        groups[cwd.join("zero").to_str().unwrap()].total_cost,
+        Some(0.0)
+    );
+    assert_eq!(groups[unknown.to_str().unwrap()].total_cost, None);
+    Ok(())
 }
 
 async fn get_session_info_request(

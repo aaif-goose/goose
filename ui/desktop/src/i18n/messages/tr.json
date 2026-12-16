@@ -2378,6 +2378,15 @@
   "navigationPanel.noChats": {
     "defaultMessage": "Son sohbet yok"
   },
+  "navigationPanel.projectCostPartial": {
+    "defaultMessage": "En az {cost} — {total, number} oturumun {known, number} tanesi için maliyet verisi var"
+  },
+  "navigationPanel.projectCostTotal": {
+    "defaultMessage": "{total, number} oturum için toplam {cost}"
+  },
+  "navigationPanel.projectCostUnavailable": {
+    "defaultMessage": "Maliyet bilgisi yok"
+  },
   "navigationPanel.statusError": {
     "defaultMessage": "Hata"
   },

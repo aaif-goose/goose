@@ -2471,6 +2471,15 @@
   "navigationPanel.noChats": {
     "defaultMessage": "Geen recente chats"
   },
+  "navigationPanel.projectCostPartial": {
+    "defaultMessage": "Minstens {cost} — voor {known, number} van de {total, number} sessies zijn kostengegevens beschikbaar"
+  },
+  "navigationPanel.projectCostTotal": {
+    "defaultMessage": "{cost} in totaal voor {total, plural, one {# sessie} other {# sessies}}"
+  },
+  "navigationPanel.projectCostUnavailable": {
+    "defaultMessage": "Kosten niet beschikbaar"
+  },
   "navigationPanel.statusError": {
     "defaultMessage": "Fout"
   },

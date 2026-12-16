@@ -2378,6 +2378,15 @@
   "navigationPanel.noChats": {
     "defaultMessage": "最近のチャットはありません"
   },
+  "navigationPanel.projectCostPartial": {
+    "defaultMessage": "少なくとも {cost}（{total, number} 件中 {known, number} 件のセッションにコストデータがあります）"
+  },
+  "navigationPanel.projectCostTotal": {
+    "defaultMessage": "{total, number} 件のセッションの合計コスト: {cost}"
+  },
+  "navigationPanel.projectCostUnavailable": {
+    "defaultMessage": "コストを取得できません"
+  },
   "navigationPanel.statusError": {
     "defaultMessage": "エラー"
   },

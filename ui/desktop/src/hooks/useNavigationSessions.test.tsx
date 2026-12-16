@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppEvents } from '../constants/events';
 import {
   acpGetSessionListItem,
+  acpGetSessionCostAggregate,
   acpListRecentSessions,
   type SessionListItem,
 } from '../acp/sessions';
@@ -18,6 +19,7 @@ vi.mock('react-router', () => ({
 
 vi.mock('../acp/sessions', () => ({
   acpGetSessionListItem: vi.fn(() => new Promise(() => {})),
+  acpGetSessionCostAggregate: vi.fn().mockResolvedValue([]),
   acpListRecentSessions: vi.fn().mockResolvedValue([]),
 }));
 
@@ -42,7 +44,7 @@ describe('useNavigationSessions', () => {
   });
 
   it('keeps a selected session ID in one query parameter', () => {
-    const { result } = renderHook(() => useNavigationSessions());
+    const { result } = renderHook(() => useNavigationSessions(false));
 
     act(() => result.current.handleSessionClick(injectedSessionId));
 
@@ -51,7 +53,7 @@ describe('useNavigationSessions', () => {
 
   it('keeps a retained session ID in one query parameter', () => {
     routerState.searchParams = new URLSearchParams({ resumeSessionId: injectedSessionId });
-    const { result } = renderHook(() => useNavigationSessions());
+    const { result } = renderHook(() => useNavigationSessions(false));
 
     act(() => result.current.handleNavClick('/pair'));
 
@@ -94,7 +96,7 @@ describe('useNavigationSessions session names', () => {
 
   async function renderWithSessions(sessions: SessionListItem[]) {
     listRecent.mockResolvedValueOnce(sessions);
-    const rendered = renderHook(() => useNavigationSessions());
+    const rendered = renderHook(() => useNavigationSessions(false));
     await act(() => rendered.result.current.fetchSessions());
     return rendered;
   }
@@ -191,4 +193,33 @@ describe('useNavigationSessions session names', () => {
       ])
     );
   });
+});
+
+it('uses the backend directory key and refreshes lifetime cost after a turn', async () => {
+  routerState.searchParams = new URLSearchParams();
+  const session = {
+    ...listItem('session-1', 'A session'),
+    workingDir: '/work/different-spelling',
+    workingDirectoryGroupKey: '/work',
+  };
+  const aggregate = { groupKey: '/work', totalCost: 4, sessionCount: 57, sessionsWithCost: 2 };
+  const getCost = vi.mocked(acpGetSessionCostAggregate);
+  getCost.mockClear();
+  getCost
+    .mockResolvedValueOnce([aggregate])
+    .mockResolvedValueOnce([{ ...aggregate, totalCost: 5 }]);
+  vi.mocked(acpListRecentSessions).mockResolvedValue([session]);
+  const { result, rerender } = renderHook(({ enabled }) => useNavigationSessions(enabled), {
+    initialProps: { enabled: false },
+  });
+
+  await act(() => result.current.fetchSessions());
+  expect(getCost).not.toHaveBeenCalled();
+  rerender({ enabled: true });
+  await waitFor(() => expect(result.current.recentSessionsByProject[0].cost).toEqual(aggregate));
+  expect(result.current.recentSessionsByProject[0].sessions).toEqual([session]);
+
+  dispatchStatus(session.id, 'streaming');
+  dispatchStatus(session.id, 'idle');
+  await waitFor(() => expect(result.current.recentSessionsByProject[0].cost?.totalCost).toBe(5));
 });

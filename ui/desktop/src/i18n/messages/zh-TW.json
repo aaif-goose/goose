@@ -2378,6 +2378,15 @@
   "navigationPanel.noChats": {
     "defaultMessage": "沒有最近的交談"
   },
+  "navigationPanel.projectCostPartial": {
+    "defaultMessage": "至少 {cost}，{total, number} 個工作階段中有 {known, number} 個提供費用資料"
+  },
+  "navigationPanel.projectCostTotal": {
+    "defaultMessage": "{total, number} 個工作階段的總費用為 {cost}"
+  },
+  "navigationPanel.projectCostUnavailable": {
+    "defaultMessage": "無法取得費用資料"
+  },
   "navigationPanel.statusError": {
     "defaultMessage": "錯誤"
   },

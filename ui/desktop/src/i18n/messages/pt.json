@@ -2378,6 +2378,15 @@
   "navigationPanel.noChats": {
     "defaultMessage": "Sem conversas recentes"
   },
+  "navigationPanel.projectCostPartial": {
+    "defaultMessage": "Pelo menos {cost} — {known, number} de {total, number} sessões têm dados de custo"
+  },
+  "navigationPanel.projectCostTotal": {
+    "defaultMessage": "Total de {cost} em {total, plural, one {# sessão} other {# sessões}}"
+  },
+  "navigationPanel.projectCostUnavailable": {
+    "defaultMessage": "Custo indisponível"
+  },
   "navigationPanel.statusError": {
     "defaultMessage": "Erro"
   },
