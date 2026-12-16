@@ -1421,14 +1421,14 @@
   "imagePreview.altText": {
     "defaultMessage": "goose画像"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "クリックして折りたたむ"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "クリックして展開"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "画像を読み込めません"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "画像ビューア"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "キャンセル"

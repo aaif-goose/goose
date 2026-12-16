@@ -1421,14 +1421,14 @@
   "imagePreview.altText": {
     "defaultMessage": "goose resmi"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "Daraltmak için tıklayın"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "Genişletmek için tıklayın"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "Resim yüklenemiyor"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "Görüntüleyici"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "İptal"

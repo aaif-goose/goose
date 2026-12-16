@@ -1421,14 +1421,14 @@
   "imagePreview.altText": {
     "defaultMessage": "gambar goose"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "Klik untuk menciutkan"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "Klik untuk memperluas"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "Tidak dapat memuat gambar"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "Penampil gambar"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "Batal"

@@ -1421,14 +1421,14 @@
   "imagePreview.altText": {
     "defaultMessage": "изображение goose"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "Нажмите, чтобы свернуть"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "Нажмите, чтобы развернуть"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "Не удалось загрузить изображение"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "Просмотр изображений"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "Отмена"
