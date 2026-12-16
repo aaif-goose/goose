@@ -594,9 +594,9 @@ const PLAIN_MEMBER_KEYWORDS: [&str; 8] = [
 /// `oneOf` keep only the names every alternative requires, and the alternatives are described in
 /// front of the description instead.
 ///
-/// Any other schema, or one with a `$ref` into its top level combinators, gets
-/// `{"type": "object"}`, with the whole schema in front of the description, so the model still
-/// sees all of it.
+/// Any other schema, one with an `anyOf` or `oneOf` inside an `anyOf` or `oneOf` member, or one
+/// with a `$ref` into its top level combinators, gets `{"type": "object"}`, with the whole schema
+/// in front of the description, so the model still sees all of it.
 pub fn flatten_top_level_combinators(tool: &Tool) -> Option<(JsonObject, Option<String>)> {
     let schema = tool.input_schema.as_ref();
     if !SCHEMA_COMBINATORS
@@ -718,6 +718,9 @@ impl<'a> FlatSchema<'a> {
                 for member in members {
                     flat.add_all(member);
                 }
+            } else if members.iter().any(|member| !member.constraints.is_empty()) {
+                // A choice inside one alternative can't be stated as a line of its own.
+                return None;
             } else {
                 flat.add_alternatives(key, &members);
             }
@@ -2251,6 +2254,14 @@ mod tests {
             }),
             object!({"type": "object", "anyOf": [true, {"required": ["id"]}]}),
             object!({"type": "object", "oneOf": {"required": ["id"]}}),
+            // A choice inside one alternative, which a constraint line can't state.
+            object!({
+                "type": "object",
+                "anyOf": [
+                    {"required": ["id"], "oneOf": [{"required": ["name"]}, {"required": ["email"]}]},
+                    {"required": ["path"]}
+                ]
+            }),
         ];
 
         for input_schema in schemas {
