@@ -146,10 +146,20 @@ fn extract_text_from_message(message: &Message) -> String {
 
 /// Check if a message contains only text content (no tool requests/responses).
 fn is_text_only_message(message: &Message) -> bool {
-    message
-        .content
-        .iter()
-        .all(|c| matches!(c, MessageContentBlock::Text(_)))
+    !message.content.is_empty()
+        && message
+            .content
+            .iter()
+            .all(|c| matches!(c, MessageContentBlock::Text(_)))
+}
+
+/// Check if a message contains only thinking content.
+fn is_thinking_only_message(message: &Message) -> bool {
+    !message.content.is_empty()
+        && message
+            .content
+            .iter()
+            .all(|c| matches!(c, MessageContentBlock::Thinking(_)))
 }
 
 const FUNCTION: &str = "<function=";
@@ -188,6 +198,24 @@ fn decode_guarded(text: &str) -> String {
         }
     }
     decoded
+}
+
+fn maybe_decode_guarded(text: String, encoded: &AtomicBool) -> String {
+    if encoded.load(Ordering::Relaxed) {
+        decode_guarded(&text)
+    } else {
+        text
+    }
+}
+
+/// Return the byte length of the longest suffix of `text` that is a proper prefix
+/// of `FUNCTION` (`"<function="`), so a split opening tag is not streamed prematurely.
+fn pending_function_tag_prefix_len(text: &str) -> usize {
+    let max_len = text.len().min(FUNCTION.len() - 1);
+    (1..=max_len)
+        .rev()
+        .find(|&len| FUNCTION.get(..len).is_some_and(|p| text.ends_with(p)))
+        .unwrap_or(0)
 }
 
 /// Hides every `<` inside XML tool-call parameter values from the OpenAI parser's inline
@@ -356,28 +384,87 @@ where
         let base_stream = openai::response_to_streaming_message(stream);
         let mut base_stream = std::pin::pin!(base_stream);
 
-        let mut accumulated_text = String::new();
+        let mut pending_text = String::new();
+        let mut has_emitted_text = false;
         let mut xml_detected = false;
         let mut buffered_usage: Option<ProviderUsage> = None;
+        let mut last_text_id: Option<String> = None;
+        let mut pending_output_token_limit_reached = false;
 
         while let Some(result) = base_stream.next().await {
             let (message_opt, usage) = result?;
             if usage.is_some() {
-                buffered_usage = usage.clone();
+                buffered_usage = usage;
             }
 
             if let Some(mut message) = message_opt {
                 if is_text_only_message(&message) {
-                    let text = extract_text_from_message(&message);
-                    accumulated_text.push_str(&text);
+                    if message.id.is_some() {
+                        last_text_id = message.id.clone();
+                    }
+                    pending_output_token_limit_reached |=
+                        message.metadata.output_token_limit_reached;
 
-                    if !xml_detected && accumulated_text.contains("<function=") {
+                    let text = extract_text_from_message(&message);
+                    pending_text.push_str(&text);
+
+                    if !xml_detected && pending_text.contains(FUNCTION) {
                         xml_detected = true;
                     }
 
                     if xml_detected {
                         continue;
                     }
+
+                    let hold_len = pending_function_tag_prefix_len(&pending_text);
+                    let safe_end = pending_text.len() - hold_len;
+                    if safe_end == 0 {
+                        continue;
+                    }
+
+                    let emit_raw = if hold_len == 0 {
+                        std::mem::take(&mut pending_text)
+                    } else {
+                        let tail = pending_text.split_off(safe_end);
+                        std::mem::replace(&mut pending_text, tail)
+                    };
+                    let emit_text = maybe_decode_guarded(emit_raw, &encoded);
+                    has_emitted_text = true;
+
+                    message.content = vec![MessageContentBlock::text(emit_text)];
+                    message.metadata.output_token_limit_reached =
+                        pending_output_token_limit_reached;
+                    pending_output_token_limit_reached = false;
+
+                    let emit_usage = if pending_text.is_empty() {
+                        buffered_usage.take()
+                    } else {
+                        None
+                    };
+                    yield (Some(message), emit_usage);
+                    continue;
+                }
+
+                if !xml_detected
+                    && !is_thinking_only_message(&message)
+                    && !pending_text.is_empty()
+                {
+                    let flushed = maybe_decode_guarded(std::mem::take(&mut pending_text), &encoded);
+                    has_emitted_text = true;
+
+                    let mut pending_msg = Message::new(
+                        Role::Assistant,
+                        chrono::Utc::now().timestamp(),
+                        vec![MessageContentBlock::text(flushed)],
+                    );
+                    if let Some(id) = last_text_id.clone() {
+                        pending_msg = pending_msg.with_id(id);
+                    }
+                    pending_msg.metadata.output_token_limit_reached =
+                        pending_output_token_limit_reached;
+                    pending_output_token_limit_reached = false;
+
+                    yield (Some(pending_msg), None);
                 }
 
                 if encoded.load(Ordering::Relaxed) {
@@ -393,42 +480,79 @@ where
                         }
                     }
                 }
-                yield (Some(message), usage);
-            } else if usage.is_some() && !xml_detected {
-                yield (None, usage);
+
+                if message.content.iter().any(|c| matches!(c, MessageContentBlock::Text(_))) {
+                    has_emitted_text = true;
+                }
+
+                let emit_usage = if xml_detected || !pending_text.is_empty() {
+                    None
+                } else {
+                    buffered_usage.take()
+                };
+                yield (Some(message), emit_usage);
+            } else if !xml_detected && pending_text.is_empty() && buffered_usage.is_some() {
+                yield (None, buffered_usage.take());
             }
         }
 
-        if xml_detected && !accumulated_text.is_empty() {
-            if encoded.load(Ordering::Relaxed) {
-                accumulated_text = decode_guarded(&accumulated_text);
-            }
-            let (prefix, xml_tool_calls) = parse_xml_tool_calls(&accumulated_text);
+        if xml_detected && !pending_text.is_empty() {
+            let unemitted = maybe_decode_guarded(pending_text, &encoded);
+            let (prefix, xml_tool_calls) = parse_xml_tool_calls(&unemitted);
 
             if !xml_tool_calls.is_empty() {
                 let mut contents = Vec::new();
-                if let Some(prefix_text) = prefix {
+                let remaining_prefix = if !has_emitted_text {
+                    prefix
+                } else {
+                    unemitted
+                        .find(FUNCTION)
+                        .and_then(|idx| unemitted.get(..idx))
+                        .map(str::trim_end)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                };
+                if let Some(prefix_text) = remaining_prefix {
                     contents.push(MessageContentBlock::text(prefix_text));
                 }
                 contents.extend(xml_tool_calls);
 
-                let msg = Message::new(
+                let mut msg = Message::new(
                     Role::Assistant,
                     chrono::Utc::now().timestamp(),
                     contents,
                 );
+                msg.metadata.output_token_limit_reached = pending_output_token_limit_reached;
 
-                yield (Some(msg), buffered_usage);
+                yield (Some(msg), buffered_usage.take());
             } else {
-                let msg = Message::new(
+                let mut msg = Message::new(
                     Role::Assistant,
                     chrono::Utc::now().timestamp(),
-                    vec![MessageContentBlock::text(accumulated_text)],
+                    vec![MessageContentBlock::text(unemitted)],
                 )
                 .with_generated_id();
+                msg.metadata.output_token_limit_reached = pending_output_token_limit_reached;
 
-                yield (Some(msg), buffered_usage);
+                yield (Some(msg), buffered_usage.take());
             }
+        } else if !pending_text.is_empty() {
+            let flushed = maybe_decode_guarded(pending_text, &encoded);
+            let mut msg = Message::new(
+                Role::Assistant,
+                chrono::Utc::now().timestamp(),
+                vec![MessageContentBlock::text(flushed)],
+            );
+            if let Some(id) = last_text_id {
+                msg = msg.with_id(id);
+            }
+            msg.metadata.output_token_limit_reached = pending_output_token_limit_reached;
+
+            yield (Some(msg), buffered_usage.take());
+        }
+
+        if buffered_usage.is_some() {
+            yield (None, buffered_usage.take());
         }
     }
 }
@@ -1170,5 +1294,262 @@ data: [DONE]"#;
             })
             .collect();
         assert_eq!(text, content);
+    }
+
+    #[tokio::test]
+    async fn test_streaming_prefix_before_xml_tool_call_is_not_duplicated() {
+        use futures::StreamExt;
+
+        let chunks_case1 = [
+            "I'll run it.",
+            " Now.\n",
+            "<function=developer__shell><parameter=command>ls</parameter></function>",
+        ];
+        let lines_case1: Vec<anyhow::Result<String>> = chunks_case1
+            .iter()
+            .map(|content| {
+                let delta = json!({"choices": [{"delta": {"content": content}, "index": 0}]});
+                Ok(format!("data: {delta}"))
+            })
+            .chain([Ok("data: [DONE]".to_string())])
+            .collect();
+        let messages_case1: Vec<Message> =
+            response_to_streaming_message_ollama(tokio_stream::iter(lines_case1))
+                .filter_map(|item| async move { item.unwrap().0 })
+                .collect()
+                .await;
+
+        let text_case1: String = messages_case1
+            .iter()
+            .flat_map(|m| &m.content)
+            .filter_map(|c| match c {
+                MessageContentBlock::Text(t) => Some(t.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        let commands_case1: Vec<_> = messages_case1
+            .iter()
+            .flat_map(|m| &m.content)
+            .filter_map(|c| match c {
+                MessageContentBlock::ToolRequest(r) => r.tool_call.as_ref().ok(),
+                _ => None,
+            })
+            .map(|call| {
+                (
+                    call.name.to_string(),
+                    call.arguments.as_ref().unwrap()["command"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(text_case1, "I'll run it. Now.\n");
+        assert_eq!(commands_case1, vec![("developer__shell".to_string(), json!("ls"))]);
+
+        let chunks_case2 = [
+            "I'll",
+            " run it.\n<function=developer__shell><parameter=command>ls</parameter></function>",
+        ];
+        let lines_case2: Vec<anyhow::Result<String>> = chunks_case2
+            .iter()
+            .map(|content| {
+                let delta = json!({"choices": [{"delta": {"content": content}, "index": 0}]});
+                Ok(format!("data: {delta}"))
+            })
+            .chain([Ok("data: [DONE]".to_string())])
+            .collect();
+        let messages_case2: Vec<Message> =
+            response_to_streaming_message_ollama(tokio_stream::iter(lines_case2))
+                .filter_map(|item| async move { item.unwrap().0 })
+                .collect()
+                .await;
+
+        let text_case2: String = messages_case2
+            .iter()
+            .flat_map(|m| &m.content)
+            .filter_map(|c| match c {
+                MessageContentBlock::Text(t) => Some(t.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        let commands_case2: Vec<_> = messages_case2
+            .iter()
+            .flat_map(|m| &m.content)
+            .filter_map(|c| match c {
+                MessageContentBlock::ToolRequest(r) => r.tool_call.as_ref().ok(),
+                _ => None,
+            })
+            .map(|call| {
+                (
+                    call.name.to_string(),
+                    call.arguments.as_ref().unwrap()["command"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(text_case2, "I'll run it.");
+        assert_eq!(commands_case2, vec![("developer__shell".to_string(), json!("ls"))]);
+    }
+
+    #[tokio::test]
+    async fn test_streaming_split_function_tag_does_not_leak_and_flushes_at_eof() {
+        use futures::StreamExt;
+
+        let split_chunks = [
+            "Running ",
+            "<fun",
+            "ction",
+            "=developer__shell><parameter=command>pwd</parameter></function>",
+        ];
+        let split_lines: Vec<anyhow::Result<String>> = split_chunks
+            .iter()
+            .map(|content| {
+                let delta = json!({"choices": [{"delta": {"content": content}, "index": 0}]});
+                Ok(format!("data: {delta}"))
+            })
+            .chain([Ok("data: [DONE]".to_string())])
+            .collect();
+        let split_messages: Vec<Message> =
+            response_to_streaming_message_ollama(tokio_stream::iter(split_lines))
+                .filter_map(|item| async move { item.unwrap().0 })
+                .collect()
+                .await;
+
+        let split_text: String = split_messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .filter_map(|c| match c {
+                MessageContentBlock::Text(t) => Some(t.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        let split_calls: Vec<_> = split_messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .filter_map(|c| match c {
+                MessageContentBlock::ToolRequest(r) => r.tool_call.as_ref().ok(),
+                _ => None,
+            })
+            .map(|call| {
+                (
+                    call.name.to_string(),
+                    call.arguments.as_ref().unwrap()["command"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(split_text, "Running ");
+        assert_eq!(split_calls, vec![("developer__shell".to_string(), json!("pwd"))]);
+
+        let false_alarm_lines: Vec<anyhow::Result<String>> = ["Use <fun", "ny syntax"]
+            .iter()
+            .map(|content| {
+                let delta = json!({"choices": [{"delta": {"content": content}, "index": 0}]});
+                Ok(format!("data: {delta}"))
+            })
+            .chain([Ok("data: [DONE]".to_string())])
+            .collect();
+        let false_alarm_messages: Vec<Message> =
+            response_to_streaming_message_ollama(tokio_stream::iter(false_alarm_lines))
+                .filter_map(|item| async move { item.unwrap().0 })
+                .collect()
+                .await;
+        let false_alarm_text: String = false_alarm_messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .filter_map(|c| match c {
+                MessageContentBlock::Text(t) => Some(t.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(false_alarm_text, "Use <funny syntax");
+        assert!(!false_alarm_messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .any(|c| matches!(c, MessageContentBlock::ToolRequest(_))));
+
+        let eof_chunk = json!({
+            "choices": [{"delta": {"content": "Use <func"}, "index": 0, "finish_reason": "stop"}]
+        });
+        let usage_frame = json!({
+            "model": "test-model",
+            "choices": [],
+            "usage": {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9}
+        });
+        let eof_lines: Vec<anyhow::Result<String>> = vec![
+            Ok(format!("data: {eof_chunk}")),
+            Ok(format!("data: {usage_frame}")),
+            Ok("data: [DONE]".to_string()),
+        ];
+        let eof_items: Vec<_> =
+            response_to_streaming_message_ollama(tokio_stream::iter(eof_lines))
+                .collect::<Vec<_>>()
+                .await
+                .into_iter()
+                .collect::<anyhow::Result<_>>()
+                .unwrap();
+
+        let eof_text: String = eof_items
+            .iter()
+            .filter_map(|(m, _)| m.as_ref())
+            .flat_map(|m| &m.content)
+            .filter_map(|c| match c {
+                MessageContentBlock::Text(t) => Some(t.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        let input_tokens: Vec<_> = eof_items
+            .iter()
+            .filter_map(|(_, u)| u.as_ref()?.usage.input_tokens)
+            .collect();
+        assert_eq!(eof_text, "Use <func");
+        assert!(!eof_items
+            .iter()
+            .filter_map(|(m, _)| m.as_ref())
+            .flat_map(|m| &m.content)
+            .any(|c| matches!(c, MessageContentBlock::ToolRequest(_))));
+        assert_eq!(input_tokens, vec![7]);
+    }
+
+    #[tokio::test]
+    async fn test_streaming_unparsed_xml_after_prefix_is_not_duplicated() {
+        use futures::StreamExt;
+
+        let chunks = ["Note: ", "<fun", "ction=not-a-tool", " remains text"];
+        let mut lines: Vec<anyhow::Result<String>> = chunks
+            .iter()
+            .enumerate()
+            .map(|(i, content)| {
+                let delta = if i + 1 == chunks.len() {
+                    json!({
+                        "choices": [{
+                            "delta": {"content": content},
+                            "index": 0,
+                            "finish_reason": "stop"
+                        }]
+                    })
+                } else {
+                    json!({"choices": [{"delta": {"content": content}, "index": 0}]})
+                };
+                Ok(format!("data: {delta}"))
+            })
+            .collect();
+        lines.push(Ok("data: [DONE]".to_string()));
+
+        let messages: Vec<Message> =
+            response_to_streaming_message_ollama(tokio_stream::iter(lines))
+                .filter_map(|item| async move { item.unwrap().0 })
+                .collect()
+                .await;
+
+        let text: String = messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .filter_map(|c| match c {
+                MessageContentBlock::Text(t) => Some(t.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(text, "Note: <function=not-a-tool remains text");
+        assert!(!messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .any(|c| matches!(c, MessageContentBlock::ToolRequest(_))));
     }
 }
