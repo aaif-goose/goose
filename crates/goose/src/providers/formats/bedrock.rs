@@ -971,6 +971,37 @@ mod tests {
     }
 
     #[test]
+    fn test_to_bedrock_tool_sends_other_combinator_schemas_in_the_description() -> Result<()> {
+        let input_schema = serde_json::Map::from_iter([
+            ("type".to_string(), json!("object")),
+            (
+                "$defs".to_string(),
+                json!({"ById": {"properties": {"id": {"type": "string"}}, "required": ["id"]}}),
+            ),
+            ("anyOf".to_string(), json!([{"$ref": "#/$defs/ById"}])),
+        ]);
+        let tool = Tool::new("get", "Get a record", input_schema.clone());
+
+        let bedrock_tool = to_bedrock_tool(&tool)?;
+        let spec = bedrock_tool
+            .as_tool_spec()
+            .expect("expected Bedrock tool specification");
+        let description = format!(
+            "Input constraint: The input must match this JSON Schema: {}\n\nGet a record",
+            serde_json::Value::Object(input_schema)
+        );
+        assert_eq!(spec.description(), Some(description.as_str()));
+        let schema = spec
+            .input_schema()
+            .expect("expected input schema")
+            .as_json()
+            .expect("expected JSON input schema");
+        assert_eq!(from_bedrock_json(schema)?, json!({"type": "object"}));
+
+        Ok(())
+    }
+
+    #[test]
     fn test_to_bedrock_tool_rejects_schema_key_collision_after_sanitization() {
         let mut properties = serde_json::Map::new();
         properties.insert("prompt".to_string(), json!({"type": "string"}));

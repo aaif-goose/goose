@@ -570,63 +570,63 @@ fn anthropic_flavored_input_schema(input_schema: Arc<JsonObject>) -> Arc<JsonObj
 }
 
 const SCHEMA_COMBINATORS: [&str; 3] = ["allOf", "anyOf", "oneOf"];
-/// Work allowed while flattening one tool: every schema member visited and every property or
-/// required name read costs one unit, so a wide or heavily shared `$defs` graph from an MCP
-/// server can't make every request expensive.
-const MAX_FLATTEN_WORK: usize = 4096;
-/// How deeply members, and the `$ref`s they follow, are read, so a long `$ref` chain can't
-/// exhaust the stack.
-const MAX_FLATTEN_DEPTH: usize = 64;
-/// The most constraint text, in bytes, put in front of a tool description.
-const MAX_CONSTRAINT_BYTES: usize = 1024;
-/// The `$defs` (or `definitions`) entry that keeps the removed combinators when a `$ref` still
-/// points into them.
-const KEPT_COMBINATORS: &str = "topLevelCombinators";
-/// Keywords through which a member can accept parameters that aren't merged into the root.
-const UNMERGED_APPLICATORS: [&str; 9] = [
-    "patternProperties",
-    "additionalProperties",
-    "unevaluatedProperties",
-    "dependentSchemas",
-    "if",
-    "then",
-    "else",
-    "$dynamicRef",
-    "$recursiveRef",
+/// What a member of a top level combinator may contain and still be flattened.
+const PLAIN_MEMBER_KEYWORDS: [&str; 8] = [
+    "type",
+    "title",
+    "description",
+    "properties",
+    "required",
+    "allOf",
+    "anyOf",
+    "oneOf",
 ];
 
-/// Turns the top level `allOf`, `anyOf` and `oneOf` of a tool's input schema into a plain object
-/// schema, and returns it with the description to send in place of the tool's own.
+/// Anthropic models reject `allOf`, `anyOf` and `oneOf` at the top level of a tool's input schema,
+/// and every request carries the whole tool list, so one such tool fails every turn. Returns the
+/// input schema and description to send in place of the tool's own, or `None` when the schema has
+/// no top level combinator and can be sent unchanged.
 ///
-/// Anthropic models reject these keywords at the top level, and every request carries the whole
-/// tool list, so one such tool fails every turn. Branch properties are merged, and a property the
-/// alternatives define differently becomes a nested `anyOf`. `allOf` keeps what its members
-/// require; `anyOf` and `oneOf` keep only the names every alternative requires, and the
-/// alternatives are described in front of the description instead. A local `$ref` into the
-/// removed keywords is pointed at a copy of them kept in `$defs`.
+/// When every member of those combinators, at any depth, is a plain object schema (see
+/// `PLAIN_MEMBER_KEYWORDS`, plus `additionalProperties: false`), as in discriminated unions, the
+/// schema is flattened: the members' properties are merged, and a property they define
+/// differently becomes a nested `anyOf`. `allOf` keeps what its members require; `anyOf` and
+/// `oneOf` keep only the names every alternative requires, and the alternatives are described in
+/// front of the description instead.
 ///
-/// Returns `None` when the schema has no top level combinator, so it can be sent unchanged.
+/// Any other schema, or one with a `$ref` into its top level combinators, gets
+/// `{"type": "object"}`, with the whole schema in front of the description, so the model still
+/// sees all of it.
 pub fn flatten_top_level_combinators(tool: &Tool) -> Option<(JsonObject, Option<String>)> {
     let schema = tool.input_schema.as_ref();
     if !SCHEMA_COMBINATORS
         .iter()
-        .any(|key| schema.get(*key).is_some_and(Value::is_array))
+        .any(|key| schema.contains_key(*key))
     {
         return None;
     }
 
-    let mut flattener = Flattener {
-        root: schema,
-        // The top level's own parameters always count; the budget is for what it refers to.
-        work: MAX_FLATTEN_WORK + own_size(schema),
-        depth: 0,
-        refs: Vec::new(),
-        exhausted: false,
-        too_deep: false,
-        incomplete: false,
-        ref_siblings_ignored: ref_siblings_ignored(schema),
+    let (flattened, constraints) = flatten(schema).unwrap_or_else(|| {
+        let constraint = format!(
+            "Input constraint: The input must match this JSON Schema: {}",
+            Value::Object(schema.clone())
+        );
+        (json_object!({"type": "object"}), Some(constraint))
+    });
+    let description = match (constraints, tool.description.as_deref()) {
+        (None, description) => description.map(str::to_string),
+        (Some(constraints), None | Some("")) => Some(constraints),
+        (Some(constraints), Some(description)) => Some(format!("{constraints}\n\n{description}")),
     };
-    let flat = flattener.object(schema);
+    Some((flattened, description))
+}
+
+fn flatten(schema: &JsonObject) -> Option<(JsonObject, Option<String>)> {
+    // Such a `$ref` would point at nothing once the combinators are removed.
+    if refers_into_combinators(schema) {
+        return None;
+    }
+    let flat = FlatSchema::read(schema)?;
 
     let mut flattened = schema.clone();
     for key in SCHEMA_COMBINATORS {
@@ -644,309 +644,46 @@ pub fn flatten_top_level_combinators(tool: &Tool) -> Option<(JsonObject, Option<
         "properties".to_string(),
         Value::Object(flat.into_properties()),
     );
-    // Parameters of members that weren't read mustn't be forbidden.
-    if flattener.incomplete {
-        for key in ["additionalProperties", "unevaluatedProperties"] {
-            if flattened.get(key) == Some(&Value::Bool(false)) {
-                flattened.remove(key);
-            }
+    Some((flattened, constraints))
+}
+
+fn refers_into_combinators(object: &JsonObject) -> bool {
+    fn search(value: &Value) -> bool {
+        match value {
+            Value::Object(object) => refers_into_combinators(object),
+            Value::Array(items) => items.iter().any(search),
+            _ => false,
         }
     }
-    keep_referenced_combinators(schema, &mut flattened);
-    if flattener.exhausted || flattener.too_deep {
-        tracing::warn!(
-            tool = %tool.name,
-            "tool input schema is too large or too deeply nested to flatten fully; some of its alternatives were skipped"
-        );
-    }
+    object.iter().any(|(key, value)| {
+        let reference = matches!(key.as_str(), "$ref" | "$dynamicRef");
+        (reference && value.as_str().is_some_and(points_into_combinators)) || search(value)
+    })
+}
 
-    let description = match (constraints, tool.description.as_deref()) {
-        (None, description) => description.map(str::to_string),
-        (Some(constraints), None | Some("")) => Some(constraints),
-        (Some(constraints), Some(description)) => Some(format!("{constraints}\n\n{description}")),
+fn points_into_combinators(reference: &str) -> bool {
+    let Some((_, pointer)) = reference.split_once("#/") else {
+        return false;
     };
-    Some((flattened, description))
+    SCHEMA_COMBINATORS.iter().any(|key| {
+        pointer
+            .strip_prefix(*key)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
 }
 
-/// Walks the members of a schema within the work and depth limits, following local `$ref`s.
-struct Flattener<'a> {
-    root: &'a JsonObject,
-    work: usize,
-    depth: usize,
-    refs: Vec<&'a str>,
-    /// No work is left, so the members not read yet are skipped.
-    exhausted: bool,
-    /// A member was nested too deeply to be read.
-    too_deep: bool,
-    /// Parameters may be missing: a member was skipped, a `$ref` couldn't be followed, or a
-    /// member accepts parameters through a keyword that isn't merged.
-    incomplete: bool,
-    /// The schema declares draft 06 or 07, where keywords next to a `$ref` are ignored.
-    ref_siblings_ignored: bool,
-}
-
-impl<'a> Flattener<'a> {
-    fn charge(&mut self, units: usize) -> bool {
-        if units > self.work {
-            self.work = 0;
-            self.exhausted = true;
-            self.incomplete = true;
-            return false;
-        }
-        self.work -= units;
-        true
-    }
-
-    /// `false` matches nothing, so it is dropped. `true`, and anything else that isn't an
-    /// object, adds no parameters.
-    fn member(&mut self, member: &'a Value) -> Option<FlatSchema<'a>> {
-        match member {
-            Value::Object(object) => Some(self.object(object)),
-            Value::Bool(false) => {
-                self.charge(1);
-                None
-            }
-            _ => {
-                self.charge(1);
-                Some(FlatSchema::default())
-            }
-        }
-    }
-
-    fn object(&mut self, object: &'a JsonObject) -> FlatSchema<'a> {
-        let mut flat = FlatSchema::default();
-        if !self.charge(own_size(object)) {
-            return flat;
-        }
-        // A member with its own `$id` reads its `#/...` references against itself, so its
-        // parameters can't be moved to the root as they are.
-        if !std::ptr::eq(object, self.root) && starts_a_resource(object) {
-            self.incomplete = true;
-            return flat;
-        }
-        if self.depth >= MAX_FLATTEN_DEPTH {
-            self.too_deep = true;
-            self.incomplete = true;
-            return flat;
-        }
-        self.depth += 1;
-        let siblings =
-            !(self.ref_siblings_ignored && object.get("$ref").is_some_and(Value::is_string));
-        if siblings {
-            let properties = object.get("properties").and_then(Value::as_object);
-            for (name, property) in properties.into_iter().flatten() {
-                flat.add_property(name, [property]);
-            }
-            let required = object.get("required").and_then(Value::as_array);
-            for name in required.into_iter().flatten().filter_map(Value::as_str) {
-                flat.require(name);
-            }
-            // The root keeps its own; a member's would be lost, so its parameters stay allowed.
-            let unmerged = UNMERGED_APPLICATORS.iter().any(|key| {
-                object
-                    .get(*key)
-                    .is_some_and(|value| *value != Value::Bool(false))
-            });
-            if unmerged && !std::ptr::eq(object, self.root) {
-                self.incomplete = true;
-            }
-        }
-        // A `$ref` already being read further up is a cycle and adds nothing new.
-        let reference = object.get("$ref").and_then(Value::as_str);
-        if let Some(reference) = reference.filter(|reference| !self.refs.contains(reference)) {
-            match self.local_ref(reference) {
-                Some(target) => {
-                    self.refs.push(reference);
-                    let target = self.object(target);
-                    self.refs.pop();
-                    flat.add_all(target);
-                }
-                None => self.incomplete = true,
-            }
-        }
-        let combinators: &[&str] = if siblings { &SCHEMA_COMBINATORS } else { &[] };
-        for &key in combinators {
-            let Some(members) = object.get(key).and_then(Value::as_array) else {
-                continue;
-            };
-            let mut flats = Vec::new();
-            for member in members {
-                if self.exhausted {
-                    // An alternative that wasn't read could accept anything, so the ones that
-                    // were read mustn't decide what is required.
-                    flats.push(FlatSchema::default());
-                    break;
-                }
-                flats.extend(self.member(member));
-            }
-            if key == "allOf" {
-                for member in flats {
-                    flat.add_all(member);
-                }
-            } else {
-                flat.add_alternatives(key, &flats);
-            }
-        }
-        self.depth -= 1;
-        flat
-    }
-
-    /// The schema a local `$ref` into `$defs` or `definitions` points at, read as a JSON Pointer.
-    /// Other references, and pointers into a schema with its own `$id`, can't be followed.
-    fn local_ref(&self, reference: &str) -> Option<&'a JsonObject> {
-        let root = self.root;
-        ["$defs", "definitions"].into_iter().find_map(|section| {
-            let path = reference.strip_prefix(&format!("#/{section}/"))?;
-            let mut target = root.get(section)?;
-            for token in path.split('/') {
-                let token = token.replace("~1", "/").replace("~0", "~");
-                target = match target {
-                    Value::Object(object) => object.get(&token)?,
-                    Value::Array(items) => items.get(token.parse::<usize>().ok()?)?,
-                    _ => return None,
-                };
-                if target.as_object().is_some_and(starts_a_resource) {
-                    return None;
-                }
-            }
-            target.as_object()
-        })
-    }
-}
-
-/// Points each local `$ref` into the removed combinators at a copy of them kept in `$defs`
-/// (`definitions` if the schema only has that), so it still resolves to the same schema. The copy
-/// is added only when such a `$ref` exists; a `$ref` that pointed at nothing stays as it was.
-fn keep_referenced_combinators(original: &JsonObject, flattened: &mut JsonObject) {
-    let section = if flattened.contains_key("definitions") && !flattened.contains_key("$defs") {
-        "definitions"
-    } else {
-        "$defs"
-    };
-    let defs = flattened.get(section);
-    if defs.is_some_and(|defs| !defs.is_object()) {
-        return;
-    }
-    let mut name = KEPT_COMBINATORS.to_string();
-    let mut number = 1;
-    while defs.and_then(|defs| defs.get(&name)).is_some() {
-        number += 1;
-        name = format!("{KEPT_COMBINATORS}{number}");
-    }
-    let kept = format!("/{section}/{name}");
-    if !point_refs_at_kept_combinators(flattened, original, &kept, false) {
-        return;
-    }
-    let mut combinators: JsonObject = SCHEMA_COMBINATORS
-        .iter()
-        .filter_map(|key| Some((key.to_string(), original.get(*key)?.clone())))
-        .collect();
-    point_refs_at_kept_combinators(&mut combinators, original, &kept, false);
-    if let Value::Object(defs) = flattened
-        .entry(section)
-        .or_insert_with(|| Value::Object(Map::new()))
-    {
-        defs.insert(name, Value::Object(combinators));
-    }
-}
-
-/// Rewrites, in `object` and below, each `$ref` or `$dynamicRef` into the top level combinators
-/// that resolves in `original`, so it points into the copy at `kept`. Inside an embedded resource
-/// (a subschema with its own `$id`), `#/...` means that resource, so there only a reference that
-/// names the root by its `$id` is rewritten. Returns whether any was rewritten.
-fn point_refs_at_kept_combinators(
-    object: &mut JsonObject,
-    original: &JsonObject,
-    kept: &str,
-    in_resource: bool,
-) -> bool {
-    let root_id = original
-        .get("$id")
-        .and_then(Value::as_str)
-        .map(|id| id.trim_end_matches('#'));
-    let mut rewritten = false;
-    for key in ["$ref", "$dynamicRef"] {
-        let Some(Value::String(reference)) = object.get_mut(key) else {
-            continue;
-        };
-        let Some((base, pointer)) = reference.split_once('#') else {
-            continue;
-        };
-        let names_root = if base.is_empty() {
-            !in_resource
-        } else {
-            root_id == Some(base)
-        };
-        if !names_root {
-            continue;
-        }
-        let Some(path) = pointer.strip_prefix('/') else {
-            continue;
-        };
-        let combinator = path.split('/').next().unwrap_or_default();
-        let resolves = SCHEMA_COMBINATORS.contains(&combinator)
-            && path
-                .strip_prefix(combinator)
-                .and_then(|rest| original.get(combinator)?.pointer(rest))
-                .is_some();
-        if resolves {
-            *reference = format!("{base}#{kept}{pointer}");
-            rewritten = true;
-        }
-    }
-    for_each_subschema_mut(object, &mut |child| {
-        if let Value::Object(child) = child {
-            let in_resource = in_resource || starts_a_resource(child);
-            rewritten |= point_refs_at_kept_combinators(child, original, kept, in_resource);
-        }
-    });
-    rewritten
-}
-
-/// Whether the schema declares draft 06 or 07, where keywords next to a `$ref` are ignored.
-fn ref_siblings_ignored(schema: &JsonObject) -> bool {
-    schema
-        .get("$schema")
-        .and_then(Value::as_str)
-        .is_some_and(|dialect| dialect.contains("draft-06") || dialect.contains("draft-07"))
-}
-
-/// Whether a subschema starts an embedded resource, where `#/...` no longer means the tool's root.
-fn starts_a_resource(object: &JsonObject) -> bool {
+fn plain_member(member: &Value) -> Option<&JsonObject> {
+    let object = member.as_object()?;
     object
-        .get("$id")
-        .and_then(Value::as_str)
-        .is_some_and(|id| !id.starts_with('#'))
-        || object.contains_key("$schema")
+        .iter()
+        .all(|(key, value)| {
+            PLAIN_MEMBER_KEYWORDS.contains(&key.as_str())
+                || (key == "additionalProperties" && *value == Value::Bool(false))
+        })
+        .then_some(object)
 }
 
-/// Calls `f` on every value of `object` except instance data (`const`, `enum`, `default`,
-/// `examples`, and OpenAPI's `example`), which may look like a schema but must be sent as it is.
-/// Unknown keywords are searched too, because a `$ref` missed there would dangle.
-fn for_each_subschema_mut(object: &mut JsonObject, f: &mut dyn FnMut(&mut Value)) {
-    for (key, value) in object.iter_mut() {
-        match (key.as_str(), value) {
-            ("const" | "enum" | "default" | "examples" | "example", _) => {}
-            // Keyed by name, so a property called `default` is still a schema.
-            (
-                "properties" | "patternProperties" | "$defs" | "definitions" | "dependentSchemas"
-                | "dependencies",
-                Value::Object(schemas),
-            ) => schemas.values_mut().for_each(&mut *f),
-            (_, Value::Array(items)) => items.iter_mut().for_each(&mut *f),
-            (_, value) => f(value),
-        }
-    }
-}
-
-/// The work units one schema member costs: itself, its properties and its required names.
-fn own_size(object: &JsonObject) -> usize {
-    let properties = object.get("properties").and_then(Value::as_object);
-    let required = object.get("required").and_then(Value::as_array);
-    1 + properties.map_or(0, Map::len) + required.map_or(0, Vec::len)
-}
-
-/// The parameters, required names and lost constraints of one schema member.
+/// The parameters, required names and constraint lines of one schema member.
 #[derive(Default)]
 struct FlatSchema<'a> {
     /// Property names in first seen order, each with its distinct definitions.
@@ -957,23 +694,48 @@ struct FlatSchema<'a> {
 }
 
 impl<'a> FlatSchema<'a> {
-    /// Adds the definitions one member has for a property; a member's own list has no repeats.
-    fn add_property(&mut self, name: &'a str, definitions: impl IntoIterator<Item = &'a Value>) {
-        let Some(&slot) = self.index.get(name) else {
-            // A new property takes the list as it is, so a long list isn't compared again at
-            // every level it passes through.
-            self.index.insert(name, self.properties.len());
-            self.properties
-                .push((name, definitions.into_iter().collect()));
-            return;
-        };
-        let variants = &mut self.properties[slot].1;
-        for definition in definitions {
-            if !variants
+    /// Reads a schema and the members of its combinators, or `None` if a member isn't plain.
+    fn read(object: &'a JsonObject) -> Option<Self> {
+        let mut flat = Self::default();
+        let properties = object.get("properties").and_then(Value::as_object);
+        for (name, property) in properties.into_iter().flatten() {
+            flat.add_property(name, property);
+        }
+        let required = object.get("required").and_then(Value::as_array);
+        for name in required.into_iter().flatten().filter_map(Value::as_str) {
+            flat.require(name);
+        }
+        for key in SCHEMA_COMBINATORS {
+            let Some(members) = object.get(key) else {
+                continue;
+            };
+            let members = members
+                .as_array()?
                 .iter()
-                .any(|v| std::ptr::eq(*v, definition) || *v == definition)
-            {
-                variants.push(definition);
+                .map(|member| Self::read(plain_member(member)?))
+                .collect::<Option<Vec<_>>>()?;
+            if key == "allOf" {
+                for member in members {
+                    flat.add_all(member);
+                }
+            } else {
+                flat.add_alternatives(key, &members);
+            }
+        }
+        Some(flat)
+    }
+
+    fn add_property(&mut self, name: &'a str, definition: &'a Value) {
+        match self.index.get(name) {
+            Some(&slot) => {
+                let variants = &mut self.properties[slot].1;
+                if !variants.contains(&definition) {
+                    variants.push(definition);
+                }
+            }
+            None => {
+                self.index.insert(name, self.properties.len());
+                self.properties.push((name, vec![definition]));
             }
         }
     }
@@ -987,7 +749,9 @@ impl<'a> FlatSchema<'a> {
     fn add_all(&mut self, member: Self) {
         for (name, definitions) in member.properties {
             if !self.index.contains_key(name) {
-                self.add_property(name, definitions);
+                for definition in definitions {
+                    self.add_property(name, definition);
+                }
             }
         }
         for name in member.required {
@@ -1003,7 +767,9 @@ impl<'a> FlatSchema<'a> {
                 if self.index.get(name).is_some_and(|&slot| slot < declared) {
                     continue;
                 }
-                self.add_property(name, definitions.iter().copied());
+                for &definition in definitions {
+                    self.add_property(name, definition);
+                }
             }
         }
 
@@ -1015,6 +781,7 @@ impl<'a> FlatSchema<'a> {
             }
         }
 
+        // An alternative that adds no names can't be described, so neither can the choice.
         let Some(described) = alternatives
             .iter()
             .map(Self::describe)
@@ -1050,24 +817,15 @@ impl<'a> FlatSchema<'a> {
         (!names.is_empty()).then(|| format!("({})", names.join(", ")))
     }
 
-    /// The constraint lines that fit in `MAX_CONSTRAINT_BYTES`, without repeats.
     fn constraint_text(&self) -> Option<String> {
-        let mut text = String::new();
-        let mut seen = HashSet::new();
+        let mut lines: Vec<String> = Vec::new();
         for constraint in &self.constraints {
-            if !seen.insert(constraint) {
-                continue;
-            }
             let line = format!("Input constraint: {constraint}");
-            if text.len() + line.len() + 1 > MAX_CONSTRAINT_BYTES {
-                continue;
+            if !lines.contains(&line) {
+                lines.push(line);
             }
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(&line);
         }
-        (!text.is_empty()).then_some(text)
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     fn into_properties(self) -> Map<String, Value> {
@@ -2436,8 +2194,8 @@ mod tests {
             object!({
                 "type": "object",
                 "oneOf": [
-                    {"type": "object", "properties": {"action": {"const": "create"}, "title": {"type": "string"}}, "required": ["action", "title"]},
-                    {"type": "object", "properties": {"action": {"const": "delete"}, "id": {"type": "integer"}}, "required": ["action", "id"]}
+                    {"type": "object", "properties": {"action": {"const": "create"}, "title": {"type": "string"}}, "required": ["action", "title"], "additionalProperties": false},
+                    {"type": "object", "properties": {"action": {"const": "delete"}, "id": {"type": "integer"}}, "required": ["action", "id"], "additionalProperties": false}
                 ]
             }),
         );
@@ -2464,351 +2222,51 @@ mod tests {
     }
 
     #[test]
-    fn test_alternatives_behind_all_of_and_refs_keep_their_parameters() {
-        let tool = Tool::new(
-            "lookup",
-            "Look up a record",
+    fn test_other_top_level_combinator_schemas_are_sent_in_the_description() {
+        let schemas = [
+            // A discriminated union of `$ref`s, as pydantic writes one.
+            object!({
+                "$defs": {
+                    "Cat": {"type": "object", "properties": {"pet_type": {"const": "cat"}, "meows": {"type": "integer"}}, "required": ["pet_type", "meows"]},
+                    "Dog": {"type": "object", "properties": {"pet_type": {"const": "dog"}, "barks": {"type": "number"}}, "required": ["pet_type", "barks"]}
+                },
+                "discriminator": {"propertyName": "pet_type", "mapping": {"cat": "#/$defs/Cat", "dog": "#/$defs/Dog"}},
+                "oneOf": [{"$ref": "#/$defs/Cat"}, {"$ref": "#/$defs/Dog"}]
+            }),
+            // zod-to-json-schema refers to a reused schema where it first appeared.
+            object!({
+                "type": "object",
+                "anyOf": [
+                    {"type": "object", "properties": {"kind": {"const": "file"}, "path": {"type": "string", "minLength": 1}}, "required": ["kind", "path"], "additionalProperties": false},
+                    {"type": "object", "properties": {"kind": {"const": "dir"}, "path": {"$ref": "#/anyOf/0/properties/path"}}, "required": ["kind", "path"], "additionalProperties": false}
+                ]
+            }),
             object!({
                 "type": "object",
                 "properties": {"id": {"type": "string"}},
-                "$defs": {
-                    "ByName": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
-                    "Loop": {"allOf": [{"$ref": "#/$defs/Loop"}]}
-                },
-                "allOf": [{"required": ["id"]}],
-                "anyOf": [
-                    {"allOf": [{"properties": {"email": {"type": "string"}}, "required": ["email"]}]},
-                    {"$ref": "#/$defs/ByName"},
-                    {"$ref": "#/$defs/Loop"}
-                ]
+                "allOf": [{"anyOf": [
+                    {"required": ["id"]},
+                    {"patternProperties": {"^x-": {"type": "string"}}}
+                ]}]
             }),
-        );
+            object!({"type": "object", "anyOf": [true, {"required": ["id"]}]}),
+            object!({"type": "object", "oneOf": {"required": ["id"]}}),
+        ];
 
-        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+        for input_schema in schemas {
+            let tool = Tool::new("pets", "Manage pets", input_schema.clone());
 
-        let schema = &spec[0]["input_schema"];
-        assert!(schema.get("allOf").is_none() && schema.get("anyOf").is_none());
-        assert_eq!(schema["required"], json!(["id"]));
-        assert_eq!(schema["properties"]["email"], json!({"type": "string"}));
-        assert_eq!(schema["properties"]["name"], json!({"type": "string"}));
-        assert!(schema.get("$defs").is_some());
-        // The self referencing alternative cannot be named, so no constraint line is added.
-        assert_eq!(spec[0]["description"], "Look up a record");
-    }
+            let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
 
-    #[test]
-    fn test_flattening_work_is_bounded() {
-        // Each level refers to the next one twice: 2^25 members without a budget.
-        let mut defs = Map::new();
-        for level in 0..25 {
-            let next = json!({"$ref": format!("#/$defs/A{}", level + 1)});
-            defs.insert(format!("A{level}"), json!({"anyOf": [next.clone(), next]}));
-        }
-        defs.insert(
-            "A25".to_string(),
-            json!({"properties": {"leaf": {"type": "string"}}}),
-        );
-        let tool = Tool::new(
-            "deep",
-            "Deep",
-            object!({
-                "type": "object",
-                "additionalProperties": false,
-                "$defs": defs,
-                "anyOf": [{"properties": {"q": {"type": "string"}}}, {"$ref": "#/$defs/A0"}]
-            }),
-        );
-
-        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
-
-        let schema = &spec[0]["input_schema"];
-        assert!(schema.get("anyOf").is_none());
-        assert_eq!(schema["properties"]["leaf"], json!({"type": "string"}));
-        assert_eq!(schema["properties"]["q"], json!({"type": "string"}));
-        assert!(schema.get("additionalProperties").is_none());
-    }
-
-    #[test]
-    fn test_flattening_depth_is_bounded() {
-        // Without the depth limit this chain nests about 4096 calls, until the work budget
-        // runs out, and `q` is skipped.
-        let mut defs = Map::new();
-        for level in 0..5000 {
-            defs.insert(
-                format!("D{level}"),
-                json!({"$ref": format!("#/$defs/D{}", level + 1)}),
+            assert_eq!(spec[0]["input_schema"], json!({"type": "object"}));
+            assert_eq!(
+                spec[0]["description"],
+                format!(
+                    "Input constraint: The input must match this JSON Schema: {}\n\nManage pets",
+                    Value::Object(input_schema)
+                )
             );
         }
-        defs.insert(
-            "D5000".to_string(),
-            json!({"properties": {"leaf": {"type": "string"}}}),
-        );
-        let tool = Tool::new(
-            "chain",
-            "Chain",
-            object!({
-                "type": "object",
-                "additionalProperties": false,
-                "$defs": defs,
-                "anyOf": [
-                    {"$ref": "#/$defs/D0"},
-                    {"properties": {"q": {"type": "string"}}, "required": ["q"]}
-                ]
-            }),
-        );
-
-        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
-
-        let schema = &spec[0]["input_schema"];
-        assert!(schema.get("anyOf").is_none());
-        assert!(schema["properties"].get("leaf").is_none());
-        assert_eq!(schema["properties"]["q"], json!({"type": "string"}));
-        assert!(schema.get("required").is_none());
-        assert!(schema.get("additionalProperties").is_none());
-        assert_eq!(spec[0]["description"], "Chain");
-    }
-
-    #[test]
-    fn test_alternative_behind_a_ref_that_cannot_be_followed_is_not_forbidden() {
-        let tool = Tool::new(
-            "fetch",
-            "Fetch a record",
-            object!({
-                "type": "object",
-                "additionalProperties": false,
-                "anyOf": [
-                    {"$ref": "https://example.com/schemas/by-url.json"},
-                    {"properties": {"id": {"type": "string"}}, "required": ["id"]}
-                ]
-            }),
-        );
-
-        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
-
-        let schema = &spec[0]["input_schema"];
-        assert_eq!(schema["properties"], json!({"id": {"type": "string"}}));
-        assert!(schema.get("required").is_none());
-        assert!(schema.get("additionalProperties").is_none());
-        assert_eq!(spec[0]["description"], "Fetch a record");
-    }
-
-    #[test]
-    fn test_members_with_their_own_id_are_not_read() {
-        let tool = Tool::new(
-            "save",
-            "Save a record",
-            object!({
-                "type": "object",
-                "additionalProperties": false,
-                "$defs": {
-                    "Field": {"type": "integer"},
-                    "Remote": {
-                        "$id": "https://example.com/remote",
-                        "$defs": {"Field": {"type": "boolean"}},
-                        "properties": {
-                            "flag": {"$ref": "#/$defs/Field"},
-                            "inner": {
-                                "properties": {"deep": {"$ref": "#/$defs/Field"}},
-                                "required": ["deep"]
-                            }
-                        },
-                        "required": ["flag"]
-                    }
-                },
-                "allOf": [
-                    // `#/$defs/Field` here means this member's own `Field`, not the root's.
-                    {
-                        "$id": "https://example.com/text",
-                        "$defs": {"Field": {"type": "string"}},
-                        "properties": {"text": {"$ref": "#/$defs/Field"}},
-                        "required": ["text"]
-                    },
-                    {"$ref": "#/$defs/Remote"},
-                    {"$ref": "#/$defs/Remote/properties/inner"},
-                    {"properties": {"count": {"$ref": "#/$defs/Field"}}, "required": ["count"]}
-                ]
-            }),
-        );
-
-        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
-
-        let schema = &spec[0]["input_schema"];
-        assert_eq!(
-            schema["properties"],
-            json!({"count": {"$ref": "#/$defs/Field"}})
-        );
-        assert_eq!(schema["required"], json!(["count"]));
-        assert!(schema.get("additionalProperties").is_none());
-        assert_eq!(spec[0]["description"], "Save a record");
-    }
-
-    #[test]
-    fn test_member_refs_are_read_as_json_pointers() {
-        let tool = Tool::new(
-            "move",
-            "Move a file",
-            object!({
-                "type": "object",
-                "$defs": {
-                    "from/to": {"properties": {"from": {"type": "string"}}, "required": ["from"]},
-                    // Only a lookup that doesn't unescape `~1` would pick this one.
-                    "from~1to": {"properties": {"wrong": {"type": "string"}}, "required": ["wrong"]},
-                    "Paths": {
-                        "properties": {
-                            "target": {"properties": {"to": {"type": "string"}}, "required": ["to"]}
-                        }
-                    }
-                },
-                "allOf": [
-                    {"$ref": "#/$defs/from~1to"},
-                    {"$ref": "#/$defs/Paths/properties/target"}
-                ]
-            }),
-        );
-
-        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
-
-        let schema = &spec[0]["input_schema"];
-        assert_eq!(
-            schema["properties"],
-            json!({"from": {"type": "string"}, "to": {"type": "string"}})
-        );
-        assert_eq!(schema["required"], json!(["from", "to"]));
-    }
-
-    #[test]
-    fn test_unevaluated_properties_false_is_dropped_when_a_member_is_not_read() {
-        let tools = [
-            Tool::new(
-                "fetch",
-                "Fetch a record",
-                object!({
-                    "type": "object",
-                    "unevaluatedProperties": false,
-                    "anyOf": [
-                        {"$ref": "https://example.com/schemas/by-url.json"},
-                        {"properties": {"id": {"type": "string"}}, "required": ["id"]}
-                    ]
-                }),
-            ),
-            Tool::new(
-                "get",
-                "Get a record",
-                object!({
-                    "type": "object",
-                    "unevaluatedProperties": false,
-                    "anyOf": [{"properties": {"id": {"type": "string"}}, "required": ["id"]}]
-                }),
-            ),
-        ];
-
-        let spec = format_tools(&tools, &AnthropicFormatOptions::default());
-
-        assert!(spec[0]["input_schema"]
-            .get("unevaluatedProperties")
-            .is_none());
-        assert_eq!(
-            spec[1]["input_schema"]["unevaluatedProperties"],
-            json!(false)
-        );
-    }
-
-    #[test]
-    fn test_ref_siblings_are_ignored_in_draft_07() {
-        let tool = Tool::new(
-            "get",
-            "Get a record",
-            object!({
-                "$schema": "http://json-schema.org/draft-07/schema#",
-                "type": "object",
-                "additionalProperties": false,
-                "definitions": {
-                    "ById": {"properties": {"id": {"type": "string"}}, "required": ["id"]}
-                },
-                // Draft 07 ignores `required` and `properties` next to a `$ref`.
-                "allOf": [{
-                    "$ref": "#/definitions/ById",
-                    "required": ["ghost"],
-                    "properties": {"ghost": {"type": "string"}}
-                }]
-            }),
-        );
-
-        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
-
-        let schema = &spec[0]["input_schema"];
-        assert_eq!(schema["properties"], json!({"id": {"type": "string"}}));
-        assert_eq!(schema["required"], json!(["id"]));
-        assert_eq!(schema["additionalProperties"], json!(false));
-    }
-
-    #[test]
-    fn test_members_with_unmerged_applicators_keep_their_parameters_allowed() {
-        let tools = [
-            Tool::new(
-                "tag",
-                "Tag a record",
-                object!({
-                    "type": "object",
-                    "unevaluatedProperties": false,
-                    "allOf": [
-                        {"properties": {"id": {"type": "string"}}},
-                        {"patternProperties": {"^x-": {"type": "string"}}}
-                    ]
-                }),
-            ),
-            Tool::new(
-                "name",
-                "Name a record",
-                object!({
-                    "type": "object",
-                    "unevaluatedProperties": false,
-                    "allOf": [{"properties": {"name": {"type": "string"}}, "additionalProperties": false}]
-                }),
-            ),
-        ];
-
-        let spec = format_tools(&tools, &AnthropicFormatOptions::default());
-
-        // `x-...` parameters aren't merged into the root, so they mustn't be forbidden there.
-        assert!(spec[0]["input_schema"]
-            .get("unevaluatedProperties")
-            .is_none());
-        // `additionalProperties: false` accepts nothing more, so that member is fully merged.
-        assert_eq!(
-            spec[1]["input_schema"]["unevaluatedProperties"],
-            json!(false)
-        );
-    }
-
-    #[test]
-    fn test_boolean_members_and_ref_siblings() {
-        let mut tool = Tool::new(
-            "pick",
-            "",
-            object!({
-                "type": "object",
-                "$defs": {"Named": {"properties": {"name": {"type": "string"}}}},
-                "allOf": [
-                    {"anyOf": [true, {"properties": {"a": {"type": "string"}}, "required": ["a"]}]},
-                    {"anyOf": [false, {"required": ["b"], "properties": {"b": {"type": "integer"}}}]},
-                    {"$ref": "#/$defs/Named", "required": ["name"]}
-                ]
-            }),
-        );
-        tool.description = None;
-
-        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
-
-        let schema = &spec[0]["input_schema"];
-        // `true` accepts anything, so `a` stays optional and that branch isn't described.
-        assert_eq!(schema["required"], json!(["b", "name"]));
-        assert_eq!(schema["properties"]["a"], json!({"type": "string"}));
-        assert_eq!(schema["properties"]["name"], json!({"type": "string"}));
-        assert_eq!(
-            spec[0]["description"],
-            "Input constraint: Provide parameters for at least one of: (b)."
-        );
     }
 
     #[test]
@@ -2844,282 +2302,6 @@ mod tests {
 
         assert_eq!(spec[0]["input_schema"], Value::Object(input_schema));
         assert_eq!(spec[0]["description"], "Echo a value");
-    }
-
-    /// The local `$ref`s in a schema that point at nothing in it, skipping instance data.
-    fn dangling_refs(schema: &Value) -> Vec<String> {
-        fn collect(root: &Value, node: &Value, dangling: &mut Vec<String>) {
-            match node {
-                Value::Object(object) => {
-                    if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
-                        let pointer = reference.strip_prefix('#');
-                        if pointer.is_some_and(|pointer| root.pointer(pointer).is_none()) {
-                            dangling.push(reference.to_string());
-                        }
-                    }
-                    for (key, child) in object {
-                        let data = ["const", "enum", "default", "examples", "example"];
-                        if !data.contains(&key.as_str()) {
-                            collect(root, child, dangling);
-                        }
-                    }
-                }
-                Value::Array(items) => items.iter().for_each(|item| collect(root, item, dangling)),
-                _ => {}
-            }
-        }
-        let mut dangling = Vec::new();
-        collect(schema, schema, &mut dangling);
-        dangling
-    }
-
-    #[test]
-    fn test_refs_into_removed_combinators_point_at_a_kept_copy() {
-        let date = json!({"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"});
-        let begin = "#/anyOf/0/properties/begin";
-        let kept = "#/$defs/topLevelCombinators/anyOf/0/properties/begin";
-        let input_schema = object!({
-            "type": "object",
-            "properties": {
-                "until": {"$ref": begin},
-                "lost": {"$ref": "#/anyOf/9"}
-            },
-            "dependencies": {"until": {"$ref": "#/anyOf/0"}},
-            "$defs": {"Period": {"properties": {"end": {"$ref": begin}}, "required": ["end"]}},
-            "anyOf": [
-                {"properties": {"begin": date.clone()}, "required": ["begin"]},
-                {
-                    "properties": {
-                        "begin": {"$ref": begin},
-                        "days": {"type": "array", "items": {"$ref": begin}},
-                        "skip": {"not": {"$ref": begin}},
-                        "maybe": {"oneOf": [{"$ref": begin}, {"type": "null"}]},
-                        "note": {"$ref": begin, "default": {"$ref": "#/anyOf/0"}}
-                    },
-                    "required": ["begin", "days"]
-                },
-                {"$ref": "#/$defs/Period"}
-            ]
-        });
-        let tool = Tool::new("ledger", "Query the ledger", input_schema.clone());
-
-        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
-
-        let schema = &spec[0]["input_schema"];
-        // Only the `$ref` that pointed at nothing before still does.
-        assert_eq!(dangling_refs(schema), ["#/anyOf/9"]);
-        assert_eq!(dangling_refs(&Value::Object(input_schema)), ["#/anyOf/9"]);
-        assert_eq!(
-            *schema,
-            json!({
-                "type": "object",
-                "properties": {
-                    "until": {"$ref": kept},
-                    "lost": {"$ref": "#/anyOf/9"},
-                    "begin": {"anyOf": [date.clone(), {"$ref": kept}]},
-                    "days": {"type": "array", "items": {"$ref": kept}},
-                    "skip": {"not": {"$ref": kept}},
-                    "maybe": {"oneOf": [{"$ref": kept}, {"type": "null"}]},
-                    "note": {"$ref": kept, "default": {"$ref": "#/anyOf/0"}},
-                    "end": {"$ref": kept}
-                },
-                "dependencies": {"until": {"$ref": "#/$defs/topLevelCombinators/anyOf/0"}},
-                "$defs": {
-                    "Period": {"properties": {"end": {"$ref": kept}}, "required": ["end"]},
-                    "topLevelCombinators": {"anyOf": [
-                        {"properties": {"begin": date}, "required": ["begin"]},
-                        {
-                            "properties": {
-                                "begin": {"$ref": kept},
-                                "days": {"type": "array", "items": {"$ref": kept}},
-                                "skip": {"not": {"$ref": kept}},
-                                "maybe": {"oneOf": [{"$ref": kept}, {"type": "null"}]},
-                                "note": {"$ref": kept, "default": {"$ref": "#/anyOf/0"}}
-                            },
-                            "required": ["begin", "days"]
-                        },
-                        {"$ref": "#/$defs/Period"}
-                    ]}
-                }
-            })
-        );
-        assert_eq!(
-            spec[0]["description"],
-            "Input constraint: Provide parameters for at least one of: (begin) or (begin, days) or (end).\n\n\
-             Query the ledger"
-        );
-    }
-
-    #[test]
-    fn test_refs_between_removed_combinators_keep_their_cycle() {
-        let tool = Tool::new(
-            "tree",
-            "Walk a tree",
-            object!({
-                "type": "object",
-                "additionalProperties": false,
-                "anyOf": [
-                    {"properties": {"next": {"$ref": "#/anyOf/1"}}},
-                    {"properties": {"back": {"$ref": "#/anyOf/0"}}, "required": ["back"]}
-                ]
-            }),
-        );
-
-        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
-
-        let schema = &spec[0]["input_schema"];
-        assert!(dangling_refs(schema).is_empty());
-        assert_eq!(
-            *schema,
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                    "next": {"$ref": "#/$defs/topLevelCombinators/anyOf/1"},
-                    "back": {"$ref": "#/$defs/topLevelCombinators/anyOf/0"}
-                },
-                "$defs": {"topLevelCombinators": {"anyOf": [
-                    {"properties": {"next": {"$ref": "#/$defs/topLevelCombinators/anyOf/1"}}},
-                    {
-                        "properties": {"back": {"$ref": "#/$defs/topLevelCombinators/anyOf/0"}},
-                        "required": ["back"]
-                    }
-                ]}}
-            })
-        );
-        assert_eq!(
-            spec[0]["description"],
-            "Input constraint: Provide parameters for at least one of: (next) or (back).\n\nWalk a tree"
-        );
-    }
-
-    #[test]
-    fn test_kept_combinators_take_a_free_name_in_definitions() {
-        let tool = Tool::new(
-            "pick",
-            "Pick one",
-            object!({
-                "type": "object",
-                "$ref": "#/oneOf/1",
-                "definitions": {"topLevelCombinators": {"type": "string"}},
-                "properties": {"a": {"$ref": "#/oneOf/0/properties/b"}},
-                "oneOf": [
-                    {"properties": {"b": {"type": "integer"}}},
-                    {"properties": {"c": {"type": "string"}}}
-                ]
-            }),
-        );
-
-        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
-
-        let schema = &spec[0]["input_schema"];
-        assert!(dangling_refs(schema).is_empty());
-        assert_eq!(
-            *schema,
-            json!({
-                "type": "object",
-                "$ref": "#/definitions/topLevelCombinators2/oneOf/1",
-                "definitions": {
-                    "topLevelCombinators": {"type": "string"},
-                    "topLevelCombinators2": {"oneOf": [
-                        {"properties": {"b": {"type": "integer"}}},
-                        {"properties": {"c": {"type": "string"}}}
-                    ]}
-                },
-                "properties": {
-                    "a": {"$ref": "#/definitions/topLevelCombinators2/oneOf/0/properties/b"},
-                    "b": {"type": "integer"},
-                    "c": {"type": "string"}
-                }
-            })
-        );
-    }
-
-    #[test]
-    fn test_refs_in_an_embedded_resource_keep_their_meaning() {
-        let tools = [
-            Tool::new(
-                "grow",
-                "Grow a tree",
-                object!({
-                    "$id": "https://example.com/tool#",
-                    "type": "object",
-                    "properties": {
-                        // `#/anyOf/0` here means the tree's own `anyOf`, not the tool's.
-                        "tree": {
-                            "$id": "https://example.com/tree",
-                            "anyOf": [
-                                {"type": "string"},
-                                {"type": "array", "items": {"$ref": "#/anyOf/0"}}
-                            ],
-                            "properties": {
-                                "leaf": {"$ref": "https://example.com/tool#/anyOf/1/properties/c"}
-                            }
-                        },
-                        "again": {"$dynamicRef": "#/allOf/0"},
-                        "lost": {"$ref": "#/allOf/7"}
-                    },
-                    "allOf": [{"properties": {"a": {"type": "string"}}}],
-                    "anyOf": [
-                        {"properties": {"b": {"type": "integer"}}},
-                        {"properties": {"c": {"type": "integer"}}}
-                    ]
-                }),
-            ),
-            // Its only `$ref` into the alternatives pointed at nothing, so no copy is added.
-            Tool::new(
-                "lost",
-                "Lost",
-                object!({
-                    "type": "object",
-                    "properties": {"b": {"$ref": "#/anyOf/3"}},
-                    "anyOf": [{"properties": {"c": {"type": "string"}}}]
-                }),
-            ),
-        ];
-
-        let spec = format_tools(&tools, &AnthropicFormatOptions::default());
-
-        assert_eq!(
-            spec[0]["input_schema"],
-            json!({
-                "$id": "https://example.com/tool#",
-                "type": "object",
-                "properties": {
-                    "tree": {
-                        "$id": "https://example.com/tree",
-                        "anyOf": [
-                            {"type": "string"},
-                            {"type": "array", "items": {"$ref": "#/anyOf/0"}}
-                        ],
-                        "properties": {
-                            "leaf": {
-                                "$ref": "https://example.com/tool#/$defs/topLevelCombinators/anyOf/1/properties/c"
-                            }
-                        }
-                    },
-                    "again": {"$dynamicRef": "#/$defs/topLevelCombinators/allOf/0"},
-                    "lost": {"$ref": "#/allOf/7"},
-                    "a": {"type": "string"},
-                    "b": {"type": "integer"},
-                    "c": {"type": "integer"}
-                },
-                "$defs": {"topLevelCombinators": {
-                    "allOf": [{"properties": {"a": {"type": "string"}}}],
-                    "anyOf": [
-                        {"properties": {"b": {"type": "integer"}}},
-                        {"properties": {"c": {"type": "integer"}}}
-                    ]
-                }}
-            })
-        );
-        assert_eq!(
-            spec[1]["input_schema"],
-            json!({
-                "type": "object",
-                "properties": {"b": {"$ref": "#/anyOf/3"}, "c": {"type": "string"}}
-            })
-        );
     }
 
     #[test]
