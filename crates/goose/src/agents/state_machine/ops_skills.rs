@@ -60,13 +60,19 @@ impl GooseMcpSkills {
 
 #[async_trait]
 impl McpSkillsHost<Session, ExtensionConfig> for GooseMcpSkills {
+    /// Never stores a snapshot: without one, the operations after this one
+    /// answer calls approved before a restart as expired instead of running
+    /// them against newly resolved extensions.
     async fn lease(&self, session: &Session) -> Result<McpLease> {
-        Ok(
-            ToolSnapshot::for_session(&self.tools, &self.services, &session.id)
-                .await?
-                .mcp
-                .clone(),
-        )
+        let advertised = self
+            .tools
+            .lock()
+            .expect("tool snapshot unavailable")
+            .clone();
+        if let Some(tools) = advertised.filter(|tools| tools.scope_id() == session.id) {
+            return Ok(tools.mcp.clone());
+        }
+        Ok(self.services.current_tools(&session.id).await?.mcp)
     }
 }
 
@@ -107,11 +113,13 @@ mod tests {
             vec![fixture_config("skills_fixture", serve_skills_fixture)],
         )
         .await;
+        // As after a restart: no snapshot of the tools the model was shown.
+        let tools = Arc::new(StdMutex::new(None));
         let operation = McpSkillsOperation::new(
             SkillOperation::new(Arc::new(GooseSkillSource)),
             Arc::new(GooseMcpSkills::new(
                 Arc::clone(&services),
-                Arc::new(StdMutex::new(None)),
+                Arc::clone(&tools),
             )),
         );
         let name = "skills_fixture::fixture-skill";
@@ -150,6 +158,10 @@ mod tests {
         };
         let text = serde_json::to_string(&response.content).unwrap();
         assert!(text.contains("Follow the fixture steps."), "{text}");
+        assert!(
+            tools.lock().unwrap().is_none(),
+            "serving skills must not restore an expired tool snapshot"
+        );
     }
 
     fn skill_at(skill_dir: &Path, file: &Path) -> Skill {
