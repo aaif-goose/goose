@@ -375,6 +375,18 @@
     "environmentVariables": []
   },
   {
+    "id": "heyalgo",
+    "name": "HeyAlgo",
+    "description": "B2B buyer research, verified business email enrichment, multichannel outreach drafting (Email, LinkedIn, SMS, AI Voice), and Master Inbox triage with explicit approval before any live send",
+    "url": "https://app.heyalgo.ai/api/mcp",
+    "link": "https://heyalgo.ai/mcp",
+    "installation_notes": "Hosted remote server. Sign in with your HeyAlgo account via OAuth 2.1 (PKCE + Dynamic Client Registration) on first connect; no API key required.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [],
+    "type": "streamable-http"
+  },
+  {
     "id": "jetbrains",
     "name": "JetBrains",
     "description": "Integrate with any JetBrains IDE (requires local setup, dependent on your IDE version)",
