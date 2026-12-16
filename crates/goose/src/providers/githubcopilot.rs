@@ -85,7 +85,7 @@ pub const GITHUB_COPILOT_STREAM_MODELS: &[&str] = &[
 const GITHUB_COPILOT_DOC_URL: &str =
     "https://docs.github.com/en/copilot/using-github-copilot/ai-models";
 const DEFAULT_GITHUB_HOST: &str = "github.com";
-const DEFAULT_GITHUB_COPILOT_CLIENT_ID: &str = "Iv1.b507a08c87ecfe98";
+const DEFAULT_GITHUB_COPILOT_CLIENT_ID: &str = oi_kit_providers::oauth::GITHUB_COPILOT_CLIENT_ID;
 
 fn normalize_host(host: &str) -> String {
     let host = host.trim_end_matches('/');
@@ -291,6 +291,7 @@ impl GithubCopilotProvider {
         let copilot_token_url: Option<String> = config.get_param("GITHUB_COPILOT_TOKEN_URL").ok();
         let urls = GithubCopilotUrls::new(&host, copilot_token_url.as_deref());
         let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(DEFAULT_PROVIDER_TIMEOUT_SECS))
             .build()?;
         let cache = DiskCache::new(&host);
@@ -476,19 +477,7 @@ impl GithubCopilotProvider {
     }
 
     fn get_github_headers(&self) -> http::HeaderMap {
-        let mut headers = http::HeaderMap::new();
-        headers.insert(http::header::ACCEPT, "application/json".parse().unwrap());
-        headers.insert(
-            http::header::CONTENT_TYPE,
-            "application/json".parse().unwrap(),
-        );
-        headers.insert(
-            http::header::USER_AGENT,
-            "GithubCopilot/1.155.0".parse().unwrap(),
-        );
-        headers.insert("editor-version", "vscode/1.85.1".parse().unwrap());
-        headers.insert("editor-plugin-version", "copilot/1.155.0".parse().unwrap());
-        headers
+        oi_kit_providers::oauth::github_copilot_headers()
     }
 
     #[allow(clippy::too_many_arguments)]
