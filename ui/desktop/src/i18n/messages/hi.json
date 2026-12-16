@@ -1157,6 +1157,9 @@
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "सहेजे न गए परिवर्तन"
   },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "डिफ़ॉल्ट टाइमआउट का उपयोग करें"
+  },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "समयबाह्य"
   },

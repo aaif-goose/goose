@@ -1157,6 +1157,9 @@
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Perubahan Belum Disimpan"
   },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Gunakan had masa lalai"
+  },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Had Masa"
   },

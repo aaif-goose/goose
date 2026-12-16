@@ -1157,6 +1157,9 @@
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Nicht gespeicherte Änderungen"
   },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Standardzeitlimit verwenden"
+  },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Zeitlimit"
   },

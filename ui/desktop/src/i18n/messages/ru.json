@@ -1157,6 +1157,9 @@
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Несохраненные изменения"
   },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Использовать тайм-аут по умолчанию"
+  },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Тайм-аут"
   },

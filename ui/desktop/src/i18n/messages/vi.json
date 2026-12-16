@@ -1157,6 +1157,9 @@
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Thay đổi chưa lưu"
   },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Dùng thời gian chờ mặc định"
+  },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Thời gian chờ"
   },

@@ -1157,6 +1157,9 @@
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Cambios sin guardar"
   },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Usar el tiempo de espera predeterminado"
+  },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Tiempo de espera"
   },

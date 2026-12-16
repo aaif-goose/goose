@@ -406,9 +406,9 @@ export default function ExtensionModal({
                 />
                 <div className="mb-4" />
                 <ExtensionTimeoutField
-                  timeout={formData.timeout ?? 300}
+                  timeout={formData.timeout}
                   onChange={(key, value) => setFormData({ ...formData, [key]: value })}
-                  submitAttempted={submitAttempted}
+                  invalid={submitAttempted && !isTimeoutValid()}
                 />
               </div>
 

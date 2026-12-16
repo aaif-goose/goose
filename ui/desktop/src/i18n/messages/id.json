@@ -1157,6 +1157,9 @@
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Perubahan Belum Disimpan"
   },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Gunakan batas waktu default"
+  },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Batas Waktu"
   },

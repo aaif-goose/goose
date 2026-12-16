@@ -1157,6 +1157,9 @@
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "未保存の変更"
   },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "デフォルトのタイムアウトを使用"
+  },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "タイムアウト"
   },

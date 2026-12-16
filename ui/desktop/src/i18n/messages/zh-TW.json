@@ -1157,6 +1157,9 @@
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "尚未儲存的變更"
   },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "使用預設逾時時間"
+  },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "逾時"
   },

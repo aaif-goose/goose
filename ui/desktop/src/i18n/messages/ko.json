@@ -1157,6 +1157,9 @@
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "저장되지 않은 변경 사항"
   },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "기본 제한 시간 사용"
+  },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "시간 초과"
   },

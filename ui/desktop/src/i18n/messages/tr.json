@@ -1157,6 +1157,9 @@
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Kaydedilmemiş Değişiklikler"
   },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Varsayılan zaman aşımını kullan"
+  },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Zaman aşımı"
   },

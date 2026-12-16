@@ -1020,8 +1020,9 @@ fn test_config_extension_connection_keeps_json_rpc_reason_without_credentials() 
 #[cfg(feature = "mcp-connection-test")]
 #[test]
 #[serial]
-fn test_config_extension_connection_timeout_closes_stalled_transport() {
+fn test_config_extension_connection_inherited_timeout_closes_stalled_transport() {
     use tokio::io::AsyncReadExt;
+    let _guard = env_lock::lock_env([("GOOSE_DEFAULT_EXTENSION_TIMEOUT", Some("2"))]);
     write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
     run_test(async move {
         let conn = connection_test_client().await;
@@ -1033,12 +1034,20 @@ fn test_config_extension_connection_timeout_closes_stalled_transport() {
             stream.read_to_end(&mut request).await.unwrap();
             assert!(request.starts_with(b"POST "));
         });
-        let params = http_connection_test("slow", &endpoint, 1);
+        let params = serde_json::json!({
+            "extension": {
+                "type": "mcp",
+                "server": McpServer::Http(McpServerHttp::new("slow", endpoint)),
+            }
+        });
         let result = send_custom(conn.cx(), TEST_CONNECTION, params)
             .await
             .unwrap();
         assert_eq!(result["status"], "failed");
-        assert!(result["message"].as_str().unwrap().contains("timed out"));
+        assert!(result["message"]
+            .as_str()
+            .unwrap()
+            .contains("timed out after 2 seconds"));
         tokio::time::timeout(Duration::from_secs(3), closed)
             .await
             .expect("test transport stayed open")

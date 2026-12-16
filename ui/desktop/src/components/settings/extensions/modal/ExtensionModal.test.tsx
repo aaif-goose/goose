@@ -58,6 +58,26 @@ describe('ExtensionModal', () => {
       vi.clearAllMocks();
     });
 
+    it('shows an inherited timeout and only sends an explicit override while set', async () => {
+      const user = userEvent.setup();
+      open();
+      const input = screen.getByPlaceholderText('Use default timeout');
+      const testButton = screen.getByRole('button', { name: 'Test connection' });
+      testConnection.mockResolvedValue({ status: 'connected', protocolVersion: '2025-11-25' });
+
+      expect(input).toHaveValue('');
+      await user.click(testButton);
+      expect(testConnection.mock.lastCall![0].extension.timeout).toBeUndefined();
+
+      await user.type(input, '42');
+      await user.click(testButton);
+      expect(testConnection.mock.lastCall![0].extension.timeout).toBe(42);
+
+      await user.clear(input);
+      await user.click(testButton);
+      expect(testConnection.mock.lastCall![0].extension.timeout).toBeUndefined();
+    });
+
     it('tests a pending draft and a stored secret reference without saving or closing', async () => {
       const user = userEvent.setup();
       const { onSubmit, onClose } = open();
