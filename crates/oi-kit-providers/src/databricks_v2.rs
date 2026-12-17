@@ -1670,6 +1670,19 @@ mod tests {
                 "required": ["mode"]
             }) ; "percent-encoded ref"
         )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {"mode": {"$ref": "#/$defs/Mode", "enum": ["safe"]}},
+                "required": ["mode"],
+                "$defs": {"Mode": {"type": "string", "enum": ["safe", "fast"]}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {"mode": {"type": "string", "enum": ["safe"]}},
+                "required": ["mode"]
+            }) ; "ref narrowed by a sibling enum"
+        )]
         #[tokio::test]
         async fn gemini_tool_schemas_keep_their_parameters(schema: Value, expected: Value) {
             let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";

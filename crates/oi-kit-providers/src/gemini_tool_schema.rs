@@ -4,10 +4,11 @@
 //! send each tool's `parameters` as a Gemini `Schema`, which rejects JSON Schema
 //! keys it doesn't know (`$schema`, `$ref`/`$defs`, `uniqueItems`, `examples`, ...)
 //! and `"type"` lists. This keeps the fields of Gemini's `Schema`, inlines local
-//! `$ref`s, merges `allOf`, turns `oneOf` into `anyOf`, a string `const` into a
+//! `$ref`s (keeping the constraints of their sibling keywords), merges `allOf`, turns `oneOf` into `anyOf`, a string `const` into a
 //! one-value `enum`, and type lists into `nullable`/`anyOf`. A schema it can't
 //! express (a missing, non-local or recursive `$ref`, one inside an embedded
-//! schema resource, one past the limits, or `allOf` entries that conflict) is
+//! schema resource, one past the limits, or `allOf` entries or `$ref` siblings
+//! that conflict) is
 //! an error naming the tool, so the request fails before it is sent.
 
 use anyhow::{anyhow, bail, Result};
@@ -172,37 +173,28 @@ fn is_open(schema: &Value) -> bool {
     schema.as_object().is_some_and(Map::is_empty)
 }
 
-/// Applies a `$ref`'s sibling keywords to the inlined schema. `properties` and
-/// `required` are combined (the OpenAI formatter adds empty ones next to a root
-/// `$ref`), annotations override, and other keys keep the referenced value.
-fn merge_ref_siblings(base: &mut Map<String, Value>, siblings: Map<String, Value>) {
-    for (key, value) in siblings {
-        match (base.get_mut(&key), value) {
-            (Some(Value::Object(properties)), Value::Object(more)) if key == "properties" => {
-                properties.extend(more);
-            }
-            (Some(Value::Array(required)), Value::Array(more)) if key == "required" => {
-                add_required(required, more);
-            }
-            (Some(_), value) if ANNOTATION_KEYS.contains(&key.as_str()) => {
-                base.insert(key, value);
-            }
-            (Some(_), _) => {}
-            (None, value) => {
-                base.insert(key, value);
-            }
-        }
-    }
-}
-
-/// Folds one cleaned `allOf` entry into the schema, failing when they disagree.
-fn merge_all_of(base: &mut Map<String, Value>, entry: Map<String, Value>) -> Result<()> {
+/// Merges `entry` into `base` where both must hold: an `allOf` entry, or a
+/// `$ref`'s sibling keywords (`siblings`). `properties` merge recursively,
+/// `required` is unioned, enums intersect, bounds keep the stricter value and
+/// an open `{}` gives way. Annotations keep `base`'s value, or take the
+/// sibling's. Anything else that disagrees is an error.
+fn merge_schemas(
+    base: &mut Map<String, Value>,
+    entry: Map<String, Value>,
+    siblings: bool,
+) -> Result<()> {
     for (key, value) in entry {
         let Some(existing) = base.get_mut(&key) else {
             base.insert(key, value);
             continue;
         };
-        if *existing == value || ANNOTATION_KEYS.contains(&key.as_str()) || is_open(&value) {
+        if ANNOTATION_KEYS.contains(&key.as_str()) {
+            if siblings {
+                *existing = value;
+            }
+            continue;
+        }
+        if *existing == value || is_open(&value) {
             continue;
         }
         if is_open(existing) {
@@ -218,11 +210,11 @@ fn merge_all_of(base: &mut Map<String, Value>, entry: Map<String, Value>) -> Res
                         }
                         Some(Value::Object(current)) if schema.is_object() => {
                             if let Value::Object(schema) = schema {
-                                merge_all_of(current, schema)?;
+                                merge_schemas(current, schema, siblings)?;
                             }
                         }
                         Some(current) if *current == schema => {}
-                        Some(_) => return Err(all_of_conflict(&format!("properties.{name}"))),
+                        Some(_) => return Err(conflict(&format!("properties.{name}"), siblings)),
                     }
                 }
             }
@@ -230,16 +222,37 @@ fn merge_all_of(base: &mut Map<String, Value>, entry: Map<String, Value>) -> Res
                 add_required(required, more);
             }
             ("items", Value::Object(current), Value::Object(more)) => {
-                merge_all_of(current, more)?;
+                merge_schemas(current, more, siblings)?;
             }
-            (key, _, _) => return Err(all_of_conflict(key)),
+            ("enum", Value::Array(values), Value::Array(more)) => {
+                values.retain(|value| more.contains(value));
+                if values.is_empty() {
+                    return Err(conflict("enum", siblings));
+                }
+            }
+            (key, existing, value) if key.starts_with("min") || key.starts_with("max") => {
+                let (Some(current), Some(other)) = (existing.as_f64(), value.as_f64()) else {
+                    return Err(conflict(key, siblings));
+                };
+                if (key.starts_with("min") && other > current)
+                    || (key.starts_with("max") && other < current)
+                {
+                    *existing = value;
+                }
+            }
+            (key, _, _) => return Err(conflict(key, siblings)),
         }
     }
     Ok(())
 }
 
-fn all_of_conflict(key: &str) -> anyhow::Error {
-    anyhow!("allOf entries conflict on \"{key}\", which Gemini tool schemas can't express")
+fn conflict(key: &str, siblings: bool) -> anyhow::Error {
+    let what = if siblings {
+        "a $ref and its sibling keywords"
+    } else {
+        "allOf entries"
+    };
+    anyhow!("{what} conflict on \"{key}\", which Gemini tool schemas can't express")
 }
 
 /// Splits `"type": [A, B, ...]` into `anyOf` branches, each still to be cleaned.
@@ -326,7 +339,7 @@ impl<'a> Cleaner<'a> {
             let mut out = self.inline(reference)?;
             let siblings = self.clean(&Value::Object(without(object, &["$ref"])))?;
             if let (Value::Object(base), Value::Object(siblings)) = (&mut out, siblings) {
-                merge_ref_siblings(base, siblings);
+                merge_schemas(base, siblings, true)?;
             }
             return Ok(out);
         }
@@ -336,7 +349,7 @@ impl<'a> Cleaner<'a> {
             for entry in entries {
                 if let (Value::Object(base), Value::Object(entry)) = (&mut out, self.clean(entry)?)
                 {
-                    merge_all_of(base, entry)?;
+                    merge_schemas(base, entry, false)?;
                 }
             }
             return Ok(out);
@@ -676,6 +689,46 @@ mod tests {
     }
 
     #[test]
+    fn keeps_sibling_constraints_on_refs() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "locked": {"$ref": "#/$defs/Mode", "enum": ["safe"]},
+                "short": {"$ref": "#/$defs/Name", "maxLength": 8, "minLength": 1},
+                "loose": {"$ref": "#/$defs/Name", "maxLength": 64}
+            },
+            "$defs": {
+                "Mode": {"type": "string", "enum": ["safe", "fast"]},
+                "Name": {"type": "string", "minLength": 2, "maxLength": 32}
+            }
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({
+                "type": "object",
+                "properties": {
+                    "locked": {"type": "string", "enum": ["safe"]},
+                    "short": {"type": "string", "minLength": 2, "maxLength": 8},
+                    "loose": {"type": "string", "minLength": 2, "maxLength": 32}
+                }
+            })
+        );
+    }
+
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Mode", "enum": ["slow"], "$defs": {"Mode": {"type": "string", "enum": ["safe", "fast"]}}}),
+        "a $ref and its sibling keywords conflict on \"enum\"" ; "disjoint enums"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Mode", "type": "integer", "$defs": {"Mode": {"type": "string"}}}),
+        "a $ref and its sibling keywords conflict on \"type\"" ; "types"
+    )]
+    fn rejects_ref_siblings_that_conflict(schema: Value, error: &str) {
+        let message = sanitize(&schema).unwrap_err().to_string();
+        assert!(message.starts_with(error), "{message}");
+    }
+
+    #[test]
     fn gives_array_branches_of_type_lists_their_items() {
         let schema = json!({
             "type": "object",
@@ -759,6 +812,26 @@ mod tests {
                 "properties": {"a": {"type": "string", "description": "a"}, "b": {"type": "integer", "minimum": 0}},
                 "required": ["a", "b"]
             })
+        );
+    }
+
+    #[test]
+    fn intersects_all_of_enums_and_bounds() {
+        let schema = json!({"allOf": [
+            {"type": "integer", "minimum": 0, "maximum": 10},
+            {"minimum": 5, "maximum": 20}
+        ]});
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({"type": "integer", "minimum": 5, "maximum": 10})
+        );
+        let schema = json!({"allOf": [
+            {"type": "string", "enum": ["a", "b", "c"]},
+            {"enum": ["c", "a"]}
+        ]});
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({"type": "string", "enum": ["a", "c"]})
         );
     }
 
