@@ -348,7 +348,7 @@
     "defaultMessage": "Conversa"
   },
   "contextXray.category.systemPrompt": {
-    "defaultMessage": "Prompt del sistema"
+    "defaultMessage": "Indicació del sistema"
   },
   "contextXray.category.toolDefinitions": {
     "defaultMessage": "Definicions d'eines"
@@ -369,7 +369,7 @@
     "defaultMessage": "{model} · finestra de context de {limit} tokens"
   },
   "contextXray.providerManagesContext": {
-    "defaultMessage": "{provider} manté el seu propi historial de conversa i només rep de goose l'últim prompt, de manera que no hi ha cap sol·licitud per desglossar."
+    "defaultMessage": "{provider} manté el seu propi historial de conversa i només rep de goose l'última indicació, de manera que no hi ha cap sol·licitud per desglossar."
   },
   "contextXray.refresh": {
     "defaultMessage": "Actualitza"
@@ -1050,13 +1050,13 @@
     "defaultMessage": "L'ordre és obligatòria"
   },
   "extensionConfigFields.endpointLabel": {
-    "defaultMessage": "Endpoint"
+    "defaultMessage": "Punt d'accés"
   },
   "extensionConfigFields.endpointPlaceholder": {
-    "defaultMessage": "Introdueix l'URL de l'endpoint..."
+    "defaultMessage": "Introdueix l'URL del punt d'accés..."
   },
   "extensionConfigFields.endpointRequired": {
-    "defaultMessage": "L'URL de l'endpoint és obligatori"
+    "defaultMessage": "L'URL del punt d'accés és obligatori"
   },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Descripció"
@@ -1221,7 +1221,7 @@
     "defaultMessage": "Les extensions activades aquí s'utilitzen per defecte als xats nous. També pots activar o desactivar extensions durant el xat."
   },
   "extensionsView.description": {
-    "defaultMessage": "Aquestes extensions utilitzen el Model Context Protocol (MCP). Poden ampliar les capacitats de Goose mitjançant tres components principals: prompts, recursos i eines. {searchShortcut} per cercar."
+    "defaultMessage": "Aquestes extensions utilitzen el Model Context Protocol (MCP). Poden ampliar les capacitats de Goose mitjançant tres components principals: indicacions, recursos i eines. {searchShortcut} per cercar."
   },
   "extensionsView.heading": {
     "defaultMessage": "Extensions"
@@ -1239,7 +1239,7 @@
     "defaultMessage": "AA:BB:CC:... o sha256/base64"
   },
   "externalBackendSection.description": {
-    "defaultMessage": "Per defecte, Goose inicia un backend local. Fes servir aquesta opció per connectar-te a un backend extern compatible amb ACP."
+    "defaultMessage": "Per defecte, Goose inicia un servidor local. Fes servir aquesta opció per connectar-te a un servidor extern compatible amb ACP."
   },
   "externalBackendSection.fingerprintRequiresHttps": {
     "defaultMessage": "L'empremta del certificat requereix un URL https"
@@ -1251,22 +1251,22 @@
     "defaultMessage": "Clau secreta"
   },
   "externalBackendSection.secretKeyHelp": {
-    "defaultMessage": "La clau secreta configurada al backend extern (GOOSE_SERVER__SECRET_KEY)."
+    "defaultMessage": "La clau secreta configurada al servidor extern (GOOSE_SERVER__SECRET_KEY)."
   },
   "externalBackendSection.secretKeyPlaceholder": {
     "defaultMessage": "Introdueix la clau secreta del servidor"
   },
   "externalBackendSection.serverUrl": {
-    "defaultMessage": "URL base del backend"
+    "defaultMessage": "URL base del servidor"
   },
   "externalBackendSection.serverUrlHelp": {
     "defaultMessage": "Introdueix l'URL base HTTP(S). Goose comprova /status i es connecta a /acp sota aquesta base."
   },
   "externalBackendSection.title": {
-    "defaultMessage": "Backend extern (ACP)"
+    "defaultMessage": "Servidor extern (ACP)"
   },
   "externalBackendSection.urlBaseError": {
-    "defaultMessage": "L'URL ha de ser l'URL base del backend abans de /acp, sense paràmetres de consulta ni fragments"
+    "defaultMessage": "L'URL ha de ser l'URL base del servidor abans de /acp, sense paràmetres de consulta ni fragments"
   },
   "externalBackendSection.urlFormatError": {
     "defaultMessage": "Format d'URL no vàlid"
@@ -1275,22 +1275,22 @@
     "defaultMessage": "L'URL ha d'utilitzar el protocol http o https"
   },
   "externalBackendSection.useExternalServer": {
-    "defaultMessage": "Utilitza un backend extern"
+    "defaultMessage": "Utilitza un servidor extern"
   },
   "externalBackendSection.useExternalServerDescription": {
-    "defaultMessage": "Connecta't a un backend compatible amb ACP que s'executa en un altre lloc."
+    "defaultMessage": "Connecta't a un servidor compatible amb ACP que s'executa en un altre lloc."
   },
   "externalBackendSection.workingDir": {
     "defaultMessage": "Directori de treball remot (opcional)"
   },
   "externalBackendSection.workingDirHelp": {
-    "defaultMessage": "Camí absolut al backend extern. Deixa-ho en blanc per enviar el directori de treball local."
+    "defaultMessage": "Camí absolut al servidor extern. Deixa-ho en blanc per enviar el directori de treball local."
   },
   "externalBackendSection.workingDirPlaceholder": {
     "defaultMessage": "/home/goose/workspace"
   },
   "fileDrop.remoteAttachmentUnsupported": {
-    "defaultMessage": "Quan hi ha connexió amb un backend extern només es poden adjuntar imatges"
+    "defaultMessage": "Quan hi ha connexió amb un servidor extern només es poden adjuntar imatges"
   },
   "finalOutputLine.notCollected": {
     "defaultMessage": "No s'ha recollit el resultat estructurat"
@@ -2244,7 +2244,7 @@
     "defaultMessage": "Mida del lot"
   },
   "modelSettingsPanel.batchSizeDescription": {
-    "defaultMessage": "Lot de processament del prompt"
+    "defaultMessage": "Lot de processament de la indicació"
   },
   "modelSettingsPanel.builtinChatTemplate": {
     "defaultMessage": "Plantilla integrada"
@@ -2580,7 +2580,7 @@
     "defaultMessage": "No utilitzat"
   },
   "parameterInput.unusedWarningTitle": {
-    "defaultMessage": "Aquest paràmetre no s'utilitza a les instruccions ni al prompt. Estarà disponible per a l'entrada manual, però pot ser que no calgui."
+    "defaultMessage": "Aquest paràmetre no s'utilitza a les instruccions ni a la indicació. Estarà disponible per a l'entrada manual, però pot ser que no calgui."
   },
   "parameterInputModal.backToForm": {
     "defaultMessage": "Torna al formulari de paràmetres"
@@ -2700,7 +2700,7 @@
     "defaultMessage": "Què recollim:"
   },
   "promptsSettings.allPromptsReset": {
-    "defaultMessage": "S'han restablert tots els prompts als valors per defecte"
+    "defaultMessage": "S'han restablert totes les indicacions als valors per defecte"
   },
   "promptsSettings.backToList": {
     "defaultMessage": "Torna a la llista"
@@ -2709,10 +2709,10 @@
     "defaultMessage": "Vols substituir el contingut actual pel predeterminat? Es perdran els teus canvis."
   },
   "promptsSettings.confirmResetAll": {
-    "defaultMessage": "Segur que vols restablir tots els prompts als valors per defecte? Aquesta acció no es pot desfer."
+    "defaultMessage": "Segur que vols restablir totes les indicacions als valors per defecte? Aquesta acció no es pot desfer."
   },
   "promptsSettings.confirmResetOne": {
-    "defaultMessage": "Segur que vols restablir aquest prompt al valor per defecte? Aquesta acció no es pot desfer."
+    "defaultMessage": "Segur que vols restablir aquesta indicació al valor per defecte? Aquesta acció no es pot desfer."
   },
   "promptsSettings.confirmUnsavedBack": {
     "defaultMessage": "Tens canvis sense desar. Segur que vols tornar enrere?"
@@ -2730,34 +2730,34 @@
     "defaultMessage": "S'està editant: {name}"
   },
   "promptsSettings.enterPromptContent": {
-    "defaultMessage": "Introdueix el contingut del prompt..."
+    "defaultMessage": "Introdueix el contingut de la indicació..."
   },
   "promptsSettings.failedToLoadPrompt": {
-    "defaultMessage": "No s'ha pogut carregar el prompt"
+    "defaultMessage": "No s'ha pogut carregar la indicació"
   },
   "promptsSettings.failedToLoadPrompts": {
-    "defaultMessage": "No s'han pogut carregar els prompts"
+    "defaultMessage": "No s'han pogut carregar les indicacions"
   },
   "promptsSettings.failedToResetPrompt": {
-    "defaultMessage": "No s'ha pogut restablir el prompt"
+    "defaultMessage": "No s'ha pogut restablir la indicació"
   },
   "promptsSettings.failedToResetPrompts": {
-    "defaultMessage": "No s'han pogut restablir els prompts"
+    "defaultMessage": "No s'han pogut restablir les indicacions"
   },
   "promptsSettings.failedToSavePrompt": {
-    "defaultMessage": "No s'ha pogut desar el prompt"
+    "defaultMessage": "No s'ha pogut desar la indicació"
   },
   "promptsSettings.promptEditingDescription": {
-    "defaultMessage": "Personalitza els prompts que defineixen el comportament de goose en diferents contextos. Aquests prompts fan servir la sintaxi de plantilles Jinja2. Vés amb compte en modificar les variables de plantilla, ja que els canvis incorrectes poden trencar la funcionalitat. Comparteix qualsevol millora amb la comunitat."
+    "defaultMessage": "Personalitza les indicacions que defineixen el comportament de goose en diferents contextos. Aquestes indicacions fan servir la sintaxi de plantilles Jinja2. Vés amb compte en modificar les variables de plantilla, ja que els canvis incorrectes poden trencar la funcionalitat. Comparteix qualsevol millora amb la comunitat."
   },
   "promptsSettings.promptEditingTitle": {
-    "defaultMessage": "Edició de prompts"
+    "defaultMessage": "Edició d'indicacions"
   },
   "promptsSettings.promptResetToDefault": {
-    "defaultMessage": "S'ha restablert el prompt al valor per defecte"
+    "defaultMessage": "S'ha restablert la indicació al valor per defecte"
   },
   "promptsSettings.promptSaved": {
-    "defaultMessage": "S'ha desat el prompt"
+    "defaultMessage": "S'ha desat la indicació"
   },
   "promptsSettings.resetAll": {
     "defaultMessage": "Restableix-ho tot"
@@ -2868,7 +2868,7 @@
     "defaultMessage": "Torna enrere"
   },
   "providerConfigurationModal.huggingFaceOAuthDescription": {
-    "defaultMessage": "Inicia la sessió per fer servir els Inference Providers de Hugging Face sense haver d'introduir manualment un token d'API."
+    "defaultMessage": "Inicia la sessió per fer servir els Inference Providers de Hugging Face sense haver d'introduir manualment un testimoni d'API."
   },
   "providerConfigurationModal.oauthLoginFailed": {
     "defaultMessage": "Ha fallat l'inici de sessió amb OAuth: {error}"
@@ -2973,7 +2973,7 @@
     "defaultMessage": "Envia"
   },
   "recipeActivityEditor.activitiesDescription": {
-    "defaultMessage": "Els prompts principals i els botons d'activitat que es mostraran a la finestra de xat de la recepta."
+    "defaultMessage": "Les indicacions principals i els botons d'activitat que es mostraran a la finestra de xat de la recepta."
   },
   "recipeActivityEditor.activitiesLabel": {
     "defaultMessage": "Activitats"
@@ -3036,7 +3036,7 @@
     "defaultMessage": "Introdueix el valor per a {key}"
   },
   "recipeFormFields.initialPrompt": {
-    "defaultMessage": "Prompt inicial"
+    "defaultMessage": "Indicació inicial"
   },
   "recipeFormFields.instructionsLabel": {
     "defaultMessage": "Instruccions"
@@ -3051,16 +3051,16 @@
     "defaultMessage": "Introdueix el nom del paràmetre..."
   },
   "recipeFormFields.parametersDescription": {
-    "defaultMessage": "Els paràmetres es detectaran automàticament a partir de la sintaxi '{{parameter_name}}' a les instruccions, el prompt o les activitats, o bé els pots afegir manualment a continuació."
+    "defaultMessage": "Els paràmetres es detectaran automàticament a partir de la sintaxi '{{parameter_name}}' a les instruccions, la indicació o les activitats, o bé els pots afegir manualment a continuació."
   },
   "recipeFormFields.parametersLabel": {
     "defaultMessage": "Paràmetres"
   },
   "recipeFormFields.promptOptionalHint": {
-    "defaultMessage": "(Opcional: calen les instruccions o el prompt)"
+    "defaultMessage": "(Opcional: calen les instruccions o la indicació)"
   },
   "recipeFormFields.promptPlaceholder": {
-    "defaultMessage": "Prompt emplenat prèviament quan s'inicia la recepta"
+    "defaultMessage": "Indicació emplenada prèviament quan s'inicia la recepta"
   },
   "recipeFormFields.responseJsonSchema": {
     "defaultMessage": "Esquema JSON de resposta"
@@ -3696,13 +3696,13 @@
     "defaultMessage": "Les claus es desen de manera segura al clauer"
   },
   "securityToggle.apiTokenDescription": {
-    "defaultMessage": "Token d'autenticació per al servei de classificació"
+    "defaultMessage": "Testimoni d'autenticació per al servei de classificació"
   },
   "securityToggle.apiTokenOptional": {
-    "defaultMessage": "Token d'API (opcional)"
+    "defaultMessage": "Testimoni d'API (opcional)"
   },
   "securityToggle.classificationEndpoint": {
-    "defaultMessage": "Endpoint de classificació"
+    "defaultMessage": "Punt d'accés de classificació"
   },
   "securityToggle.classificationEndpointDescription": {
     "defaultMessage": "Introdueix l'URL complet del servei de classificació"
@@ -3720,7 +3720,7 @@
     "defaultMessage": "Model de detecció"
   },
   "securityToggle.detectionModelDescription": {
-    "defaultMessage": "Selecciona quin model d'ML vols fer servir per detectar la injecció de prompts"
+    "defaultMessage": "Selecciona quin model d'ML vols fer servir per detectar la injecció d'indicacions"
   },
   "securityToggle.detectionThreshold": {
     "defaultMessage": "Llindar de detecció"
@@ -3729,25 +3729,25 @@
     "defaultMessage": "Activa la detecció d'injecció d'ordres amb ML"
   },
   "securityToggle.enablePromptInjection": {
-    "defaultMessage": "Activa la detecció d'injecció de prompts"
+    "defaultMessage": "Activa la detecció d'injecció d'indicacions"
   },
   "securityToggle.enablePromptInjectionMl": {
-    "defaultMessage": "Activa la detecció d'injecció de prompts amb ML"
+    "defaultMessage": "Activa la detecció d'injecció d'indicacions amb ML"
   },
   "securityToggle.mlEndpointDescription": {
     "defaultMessage": "Introdueix l'URL complet del servei de classificació amb ML (inclòs l'identificador del model)"
   },
   "securityToggle.mlTokenDescription": {
-    "defaultMessage": "Token d'autenticació per al servei d'ML (p. ex., token de HuggingFace)"
+    "defaultMessage": "Testimoni d'autenticació per al servei d'ML (p. ex., testimoni de HuggingFace)"
   },
   "securityToggle.overrideNotice": {
     "defaultMessage": "Aquesta opció la gestiona la teva organització i no es pot canviar."
   },
   "securityToggle.promptInjectionDescription": {
-    "defaultMessage": "Detecta i evita possibles atacs d'injecció de prompts"
+    "defaultMessage": "Detecta i evita possibles atacs d'injecció d'indicacions"
   },
   "securityToggle.promptInjectionMlDescription": {
-    "defaultMessage": "Utilitza models d'ML per detectar possibles injeccions de prompts al xat"
+    "defaultMessage": "Utilitza models d'ML per detectar possibles injeccions d'indicacions al xat"
   },
   "securityToggle.thresholdDescription": {
     "defaultMessage": "Els valors més baixos són més estrictes (0.01 = màxima exigència, 1.0 = molt permissiu)"
@@ -4032,10 +4032,10 @@
     "defaultMessage": "Ordres de barra"
   },
   "settings.agentLoop.operations.stopHooks.description": {
-    "defaultMessage": "Permet que els hooks bloquegin la finalització i evita cicles d'aturada infinits."
+    "defaultMessage": "Permet que els ganxos bloquegin la finalització i evita cicles d'aturada infinits."
   },
   "settings.agentLoop.operations.stopHooks.title": {
-    "defaultMessage": "Hooks d'aturada"
+    "defaultMessage": "Ganxos d'aturada"
   },
   "settings.agentLoop.operations.threshold.label": {
     "defaultMessage": "Llindar %"
@@ -4251,7 +4251,7 @@
     "defaultMessage": "Models"
   },
   "settingsView.tabPrompts": {
-    "defaultMessage": "Prompts"
+    "defaultMessage": "Indicacions"
   },
   "settingsView.title": {
     "defaultMessage": "Configuració"
