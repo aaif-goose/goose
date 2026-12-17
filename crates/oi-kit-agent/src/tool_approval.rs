@@ -207,8 +207,7 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
                     let arguments =
                         self.approval
                             .confirmation_arguments(session, &request.id, call);
-                    let mut message =
-                        confirmation_request(request, call, arguments, Some(prompt));
+                    let mut message = confirmation_request(request, call, arguments, Some(prompt));
                     message.metadata.set_operation_note(
                         APPROVAL_OPERATION,
                         CONFIRM_ONCE,

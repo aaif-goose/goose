@@ -10,7 +10,7 @@ description = "oi-kit's Agent Loop"
 
 [features]
 default = ["rustls-tls", "mcp-connection-test"]
-mcp-connection-test = ["dep:base64", "dep:process-wrap", "dep:urlencoding"]
+mcp-connection-test = ["dep:process-wrap", "dep:urlencoding"]
 # TLS for streamable HTTP extensions; native targets only.
 rustls-tls = ["reqwest/rustls", "dep:rustls"]
 native-tls = ["reqwest/native-tls"]
