@@ -354,11 +354,12 @@ mod tests {
 
     #[test]
     fn azure_foundry_models_use_inferred_provider_pricing() {
-        let canonical = maybe_get_canonical_model("azure", "gpt-5")
-            .expect("gpt-5 should resolve through the Azure catalog");
+        let canonical = maybe_get_canonical_model("azure", "gpt-5.2")
+            .expect("gpt-5.2 should resolve through the Azure catalog");
         assert_eq!(canonical.limit.context, 400_000);
-        let openai = maybe_get_canonical_model("openai", "gpt-5")
-            .expect("gpt-5 should resolve for its first-party provider");
+        let openai = maybe_get_canonical_model("openai", "gpt-5.2")
+            .expect("gpt-5.2 should resolve for its first-party provider");
+        assert_eq!(canonical.id, openai.id);
         assert_eq!(canonical.cost.input, openai.cost.input);
         assert_eq!(canonical.cost.output, openai.cost.output);
         assert!(canonical.cost.input.is_some_and(|price| price > 0.0));

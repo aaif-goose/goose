@@ -1226,6 +1226,7 @@ impl StateMachineServices {
         let turn_end = TurnEnd {
             services: Arc::clone(self),
             turn_guard: Some(turn_guard),
+            cancel: cancel.clone(),
         };
         let events = async_stream::try_stream! {
             let mut turn_end = turn_end;
@@ -1557,6 +1558,7 @@ impl StateMachineServices {
 struct TurnEnd {
     services: Arc<StateMachineServices>,
     turn_guard: Option<ActiveTurnGuard>,
+    cancel: CancellationToken,
 }
 
 impl TurnEnd {
@@ -1568,9 +1570,13 @@ impl TurnEnd {
 
 impl Drop for TurnEnd {
     fn drop(&mut self) {
-        if self.turn_guard.take().is_none() {
+        let Some(turn_guard) = self.turn_guard.take() else {
             return;
+        };
+        if self.cancel.is_cancelled() {
+            turn_guard.state().clear_write_approvals();
         }
+        drop(turn_guard);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let services = Arc::clone(&self.services);
             handle.spawn(async move { services.trim_sessions().await });

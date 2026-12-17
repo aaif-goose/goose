@@ -10,6 +10,7 @@ pub mod streaming_buffer;
 mod task_execution_display;
 mod thinking;
 
+use crate::commands::session::handle_session_rename;
 use crate::session::program_status::{BlockedKind, ProgramStatus};
 use crate::session::task_execution_display::{
     format_task_execution_notification, TASK_EXECUTION_NOTIFICATION_TYPE,
@@ -768,6 +769,12 @@ impl CliSession {
             InputResult::New => {
                 history.save(editor);
                 self.handle_new().await?;
+            }
+            InputResult::Rename(name) => {
+                history.save(editor);
+                if let Err(e) = handle_session_rename(self.session_id.clone(), name).await {
+                    output::render_error(&e.to_string());
+                }
             }
             InputResult::PromptCommand(opts) => {
                 history.save(editor);

@@ -287,10 +287,14 @@ async fn auto_effort_is_scoped_to_each_turn_and_reused_across_inferences() -> Re
     assert_eq!(
         available_auto_efforts(
             "openai",
-            &ModelConfig::new("gpt-5-pro"),
+            &ModelConfig::new("gpt-5.2-pro"),
             ThinkingEffortSupport::Unspecified,
         ),
-        vec![ThinkingEffort::High]
+        vec![
+            ThinkingEffort::Medium,
+            ThinkingEffort::High,
+            ThinkingEffort::Max
+        ]
     );
     assert_eq!(
         available_auto_efforts(

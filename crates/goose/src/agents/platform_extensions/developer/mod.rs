@@ -1,3 +1,4 @@
+pub(crate) mod approved_write;
 mod edit;
 pub mod image;
 pub mod shell;

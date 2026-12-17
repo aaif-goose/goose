@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose telah menyelesaikan tugas."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "Maksimal {limit} gambar per pesan"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "Tidak dapat memperoleh jalur lokal untuk berkas ini"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Kesalahan Dikte"
   },
@@ -1004,6 +1010,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "URL endpoint diperlukan"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Koneksi berhasil (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Salin pesan kesalahan"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Koneksi gagal"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose tidak dapat menyelesaikan pengujian koneksi."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Anda perlu masuk"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Uji koneksi"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Menguji koneksi…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Deskripsi"
   },
@@ -1135,6 +1162,9 @@
   },
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Perubahan Belum Disimpan"
+  },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Gunakan batas waktu default"
   },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Batas Waktu"
@@ -1421,14 +1451,14 @@
   "imagePreview.altText": {
     "defaultMessage": "gambar goose"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "Klik untuk menciutkan"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "Klik untuk memperluas"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "Tidak dapat memuat gambar"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "Penampil gambar"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "Batal"
