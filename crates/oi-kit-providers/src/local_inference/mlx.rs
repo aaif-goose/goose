@@ -58,7 +58,7 @@ pub(crate) fn snapshot_files_are_complete(
     })
 }
 
-pub(crate) const MLX_BACKEND_ID: &str = "mlx";
+pub const MLX_BACKEND_ID: &str = "mlx";
 
 pub(crate) fn unavailable_reason() -> Option<&'static str> {
     (!cfg!(any(all(target_os = "macos", target_arch = "aarch64"), all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64", feature = "cuda")))).then_some("Built-in inference requires Apple silicon or an x86-64 Linux or Windows build with CUDA. For llama.cpp, connect llama-server as an OpenAI-compatible provider.")

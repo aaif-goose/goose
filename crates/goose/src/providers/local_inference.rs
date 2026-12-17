@@ -1,3 +1,5 @@
+pub mod management;
+
 pub use oi_kit_providers::local_inference::*;
 
 use crate::config::{Config, ConfigError, ExtensionConfig};

@@ -28,7 +28,6 @@ local-inference = [
 local-inference-hf-hub = [
     "local-inference",
     "dep:oi-kit-download-manager",
-    "dep:goose-acp-types",
     "dep:hf-hub",
     "dep:rustls",
 ]
@@ -55,7 +54,6 @@ futures = { workspace = true }
 oi-kit-provider-types = { version = "0.1.0-alpha.17", path = "../oi-kit-provider-types", default-features = false }
 etcetera = { workspace = true, optional = true }
 oi-kit-download-manager = { version = "0.1.0-alpha.17", path = "../oi-kit-download-manager", optional = true }
-goose-acp-types = { version = "0.1.0-alpha.17", path = "../goose-acp-types", default-features = false, optional = true }
 hf-hub = { version = "1.0.0", default-features = false, optional = true }
 reqwest = { workspace = true, features = ["json", "stream"] }
 rmcp = { workspace = true, features = ["server", "macros"] }

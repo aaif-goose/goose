@@ -1,10 +1,8 @@
-use super::hf_models::{
-    self, model_id_from_repo, resolve_local_model_selection, resolve_local_model_spec,
-    CachedLocalModel, HfModelInfo, HfModelVariant,
-};
+pub use super::downloads::cancel_download;
+use super::hf_models::{self, CachedLocalModel, HfModelInfo, HfModelVariant};
 use super::model::{ChatTemplate, ModelSettings, SamplingConfig};
 use super::{available_inference_memory_bytes, recommend_local_model, InferenceRuntime};
-use crate::local_inference::download_manager;
+use super::{download_manager, downloads};
 use anyhow::{anyhow, Result};
 use download_manager::{get_download_manager, DownloadProgress, DownloadStatus};
 use goose_acp_types::custom_requests::{
@@ -17,17 +15,9 @@ use goose_acp_types::custom_requests::{
     LocalInferenceModelsListResponse, LocalInferenceSamplingConfig,
 };
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
-use tokio::sync::watch;
+use std::sync::{Arc, OnceLock};
 
 static MANAGEMENT_RUNTIME: OnceLock<Arc<InferenceRuntime>> = OnceLock::new();
-static DOWNLOAD_CANCELLATIONS: OnceLock<Mutex<HashMap<String, Arc<watch::Sender<bool>>>>> =
-    OnceLock::new();
-
-struct LocalModelSelection {
-    model_id: String,
-    variant_id: Option<String>,
-}
 
 pub async fn list_models() -> Result<LocalInferenceModelsListResponse> {
     let runtime = management_runtime()?;
@@ -43,7 +33,7 @@ pub async fn list_models() -> Result<LocalInferenceModelsListResponse> {
     let cached_models = hf_models::cached_local_models().await?;
     let recommended_id = recommend_local_model(&runtime, &cached_models);
 
-    let loaded_model_ids = crate::local_inference::loaded_model_ids()
+    let loaded_model_ids = super::loaded_model_ids()
         .await
         .map_err(|error| anyhow!(error.to_string()))?;
     let mut models: Vec<LocalInferenceModelDto> = cached_models
@@ -132,57 +122,7 @@ pub async fn huggingface_repo_variants(
 pub async fn download_model(
     req: LocalInferenceModelDownloadRequest,
 ) -> Result<LocalInferenceModelDownloadResponse> {
-    let selection = explicit_model_selection(&req)?;
-    let model_id = local_model_id_from_request(&req, selection.as_ref()).await?;
-    let download_id = format!("{}-model", model_id);
-    let download_reserved = get_download_manager().reserve_download(DownloadProgress {
-        model_id: download_id.clone(),
-        status: DownloadStatus::Downloading,
-        bytes_downloaded: 0,
-        total_bytes: 0,
-        progress_percent: 0.0,
-        speed_bps: None,
-        eta_seconds: None,
-        error: None,
-        task_exited: false,
-    })?;
-    if !download_reserved {
-        return Ok(LocalInferenceModelDownloadResponse { model_id });
-    }
-
-    let spec = req.spec.clone();
-    let model_id_for_task = model_id.clone();
-    let cancellation = register_download_cancellation(&download_id);
-    let mut cancellation_rx = cancellation.subscribe();
-    tokio::spawn(async move {
-        let resolve = async {
-            if let Some(selection) = selection {
-                resolve_local_model_selection(
-                    &selection.model_id,
-                    crate::local_inference::mlx::MLX_BACKEND_ID,
-                    selection.variant_id.as_deref(),
-                )
-                .await
-            } else {
-                resolve_local_model_spec(&spec).await
-            }
-        };
-        tokio::pin!(resolve);
-
-        tokio::select! {
-            biased;
-            _ = cancellation_rx.changed() => {}
-            resolved = &mut resolve => {
-                if let Err(error) = resolved {
-                    mark_download_failed(&model_id_for_task, error);
-                }
-            }
-        }
-
-        unregister_download_cancellation(&download_id, &cancellation);
-        mark_download_task_exited(&model_id_for_task);
-    });
-
+    let model_id = downloads::download_model(req.spec, req.backend_id, req.variant_id).await?;
     Ok(LocalInferenceModelDownloadResponse { model_id })
 }
 
@@ -192,22 +132,8 @@ pub fn download_progress(model_id: &str) -> Result<Option<LocalInferenceDownload
         .map(download_progress_to_dto))
 }
 
-pub fn cancel_download(model_id: &str) -> Result<()> {
-    let download_id = format!("{}-model", model_id);
-    get_download_manager().cancel_download(&download_id)?;
-    if let Some(cancellation) = download_cancellations()
-        .lock()
-        .expect("download cancellation lock poisoned")
-        .get(&download_id)
-        .cloned()
-    {
-        cancellation.send_replace(true);
-    }
-    Ok(())
-}
-
 pub async fn delete_model(model_id: &str) -> Result<()> {
-    if crate::local_inference::explicit_model_path(model_id)?.is_some() {
+    if super::explicit_model_path(model_id)?.is_some() {
         anyhow::bail!(
             "Model '{}' was loaded from a user-owned path and cannot be deleted by Goose",
             model_id
@@ -217,21 +143,21 @@ pub async fn delete_model(model_id: &str) -> Result<()> {
 }
 
 pub async fn model_exists(model_id: &str) -> Result<bool> {
-    if crate::local_inference::explicit_model_path(model_id)?.is_some() {
+    if super::explicit_model_path(model_id)?.is_some() {
         return Ok(true);
     }
     Ok(hf_models::cached_local_model(model_id).await?.is_some())
 }
 
 pub async fn evict_model(model_id: &str) -> Result<()> {
-    crate::local_inference::evict_model(model_id)
+    super::evict_model(model_id)
         .await
         .map(|_| ())
         .map_err(|error| anyhow!(error.to_string()))
 }
 
 pub fn get_model_settings(model_id: &str) -> Result<LocalInferenceModelSettingsReadResponse> {
-    let settings = crate::local_inference::config_resolver::model_settings(model_id)?;
+    let settings = super::config_resolver::model_settings(model_id)?;
     Ok(LocalInferenceModelSettingsReadResponse {
         settings: model_settings_to_dto(&settings),
     })
@@ -242,7 +168,7 @@ pub fn update_model_settings(
     settings: LocalInferenceModelSettingsDto,
 ) -> Result<LocalInferenceModelSettingsUpdateResponse> {
     let settings = model_settings_from_dto(settings);
-    crate::local_inference::config_resolver::write_model_settings(model_id, &settings)?;
+    super::config_resolver::write_model_settings(model_id, &settings)?;
     Ok(LocalInferenceModelSettingsUpdateResponse {
         settings: model_settings_to_dto(&settings),
     })
@@ -268,8 +194,7 @@ fn local_model_to_dto(
     recommended_id: Option<&str>,
     loaded_model_ids: &HashSet<String>,
 ) -> LocalInferenceModelDto {
-    let mut settings =
-        crate::local_inference::config_resolver::model_settings(&model.id).unwrap_or_default();
+    let mut settings = super::config_resolver::model_settings(&model.id).unwrap_or_default();
     settings.backend_id = Some(model.backend_id.clone());
     settings.vision_capable = model.mmproj_path.is_some();
     settings.mmproj_size_bytes = model.mmproj_size_bytes;
@@ -301,9 +226,8 @@ fn active_download_to_dto(model_id: String, progress: &DownloadProgress) -> Loca
         Ok(parsed) => parsed,
         Err(_) => (model_id.clone(), "default".to_string()),
     };
-    let mut settings =
-        crate::local_inference::config_resolver::model_settings(&model_id).unwrap_or_default();
-    settings.backend_id = Some(crate::local_inference::mlx::MLX_BACKEND_ID.into());
+    let mut settings = super::config_resolver::model_settings(&model_id).unwrap_or_default();
+    settings.backend_id = Some(super::MLX_BACKEND_ID.into());
     LocalInferenceModelDto {
         id: model_id,
         repo_id,
@@ -491,117 +415,24 @@ fn chat_template_from_dto(template: LocalInferenceChatTemplate) -> ChatTemplate 
     }
 }
 
-fn explicit_model_selection(
-    req: &LocalInferenceModelDownloadRequest,
-) -> Result<Option<LocalModelSelection>> {
-    let Some(backend_id) = req.backend_id.as_deref() else {
-        return Ok(None);
-    };
-    let model_id = hf_models::selected_model_id(&req.spec, backend_id)?;
-    Ok(Some(LocalModelSelection {
-        model_id,
-        variant_id: req.variant_id.clone(),
-    }))
-}
-
-async fn local_model_id_from_request(
-    req: &LocalInferenceModelDownloadRequest,
-    selection: Option<&LocalModelSelection>,
-) -> Result<String> {
-    if let Some(selection) = selection {
-        return Ok(selection.model_id.clone());
-    }
-
-    if let Ok((repo_id, quantization)) = hf_models::parse_model_spec(&req.spec) {
-        return Ok(model_id_from_repo(
-            &repo_id,
-            &hf_models::canonicalize_quantization(&quantization),
-        ));
-    }
-
-    let variants = hf_models::get_repo_local_variants(&req.spec).await?;
-    let has_gguf = variants.iter().any(|variant| variant.format == "gguf");
-    let mlx_variants: Vec<_> = variants
-        .iter()
-        .filter(|variant| variant.format == "mlx-safetensors")
-        .collect();
-    if mlx_variants.len() == 1 && !has_gguf {
-        Ok(req.spec.clone())
-    } else {
-        anyhow::bail!(
-            "Model spec '{}' is ambiguous; choose one of: {}",
-            req.spec,
-            variants
-                .iter()
-                .map(|variant| variant.download_id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    }
-}
-
-fn mark_download_failed(model_id: &str, error: impl std::fmt::Display) {
-    let manager = get_download_manager();
-    let download_id = format!("{}-model", model_id);
-    if manager.get_progress(&download_id).is_none() {
-        manager.set_progress(DownloadProgress {
-            model_id: download_id.clone(),
-            status: DownloadStatus::Failed,
-            bytes_downloaded: 0,
-            total_bytes: 0,
-            progress_percent: 0.0,
-            speed_bps: None,
-            eta_seconds: None,
-            error: Some(error.to_string()),
-            task_exited: true,
-        });
-        return;
-    }
-
-    manager.update_progress(&download_id, |progress| {
-        if progress.status != DownloadStatus::Cancelled {
-            progress.status = DownloadStatus::Failed;
-            progress.error = Some(error.to_string());
-        }
-        progress.task_exited = true;
-    });
-}
-
-fn download_cancellations() -> &'static Mutex<HashMap<String, Arc<watch::Sender<bool>>>> {
-    DOWNLOAD_CANCELLATIONS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn register_download_cancellation(download_id: &str) -> Arc<watch::Sender<bool>> {
-    let (sender, _) = watch::channel(false);
-    let sender = Arc::new(sender);
-    download_cancellations()
-        .lock()
-        .expect("download cancellation lock poisoned")
-        .insert(download_id.to_string(), sender.clone());
-    sender
-}
-
-fn unregister_download_cancellation(download_id: &str, cancellation: &Arc<watch::Sender<bool>>) {
-    let mut cancellations = download_cancellations()
-        .lock()
-        .expect("download cancellation lock poisoned");
-    if cancellations
-        .get(download_id)
-        .is_some_and(|current| Arc::ptr_eq(current, cancellation))
-    {
-        cancellations.remove(download_id);
-    }
-}
-
-fn mark_download_task_exited(model_id: &str) {
-    get_download_manager().update_progress(&format!("{}-model", model_id), |progress| {
-        progress.task_exited = true;
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn download_request_preserves_backend_validation() {
+        let request = serde_json::from_value(serde_json::json!({
+            "spec": "test/repo:q4_k_m",
+            "backendId": "unsupported",
+            "variantId": "Q4_K_M"
+        }))
+        .unwrap();
+        let error = download_model(request).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Unknown local inference backend 'unsupported'"
+        );
+    }
 
     #[test]
     fn settings_round_trip_preserves_defaults() {

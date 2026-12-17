@@ -18,16 +18,17 @@ mod backend;
 mod decision;
 mod decision_worker;
 #[cfg(feature = "local-inference-hf-hub")]
-pub mod hf_models;
+pub mod downloads;
 #[cfg(feature = "local-inference-hf-hub")]
-pub mod management;
+pub mod hf_models;
 mod mlx;
 pub mod model;
 
 use anyhow::{bail, Result};
 use async_stream::try_stream;
 use async_trait::async_trait;
-use mlx::{InferenceModel, MLX_BACKEND_ID};
+use mlx::InferenceModel;
+pub use mlx::MLX_BACKEND_ID;
 use model::ChatTemplate;
 use oi_kit_provider_types::base::{MessageStream, Provider, ProviderDescriptor, ProviderMetadata};
 use oi_kit_provider_types::conversation::message::{Message, SystemNotificationType};
@@ -226,7 +227,7 @@ fn is_safetensors_model_directory(path: &Path) -> Result<bool> {
     Ok(false)
 }
 
-fn explicit_model_path(model_id: &str) -> Result<Option<PathBuf>> {
+pub fn explicit_model_path(model_id: &str) -> Result<Option<PathBuf>> {
     if model_id.is_empty() {
         return Ok(None);
     }
