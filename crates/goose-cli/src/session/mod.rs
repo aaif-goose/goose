@@ -972,7 +972,7 @@ impl CliSession {
             return Ok(());
         }
 
-        if target_provider_name.ends_with("-acp") {
+        if goose::providers::is_acp_provider(target_provider_name) {
             output::render_error(
                 "Session model switching is not supported for ACP providers in the CLI.",
             );

@@ -270,8 +270,8 @@ describe('ACP providers', () => {
       providerType: 'Custom',
       acp: false,
     });
-    const agent = providerEntry({ providerId: 'cursor-agent', acp: false });
-    const acp = providerEntry({ providerId: 'pi-acp', acp: true });
+    const agent = providerEntry({ providerId: 'claude-code', acp: false });
+    const acp = providerEntry({ providerId: 'cursor-agent', acp: true });
     const client = {
       goose: {
         providersList_unstable: vi.fn().mockResolvedValue({ entries: [custom, agent, acp] }),

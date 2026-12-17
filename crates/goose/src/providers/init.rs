@@ -107,7 +107,7 @@ fn init_registry() -> RwLock<ProviderRegistry> {
         registry.register::<CodexProvider>(false);
         registry.register_with_inventory::<CursorAgentProvider>(
             false,
-            Some(registrations::refresh_only()),
+            Some(registrations::cursor_agent_inventory()),
         );
         registry.register_with_inventory::<DatabricksProviderDef>(
             true,
