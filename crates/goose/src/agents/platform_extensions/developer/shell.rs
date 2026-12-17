@@ -20,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 
 use crate::agents::tool_execution::ToolCallNotificationEmitter;
+use crate::sandbox::{self, Confinement, Launcher, Plan};
 use crate::subprocess::SubprocessExt;
 
 pub use super::shell_output_streaming::{
@@ -225,6 +226,9 @@ pub struct ShellOutput {
     #[serde(default)]
     #[serde(skip_serializing_if = "is_zero")]
     pub capture_dropped_bytes: usize,
+    /// True when the command was handed to the `GOOSE_SANDBOX_COMMAND` launcher.
+    #[serde(default)]
+    pub sandboxed: bool,
 }
 
 fn is_zero(value: &usize) -> bool {
@@ -292,11 +296,33 @@ impl ShellTool {
             );
         }
 
+        // One deadline covers the sandbox probe and the command, so a slow launcher cannot
+        // stretch the timeout the caller asked for.
+        let deadline = shell_deadline(params.timeout_secs);
+        let plan = tokio::select! {
+            biased;
+            _ = cancellation_token.cancelled() => {
+                return Self::error_result("Cancelled before the command started.", None)
+            }
+            _ = sleep_until_deadline(deadline) => {
+                return Self::timeout_result("Timed out while checking the sandbox.")
+            }
+            plan = shell_plan(working_dir) => plan,
+        };
+        let launcher = match plan {
+            Plan::Unconfined => None,
+            Plan::Refuse(confinement) => {
+                return Self::error_result(&confinement.refusal_message(), None)
+            }
+            Plan::Confined(launcher, _) => Some(launcher),
+        };
+
         let execution = match run_command(
             &params.command,
-            params.timeout_secs,
+            deadline,
             working_dir,
             session_id,
+            launcher.as_ref(),
             notification_emitter,
             cancellation_token,
         )
@@ -325,6 +351,7 @@ impl ShellTool {
             output_truncated: execution.output_truncated,
             output_collection_error: execution.output_collection_error.clone(),
             capture_dropped_bytes,
+            sandboxed: launcher.is_some() && execution.started,
         };
         let structured_content = serde_json::to_value(&shell_output).ok();
         // Saving a single copy keeps this call's disk usage within the capture budget.
@@ -385,14 +412,23 @@ impl ShellTool {
     }
 
     pub fn error_result(message: &str, exit_code: Option<i32>) -> CallToolResult {
+        Self::failed_result(message, exit_code, false)
+    }
+
+    fn timeout_result(message: &str) -> CallToolResult {
+        Self::failed_result(message, None, true)
+    }
+
+    fn failed_result(message: &str, exit_code: Option<i32>, timed_out: bool) -> CallToolResult {
         let shell_output = ShellOutput {
             stdout: String::new(),
             stderr: message.to_string(),
             exit_code,
-            timed_out: false,
+            timed_out,
             output_truncated: false,
             output_collection_error: None,
             capture_dropped_bytes: 0,
+            sandboxed: false,
         };
         let mut result = CallToolResult::error(vec![Self::visible_text(message)]);
         result.structured_content = serde_json::to_value(&shell_output).ok();
@@ -425,6 +461,13 @@ struct ExecutionOutput {
     timed_out: bool,
     output_truncated: bool,
     output_collection_error: Option<String>,
+    started: bool,
+}
+
+fn shell_deadline(timeout_secs: Option<u64>) -> Option<tokio::time::Instant> {
+    Some(resolve_shell_timeout(timeout_secs))
+        .filter(|secs| *secs > 0)
+        .map(|secs| tokio::time::Instant::now() + Duration::from_secs(secs))
 }
 
 impl ExecutionOutput {
@@ -499,18 +542,69 @@ fn resolve_shell_timeout(timeout_secs: Option<u64>) -> u64 {
     })
 }
 
+fn shell_working_dir(working_dir: Option<&std::path::Path>) -> PathBuf {
+    working_dir
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+const SHELL_COVERS: [&str; 1] = ["shell"];
+
+/// Where the launcher can't be used yet, so the setting refuses the shell instead.
+#[cfg(windows)]
+fn launcher_unsupported() -> Option<&'static str> {
+    Some("not supported on Windows yet")
+}
+
+#[cfg(not(windows))]
+fn launcher_unsupported() -> Option<&'static str> {
+    is_flatpak().then_some("not supported inside Flatpak yet")
+}
+
+async fn shell_plan(working_dir: Option<&std::path::Path>) -> Plan {
+    let unsupported = launcher_unsupported();
+    if let Some(reason) = unsupported.filter(|_| sandbox::requested()) {
+        return Plan::Refuse(Confinement::refused(reason));
+    }
+    let cwd = shell_working_dir(working_dir);
+    let probe_cwd = cwd.clone();
+    let plan = sandbox::plan(&cwd, &SHELL_COVERS, |launcher| async move {
+        build_shell_command("exit 0", Some(&probe_cwd), None, Some(&launcher)).await
+    })
+    .await;
+    // `plan` reads the config again: a launcher that appears after the check above is refused
+    // too, never reported as active (inside Flatpak `build_shell_command` would ignore it).
+    match unsupported {
+        Some(reason) if !matches!(plan, Plan::Unconfined) => {
+            Plan::Refuse(Confinement::refused(reason))
+        }
+        _ => plan,
+    }
+}
+
+/// Confinement for shell commands run from `working_dir`, for status output (CLI, ACP).
+pub async fn shell_confinement(working_dir: Option<&std::path::Path>) -> Confinement {
+    shell_plan(working_dir).await.confinement()
+}
+
+fn new_shell_command(shell: &str, launcher: Option<&Launcher>) -> tokio::process::Command {
+    match launcher {
+        None => tokio::process::Command::new(shell),
+        Some(launcher) => launcher.command(shell),
+    }
+}
+
 async fn run_command(
     command_line: &str,
-    timeout_secs: Option<u64>,
+    deadline: Option<tokio::time::Instant>,
     working_dir: Option<&std::path::Path>,
     session_id: Option<&str>,
+    launcher: Option<&Launcher>,
     notification_emitter: Option<ToolCallNotificationEmitter>,
     cancellation_token: CancellationToken,
 ) -> Result<ExecutionOutput, String> {
     let capture_limit = capture_limit_bytes();
-    let deadline = Some(resolve_shell_timeout(timeout_secs))
-        .filter(|secs| *secs > 0)
-        .map(|secs| tokio::time::Instant::now() + Duration::from_secs(secs));
     let not_started = |timed_out| ExecutionOutput {
         records: Vec::new(),
         head_record_count: 0,
@@ -520,13 +614,14 @@ async fn run_command(
         timed_out,
         output_truncated: false,
         output_collection_error: None,
+        started: false,
     };
 
     let mut command = tokio::select! {
         biased;
         _ = cancellation_token.cancelled() => return Ok(not_started(false)),
         _ = sleep_until_deadline(deadline) => return Ok(not_started(true)),
-        command = build_shell_command(command_line, working_dir, session_id) => command,
+        command = build_shell_command(command_line, working_dir, session_id, launcher) => command,
     };
 
     command.stdout(Stdio::piped());
@@ -615,6 +710,7 @@ async fn run_command(
         timed_out,
         output_truncated,
         output_collection_error,
+        started: true,
     })
 }
 
@@ -641,12 +737,13 @@ async fn build_shell_command(
     command_line: &str,
     working_dir: Option<&std::path::Path>,
     session_id: Option<&str>,
+    launcher: Option<&Launcher>,
 ) -> tokio::process::Command {
     #[cfg(windows)]
     let mut command = {
         let shell = windows_shell();
         let shell_stem = shell_basename(&shell);
-        let mut command = tokio::process::Command::new(&shell);
+        let mut command = new_shell_command(&shell, launcher);
         match shell_stem.as_str() {
             "pwsh" | "powershell" => {
                 command.args(["-NoProfile", "-NonInteractive", "-Command", command_line]);
@@ -672,7 +769,7 @@ async fn build_shell_command(
         if is_flatpak() {
             flatpak_shell_command(&shell, command_line, working_dir, session_id).await
         } else {
-            let mut command = tokio::process::Command::new(shell);
+            let mut command = new_shell_command(&shell, launcher);
             command.args(unix_shell_command_args(command_line));
             if let Some(path) = working_dir {
                 command.current_dir(path);

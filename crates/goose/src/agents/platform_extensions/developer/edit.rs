@@ -44,6 +44,9 @@ impl EditTools {
         working_dir: Option<&Path>,
     ) -> CallToolResult {
         let path = resolve_path(&params.path, working_dir);
+        if let Some(refusal) = protected_write(&path, working_dir) {
+            return refusal;
+        }
 
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() && !parent.exists() {
@@ -86,6 +89,9 @@ impl EditTools {
         working_dir: Option<&Path>,
     ) -> CallToolResult {
         let path = resolve_path(&params.path, working_dir);
+        if let Some(refusal) = protected_write(&path, working_dir) {
+            return refusal;
+        }
 
         let content = match fs::read_to_string(&path) {
             Ok(c) => c,
@@ -173,6 +179,14 @@ fn string_replace(content: &str, before: &str, after: &str) -> Result<String, St
             Err(msg)
         }
     }
+}
+
+fn protected_write(path: &Path, working_dir: Option<&Path>) -> Option<CallToolResult> {
+    let cwd = working_dir
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok())?;
+    crate::sandbox::file_write_refusal(path, &cwd)
+        .map(|refusal| CallToolResult::error(vec![visible_text(refusal)]))
 }
 
 pub(super) fn resolve_path(path: &str, working_dir: Option<&Path>) -> PathBuf {
