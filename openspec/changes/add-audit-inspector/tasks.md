@@ -27,7 +27,7 @@ Run goose tests as `cargo test -p goose -p goose-cli ...` (DT-07: `-p goose` alo
 
 - [ ] 3.1 `cargo fmt --check` reports no changes.
 - [ ] 3.2 `cargo clippy --all-targets -- -D warnings` passes.
-- [ ] 3.3 Full `cargo test -p goose -p goose-cli` shows no failures outside the 26-test baseline in DT-02 (compare failing test names, not only counts); new tests from 1.5 and 2.2 pass.
+- [x] 3.3 Full `cargo test -p goose -p goose-cli` shows no failures outside the 26-test baseline in DT-02 (compare failing test names, not only counts); new tests from 1.5 and 2.2 pass. Evidence (18 dic 2026, nextest per D-34/D-35): 3155 passed / 21 failed, 0 outside the baseline. 4 of the 21 (`developer_shell_cleanup`, SIGABRT) were missed by the first version of the factory script and added to the baseline as DT-19: the sandbox blocks `ps` (EPERM), unrelated to this change. See gate/round3-nextest/.
 
 ## 4. End-to-end verification (real session)
 
