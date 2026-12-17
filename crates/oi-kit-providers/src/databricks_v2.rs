@@ -1683,6 +1683,20 @@ mod tests {
                 "required": ["mode"]
             }) ; "ref narrowed by a sibling enum"
         )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "type": "object",
+                "properties": {"mode": {"$ref": "#/definitions/Mode", "const": "safe"}},
+                "required": ["mode"],
+                "definitions": {"Mode": {"type": "string", "enum": ["safe", "fast"]}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {"mode": {"type": "string", "enum": ["safe", "fast"]}},
+                "required": ["mode"]
+            }) ; "draft-07 ref ignores its siblings"
+        )]
         #[tokio::test]
         async fn gemini_tool_schemas_keep_their_parameters(schema: Value, expected: Value) {
             let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";

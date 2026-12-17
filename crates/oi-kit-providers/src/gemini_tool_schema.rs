@@ -4,12 +4,13 @@
 //! send each tool's `parameters` as a Gemini `Schema`, which rejects JSON Schema
 //! keys it doesn't know (`$schema`, `$ref`/`$defs`, `uniqueItems`, `examples`, ...)
 //! and `"type"` lists. This keeps the fields of Gemini's `Schema`, inlines local
-//! `$ref`s (keeping the constraints of their sibling keywords), merges `allOf`, turns `oneOf` into `anyOf`, a string `const` into a
-//! one-value `enum`, and type lists into `nullable`/`anyOf`. A schema it can't
-//! express (a missing, non-local or recursive `$ref`, one inside an embedded
-//! schema resource, one past the limits, or `allOf` entries or `$ref` siblings
-//! that conflict) is
-//! an error naming the tool, so the request fails before it is sent.
+//! `$ref`s (with their sibling keywords' constraints, except under drafts 04 to
+//! 07, where those are ignored), merges `allOf`, turns `oneOf` into `anyOf`, a
+//! string `const` into a one-value `enum` (from draft-06 on), and type lists
+//! into `nullable`/`anyOf`. A schema it can't express (a missing, non-local or
+//! recursive `$ref`, one inside an embedded schema resource, one past the
+//! limits, or `allOf` entries or `$ref` siblings that conflict) is an error
+//! naming the tool, so the request fails before it is sent.
 
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Map, Value};
@@ -48,6 +49,10 @@ const KEPT_KEYS: [&str; 22] = [
 /// Keys that describe a value without constraining it.
 const ANNOTATION_KEYS: [&str; 5] = ["title", "description", "default", "example", "nullable"];
 
+/// Annotations a `$ref`'s siblings may still add under drafts 04 to 07, where
+/// other sibling keywords are ignored.
+const LEGACY_REF_ANNOTATIONS: [&str; 4] = ["title", "description", "default", "example"];
+
 /// Keys that only apply to arrays, moved onto the array branch of a type list.
 const ARRAY_KEYS: [&str; 3] = ["items", "minItems", "maxItems"];
 
@@ -66,10 +71,19 @@ const SCHEMA_MAPS: [&str; 5] = [
 /// Rewrites one tool's parameter schema for Gemini.
 pub fn sanitize(schema: &Value) -> Result<Value> {
     reject_embedded_refs(schema, false, true)?;
+    let dialect = schema
+        .get("$schema")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     Cleaner {
         root: schema,
         stack: Vec::new(),
         nodes: 0,
+        // Before 2019-09 a `$ref` replaces its siblings, and `const` arrived in draft-06.
+        legacy_refs: dialect.contains("draft-0"),
+        no_const: ["draft-00", "draft-01", "draft-02", "draft-03", "draft-04"]
+            .iter()
+            .any(|old| dialect.contains(old)),
     }
     .clean(schema)
 }
@@ -294,6 +308,8 @@ struct Cleaner<'a> {
     root: &'a Value,
     stack: Vec<String>,
     nodes: usize,
+    legacy_refs: bool,
+    no_const: bool,
 }
 
 impl<'a> Cleaner<'a> {
@@ -337,8 +353,13 @@ impl<'a> Cleaner<'a> {
 
         if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
             let mut out = self.inline(reference)?;
-            let siblings = self.clean(&Value::Object(without(object, &["$ref"])))?;
-            if let (Value::Object(base), Value::Object(siblings)) = (&mut out, siblings) {
+            let mut siblings = without(object, &["$ref"]);
+            if self.legacy_refs {
+                siblings.retain(|key, _| LEGACY_REF_ANNOTATIONS.contains(&key.as_str()));
+            }
+            if let (Value::Object(base), Value::Object(siblings)) =
+                (&mut out, self.clean(&Value::Object(siblings))?)
+            {
                 merge_schemas(base, siblings, true)?;
             }
             return Ok(out);
@@ -395,7 +416,11 @@ impl<'a> Cleaner<'a> {
             out.insert(key.to_string(), cleaned);
         }
 
-        if let Some(constant) = object.get("const").and_then(Value::as_str) {
+        if let Some(constant) = object
+            .get("const")
+            .and_then(Value::as_str)
+            .filter(|_| !self.no_const)
+        {
             out.insert("enum".to_string(), json!([constant]));
         }
 
@@ -712,6 +737,45 @@ mod tests {
                     "loose": {"type": "string", "minLength": 2, "maxLength": 32}
                 }
             })
+        );
+    }
+
+    #[test]
+    fn ignores_ref_siblings_before_draft_2019_09() {
+        let schema = json!({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "properties": {
+                "locked": {"$ref": "#/definitions/Mode", "enum": ["safe"], "description": "mode"},
+                "count": {"$ref": "#/definitions/N", "type": "integer"}
+            },
+            "definitions": {
+                "Mode": {"type": "string", "enum": ["safe", "fast"]},
+                "N": {"type": "string"}
+            }
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({
+                "type": "object",
+                "properties": {
+                    "locked": {"type": "string", "enum": ["safe", "fast"], "description": "mode"},
+                    "count": {"type": "string"}
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn ignores_const_before_draft_06() {
+        let schema = json!({
+            "$schema": "http://json-schema.org/draft-04/schema#",
+            "type": "object",
+            "properties": {"fixed": {"type": "string", "const": "x"}}
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({"type": "object", "properties": {"fixed": {"type": "string"}}})
         );
     }
 
