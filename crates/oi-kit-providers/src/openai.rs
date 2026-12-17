@@ -126,26 +126,11 @@ pub struct OpenAiCompatibility {
     /// Send all five effort levels via Responses, mapping `off` to `minimal`.
     pub map_responses_effort: bool,
     pub thinking_preservation_format: Option<ThinkingPreservationFormat>,
-    /// Endpoint aliases, not a list of available models.
-    pub aliases: HashMap<String, AliasCapabilities>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AliasCapabilities {
-    pub supports_vision: bool,
 }
 
 impl OpenAiCompatibility {
     pub(crate) fn is_empty(&self) -> bool {
         self == &Self::default()
-    }
-
-    fn alias(&self, model: &str) -> Option<&AliasCapabilities> {
-        self.aliases
-            .iter()
-            .find(|(alias, _)| alias.eq_ignore_ascii_case(model))
-            .map(|(_, caps)| caps)
     }
 }
 
@@ -645,11 +630,6 @@ impl OpenAiProvider {
     fn vision_support(&self, model_config: &ModelConfig) -> Option<bool> {
         self.declared_model(&model_config.model_name)
             .and_then(|model| model.supports_vision)
-            .or_else(|| {
-                self.compat
-                    .alias(&model_config.model_name)
-                    .map(|alias| alias.supports_vision)
-            })
             .or(model_config.supports_vision)
     }
 
@@ -2235,17 +2215,6 @@ mod tests {
         from_declarative_config(config, None, StaticKeyResolver)
             .unwrap()
             .build()
-    }
-
-    #[test]
-    fn endpoint_aliases_supply_vision_without_populating_inventory() {
-        let provider = bundled_provider("amazeeai");
-        assert!(provider.configured_models().is_empty());
-        assert!(provider.fallback_model_names().is_empty());
-        for name in ["chat", "chat_with_image_vision"] {
-            assert_eq!(provider.vision_support(&ModelConfig::new(name)), Some(true));
-        }
-        assert_eq!(provider.vision_support(&ModelConfig::new("other")), None);
     }
 
     #[tokio::test]
