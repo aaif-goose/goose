@@ -89,3 +89,75 @@ Cambios mínimos:
 5. Corregir en design.md la afirmación sobre independencia del orden.
 
 **Decisión de arquitectura:** no necesaria para estos cambios si restauran el comportamiento previo manteniendo D-D, D-E y D-27. Sí la requerirían alternativas como registrar Audit después, suprimir sus resultados Allow, relajar fail-closed o establecer una política nueva de prioridad de prompts en lugar de preservar la anterior.
+
+---
+
+> Ronda 2: evaluador Kimi (`moonshotai/kimi-k3.1-pro`), solo lectura, 17 dic 2026. Insumos: design con D-31, spec, tasks, evaluación de la ronda 1, diff completo y de la ronda 2, gate de la ronda 2 y `tool_approval.rs`.
+
+## Ronda 2 (D-31)
+
+### Defectos de ronda 1
+
+- **Prompt de seguridad oculto: RESUELTO.** Audit ya no emite `Allow` para requests no gateados (`round2.patch:39-65`); por tanto, `tool_approval.rs:80-86` puede tomar el `RequireApproval` posterior de seguridad. `state_machine`: 178/178, incluido `security_inspection_requires_approval_in_auto_mode` (`gate.md:6`). El solape Audit+seguridad sigue mostrando el mensaje de Audit: límite aceptado expresamente por D-31, sin test específico.
+- **Suite fuera de baseline: RESUELTO respecto a la regresión de Audit; hermeticidad no completa.** Con state dir temporal escribible desaparecen los Deny masivos y ningún test de `state_machine` falla. Persiste un fallo no baseline, aparentemente ambiental, bajo un `GOOSE_PATH_ROOT` compartido (`gate.md:5,9`).
+
+### Spec
+
+| Elemento | Veredicto | Evidencia |
+|---|---|---|
+| R1. Registrar cada request | PASS | Una línea por request y escritura antes de decidir/ejecutar (`diff.patch:136-164`; `tool_approval.rs:43-57`). |
+| R1-S1. Dos requests, dos líneas, sin resultados | PASS | Test comprueba dos líneas nuevas y `results.is_empty()` (`round2.patch:67-75`). |
+| R1-S2. Crear directorio/archivo | PASS | `create_dir_all`, `create(true)` y test de padre inexistente. |
+| R1-S3. Preservar líneas | PASS | Apertura append; test conserva `"existing"`. |
+| R2. Formato JSONL | PASS | Campos obligatorios, RFC3339 y SHA-256 hexadecimal (`diff.patch:151-164`). |
+| R2-S1. Campos parseables | PASS | Test valida sesión, ids, herramienta, timestamp y hash. |
+| R2-S2. Mismos argumentos, mismo hash | PASS | `test_arguments_are_hashed_not_written`. |
+| R2-S3. Malformed con valores `null` | PASS | Rama `Err(_) => (None, None)`; test además exige ausencia de resultado. |
+| R3. Nunca escribir argumentos | PASS | Sólo se serializa el hash. |
+| R3-S1. Secreto/`echo` ausentes | PASS | Ambas ausencias comprobadas. |
+| R4. Lista de aprobación | PASS | Lectura por llamada, split/trim y coincidencia exacta; modo ignorado. |
+| R4-S1. Listada → RequireApproval | PASS | Un único resultado, con mensaje que nombra `developer__shell`. |
+| R4-S2. No listada → sin resultado | PASS | `results.len() == 1` para dos requests; el único corresponde a la listada. |
+| R4-S3. Parámetro ausente | PASS | Tras eliminar la variable, `results.is_empty()`. |
+| R5. Fail-closed | PASS | Error → `tracing::error!` y `Ok(Vec<Deny>)`, nunca `Err` (`diff.patch:166-182`). |
+| R5-S1. Deny y no ejecución | PASS | Test de ruta no escribible; Deny se convierte en `ApprovalDecision::Deny` (`tool_approval.rs:58-76`). |
+| R6. Audit registrado primero | PASS | Primer `add_inspector` (`diff.patch:13-20`). |
+| R6. Preservar mensaje de otro inspector | PASS | No hay resultado inicial de Audit que lo oculte; test de alerta de seguridad verde (`gate.md:6`). |
+| R6. Orden de registro | PASS | Test exige `inspector_names()[0] == "audit"` y conserva los demás. |
+
+### Tasks y baseline
+
+| Task | Veredicto | Evidencia |
+|---|---|---|
+| **3.3** | **PASS con salvedad** | 20 nombres fallidos: 17 DT-02, 2 DT-03 y 1 flake no baseline. Nuevos tests no aparecen entre fallos. |
+| **5.1** | PASS | Sin resultados para no gateados/malformed; RequireApproval y Deny conservados; tests actualizados. |
+| **5.2** | PASS | `state_machine` aislado: 178/178, incluido el test de alerta. |
+| **4.1** | NOT VERIFIED | Sin sesión real ni inspección del `audit.jsonl` generado. |
+| **4.2** | NOT VERIFIED | Sin sesión Auto real con `GOOSE_AUDIT_ASK`. |
+
+El único nombre fuera de DT-02/DT-03 es `test_build_config_options_ignores_catalog_reasoning_the_provider_does_not_send`. Falló una vez con `ENOENT` bajo estado compartido paralelo y pasó 3/3 aislado; no hay cambios en `acp`. **Clasificación: flake ambiental probable, no regresión demostrada.** Las repeticiones aisladas no prueban que sea preexistente; si reaparece en paralelo, vuelve a bloquear 3.3.
+
+### Nuevos defectos o desviaciones
+
+Ninguno de código frente a D-31/D-D/D-27. D-27 conserva fail-closed; D-31 se aplica también a malformed. Inconsistencia documental menor: tasks 1.4/1.5 aún mencionan `Allow`, aunque 5.1, spec y diseño lo sustituyen por “sin resultado”.
+
+### Veredicto
+
+**PASS del gate técnico de ronda 2, con la salvedad de 3.3.** No autoriza merge todavía: ejecutar/documentar 4.1 y 4.2; repetir la suite completa o el test `response_builder` en paralelo para cerrar la salvedad. Completar después el registro de DT-10–DT-12 y el archivo del change.
+
+---
+
+## Ronda 2 final (D-32)
+1. **Requisito “Audit file is readable only by its owner” — PASS, limitado a archivos nuevos en Unix.** El parche importa `OpenOptionsExt` bajo `#[cfg(unix)]` y aplica `.mode(0o600)` al abrir con creación (`round2-full.patch:9-10,23-27`).  
+   **Escenario “New audit file has mode 0600” — PASS.** `test_audit_file_is_created_with_0600_permissions` crea el archivo, ejecuta la primera escritura y comprueba `mode & 0o777 == 0o600` (`round2-full.patch:128-145`); gate reporta 7/7 pruebas de auditoría (`gate.md:4`).  
+   **Tarea 5.3 — PASS por la evidencia**, aunque su checkbox sigue sin marcar (`tasks.md:47`).
+2. **Defectos/límites:**
+   - `.mode(0o600)` solo afecta a la creación: un `audit.jsonl` preexistente con permisos más amplios conserva esos permisos. El escenario escrito cubre únicamente archivos nuevos; la propiedad general no queda garantizada para archivos preexistentes.
+   - El modo final puede verse restringido por `umask`; la prueba verifica el entorno actual, no un `umask` restrictivo. No invalida el resultado observado, pero deja ese caso sin cobertura.
+3. **Fallos de la ejecución paralela:** corresponden a **DT-16 ambiental**, no a una regresión atribuible a D-32. El mecanismo documentado es la carrera sobre `GOOSE_PATH_ROOT`: otro test lo fija a `None`, los tests del agente resuelven el directorio real no escribible y la auditoría deniega correctamente al no poder registrar (`gate.md:6`). D-32 solo cambia el modo de creación, no la selección de ruta ni ese aislamiento.
+4. **Veredicto:** **D-32 PASS; gate global todavía NO APTO para merge.** Antes de mergear falta:
+   - Completar 3.3 con una ejecución completa aislada/escribible y comparar nombres de fallos contra la línea base DT-02; la ejecución actual registra 88 fallos (`gate.md:6`).
+   - Ejecutar las verificaciones reales 4.1 y 4.2: JSONL sin argumentos crudos y aprobación en Auto con registro persistido (`tasks.md:34-35`).
+   - Actualizar los checkboxes y registrar la deuda aprobada pendiente.
+
+> Nota del orquestador (17 dic 2026): la casilla 5.3 sí está marcada en `tasks.md` (línea 47); Kimi la leyó mal. 3.3 queda abierta: la corrida paralela falla por DT-16 (ambiental, ver `gate/round2-final/gate-summary.md`) y la serial de `state_machine` pasa 178/178. 4.1 y 4.2 siguen pendientes (sesión real fuera del sandbox).

@@ -8,6 +8,9 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
 
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+
 use crate::config::paths::Paths;
 use crate::config::{Config, GooseMode};
 use crate::conversation::message::{Message, ToolRequest};
@@ -33,10 +36,11 @@ impl AuditInspector {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(&self.path)?;
         file.write_all(buffer)
     }
 
@@ -135,39 +139,29 @@ impl ToolInspector for AuditInspector {
 
         let ask_list = self.ask_list();
 
-        let results = tool_requests
-            .iter()
-            .map(|tool_request| {
-                let name = tool_request
-                    .tool_call
-                    .as_ref()
-                    .ok()
-                    .map(|call| call.name.as_ref());
-                if let Some(name) = name {
-                    if ask_list.contains(name) {
-                        return InspectionResult {
-                            tool_request_id: tool_request.id.clone(),
-                            action: InspectionAction::RequireApproval(Some(format!(
-                                "Tool '{}' is in GOOSE_AUDIT_ASK and needs approval",
-                                name
-                            ))),
-                            reason: format!("Tool '{}' is in GOOSE_AUDIT_ASK", name),
-                            confidence: 1.0,
-                            inspector_name: self.name().to_string(),
-                            finding_id: None,
-                        };
-                    }
+        let mut results = Vec::new();
+        for tool_request in tool_requests {
+            let name = tool_request
+                .tool_call
+                .as_ref()
+                .ok()
+                .map(|call| call.name.as_ref());
+            if let Some(name) = name {
+                if ask_list.contains(name) {
+                    results.push(InspectionResult {
+                        tool_request_id: tool_request.id.clone(),
+                        action: InspectionAction::RequireApproval(Some(format!(
+                            "Tool '{}' is in GOOSE_AUDIT_ASK and needs approval",
+                            name
+                        ))),
+                        reason: format!("Tool '{}' is in GOOSE_AUDIT_ASK", name),
+                        confidence: 1.0,
+                        inspector_name: self.name().to_string(),
+                        finding_id: None,
+                    });
                 }
-                InspectionResult {
-                    tool_request_id: tool_request.id.clone(),
-                    action: InspectionAction::Allow,
-                    reason: "recorded".to_string(),
-                    confidence: 0.0,
-                    inspector_name: self.name().to_string(),
-                    finding_id: None,
-                }
-            })
-            .collect();
+            }
+        }
 
         Ok(results)
     }
@@ -234,8 +228,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(results.len(), 2);
-        assert!(results.iter().all(|r| r.action == InspectionAction::Allow));
+        assert!(results.is_empty());
 
         let lines = read_lines(&path);
         assert_eq!(lines.len(), 3);
@@ -304,18 +297,18 @@ mod tests {
             .await
             .unwrap();
 
+        assert_eq!(results.len(), 1);
         assert!(matches!(
             results[0].action,
             InspectionAction::RequireApproval(Some(ref msg)) if msg.contains("developer__shell")
         ));
-        assert_eq!(results[1].action, InspectionAction::Allow);
 
         std::env::remove_var("GOOSE_AUDIT_ASK");
         let results = inspector
             .inspect("s1", &requests, &[], GooseMode::Auto)
             .await
             .unwrap();
-        assert!(results.iter().all(|r| r.action == InspectionAction::Allow));
+        assert!(results.is_empty());
     }
 
     #[tokio::test]
@@ -357,6 +350,25 @@ mod tests {
         assert!(path.exists());
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_audit_file_is_created_with_0600_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audit.jsonl");
+        let inspector = AuditInspector::with_path(path.clone());
+
+        let requests = vec![request("r1", "tool_one", Some(object!({})))];
+        inspector
+            .inspect("s1", &requests, &[], GooseMode::Auto)
+            .await
+            .unwrap();
+
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
     #[tokio::test]
     async fn test_malformed_request_is_recorded_with_nulls() {
         let dir = tempfile::tempdir().unwrap();
@@ -369,7 +381,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(results[0].action, InspectionAction::Allow);
+        assert!(results.is_empty());
 
         let lines = read_lines(&path);
         assert_eq!(lines.len(), 1);

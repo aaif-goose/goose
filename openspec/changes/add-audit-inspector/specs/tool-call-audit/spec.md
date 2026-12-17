@@ -12,7 +12,7 @@ The system SHALL append exactly one line to the audit file `audit.jsonl`, locate
 #### Scenario: One line per tool request
 - **WHEN** the agent emits two tool requests in one turn and the audit file is writable
 - **THEN** two new lines are appended to `audit.jsonl`, one per tool request
-- **AND** the audit's decision for both requests is Allow
+- **AND** the audit returns no inspection result for either request, so it does not change their decision
 
 #### Scenario: Audit file and directory are created on first use
 - **WHEN** the state directory or `audit.jsonl` does not exist yet and a tool request arrives
@@ -37,6 +37,13 @@ Each audit line SHALL be a single JSON object terminated by a newline with at le
 - **WHEN** a tool request's call could not be parsed (no tool name or arguments available)
 - **THEN** a line is still written with `tool_request_id` set and `tool_name` and `args_sha256` set to `null`
 
+### Requirement: Audit file is readable only by its owner
+On Unix systems the system SHALL create `audit.jsonl` with file mode 0600 (read and write for the owning user only).
+
+#### Scenario: New audit file has mode 0600
+- **WHEN** `audit.jsonl` does not exist and the first tool request is recorded on a Unix system
+- **THEN** the created file's permission bits are 0600
+
 ### Requirement: Raw arguments are never written
 The audit file SHALL NOT contain the raw tool arguments or any substring of their values.
 
@@ -51,9 +58,9 @@ The system SHALL read the configuration parameter `GOOSE_AUDIT_ASK` (a comma-sep
 - **WHEN** `GOOSE_AUDIT_ASK` is `developer__shell, computercontroller__web_fetch` and the agent requests `developer__shell`
 - **THEN** the request is recorded and the audit's decision is RequireApproval with a message that names `developer__shell`
 
-#### Scenario: Unlisted tool is allowed
+#### Scenario: Unlisted tool is not gated by the audit
 - **WHEN** `GOOSE_AUDIT_ASK` is `developer__shell` and the agent requests `developer__text_editor`
-- **THEN** the request is recorded and the audit's decision is Allow
+- **THEN** the request is recorded and the audit returns no inspection result for it
 
 #### Scenario: Parameter unset
 - **WHEN** `GOOSE_AUDIT_ASK` is not set
@@ -69,6 +76,10 @@ If the audit line for a tool request cannot be written, the system SHALL deny th
 
 ### Requirement: Audit runs before the other inspectors
 The audit SHALL be the first tool inspector registered, so it is invoked before every other inspector for each batch of tool requests.
+
+#### Scenario: Another inspector's approval message is preserved
+- **WHEN** the audit records a tool request that it does not gate and another inspector requires approval for it with a message (for example the security inspector's alert)
+- **THEN** the approval prompt shown to the user is that inspector's message
 
 #### Scenario: Registration order
 - **WHEN** the agent's tool inspection manager is created
