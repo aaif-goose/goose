@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose telah menyelesaikan tugas."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "Maksimal {limit} gambar per pesan"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "Tidak dapat memperoleh jalur lokal untuk berkas ini"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Kesalahan Dikte"
   },

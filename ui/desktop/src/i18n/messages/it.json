@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose ha completato l'attività."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "Massimo {limit} immagini per messaggio"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "Impossibile ottenere il percorso locale di questi file"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Errore di dettatura"
   },

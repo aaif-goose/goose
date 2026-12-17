@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "goose가 작업을 완료했습니다."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "메시지당 최대 {limit}개의 이미지를 첨부할 수 있습니다"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "이 파일들의 로컬 경로를 가져올 수 없습니다"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "받아쓰기 오류"
   },

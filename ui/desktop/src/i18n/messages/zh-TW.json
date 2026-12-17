@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose 已完成工作。"
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "每則訊息最多可附加 {limit} 張圖片"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "無法取得這些檔案的本機路徑"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "聽寫錯誤"
   },

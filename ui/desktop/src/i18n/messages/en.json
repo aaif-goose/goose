@@ -188,6 +188,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose finished the task."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "Maximum {limit} images per message"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "Could not get the local path for these files"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Dictation Error"
   },
