@@ -107,6 +107,11 @@ impl PairingStore {
         config: &Config,
         update: impl FnOnce(&mut HashMap<PlatformUser, PairingState>) -> T,
     ) -> anyhow::Result<T> {
+        let env_key = PAIRINGS_CONFIG_KEY.to_uppercase();
+        anyhow::ensure!(
+            std::env::var_os(&env_key).is_none(),
+            "Gateway pairings are managed by {env_key}. Remove the environment override before changing pairings."
+        );
         config.update_write_config(|values| {
             let mut pairings =
                 Self::pairings_from_entries(config.param_for_update(values, PAIRINGS_CONFIG_KEY));
