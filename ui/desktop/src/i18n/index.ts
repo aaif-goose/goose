@@ -119,6 +119,13 @@ export function getLocale(): { locale: string; messageLocale: string } {
   return { locale: 'en', messageLocale: 'en' };
 }
 
+const RTL_LANGUAGES = new Set(['ar', 'fa', 'he', 'ur']);
+
+/** Text direction of the UI for a locale tag, from its language subtag. */
+export function getLocaleDirection(locale: string): 'ltr' | 'rtl' {
+  return RTL_LANGUAGES.has(locale.split('-')[0].toLowerCase()) ? 'rtl' : 'ltr';
+}
+
 /** Resolved locales — computed once at module load. */
 const resolvedLocale = getLocale();
 /** Full BCP 47 tag for date/number formatting (e.g. "en-GB"). */
@@ -146,4 +153,13 @@ export async function loadMessages(locale: string): Promise<Record<string, strin
     );
     return {};
   }
+}
+
+/** UI direction for the resolved locale. */
+export const currentDirection = getLocaleDirection(currentLocale);
+
+/** Make the document follow the locale's language and direction. */
+export function applyDocumentLocale(locale: string, root: HTMLElement = document.documentElement) {
+  root.lang = locale;
+  root.dir = getLocaleDirection(locale);
 }

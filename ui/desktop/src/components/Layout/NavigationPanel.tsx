@@ -19,7 +19,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip';
 import { formatMessageTimestamp } from '../../utils/timeUtils';
 import { cn } from '../../utils';
 import type { ProjectGroup } from '../../utils/projectSessions';
-import { defineMessages, useIntl } from '../../i18n';
+import { currentDirection, defineMessages, useIntl } from '../../i18n';
 
 type StreamState = 'idle' | 'loading' | 'streaming' | 'error';
 
@@ -108,7 +108,7 @@ const NavRow: React.FC<NavRowProps> = ({ item, active, onClick }) => {
   return (
     <button onClick={onClick} className={navItemClass(active)}>
       <Icon className="w-5 h-5 flex-shrink-0 text-text-secondary" />
-      <span className="text-left flex-1 truncate">{getNavItemLabel(item, intl)}</span>
+      <span className="text-start flex-1 truncate">{getNavItemLabel(item, intl)}</span>
     </button>
   );
 };
@@ -132,7 +132,7 @@ const formatTimestamp = (value?: string): string | null => {
 const MetaRow: React.FC<{ label: string; value: string }> = ({ label, value }) => (
   <div className="flex gap-2">
     <span className="text-text-inverse/60 flex-shrink-0">{label}</span>
-    <span className="text-right ml-auto break-all">{value}</span>
+    <span className="text-end ms-auto break-all">{value}</span>
   </div>
 );
 
@@ -231,7 +231,11 @@ const SessionRow: React.FC<SessionRowProps> = ({
           <SessionIndicators isStreaming={isStreaming} hasUnread={hasUnread} hasError={hasError} />
         </div>
       </TooltipTrigger>
-      <TooltipContent side="right" align="start" className="max-w-xs text-left">
+      <TooltipContent
+        side={currentDirection === 'rtl' ? 'left' : 'right'}
+        align="start"
+        className="max-w-xs text-start"
+      >
         <SessionTooltipContent session={session} statusLabel={statusLabel} />
       </TooltipContent>
     </Tooltip>
@@ -357,7 +361,7 @@ export const Navigation: React.FC<{
           {isChatsExpanded ? (
             <ChevronDown className="w-3 h-3" />
           ) : (
-            <ChevronRight className="w-3 h-3" />
+            <ChevronRight className="w-3 h-3 rtl:rotate-180" />
           )}
           <span>{intl.formatMessage(i18n.chats)}</span>
         </button>
@@ -379,7 +383,7 @@ export const Navigation: React.FC<{
                       title={group.path}
                     >
                       {isCollapsed ? (
-                        <ChevronRight className="w-3 h-3 flex-shrink-0" />
+                        <ChevronRight className="w-3 h-3 flex-shrink-0 rtl:rotate-180" />
                       ) : (
                         <ChevronDown className="w-3 h-3 flex-shrink-0" />
                       )}

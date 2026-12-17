@@ -130,7 +130,7 @@ const ParameterInput: React.FC<ParameterInputProps> = ({
             {isExpanded ? (
               <ChevronDown className="w-4 h-4 text-text-secondary" />
             ) : (
-              <ChevronRight className="w-4 h-4 text-text-secondary" />
+              <ChevronRight className="w-4 h-4 text-text-secondary rtl:rotate-180" />
             )}
           </button>
 

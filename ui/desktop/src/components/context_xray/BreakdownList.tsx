@@ -22,7 +22,10 @@ const i18n = defineMessages({
 function Chevron({ open }: { open: boolean }) {
   return (
     <ChevronRight
-      className={cn('size-3 shrink-0 text-text-tertiary transition-transform', open && 'rotate-90')}
+      className={cn(
+        'size-3 shrink-0 text-text-tertiary transition-transform',
+        open ? 'rotate-90' : 'rtl:rotate-180'
+      )}
     />
   );
 }
