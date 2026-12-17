@@ -117,6 +117,34 @@ pub fn parse_openai_base_url(raw_url: &str) -> Result<OpenAiBaseUrlParts> {
     Ok((format!("{}{}", authority, path), query_params, false))
 }
 
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OpenAiCompatibility {
+    pub thinking_preservation_format: Option<ThinkingPreservationFormat>,
+    /// Endpoint aliases, not a list of available models.
+    pub aliases: HashMap<String, AliasCapabilities>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AliasCapabilities {
+    pub context_limit: Option<usize>,
+    pub supports_vision: Option<bool>,
+}
+
+impl OpenAiCompatibility {
+    pub(crate) fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+
+    fn alias(&self, model: &str) -> Option<&AliasCapabilities> {
+        self.aliases
+            .iter()
+            .find(|(alias, _)| alias.eq_ignore_ascii_case(model))
+            .map(|(_, caps)| caps)
+    }
+}
+
 #[derive(serde::Serialize)]
 pub struct OpenAiProvider {
     #[serde(skip)]
@@ -133,6 +161,7 @@ pub struct OpenAiProvider {
     skip_canonical_filtering: bool,
     preserve_thinking_context: bool,
     reasoning_format: ReasoningFormat,
+    compat: OpenAiCompatibility,
     native_openai: bool,
     #[serde(skip)]
     session_id_provider: Option<OpenAiSessionIdProvider>,
@@ -164,6 +193,7 @@ pub struct OpenAiProviderBuilder {
     preserve_thinking_context: bool,
     session_id_provider: Option<OpenAiSessionIdProvider>,
     reasoning_format: ReasoningFormat,
+    compat: OpenAiCompatibility,
     native_openai: bool,
 }
 
@@ -184,6 +214,7 @@ impl OpenAiProviderBuilder {
             preserve_thinking_context: false,
             session_id_provider: None,
             reasoning_format: ReasoningFormat::default(),
+            compat: Default::default(),
             native_openai: false,
         }
     }
@@ -271,6 +302,11 @@ impl OpenAiProviderBuilder {
         self
     }
 
+    pub fn compatibility(mut self, compat: OpenAiCompatibility) -> Self {
+        self.compat = compat;
+        self
+    }
+
     pub fn native_openai(mut self, native_openai: bool) -> Self {
         self.native_openai = native_openai;
         self
@@ -292,6 +328,7 @@ impl OpenAiProviderBuilder {
             preserve_thinking_context: self.preserve_thinking_context,
             session_id_provider: self.session_id_provider,
             reasoning_format: self.reasoning_format,
+            compat: self.compat,
             native_openai: self.native_openai,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -525,6 +562,7 @@ impl OpenAiProvider {
             preserve_thinking_context: false,
             session_id_provider: None,
             reasoning_format: ReasoningFormat::default(),
+            compat: Default::default(),
             native_openai: false,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -614,37 +652,11 @@ impl OpenAiProvider {
         )
     }
 
-    fn is_amazee_vision_alias(&self, model: &str) -> bool {
-        self.name == "amazeeai"
-            && ["chat", "chat_with_image_vision"]
-                .iter()
-                .any(|alias| model.eq_ignore_ascii_case(alias))
-    }
-
     fn vision_support(&self, model_config: &ModelConfig) -> Option<bool> {
         self.declared_model(&model_config.model_name)
             .and_then(|model| model.supports_vision)
-            .or_else(|| {
-                self.is_amazee_vision_alias(&model_config.model_name)
-                    .then_some(true)
-            })
+            .or_else(|| self.compat.alias(&model_config.model_name)?.supports_vision)
             .or(model_config.supports_vision)
-    }
-
-    fn cerebras_thinking_format(&self, model: &str) -> Option<ThinkingPreservationFormat> {
-        if self.name != "cerebras" {
-            return None;
-        }
-        if model.eq_ignore_ascii_case("zai-glm-4.7") {
-            Some(ThinkingPreservationFormat::ContentXml)
-        } else if ["gpt-oss-120b", "gemma-4-31b"]
-            .iter()
-            .any(|id| model.eq_ignore_ascii_case(id))
-        {
-            Some(ThinkingPreservationFormat::ContentPrepend)
-        } else {
-            None
-        }
     }
 
     fn sanitize_request_for_compat(
@@ -914,16 +926,11 @@ impl Provider for OpenAiProvider {
     }
 
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
-        let endpoint_limit = match self.name.as_str() {
-            "celeris" => Some(8_192),
-            _ if self.is_amazee_vision_alias(model) => Some(200_000),
-            _ => None,
-        };
         let configured_limits = self
             .declared_model(model)
             .and_then(|declared| declared.context_limit)
             .filter(|limit| *limit > 0)
-            .or(endpoint_limit)
+            .or_else(|| self.compat.alias(model)?.context_limit)
             .map(|limit| (model.to_string(), limit));
         let resolver = oi_kit_provider_types::context_limit::ContextLimitResolver::new(
             self.catalog_provider_id(),
@@ -1035,10 +1042,9 @@ impl Provider for OpenAiProvider {
             .await
         } else {
             let declared_model = self.declared_model(&model_config.model_name);
-            let cerebras_thinking_format = self.cerebras_thinking_format(&model_config.model_name);
             let thinking_preservation_format = declared_model
                 .and_then(|m| m.thinking_preservation_format)
-                .or(cerebras_thinking_format);
+                .or(self.compat.thinking_preservation_format);
             let supports_vision = self.vision_support(model_config).unwrap_or_default();
 
             let mut payload = create_request_with_options(
@@ -1057,13 +1063,6 @@ impl Provider for OpenAiProvider {
                 },
             )?;
 
-            if cerebras_thinking_format.is_some() {
-                payload
-                    .as_object_mut()
-                    .unwrap()
-                    .entry("reasoning_format")
-                    .or_insert_with(|| json!("parsed"));
-            }
             if let Some(params) = declared_model.and_then(|m| m.request_params.as_ref()) {
                 apply_declared_request_params(&mut payload, params);
             }
@@ -1223,6 +1222,7 @@ pub fn from_declarative_config(
         .dynamic_models(config.dynamic_models)
         .skip_canonical_filtering(config.skip_canonical_filtering)
         .preserve_thinking_context(config.preserves_thinking)
+        .compatibility(config.openai_compat)
         .reasoning_format(config.reasoning_format))
 }
 
@@ -1284,6 +1284,7 @@ mod tests {
             preserve_thinking_context: false,
             session_id_provider: None,
             reasoning_format: ReasoningFormat::default(),
+            compat: Default::default(),
             native_openai: false,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -1659,6 +1660,7 @@ mod tests {
             setup_steps: vec![],
             toolshim: false,
             preserves_thinking: false,
+            openai_compat: Default::default(),
             emit_clear_thinking: false,
             reasoning_format: Default::default(),
             featured: false,
@@ -1798,6 +1800,7 @@ mod tests {
             preserve_thinking_context: false,
             session_id_provider: None,
             reasoning_format: ReasoningFormat::default(),
+            compat: Default::default(),
             native_openai: false,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -2120,51 +2123,44 @@ mod tests {
         assert_eq!(models, vec!["model-a".to_string(), "model-b".to_string()]);
     }
 
-    fn cerebras_config() -> DeclarativeProviderConfig {
-        crate::declarative::fixed_provider_configs()
-            .expect("bundled providers should load")
-            .into_iter()
-            .find(|config| config.name == "cerebras")
-            .expect("cerebras should be bundled")
-    }
-
-    fn cerebras_provider() -> OpenAiProvider {
+    fn bundled_provider(name: &str) -> OpenAiProvider {
         struct StaticKeyResolver;
         impl KeyResolver for StaticKeyResolver {
             type Error = std::convert::Infallible;
 
-            fn resolve_key(&self, _key: &str) -> std::result::Result<String, Self::Error> {
+            fn resolve_key(&self, _key: &str) -> Result<String, Self::Error> {
                 Ok("test-key".to_string())
             }
         }
 
-        from_declarative_config(cerebras_config(), None, StaticKeyResolver)
-            .expect("cerebras config should build a provider")
+        let mut config = crate::declarative::fixed_provider_configs()
+            .unwrap()
+            .into_iter()
+            .find(|config| config.name == name)
+            .expect("bundled provider");
+        if config.base_url.contains("${") {
+            config.base_url = "https://example.invalid/v1".to_string();
+        }
+        from_declarative_config(config, None, StaticKeyResolver)
+            .unwrap()
             .build()
     }
 
-    #[test]
-    fn cerebras_selects_the_wire_thinking_format_for_supported_models() {
-        let provider = cerebras_provider();
-
-        for (model, expected_format) in [
-            ("gpt-oss-120b", ThinkingPreservationFormat::ContentPrepend),
-            ("zai-glm-4.7", ThinkingPreservationFormat::ContentXml),
-            ("gemma-4-31b", ThinkingPreservationFormat::ContentPrepend),
-        ] {
-            assert_eq!(
-                provider.cerebras_thinking_format(model),
-                Some(expected_format)
-            );
+    #[tokio::test]
+    async fn endpoint_aliases_supply_capabilities_without_populating_inventory() {
+        let provider = bundled_provider("amazeeai");
+        assert!(provider.configured_models().is_empty());
+        assert!(provider.fallback_model_names().is_empty());
+        for name in ["chat", "chat_with_image_vision"] {
+            assert_eq!(provider.vision_support(&ModelConfig::new(name)), Some(true));
+            assert_eq!(provider.get_context_limit(name, None).await, 200_000);
+            assert_eq!(provider.get_context_limit(name, Some(4096)).await, 4096);
         }
-
-        assert!(provider
-            .cerebras_thinking_format("not-a-cerebras-model")
-            .is_none());
+        assert_eq!(provider.vision_support(&ModelConfig::new("other")), None);
     }
 
     #[tokio::test]
-    async fn cerebras_requests_parsed_reasoning_without_declaring_a_model_list() {
+    async fn cerebras_replays_native_reasoning_without_rewriting_the_answer() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -2174,66 +2170,36 @@ mod tests {
             .respond_with(ResponseTemplate::new(401))
             .mount(&server)
             .await;
-        let mut provider = cerebras_provider();
+        let mut provider = bundled_provider("cerebras");
         provider.api_client =
             ApiClient::new_with_tls(server.uri(), AuthMethod::NoAuth, None).unwrap();
-
-        for model in ["gpt-oss-120b", "unlisted-model"] {
-            let _ = provider
-                .stream(
-                    &ModelConfig::new(model),
-                    "system",
-                    &[Message::user().with_text("hello")],
-                    &[],
-                )
-                .await;
-        }
-        let requests = server.received_requests().await.unwrap();
-        let payloads: Vec<serde_json::Value> =
-            requests.iter().map(|r| r.body_json().unwrap()).collect();
-        let reasoning = payloads
-            .iter()
-            .find(|payload| payload["model"] == "gpt-oss-120b")
+        assert!(provider.configured_models().is_empty());
+        let _ = provider
+            .stream(
+                &ModelConfig::new("deployment-id"),
+                "system",
+                &[
+                    Message::user().with_text("first"),
+                    Message::assistant()
+                        .with_thinking("plan", "")
+                        .with_text("answer"),
+                    Message::user().with_text("next"),
+                ],
+                &[],
+            )
+            .await;
+        let payload: serde_json::Value = server.received_requests().await.unwrap()[0]
+            .body_json()
             .unwrap();
-        let unlisted = payloads
-            .iter()
-            .find(|payload| payload["model"] == "unlisted-model")
-            .unwrap();
-        assert_eq!(reasoning["reasoning_format"], "parsed");
-        assert!(unlisted.get("reasoning_format").is_none());
-    }
-
-    #[test]
-    fn cerebras_preserves_thinking_by_default() {
-        assert!(cerebras_config().preserves_thinking);
-    }
-
-    fn perplexity_config() -> DeclarativeProviderConfig {
-        crate::declarative::fixed_provider_configs()
-            .expect("bundled providers should load")
-            .into_iter()
-            .find(|config| config.name == "perplexity")
-            .expect("perplexity should be bundled")
-    }
-
-    fn perplexity_provider() -> OpenAiProvider {
-        struct StaticKeyResolver;
-        impl KeyResolver for StaticKeyResolver {
-            type Error = std::convert::Infallible;
-
-            fn resolve_key(&self, _key: &str) -> std::result::Result<String, Self::Error> {
-                Ok("test-key".to_string())
-            }
-        }
-
-        from_declarative_config(perplexity_config(), None, StaticKeyResolver)
-            .expect("perplexity config should build a provider")
-            .build()
+        let assistant = &payload["messages"][2];
+        assert_eq!(assistant["reasoning"], "plan");
+        assert_eq!(assistant["content"], "answer");
+        assert!(assistant.get("reasoning_content").is_none());
     }
 
     #[test]
     fn perplexity_requests_agent_api_responses_endpoint() {
-        let provider = perplexity_provider();
+        let provider = bundled_provider("perplexity");
 
         assert_eq!(
             format!("{}/{}", provider.api_client.host(), provider.base_path),
@@ -2266,7 +2232,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let mut provider = perplexity_provider();
+        let mut provider = bundled_provider("perplexity");
         provider.api_client =
             ApiClient::new_with_tls(server.uri(), AuthMethod::NoAuth, None).unwrap();
         let _ = provider

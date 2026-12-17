@@ -1,6 +1,12 @@
 {
   "name": "amazeeai",
   "engine": "openai",
+  "openai_compat": {
+    "aliases": {
+      "chat": { "context_limit": 200000, "supports_vision": true },
+      "chat_with_image_vision": { "context_limit": 200000, "supports_vision": true }
+    }
+  },
   "display_name": "amazee.ai",
   "description": "Private AI gateway with regional data residency (CH, EU, UK, US, AU) and zero data retention by default. Claude, GPT, Gemini, Mistral, Qwen and more behind one OpenAI-compatible API.",
   "api_key_env": "AMAZEEAI_API_KEY",

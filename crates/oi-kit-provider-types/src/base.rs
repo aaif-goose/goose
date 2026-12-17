@@ -223,9 +223,6 @@ pub enum ReasoningFormat {
 }
 
 /// How a model's thinking is replayed back to the provider on subsequent turns.
-///
-/// Cerebras rejects requests that replay `messages[].reasoning_content`, so such models
-/// declare an inline `content` form instead.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum ThinkingPreservationFormat {
@@ -235,6 +232,8 @@ pub enum ThinkingPreservationFormat {
     ContentXml,
     /// Replay in the separate `reasoning_content` field, the OpenAI-compatible default.
     ReasoningContent,
+    /// Replay in the separate `reasoning` field.
+    Reasoning,
 }
 
 /// Information about a model's capabilities

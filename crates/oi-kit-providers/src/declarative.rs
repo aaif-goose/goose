@@ -250,6 +250,9 @@ pub struct DeclarativeProviderConfig {
     pub toolshim: bool,
     #[serde(default)]
     pub preserves_thinking: bool,
+    /// Wire behavior only. These settings never contribute IDs to model inventory.
+    #[serde(default, skip_serializing_if = "openai::OpenAiCompatibility::is_empty")]
+    pub openai_compat: openai::OpenAiCompatibility,
     /// Enables Z.AI's `clear_thinking` field, which Anthropic does not support.
     #[serde(default)]
     pub emit_clear_thinking: bool,
@@ -494,6 +497,7 @@ pub fn catalog_provider_config(provider_id: &str) -> Option<DeclarativeProviderC
         model_doc_link: Some(template.doc_url).filter(|url| !url.is_empty()),
         setup_steps: vec![],
         toolshim: false,
+        openai_compat: Default::default(),
         emit_clear_thinking: false,
         reasoning_format: Default::default(),
         featured: false,
