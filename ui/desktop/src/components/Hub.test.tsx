@@ -5,7 +5,7 @@ import { act, render, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router';
 import Hub from './Hub';
-import { peekHubSubmit } from '../utils/navigationUtils';
+import { peekHubSubmit, rememberHubSubmit } from '../utils/navigationUtils';
 import { IntlTestWrapper } from '../i18n/test-utils';
 import { createSession } from '../sessions';
 import type { Session } from '../types/session';
@@ -18,6 +18,7 @@ import type { LiveVoiceController } from '../liveVoice/useLiveVoice';
 type ChatInputCapture = {
   draftRef?: { current: string };
   handleSubmit: (input: UserInput) => void;
+  initialImages?: UserInput['images'];
   workingDir: string;
   onWorkingDirChange: (dir: string) => void;
   liveVoice?: {
@@ -214,6 +215,33 @@ describe('Hub', () => {
     renderHub(draftRef);
 
     expect(captured.chatInput?.draftRef).toBe(draftRef);
+  });
+
+  it('keeps restored attachments across rerenders', async () => {
+    const image = { data: 'abc', mimeType: 'image/png' };
+    const draftRef = { current: 'draft with image' };
+    rememberHubSubmit(draftRef, {
+      text: draftRef.current,
+      images: [image],
+      inheritedWorkingDir: '/projects/website',
+      extensionDraft: null,
+    });
+
+    const { rerender } = renderHub(draftRef);
+    expect(captured.chatInput?.initialImages).toEqual([image]);
+    expect(captured.chatInput?.workingDir).toBe('/projects/website');
+
+    await waitFor(() => expect(acpGetLiveVoiceAvailability).toHaveBeenCalled());
+    rerender(
+      <IntlTestWrapper>
+        <MemoryRouter initialEntries={[{ pathname: '/', state: null }]}>
+          <Hub setView={vi.fn()} draftRef={draftRef} liveVoice={liveVoice} />
+        </MemoryRouter>
+      </IntlTestWrapper>
+    );
+
+    expect(captured.chatInput?.initialImages).toEqual([image]);
+    expect(captured.chatInput?.workingDir).toBe('/projects/website');
   });
 
   it('keeps images and a picked directory for a failed submit to restore', async () => {

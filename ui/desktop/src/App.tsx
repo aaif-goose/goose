@@ -149,9 +149,10 @@ export const PairRouteWrapper = ({
     (async () => {
       const stale = () => requestGenerationRef.current !== generation;
       try {
-        const sessionWorkingDir = await getEffectiveWorkingDir(
-          requestedWorkingDir ?? inheritedWorkingDir
-        );
+        const sessionWorkingDir =
+          requestedWorkingDir !== undefined
+            ? requestedWorkingDir
+            : await getEffectiveWorkingDir(inheritedWorkingDir);
         if (stale()) return;
 
         const sessionOptions =
@@ -159,10 +160,16 @@ export const PairRouteWrapper = ({
             ? { extensionConfigs: routeState.extensionConfigs }
             : { allExtensions: extensionsList };
 
+        const launchMetadata = fromHub
+          ? {}
+          : {
+              recipeDeeplink: recipeDeeplinkFromConfig,
+              recipeId: recipeIdFromConfig,
+              scheduledJobId,
+            };
+
         const newSession = await createSession(sessionWorkingDir, {
-          recipeDeeplink: recipeDeeplinkFromConfig,
-          recipeId: recipeIdFromConfig,
-          scheduledJobId,
+          ...launchMetadata,
           ...sessionOptions,
         });
         if (stale()) {

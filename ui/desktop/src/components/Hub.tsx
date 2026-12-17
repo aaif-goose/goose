@@ -64,7 +64,8 @@ export default function Hub({
   const { state } = useLocation();
   const locationWorkingDir = (state as { workingDir?: string } | null)?.workingDir;
   const { extensionsList } = useConfig();
-  const pendingSubmit = takeHubSubmit(draftRef);
+  const [restoredSubmit] = useState(() => takeHubSubmit(draftRef));
+  const pendingSubmit = restoredSubmit;
   const inheritedWorkingDir = pendingSubmit?.inheritedWorkingDir ?? locationWorkingDir;
   const [workingDir, setWorkingDir] = useState(
     pendingSubmit?.workingDir ?? inheritedWorkingDir ?? getInitialWorkingDir()

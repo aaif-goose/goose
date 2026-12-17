@@ -476,9 +476,6 @@ describe('App Component - Brand New State', () => {
     expect(screen.getByTestId('pending-chat').textContent).toBe('hello from hub');
     await waitFor(() => expect(createSession).toHaveBeenCalled());
     expect(createSession).toHaveBeenCalledWith('/projects/website', {
-      recipeDeeplink: null,
-      recipeId: null,
-      scheduledJobId: null,
       allExtensions: configuredExtensions,
     });
 
@@ -570,12 +567,12 @@ describe('App Component - Brand New State', () => {
     expect(createSession).toHaveBeenCalledWith('/projects/website', expect.any(Object));
   });
 
-  it('re-resolves an inherited directory instead of treating it as final', async () => {
+  it('uses an explicit directory pick without re-resolving', async () => {
     mockLocation.state = {
       initialMessage: { msg: 'hello', images: [] },
       workingDir: '/projects/website',
+      fromHub: true,
     };
-    vi.mocked(getEffectiveWorkingDir).mockResolvedValue('/remote/website');
     vi.mocked(createSession).mockResolvedValue({ id: 'session-1' } as Session);
 
     render(<PairRouteWrapper activeSessions={[]} setActiveSessions={vi.fn()} />, {
@@ -583,8 +580,32 @@ describe('App Component - Brand New State', () => {
     });
 
     await waitFor(() => expect(createSession).toHaveBeenCalled());
-    expect(getEffectiveWorkingDir).toHaveBeenCalledWith('/projects/website');
-    expect(createSession).toHaveBeenCalledWith('/remote/website', expect.any(Object));
+    expect(getEffectiveWorkingDir).not.toHaveBeenCalled();
+    expect(createSession).toHaveBeenCalledWith('/projects/website', expect.any(Object));
+  });
+
+  it('does not forward startup recipe metadata for Hub submits', async () => {
+    mockAppConfig.get.mockImplementation((key: string): string | null => {
+      if (key === 'GOOSE_WORKING_DIR') return '/test/dir';
+      if (key === 'recipeDeeplink') return 'goose://recipe?url=example';
+      if (key === 'recipeId') return 'recipe-1';
+      if (key === 'scheduledJobId') return 'job-1';
+      return null;
+    });
+    mockLocation.state = {
+      initialMessage: { msg: 'hello', images: [] },
+      fromHub: true,
+    };
+    vi.mocked(createSession).mockResolvedValue({ id: 'session-1' } as Session);
+
+    render(<PairRouteWrapper activeSessions={[]} setActiveSessions={vi.fn()} />, {
+      wrapper: AppInnerTestWrapper,
+    });
+
+    await waitFor(() => expect(createSession).toHaveBeenCalled());
+    expect(createSession).toHaveBeenCalledWith('/resolved/dir', {
+      allExtensions: configuredExtensions,
+    });
   });
 
   it('does not create a session after leaving /pair before the working directory resolves', async () => {
@@ -612,7 +633,8 @@ describe('App Component - Brand New State', () => {
   it('still publishes a session after a StrictMode remount', async () => {
     mockLocation.state = {
       initialMessage: { msg: 'hello', images: [] },
-      workingDir: '/projects/website',
+      inheritedWorkingDir: '/projects/website',
+      fromHub: true,
     };
     let resolveDir: (dir: string) => void = () => {};
     vi.mocked(getEffectiveWorkingDir).mockImplementation(
