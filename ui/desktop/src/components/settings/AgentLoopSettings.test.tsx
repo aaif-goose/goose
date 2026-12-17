@@ -9,10 +9,12 @@ import AgentLoopSettings from './AgentLoopSettings';
 const userConfig: Record<string, unknown> = {};
 const lowerConfig: Record<string, unknown> = {};
 let failReads = false;
+const failKeys = new Set<string>();
 
 const read = vi.fn(
   async (key: string, _isSecret: boolean, options?: { throwOnError?: boolean }) => {
     if (failReads && options?.throwOnError) throw new Error('read failed');
+    if (failKeys.has(key) && options?.throwOnError) throw new Error('read failed');
     return key in userConfig ? userConfig[key] : key in lowerConfig ? lowerConfig[key] : null;
   }
 );
@@ -149,6 +151,7 @@ async function ignoringUnhandledRejections(run: () => Promise<void>) {
 beforeEach(() => {
   vi.clearAllMocks();
   failReads = false;
+  failKeys.clear();
   for (const key of Object.keys(userConfig)) delete userConfig[key];
   for (const key of Object.keys(lowerConfig)) delete lowerConfig[key];
   // Loaded state differs from every default, so renderLoaded can tell when loading is done.
@@ -518,6 +521,72 @@ describe('before the initial read finishes', () => {
       await waitFor(() => expect(input('Turns')).toBeEnabled());
       expect(input('Turns')).toHaveValue(1000);
     });
+  });
+});
+
+describe('a number whose initial read failed', () => {
+  const key = 'GOOSE_MAX_TURNS';
+
+  it('saves an edit back to the displayed default', async () => {
+    userConfig[key] = 50;
+    failKeys.add(key);
+    const user = userEvent.setup();
+    await renderLoaded();
+    await waitFor(() => expect(input('Turns')).toHaveValue(1000));
+
+    await user.clear(input('Turns'));
+    await user.type(input('Turns'), '1000');
+    await user.tab();
+
+    await waitFor(() => expect(userConfig[key]).toBe(1000));
+  });
+
+  it('writes nothing when left untouched, and the other fields load normally', async () => {
+    userConfig[key] = 50;
+    userConfig.GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS = 900;
+    failKeys.add(key);
+    const user = userEvent.setup();
+    await renderLoaded();
+    await waitFor(() => expect(input('Retry timeout')).toHaveValue(900));
+    expect(input('Turns')).toHaveValue(1000);
+
+    await user.click(input('Turns'));
+    await user.tab();
+    await user.click(input('Retry timeout'));
+    await user.tab();
+
+    expect(upsert).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('still removes the stored value when cleared after an edit', async () => {
+    userConfig[key] = 50;
+    failKeys.add(key);
+    // The connection has recovered by the time the key is removed and read back.
+    remove.mockImplementationOnce(async (k: string) => {
+      delete userConfig[k];
+      failKeys.delete(k);
+    });
+    const user = userEvent.setup();
+    await renderLoaded();
+
+    await user.type(input('Turns'), '1');
+    await user.clear(input('Turns'));
+    await user.tab();
+
+    await waitFor(() => expect(remove).toHaveBeenCalledWith(key, false));
+  });
+
+  it('treats an absent key as before: the default is unchanged on blur', async () => {
+    const user = userEvent.setup();
+    await renderLoaded();
+    await waitFor(() => expect(input('Turns')).toHaveValue(1000));
+
+    await user.clear(input('Turns'));
+    await user.type(input('Turns'), '1000');
+    await user.tab();
+
+    expect(upsert).not.toHaveBeenCalled();
   });
 });
 

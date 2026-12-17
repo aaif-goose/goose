@@ -173,7 +173,8 @@ function parseUnsignedSetting(value: unknown, limit: number) {
     : undefined;
 }
 
-// Snapshot for a stored value the field shows as blank (see requestedNumbers).
+// Snapshot for a stored value the field cannot show: one goose rejects, so it displays as blank,
+// or one whose read failed (see requestedNumbers).
 const hiddenOverride = 'stored value hidden';
 
 const asIs = (value: number) => value;
@@ -362,8 +363,18 @@ export default function AgentLoopSettings() {
         numberFieldEntries.map(async ([setting, field]) => {
           // Saves from a closed page may still be running; read what they leave, even if they fail.
           await numberWrites[setting]?.catch(() => {});
-          const stored = await read(field.configKey, false);
-          return [setting, field.display(stored), stored !== null && stored !== undefined] as const;
+          // Reads fail independently, and a failed read must not look like an absent key.
+          try {
+            const stored = await read(field.configKey, false, { throwOnError: true });
+            return [
+              setting,
+              field.display(stored),
+              stored !== null && stored !== undefined,
+              false,
+            ] as const;
+          } catch {
+            return [setting, field.display(null), true, true] as const;
+          }
         })
       ),
       read('GOOSE_SLASH_COMMANDS_ENABLED', false),
@@ -385,12 +396,12 @@ export default function AgentLoopSettings() {
             loadedNumbers.map(([setting, shown]) => [setting, shown])
           ) as NumberSettings
         );
-        // A rejected stored value displays as blank, so snapshot it as something no input can
-        // equal: clearing the field after editing it must still remove the stored value.
+        // A value the field cannot show (rejected, or its read failed) is snapshotted as something
+        // no input can equal: an edit, even back to the displayed default, must still write.
         requestedNumbers.current = Object.fromEntries(
-          loadedNumbers.map(([setting, shown, stored]) => [
+          loadedNumbers.map(([setting, shown, stored, failed]) => [
             setting,
-            shown === '' && stored ? hiddenOverride : shown,
+            failed || (shown === '' && stored) ? hiddenOverride : shown,
           ])
         ) as NumberSettings;
       })
@@ -463,6 +474,10 @@ export default function AgentLoopSettings() {
     // Compare before clamping: an out-of-range value from config (e.g. a threshold of 0, which
     // disables compaction) must survive an unchanged blur.
     if (input === requestedNumbers.current[setting]) return;
+    // An untouched field whose stored value is unknown has nothing to save.
+    if (requestedNumbers.current[setting] === hiddenOverride && !editedNumbers.current[setting]) {
+      return;
+    }
     const { configKey, min, max, integer, toConfig } = numberFields[setting];
     const parsed = Number(input);
     const clamped = Math.min(max, Math.max(min, Number.isFinite(parsed) ? parsed : min));
