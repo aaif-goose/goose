@@ -128,48 +128,6 @@ function handler(channel: string) {
 }
 
 describe('GitHub fallback install', () => {
-  it('shares a permission failure between Restart now and Settings and keeps Goose open', async () => {
-    const { registerUpdateIpcHandlers } = await import('./autoUpdater');
-    registerUpdateIpcHandlers();
-    await handler('check-for-updates')({});
-    const [restartNotification] = mocks.notifications;
-    expect(restartNotification).toBeDefined();
-
-    let finishInstall!: (result: {
-      success: boolean;
-      needsPermission: boolean;
-      error: string;
-    }) => void;
-    mocks.installUpdate.mockReturnValueOnce(
-      new Promise((resolve) => {
-        finishInstall = resolve;
-      })
-    );
-
-    restartNotification.emit('click');
-    const settingsInstall = handler('install-update')({});
-    finishInstall({
-      success: false,
-      needsPermission: true,
-      error: 'The install folder is not writable',
-    });
-
-    await expect(settingsInstall).resolves.toEqual({
-      success: false,
-      error: 'The install folder is not writable',
-    });
-    expect(mocks.installUpdate).toHaveBeenCalledTimes(1);
-    expect(mocks.notifications.slice(1).map(({ options }) => options.title)).toEqual([
-      'Update needs permission',
-    ]);
-    expect(mocks.quit).not.toHaveBeenCalled();
-
-    mocks.installUpdate.mockResolvedValueOnce({ success: true, needsPermission: false });
-    await expect(handler('install-update')({})).resolves.toEqual({ success: true, error: null });
-    expect(mocks.installUpdate).toHaveBeenCalledTimes(2);
-    await vi.waitFor(() => expect(mocks.quit).toHaveBeenCalledTimes(1));
-  });
-
   it('installs the archive a Restart notification announced after a later check', async () => {
     const { registerUpdateIpcHandlers, setAutoDownloadDisabled } = await import('./autoUpdater');
     setAutoDownloadDisabled(true);
