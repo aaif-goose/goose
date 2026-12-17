@@ -240,8 +240,8 @@ pub fn fix_conversation(conversation: Conversation) -> (Conversation, Vec<String
 
     // Create a shadow map: track each message as either Visible or NonVisible
     enum MessageSlot {
-        Visible,             // Replaced in order by fixed agent-visible messages
-        NonVisible(Message), // Non-visible messages pass through unchanged
+        Visible,                  // Replaced in order by fixed agent-visible messages
+        NonVisible(Box<Message>), // Non-visible messages pass through unchanged
     }
 
     let mut agent_visible_messages = Vec::new();
@@ -252,7 +252,7 @@ pub fn fix_conversation(conversation: Conversation) -> (Conversation, Vec<String
                 agent_visible_messages.push(msg.clone());
                 MessageSlot::Visible
             } else {
-                MessageSlot::NonVisible(msg.clone())
+                MessageSlot::NonVisible(Box::new(msg.clone()))
             }
         })
         .collect();
@@ -266,7 +266,7 @@ pub fn fix_conversation(conversation: Conversation) -> (Conversation, Vec<String
         .into_iter()
         .filter_map(|slot| match slot {
             MessageSlot::Visible => fixed_visible.next(),
-            MessageSlot::NonVisible(msg) => Some(msg),
+            MessageSlot::NonVisible(msg) => Some(*msg),
         })
         .collect();
 
@@ -1491,7 +1491,10 @@ mod tests {
     fn test_fix_conversation_empty_conversation_keeps_placeholder() {
         let (fixed, issues) = run_verify(Vec::new());
 
-        assert_eq!(issues, vec!["Added placeholder user message to empty conversation"]);
+        assert_eq!(
+            issues,
+            vec!["Added placeholder user message to empty conversation"]
+        );
         assert_eq!(fixed.len(), 1);
         assert_eq!(fixed[0].role, Role::User);
         assert!(fixed[0].metadata.agent_visible);
@@ -1508,14 +1511,20 @@ mod tests {
 
         let (fixed, issues) = run_verify(vec![msg1_non_vis, msg2_non_vis]);
 
-        assert_eq!(issues, vec!["Added placeholder user message to empty conversation"]);
+        assert_eq!(
+            issues,
+            vec!["Added placeholder user message to empty conversation"]
+        );
 
         let non_visible: Vec<String> = fixed
             .iter()
             .filter(|m| !m.metadata.agent_visible)
             .map(|m| m.as_concat_text())
             .collect();
-        assert_eq!(non_visible, vec!["Non-visible note 1", "Non-visible note 2"]);
+        assert_eq!(
+            non_visible,
+            vec!["Non-visible note 1", "Non-visible note 2"]
+        );
 
         let visible: Vec<&Message> = fixed.iter().filter(|m| m.metadata.agent_visible).collect();
         assert_eq!(visible.len(), 1);
