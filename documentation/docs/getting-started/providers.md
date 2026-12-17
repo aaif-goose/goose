@@ -595,8 +595,28 @@ Add an `auth` object to the provider's JSON configuration in place of `api_key_e
 - **`refresh_interval`** (optional, defaults to `3600`): How long, in seconds, a fetched credential is cached before the command is re-run. Set to `0` to disable proactive refresh entirely — the command then only reruns reactively, after the provider's API rejects a request with an auth error.
 - **`timeout_seconds`** (optional, defaults to `10`): How long to wait for the command before treating it as failed.
 - **`cwd`** (optional): Working directory for the command, and the base a relative `command` path is resolved against. Defaults to goose's current directory.
+- **`header_name`** (optional): The HTTP header that carries the credential. Defaults to the header the engine normally uses: `Authorization` for OpenAI-style engines, `x-api-key` for Anthropic.
+- **`header_value_prefix`** (optional): Text placed before the credential in the header value, including any trailing space (e.g. `"Bearer "`). Defaults to the engine's usual prefix; set to `""` to send the bare credential when the engine default adds a prefix.
 
 The command's trimmed standard output is used as the credential. It must exit successfully and print a non-empty value; on failure, goose surfaces an error rather than silently reusing a stale credential. The command inherits goose's full environment, since the same user configures goose and writes the script.
+
+For example, a gateway that exposes the Anthropic Messages API but authenticates with a Bearer token can be used with `engine: "anthropic"` instead of falling back to the OpenAI engine, which loses Anthropic prompt caching:
+
+```json
+{
+  "engine": "anthropic",
+  "auth": {
+    "command": "my-token-helper",
+    "args": ["print-token"],
+    "header_name": "Authorization",
+    "header_value_prefix": "Bearer "
+  }
+}
+```
+
+Note the trailing space in `"Bearer "`: the prefix is sent exactly as written, so it must include the space separating it from the credential.
+
+When `header_name` is set, goose only follows redirects to the configured origin, so a redirect cannot forward the credential to another server.
 
 <Tabs groupId="interface">
   <TabItem value="cli" label="goose CLI" default>

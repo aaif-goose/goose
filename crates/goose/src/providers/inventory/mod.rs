@@ -1032,6 +1032,17 @@ pub fn declarative_inventory_identity(
                 .secret_inputs
                 .insert("auth_cwd".to_string(), cwd.clone());
         }
+        if let Some(header_name) = &auth.header_name {
+            identity
+                .public_inputs
+                .insert("auth_header_name".to_string(), header_name.clone());
+        }
+        if let Some(header_value_prefix) = &auth.header_value_prefix {
+            identity.public_inputs.insert(
+                "auth_header_value_prefix".to_string(),
+                header_value_prefix.clone(),
+            );
+        }
     }
 
     Ok(identity)
