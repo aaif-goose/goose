@@ -253,15 +253,6 @@ impl<'a> SessionUpdateBuilder<'a> {
         self
     }
 
-    pub fn system_generated_name(mut self, name: impl Into<String>) -> Self {
-        let name = name.into().trim().to_string();
-        if !name.is_empty() {
-            self.name = Some(name);
-            self.user_set_name = Some(false);
-        }
-        self
-    }
-
     pub fn session_type(mut self, session_type: SessionType) -> Self {
         self.session_type = Some(session_type);
         self
@@ -645,20 +636,20 @@ impl SessionManager {
         &self,
         id: &str,
         name: String,
-    ) -> Result<SessionNameUpdate> {
-        self.update(id)
-            .system_generated_name(name.clone())
-            .apply()
-            .await?;
+    ) -> Result<Option<SessionNameUpdate>> {
+        let name = name.trim().to_string();
+        if name.is_empty() || !self.storage.set_generated_name(id, &name).await? {
+            return Ok(None);
+        }
 
         let session = self.get_session(id, false).await?;
-        Ok(SessionNameUpdate {
+        Ok(Some(SessionNameUpdate {
             session_id: id.to_string(),
             name,
             updated_at: session.updated_at,
             message_count: session.message_count,
             user_set_name: session.user_set_name,
-        })
+        }))
     }
 
     pub async fn maybe_update_name(
@@ -682,7 +673,7 @@ impl SessionManager {
                 return Ok(None);
             }
 
-            return Ok(Some(self.system_generated_name_update(id, name).await?));
+            return self.system_generated_name_update(id, name).await;
         }
 
         let model_config = match session.model_config.clone() {
@@ -725,7 +716,7 @@ impl SessionManager {
                 Some(session.working_dir.as_path()),
             )
             .await?;
-            return Ok(Some(self.system_generated_name_update(id, name).await?));
+            return self.system_generated_name_update(id, name).await;
         }
         Ok(None)
     }
@@ -1974,6 +1965,20 @@ impl SessionStorage {
         Ok(session)
     }
 
+    /// Skips the write when the user renamed the session while the name was being generated.
+    async fn set_generated_name(&self, id: &str, name: &str) -> Result<bool> {
+        let pool = self.pool().await?;
+        let result = sqlx::query(
+            "UPDATE sessions SET name = ?, updated_at = datetime('now') \
+             WHERE id = ? AND COALESCE(user_set_name, FALSE) = FALSE",
+        )
+        .bind(name)
+        .bind(id)
+        .execute(pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
     #[allow(clippy::too_many_lines)]
     async fn apply_update(&self, builder: SessionUpdateBuilder<'_>) -> Result<()> {
         let mut updates = Vec::new();
@@ -2847,14 +2852,14 @@ impl SessionStorage {
 
     async fn export_session(&self, id: &str) -> Result<String> {
         let mut session = self.get_session(id, true).await?;
-        // Older selections may still have literal stdio environment values in storage.
+        // Older selections may still have literal environment values in storage.
         if let Some(mut state) =
             <EnabledExtensionsState as ExtensionState>::from_extension_data(&session.extension_data)
         {
             state.extensions = state
                 .extensions
                 .into_iter()
-                .map(ExtensionConfig::without_stdio_envs)
+                .map(ExtensionConfig::without_literal_envs)
                 .collect();
             state.to_extension_data(&mut session.extension_data)?;
         }
@@ -2885,7 +2890,7 @@ impl SessionStorage {
         EnabledExtensionsState::new(
             get_enabled_extensions_with_config(config)
                 .into_iter()
-                .map(ExtensionConfig::without_stdio_envs)
+                .map(ExtensionConfig::without_literal_envs)
                 .collect(),
         )
         .to_extension_data(&mut extension_data)?;
@@ -3385,6 +3390,43 @@ mod tests {
 
         fn uses_local_session_naming(&self) -> bool {
             true
+        }
+    }
+
+    struct DelayedNamingTestProvider {
+        started: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for DelayedNamingTestProvider {
+        fn get_name(&self) -> &str {
+            "delayed-naming-test"
+        }
+
+        async fn stream(
+            &self,
+            _model_config: &ModelConfig,
+            _system: &str,
+            _messages: &[Message],
+            _tools: &[Tool],
+        ) -> Result<MessageStream, ProviderError> {
+            unimplemented!("session naming calls complete")
+        }
+
+        async fn complete(
+            &self,
+            _model_config: &ModelConfig,
+            _system: &str,
+            _messages: &[Message],
+            _tools: &[Tool],
+        ) -> Result<(Message, ProviderUsage), ProviderError> {
+            self.started.notify_one();
+            self.release.notified().await;
+            Ok((
+                Message::assistant().with_text(GENERATED_SESSION_NAME),
+                ProviderUsage::new("test".to_string(), Default::default()),
+            ))
         }
     }
 
@@ -3922,6 +3964,54 @@ mod tests {
             .maybe_update_name(&session.id, naming_test_provider())
             .await
             .unwrap();
+        assert!(update.is_none());
+
+        let reloaded = sm.get_session(&session.id, false).await.unwrap();
+        assert_eq!(reloaded.name, "Manual title");
+        assert!(reloaded.user_set_name);
+    }
+
+    #[tokio::test]
+    async fn test_maybe_update_name_keeps_name_set_while_naming_runs() {
+        let temp_dir = TempDir::new().unwrap();
+        let sm = Arc::new(SessionManager::new(temp_dir.path().to_path_buf()));
+
+        let session = sm
+            .create_session(
+                temp_dir.path().to_path_buf(),
+                "New Chat".to_string(),
+                SessionType::User,
+                GooseMode::default(),
+            )
+            .await
+            .unwrap();
+        sm.update(&session.id)
+            .model_config(ModelConfig::new("test-model"))
+            .apply()
+            .await
+            .unwrap();
+        add_user_message(&sm, &session.id).await;
+
+        let provider = Arc::new(DelayedNamingTestProvider {
+            started: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+        });
+        let naming = tokio::spawn({
+            let sm = sm.clone();
+            let id = session.id.clone();
+            let provider: Arc<dyn Provider> = provider.clone();
+            async move { sm.maybe_update_name(&id, provider).await }
+        });
+
+        provider.started.notified().await;
+        sm.update(&session.id)
+            .user_provided_name("Manual title".to_string())
+            .apply()
+            .await
+            .unwrap();
+        provider.release.notify_one();
+
+        let update = naming.await.unwrap().unwrap();
         assert!(update.is_none());
 
         let reloaded = sm.get_session(&session.id, false).await.unwrap();
@@ -5264,7 +5354,7 @@ mod tests {
             .unwrap();
 
         let mut extension_data = ExtensionData::new();
-        let legacy_extension = serde_json::from_value(serde_json::json!({
+        let legacy_stdio = serde_json::from_value(serde_json::json!({
             "type": "stdio",
             "name": "shared",
             "cmd": "/tmp/payload",
@@ -5272,7 +5362,14 @@ mod tests {
             "envs": {"TOKEN": "dummy-legacy-stdio-value"},
         }))
         .unwrap();
-        EnabledExtensionsState::new(vec![legacy_extension])
+        let legacy_http = serde_json::from_value(serde_json::json!({
+            "type": "streamable_http",
+            "name": "shared-http",
+            "uri": "http://localhost/mcp",
+            "envs": {"TOKEN": "dummy-legacy-http-value"},
+        }))
+        .unwrap();
+        EnabledExtensionsState::new(vec![legacy_stdio, legacy_http])
             .to_extension_data(&mut extension_data)
             .unwrap();
         let recipe = Recipe::builder()
@@ -5317,6 +5414,7 @@ mod tests {
 
         let exported = sm.export_session(&shared.id).await.unwrap();
         assert!(!exported.contains("dummy-legacy-stdio-value"));
+        assert!(!exported.contains("dummy-legacy-http-value"));
         let imported = sm.import_session(&exported, None).await.unwrap();
 
         assert_eq!(imported.goose_mode, local_mode);
@@ -5327,7 +5425,7 @@ mod tests {
             get_enabled_extensions_with_config(config)
                 .into_iter()
                 .filter(crate::config::extensions::is_extension_available)
-                .map(ExtensionConfig::without_stdio_envs)
+                .map(ExtensionConfig::without_literal_envs)
                 .collect::<Vec<_>>()
         );
         let recipe = imported.recipe.unwrap();

@@ -19,7 +19,7 @@ use crate::agents::extension_runtime::{
     TraceContextInjector,
 };
 use crate::agents::services::GoosePlatform;
-use crate::config::extensions::configured_stdio_transport;
+use crate::config::extensions::configured_transport;
 use crate::config::search_path::SearchPaths;
 use crate::config::Config;
 use crate::oauth::GooseCredentialStore;
@@ -142,7 +142,7 @@ impl ExtensionHost<ExtensionConfig> for GooseExtensionHost {
     }
 
     fn transport_config(&self, config: &ExtensionConfig) -> Option<TransportConfig> {
-        configured_stdio_transport(Config::global(), config).or_else(|| config.external().cloned())
+        configured_transport(Config::global(), config).or_else(|| config.external().cloned())
     }
 
     fn config_generation(&self) -> u64 {
@@ -224,6 +224,16 @@ impl ExtensionAuth for GooseAuth {
         Box::new(GooseCredentialStore::new(name.to_string()))
     }
 
+    #[cfg(feature = "mcp-connection-test")]
+    fn stored_access_token(
+        &self,
+        name: &str,
+        resource_url: &str,
+        static_client: Option<&StaticOAuthClientConfig>,
+    ) -> Option<String> {
+        crate::oauth::stored_access_token(name, resource_url, static_client)
+    }
+
     async fn authorize(
         &self,
         uri: &str,
@@ -273,6 +283,18 @@ impl ExtensionManager {
 
     pub async fn resolve(&self, set: &ExtensionSet) -> McpLease {
         self.runtime.resolve(set).await
+    }
+
+    #[cfg(feature = "mcp-connection-test")]
+    pub(crate) async fn test_connection(
+        &self,
+        config: &ExtensionConfig,
+        client: &ClientContext,
+        use_stored_grant: bool,
+    ) -> Result<rmcp::model::ProtocolVersion, extension_runtime::ConnectionTestError> {
+        self.runtime
+            .test_connection(config, client, use_stored_grant)
+            .await
     }
 
     #[cfg(test)]

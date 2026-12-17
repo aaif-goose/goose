@@ -354,10 +354,7 @@ pub fn render_message_with_state(
                 println!("Image: [data: {}, type: {}]", image.data, image.mime_type);
             }
             MessageContent::Thinking(t) => render_thinking(&t.thinking, theme),
-            MessageContent::RedactedThinking(_) => {
-                println!("\n{}", style("Thinking:").dim().italic());
-                print_markdown("Thinking was redacted", theme);
-            }
+            MessageContent::RedactedThinking(_) => render_redacted_thinking(theme),
             MessageContent::SystemNotification(notification) => {
                 match notification.notification_type {
                     SystemNotificationType::ThinkingMessage
@@ -455,8 +452,7 @@ pub fn render_message_streaming(
             }
             MessageContent::RedactedThinking(_) => {
                 flush_markdown_buffer(buffer, theme);
-                println!("\n{}", style("Thinking:").dim().italic());
-                print_markdown("Thinking was redacted", theme);
+                render_redacted_thinking(theme);
             }
             MessageContent::SystemNotification(notification) => {
                 match notification.notification_type {
@@ -588,6 +584,14 @@ fn render_thinking(text: &str, theme: Theme) {
     }
 }
 
+fn render_redacted_thinking(theme: Theme) {
+    if should_show_thinking() {
+        println!("\n{}", style("Thinking:").dim().italic());
+        print_markdown("Thinking was redacted", theme);
+        println!();
+    }
+}
+
 fn render_thinking_streaming(
     text: &str,
     buffer: &mut MarkdownBuffer,
@@ -685,7 +689,7 @@ pub(super) fn sanitize_terminal_line(line: &str) -> String {
     sanitize_terminal_output(line)
 }
 
-fn sanitize_tool_confirmation_line(line: &str) -> String {
+pub(super) fn sanitize_prompt_line(line: &str) -> String {
     let mut sanitized = String::with_capacity(line.len());
     for character in sanitize_terminal_line(line).chars() {
         if matches!(
@@ -706,7 +710,7 @@ fn sanitize_tool_confirmation_line(line: &str) -> String {
 
 fn sanitize_tool_confirmation_text(text: &str) -> String {
     text.split('\n')
-        .map(sanitize_tool_confirmation_line)
+        .map(sanitize_prompt_line)
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -722,7 +726,7 @@ pub(super) fn format_tool_confirmation(tool_name: &str, arguments: &JsonObject) 
     serde_json::to_string_pretty(&Value::Object(request))
         .expect("tool confirmation request must serialize")
         .lines()
-        .map(sanitize_tool_confirmation_line)
+        .map(sanitize_prompt_line)
         .collect::<Vec<_>>()
         .join("\n")
 }

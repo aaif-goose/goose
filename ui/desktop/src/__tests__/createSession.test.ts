@@ -46,7 +46,10 @@ vi.mock('../acp/capabilities', () => ({
   getAcpFeatureCapabilities: vi.fn(),
 }));
 
-const testRecipe = vi.hoisted(() => ({ title: 'Test recipe', description: 'Recipe used in tests' }));
+const testRecipe = vi.hoisted(() => ({
+  title: 'Test recipe',
+  description: 'Recipe used in tests',
+}));
 
 const testSession: Session = {
   id: 'session-1',
@@ -154,6 +157,16 @@ describe('createSession ACP session extensions', () => {
       recipeParameterScopeId: 'scope-1',
     });
     expect(finishConfiguredRecipeParameterScope).toHaveBeenCalledOnce();
+  });
+
+  it('preserves scheduled job metadata and lets the backend select the extensions', async () => {
+    await createSession('/tmp', { recipeId: 'recipe-1', scheduledJobId: 'job-1' });
+
+    expect(mockedGetConfiguredGooseExtensions).not.toHaveBeenCalled();
+    expect(mockedCreateAcpSession).toHaveBeenCalledWith('/tmp', undefined, {
+      recipeId: 'recipe-1',
+      scheduledJobId: 'job-1',
+    });
   });
 
   it('finishes the deeplink parameter scope when session creation fails', async () => {

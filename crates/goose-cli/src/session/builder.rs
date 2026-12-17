@@ -666,7 +666,11 @@ pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::
     goose::posthog::set_session_context("cli", session_config.resume);
 
     let config = Config::global();
-    let services = StateMachineServices::with_config(StateMachineServicesConfig::cli());
+    let services = if session_config.resume {
+        StateMachineServices::for_cli_resume()
+    } else {
+        StateMachineServices::with_config(StateMachineServicesConfig::cli())
+    };
 
     let session_manager = services.session_manager.clone();
 
@@ -724,7 +728,7 @@ pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::
         handle_resumed_session_workdir(&services, &session_id, session_config.interactive).await;
     }
 
-    let extensions_for_provider =
+    let selected_extensions =
         match collect_extension_configs(&services, &session_config, recipe, &session_id).await {
             Ok(exts) => exts,
             Err(e) => {
@@ -732,11 +736,22 @@ pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::
                 process::exit(1);
             }
         };
+    for extension in selected_extensions
+        .iter()
+        .filter(|extension| services.is_extension_disabled(extension))
+    {
+        let name = output::sanitize_terminal_line(&extension.name()).replace(['\n', '\t'], " ");
+        eprintln!(
+            "{}",
+            style(format!(
+                "Skipping extension '{name}' on resume because it is disabled in the current configuration."
+            ))
+            .yellow()
+        );
+    }
     if let Err(e) = services
         .session_manager
-        .update_enabled_extensions(&session_id, |selected| {
-            *selected = extensions_for_provider.clone()
-        })
+        .update_enabled_extensions(&session_id, |selected| *selected = selected_extensions)
         .await
     {
         output::render_error(&format!("Failed to save session extensions: {}", e));

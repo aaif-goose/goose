@@ -38,6 +38,7 @@ use super::formats::bedrock::{
 };
 
 pub(crate) const BEDROCK_PROVIDER_NAME: &str = "aws_bedrock";
+const BEDROCK_CATALOG_PROVIDER_ID: &str = "amazon-bedrock";
 pub const BEDROCK_DOC_LINK: &str =
     "https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html";
 
@@ -969,7 +970,7 @@ impl oi_kit_providers::base::ProviderDescriptor for BedrockProvider {
             .iter()
             .map(|entry| {
                 entry.context_limit.map_or_else(
-                    || model_info_for_provider_model(BEDROCK_PROVIDER_NAME, entry.name),
+                    || model_info_for_provider_model(BEDROCK_CATALOG_PROVIDER_ID, entry.name),
                     |limit| ModelInfo::new(entry.name).with_context_limit(limit as usize),
                 )
             })
@@ -995,6 +996,7 @@ impl oi_kit_providers::base::ProviderDescriptor for BedrockProvider {
                 ),
             ],
         )
+        .with_catalog_provider_id(BEDROCK_CATALOG_PROVIDER_ID)
         .with_setup(
             crate::providers::catalog::ProviderSetupMetadata::new(
                 crate::providers::catalog::ProviderSetupCategory::Model,
@@ -1023,6 +1025,10 @@ impl Provider for BedrockProvider {
         &self.name
     }
 
+    fn catalog_provider_id(&self) -> &str {
+        BEDROCK_CATALOG_PROVIDER_ID
+    }
+
     fn retry_config(&self) -> RetryConfig {
         self.retry_config.clone()
     }
@@ -1033,7 +1039,7 @@ impl Provider for BedrockProvider {
                 .context_limit
                 .map(|limit| (entry.name.to_string(), limit as usize))
         });
-        oi_kit_providers::context_limit::ContextLimitResolver::new(&self.name)
+        oi_kit_providers::context_limit::ContextLimitResolver::new(self.catalog_provider_id())
             .with_configured_limits(configured_limits)
             .resolve(model, override_limit, || async { Ok(None) })
             .await

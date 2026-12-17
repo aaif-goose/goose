@@ -1,14 +1,19 @@
-use std::fs::File;
-use std::io::{BufReader, BufWriter};
 use std::path::PathBuf;
+use std::{fs, io};
 
-fn main() {
-    const CATALOG: &str = "src/canonical/data/canonical_models.json";
-    println!("cargo:rerun-if-changed={CATALOG}");
-
-    let output = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR must be set"))
-        .join("canonical_models.json.zst");
-    let input = BufReader::new(File::open(CATALOG).expect("canonical model catalog must open"));
-    let output = BufWriter::new(File::create(output).expect("compressed catalog must be created"));
-    zstd::stream::copy_encode(input, output, 19).expect("canonical model catalog must compress");
+fn main() -> io::Result<()> {
+    let output_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR must be set"));
+    for name in [
+        "canonical_models.json",
+        "canonical_mapping_report.json",
+        "provider_metadata.json",
+    ] {
+        let path = format!("src/canonical/data/{name}");
+        println!("cargo:rerun-if-changed={path}");
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
+        let compact = serde_json::to_vec(&json)?;
+        let compressed = zstd::encode_all(compact.as_slice(), 19)?;
+        fs::write(output_dir.join(format!("{name}.zst")), compressed)?;
+    }
+    Ok(())
 }

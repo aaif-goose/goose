@@ -1,11 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Result};
 use oi_kit_providers::model::ModelConfig;
 use tracing::warn;
 
-use crate::config::extensions::configured_stdio_transport;
+use crate::config::extensions::configured_transport;
 use crate::config::{Config, ExtensionConfig};
 use crate::providers::base::Provider;
 use crate::providers::provider_registry::ProviderEntry;
@@ -19,9 +19,17 @@ type SharedProviders = HashMap<String, (u64, Arc<dyn Provider>)>;
 pub struct ProviderManager {
     shared: tokio::sync::Mutex<SharedProviders>,
     sessions: Mutex<HashMap<String, SessionSlot>>,
+    disabled_extension_keys: Arc<HashSet<String>>,
 }
 
 impl ProviderManager {
+    pub(super) fn with_disabled_extensions(disabled_extension_keys: Arc<HashSet<String>>) -> Self {
+        Self {
+            disabled_extension_keys,
+            ..Self::default()
+        }
+    }
+
     pub async fn provider_for(&self, session: &Session) -> Result<Arc<dyn Provider>> {
         let name = provider_name_for(session)?;
         let slot = self.slot(&session.id);
@@ -40,11 +48,10 @@ impl ProviderManager {
         let config = Config::global();
         let mut extensions =
             EnabledExtensionsState::extensions_or_default(Some(&session.extension_data), config);
-        if entry.runs_own_tool_loop() {
-            for extension in &mut extensions {
-                if let Some(transport) = configured_stdio_transport(config, extension) {
-                    *extension = ExtensionConfig::External(transport);
-                }
+        extensions.retain(|extension| !self.disabled_extension_keys.contains(&extension.key()));
+        for extension in &mut extensions {
+            if let Some(transport) = configured_transport(config, extension) {
+                *extension = ExtensionConfig::External(transport);
             }
         }
         let provider = entry

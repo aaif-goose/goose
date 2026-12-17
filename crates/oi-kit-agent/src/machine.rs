@@ -240,6 +240,15 @@ where
             return Ok(());
         }
         for effect in effects.iter_mut() {
+            if let (Some(results), Some(conversation)) =
+                (effect.tool_results_mut(), session.conversation())
+            {
+                for operation in self.steps.iter().map(|step| step.operation()) {
+                    operation
+                        .amend_tool_results(session, conversation, results)
+                        .await?;
+                }
+            }
             effect.ensure_message_ids();
         }
         runtime.apply_effects(session, effects, emit).await

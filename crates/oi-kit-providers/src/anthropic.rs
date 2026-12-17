@@ -32,7 +32,7 @@ use crate::http_status::extract_request_id;
 use crate::model::ModelConfig;
 use rmcp::model::Tool;
 
-pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-sonnet-4-5";
+pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 
 const ANTHROPIC_DOC_URL: &str = "https://docs.anthropic.com/en/docs/about-claude/models";
 pub const ANTHROPIC_API_VERSION: &str = "2023-06-01";
@@ -49,6 +49,7 @@ pub struct AnthropicProvider {
     api_client: ApiClient,
     supports_streaming: bool,
     name: String,
+    catalog_provider_id: Option<String>,
     custom_models: Option<Vec<ModelInfo>>,
     dynamic_models: Option<bool>,
     skip_canonical_filtering: bool,
@@ -66,6 +67,7 @@ pub struct AnthropicProviderBuilder {
     api_client: ApiClient,
     supports_streaming: bool,
     name: String,
+    catalog_provider_id: Option<String>,
     custom_models: Option<Vec<ModelInfo>>,
     dynamic_models: Option<bool>,
     skip_canonical_filtering: bool,
@@ -78,6 +80,7 @@ impl AnthropicProviderBuilder {
             api_client,
             supports_streaming: true,
             name: ANTHROPIC_PROVIDER_NAME.to_string(),
+            catalog_provider_id: None,
             custom_models: None,
             dynamic_models: None,
             skip_canonical_filtering: false,
@@ -113,6 +116,11 @@ impl AnthropicProviderBuilder {
         self
     }
 
+    pub fn catalog_provider_id(mut self, catalog_provider_id: impl Into<String>) -> Self {
+        self.catalog_provider_id = Some(catalog_provider_id.into());
+        self
+    }
+
     pub fn custom_models(mut self, custom_models: Option<Vec<ModelInfo>>) -> Self {
         self.custom_models = custom_models;
         self
@@ -138,6 +146,7 @@ impl AnthropicProviderBuilder {
             api_client: self.api_client,
             supports_streaming: self.supports_streaming,
             name: self.name,
+            catalog_provider_id: self.catalog_provider_id,
             custom_models: self.custom_models,
             dynamic_models: self.dynamic_models,
             skip_canonical_filtering: self.skip_canonical_filtering,
@@ -157,7 +166,7 @@ impl AnthropicProvider {
         format_options: AnthropicFormatOptions,
     ) -> Result<Value, ProviderError> {
         let mut payload = create_request_for_model(
-            &self.name,
+            self.catalog_provider_id(),
             model_config,
             wire_model,
             system,
@@ -333,7 +342,7 @@ impl ProviderDescriptor for AnthropicProvider {
             "Anthropic",
             "Claude and other models from Anthropic",
             ANTHROPIC_DEFAULT_MODEL,
-            known_models_from_registry(ANTHROPIC_PROVIDER_NAME),
+            known_models_from_registry(ANTHROPIC_PROVIDER_NAME, ANTHROPIC_PROVIDER_NAME),
             ANTHROPIC_DOC_URL,
             vec![
                 ConfigKey::new("ANTHROPIC_API_KEY", true, true, None, true),
@@ -360,6 +369,10 @@ impl Provider for AnthropicProvider {
         &self.name
     }
 
+    fn catalog_provider_id(&self) -> &str {
+        self.catalog_provider_id.as_deref().unwrap_or(&self.name)
+    }
+
     async fn refresh_credentials(&self) -> Result<(), ProviderError> {
         self.api_client
             .refresh_credentials()
@@ -377,7 +390,7 @@ impl Provider for AnthropicProvider {
             .iter()
             .flatten()
             .filter_map(|model| model.context_limit.map(|limit| (model.name.clone(), limit)));
-        crate::context_limit::ContextLimitResolver::new(&self.name)
+        crate::context_limit::ContextLimitResolver::new(self.catalog_provider_id())
             .with_configured_limits(configured_limits)
             .resolve(model, override_limit, || async { Ok(None) })
             .await
@@ -414,7 +427,7 @@ impl Provider for AnthropicProvider {
     async fn fetch_supported_model_info(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         let names = self.fetch_supported_models().await?;
         Ok(crate::base::merge_configured_model_info(
-            &self.name,
+            self.catalog_provider_id(),
             &names,
             self.custom_models.as_deref().unwrap_or_default(),
         ))
@@ -498,6 +511,7 @@ pub fn from_declarative_config(
     tls_config: Option<TlsConfig>,
     key_resolver: impl KeyResolver,
 ) -> Result<AnthropicProviderBuilder> {
+    let catalog_provider_id = config.catalog_id().to_string();
     let custom_models = if !config.models.is_empty() {
         Some(config.models.clone())
     } else {
@@ -549,6 +563,13 @@ pub fn from_declarative_config(
         tls_config,
     )?;
 
+    if config
+        .name
+        .starts_with(crate::declarative::CATALOG_PROVIDER_PREFIX)
+    {
+        api_client = api_client.with_same_origin_redirects()?;
+    }
+
     if let Some(headers) = &config.headers {
         let mut header_map = reqwest::header::HeaderMap::new();
         header_map.insert(
@@ -576,6 +597,7 @@ pub fn from_declarative_config(
 
     Ok(AnthropicProviderBuilder::new(api_client)
         .supports_streaming(supports_streaming)
+        .catalog_provider_id(catalog_provider_id)
         .name(config.name.clone())
         .custom_models(custom_models)
         .dynamic_models(config.dynamic_models)
@@ -653,6 +675,7 @@ mod tests {
                 .unwrap(),
             supports_streaming: true,
             name: "test-provider".to_string(),
+            catalog_provider_id: None,
             custom_models: Some(custom_models.into_iter().map(ModelInfo::new).collect()),
             dynamic_models: Some(true),
             skip_canonical_filtering: false,
@@ -898,6 +921,18 @@ mod tests {
                 .iter()
                 .all(|model| !model.name.contains('.')),
             "Anthropic picker ids must be dashed wire names, not dotted catalog names"
+        );
+    }
+
+    #[test]
+    fn default_model_exists_in_catalog() {
+        use crate::canonical::maybe_get_canonical_model;
+
+        let metadata = AnthropicProvider::metadata();
+        let model = &metadata.default_model;
+        assert!(
+            maybe_get_canonical_model(ANTHROPIC_PROVIDER_NAME, model).is_some(),
+            "Anthropic default model {model} should resolve in the catalog"
         );
     }
 

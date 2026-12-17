@@ -7,7 +7,8 @@ use rmcp::model::Role;
 
 use crate::inference::{ends_with_successful_tool_response, is_empty_response};
 use crate::operation::{
-    applied, messages_since_kickoff, not_applicable, Emitter, Operation, OperationResult,
+    applied, messages_since_kickoff, not_applicable, yielded_with, Emitter, Operation,
+    OperationResult,
 };
 
 const MAX_RETRIES: usize = 3;
@@ -98,6 +99,6 @@ where
         }
 
         let fallback = emit.message(Message::assistant().with_text(EMPTY_RESPONSE_MESSAGE));
-        applied([fallback.into()])
+        yielded_with([fallback.into()])
     }
 }

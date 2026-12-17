@@ -164,8 +164,11 @@ impl ExtensionConfig {
         }
     }
 
-    pub(crate) fn without_stdio_envs(mut self) -> Self {
-        if let Self::External(TransportConfig::Stdio { envs, .. }) = &mut self {
+    pub(crate) fn without_literal_envs(mut self) -> Self {
+        if let Self::External(
+            TransportConfig::Stdio { envs, .. } | TransportConfig::StreamableHttp { envs, .. },
+        ) = &mut self
+        {
             *envs = Envs::default();
         }
         self

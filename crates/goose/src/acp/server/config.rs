@@ -197,7 +197,7 @@ impl AcpConnection {
                 .data(format!("Unknown provider: {provider_id}")));
         };
 
-        if !entry.configured {
+        if !entry.available {
             return Err(agent_client_protocol::Error::invalid_params()
                 .data(format!("Provider is not configured: {provider_id}")));
         }

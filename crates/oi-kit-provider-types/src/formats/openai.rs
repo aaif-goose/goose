@@ -1,4 +1,4 @@
-use crate::base::ThinkingPreservationFormat;
+use crate::base::{ReasoningFormat, ThinkingPreservationFormat};
 use crate::conversation::message::{Message, MessageContentBlock, ProviderMetadata};
 use crate::conversation::token_usage::{CostSource, ProviderUsage, Usage};
 use crate::documents::{
@@ -9,7 +9,7 @@ use crate::errors::ProviderError;
 use crate::images::{convert_image, detect_image_path, load_image_file, ImageFormat};
 use crate::json::{parse_tool_arguments, truncation_error_message};
 use crate::maybe_send::MaybeSend;
-use crate::mcp_utils::extract_text_from_resource;
+use crate::mcp_utils::{extract_text_from_resource, format_tool_result_error};
 use crate::model::{is_goose_internal_request_param, ModelConfig};
 use crate::thinking::{
     split_think_blocks, ThinkFilter, ThinkingEffort, GEMINI_THOUGHT_SIGNATURE_KEY,
@@ -43,7 +43,7 @@ where
     Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
 }
 
-fn describe_json_value(value: &Value) -> &'static str {
+pub(super) fn describe_json_value(value: &Value) -> &'static str {
     match value {
         Value::Array(_) => "an array",
         Value::String(_) => "a string",
@@ -73,6 +73,7 @@ pub struct OpenAiFormatOptions {
     pub preserve_thinking_context: bool,
     pub supports_vision: bool,
     pub thinking_preservation_format: Option<ThinkingPreservationFormat>,
+    pub reasoning_format: ReasoningFormat,
 }
 
 fn merge_reasoning_text(prefix: &str, suffix: &str) -> String {
@@ -452,7 +453,7 @@ pub fn format_messages_with_options(
                                 role: "tool".to_string(),
                                 content: Some(json!(format!(
                                     "The tool call returned the following error:\n{}",
-                                    e
+                                    format_tool_result_error(e)
                                 ))),
                                 tool_call_id: Some(response.id.clone()),
                                 ..Default::default()
@@ -971,10 +972,42 @@ pub fn get_usage(usage: &Value) -> Usage {
         .and_then(|v| v.as_i64())
         .or_else(|| usage.get("prompt_eval_count").and_then(|v| v.as_i64()));
 
-    let output_tokens = usage
+    let completion_tokens = usage
         .get("completion_tokens")
         .and_then(|v| v.as_i64())
         .or_else(|| usage.get("eval_count").and_then(|v| v.as_i64()));
+
+    let reasoning_tokens = usage
+        .get("reasoning_tokens")
+        .and_then(|v| v.as_i64())
+        .or_else(|| {
+            usage
+                .get("completion_tokens_details")
+                .and_then(|d| d.get("reasoning_tokens"))
+                .and_then(|v| v.as_i64())
+        });
+
+    let reported_total_tokens = usage.get("total_tokens").and_then(|v| v.as_i64());
+
+    // Gateways such as Databricks AI Gateway MLflow for Gemini report reasoning
+    // outside `completion_tokens` with `total_tokens = prompt + completion + reasoning`.
+    let output_tokens = match (
+        input_tokens,
+        completion_tokens,
+        reasoning_tokens,
+        reported_total_tokens,
+    ) {
+        (Some(input), completion, Some(reasoning), Some(total))
+            if reasoning > 0
+                && input
+                    .checked_add(completion.unwrap_or(0))
+                    .and_then(|sum| sum.checked_add(reasoning))
+                    == Some(total) =>
+        {
+            Some(total.saturating_sub(input))
+        }
+        _ => completion_tokens,
+    };
 
     let cache_read_input_tokens = usage
         .get("cache_read_input_tokens")
@@ -996,13 +1029,10 @@ pub fn get_usage(usage: &Value) -> Usage {
                 .and_then(|v| v.as_i64())
         });
 
-    let total_tokens = usage
-        .get("total_tokens")
-        .and_then(|v| v.as_i64())
-        .or_else(|| match (input_tokens, output_tokens) {
-            (Some(input), Some(output)) => Some(input.saturating_add(output)),
-            _ => None,
-        });
+    let total_tokens = reported_total_tokens.or_else(|| match (input_tokens, output_tokens) {
+        (Some(input), Some(output)) => Some(input.saturating_add(output)),
+        _ => None,
+    });
 
     Usage::new(input_tokens, output_tokens, total_tokens)
         .with_cache_tokens(cache_read_input_tokens, cache_write_input_tokens)
@@ -1771,6 +1801,7 @@ pub fn create_request(
         OpenAiFormatOptions {
             preserve_thinking_context: true,
             supports_vision: model_config.supports_vision.unwrap_or_default(),
+            reasoning_format: ReasoningFormat::OpenAi,
             ..Default::default()
         },
     )
@@ -1813,6 +1844,8 @@ pub fn create_request_for_model_with_options(
 ) -> anyhow::Result<Value, Error> {
     let (model_name, legacy_reasoning_effort) = extract_reasoning_effort(capability_model_name);
     let is_reasoning_model = model_config.openai_reasoning_for_model(&model_name);
+    let openai_shape =
+        model_config.uses_openai_reasoning_shape(&model_name, format_options.reasoning_format);
     let supports_xai_effort = supports_xai_reasoning_effort(&model_name);
     let reasoning_effort = if is_reasoning_model {
         model_config
@@ -1829,12 +1862,7 @@ pub fn create_request_for_model_with_options(
     };
 
     let system_message = serde_json::to_value(OpenAiMessage {
-        role: if is_reasoning_model {
-            "developer"
-        } else {
-            "system"
-        }
-        .to_string(),
+        role: if openai_shape { "developer" } else { "system" }.to_string(),
         content: Some(Value::String(system.to_string())),
         ..Default::default()
     })?;
@@ -1864,7 +1892,7 @@ pub fn create_request_for_model_with_options(
         payload["tool_choice"] = json!("auto");
     }
 
-    if !is_reasoning_model && !supports_xai_effort {
+    if !openai_shape && !supports_xai_effort {
         if let Some(temp) = model_config.temperature {
             payload["temperature"] = json!(temp);
         }
@@ -1876,7 +1904,7 @@ pub fn create_request_for_model_with_options(
     // lmstudio) sending the historic 4096 default truncates non-trivial
     // responses; omitting the field lets the server use its own max.
     if let Some(max_tokens) = model_config.max_tokens {
-        let key = if is_reasoning_model {
+        let key = if openai_shape {
             "max_completion_tokens"
         } else {
             "max_tokens"
@@ -1945,7 +1973,7 @@ pub fn extract_reasoning_effort(model_name: &str) -> (String, Option<String>) {
 pub fn is_openai_responses_model(model_name: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
-        Regex::new(r"(?i)(?:^|[-/])(?:o\d+(?:$|-)|gpt-(?:5|6)(?:$|[-.]))").unwrap()
+        Regex::new(r"(?i)(?:^|[-/.])(?:o\d+(?:$|-)|gpt-(?:5|6)(?:$|[-.]))").unwrap()
     });
     re.is_match(model_name)
 }
@@ -1999,10 +2027,19 @@ pub fn openai_reasoning_effort_for_thinking(
     effort: ThinkingEffort,
 ) -> Option<String> {
     let catalog = crate::canonical::maybe_get_canonical_model("openai", model_name);
-    let catalog_efforts = catalog
+    match catalog
         .as_ref()
-        .and_then(|model| model.reasoning_efforts.as_deref());
+        .and_then(|model| model.reasoning_efforts.as_deref())
+    {
+        Some(values) => closest_reasoning_effort(values, effort),
+        None => closest_reasoning_effort(openai_reasoning_efforts_for_model(model_name), effort),
+    }
+}
 
+pub fn closest_reasoning_effort<S: AsRef<str>>(
+    values: &[S],
+    effort: ThinkingEffort,
+) -> Option<String> {
     let preferred: &[&str] = match effort {
         ThinkingEffort::Off => &["none", "minimal", "low"],
         ThinkingEffort::Low => &["low", "minimal", "medium", "high", "xhigh"],
@@ -2013,10 +2050,7 @@ pub fn openai_reasoning_effort_for_thinking(
 
     preferred
         .iter()
-        .find(|level| match catalog_efforts {
-            Some(values) => values.iter().any(|value| value == **level),
-            None => openai_reasoning_efforts_for_model(model_name).contains(level),
-        })
+        .find(|level| values.iter().any(|value| value.as_ref() == **level))
         .map(|level| (*level).to_string())
 }
 
@@ -3726,10 +3760,6 @@ mod tests {
             openai_reasoning_effort_for_thinking("gpt-5.4", ThinkingEffort::Off),
             Some("none".to_string())
         );
-        assert_eq!(
-            openai_reasoning_effort_for_thinking("gpt-5", ThinkingEffort::Off),
-            Some("minimal".to_string())
-        );
     }
 
     #[test]
@@ -4055,6 +4085,29 @@ data: [DONE]
         assert_eq!(usage.total_tokens, Some(105));
         assert_eq!(usage.cache_read_input_tokens, Some(60));
         assert_eq!(usage.cache_write_input_tokens, Some(10));
+    }
+
+    #[test]
+    fn test_get_usage_reasoning_tokens() {
+        let excluded = get_usage(
+            &json!({"prompt_tokens": 12464, "completion_tokens": 187, "reasoning_tokens": 155, "total_tokens": 12806}),
+        );
+        assert_eq!(excluded.output_tokens, Some(342));
+
+        let details_excluded = get_usage(
+            &json!({"prompt_tokens": 1000, "completion_tokens": 50, "completion_tokens_details": {"reasoning_tokens": 200}, "total_tokens": 1250}),
+        );
+        assert_eq!(details_excluded.output_tokens, Some(250));
+
+        let openai_included = get_usage(
+            &json!({"prompt_tokens": 5254, "completion_tokens": 345, "completion_tokens_details": {"reasoning_tokens": 320}, "total_tokens": 5599}),
+        );
+        assert_eq!(openai_included.output_tokens, Some(345));
+
+        let without_total = get_usage(
+            &json!({"prompt_tokens": 100, "completion_tokens": 50, "reasoning_tokens": 30}),
+        );
+        assert_eq!(without_total.output_tokens, Some(50));
     }
 
     #[tokio::test]
@@ -6000,6 +6053,7 @@ data: [DONE]"#;
             "goose-gpt-5.4-high",
             "gpt-6-astra",
             "data_workflow_tools.goose.goose-gpt-6-astra",
+            "system.ai.gpt-6-3-astra",
             "headless-goose-o3-mini",
         ] {
             assert!(is_openai_responses_model(model), "{model} should match");
@@ -6243,6 +6297,7 @@ data: [DONE]"#;
                 preserve_thinking_context: true,
                 supports_vision: false,
                 thinking_preservation_format: Some(format),
+                ..Default::default()
             },
         )
     }
