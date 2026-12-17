@@ -853,6 +853,12 @@ impl SummonClient {
         working_dir: &Path,
         arguments: Option<JsonObject>,
     ) -> Result<CallToolResult, String> {
+        let mut received_keys: Vec<String> = arguments
+            .iter()
+            .flat_map(|args| args.keys().cloned())
+            .collect();
+        received_keys.sort();
+
         let params: DelegateParams = arguments
             .map(|args| serde_json::from_value(serde_json::Value::Object(args)))
             .transpose()
@@ -861,7 +867,7 @@ impl SummonClient {
 
         match params.resume {
             Some(_) => self.validate_resume_params(&params)?,
-            None => self.validate_delegate_params(&params)?,
+            None => self.validate_delegate_params(&params, &received_keys)?,
         }
 
         let mut session = self
@@ -1039,9 +1045,20 @@ impl SummonClient {
         Ok(())
     }
 
-    fn validate_delegate_params(&self, params: &DelegateParams) -> Result<(), String> {
+    fn validate_delegate_params(
+        &self,
+        params: &DelegateParams,
+        received_keys: &[String],
+    ) -> Result<(), String> {
         if params.instructions.is_none() && params.source.is_none() {
-            return Err("Must provide 'instructions' or 'source' (or both)".to_string());
+            let received = if received_keys.is_empty() {
+                "No arguments were received.".to_string()
+            } else {
+                format!("Received arguments: {}", received_keys.join(", "))
+            };
+            return Err(format!(
+                "Must provide 'instructions' or 'source' (or both). {received}"
+            ));
         }
 
         if params.parameters.is_some() && params.source.is_none() {
@@ -2525,7 +2542,7 @@ You review code."#;
             max_turns: Some(0),
             ..Default::default()
         };
-        let result = client.validate_delegate_params(&params);
+        let result = client.validate_delegate_params(&params, &[]);
         assert_eq!(result, Err("'max_turns' must be at least 1".to_string()));
     }
 
@@ -2539,7 +2556,44 @@ You review code."#;
             max_turns: Some(5),
             ..Default::default()
         };
-        assert!(client.validate_delegate_params(&params).is_ok());
+        assert!(client.validate_delegate_params(&params, &[]).is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_delegate_missing_task_error_lists_received_argument_keys() {
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let args = serde_json::json!({"max_turns": 3, "working_dir": "/tmp/example"});
+
+        let error = client
+            .handle_delegate("session", Path::new(""), args.as_object().cloned())
+            .await
+            .err()
+            .unwrap();
+
+        assert_eq!(
+            error,
+            "Must provide 'instructions' or 'source' (or both). \
+             Received arguments: max_turns, working_dir"
+        );
+        assert!(!error.contains("/tmp/example"));
+    }
+
+    #[tokio::test]
+    async fn test_delegate_missing_task_error_reports_no_arguments() {
+        let client = SummonClient::new(create_test_context()).unwrap();
+
+        for arguments in [Some(JsonObject::new()), None] {
+            let error = client
+                .handle_delegate("session", Path::new(""), arguments)
+                .await
+                .err()
+                .unwrap();
+
+            assert_eq!(
+                error,
+                "Must provide 'instructions' or 'source' (or both). No arguments were received."
+            );
+        }
     }
 
     #[test]
