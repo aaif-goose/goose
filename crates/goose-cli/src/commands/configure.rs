@@ -146,11 +146,15 @@ pub async fn handle_configure() -> anyhow::Result<()> {
     let _cursor_restore = CursorRestoreGuard;
     let config = Config::global();
 
-    if !config.exists() {
+    if needs_guided_setup(config) {
         handle_first_time_setup(config).await
     } else {
         handle_existing_config().await
     }
+}
+
+fn needs_guided_setup(config: &Config) -> bool {
+    !config.exists() || config.get_goose_provider().is_err()
 }
 
 #[cfg(feature = "telemetry")]
@@ -251,7 +255,6 @@ async fn handle_first_time_setup(config: &Config) -> anyhow::Result<()> {
     match setup_method {
         "openrouter" => {
             if let Err(e) = handle_openrouter_auth().await {
-                let _ = config.clear();
                 println!(
                     "\n  {} OpenRouter authentication failed: {} \n  Please try again or use manual configuration",
                     style("Error").red().italic(),
@@ -261,7 +264,6 @@ async fn handle_first_time_setup(config: &Config) -> anyhow::Result<()> {
         }
         "tetrate" => {
             if let Err(e) = handle_tetrate_auth().await {
-                let _ = config.clear();
                 println!(
                     "\n  {} Tetrate Agent Router Service authentication failed: {} \n  Please try again or use manual configuration",
                     style("Error").red().italic(),
@@ -2471,6 +2473,36 @@ mod tests {
         configure_first_time_goose_mode(&config, no_prompt).unwrap();
 
         assert_eq!(config.get_goose_mode().unwrap(), GooseMode::SmartApprove);
+    }
+
+    #[test]
+    fn guided_setup_needed_without_config_file() {
+        let _guard = env_lock::lock_env([("GOOSE_PROVIDER", None::<&str>)]);
+        let temp_dir = TempDir::new().unwrap();
+        let config = test_config(&temp_dir);
+
+        assert!(needs_guided_setup(&config));
+    }
+
+    #[test]
+    fn guided_setup_needed_for_telemetry_only_config() {
+        let _guard = env_lock::lock_env([("GOOSE_PROVIDER", None::<&str>)]);
+        let temp_dir = TempDir::new().unwrap();
+        let config = test_config(&temp_dir);
+        config.set_param("GOOSE_TELEMETRY_ENABLED", true).unwrap();
+
+        assert!(config.exists());
+        assert!(needs_guided_setup(&config));
+    }
+
+    #[test]
+    fn guided_setup_not_needed_with_configured_provider() {
+        let _guard = env_lock::lock_env([("GOOSE_PROVIDER", None::<&str>)]);
+        let temp_dir = TempDir::new().unwrap();
+        let config = test_config(&temp_dir);
+        config.set_goose_provider("openai").unwrap();
+
+        assert!(!needs_guided_setup(&config));
     }
 
     #[test]
