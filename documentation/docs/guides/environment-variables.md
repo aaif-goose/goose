@@ -318,6 +318,8 @@ These variables control security features, credential storage, and anonymous usa
 | `SECURITY_PROMPT_CLASSIFIER_ENDPOINT` | Classification endpoint URL for ML-based prompt injection detection | URL (e.g., "https://api.example.com/classify") | Unset |
 | `SECURITY_PROMPT_CLASSIFIER_TOKEN` | Authentication token for `SECURITY_PROMPT_CLASSIFIER_ENDPOINT` | String | Unset |
 | `GOOSE_TELEMETRY_ENABLED` | Enable or disable [anonymous usage data collection](/docs/guides/usage-data) | true/false | false |
+| `GOOSE_SANDBOX_COMMAND` | Runs every Developer extension shell command through an external sandbox launcher. goose refuses to run shell commands if the launcher cannot start | List of strings: the launcher and its arguments. `{cwd}` is replaced with the command's working directory, and `{readonly:<flag>}` with `<flag> <path>` for each protected path | Unset (no sandbox) |
+| `GOOSE_SANDBOX_STATUS_COMMAND` | Command that reports the sandbox state as JSON (`active`, `engine`, and each protected path in `readonly`) for the session banner and `goose info`. goose refuses shell commands when a protected path isn't reported as held | List of strings, same expansion as `GOOSE_SANDBOX_COMMAND` | Unset |
 
 **Examples**
 
@@ -346,6 +348,46 @@ When the keyring is disabled (or cannot be accessed and goose [falls back to fil
 * macOS/Linux: `~/.config/goose/secrets.yaml`
 * Windows: `%APPDATA%\Block\goose\config\secrets.yaml`
 :::
+
+### Sandboxing shell commands
+
+`GOOSE_SANDBOX_COMMAND` names a launcher, and goose runs each shell command as `<launcher...> <shell> -c "<command>"`. goose does not include a sandbox engine: any launcher that confines the process it starts works (a bubblewrap or `sandbox-exec` script, a container runtime, a dedicated agent sandbox).
+
+```yaml
+# config.yaml
+GOOSE_SANDBOX_COMMAND: ["my-sandbox", "--write", "{cwd}", "{readonly:--deny-write}", "--"]
+GOOSE_SANDBOX_STATUS_COMMAND: ["my-sandbox", "status", "--json"]
+```
+
+```bash
+# environment: a JSON array
+export GOOSE_SANDBOX_COMMAND='["my-sandbox", "--write", "{cwd}", "{readonly:--deny-write}", "--"]'
+```
+
+A sandbox that reads its policy from a settings file instead of flags needs a small adapter that turns `GOOSE_SANDBOX_CWD` and `GOOSE_SANDBOX_READONLY` into that file.
+
+What goose guarantees:
+
+- Before the first command in a working directory, goose runs `exit 0` through the launcher, built like a real command (same shell, flags and environment, without the session id). If that fails, or the status command reports `"active": false`, no shell command runs. goose never falls back to running a command outside the sandbox. The session itself still opens where someone can act on it: the interactive CLI shows `sandbox: refused: <reason>` in its banner, and ACP clients get the same `confinement` object in the session response (`mode: external`, `active: false` and the reason). A headless `goose run` stops before it creates or resumes its session, exits non-zero and prints the reason, in the usual JSON shape with `--output-format json` or as an `error` event with `stream-json`. A working launcher is remembered; a failing one is checked again on the next command, so fixing it does not need a restart.
+- A value that is set but unusable (a plain string, an empty list) is treated the same way. A config file goose can't parse is skipped, as it is for every other setting; the banner and `goose info` then show `sandbox: off (could not read …)`. If that file contains the name `GOOSE_SANDBOX_COMMAND`, it was meant to set the sandbox, so the shell is refused until the file is fixed, even when another config file sets a launcher, and goose doesn't rewrite that file when it saves a setting. The environment variable still takes precedence over every file. The config files are protected paths, so a confined command can't break them to turn the sandbox off.
+- Both programs must be an absolute path or a name on `PATH`. goose resolves them through its search paths, never relative to the working directory. Keep the launcher outside the workspace and off any `PATH` entry the workspace can write: goose protects the launcher file from the file tools, but a repository could still place a program of the same name earlier on `PATH`.
+- A launcher can start and still not hold every protected path: Landlock, for example, can't make a path read-only inside a directory it lets the command write, unless the launcher works around it. Only the launcher knows, so with a status command configured, goose also needs it to list each protected path it was given as held:
+
+  ```json
+  {"active": true, "engine": "my-sandbox", "readonly": [
+    {"path": "/work/.git/hooks", "held": true, "note": "no new files directly in /work/.git"},
+    {"path": "/home/me/.config/goose", "held": true}
+  ]}
+  ```
+
+  A protected path that is missing, or not `"held": true`, refuses shell commands the same way `"active": false` does, and the reason names the path. A `note` says what holding the path costs; goose shows it with the sandbox state and runs. Without a status command, goose relies on the probe alone and can't tell which paths are held.
+- The probe time counts against the command's timeout.
+- The protected paths are the places goose or git later load code or config from outside the sandbox: the goose config directory and config files, `~/.agents/plugins`, `~/.agents/agents`, the recipe directories (`~/.agents/recipes`, `~/.goose/recipes`, `~/.goose/agents`, `GOOSE_RECIPE_PATH`), the launcher and status programs themselves and any argument of theirs that names an existing file (an adapter script, also one given relative to the session, with `{cwd}` or as `--flag=<file>`), the same directories under the directory goose started in (plugin hooks load from there) when a session runs elsewhere, every plugin directory goose loaded (also one linked from elsewhere), the `hooks`, `config`, `config.worktree` and `commondir` of the repository the working directory is in (also from a subdirectory, and the common directory of a linked worktree), the `.git` file that points a linked worktree at those directories, and in the working directory `.agents`, `.goose`, `.config/goose`, `.git/hooks`, `.git/config`, `.git/config.worktree` and `.git/commondir`. They reach the launcher in its own flags, so it needs no goose-specific support: an argument `{readonly:--deny-write}` becomes `--deny-write <path>` once per path, and `{readonly}` becomes the bare paths.
+- The same values are in the launcher's environment as `GOOSE_SANDBOX_CWD` and `GOOSE_SANDBOX_READONLY` (a `:`-separated path list), for adapters.
+- The launcher must apply its confinement before it starts the command, and exit non-zero without running it when it can't. goose relies on that: `"sandboxed": true` on a shell result means the command was started through the launcher (if the launcher then refuses it, the result carries the launcher's exit code and nothing ran), and a working probe is trusted for the rest of the process.
+- Each shell result carries `"sandboxed": true|false`. The session banner shows `sandbox: shell (<engine>)` when the sandbox is on, `goose info` shows its state, and the same `confinement` object is in the ACP `session/new`, `session/load` and `session/fork` metadata and in the final metadata of `goose run --output-format json` and `stream-json`.
+
+Only the Developer extension's shell tool and the processes it starts are covered. MCP servers, hooks, recipe `retry` checks and `on_failure` commands, CLI providers (Claude Code, Codex, Gemini CLI, Cursor Agent, ACP adapters) and the built-in file tools run outside the launcher. The file tools still refuse to write the protected paths, also through a symlink, a path with `..` or, on Unix, a file with more than one hard link, so they can't change the setting that confines the shell. While the setting is unusable they write nothing. The status command also runs outside the launcher, in the session's directory, whenever goose reports the state. With the sandbox on, Summon doesn't load recipe files from the top of the working directory, since they can't be kept read-only and a recipe can start extensions outside the launcher. Keep them under `.goose/recipes`. On Windows and inside Flatpak the setting is refused for now.
 
 ## Network Configuration
 
