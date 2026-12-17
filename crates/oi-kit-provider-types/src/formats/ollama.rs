@@ -390,9 +390,16 @@ where
         let mut buffered_usage: Option<ProviderUsage> = None;
         let mut last_text_id: Option<String> = None;
         let mut pending_output_token_limit_reached = false;
+        let mut stream_err: Option<anyhow::Error> = None;
 
         while let Some(result) = base_stream.next().await {
-            let (message_opt, usage) = result?;
+            let (message_opt, usage) = match result {
+                Ok(item) => item,
+                Err(err) => {
+                    stream_err = Some(err);
+                    break;
+                }
+            };
             if usage.is_some() {
                 buffered_usage = usage;
             }
@@ -496,7 +503,7 @@ where
             }
         }
 
-        if xml_detected && !pending_text.is_empty() {
+        if stream_err.is_none() && xml_detected && !pending_text.is_empty() {
             let unemitted = maybe_decode_guarded(pending_text, &encoded);
             let (prefix, xml_tool_calls) = parse_xml_tool_calls(&unemitted);
 
@@ -536,7 +543,7 @@ where
 
                 yield (Some(msg), buffered_usage.take());
             }
-        } else if !pending_text.is_empty() {
+        } else if !xml_detected && !pending_text.is_empty() {
             let flushed = maybe_decode_guarded(pending_text, &encoded);
             let mut msg = Message::new(
                 Role::Assistant,
@@ -549,6 +556,10 @@ where
             msg.metadata.output_token_limit_reached = pending_output_token_limit_reached;
 
             yield (Some(msg), buffered_usage.take());
+        }
+
+        if let Some(err) = stream_err {
+            Err(err)?;
         }
 
         if buffered_usage.is_some() {
@@ -1559,5 +1570,41 @@ data: [DONE]"#;
             .iter()
             .flat_map(|m| &m.content)
             .any(|c| matches!(c, MessageContentBlock::ToolRequest(_))));
+    }
+
+    #[tokio::test]
+    async fn test_streaming_flushes_held_tag_prefix_before_stream_error() {
+        use futures::StreamExt;
+
+        let chunk1 = json!({"choices": [{"delta": {"content": "Use "}, "index": 0}]});
+        let chunk2 = json!({"choices": [{"delta": {"content": "<func"}, "index": 0}]});
+        let lines: Vec<anyhow::Result<String>> = vec![
+            Ok(format!("data: {chunk1}")),
+            Ok(format!("data: {chunk2}")),
+            Err(anyhow::anyhow!("upstream stream error")),
+        ];
+
+        let stream = response_to_streaming_message_ollama(tokio_stream::iter(lines));
+        let items: Vec<_> = stream.collect().await;
+
+        let mut text = String::new();
+        let mut errors = Vec::new();
+        for item in items {
+            match item {
+                Ok((Some(msg), _)) => {
+                    for content in msg.content {
+                        if let MessageContentBlock::Text(t) = content {
+                            text.push_str(&t.text);
+                        }
+                    }
+                }
+                Ok((None, _)) => {}
+                Err(err) => errors.push(err.to_string()),
+            }
+        }
+
+        assert_eq!(text, "Use <func");
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("upstream stream error"));
     }
 }
