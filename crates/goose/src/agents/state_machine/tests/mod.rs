@@ -230,7 +230,7 @@ async fn auto_effort_is_scoped_to_each_turn_and_reused_across_inferences() -> Re
         skill_dir.join("SKILL.md"),
         "---\nname: auto-effort-review\ndescription: Review helper\n---\nReview the expanded request carefully.\n",
     )?;
-    let skill = crate::skills::list_installed_skills(Some(pipeline.working_dir()))
+    let skill = crate::skills::skills_for_session(pipeline.working_dir())?
         .into_iter()
         .find(|skill| skill.name == "auto-effort-review")
         .expect("project skill should be installed");
