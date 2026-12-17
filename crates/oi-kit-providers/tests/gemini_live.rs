@@ -147,3 +147,76 @@ async fn rejects_startup_errors_before_streaming() -> Result<()> {
     assert!(result.err().unwrap().to_string().contains("invalid voice"));
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn close_drains_accepted_frames_once_and_rejects_new_audio() -> Result<()> {
+    let transport = Arc::new(BrowserLiveTransport::new());
+    let mut outbound = transport.take_outbound().await?;
+    transport
+        .push_incoming(json!({"event_type":"interaction.created","interaction_id":"abc"}))
+        .await?;
+    let live = ConnectedGeminiLiveSession::start(transport.clone(), None).await?;
+    // Consume the immediate silence tick, then fill the queue without advancing time.
+    assert_eq!(
+        outbound.recv().await.unwrap()["data"],
+        BASE64.encode([0; 3200])
+    );
+    for byte in [1, 2] {
+        live.send(GeminiLiveCommand::AppendAudio(vec![byte; 3200]))
+            .await?;
+    }
+    let another = live.sender.clone();
+    let (first, second, ()) = tokio::join!(biased;
+        live.close(), another.send(GeminiLiveCommand::Complete), async {
+            assert!(another.send(GeminiLiveCommand::AppendAudio(vec![3;3200])).await.is_err());
+            for byte in [1, 2] {
+                assert_eq!(outbound.recv().await.unwrap(), json!({"event_type":"input.audio.append", "data":BASE64.encode([byte;3200])}));
+            }
+            assert_eq!(outbound.recv().await.unwrap(), json!({"event_type":"interaction.complete"}));
+            transport.push_incoming(json!({"event_type":"interaction.completed"})).await.unwrap();
+        }
+    );
+    first?;
+    second?;
+    assert!(outbound.recv().await.is_none());
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn reattach_replays_early_events_and_stops_on_terminal_failure() -> Result<()> {
+    let transport = Arc::new(BrowserLiveTransport::new());
+    let mut outbound = transport.take_outbound().await?;
+    transport
+        .push_incoming(json!({"event_type":"interaction.status_update","status":"in_progress"}))
+        .await?;
+    transport
+        .push_incoming(json!({"event_type":"output.audio.append","data":"AQI="}))
+        .await?;
+    transport
+        .push_incoming(json!({"event_type":"interaction.connected"}))
+        .await?;
+    let mut live = ConnectedGeminiLiveSession::start(transport.clone(), Some("abc".into())).await?;
+    assert_eq!(live.interaction_id, "abc");
+    assert!(
+        matches!(live.recv().await?, LiveSessionEvent::Message(GeminiLiveEvent::Status {status,..}) if status == "in_progress")
+    );
+    assert!(
+        matches!(live.recv().await?, LiveSessionEvent::Message(GeminiLiveEvent::Audio {data,..}) if data == [1,2])
+    );
+    transport
+        .push_incoming(json!({"event_type":"interaction.status_update","status":"failed"}))
+        .await?;
+    assert!(
+        matches!(live.recv().await?, LiveSessionEvent::Message(GeminiLiveEvent::Status {status,..}) if status == "failed")
+    );
+    assert!(matches!(
+        live.recv().await?,
+        LiveSessionEvent::Ended {
+            reason: oi_kit_providers::live::LiveSessionEndReason::ProtocolFailed,
+            ..
+        }
+    ));
+    assert!(live.close().await.is_err());
+    assert!(outbound.recv().await.is_none());
+    Ok(())
+}

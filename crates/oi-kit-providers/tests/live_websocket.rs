@@ -176,3 +176,60 @@ async fn websocket_does_not_follow_redirects() -> Result<()> {
     assert!(target.received_requests().await.unwrap().is_empty());
     Ok(())
 }
+
+#[tokio::test]
+#[allow(clippy::result_large_err)]
+async fn gemini_websocket_authenticates_and_completes_the_interaction() -> Result<()> {
+    use oi_kit_providers::gemini_live::GeminiLiveClient;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let server = async {
+        let (stream, _) = listener.accept().await?;
+        let mut socket = accept_hdr_async(stream, |request: &http::Request<()>, response| {
+            assert_eq!(request.uri(), "/v1beta/interactions/live");
+            assert_eq!(request.headers()["x-goog-api-key"], "test-key");
+            Ok(response)
+        })
+        .await?;
+        let start: Value = serde_json::from_str(socket.next().await.unwrap()?.to_text()?)?;
+        assert_eq!(start["event_type"], "interaction.create");
+        assert_eq!(start["store"], false);
+        socket
+            .send(Message::text(
+                json!({"event_type":"interaction.created","interaction_id":"abc"}).to_string(),
+            ))
+            .await?;
+        loop {
+            let event: Value = serde_json::from_str(socket.next().await.unwrap()?.to_text()?)?;
+            if event["event_type"] == "interaction.complete" {
+                break;
+            }
+            assert_eq!(event["event_type"], "input.audio.append");
+        }
+        socket
+            .send(Message::text(
+                json!({"event_type":"interaction.completed"}).to_string(),
+            ))
+            .await?;
+        assert!(matches!(
+            socket.next().await,
+            Some(Ok(Message::Close(_))) | None
+        ));
+        Ok::<_, anyhow::Error>(())
+    };
+    let client = async {
+        let live = GeminiLiveClient::new("test-key")
+            .with_websocket_endpoint(format!("ws://{address}/v1beta/interactions/live"))
+            .websocket(Default::default())
+            .connect()
+            .await?;
+        assert_eq!(live.interaction_id, "abc");
+        live.close().await
+    };
+    timeout(Duration::from_secs(5), async {
+        tokio::try_join!(server, client)
+    })
+    .await??;
+    Ok(())
+}

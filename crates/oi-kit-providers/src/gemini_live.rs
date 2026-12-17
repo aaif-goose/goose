@@ -3,8 +3,10 @@
 //! WebSocket sessions send silence when microphone data is unavailable. Silence
 //! is billed as active time; close the session when the conversation ends.
 
+use crate::api_client::TlsConfig;
 use crate::live::{
-    LiveProtocol, LiveSession, LiveSessionEvent, LiveTransport, LiveWebSocketRequest,
+    LiveEvents, LivePcmFormat, LiveProtocol, LiveSession, LiveSessionEvent, LiveTransport,
+    LiveWebSocketRequest,
 };
 use anyhow::{bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
@@ -12,15 +14,27 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 use tokio::{
-    sync::{broadcast, mpsc},
-    time::{interval, timeout, MissedTickBehavior},
+    sync::{broadcast::error::RecvError, mpsc, watch},
+    time::{interval, MissedTickBehavior},
 };
 
 pub const GEMINI_LIVE_DUPLEX_MODEL: &str = "gemini-live-duplex-1";
 pub const DEFAULT_GEMINI_LIVE_WEBSOCKET_URL: &str =
     "wss://generativelanguage.googleapis.com/v1beta/interactions/live";
-const FRAME_MS: u64 = 100;
-const FRAME_BYTES: usize = 16 * 2 * FRAME_MS as usize;
+pub const GEMINI_LIVE_INPUT: LivePcmFormat = LivePcmFormat {
+    sample_rate_hz: 16_000,
+    channels: 1,
+};
+pub const GEMINI_LIVE_OUTPUT: LivePcmFormat = LivePcmFormat {
+    sample_rate_hz: 24_000,
+    channels: 1,
+};
+pub const GEMINI_FRAME_MS: u64 = 100;
+pub const GEMINI_FRAME_BYTES: usize = GEMINI_LIVE_INPUT.sample_rate_hz as usize
+    * GEMINI_LIVE_INPUT.channels as usize
+    * size_of::<i16>()
+    * GEMINI_FRAME_MS as usize
+    / 1000;
 
 #[derive(Debug, Clone, Default)]
 pub struct GeminiLiveSessionConfig {
@@ -36,7 +50,7 @@ impl GeminiLiveSessionConfig {
     fn create(self) -> Value {
         let mut event = json!({
             "event_type": "interaction.create", "model": GEMINI_LIVE_DUPLEX_MODEL, "store": false,
-            "generation_config": {"audio_config": {"input_stream": "audio/pcm;rate=16000"}},
+            "generation_config": {"audio_config": {"input_stream": format!("audio/pcm;rate={}", GEMINI_LIVE_INPUT.sample_rate_hz)}},
         });
         if !self.instructions.is_empty() {
             event["system_instruction"] = self.instructions.into();
@@ -59,6 +73,7 @@ impl GeminiLiveSessionConfig {
 pub struct GeminiLiveClient {
     api_key: String,
     endpoint: String,
+    tls_config: Option<TlsConfig>,
 }
 
 impl GeminiLiveClient {
@@ -66,6 +81,7 @@ impl GeminiLiveClient {
         Self {
             api_key: api_key.into(),
             endpoint: DEFAULT_GEMINI_LIVE_WEBSOCKET_URL.into(),
+            tls_config: None,
         }
     }
 
@@ -75,6 +91,11 @@ impl GeminiLiveClient {
             .context("set GEMINI_API_KEY or GOOGLE_API_KEY")?;
         ensure!(!key.trim().is_empty(), "Gemini API key is empty");
         Ok(Self::new(key))
+    }
+
+    pub fn with_tls_config(mut self, config: TlsConfig) -> Self {
+        self.tls_config = Some(config);
+        self
     }
 
     pub fn with_websocket_endpoint(mut self, endpoint: impl Into<String>) -> Self {
@@ -129,14 +150,18 @@ impl GeminiLiveWebSocketConnector {
     }
 
     #[cfg(feature = "live-websocket")]
-    pub async fn connect(self) -> Result<ConnectedGeminiLiveSession> {
+    pub async fn connect(mut self) -> Result<ConnectedGeminiLiveSession> {
         let id = match &self.start {
             Start::Connect(id) => Some(id.clone()),
             Start::Create(_) => None,
         };
+        let tls = self.client.tls_config.take();
         let transport =
-            crate::live_transport_websocket::WebSocketLiveTransport::connect(self.request()?)
-                .await?;
+            crate::live_transport_websocket::WebSocketLiveTransport::connect_with_tls_config(
+                self.request()?,
+                tls.as_ref(),
+            )
+            .await?;
         ConnectedGeminiLiveSession::start(Arc::new(transport), id).await
     }
 }
@@ -258,6 +283,18 @@ impl LiveProtocol for GeminiLiveProtocol {
         Some(GeminiLiveCommand::Complete)
     }
 
+    fn terminal_error(&self, event: &Self::Event) -> Option<anyhow::Error> {
+        match event {
+            GeminiLiveEvent::Error { error } => Some(anyhow::anyhow!("Gemini Live error: {error}")),
+            GeminiLiveEvent::Status { status, .. }
+                if matches!(status.as_str(), "failed" | "incomplete" | "budget_exceeded") =>
+            {
+                Some(anyhow::anyhow!("Gemini Live status: {status}"))
+            }
+            _ => None,
+        }
+    }
+
     fn is_close_acknowledgement(&self, event: &Self::Event) -> bool {
         matches!(
             event,
@@ -270,7 +307,7 @@ pub type GeminiLiveSessionEvent = LiveSessionEvent<GeminiLiveEvent>;
 
 pub struct ConnectedGeminiLiveSession {
     pub interaction_id: String,
-    pub events: broadcast::Receiver<GeminiLiveSessionEvent>,
+    pub events: LiveEvents<GeminiLiveEvent>,
     pub sender: GeminiLiveSender,
 }
 
@@ -281,87 +318,142 @@ impl ConnectedGeminiLiveSession {
         transport: Arc<dyn LiveTransport>,
         existing_id: Option<String>,
     ) -> Result<Self> {
-        let (session, mut events) = LiveSession::connect(Arc::new(GeminiLiveProtocol), transport);
-        let first = timeout(Duration::from_secs(10), events.recv())
-            .await
-            .context("Gemini Live startup timed out")??;
-        let interaction_id = match first {
-            LiveSessionEvent::Message(GeminiLiveEvent::Created { interaction_id })
-                if existing_id.is_none() && !interaction_id.is_empty() =>
-            {
-                interaction_id
-            }
-            LiveSessionEvent::Message(GeminiLiveEvent::Connected) => {
-                existing_id.context("missing Gemini interaction ID")?
-            }
-            LiveSessionEvent::Message(GeminiLiveEvent::Error { error }) => {
-                bail!("Gemini Live startup failed: {error}")
-            }
-            LiveSessionEvent::Ended { reason, error } => {
-                bail!("Gemini Live ended during startup: {reason:?} {error:?}")
-            }
-            _ => bail!("expected Gemini Live startup acknowledgement"),
-        };
-        let (audio, mut frames) = mpsc::channel(2);
-        let writer = session.clone();
-        tokio::spawn(async move {
-            let mut clock = interval(Duration::from_millis(FRAME_MS));
-            clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
-            loop {
-                clock.tick().await;
-                let data = match frames.try_recv() {
-                    Ok(frame) => frame,
-                    Err(mpsc::error::TryRecvError::Empty) => vec![0; FRAME_BYTES],
-                    Err(mpsc::error::TryRecvError::Disconnected) => break,
-                };
-                if writer
-                    .send(GeminiLiveCommand::AppendAudio(data))
-                    .await
-                    .is_err()
-                {
-                    break;
+        let (session, incoming) = LiveSession::connect(Arc::new(GeminiLiveProtocol), transport);
+        let mut events = LiveEvents::new(incoming);
+        let interaction_id = events
+            .ready("Gemini Live", |event| {
+                if let Some(error) = GeminiLiveProtocol.terminal_error(event) {
+                    return Err(error);
                 }
-            }
-        });
+                match event {
+                    GeminiLiveEvent::Created { interaction_id } => {
+                        ensure!(
+                            existing_id.is_none() && !interaction_id.trim().is_empty(),
+                            "unexpected Gemini interaction ID"
+                        );
+                        Ok(Some(interaction_id.clone()))
+                    }
+                    GeminiLiveEvent::Connected => Ok(Some(
+                        existing_id
+                            .clone()
+                            .context("missing Gemini interaction ID")?,
+                    )),
+                    GeminiLiveEvent::Completed { .. } | GeminiLiveEvent::Cancelled { .. } => {
+                        bail!("Gemini interaction ended during startup")
+                    }
+                    _ => Ok(None),
+                }
+            })
+            .await?;
+        let (audio, frames) = mpsc::channel(2);
+        let (closing, shutdown) = watch::channel(false);
+        tokio::spawn(write_audio(session.clone(), frames, shutdown));
         Ok(Self {
             interaction_id,
             events,
-            sender: GeminiLiveSender { session, audio },
+            sender: GeminiLiveSender {
+                session,
+                audio,
+                closing,
+            },
         })
     }
+
+    pub async fn recv(&mut self) -> Result<GeminiLiveSessionEvent, RecvError> {
+        self.events.recv().await
+    }
+
+    pub async fn send(&self, command: GeminiLiveCommand) -> Result<()> {
+        self.sender.send(command).await
+    }
+
+    pub async fn close(&self) -> Result<()> {
+        self.sender.close().await
+    }
+}
+
+// Only the writer may complete the interaction. Closing the receiver rejects
+// new frames but preserves accepted frames, including outstanding permits.
+async fn write_audio(
+    session: LiveSession<GeminiLiveProtocol>,
+    mut frames: mpsc::Receiver<Vec<u8>>,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let mut clock = interval(Duration::from_millis(GEMINI_FRAME_MS));
+    clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            biased;
+            changed = shutdown.changed() => {
+                if changed.is_err() { return; }
+                break;
+            }
+            _ = clock.tick() => {
+                let data = match frames.try_recv() {
+                    Ok(frame) => frame,
+                    Err(mpsc::error::TryRecvError::Empty) => vec![0; GEMINI_FRAME_BYTES],
+                    Err(mpsc::error::TryRecvError::Disconnected) => return,
+                };
+                if session.send(GeminiLiveCommand::AppendAudio(data)).await.is_err() { return; }
+            }
+        }
+    }
+    frames.close();
+    while let Some(frame) = frames.recv().await {
+        clock.tick().await;
+        if session
+            .send(GeminiLiveCommand::AppendAudio(frame))
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
+    // All close callers observe the same actor outcome via wait_for_end.
+    let _ = session.close().await;
 }
 
 #[derive(Clone)]
 pub struct GeminiLiveSender {
     session: LiveSession<GeminiLiveProtocol>,
     audio: mpsc::Sender<Vec<u8>>,
+    closing: watch::Sender<bool>,
 }
 
 impl GeminiLiveSender {
     /// Queue 100 ms (3200 bytes) of microphone PCM per append. Missing frames
     /// are replaced with silence, including while waiting for tool results.
     pub async fn send(&self, command: GeminiLiveCommand) -> Result<()> {
-        match command {
-            GeminiLiveCommand::AppendAudio(data) => {
-                ensure!(
-                    data.len() == FRAME_BYTES,
-                    "expected {FRAME_BYTES} bytes of PCM16"
-                );
-                ensure!(
-                    self.session.end_reason().is_none(),
-                    "Gemini Live session ended"
-                );
-                self.audio
-                    .send(data)
-                    .await
-                    .context("Gemini audio stream closed")
-            }
-            GeminiLiveCommand::Complete => self.close().await,
-            other => self.session.send(other).await,
+        if matches!(command, GeminiLiveCommand::Complete) {
+            return self.close().await;
+        }
+        ensure!(!*self.closing.borrow(), "Gemini Live session is closing");
+        if let GeminiLiveCommand::AppendAudio(data) = command {
+            ensure!(
+                data.len() == GEMINI_FRAME_BYTES,
+                "expected {GEMINI_FRAME_BYTES} bytes of PCM16"
+            );
+            let permit = self
+                .audio
+                .reserve()
+                .await
+                .context("Gemini audio stream closed")?;
+            let closing = self.closing.borrow();
+            ensure!(
+                !*closing && self.session.end_reason().is_none(),
+                "Gemini audio stream closed"
+            );
+            permit.send(data);
+            Ok(())
+        } else {
+            self.session.send(command).await
         }
     }
 
+    /// Drain accepted microphone frames before requesting completion. Safe to
+    /// call concurrently or cancel while another caller waits for the result.
     pub async fn close(&self) -> Result<()> {
-        self.session.close().await
+        self.closing.send_replace(true);
+        self.session.wait_for_end().await
     }
 }

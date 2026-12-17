@@ -6,16 +6,24 @@
 use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
 use serde_json::Value;
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc};
 use tokio::{
     sync::{broadcast, mpsc, oneshot, watch},
     time::{timeout, Duration},
 };
 
-pub(crate) const LIVE_EVENT_CHANNEL_CAPACITY: usize = 256;
+pub(crate) const SESSION_START_TIMEOUT: Duration = Duration::from_secs(10);
+const LIVE_EVENT_CHANNEL_CAPACITY: usize = 256;
 const TRANSPORT_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const TRANSPORT_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 const CLOSE_ACKNOWLEDGEMENT_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// Signed, little-endian PCM16 audio on a live media connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LivePcmFormat {
+    pub sample_rate_hz: u32,
+    pub channels: u16,
+}
 
 pub struct LiveWebSocketRequest {
     pub endpoint: String,
@@ -38,6 +46,11 @@ pub trait LiveProtocol: Send + Sync + 'static {
     fn decode(&self, message: Value) -> Result<Self::Event>;
     fn close_command(&self) -> Option<Self::Command>;
     fn is_close_acknowledgement(&self, event: &Self::Event) -> bool;
+
+    /// Report unrecoverable failures after delivering the provider event to subscribers.
+    fn terminal_error(&self, _event: &Self::Event) -> Option<anyhow::Error> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +94,58 @@ impl<E> LiveSessionEvent<E> {
             reason,
             error: error.map(Arc::new),
         }
+    }
+}
+
+/// Preserves events that arrive before a provider acknowledges session startup.
+pub struct LiveEvents<E> {
+    incoming: broadcast::Receiver<LiveSessionEvent<E>>,
+    pending: VecDeque<LiveSessionEvent<E>>,
+}
+
+impl<E: Clone> LiveEvents<E> {
+    pub(crate) fn new(incoming: broadcast::Receiver<LiveSessionEvent<E>>) -> Self {
+        Self {
+            incoming,
+            pending: VecDeque::new(),
+        }
+    }
+
+    pub(crate) async fn ready<T>(
+        &mut self,
+        provider: &str,
+        identify: impl Fn(&E) -> Result<Option<T>>,
+    ) -> Result<T> {
+        timeout(SESSION_START_TIMEOUT, async {
+            loop {
+                match self.incoming.recv().await? {
+                    LiveSessionEvent::Message(event) => {
+                        if let Some(id) = identify(&event)? {
+                            return Ok(id);
+                        }
+                        if self.pending.len() >= LIVE_EVENT_CHANNEL_CAPACITY {
+                            bail!("too many events received before {provider} session startup");
+                        }
+                        self.pending.push_back(LiveSessionEvent::Message(event));
+                    }
+                    LiveSessionEvent::Ended { reason, error } => {
+                        if let Some(error) = error {
+                            bail!("{provider} startup failed: {error}");
+                        }
+                        bail!("{provider} session ended before startup: {reason:?}");
+                    }
+                }
+            }
+        })
+        .await
+        .map_err(|_| anyhow!("{provider} session startup timed out"))?
+    }
+
+    pub async fn recv(&mut self) -> Result<LiveSessionEvent<E>, broadcast::error::RecvError> {
+        if let Some(event) = self.pending.pop_front() {
+            return Ok(event);
+        }
+        self.incoming.recv().await
     }
 }
 
@@ -178,7 +243,7 @@ impl<P: LiveProtocol> LiveSession<P> {
         }
     }
 
-    async fn wait_for_end(&self) -> Result<()> {
+    pub(crate) async fn wait_for_end(&self) -> Result<()> {
         let mut ended = self.ended.clone();
         loop {
             let outcome = ended.borrow().clone();
@@ -254,8 +319,12 @@ async fn run_actor<P: LiveProtocol>(
             incoming = transport.receive() => match incoming {
                 Ok(Some(message)) => match protocol.decode(message) {
                     Ok(event) => {
+                        let failure = protocol.terminal_error(&event);
                         let acknowledged = protocol.is_close_acknowledgement(&event);
                         let _ = events.send(LiveSessionEvent::Message(event));
+                        if let Some(error) = failure {
+                            break (LiveSessionEndReason::ProtocolFailed, Some(error));
+                        }
                         if acknowledged {
                             break (LiveSessionEndReason::Closed, None);
                         }

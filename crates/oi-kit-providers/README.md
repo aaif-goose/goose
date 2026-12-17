@@ -36,13 +36,17 @@ let mut live = client.websocket(GeminiLiveSessionConfig {
 ```
 
 Clone `live.sender` for microphone input and tool results while reading
-`live.events.recv().await`. Send `GeminiLiveCommand::AppendAudio` with 100 ms
+`live.recv().await`. Send `GeminiLiveCommand::AppendAudio` with 100 ms
 of 16 kHz mono PCM16LE (3200 bytes) at a time. Missing frames become silence,
 **which is billed as active time**. Play `GeminiLiveEvent::Audio` as 24 kHz
 mono PCM16LE with a shallow buffer (~250 ms). Track overlapping transcripts
 by `transcript_id`; interim text is provisional. On `RequiresReconnection`,
 wait for the transport to end and use `client.existing_session(live.interaction_id).connect().await?`.
-Call `live.sender.close().await?` to finish the interaction normally.
+Call `live.close().await?` to stop silence, drain queued microphone frames and
+wait for server completion. All sender clones observe the same shutdown.
+`GEMINI_LIVE_INPUT`, `GEMINI_LIVE_OUTPUT`, `GEMINI_FRAME_MS` and
+`GEMINI_FRAME_BYTES` describe the PCM formats and microphone frame size.
+For custom certificate authorities, use `GeminiLiveClient::with_tls_config`.
 
 ## Declarative providers
 
