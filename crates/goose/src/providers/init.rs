@@ -246,6 +246,15 @@ async fn get_registry() -> &'static RwLock<ProviderRegistry> {
     &REGISTRY
 }
 
+pub(crate) fn maps_all_responses_efforts(provider_name: &str) -> bool {
+    REGISTRY
+        .read()
+        .unwrap()
+        .entries
+        .get(provider_name)
+        .is_some_and(|entry| entry.maps_all_responses_efforts)
+}
+
 pub fn catalog_provider_id(provider_name: &str) -> String {
     if let Some(id) = provider_name.strip_prefix(super::catalog::CATALOG_PROVIDER_PREFIX) {
         return id.to_string();

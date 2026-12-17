@@ -120,6 +120,14 @@ pub fn parse_openai_base_url(raw_url: &str) -> Result<OpenAiBaseUrlParts> {
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OpenAiCompatibility {
+    /// Use Chat Completions with system messages even for OpenAI reasoning models.
+    pub standard_chat: bool,
+    /// The endpoint rejects `max_completion_tokens` and expects `max_tokens`.
+    pub use_max_tokens: bool,
+    /// Streaming tool calls require an explicit `tool_stream` flag.
+    pub tool_stream: bool,
+    /// Send all five effort levels via Responses, mapping `off` to `minimal`.
+    pub map_responses_effort: bool,
     pub thinking_preservation_format: Option<ThinkingPreservationFormat>,
     /// Endpoint aliases, not a list of available models.
     pub aliases: HashMap<String, AliasCapabilities>,
@@ -434,14 +442,17 @@ impl OpenAiProvider {
         payload: &mut serde_json::Value,
         model_config: &ModelConfig,
     ) {
-        if !Self::maps_all_responses_thinking_efforts(&self.name)
+        if !self.compat.map_responses_effort
             || model_config.reasoning == Some(false)
             || self.sets_reasoning_effort(model_config)
         {
             return;
         }
         if let Some(effort) = model_config.thinking_effort() {
-            payload["reasoning"]["effort"] = json!(Self::agent_api_reasoning_effort(effort));
+            payload["reasoning"]["effort"] = match effort {
+                ThinkingEffort::Off => json!("minimal"),
+                other => json!(other.to_string()),
+            };
         }
     }
 
@@ -611,40 +622,6 @@ impl OpenAiProvider {
         Self::is_responses_model(model_name)
     }
 
-    const PROVIDERS_NEEDING_MAX_TOKENS_REMAP: &[&str] = &[
-        "cerebras",
-        "custom_deepseek",
-        "groq",
-        "inception",
-        "kimi",
-        "lmstudio",
-        "mistral",
-        "moonshot",
-        "nearai",
-        "ovhcloud",
-    ];
-
-    const PROVIDERS_NEEDING_STANDARD_CHAT_PARAMS: &[&str] = &["nearai", "pleumrouter"];
-
-    const PROVIDERS_NEEDING_TOOL_STREAM: &[&str] = &["zai_coding_plan"];
-
-    const PROVIDERS_NEEDING_RESPONSES_REASONING_EFFORT_MAPPING: &[&str] = &["perplexity"];
-
-    pub fn maps_all_responses_thinking_efforts(provider_name: &str) -> bool {
-        Self::PROVIDERS_NEEDING_RESPONSES_REASONING_EFFORT_MAPPING.contains(&provider_name)
-    }
-
-    /// The Perplexity Agent API rejects `off`; `minimal` is its lightest level.
-    fn agent_api_reasoning_effort(effort: ThinkingEffort) -> &'static str {
-        match effort {
-            ThinkingEffort::Off => "minimal",
-            ThinkingEffort::Low => "low",
-            ThinkingEffort::Medium => "medium",
-            ThinkingEffort::High => "high",
-            ThinkingEffort::Max => "max",
-        }
-    }
-
     fn declared_model(&self, model_name: &str) -> Option<&ModelInfo> {
         find_declared_model(
             self.custom_models.as_deref().unwrap_or_default(),
@@ -672,19 +649,17 @@ impl OpenAiProvider {
                 obj.remove("temperature");
             }
 
-            if Self::PROVIDERS_NEEDING_TOOL_STREAM.contains(&self.name.as_str())
-                && obj.get("stream") == Some(&json!(true))
-            {
+            if self.compat.tool_stream && obj.get("stream") == Some(&json!(true)) {
                 obj.entry("tool_stream").or_insert(json!(true));
             }
 
-            if Self::PROVIDERS_NEEDING_MAX_TOKENS_REMAP.contains(&self.name.as_str()) {
+            if self.compat.use_max_tokens {
                 if let Some(value) = obj.remove("max_completion_tokens") {
                     obj.entry("max_tokens").or_insert(value);
                 }
             }
 
-            if Self::PROVIDERS_NEEDING_STANDARD_CHAT_PARAMS.contains(&self.name.as_str()) {
+            if self.compat.standard_chat {
                 let model_name = obj.get("model").and_then(|model| model.as_str());
                 if !model_name.is_some_and(Self::is_responses_model) {
                     obj.remove("reasoning_effort");
@@ -708,7 +683,7 @@ impl OpenAiProvider {
     }
 
     fn should_use_responses_api_for_provider(&self, model_name: &str) -> bool {
-        if Self::PROVIDERS_NEEDING_STANDARD_CHAT_PARAMS.contains(&self.name.as_str()) {
+        if self.compat.standard_chat {
             return false;
         }
 
@@ -1264,30 +1239,10 @@ mod tests {
     use serde_json::json;
 
     fn make_provider(name: &str) -> OpenAiProvider {
-        OpenAiProvider {
-            api_client: ApiClient::new_with_tls(
-                "http://localhost".to_string(),
-                AuthMethod::NoAuth,
-                None,
-            )
-            .unwrap(),
-            base_path: "v1/chat/completions".to_string(),
-            organization: None,
-            project: None,
-            custom_headers: None,
-            supports_streaming: true,
-            name: name.to_string(),
-            catalog_provider_id: None,
-            custom_models: None,
-            dynamic_models: None,
-            skip_canonical_filtering: false,
-            preserve_thinking_context: false,
-            session_id_provider: None,
-            reasoning_format: ReasoningFormat::default(),
-            compat: Default::default(),
-            native_openai: false,
-            n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
-        }
+        let client =
+            ApiClient::new_with_tls("http://localhost".to_string(), AuthMethod::NoAuth, None)
+                .unwrap();
+        OpenAiProviderBuilder::new(client).name(name).build()
     }
 
     #[test]
@@ -1307,31 +1262,34 @@ mod tests {
                 Some(json!(false)),
             ),
         ] {
-            let request = make_provider(provider).sanitize_request_for_compat(payload, &model);
+            let provider = if provider == "openai" {
+                make_provider(provider)
+            } else {
+                bundled_provider(provider)
+            };
+            let request = provider.sanitize_request_for_compat(payload, &model);
             assert_eq!(request.get("tool_stream"), expected.as_ref());
         }
     }
 
     #[test]
-    fn sanitize_remaps_max_completion_tokens_for_compat_provider() {
-        let provider = make_provider("mistral");
-        let payload = json!({
-            "model": "mistral-medium-latest",
-            "messages": [],
-            "max_completion_tokens": 16384
-        });
-
-        let result = provider
-            .sanitize_request_for_compat(payload, &ModelConfig::new("mistral-medium-latest"));
-        let obj = result.as_object().unwrap();
-
-        assert!(!obj.contains_key("max_completion_tokens"));
-        assert_eq!(obj.get("max_tokens").unwrap(), &json!(16384));
+    fn only_legacy_chat_endpoints_remap_max_completion_tokens() {
+        for (name, key) in [
+            ("mistral", "max_tokens"),
+            ("groq", "max_completion_tokens"),
+            ("cerebras", "max_completion_tokens"),
+        ] {
+            let result = bundled_provider(name).sanitize_request_for_compat(
+                json!({"max_completion_tokens": 16384}),
+                &ModelConfig::new("model"),
+            );
+            assert_eq!(result, json!({(key): 16384}), "{name}");
+        }
     }
 
     #[test]
     fn sanitize_preserves_existing_max_tokens_for_compat_provider() {
-        let provider = make_provider("mistral");
+        let provider = bundled_provider("mistral");
         let payload = json!({
             "model": "mistral-medium-latest",
             "messages": [],
@@ -1382,7 +1340,7 @@ mod tests {
 
     #[test]
     fn sanitize_no_token_params() {
-        let provider = make_provider("groq");
+        let provider = bundled_provider("groq");
         let payload = json!({
             "model": "llama-3.3-70b-versatile",
             "messages": []
@@ -1397,7 +1355,7 @@ mod tests {
 
     #[test]
     fn sanitize_nearai_reasoning_chat_params() {
-        let provider = make_provider("nearai");
+        let provider = bundled_provider("nearai");
         let payload = json!({
             "model": "Qwen/Qwen3.6-35B-A3B-FP8",
             "messages": [
@@ -1427,7 +1385,7 @@ mod tests {
 
     #[test]
     fn sanitize_nearai_preserves_openai_reasoning_effort() {
-        let provider = make_provider("nearai");
+        let provider = bundled_provider("nearai");
         let payload = json!({
             "model": "openai/gpt-5",
             "messages": [],
@@ -1445,11 +1403,12 @@ mod tests {
     }
 
     #[test]
-    fn nearai_uses_chat_completions_for_openai_reasoning_models() {
-        let provider = make_provider("nearai");
-
-        assert!(!provider.should_use_responses_api_for_provider("openai/gpt-5"));
-        assert!(!provider.should_use_responses_api_for_provider("openai/o3"));
+    fn standard_chat_gateways_keep_openai_reasoning_models_on_chat_completions() {
+        for name in ["nearai", "pleumrouter"] {
+            let provider = bundled_provider(name);
+            assert!(!provider.should_use_responses_api_for_provider("openai/gpt-5"));
+            assert!(!provider.should_use_responses_api_for_provider("openai/o3"));
+        }
     }
 
     #[test]

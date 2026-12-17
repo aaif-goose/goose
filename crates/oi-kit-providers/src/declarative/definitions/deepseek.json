@@ -2,6 +2,7 @@
   "name": "custom_deepseek",
   "catalog_provider_id": "deepseek",
   "engine": "openai",
+  "openai_compat": { "use_max_tokens": true },
   "display_name": "DeepSeek",
   "description": "DeepSeek chat and reasoning models",
   "api_key_env": "DEEPSEEK_API_KEY",

@@ -1,6 +1,7 @@
 {
   "name": "pleumrouter",
   "engine": "openai",
+  "openai_compat": { "standard_chat": true },
   "display_name": "PleumRouter",
   "description": "Korea-region OpenAI-compatible multi-provider LLM gateway — one key for OpenAI, Anthropic, Google, and more.",
   "api_key_env": "PLEUMROUTER_API_KEY",

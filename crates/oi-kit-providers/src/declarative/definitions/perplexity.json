@@ -1,6 +1,7 @@
 {
   "name": "perplexity",
   "engine": "openai",
+  "openai_compat": { "map_responses_effort": true },
   "display_name": "Perplexity",
   "description": "Frontier models via the Perplexity Agent API",
   "api_key_env": "PERPLEXITY_API_KEY",

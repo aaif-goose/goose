@@ -1,6 +1,7 @@
 {
   "name": "ovhcloud",
   "engine": "openai",
+  "openai_compat": { "use_max_tokens": true },
   "display_name": "OVHcloud",
   "description": "OVHcloud AI-Endpoints is a European cloud provider that offers open-source models",
   "api_key_env": "OVHCLOUD_API_KEY",

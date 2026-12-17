@@ -120,6 +120,7 @@ pub(crate) fn provider_managed_model(name: &str) -> Option<String> {
     Some(token.to_owned())
 }
 
+pub(crate) use init::maps_all_responses_efforts;
 pub use init::{
     catalog_provider_id, cleanup_provider, create, create_with_default_model, get_from_registry,
     inventory_identity, providers, refresh_custom_providers,
