@@ -79,7 +79,7 @@ function installFailurePath(): string {
 
 export async function takeInstallFailure(): Promise<string | null> {
   const failurePath = installFailurePath();
-  const reason = await fs.readFile(failurePath, 'utf8').catch((error: NodeJS.ErrnoException) => {
+  const reason = await fs.readFile(failurePath, 'utf8').catch((error: { code: string }) => {
     if (error.code === 'ENOENT') {
       return null;
     }
@@ -97,7 +97,7 @@ export async function isTargetWritable(targetPath: string): Promise<boolean> {
     await fs.access(targetPath, fsConstants.W_OK);
     // fs.access can report access even when a Windows ACL blocks creating an entry.
     const probe = await fs.mkdtemp(path.join(path.dirname(targetPath), '.goose-update-probe-'));
-    await fs.rm(probe, { recursive: true, force: true });
+    await fs.rmdir(probe);
     return true;
   } catch {
     return false;

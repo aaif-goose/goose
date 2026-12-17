@@ -32,7 +32,7 @@ let githubUpdateInfo: {
   latestVersion?: string;
   downloadUrl?: string;
   releaseUrl?: string;
-  downloadPath?: string;
+  downloaded?: DownloadedGithubUpdate;
 } = {};
 
 interface DownloadedGithubUpdate {
@@ -260,11 +260,11 @@ export function registerUpdateIpcHandlers() {
   ipcMain.handle('install-update', async () => {
     try {
       if (isUsingGitHubFallback) {
-        const { latestVersion, downloadPath } = githubUpdateInfo;
-        if (!downloadPath) {
+        const { downloaded } = githubUpdateInfo;
+        if (!downloaded) {
           throw new Error('Update file path not found. Please download the update first.');
         }
-        await installGithubUpdate({ version: latestVersion || 'unknown', downloadPath });
+        await installGithubUpdate(downloaded);
       } else {
         // Use electron-updater's built-in install
         trackUpdateInstallInitiated(
@@ -616,15 +616,19 @@ export function setupAutoUpdater() {
     log.info('Update downloaded:', info);
     trackUpdateDownloadCompleted(true, info.version, 'electron-updater');
     sendStatusToWindow('update-downloaded', info);
+
+    // Show native notification
     const notification = new Notification({
       title: 'Update Ready',
       body: `Version ${info.version} will be installed when you quit Goose. Click to install now.`,
     });
+    notification.show();
+
+    // Optional: Add click handler to install immediately
     notification.on('click', () => {
       trackUpdateInstallInitiated(info.version, 'electron-updater', 'quit_and_install');
       autoUpdater.quitAndInstall(false, true);
     });
-    notification.show();
   });
 }
 
@@ -732,9 +736,10 @@ async function downloadGithubUpdate(downloadUrl: string, version: string) {
 
   trackUpdateDownloadCompleted(true, version, 'github-fallback');
   if (isCurrentUpdate()) {
-    githubUpdateInfo.downloadPath = result.downloadPath;
+    const downloaded = { version, downloadPath: result.downloadPath };
+    githubUpdateInfo.downloaded = downloaded;
     sendStatusToWindow('update-downloaded', { version });
-    showGithubRestartNotification({ version, downloadPath: result.downloadPath });
+    showGithubRestartNotification(downloaded);
   }
   return { success: true, error: null };
 }
