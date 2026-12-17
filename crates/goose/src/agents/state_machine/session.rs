@@ -46,6 +46,14 @@ impl MachineSession for Session {
     fn reported_context_tokens(&self) -> Option<i64> {
         self.usage.total_tokens
     }
+    fn enrich_usage(&self, usage: &mut oi_kit_providers::conversation::token_usage::ProviderUsage) {
+        let (cost, cost_source) = crate::providers::canonical_cost::resolve_usage_cost(
+            self.provider_name.as_deref(),
+            usage,
+        );
+        usage.cost = cost;
+        usage.cost_source = cost_source;
+    }
 }
 
 #[async_trait]
@@ -67,7 +75,7 @@ impl EffectHandler<Session, GooseEffect> for SessionManager {
             effect.ensure_message_ids();
         }
         let compaction = usage::is_compaction(session, effects);
-        usage::enrich(session, effects, compaction);
+        usage::attach_to_messages(effects, compaction);
 
         for effect in effects.iter_mut() {
             match effect {
@@ -136,7 +144,8 @@ impl EffectHandler<Session, GooseEffect> for SessionManager {
                     self.set_extension_value(&session.id, extension_name, version, value.clone())
                         .await?;
                 }
-                GooseEffect::RecordUsage(provider_usage) => {
+                GooseEffect::RecordUsage(provider_usage)
+                | GooseEffect::Conversation(ConversationEffect::RecordUsage(provider_usage)) => {
                     usage::record(self, session, provider_usage, compaction).await?;
                 }
             }
@@ -170,9 +179,6 @@ impl EffectHandler<Session, GooseEffect> for SessionManager {
                         conversation,
                         &effects[index + 1..],
                     )));
-                }
-                GooseEffect::RecordUsage(usage) => {
-                    emit.emit(AgentEvent::Usage(usage.as_ref().clone()))
                 }
                 _ => {}
             }

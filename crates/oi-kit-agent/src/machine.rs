@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
 use crate::command::Command;
+use crate::events::AgentEvent;
 use crate::operation::{
     messages_since_kickoff, ConversationEffect, Emitter, Inference, InferenceInput, MachineEffect,
     Operation, OperationResult, RunStatus, StepResult,
@@ -28,6 +29,12 @@ pub trait MachineSession: MaybeSend + MaybeSync {
     /// host tracks it. Compaction estimates the size itself otherwise.
     fn reported_context_tokens(&self) -> Option<i64> {
         None
+    }
+    /// Hosts may resolve usage costs before events and persistence receive the report.
+    fn enrich_usage(
+        &self,
+        _usage: &mut oi_kit_provider_types::conversation::token_usage::ProviderUsage,
+    ) {
     }
 }
 
@@ -226,6 +233,7 @@ where
         Ok(empty_result(RunStatus::Yielded))
     }
 
+    /// Applies a step's effects, then publishes its usage events.
     pub async fn apply<R>(
         &self,
         runtime: &R,
@@ -236,6 +244,7 @@ where
     where
         R: EffectHandler<S, E>,
     {
+        let usage = emit.take_pending_usage();
         if effects.is_empty() {
             return Ok(());
         }
@@ -251,7 +260,12 @@ where
             }
             effect.ensure_message_ids();
         }
-        runtime.apply_effects(session, effects, emit).await
+        runtime.apply_effects(session, effects, emit).await?;
+        // Usage observers may read the host's persisted totals in response to the event.
+        for usage in usage {
+            emit.emit(AgentEvent::Usage(usage));
+        }
+        Ok(())
     }
 
     pub async fn run<R>(&self, runtime: &R, session_id: &str, emit: &Emitter) -> Result<S>

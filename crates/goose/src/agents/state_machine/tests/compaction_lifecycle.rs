@@ -8,7 +8,7 @@ use super::pipeline::{
     self, test_pipeline,
     MessageKind::{Agent, Error},
 };
-use crate::agents::state_machine;
+use crate::agents::{state_machine, AgentEvent};
 use crate::context_mgmt::{compute_tool_call_cutoff, TOOLCALL_SUMMARIZATION_BATCH_SIZE};
 use crate::conversation::message::{Message, MessageErrorKind};
 use crate::conversation::Conversation;
@@ -54,6 +54,14 @@ async fn proactive_and_manual_compaction_continue_with_replaced_usage() -> Resul
     compacted.assert_emitted("Performing auto-compaction");
     compacted.assert_not_emitted("inband-notes");
     assert_eq!(compacted.history_replacements(), 1);
+    assert_eq!(
+        compacted
+            .events
+            .iter()
+            .filter(|event| matches!(event, AgentEvent::Usage(_)))
+            .count(),
+        2
+    );
     let continuation = api
         .calls()
         .into_iter()
@@ -74,6 +82,14 @@ async fn proactive_and_manual_compaction_continue_with_replaced_usage() -> Resul
     let (replaced, stored) = first_manual.replaced_and_stored_ids();
     assert_eq!(replaced, stored);
     assert_eq!(first_manual.history_replacements(), 1);
+    assert_eq!(
+        first_manual
+            .events
+            .iter()
+            .filter(|event| matches!(event, AgentEvent::Usage(_)))
+            .count(),
+        1
+    );
     assert_eq!(second_manual.history_replacements(), 1);
 
     let commands = second_manual
@@ -264,6 +280,13 @@ async fn an_in_band_request_that_overflows_falls_back_to_a_standalone_summary() 
     api.on("Your context was compacted")
         .reply("continued after the fallback");
     pipeline.run(["fill the context"]).await?;
+    let before = pipeline
+        .session_manager
+        .get_session_usage_totals(&pipeline.session_id)
+        .await?
+        .accumulated_usage
+        .total_tokens
+        .unwrap();
     pipeline
         .set_total_tokens((pipeline.context_limit() as f64 * 0.81) as i64)
         .await;
@@ -273,6 +296,27 @@ async fn an_in_band_request_that_overflows_falls_back_to_a_standalone_summary() 
     assert_eq!(compacted.history_replacements(), 1);
     let calls = api.calls();
     assert_eq!(calls.len(), 4);
+    let usage_events: Vec<_> = compacted
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Usage(usage) => Some(usage),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(usage_events.len(), 2);
+    let added_tokens: i64 = usage_events
+        .iter()
+        .map(|usage| usage.usage.total_tokens.unwrap())
+        .sum();
+    let after = pipeline
+        .session_manager
+        .get_session_usage_totals(&pipeline.session_id)
+        .await?;
+    assert_eq!(
+        after.accumulated_usage.total_tokens,
+        Some(before + added_tokens)
+    );
     assert!(!calls[3].input_contains(WRITE_SUMMARY));
     assert!(!calls[3].input_contains("fill the context"));
     assert!(compacted.emitted_error_kinds().is_empty());

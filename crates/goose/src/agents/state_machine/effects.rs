@@ -54,7 +54,10 @@ impl MachineEffect for GooseEffect {
 
 impl From<ConversationEffect> for GooseEffect {
     fn from(effect: ConversationEffect) -> Self {
-        GooseEffect::Conversation(effect)
+        match effect {
+            ConversationEffect::RecordUsage(usage) => GooseEffect::RecordUsage(usage),
+            effect => GooseEffect::Conversation(effect),
+        }
     }
 }
 
