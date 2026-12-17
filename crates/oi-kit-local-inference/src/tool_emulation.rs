@@ -545,6 +545,12 @@ mod tests {
 
     #[test]
     fn identity_setting_reaches_small_model_prompt() {
+        // A folder that does not exist, so the developer's own prompt overrides are not read.
+        let root = std::env::temp_dir()
+            .join("goose-self-identify-text-no-config")
+            .display()
+            .to_string();
+        let _env = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root.as_str()))]);
         crate::config_resolver::set_string_param_resolver(|key| {
             Ok((key == "GOOSE_SELF_IDENTIFY_TEXT").then(|| "You are Acme Assistant.".to_string()))
         });
