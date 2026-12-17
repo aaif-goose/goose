@@ -43,7 +43,7 @@ where
     Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
 }
 
-fn describe_json_value(value: &Value) -> &'static str {
+pub(super) fn describe_json_value(value: &Value) -> &'static str {
     match value {
         Value::Array(_) => "an array",
         Value::String(_) => "a string",
