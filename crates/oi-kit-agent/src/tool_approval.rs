@@ -25,23 +25,14 @@ pub const DEFAULT_DECLINED_MESSAGE: &str = "The user declined to run this tool."
 #[derive(Debug)]
 pub enum ApprovalDecision {
     Allow,
-    Deny { reason: String },
-    Ask { prompt: Option<String> },
-}
-
-pub struct ApprovalCheck {
-    pub decision: ApprovalDecision,
-    /// Metadata persisted with the confirmation request and passed back with the answer.
-    pub confirmation_metadata: Option<serde_json::Value>,
-}
-
-impl From<ApprovalDecision> for ApprovalCheck {
-    fn from(decision: ApprovalDecision) -> Self {
-        Self {
-            decision,
-            confirmation_metadata: None,
-        }
-    }
+    Deny {
+        reason: String,
+    },
+    Ask {
+        prompt: Option<String>,
+        /// Saved with the confirmation request and returned to `on_confirmation`.
+        metadata: Option<serde_json::Value>,
+    },
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -64,43 +55,14 @@ pub trait ToolApproval<S>: MaybeSend + MaybeSync {
         call.arguments.clone().unwrap_or_default()
     }
 
-    async fn check_with_metadata(
-        &self,
-        session: &S,
-        conversation: &Conversation,
-        requests: &[&ToolRequest],
-    ) -> Result<Vec<ApprovalCheck>>
-    where
-        S: MaybeSync,
-    {
-        Ok(self
-            .check(session, conversation, requests)
-            .await?
-            .into_iter()
-            .map(ApprovalCheck::from)
-            .collect())
-    }
-
     async fn on_confirmation(
         &self,
         _session: &S,
         _request: &ToolRequest,
         _permission: &Permission,
+        _metadata: Option<&serde_json::Value>,
     ) -> Result<()> {
         Ok(())
-    }
-
-    async fn on_confirmation_with_metadata(
-        &self,
-        session: &S,
-        request: &ToolRequest,
-        permission: &Permission,
-        _metadata: Option<&serde_json::Value>,
-    ) -> Result<()>
-    where
-        S: MaybeSync,
-    {
-        self.on_confirmation(session, request, permission).await
     }
 }
 
@@ -149,12 +111,9 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
         permission: &Permission,
         metadata: Option<&serde_json::Value>,
         emit: &Emitter,
-    ) -> Result<OperationResult<E>>
-    where
-        S: MaybeSync,
-    {
+    ) -> Result<OperationResult<E>> {
         self.approval
-            .on_confirmation_with_metadata(session, request, permission, metadata)
+            .on_confirmation(session, request, permission, metadata)
             .await?;
         if matches!(permission, Permission::AllowOnce | Permission::AlwaysAllow) {
             return applied([E::from(seen_message(&[&request.id]))]);
@@ -170,14 +129,11 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
         conversation: &Conversation,
         unchecked: Vec<(&ToolRequest, &CallToolRequestParams)>,
         emit: &Emitter,
-    ) -> Result<OperationResult<E>>
-    where
-        S: MaybeSync,
-    {
+    ) -> Result<OperationResult<E>> {
         let requests: Vec<_> = unchecked.iter().map(|(request, _)| *request).collect();
         let decisions = self
             .approval
-            .check_with_metadata(session, conversation, &requests)
+            .check(session, conversation, &requests)
             .await?;
         ensure!(
             decisions.len() == unchecked.len(),
@@ -190,17 +146,17 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
         let mut tool_responses = Message::user();
         let mut seen = Vec::new();
         for ((request, call), decision) in unchecked.into_iter().zip(decisions) {
-            match decision.decision {
+            match decision {
                 ApprovalDecision::Allow => seen.push(request.id.as_str()),
                 ApprovalDecision::Deny { reason } => {
                     add_error_response(&mut tool_responses, request, &reason)
                 }
-                ApprovalDecision::Ask { prompt } => {
+                ApprovalDecision::Ask { prompt, metadata } => {
                     let arguments =
                         self.approval
                             .confirmation_arguments(session, &request.id, call);
                     let mut confirmation = confirmation_request(request, call, arguments, prompt);
-                    if let Some(metadata) = decision.confirmation_metadata {
+                    if let Some(metadata) = metadata {
                         confirmation.metadata.set_operation_note(
                             APPROVAL_OPERATION,
                             CONFIRMATION_METADATA,

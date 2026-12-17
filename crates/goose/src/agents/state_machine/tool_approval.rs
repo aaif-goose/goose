@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use async_trait::async_trait;
-use oi_kit_agent::tool_approval::{ApprovalCheck, ApprovalDecision, ToolApproval};
+use oi_kit_agent::tool_approval::{ApprovalDecision, ToolApproval};
 use rmcp::model::{CallToolRequestParams, JsonObject};
 
 use crate::agents::tool_execution::DECLINED_RESPONSE;
@@ -48,20 +48,6 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
         conversation: &Conversation,
         requests: &[&ToolRequest],
     ) -> Result<Vec<ApprovalDecision>> {
-        Ok(self
-            .check_with_metadata(session, conversation, requests)
-            .await?
-            .into_iter()
-            .map(|check| check.decision)
-            .collect())
-    }
-
-    async fn check_with_metadata(
-        &self,
-        session: &Session,
-        conversation: &Conversation,
-        requests: &[&ToolRequest],
-    ) -> Result<Vec<ApprovalCheck>> {
         let to_inspect: Vec<ToolRequest> =
             requests.iter().map(|request| (*request).clone()).collect();
         if to_inspect.is_empty() {
@@ -81,10 +67,7 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
             .tool_inspection_manager
             .process_inspection_results_with_permission_inspector(&to_inspect, &inspection_results)
         else {
-            return Ok(requests
-                .iter()
-                .map(|_| ApprovalDecision::Allow.into())
-                .collect());
+            return Ok(requests.iter().map(|_| ApprovalDecision::Allow).collect());
         };
         let denied: HashSet<&str> = check
             .denied
@@ -100,16 +83,13 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
         let mut decisions = Vec::with_capacity(requests.len());
         for request in requests {
             if denied.contains(request.id.as_str()) {
-                decisions.push(
-                    ApprovalDecision::Deny {
-                        reason: DECLINED_RESPONSE.to_string(),
-                    }
-                    .into(),
-                );
+                decisions.push(ApprovalDecision::Deny {
+                    reason: DECLINED_RESPONSE.to_string(),
+                });
                 continue;
             }
             if !needs_approval.contains(request.id.as_str()) {
-                decisions.push(ApprovalDecision::Allow.into());
+                decisions.push(ApprovalDecision::Allow);
                 continue;
             }
             let prompt = inspection_results
@@ -124,34 +104,26 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
                     let tools =
                         ToolSnapshot::for_session(&self.tools, &self.services, &session.id).await?;
                     if let Err(error) = tools.prepare_write_approval(&request.id, call).await {
-                        decisions.push(
-                            ApprovalDecision::Deny {
-                                reason: format!(
-                                    "Cannot verify the write destination for approval: {error}"
-                                ),
-                            }
-                            .into(),
-                        );
+                        decisions.push(ApprovalDecision::Deny {
+                            reason: format!(
+                                "Cannot verify the write destination for approval: {error}"
+                            ),
+                        });
                         continue;
                     }
                 }
             }
-            let confirmation_metadata =
-                get_security_finding_id_from_results(&request.id, &inspection_results).map(
-                    |finding_id| {
-                        tracing::info!(
-                            security.event_type = "approval_request",
-                            security.finding_id = %finding_id,
-                            tool.request_id = %request.id,
-                            "security finding: approval requested"
-                        );
-                        serde_json::json!({ SECURITY_FINDING_ID_KEY: finding_id })
-                    },
-                );
-            decisions.push(ApprovalCheck {
-                decision: ApprovalDecision::Ask { prompt },
-                confirmation_metadata,
-            });
+            let metadata = get_security_finding_id_from_results(&request.id, &inspection_results)
+                .map(|finding_id| {
+                    tracing::info!(
+                        security.event_type = "approval_request",
+                        security.finding_id = %finding_id,
+                        tool.request_id = %request.id,
+                        "security finding: approval requested"
+                    );
+                    serde_json::json!({ SECURITY_FINDING_ID_KEY: finding_id })
+                });
+            decisions.push(ApprovalDecision::Ask { prompt, metadata });
         }
         Ok(decisions)
     }
@@ -176,7 +148,7 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
         arguments
     }
 
-    async fn on_confirmation_with_metadata(
+    async fn on_confirmation(
         &self,
         session: &Session,
         request: &ToolRequest,
