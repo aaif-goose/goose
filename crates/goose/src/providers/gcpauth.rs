@@ -1,8 +1,8 @@
 use async_trait::async_trait;
+#[cfg(all(feature = "aws-lc-rs", not(feature = "native-tls")))]
+use aws_lc_rs::signature::RsaKeyPair;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use ring::rand::SystemRandom;
-use ring::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -116,6 +116,7 @@ struct ServiceAccountCredentials {
     token_uri: String,
 }
 
+#[cfg(all(feature = "aws-lc-rs", not(feature = "native-tls")))]
 fn rsa_key_pair_from_pem(private_key: &str) -> Result<RsaKeyPair, AuthError> {
     let invalid_key =
         |e: &dyn fmt::Display| AuthError::TokenCreation(format!("Invalid private key: {}", e));
@@ -126,6 +127,61 @@ fn rsa_key_pair_from_pem(private_key: &str) -> Result<RsaKeyPair, AuthError> {
         tag => return Err(invalid_key(&format!("unsupported PEM type {}", tag))),
     }
     .map_err(|e| invalid_key(&e))
+}
+
+#[cfg(all(feature = "aws-lc-rs", not(feature = "native-tls")))]
+fn sign_rs256(private_key: &str, message: &[u8]) -> Result<Vec<u8>, AuthError> {
+    use aws_lc_rs::{rand::SystemRandom, signature::RSA_PKCS1_SHA256};
+
+    let key_pair = rsa_key_pair_from_pem(private_key)?;
+    let mut signature = vec![0; key_pair.public_modulus_len()];
+    key_pair
+        .sign(
+            &RSA_PKCS1_SHA256,
+            &SystemRandom::new(),
+            message,
+            &mut signature,
+        )
+        .map_err(|e| AuthError::TokenCreation(format!("Failed to sign JWT: {e}")))?;
+    Ok(signature)
+}
+
+#[cfg(feature = "native-tls")]
+fn sign_rs256(private_key: &str, message: &[u8]) -> Result<Vec<u8>, AuthError> {
+    use openssl::{
+        hash::MessageDigest,
+        pkey::{Id, PKey},
+        rsa::Padding,
+        sign::Signer,
+    };
+
+    let invalid_key =
+        |e: &dyn fmt::Display| AuthError::TokenCreation(format!("Invalid private key: {e}"));
+    let pem = pem::parse(private_key).map_err(|e| invalid_key(&e))?;
+    let key = match pem.tag() {
+        "PRIVATE KEY" => PKey::private_key_from_pkcs8(pem.contents()),
+        "RSA PRIVATE KEY" => PKey::private_key_from_der(pem.contents()),
+        tag => return Err(invalid_key(&format!("unsupported PEM type {tag}"))),
+    }
+    .map_err(|e| invalid_key(&e))?;
+    if key.id() != Id::RSA || !(2048..=8192).contains(&key.bits()) {
+        return Err(invalid_key(&"RS256 requires a 2048–8192 bit RSA key"));
+    }
+
+    let signing_error = |e| AuthError::TokenCreation(format!("Failed to sign JWT: {e}"));
+    let mut signer = Signer::new(MessageDigest::sha256(), &key).map_err(signing_error)?;
+    signer
+        .set_rsa_padding(Padding::PKCS1)
+        .map_err(signing_error)?;
+    signer.update(message).map_err(signing_error)?;
+    signer.sign_to_vec().map_err(signing_error)
+}
+
+#[cfg(not(any(feature = "native-tls", feature = "aws-lc-rs")))]
+fn sign_rs256(_: &str, _: &[u8]) -> Result<Vec<u8>, AuthError> {
+    Err(AuthError::TokenCreation(
+        "Service account signing requires a crypto backend".into(),
+    ))
 }
 
 /// Returns the default OAuth 2.0 token endpoint.
@@ -502,7 +558,6 @@ impl GcpAuth {
             exp: now + 3600, // 1 hours validity
         };
 
-        let key_pair = rsa_key_pair_from_pem(&creds.private_key)?;
         let claims = serde_json::to_vec(&claims)
             .map_err(|e| AuthError::TokenCreation(format!("Failed to create JWT: {}", e)))?;
         let signing_input = format!(
@@ -511,15 +566,7 @@ impl GcpAuth {
             URL_SAFE_NO_PAD.encode(claims)
         );
 
-        let mut signature = vec![0; key_pair.public().modulus_len()];
-        key_pair
-            .sign(
-                &RSA_PKCS1_SHA256,
-                &SystemRandom::new(),
-                signing_input.as_bytes(),
-                &mut signature,
-            )
-            .map_err(|e| AuthError::TokenCreation(format!("Failed to sign JWT: {}", e)))?;
+        let signature = sign_rs256(&creds.private_key, signing_input.as_bytes())?;
 
         Ok(format!(
             "{}.{}",
@@ -649,12 +696,7 @@ impl GcpAuth {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aws_lc_rs::encoding::AsDer;
-    use aws_lc_rs::rsa::{KeyPair, KeySize};
     use mockall::predicate::eq;
-    use pkcs8::der::Decode;
-    use serde_json::Value;
-    use std::sync::LazyLock;
     use wiremock::matchers::{header, method, path};
     // Only import what we need
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -708,20 +750,42 @@ mod tests {
         std::path::absolute(home.as_ref().join(suffix)).unwrap()
     }
 
-    static SERVICE_ACCOUNT_TEST_KEY: LazyLock<String> = LazyLock::new(|| {
-        let key_pair = KeyPair::generate(KeySize::Rsa2048).unwrap();
-        let pkcs8_der = key_pair.as_der().unwrap();
-        let key = pkcs8::PrivateKeyInfoRef::from_der(pkcs8_der.as_ref()).unwrap();
-        pem::encode(&pem::Pem::new(
-            "RSA PRIVATE KEY",
-            key.private_key.as_bytes(),
-        ))
-    });
+    #[cfg(any(feature = "native-tls", feature = "aws-lc-rs"))]
+    static SERVICE_ACCOUNT_TEST_KEY: std::sync::LazyLock<Vec<u8>> =
+        std::sync::LazyLock::new(|| {
+            #[cfg(feature = "native-tls")]
+            {
+                use openssl::{pkey::Id, pkey_ctx::PkeyCtx};
+                let mut ctx = PkeyCtx::new_id(Id::RSA).unwrap();
+                ctx.keygen_init().unwrap();
+                ctx.set_rsa_keygen_bits(2048).unwrap();
+                ctx.keygen().unwrap().private_key_to_pkcs8().unwrap()
+            }
+            #[cfg(not(feature = "native-tls"))]
+            {
+                use aws_lc_rs::{
+                    encoding::AsDer,
+                    rsa::{KeyPair, KeySize},
+                };
+                let key = KeyPair::generate(KeySize::Rsa2048).unwrap();
+                key.as_der().unwrap().as_ref().to_vec()
+            }
+        });
 
     fn mock_service_account() -> ServiceAccountCredentials {
         ServiceAccountCredentials {
             client_email: "test@test.com".to_string(),
-            private_key: SERVICE_ACCOUNT_TEST_KEY.clone(),
+            #[cfg(any(feature = "native-tls", feature = "aws-lc-rs"))]
+            private_key: {
+                use pkcs8::der::Decode;
+                let key = pkcs8::PrivateKeyInfoRef::from_der(&SERVICE_ACCOUNT_TEST_KEY).unwrap();
+                pem::encode(&pem::Pem::new(
+                    "RSA PRIVATE KEY",
+                    key.private_key.as_bytes(),
+                ))
+            },
+            #[cfg(not(any(feature = "native-tls", feature = "aws-lc-rs")))]
+            private_key: String::new(),
             token_uri: "https://oauth2.googleapis.com/token".to_string(),
         }
     }
@@ -840,6 +904,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(feature = "native-tls", feature = "aws-lc-rs"))]
     #[tokio::test]
     async fn test_token_refresh_race_condition() {
         let tokens = MockServer::start().await;
@@ -898,6 +963,33 @@ mod tests {
         }
     }
 
+    #[cfg(not(any(feature = "native-tls", feature = "aws-lc-rs")))]
+    #[test]
+    fn service_account_signing_requires_a_backend() {
+        let err = sign_rs256("", b"test").unwrap_err();
+        assert!(
+            matches!(err, AuthError::TokenCreation(message) if message.contains("crypto backend"))
+        );
+    }
+
+    #[cfg(feature = "native-tls")]
+    #[test]
+    fn rs256_rejects_non_rsa_pkcs8() {
+        use openssl::{nid::Nid, pkey::Id, pkey_ctx::PkeyCtx};
+
+        let mut ctx = PkeyCtx::new_id(Id::EC).unwrap();
+        ctx.keygen_init().unwrap();
+        ctx.set_ec_paramgen_curve_nid(Nid::X9_62_PRIME256V1)
+            .unwrap();
+        let key = ctx.keygen().unwrap();
+        let pem = String::from_utf8(key.private_key_to_pem_pkcs8().unwrap()).unwrap();
+        assert!(matches!(
+            sign_rs256(&pem, b"test"),
+            Err(AuthError::TokenCreation(_))
+        ));
+    }
+
+    #[cfg(any(feature = "native-tls", feature = "aws-lc-rs"))]
     #[tokio::test]
     async fn test_service_account_jwt_creation() {
         let auth = GcpAuth {
@@ -913,6 +1005,7 @@ mod tests {
         assert_jwt_signed_by(&jwt.unwrap(), &creds);
     }
 
+    #[cfg(any(feature = "native-tls", feature = "aws-lc-rs"))]
     #[tokio::test]
     async fn test_service_account_jwt_creation_with_pkcs8_key() {
         let auth = GcpAuth {
@@ -923,7 +1016,10 @@ mod tests {
         };
         let mock = mock_service_account();
         let creds = ServiceAccountCredentials {
-            private_key: pkcs1_to_pkcs8_pem(&mock.private_key),
+            private_key: pem::encode(&pem::Pem::new(
+                "PRIVATE KEY",
+                SERVICE_ACCOUNT_TEST_KEY.as_slice(),
+            )),
             ..mock
         };
 
@@ -931,21 +1027,7 @@ mod tests {
         assert_jwt_signed_by(&jwt, &creds);
     }
 
-    fn pkcs1_to_pkcs8_pem(pkcs1_pem: &str) -> String {
-        use pkcs8::der::{asn1::OctetStringRef, Encode};
-
-        let pkcs1 = pem::parse(pkcs1_pem).unwrap();
-        let algorithm = pkcs8::AlgorithmIdentifierRef {
-            oid: pkcs8::ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.1"),
-            parameters: Some(pkcs8::der::asn1::AnyRef::NULL),
-        };
-        let private_key = OctetStringRef::new(pkcs1.contents()).unwrap();
-        let der = pkcs8::PrivateKeyInfoRef::new(algorithm, private_key)
-            .to_der()
-            .unwrap();
-        pem::encode(&pem::Pem::new("PRIVATE KEY", der))
-    }
-
+    #[cfg(any(feature = "native-tls", feature = "aws-lc-rs"))]
     fn assert_jwt_signed_by(jwt: &str, creds: &ServiceAccountCredentials) {
         let (signing_input, signature) = jwt.rsplit_once('.').unwrap();
         let (header, claims) = signing_input.split_once('.').unwrap();
@@ -955,7 +1037,7 @@ mod tests {
             br#"{"typ":"JWT","alg":"RS256"}"#
         );
 
-        let claims: Value =
+        let claims: serde_json::Value =
             serde_json::from_slice(&URL_SAFE_NO_PAD.decode(claims).unwrap()).unwrap();
         assert_eq!(claims["iss"], creds.client_email);
         assert_eq!(claims["sub"], creds.client_email);
@@ -965,16 +1047,25 @@ mod tests {
             "https://www.googleapis.com/auth/cloud-platform"
         );
 
-        let key_pair = rsa_key_pair_from_pem(&creds.private_key).unwrap();
-        ring::signature::UnparsedPublicKey::new(
-            &ring::signature::RSA_PKCS1_2048_8192_SHA256,
-            key_pair.public().as_ref(),
-        )
-        .verify(
-            signing_input.as_bytes(),
-            &URL_SAFE_NO_PAD.decode(signature).unwrap(),
-        )
-        .expect("JWT signature should verify with the service account public key");
+        let signature = URL_SAFE_NO_PAD.decode(signature).unwrap();
+        #[cfg(feature = "native-tls")]
+        {
+            use openssl::{hash::MessageDigest, pkey::PKey, sign::Verifier};
+            let key = PKey::private_key_from_pkcs8(&SERVICE_ACCOUNT_TEST_KEY).unwrap();
+            let mut verifier = Verifier::new(MessageDigest::sha256(), &key).unwrap();
+            verifier.update(signing_input.as_bytes()).unwrap();
+            assert!(verifier.verify(&signature).unwrap());
+        }
+        #[cfg(not(feature = "native-tls"))]
+        {
+            use aws_lc_rs::signature::{
+                KeyPair as _, UnparsedPublicKey, RSA_PKCS1_2048_8192_SHA256,
+            };
+            let key_pair = rsa_key_pair_from_pem(&creds.private_key).unwrap();
+            UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, key_pair.public_key().as_ref())
+                .verify(signing_input.as_bytes(), &signature)
+                .expect("JWT signature should verify with the service account public key");
+        }
     }
 
     #[tokio::test]

@@ -89,7 +89,7 @@ fn assert_complete_batches(messages: &[Value]) {
 #[test_case("inkling-2-small:cloud", true; "vision model retains the image")]
 #[test_case("gpt-oss:120b:cloud", false; "text-only model omits the image")]
 fn ollama_cloud_tool_images_follow_catalog_vision(model_name: &str, retains_image: bool) {
-    let model = ModelConfig::new(model_name).with_canonical_vision_support("ollama_cloud");
+    let model = ModelConfig::new(model_name).with_canonical_vision_support("ollama-cloud");
     let messages = [calls(&["a"]), response("a", &["YQ=="])];
     let payload = openai::create_request_with_options(
         &model,

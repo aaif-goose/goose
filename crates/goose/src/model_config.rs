@@ -72,32 +72,43 @@ pub fn model_config_from_user_config_with_session_settings(
         .with_inherited_session_settings_from(previous, request_params)
         .with_default_thinking_effort(config.get_goose_thinking_effort());
 
-    Ok(apply_canonical_limits(provider_name, model))
+    Ok(apply_canonical_limits(
+        provider_name,
+        &crate::providers::catalog_provider_id(provider_name),
+        model,
+    ))
 }
 
 pub fn materialize_model_config(provider_name: &str, model: ModelConfig) -> Result<ModelConfig> {
-    let model = materialize_model_config_inner(model, provider_name, true)?;
-    Ok(apply_canonical_limits(provider_name, model))
+    materialize_catalog_model_config(
+        provider_name,
+        &crate::providers::catalog_provider_id(provider_name),
+        model,
+    )
 }
 
-fn apply_canonical_limits(provider_name: &str, model: ModelConfig) -> ModelConfig {
+pub(crate) fn materialize_catalog_model_config(
+    provider_name: &str,
+    catalog_provider_id: &str,
+    model: ModelConfig,
+) -> Result<ModelConfig> {
+    let model = materialize_model_config_inner(model, provider_name, true)?;
+    Ok(apply_canonical_limits(
+        provider_name,
+        catalog_provider_id,
+        model,
+    ))
+}
+
+fn apply_canonical_limits(
+    provider_name: &str,
+    catalog_provider_id: &str,
+    model: ModelConfig,
+) -> ModelConfig {
     if provider_name == oi_kit_providers::azure_foundry::AZURE_FOUNDRY_PROVIDER_NAME {
         model
     } else {
-        // The provider name may have no catalog row of its own, or a different
-        // service's row under the same model name, so the declared catalog
-        // identity sets the output limit first.
-        let catalog_provider_id =
-            crate::config::declarative_providers::load_provider(provider_name)
-                .ok()
-                .and_then(|provider| provider.config.catalog_provider_id);
-        let model = match catalog_provider_id.as_deref() {
-            Some(catalog_provider_id) => model.with_canonical_output_limit(catalog_provider_id),
-            None => model,
-        };
-        model
-            .with_canonical_limits(provider_name)
-            .with_canonical_vision_support(provider_name)
+        model.with_canonical_limits(catalog_provider_id)
     }
 }
 
@@ -428,14 +439,17 @@ mod openrouter_tests {
     #[test_case::test_case("deepseek/deepseek-v4-flash:free"; "free")]
     #[test_case::test_case("deepseek/deepseek-v4-flash:batch"; "batch")]
     fn openrouter_variant_does_not_inherit_base_output_limit(model: &str) {
-        let config = apply_canonical_limits("openrouter", ModelConfig::new(model));
+        let config = apply_canonical_limits("openrouter", "openrouter", ModelConfig::new(model));
         assert_eq!(config.max_tokens, None);
     }
 
     #[test]
     fn openrouter_base_keeps_catalog_output_limit() {
-        let config =
-            apply_canonical_limits("openrouter", ModelConfig::new("deepseek/deepseek-v4-flash"));
+        let config = apply_canonical_limits(
+            "openrouter",
+            "openrouter",
+            ModelConfig::new("deepseek/deepseek-v4-flash"),
+        );
         assert!(config.max_tokens.is_some());
     }
 }
@@ -446,14 +460,22 @@ mod canonical_vision_tests {
 
     #[test]
     fn apply_canonical_limits_resolves_vision_support() {
-        let model = apply_canonical_limits("alibaba-token-plan", ModelConfig::new("qwen3.8-flash"));
+        let model = apply_canonical_limits(
+            "alibaba-token-plan",
+            "alibaba-token-plan",
+            ModelConfig::new("qwen3.8-flash"),
+        );
 
         assert_eq!(model.supports_vision, Some(true));
     }
 
     #[test]
     fn apply_canonical_limits_leaves_unknown_providers_untouched() {
-        let model = apply_canonical_limits("my-custom-provider", ModelConfig::new("some-model"));
+        let model = apply_canonical_limits(
+            "my-custom-provider",
+            "my-custom-provider",
+            ModelConfig::new("some-model"),
+        );
 
         assert_eq!(model.supports_vision, None);
     }
@@ -594,20 +616,14 @@ mod catalog_output_limit_tests {
     // rows differ from the ones the provider name falls back to.
     #[test_case::test_case("perplexity/deepseek-v4-pro-0813", Some(384000); "native row disagrees")]
     #[test_case::test_case("perplexity/nemotron-3.5-super-120b-a12b", Some(131072); "only catalog row")]
-    fn declared_catalog_identity_sets_output_limit_without_reasoning(
-        model: &str,
-        max_tokens: Option<i32>,
-    ) {
+    fn declared_catalog_identity_sets_output_limit(model: &str, max_tokens: Option<i32>) {
         let temp_dir = tempfile::tempdir().unwrap();
         let temp_root = temp_dir.path().display().to_string();
         let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(temp_root.as_str()))]);
-        let reasoning_without_catalog = ModelConfig::new(model)
-            .with_canonical_limits("perplexity")
-            .reasoning;
 
-        let config = apply_canonical_limits("perplexity", ModelConfig::new(model));
+        let config =
+            apply_canonical_limits("perplexity", "perplexity-agent", ModelConfig::new(model));
 
         assert_eq!(config.max_tokens, max_tokens);
-        assert_eq!(config.reasoning, reasoning_without_catalog);
     }
 }

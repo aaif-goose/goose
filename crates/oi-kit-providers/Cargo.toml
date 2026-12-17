@@ -1,6 +1,6 @@
 [package]
 name = "oi-kit-providers"
-version = "0.1.0-alpha.16"
+version = "0.1.0-alpha.17"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -19,6 +19,7 @@ cuda = ["local-inference", "oi-kit-local-inference/cuda"]
 vulkan = ["local-inference", "oi-kit-local-inference/vulkan"]
 mlx = ["local-inference", "oi-kit-local-inference/mlx"]
 rustls-tls = [
+    "dep:rustls",
     "reqwest/rustls",
     "rmcp/reqwest",
 ]
@@ -34,10 +35,10 @@ native-tls = [
 [dependencies]
 anyhow = { workspace = true }
 async-stream = { workspace = true }
-chrono = { workspace = true }
+chrono = { workspace = true, features = ["now"] }
 futures = { workspace = true }
-oi-kit-provider-types = { version = "0.1.0-alpha.16", path = "../oi-kit-provider-types", default-features = false }
-oi-kit-local-inference = { version = "0.1.0-alpha.16", path = "../oi-kit-local-inference", default-features = false, optional = true }
+oi-kit-provider-types = { version = "0.1.0-alpha.17", path = "../oi-kit-provider-types", default-features = false }
+oi-kit-local-inference = { version = "0.1.0-alpha.17", path = "../oi-kit-local-inference", default-features = false, optional = true }
 reqwest = { workspace = true, features = ["json", "stream"] }
 rmcp = { workspace = true, features = ["server", "macros"] }
 serde = { workspace = true }
@@ -56,6 +57,10 @@ pkcs8 = { version = "0.11", default-features = false, features = ["alloc", "std"
 sec1 = { version = "0.8", default-features = false, features = ["der", "std"], optional = true }
 include_dir = { workspace = true }
 reqwest-websocket = { version = "0.6", default-features = false, optional = true }
+zstd = "0.14.3"
+
+[target.'cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))'.dependencies]
+rustls = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
@@ -70,6 +75,7 @@ flate2 = "1.1.9"
 reqwest = { workspace = true, features = ["gzip"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+rustls.workspace = true
 
 [[example]]
 name = "streaming"
@@ -78,3 +84,7 @@ required-features = ["rustls-tls"]
 [[example]]
 name = "openai_live"
 required-features = ["live-websocket", "rustls-tls"]
+
+[build-dependencies]
+serde_json = { workspace = true, features = ["preserve_order", "arbitrary_precision"] }
+zstd = "0.14.3"

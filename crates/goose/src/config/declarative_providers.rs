@@ -239,6 +239,8 @@ pub fn create_custom_provider(
         toolshim: params.toolshim,
         preserves_thinking,
         emit_clear_thinking: false,
+        reasoning_format: Default::default(),
+        featured: false,
         setup: None,
     };
 
@@ -361,6 +363,8 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()> 
             toolshim: params.toolshim,
             preserves_thinking,
             emit_clear_thinking: existing_config.emit_clear_thinking,
+            reasoning_format: existing_config.reasoning_format,
+            featured: existing_config.featured,
             setup: existing_config.setup,
         };
 
@@ -402,6 +406,13 @@ pub fn load_provider(id: &str) -> Result<LoadedProvider> {
         .into_iter()
         .find(|config| config.name == id)
     {
+        return Ok(LoadedProvider {
+            config,
+            is_editable: false,
+        });
+    }
+
+    if let Some(config) = crate::providers::catalog::catalog_provider_definition(id) {
         return Ok(LoadedProvider {
             config,
             is_editable: false,
@@ -569,6 +580,56 @@ pub fn register_declarative_provider(
     }
 }
 
+pub fn register_catalog_provider(
+    registry: &mut crate::providers::provider_registry::ProviderRegistry,
+    config: DeclarativeProviderConfig,
+) {
+    let in_catalog = |config: &DeclarativeProviderConfig| {
+        anyhow::ensure!(
+            !config.base_url.is_empty(),
+            "{}",
+            config.description.as_deref().unwrap_or_default()
+        );
+        Ok(())
+    };
+    let captured = config.clone();
+    let identity_config = config.clone();
+    let api_key_env = config.api_key_env.clone();
+    let identity = move || declarative_inventory_identity(&identity_config);
+    let configured = move || Config::global().get_secret::<String>(&api_key_env).is_ok();
+
+    match config.engine {
+        ProviderEngine::OpenAI => registry
+            .register_with_name_and_inventory_configured::<OpenAiProviderDef, _, _, _>(
+                &config,
+                ProviderType::Catalog,
+                false,
+                move |tls_config| {
+                    in_catalog(&captured)?;
+                    crate::providers::openai_def::from_custom_config(captured.clone(), tls_config)
+                },
+                identity,
+                configured,
+            ),
+        ProviderEngine::Anthropic => registry
+            .register_with_name_and_inventory_configured::<AnthropicProviderDef, _, _, _>(
+                &config,
+                ProviderType::Catalog,
+                false,
+                move |tls_config| {
+                    in_catalog(&captured)?;
+                    crate::providers::anthropic_def::from_custom_config(
+                        captured.clone(),
+                        tls_config,
+                    )
+                },
+                identity,
+                configured,
+            ),
+        ProviderEngine::Ollama => unreachable!("the catalog has no Ollama providers"),
+    }
+}
+
 fn huggingface_declarative_inventory_configured(config: &DeclarativeProviderConfig) -> bool {
     huggingface_declarative_inventory_configured_from_sources(
         config,
@@ -640,6 +701,8 @@ mod tests {
             toolshim: false,
             preserves_thinking: true,
             emit_clear_thinking: false,
+            reasoning_format: Default::default(),
+            featured: false,
             setup: None,
         }
     }
@@ -900,6 +963,130 @@ mod tests {
             "{body}"
         );
         assert!(body.get("include").is_none(), "{body}");
+    }
+
+    async fn bundled_chat_request(
+        provider: &str,
+        api_key_env: &str,
+        model: &str,
+        effort: &str,
+        reasoning_format: oi_kit_providers::base::ReasoningFormat,
+    ) -> serde_json::Value {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": "1", "object": "chat.completion", "created": 0, "model": model,
+                    "choices": [{
+                        "index": 0, "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": "ok"}
+                    }],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+                })),
+            )
+            .mount(&server)
+            .await;
+        let temp_dir = tempfile::tempdir().unwrap();
+        let temp_root = temp_dir.path().display().to_string();
+        let _guard = env_lock::lock_env([
+            ("GOOSE_PATH_ROOT", Some(temp_root.as_str())),
+            ("GOOSE_TEMPERATURE", Some("0.5")),
+            ("GOOSE_THINKING_EFFORT", Some(effort)),
+            (api_key_env, Some("test-key")),
+        ]);
+
+        let mut config = fixed_provider_configs()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.name == provider)
+            .unwrap();
+        config.base_url = server.uri();
+        config.supports_streaming = Some(false);
+        config.reasoning_format = reasoning_format;
+        let mut registry = crate::providers::provider_registry::ProviderRegistry::new(None);
+        register_declarative_provider(&mut registry, config, ProviderType::Declarative);
+        let entry = &registry.entries[provider];
+        let model = entry
+            .normalize_model_config(
+                crate::model_config::model_config_from_user_config(provider, model).unwrap(),
+            )
+            .unwrap();
+        entry
+            .create(vec![])
+            .await
+            .unwrap()
+            .complete(
+                &model,
+                "system",
+                &[crate::conversation::message::Message::user().with_text("hi")],
+                &[],
+            )
+            .await
+            .unwrap();
+
+        server.received_requests().await.unwrap()[0]
+            .body_json()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_providers_that_ask_for_it_get_openai_reasoning_shape_for_other_vendors_models() {
+        use oi_kit_providers::base::ReasoningFormat;
+        const QWEN: &str = "qwen/qwen3.8-27b";
+
+        let plain = bundled_chat_request(
+            "groq",
+            "GROQ_API_KEY",
+            QWEN,
+            "high",
+            ReasoningFormat::Effort,
+        )
+        .await;
+        assert_eq!(plain["messages"][0]["role"], "system", "{plain}");
+        assert_eq!(plain["temperature"], serde_json::json!(0.5), "{plain}");
+        assert_eq!(plain["reasoning_effort"], "high", "{plain}");
+        assert!(plain.get("max_completion_tokens").is_none(), "{plain}");
+
+        let openai = bundled_chat_request(
+            "groq",
+            "GROQ_API_KEY",
+            QWEN,
+            "high",
+            ReasoningFormat::OpenAi,
+        )
+        .await;
+        assert_eq!(openai["messages"][0]["role"], "developer", "{openai}");
+        assert!(openai.get("temperature").is_none(), "{openai}");
+        assert_eq!(openai["reasoning_effort"], "high", "{openai}");
+    }
+
+    #[test_case::test_case("custom_deepseek", "DEEPSEEK_API_KEY", "deepseek-v4-flash", "medium", "high", true; "deepseek has no medium")]
+    #[test_case::test_case("meta", "META_MODEL_API_KEY", "muse-spark-1.1", "off", "minimal", true; "meta cannot switch reasoning off")]
+    #[test_case::test_case("meta", "META_MODEL_API_KEY", "muse-spark-1.1", "max", "xhigh", true; "meta tops out at xhigh")]
+    #[test_case::test_case("moonshot", "MOONSHOT_API_KEY", "kimi-k3", "medium", "high", false; "kimi rejects temperature")]
+    #[tokio::test]
+    async fn catalog_decides_effort_values_and_whether_temperature_is_sent(
+        provider: &str,
+        api_key_env: &str,
+        model: &str,
+        effort: &str,
+        sent_effort: &str,
+        sends_temperature: bool,
+    ) {
+        let body = bundled_chat_request(
+            provider,
+            api_key_env,
+            model,
+            effort,
+            oi_kit_providers::base::ReasoningFormat::Effort,
+        )
+        .await;
+        assert_eq!(body["reasoning_effort"], sent_effort, "{body}");
+        assert_eq!(
+            body.get("temperature").is_some(),
+            sends_temperature,
+            "{body}"
+        );
     }
 
     #[test]

@@ -962,9 +962,13 @@ export type ProviderInventoryEntryDto = {
      */
     available: boolean;
     /**
-     * Provider classification such as `Preferred`, `Builtin`, `Declarative`, or `Custom`.
+     * Where the provider comes from: `Builtin`, `Declarative`, `Custom`, or `Catalog`.
      */
     providerType: string;
+    /**
+     * Whether setup UIs list this provider before the user searches.
+     */
+    featured: boolean;
     /**
      * Whether this provider communicates through ACP.
      */

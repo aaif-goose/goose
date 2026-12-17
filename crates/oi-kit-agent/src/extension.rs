@@ -31,7 +31,7 @@ pub fn name_to_key(name: &str) -> String {
 }
 
 #[derive(Error, Debug)]
-#[error("process quit before initialization: stderr = {stderr}")]
+#[error("MCP stdio handshake failed ({source}), stderr = {stderr}")]
 pub struct ProcessExit {
     stderr: String,
     #[source]
@@ -47,6 +47,10 @@ impl ProcessExit {
             stderr: stderr.into(),
             source,
         }
+    }
+
+    pub(crate) fn initialize_error(&self) -> &ClientInitializeError {
+        &self.source
     }
 }
 
