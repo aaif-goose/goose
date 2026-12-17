@@ -238,9 +238,9 @@ impl<'a> IntoIterator for &'a Conversation {
 pub fn fix_conversation(conversation: Conversation) -> (Conversation, Vec<String>) {
     let all_messages = conversation.messages();
 
-    // Create a shadow map: track each message as either Visible or NonVisible with its index
+    // Create a shadow map: track each message as either Visible or NonVisible
     enum MessageSlot {
-        Visible(usize),      // Index into agent_visible_messages
+        Visible,             // Replaced in order by fixed agent-visible messages
         NonVisible(Message), // Non-visible messages pass through unchanged
     }
 
@@ -249,9 +249,8 @@ pub fn fix_conversation(conversation: Conversation) -> (Conversation, Vec<String
         .iter()
         .map(|msg| {
             if msg.metadata.agent_visible {
-                let idx = agent_visible_messages.len();
                 agent_visible_messages.push(msg.clone());
-                MessageSlot::Visible(idx)
+                MessageSlot::Visible
             } else {
                 MessageSlot::NonVisible(msg.clone())
             }
@@ -260,15 +259,19 @@ pub fn fix_conversation(conversation: Conversation) -> (Conversation, Vec<String
 
     // Fix only the agent-visible messages
     let (fixed_visible, issues) = fix_messages(agent_visible_messages);
+    let mut fixed_visible = fixed_visible.into_iter();
 
     // Reconstruct using shadow map: replace Visible slots with fixed messages
-    let final_messages: Vec<Message> = shadow_map
+    let mut final_messages: Vec<Message> = shadow_map
         .into_iter()
         .filter_map(|slot| match slot {
-            MessageSlot::Visible(idx) => fixed_visible.get(idx).cloned(),
+            MessageSlot::Visible => fixed_visible.next(),
             MessageSlot::NonVisible(msg) => Some(msg),
         })
         .collect();
+
+    // Append any newly synthesized visible messages (e.g., placeholder from populate_if_empty)
+    final_messages.extend(fixed_visible);
 
     (Conversation::new_unvalidated(final_messages), issues)
 }
@@ -1482,6 +1485,42 @@ mod tests {
 
         assert_eq!(visible.len(), 1);
         assert_eq!(visible[0], "Hello");
+    }
+
+    #[test]
+    fn test_fix_conversation_empty_conversation_keeps_placeholder() {
+        let (fixed, issues) = run_verify(Vec::new());
+
+        assert_eq!(issues, vec!["Added placeholder user message to empty conversation"]);
+        assert_eq!(fixed.len(), 1);
+        assert_eq!(fixed[0].role, Role::User);
+        assert!(fixed[0].metadata.agent_visible);
+        assert_eq!(fixed[0].as_concat_text(), "Hello");
+    }
+
+    #[test]
+    fn test_shadow_map_no_initial_visible_messages_keeps_placeholder() {
+        let mut msg1_non_vis = Message::user().with_text("Non-visible note 1");
+        msg1_non_vis.metadata.agent_visible = false;
+
+        let mut msg2_non_vis = Message::user().with_text("Non-visible note 2");
+        msg2_non_vis.metadata.agent_visible = false;
+
+        let (fixed, issues) = run_verify(vec![msg1_non_vis, msg2_non_vis]);
+
+        assert_eq!(issues, vec!["Added placeholder user message to empty conversation"]);
+
+        let non_visible: Vec<String> = fixed
+            .iter()
+            .filter(|m| !m.metadata.agent_visible)
+            .map(|m| m.as_concat_text())
+            .collect();
+        assert_eq!(non_visible, vec!["Non-visible note 1", "Non-visible note 2"]);
+
+        let visible: Vec<&Message> = fixed.iter().filter(|m| m.metadata.agent_visible).collect();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].role, Role::User);
+        assert_eq!(visible[0].as_concat_text(), "Hello");
     }
 
     #[test]
