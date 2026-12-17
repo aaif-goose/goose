@@ -3,12 +3,14 @@ use async_trait::async_trait;
 use futures::Stream;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Mutex;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::command::Command;
 use crate::events::AgentEvent;
 use oi_kit_provider_types::conversation::message::{Message, MessageContent, MessageErrorKind};
+use oi_kit_provider_types::conversation::token_usage::ProviderUsage;
 use oi_kit_provider_types::conversation::{effective_role, Conversation, EffectiveRole};
 use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
 use rmcp::model::Tool;
@@ -232,10 +234,16 @@ pub trait MachineEffect {
     fn tool_results_mut(&mut self) -> Option<&mut Message> {
         None
     }
+
+    /// Exposes a usage effect from a custom inference implementation.
+    fn provider_usage_mut(&mut self) -> Option<&mut ProviderUsage> {
+        None
+    }
 }
 
 pub enum ConversationEffect {
     AppendMessage(Message),
+    RecordUsage(Box<ProviderUsage>),
     ReplaceConversation(Conversation),
     PatchToolRequestMeta {
         tool_call_id: String,
@@ -273,6 +281,13 @@ impl MachineEffect for ConversationEffect {
     fn tool_results_mut(&mut self) -> Option<&mut Message> {
         ConversationEffect::tool_results_mut(self)
     }
+
+    fn provider_usage_mut(&mut self) -> Option<&mut ProviderUsage> {
+        match self {
+            Self::RecordUsage(usage) => Some(usage),
+            _ => None,
+        }
+    }
 }
 
 impl ConversationEffect {
@@ -303,15 +318,28 @@ impl From<Conversation> for ConversationEffect {
 pub struct Emitter {
     tx: mpsc::UnboundedSender<AgentEvent>,
     cancel: CancellationToken,
+    pending_usage: Mutex<Vec<Option<ProviderUsage>>>,
 }
 
 impl Emitter {
     pub fn new(tx: mpsc::UnboundedSender<AgentEvent>, cancel: CancellationToken) -> Self {
-        Self { tx, cancel }
+        Self {
+            tx,
+            cancel,
+            pending_usage: Mutex::new(Vec::new()),
+        }
     }
 
     pub fn emit(&self, event: AgentEvent) {
         let _ = self.tx.send(event);
+    }
+
+    pub(crate) fn queue_usage(&self, usage: Option<ProviderUsage>) {
+        self.pending_usage.lock().unwrap().push(usage);
+    }
+
+    pub(crate) fn take_pending_usage(&self) -> Vec<Option<ProviderUsage>> {
+        std::mem::take(&mut *self.pending_usage.lock().unwrap())
     }
 
     pub fn message(&self, message: Message) -> Message {

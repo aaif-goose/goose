@@ -4,7 +4,6 @@ use oi_kit_providers::conversation::token_usage::{ProviderUsage, Usage as TokenU
 use crate::agents::state_machine::{ConversationEffect, GooseEffect};
 use crate::conversation::message::MessageUsage;
 use crate::conversation::Conversation;
-use crate::providers::canonical_cost::resolve_usage_cost;
 use crate::session::{Session, SessionManager};
 
 fn attach_to_last_assistant(effects: &mut [GooseEffect], usage: &ProviderUsage) {
@@ -31,23 +30,16 @@ pub(super) fn is_compaction(session: &Session, effects: &[GooseEffect]) -> bool 
             .is_some_and(oi_kit_agent::compaction::awaits_compaction_reply)
 }
 
-pub(super) fn enrich(session: &Session, effects: &mut [GooseEffect], compaction: bool) {
+pub(super) fn attach_to_messages(effects: &mut [GooseEffect], compaction: bool) {
+    if compaction {
+        return;
+    }
     for index in 0..effects.len() {
         let GooseEffect::RecordUsage(usage) = &effects[index] else {
             continue;
         };
-        let (cost, cost_source) = resolve_usage_cost(session.provider_name.as_deref(), usage);
-
-        let mut enriched = usage.clone();
-        enriched.cost = cost;
-        enriched.cost_source = cost_source;
-
-        if !compaction {
-            attach_to_last_assistant(effects, &enriched);
-        }
-        if let GooseEffect::RecordUsage(usage) = &mut effects[index] {
-            *usage = enriched;
-        }
+        let usage = usage.clone();
+        attach_to_last_assistant(effects, &usage);
     }
 }
 
