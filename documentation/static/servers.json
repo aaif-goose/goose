@@ -534,6 +534,18 @@
     "environmentVariables": []
   },
   {
+    "id": "openclips",
+    "name": "OpenClips.ai",
+    "description": "Multi-model AI video, image, audio, and ad generation over hosted OAuth MCP with upfront Credit quotes",
+    "type": "streamable-http",
+    "url": "https://mcp.openclips.ai",
+    "link": "https://openclips.ai/mcp/",
+    "installation_notes": "Hosted Streamable HTTP extension using standard MCP OAuth 2.1 (no API key required). Free to try with ⚡30 Credits on signup.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": []
+  },
+  {
     "id": "pdf_read",
     "name": "PDF Reader",
     "description": "Read large and complex PDF documents",
