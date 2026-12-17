@@ -357,9 +357,7 @@ impl CompactionOperation {
                     effects,
                     emit,
                 )?;
-                if let Some(usage) = reported_usage {
-                    emit.queue_usage(usage);
-                }
+                emit.queue_usage(reported_usage);
                 Ok(result)
             }
             Err(error) => {

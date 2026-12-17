@@ -427,7 +427,7 @@ impl<'a, S: MaybeSync, E: InferenceEffect> InferenceRunner<'a, S, E> {
             .collect();
         for mut usage in output.usage {
             session.enrich_usage(&mut usage);
-            emit.queue_usage(usage.clone());
+            emit.queue_usage(Some(usage.clone()));
             effects.push(E::record_usage(usage));
         }
         effects.extend(output.accumulator.into_iter().map(E::from));

@@ -244,7 +244,7 @@ where
     where
         R: EffectHandler<S, E>,
     {
-        let usage = emit.take_pending_usage();
+        let mut usage = emit.take_pending_usage();
         if effects.is_empty() {
             return Ok(());
         }
@@ -260,9 +260,20 @@ where
             }
             effect.ensure_message_ids();
         }
+        // Custom inference steps may return usage effects without using the built-in runner.
+        // An explicit None queued by standalone compaction suppresses estimated-only events.
+        if usage.is_empty() {
+            for report in effects
+                .iter_mut()
+                .filter_map(MachineEffect::provider_usage_mut)
+            {
+                session.enrich_usage(report);
+                usage.push(Some(report.clone()));
+            }
+        }
         runtime.apply_effects(session, effects, emit).await?;
         // Usage observers may read the host's persisted totals in response to the event.
-        for usage in usage {
+        for usage in usage.into_iter().flatten() {
             emit.emit(AgentEvent::Usage(usage));
         }
         Ok(())

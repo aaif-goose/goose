@@ -44,6 +44,14 @@ impl MachineEffect for GooseEffect {
         }
     }
 
+    fn provider_usage_mut(&mut self) -> Option<&mut ProviderUsage> {
+        match self {
+            Self::RecordUsage(usage) => Some(usage),
+            Self::Conversation(effect) => effect.provider_usage_mut(),
+            _ => None,
+        }
+    }
+
     fn tool_results_mut(&mut self) -> Option<&mut Message> {
         match self {
             GooseEffect::Conversation(effect) => effect.tool_results_mut(),

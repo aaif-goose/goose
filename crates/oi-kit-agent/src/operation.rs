@@ -234,6 +234,11 @@ pub trait MachineEffect {
     fn tool_results_mut(&mut self) -> Option<&mut Message> {
         None
     }
+
+    /// Exposes a usage effect from a custom inference implementation.
+    fn provider_usage_mut(&mut self) -> Option<&mut ProviderUsage> {
+        None
+    }
 }
 
 pub enum ConversationEffect {
@@ -276,6 +281,13 @@ impl MachineEffect for ConversationEffect {
     fn tool_results_mut(&mut self) -> Option<&mut Message> {
         ConversationEffect::tool_results_mut(self)
     }
+
+    fn provider_usage_mut(&mut self) -> Option<&mut ProviderUsage> {
+        match self {
+            Self::RecordUsage(usage) => Some(usage),
+            _ => None,
+        }
+    }
 }
 
 impl ConversationEffect {
@@ -306,7 +318,7 @@ impl From<Conversation> for ConversationEffect {
 pub struct Emitter {
     tx: mpsc::UnboundedSender<AgentEvent>,
     cancel: CancellationToken,
-    pending_usage: Mutex<Vec<ProviderUsage>>,
+    pending_usage: Mutex<Vec<Option<ProviderUsage>>>,
 }
 
 impl Emitter {
@@ -322,11 +334,11 @@ impl Emitter {
         let _ = self.tx.send(event);
     }
 
-    pub(crate) fn queue_usage(&self, usage: ProviderUsage) {
+    pub(crate) fn queue_usage(&self, usage: Option<ProviderUsage>) {
         self.pending_usage.lock().unwrap().push(usage);
     }
 
-    pub(crate) fn take_pending_usage(&self) -> Vec<ProviderUsage> {
+    pub(crate) fn take_pending_usage(&self) -> Vec<Option<ProviderUsage>> {
         std::mem::take(&mut *self.pending_usage.lock().unwrap())
     }
 
