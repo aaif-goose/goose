@@ -71,6 +71,22 @@ impl From<keyring::Error> for ConfigError {
     }
 }
 
+/// A config file that exists but can't be read or parsed. Reads skip it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadableFile {
+    pub path: PathBuf,
+    /// `None` when the file couldn't even be read.
+    content: Option<String>,
+}
+
+impl UnreadableFile {
+    pub fn mentions(&self, text: &str) -> bool {
+        self.content
+            .as_deref()
+            .is_some_and(|content| content.contains(text))
+    }
+}
+
 /// Configuration management for goose.
 ///
 /// This module provides a flexible configuration system that supports:
@@ -198,9 +214,16 @@ fn system_config_path() -> PathBuf {
     }
 }
 
+/// Relative entries are fixed against the directory goose starts in: the CLI changes into a
+/// resumed session's directory later, and a file read from there instead would be a different
+/// file, or none.
 fn additional_config_paths_from_env() -> Vec<PathBuf> {
     env::var_os("GOOSE_ADDITIONAL_CONFIG_FILES")
-        .map(|value| env::split_paths(&value).collect())
+        .map(|value| {
+            env::split_paths(&value)
+                .map(|path| std::path::absolute(&path).unwrap_or(path))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -540,6 +563,32 @@ impl Config {
         self.config_paths.iter().any(|p| p.exists())
     }
 
+    /// Every file this config reads, lowest precedence first.
+    pub fn config_paths(&self) -> &[PathBuf] {
+        &self.config_paths
+    }
+
+    /// Config files that exist but can't be read or parsed, which every read skips. Reads the
+    /// files again to find them.
+    pub fn unreadable_files(&self) -> Vec<UnreadableFile> {
+        self.read_layers().1
+    }
+
+    /// `get_param` for a setting that must not fall back silently, with the files the same read
+    /// skipped. An environment value takes precedence over every file, as in `get_param`.
+    pub fn get_param_reporting_unreadable<T: for<'de> Deserialize<'de>>(
+        &self,
+        key: &str,
+    ) -> (Result<T, ConfigError>, Vec<UnreadableFile>) {
+        if let Ok(val) = env::var(key.to_uppercase()) {
+            let value = Self::parse_env_value(&val)
+                .and_then(|value| serde_json::from_value(value).map_err(Into::into));
+            return (value, Vec::new());
+        }
+        let (values, unreadable) = self.read_layers();
+        (Self::param_from(&values, key), unreadable)
+    }
+
     pub fn clear(&self) -> Result<(), ConfigError> {
         let _guard = self.guard.lock().unwrap();
         let _config_lock = Self::lock_config_path(self.write_path())?;
@@ -576,29 +625,57 @@ impl Config {
     }
 
     fn load(&self) -> Result<Mapping, ConfigError> {
+        Ok(self.read_layers().0)
+    }
+
+    /// Merges every config file it can read and parse, and returns the others.
+    fn read_layers(&self) -> (Mapping, Vec<UnreadableFile>) {
         let mut merged = Mapping::new();
+        let mut unreadable = Vec::new();
 
         for path in &self.config_paths {
             if !path.exists() {
                 continue;
             }
-            match std::fs::read_to_string(path)
-                .map_err(ConfigError::from)
-                .and_then(|content| parse_yaml_content(&content))
-            {
+            let content = match std::fs::read(path).map(String::from_utf8) {
+                Ok(Ok(content)) => content,
+                // Not UTF-8: skipped like any file that doesn't parse, but its text is kept so
+                // a key it names is still found.
+                Ok(Err(e)) => {
+                    tracing::warn!("Failed to load config {:?}: {}. Skipping.", path, e);
+                    unreadable.push(UnreadableFile {
+                        path: path.clone(),
+                        content: Some(String::from_utf8_lossy(e.as_bytes()).into_owned()),
+                    });
+                    continue;
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to load config {:?}: {}. Skipping.", path, e);
+                    unreadable.push(UnreadableFile {
+                        path: path.clone(),
+                        content: None,
+                    });
+                    continue;
+                }
+            };
+            match parse_yaml_content(&content) {
                 Ok(layer) => {
                     tracing::debug!("Loading config from: {:?}", path);
                     merge_config_values(&mut merged, layer);
                 }
                 Err(e) => {
                     tracing::warn!("Failed to load config {:?}: {}. Skipping.", path, e);
+                    unreadable.push(UnreadableFile {
+                        path: path.clone(),
+                        content: Some(content),
+                    });
                 }
             }
         }
 
         crate::config::migrations::run_read_migrations(&mut merged);
 
-        Ok(merged)
+        (merged, unreadable)
     }
 
     fn load_strict(&self) -> Result<Mapping, ConfigError> {
@@ -864,7 +941,13 @@ impl Config {
             return Ok(serde_json::from_value(value)?);
         }
 
-        let values = self.load()?;
+        Self::param_from(&self.load()?, key)
+    }
+
+    fn param_from<T: for<'de> Deserialize<'de>>(
+        values: &Mapping,
+        key: &str,
+    ) -> Result<T, ConfigError> {
         let value = values
             .get(key)
             .ok_or_else(|| ConfigError::NotFound(key.to_string()))?;
@@ -2146,6 +2229,63 @@ mod tests {
         assert!(reloaded.contains_key("recovery_key"));
 
         Ok(())
+    }
+
+    #[test]
+    fn unreadable_files_lists_only_the_files_reads_skip() -> Result<(), ConfigError> {
+        let dir = TempDir::new().unwrap();
+        let [missing, good, bad, binary, secrets] =
+            ["missing", "good", "bad", "binary", "secrets"].map(|name| dir.path().join(name));
+        std::fs::write(&good, "unreadable_files_test_key: value\n")?;
+        std::fs::write(&bad, "invalid: yaml: content: [unclosed")?;
+        std::fs::write(&binary, b"\xff\xfe")?;
+        let config = Config::new_with_config_paths(
+            vec![missing, good, bad.clone(), binary.clone()],
+            &secrets,
+        )?;
+
+        let (value, unreadable) =
+            config.get_param_reporting_unreadable::<String>("unreadable_files_test_key");
+        assert_eq!(value?, "value");
+        let paths =
+            |files: Vec<UnreadableFile>| files.into_iter().map(|f| f.path).collect::<Vec<_>>();
+        assert_eq!(paths(unreadable.clone()), vec![bad.clone(), binary.clone()]);
+        assert!(unreadable[0].mentions("[unclosed"));
+        assert!(!unreadable[1].mentions("unreadable_files_test_key"));
+        assert_eq!(paths(config.unreadable_files()), vec![bad, binary]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_still_says_which_keys_it_names() -> Result<(), ConfigError> {
+        let dir = TempDir::new().unwrap();
+        let [file, secrets] = ["config.yaml", "secrets"].map(|name| dir.path().join(name));
+        std::fs::write(&file, b"not_utf8_test_key: [\"x\"]\n# caf\xe9\n")?;
+        let config = Config::new_with_config_paths(vec![file.clone()], &secrets)?;
+
+        let (value, unreadable) =
+            config.get_param_reporting_unreadable::<Vec<String>>("not_utf8_test_key");
+        assert!(value.is_err(), "a file that doesn't decode is skipped");
+        assert_eq!(unreadable.len(), 1);
+        assert_eq!(unreadable[0].path, file);
+        assert!(unreadable[0].mentions("not_utf8_test_key"));
+        Ok(())
+    }
+
+    #[test]
+    #[serial]
+    fn relative_additional_config_files_are_fixed_at_startup() {
+        let _guard = env_lock::lock_env([(
+            "GOOSE_ADDITIONAL_CONFIG_FILES",
+            Some("relative-policy.yaml"),
+        )]);
+        let expected = env::current_dir().unwrap().join("relative-policy.yaml");
+        let config = Config::default();
+        assert!(
+            config.config_paths().contains(&expected),
+            "{:?}",
+            config.config_paths()
+        );
     }
 
     #[test]
