@@ -19,10 +19,7 @@ export function appendToWindowsPath(currentPath: string, dir: string): string {
  */
 export async function ensureWinShims({ isPackaged }: { isPackaged: boolean }): Promise<void> {
   if (process.platform !== 'win32') return;
-  if (!isPackaged) {
-    log.info('Skipping Windows shims in an unpackaged build');
-    return;
-  }
+  if (!isPackaged) return;
 
   const srcDir = path.join(process.resourcesPath, 'bin'); // existing dir
   const tgtDir = path.join(
