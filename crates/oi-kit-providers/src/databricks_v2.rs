@@ -1697,6 +1697,32 @@ mod tests {
                 "required": ["mode"]
             }) ; "draft-07 ref ignores its siblings"
         )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {"v": {"type": ["string", "integer"], "anyOf": [{"type": "string"}, {"type": "boolean"}]}},
+                "required": ["v"]
+            }),
+            json!({
+                "type": "object",
+                "properties": {"v": {"anyOf": [{"type": "string"}]}},
+                "required": ["v"]
+            }) ; "type list beside an anyOf"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {
+                    "mode": {"$schema": "http://json-schema.org/draft-04/schema#", "type": "string", "const": "safe"}
+                },
+                "required": ["mode"]
+            }),
+            json!({
+                "type": "object",
+                "properties": {"mode": {"type": "string"}},
+                "required": ["mode"]
+            }) ; "draft-04 resource ignores const"
+        )]
         #[tokio::test]
         async fn gemini_tool_schemas_keep_their_parameters(schema: Value, expected: Value) {
             let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";

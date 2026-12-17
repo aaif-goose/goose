@@ -7,10 +7,12 @@
 //! `$ref`s (with their sibling keywords' constraints, except under drafts 04 to
 //! 07, where those are ignored), merges `allOf`, turns `oneOf` into `anyOf`, a
 //! string `const` into a one-value `enum` (from draft-06 on), and type lists
-//! into `nullable`/`anyOf`. A schema it can't express (a missing, non-local or
-//! recursive `$ref`, one inside an embedded schema resource, one past the
-//! limits, or `allOf` entries or `$ref` siblings that conflict) is an error
-//! naming the tool, so the request fails before it is sent.
+//! into `nullable`/`anyOf` (or, next to an `anyOf`, into the branches they
+//! allow). Each embedded schema resource follows its own `$schema`. A schema it
+//! can't express (a missing, non-local or recursive `$ref`, one inside an
+//! embedded schema resource, one past the limits, or `allOf` entries, `$ref`
+//! siblings or a type list and an `anyOf` that conflict) is an error naming the
+//! tool, so the request fails before it is sent.
 
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Map, Value};
@@ -68,22 +70,38 @@ const SCHEMA_MAPS: [&str; 5] = [
     "dependentSchemas",
 ];
 
+/// What a schema's `$schema` dialect changes in the rewrite.
+#[derive(Clone, Copy, Default)]
+struct Dialect {
+    /// Before 2019-09 a `$ref` replaces its siblings.
+    legacy_refs: bool,
+    /// `const` arrived in draft-06.
+    no_const: bool,
+}
+
+impl Dialect {
+    /// The dialect a schema declares, if it declares one.
+    fn of(schema: &Value) -> Option<Self> {
+        let uri = schema.get("$schema")?.as_str()?;
+        Some(Self {
+            legacy_refs: uri.contains("draft-0"),
+            no_const: ["draft-00", "draft-01", "draft-02", "draft-03", "draft-04"]
+                .iter()
+                .any(|old| uri.contains(old)),
+        })
+    }
+}
+
 /// Rewrites one tool's parameter schema for Gemini.
 pub fn sanitize(schema: &Value) -> Result<Value> {
     reject_embedded_refs(schema, false, true)?;
-    let dialect = schema
-        .get("$schema")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let dialect = Dialect::of(schema).unwrap_or_default();
     Cleaner {
         root: schema,
+        root_dialect: dialect,
+        dialect,
         stack: Vec::new(),
         nodes: 0,
-        // Before 2019-09 a `$ref` replaces its siblings, and `const` arrived in draft-06.
-        legacy_refs: dialect.contains("draft-0"),
-        no_const: ["draft-00", "draft-01", "draft-02", "draft-03", "draft-04"]
-            .iter()
-            .any(|old| dialect.contains(old)),
     }
     .clean(schema)
 }
@@ -304,12 +322,65 @@ fn split_type_list(object: &Map<String, Value>) -> Option<Value> {
     Some(Value::Object(parent))
 }
 
+/// Keeps what a type list allows of the cleaned `anyOf` branches beside it,
+/// since both must hold: a branch of a listed type stays (`number` narrows to a
+/// listed `integer`), an untyped branch splits into one per listed type, and
+/// `null` stays only when listed.
+fn restrict_to_types(options: Vec<Value>, types: &[Value]) -> Result<Vec<Value>> {
+    let listed = |kind: &str| types.iter().any(|listed| listed.as_str() == Some(kind));
+    let mut kept = Vec::new();
+    for option in options {
+        let Value::Object(mut option) = option else {
+            continue;
+        };
+        if !listed("null") {
+            option.remove("nullable");
+        }
+        match option.get("type").and_then(Value::as_str) {
+            Some("number") if !listed("number") && listed("integer") => {
+                option.insert("type".to_string(), Value::String("integer".to_string()));
+            }
+            Some("integer") if listed("number") => {}
+            Some(kind) if listed(kind) => {}
+            Some(_) => continue,
+            None if option.contains_key("anyOf") => {
+                bail!("a type list next to an anyOf with an untyped nested anyOf can't be expressed in Gemini tool schemas")
+            }
+            None => {
+                // Gemini enums hold strings only, so an enum keeps a branch to strings.
+                let enum_only = option.contains_key("enum");
+                for kind in types.iter().filter_map(Value::as_str) {
+                    if kind == "null" || (enum_only && kind != "string") {
+                        continue;
+                    }
+                    let mut branch = option.clone();
+                    branch.insert("type".to_string(), Value::String(kind.to_string()));
+                    if kind == "array" && !branch.contains_key("items") {
+                        branch.insert("items".to_string(), Value::Object(Map::new()));
+                    }
+                    if listed("null") {
+                        branch.insert("nullable".to_string(), Value::Bool(true));
+                    }
+                    kept.push(Value::Object(branch));
+                }
+                continue;
+            }
+        }
+        kept.push(Value::Object(option));
+    }
+    if kept.is_empty() {
+        bail!("\"type\" and \"anyOf\" share no type, which Gemini tool schemas can't express");
+    }
+    Ok(kept)
+}
+
 struct Cleaner<'a> {
     root: &'a Value,
+    root_dialect: Dialect,
+    /// The dialect of the schema resource being cleaned.
+    dialect: Dialect,
     stack: Vec<String>,
     nodes: usize,
-    legacy_refs: bool,
-    no_const: bool,
 }
 
 impl<'a> Cleaner<'a> {
@@ -323,6 +394,31 @@ impl<'a> Cleaner<'a> {
             .ok_or_else(|| anyhow!("$ref \"{reference}\" doesn't resolve in the schema"))
     }
 
+    /// The dialect in force at a `$ref`'s target: the last `$schema` declared on
+    /// the way down from the root, not counting the target's own (`clean` reads that).
+    fn dialect_at(&self, pointer: &str) -> Dialect {
+        let mut dialect = self.root_dialect;
+        let mut node = self.root;
+        let tokens: Vec<String> = pointer
+            .split('/')
+            .skip(1)
+            .map(|token| token.replace("~1", "/").replace("~0", "~"))
+            .collect();
+        for token in tokens.iter().take(tokens.len().saturating_sub(1)) {
+            let next = match node {
+                Value::Object(object) => object.get(token),
+                Value::Array(items) => token.parse::<usize>().ok().and_then(|at| items.get(at)),
+                _ => None,
+            };
+            let Some(next) = next else {
+                break;
+            };
+            node = next;
+            dialect = Dialect::of(node).unwrap_or(dialect);
+        }
+        dialect
+    }
+
     fn inline(&mut self, reference: &str) -> Result<Value> {
         let (pointer, target) = self.resolve(reference)?;
         if self.stack.contains(&pointer) {
@@ -331,9 +427,12 @@ impl<'a> Cleaner<'a> {
         if self.stack.len() >= MAX_REF_DEPTH {
             bail!("$ref \"{reference}\" nests more than {MAX_REF_DEPTH} references deep");
         }
+        let dialect = self.dialect_at(&pointer);
+        let outer = std::mem::replace(&mut self.dialect, dialect);
         self.stack.push(pointer);
         let resolved = self.clean(target);
         self.stack.pop();
+        self.dialect = outer;
         resolved
     }
 
@@ -350,11 +449,21 @@ impl<'a> Cleaner<'a> {
                 schema.clone()
             });
         };
+        // An embedded schema resource may declare its own dialect.
+        let Some(dialect) = Dialect::of(schema) else {
+            return self.clean_object(object);
+        };
+        let outer = std::mem::replace(&mut self.dialect, dialect);
+        let cleaned = self.clean_object(object);
+        self.dialect = outer;
+        cleaned
+    }
 
+    fn clean_object(&mut self, object: &Map<String, Value>) -> Result<Value> {
         if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
             let mut out = self.inline(reference)?;
             let mut siblings = without(object, &["$ref"]);
-            if self.legacy_refs {
+            if self.dialect.legacy_refs {
                 siblings.retain(|key, _| LEGACY_REF_ANNOTATIONS.contains(&key.as_str()));
             }
             if let (Value::Object(base), Value::Object(siblings)) =
@@ -419,7 +528,7 @@ impl<'a> Cleaner<'a> {
         if let Some(constant) = object
             .get("const")
             .and_then(Value::as_str)
-            .filter(|_| !self.no_const)
+            .filter(|_| !self.dialect.no_const)
         {
             out.insert("enum".to_string(), json!([constant]));
         }
@@ -430,19 +539,29 @@ impl<'a> Cleaner<'a> {
                 .filter(|kind| kind.as_str() != Some("null"))
                 .cloned()
                 .collect();
-            if named.len() < types.len() {
-                out.insert("nullable".to_string(), Value::Bool(true));
-            }
-            match named.as_slice() {
-                [] => {
-                    out.insert("type".to_string(), Value::String("null".to_string()));
+            out.remove("type");
+            match (named.as_slice(), out.remove("anyOf")) {
+                // Several types next to an `anyOf`: keep the branches they allow.
+                ([_, _, ..], Some(Value::Array(options))) => {
+                    let options = restrict_to_types(options, &types)?;
+                    out.insert("anyOf".to_string(), Value::Array(options));
                 }
-                [only] => {
-                    out.insert("type".to_string(), only.clone());
-                }
-                // Several types next to an `anyOf`: leave the choice to the `anyOf`.
-                _ => {
-                    out.remove("type");
+                (named, options) => {
+                    if let Some(options) = options {
+                        out.insert("anyOf".to_string(), options);
+                    }
+                    if named.len() < types.len() {
+                        out.insert("nullable".to_string(), Value::Bool(true));
+                    }
+                    match named {
+                        [] => {
+                            out.insert("type".to_string(), Value::String("null".to_string()));
+                        }
+                        [only] => {
+                            out.insert("type".to_string(), only.clone());
+                        }
+                        _ => {}
+                    }
                 }
             }
         }
@@ -777,6 +896,98 @@ mod tests {
             sanitize(&schema).unwrap(),
             json!({"type": "object", "properties": {"fixed": {"type": "string"}}})
         );
+    }
+
+    #[test]
+    fn follows_embedded_resource_dialects() {
+        let old = "http://json-schema.org/draft-04/schema#";
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "fixed": {"type": "string", "const": "a"},
+                "inner": {"$schema": old, "type": "object", "properties": {"fixed": {"type": "string", "const": "b"}}},
+                "whole": {"$ref": "#/$defs/Old"},
+                "part": {"$ref": "#/$defs/Old/properties/fixed"}
+            },
+            "$defs": {"Old": {"$schema": old, "type": "object", "properties": {"fixed": {"type": "string", "const": "c"}}}}
+        });
+        let old_object = json!({"type": "object", "properties": {"fixed": {"type": "string"}}});
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({
+                "type": "object",
+                "properties": {
+                    "fixed": {"type": "string", "enum": ["a"]},
+                    "inner": old_object,
+                    "whole": old_object,
+                    "part": {"type": "string"}
+                }
+            })
+        );
+
+        let schema = json!({
+            "$schema": old,
+            "type": "object",
+            "properties": {
+                "fixed": {"type": "string", "const": "a"},
+                "new": {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "string", "const": "b"}
+            }
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({
+                "type": "object",
+                "properties": {"fixed": {"type": "string"}, "new": {"type": "string", "enum": ["b"]}}
+            })
+        );
+    }
+
+    #[test]
+    fn keeps_type_lists_beside_any_of() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "narrowed": {"type": ["string", "integer"], "anyOf": [{"type": "string"}, {"type": "boolean"}]},
+                "split": {"type": ["integer", "string"], "oneOf": [{"type": "number", "minimum": 0}, {"minLength": 1}]},
+                "enum": {"type": ["integer", "string"], "anyOf": [{"enum": ["a"]}, {"type": "integer"}]},
+                "null_dropped": {"type": ["string", "integer"], "anyOf": [{"type": ["string", "null"]}, {"type": "null"}]},
+                "null_kept": {"type": ["string", "integer", "null"], "anyOf": [{"type": ["string", "null"]}, {"minimum": 1}]}
+            }
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({
+                "type": "object",
+                "properties": {
+                    "narrowed": {"anyOf": [{"type": "string"}]},
+                    "split": {"anyOf": [
+                        {"type": "integer", "minimum": 0},
+                        {"type": "integer", "minLength": 1},
+                        {"type": "string", "minLength": 1}
+                    ]},
+                    "enum": {"anyOf": [{"type": "string", "enum": ["a"]}, {"type": "integer"}]},
+                    "null_dropped": {"anyOf": [{"type": "string"}]},
+                    "null_kept": {"anyOf": [
+                        {"type": "string", "nullable": true},
+                        {"type": "string", "minimum": 1, "nullable": true},
+                        {"type": "integer", "minimum": 1, "nullable": true}
+                    ]}
+                }
+            })
+        );
+    }
+
+    #[test_case::test_case(
+        json!({"type": ["string", "integer"], "anyOf": [{"type": "boolean"}]}),
+        "\"type\" and \"anyOf\" share no type" ; "no shared type"
+    )]
+    #[test_case::test_case(
+        json!({"type": ["string", "integer"], "anyOf": [{"anyOf": [{"type": "string"}]}]}),
+        "a type list next to an anyOf with an untyped nested anyOf" ; "nested anyOf"
+    )]
+    fn rejects_type_lists_beside_any_of_they_cannot_keep(schema: Value, error: &str) {
+        let message = sanitize(&schema).unwrap_err().to_string();
+        assert!(message.starts_with(error), "{message}");
     }
 
     #[test_case::test_case(
