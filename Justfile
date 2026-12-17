@@ -184,7 +184,8 @@ check-lean-size: build-lean
     set -euo pipefail
     case "$(uname -s)" in
       Darwin) default_max_bytes=17825792 ;;
-      *) default_max_bytes=23068672 ;;
+      # SEP-2640 MCP skills add ~94KiB to the Linux ELF lean goose-acp binary.
+      *) default_max_bytes=23173632 ;;
     esac
     max_bytes="${GOOSE_LEAN_MAX_BYTES:-$default_max_bytes}"
 

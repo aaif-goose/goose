@@ -625,6 +625,34 @@ async fn supporting_files_are_read_only_from_active_skills() {
 }
 
 #[tokio::test]
+async fn supporting_file_reads_record_activation_on_their_response() {
+    let operation = operation(SkillClient::new());
+    let (messages, _) = loaded(&operation, vec![], "load", "acme::billing").await;
+    let (mut messages, _) = loaded(&operation, messages, "notes", "acme::billing/notes.md").await;
+
+    assert!(messages
+        .last()
+        .unwrap()
+        .metadata
+        .operation_note("mcp_skills", "activated")
+        .is_some());
+
+    messages.drain(1..3);
+    let gated = gate(
+        &operation,
+        messages
+            .into_iter()
+            .chain([batch(&[tool("shell", "shell")])])
+            .collect(),
+    )
+    .await;
+    assert!(
+        gated[0].is_some(),
+        "file-read activation should keep the gate armed"
+    );
+}
+
+#[tokio::test]
 async fn file_links_keep_working_after_a_name_collision_renames_the_skill() {
     let operation = operation(SkillClient::new());
     let (messages, _) = loaded(&operation, vec![], "first", "acme::billing").await;
