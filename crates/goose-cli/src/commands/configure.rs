@@ -271,7 +271,7 @@ async fn handle_first_time_setup(config: &Config) -> anyhow::Result<()> {
                 );
             }
         }
-        "manual" => handle_manual_provider_setup(config).await,
+        "manual" => handle_manual_provider_setup().await,
         _ => unreachable!(),
     }
 
@@ -301,7 +301,7 @@ fn configure_first_time_goose_mode(
     Ok(())
 }
 
-async fn handle_manual_provider_setup(config: &Config) {
+async fn handle_manual_provider_setup() {
     match configure_provider_dialog().await {
         Ok(true) => {
             println!(
@@ -315,15 +315,13 @@ async fn handle_manual_provider_setup(config: &Config) {
             });
         }
         Ok(false) => {
-            let _ = config.clear();
             println!(
-                "\n  {}: We did not save your config, inspect your credentials\n   and run '{}' again to ensure goose can connect",
+                "\n  {}: Provider setup did not complete; your existing settings were kept.\n   Inspect your credentials and run '{}' again to ensure goose can connect",
                 style("Warning").yellow().italic(),
                 style("goose configure").cyan()
             );
         }
         Err(e) => {
-            let _ = config.clear();
             print_manual_config_error(&e);
         }
     }
