@@ -55,7 +55,7 @@ export default function ToolConfirmation({
       <div className="px-4 pb-2">
         {prompt && <div className="py-2 text-sm text-amber-600 dark:text-amber-400">{prompt}</div>}
         {approvedPath !== undefined && (
-          <code dir="ltr" className="block pt-2 break-all text-xs">
+          <code dir="ltr" className="block pt-2 whitespace-pre-wrap break-all text-xs">
             {approvedPath}
           </code>
         )}

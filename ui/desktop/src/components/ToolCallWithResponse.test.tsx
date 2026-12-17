@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { getDefaultNormalizer, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { IntlTestWrapper } from '../i18n/test-utils';
@@ -176,7 +176,7 @@ describe('ToolCallWithResponse live output', () => {
     'shows the resolved write path and keeps the ordinary approval choices when the notice is %s',
     (prompt) => {
       const directory = '/workspace/resolved/a very long directory name that must stay visible';
-      const path = `${directory}/note\u200e.txt`;
+      const path = `${directory}/draft  note\u200e.txt`;
       render(
         <ToolCallWithResponse
           sessionId="session-1"
@@ -200,9 +200,12 @@ describe('ToolCallWithResponse live output', () => {
         { wrapper: IntlTestWrapper }
       );
 
-      expect(
-        screen.getByText(`"${directory}/note\\u200e.txt"`, { selector: 'code' })
-      ).toBeVisible();
+      const displayedPath = screen.getByText(`"${directory}/draft  note\\u200e.txt"`, {
+        selector: 'code',
+        normalizer: getDefaultNormalizer({ collapseWhitespace: false }),
+      });
+      expect(displayedPath).toBeVisible();
+      expect(displayedPath).toHaveClass('whitespace-pre-wrap');
       const alwaysAllow = screen.queryByRole('button', { name: 'Always Allow' });
       if (prompt) {
         expect(screen.getByText(prompt)).toBeVisible();

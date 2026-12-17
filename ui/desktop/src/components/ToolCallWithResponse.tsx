@@ -288,7 +288,7 @@ export default function ToolCallWithResponse({
         {showInlineApproval && (
           <div className="border-t border-amber-500/30">
             {displayedPath !== undefined && (
-              <code dir="ltr" className="block px-4 pt-2 break-all text-xs">
+              <code dir="ltr" className="block px-4 pt-2 whitespace-pre-wrap break-all text-xs">
                 {displayedPath}
               </code>
             )}
