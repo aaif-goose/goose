@@ -23,15 +23,28 @@ async fn cursor_uses_the_project_extensions_and_resumes_without_replaying_histor
     let entry = get_from_registry("cursor-agent").await?;
     assert!(entry.inventory_configured());
     assert!(entry.session_bound() && entry.runs_own_tool_loop());
+    let discovery = entry.create_with_default_model(vec![]).await?;
+    assert_eq!(
+        discovery.provider_session_id().as_deref(),
+        Some("discovery")
+    );
+    assert_eq!(
+        discovery.fetch_supported_models().await?,
+        ["default[]", "composer-2.5[fast=true]"]
+    );
+    drop(discovery);
+
+    let project = entry
+        .create_with_working_dir(vec![], dir.path().into())
+        .await?;
+    assert_eq!(project.provider_session_id().as_deref(), Some("project"));
+    drop(project);
+
     let extension =
         ExtensionConfig::streamable_http("fixture", "http://localhost:9000/mcp", "", 30_u64);
     let provider = entry
         .create_with_working_dir(vec![extension], dir.path().into())
         .await?;
-    assert_eq!(
-        provider.fetch_supported_models().await?,
-        ["default[]", "composer-2.5[fast=true]"]
-    );
     let mut messages = vec![];
     for (model, prompt, expected) in [
         ("current", "first", "new:composer-2.5[fast=true]:first"),
@@ -58,7 +71,6 @@ async fn cursor_uses_the_project_extensions_and_resumes_without_replaying_histor
 const AGENT: &str = r#"#!/usr/bin/env python3
 import json, os, sys
 
-assert sys.argv[1:] == ["acp"]
 models = ["default[]", "composer-2.5[fast=true]"]
 model = models[1]
 
@@ -77,9 +89,18 @@ for line in sys.stdin:
         result = {"protocolVersion": 1, "agentCapabilities": {
             "loadSession": True, "mcpCapabilities": {"http": True}}}
     elif method in ("session/new", "session/load"):
-        assert os.path.samefile(params["cwd"], os.path.dirname(__file__))
-        assert [s["url"] for s in params["mcpServers"]] == ["http://localhost:9000/mcp"]
-        session = params.get("sessionId", "new")
+        cwd = params["cwd"]
+        if os.path.samefile(cwd, os.path.dirname(__file__)):
+            assert sys.argv[1:] == ["acp"]
+            urls = [s["url"] for s in params["mcpServers"]]
+            assert urls in ([], ["http://localhost:9000/mcp"])
+            session = params.get("sessionId", "new" if urls else "project")
+        else:
+            assert sys.argv[1:] == ["--workspace", cwd, "--trust", "acp"]
+            assert not os.path.samefile(cwd, os.getcwd())
+            assert not os.listdir(cwd)
+            assert not params["mcpServers"]
+            session = "discovery"
         result = options()
         if method == "session/new":
             result["sessionId"] = session

@@ -62,27 +62,56 @@ impl ProviderDef for CursorAgentProvider {
         working_dir: PathBuf,
         _tls_config: Option<super::api_client::TlsConfig>,
     ) -> BoxFuture<'static, Result<AcpProvider>> {
-        Box::pin(async move {
-            let config = AcpProviderConfig {
-                command: resolved_acp_command(CURSOR_AGENT_PROVIDER_NAME)?,
-                args: vec!["acp".into()],
-                env: vec![],
-                env_remove: vec![],
-                work_dir: working_dir,
-                mcp_servers: extension_configs_to_mcp_servers(&extensions),
-                session_mode_id: Some("agent".into()),
-                session_config_options: vec![],
-                model_config_option_id: Some("model".into()),
-                mode_mapping: Default::default(),
-                notification_callback: None,
-            };
-            AcpProvider::connect(
-                CURSOR_AGENT_PROVIDER_NAME.into(),
-                Config::global().resolve_goose_mode()?,
-                config,
-            )
-            .await
+        Box::pin(async move { Self::connect(working_dir, vec!["acp".into()], &extensions).await })
+    }
+
+    fn from_env_with_default_model(
+        extensions: Vec<ExtensionConfig>,
+        tls_config: Option<super::api_client::TlsConfig>,
+    ) -> BoxFuture<'static, Result<AcpProvider>> {
+        if !extensions.is_empty() {
+            return Self::from_env(extensions, tls_config);
+        }
+        Box::pin(async {
+            // Cursor requires workspace trust even to return the model list in session/new.
+            let workspace = tempfile::tempdir()?;
+            let path = workspace.path().canonicalize()?;
+            let args = vec![
+                "--workspace".into(),
+                path.to_string_lossy().into_owned(),
+                "--trust".into(),
+                "acp".into(),
+            ];
+            Self::connect(path, args, &[]).await
         })
+    }
+}
+
+impl CursorAgentProvider {
+    async fn connect(
+        work_dir: PathBuf,
+        args: Vec<String>,
+        extensions: &[ExtensionConfig],
+    ) -> Result<AcpProvider> {
+        let config = AcpProviderConfig {
+            command: resolved_acp_command(CURSOR_AGENT_PROVIDER_NAME)?,
+            args,
+            env: vec![],
+            env_remove: vec![],
+            work_dir,
+            mcp_servers: extension_configs_to_mcp_servers(extensions),
+            session_mode_id: Some("agent".into()),
+            session_config_options: vec![],
+            model_config_option_id: Some("model".into()),
+            mode_mapping: Default::default(),
+            notification_callback: None,
+        };
+        AcpProvider::connect(
+            CURSOR_AGENT_PROVIDER_NAME.into(),
+            Config::global().resolve_goose_mode()?,
+            config,
+        )
+        .await
     }
 }
 
