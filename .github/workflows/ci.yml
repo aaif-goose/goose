@@ -93,6 +93,19 @@ jobs:
 
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
 
+      - name: Check oi-kit dependency boundaries
+        run: |
+          check_dependencies() {
+            deps=$(cargo tree --locked -e normal,build --prefix none -p "$@")
+            if grep -E '^(goose(-[^ ]+)?|agent-client-protocol(-[^ ]+)?) ' <<< "$deps"; then
+              echo "Unexpected Goose or ACP dependency in $*"
+              exit 1
+            fi
+          }
+          check_dependencies oi-kit-agent
+          check_dependencies oi-kit-agent --no-default-features
+          check_dependencies oi-kit-agent --all-features
+
       - name: Install Dependencies
         run: |
           sudo apt update -y
