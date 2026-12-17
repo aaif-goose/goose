@@ -76,6 +76,10 @@ goose is compatible with a wide range of LLM providers, allowing you to choose a
 goose automatically enables Anthropic's [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) when using Claude models via Anthropic, Amazon Bedrock, Databricks, OpenRouter, and LiteLLM providers. This adds `cache_control` markers to requests, which can reduce costs for longer conversations by caching frequently-used context. See the [provider implementations](https://github.com/aaif-goose/goose/tree/main/crates/goose/src/providers) for technical details.
 :::
 
+### GCP Vertex AI credential refresh
+
+goose keeps using the Application Default Credentials source selected when the provider starts. File-backed credentials are reloaded from the same path after authentication failures, including 401 and 403 responses. Replacing that file after `gcloud` reauthentication is supported, including an intentional account change. If the file disappears or becomes invalid, authentication fails instead of falling back to a VM service account. Providers that start with metadata credentials continue refreshing from metadata. Restart or reconfigure the provider to select a different credential source.
+
 ### CLI Providers
 
 | Provider                                                                    | Description                                                                                                                                                                                                               | Requirements                                                                                                                                                                          |
@@ -131,45 +135,22 @@ To configure your chosen provider, see available options, or select a model, vis
   <OnboardingProviderSetup />
 
   <Tabs groupId="setup">
-    <TabItem value="apikey" label="Quick Setup" default>
-    1. Choose `Quick Setup with API Key`.
-    2. Enter your API key from your provider (for example, OpenAI, Anthropic, or Google).
-    3. goose will automatically detect your provider and configure the connection.
+    <TabItem value="provider" label="Connect to a Provider" default>
+    1. Choose `Connect to a Provider`.
+    2. Select your provider. The most common providers are listed first; type in the box to find any other. If your provider isn't there, choose `Add a custom provider` to [configure a custom provider](#configure-custom-provider).
+    3. Depending on your provider, enter your API Key, API Host, or other optional [parameters](#available-providers), or sign in when goose opens a browser window. Providers such as ChatGPT Codex and GitHub Copilot use a login instead of an API key.
     4. When setup is complete, you're ready to begin your first session.
-    </TabItem>
-
-    <TabItem value="chatgpt" label="ChatGPT Subscription">
-    1. Choose `ChatGPT Subscription`.
-    2. goose will open a browser window for you to sign in with the credentials of your active ChatGPT Plus or Pro subscription.
-    3. Authorize goose to access your ChatGPT subscription.
-    4. When you return to goose Desktop, you're ready to begin your first session.
-    </TabItem>
-    <TabItem value="tetrate" label="Agent Router">
-    We recommend new users start with Agent Router by Tetrate. Tetrate provides access to multiple AI models with built-in rate limiting and automatic failover.
-
-    :::info Free Credits Offer
-    You'll receive $10 in free credits the first time you automatically authenticate with Tetrate through goose. This offer is available to both new and existing Tetrate users.
-    :::
-    1. Choose `Agent Router by Tetrate`.
-    2. goose will open a browser window for you to authenticate with Tetrate, or create a new account if you don't have one already.
-    3. When you return to goose Desktop, you're ready to begin your first session.
-    </TabItem>
-
-    <TabItem value="openrouter" label="OpenRouter">
-    1. Choose `Automatic setup with OpenRouter`.
-    2. goose will open a browser window for you to authenticate with OpenRouter, or create a new account if you don't have one already.
-    3. When you return to the goose Desktop, you're ready to begin your first session.
-    </TabItem>
-
-    <TabItem value="others" label="Other Providers">
-    1. If you have a specific provider you want to use with goose, and an API key from that provider, choose `Other Providers`.
-    2. Find the provider of your choice and click its `Configure` button. If you don't see your provider in the list, click `Add Custom Provider` at the bottom of the window to [configure a custom provider](#configure-custom-provider).
-    3. Depending on your provider, you'll need to input your API Key, API Host, or other optional [parameters](#available-providers). Click the `Submit` button to authenticate and begin your first session.
 
     :::info Ollama Model Detection
     For Ollama users, all locally installed models display automatically in the model selection dropdown.
     :::
 
+    </TabItem>
+
+    <TabItem value="local" label="Use a Local Model">
+    1. Choose `Use a Local Model`.
+    2. Pick a model to download. goose recommends one that fits your device.
+    3. When the download is complete, you're ready to begin your first session. No API key or account is needed.
     </TabItem>
   </Tabs>
   **To update your LLM provider and API key:**
@@ -177,7 +158,7 @@ To configure your chosen provider, see available options, or select a model, vis
   2. Click the `Settings` button on the sidebar
   3. Click the `Models` tab
   4. Click `Configure providers`
-  5. Click your provider in the list
+  5. Click your provider in the list. The list shows the most common providers and the ones you have already set up; use the search box to find any other, including providers from the [models.dev](https://models.dev) catalog
   6. Add your API key and other required configurations, then click `Submit`
 
   **To change your current model:**
@@ -222,7 +203,7 @@ To configure your chosen provider, see available options, or select a model, vis
        │  ○ goose Settings
        └
        ```
-    3. Choose a model provider and press `Enter`. Use the arrow keys (↑/↓) to move through the options, or start typing to filter the list.
+    3. Choose a model provider and press `Enter`. Use the arrow keys (↑/↓) to move through the options. The list shows the most common providers; choose `Search all providers...` at the bottom to find any other, including providers from the [models.dev](https://models.dev) catalog.
 
        ```
        ┌   goose-configure
@@ -232,13 +213,13 @@ To configure your chosen provider, see available options, or select a model, vis
        │
        ◆  Which model provider should we use?
        │  ○ Amazon Bedrock
-       │  ○ Amazon SageMaker TGI
        // highlight-start
        │  ● Anthropic (Claude and other models from Anthropic)
        // highlight-end
-       │  ○ Azure OpenAI
-       │  ○ Claude Code CLI
+       │  ○ Azure AI Foundry
+       │  ○ ChatGPT Codex
        │  ○ ...
+       │  ○ Search all providers...
        └
        ```
     4. Enter your API key (and any other configuration details) when prompted.
@@ -280,7 +261,7 @@ To configure your chosen provider, see available options, or select a model, vis
        │
        ◇  Select a model:
        // highlight-start
-       │  claude-sonnet-4-5 (default)
+       │  claude-sonnet-5-5 (default)
        // highlight-end
        │
        ◒  Checking your configuration...
@@ -297,7 +278,7 @@ To configure your chosen provider, see available options, or select a model, vis
   Set the model for an individual session using the [`run` command](/docs/guides/goose-cli-commands#run-options):
 
   ```bash
-  goose run --model claude-sonnet-4-0 -t "initial prompt"
+  goose run --model claude-sonnet-4-6 -t "initial prompt"
   ```
   :::
 
@@ -334,6 +315,7 @@ You can reach a [LiteLLM](https://docs.litellm.ai/) proxy in either of two ways�
 | `OPENAI_PROJECT` | No | Project identifier for resource management |
 | `OPENAI_CUSTOM_HEADERS` | No | Additional headers to include in the request. Can be set via environment variable, configuration file, or CLI, in the format `HEADER_A=VALUE_A,HEADER_B=VALUE_B`. |
 | `OPENAI_STORE` | No | Whether to persist the generated Responses API response for later retrieval via API. Defaults to `false`. |
+| `OPENAI_DAYBREAK` | No | Set to `true` to send OpenAI's [Daybreak](https://developers.openai.com/api/docs/guides/daybreak) access program on every request, including subagents and background requests. goose picks `access_programs.cyber` from the model using the guide's model table; models not in the table get no field. Requires an API key from a Daybreak-enabled project. Defaults to `false`. |
 
 #### Example Configurations
 
@@ -791,10 +773,9 @@ These free options are a great way to get started with goose and explore its cap
 Groq provides free access to open source (open weight) models with high-speed inference. To use Groq with goose, you need an API key from [Groq Console](https://console.groq.com/keys).
 
 Groq offers several open source models that support tool calling, including:
-- **moonshotai/kimi-k2-instruct-0905** - Mixture-of-Experts model with 1 trillion parameters, optimized for agentic intelligence and tool use
-- **qwen/qwen3-32b** - 32.8 billion parameter model with advanced reasoning and multilingual capabilities
-- **llama-3.3-70b-versatile** - Meta's Llama 3.3 model for versatile applications
-- **llama-3.1-8b-instant** - Meta's Llama 3.1 model for fast inference
+- **openai/gpt-oss-120b** - OpenAI's flagship open-weight Mixture-of-Experts model with 120 billion total parameters, designed for agentic use
+- **openai/gpt-oss-20b** - OpenAI's compact open-weight Mixture-of-Experts model with 20 billion total parameters, optimized for cost-efficient agentic workflows
+- **qwen/qwen3.8-27b** (preview) - 27 billion parameter multimodal (text and image) model with thinking and instruct modes and long-horizon tool use
 
 For the complete list of supported Groq models, see [groq.json](https://github.com/aaif-goose/goose/blob/main/crates/oi-kit-providers/src/declarative/definitions/groq.json).
 

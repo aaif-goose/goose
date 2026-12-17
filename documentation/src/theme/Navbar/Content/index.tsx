@@ -4,6 +4,8 @@ import NavbarItem from "@theme/NavbarItem";
 import NavbarLogo from "@theme/Navbar/Logo";
 import NavbarColorModeToggle from "@theme/Navbar/ColorModeToggle";
 import NavbarMobileSidebarToggle from "@theme/Navbar/MobileSidebar/Toggle";
+import NavbarSearch from "@theme/Navbar/Search";
+import SearchBar from "@theme/SearchBar";
 import {
   oiKitNavbarItems,
   useOiKitNavigation,
@@ -27,6 +29,9 @@ export default function NavbarContent(): ReactNode {
           <NavbarItem key={item.label} {...item} />
         ))}
         <NavbarColorModeToggle className={styles.colorModeToggle} />
+        <NavbarSearch>
+          <SearchBar />
+        </NavbarSearch>
       </div>
     </div>
   );

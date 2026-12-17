@@ -35,6 +35,7 @@ use oi_kit_providers::request_log::{start_log, LoggerHandleExt};
 use rmcp::model::Tool;
 
 const KIMI_CODE_PROVIDER_NAME: &str = "kimi_code";
+const KIMI_CODE_CATALOG_PROVIDER_ID: &str = "kimi-code-plan-cn";
 pub const KIMI_CODE_DEFAULT_MODEL: &str = "kimi-for-coding";
 /// Known models for the provider metadata registration. The live catalogue is
 /// fetched from `/v1/models` at request time; this constant is only used for
@@ -385,6 +386,7 @@ impl oi_kit_providers::base::ProviderDescriptor for KimiCodeProvider {
                 false,
             )],
         )
+        .with_catalog_provider_id(KIMI_CODE_CATALOG_PROVIDER_ID)
         .with_setup_steps(vec![
             "Run `goose configure` and select 'Kimi Code'",
             "A browser window will open — log in to kimi.com and enter the displayed code",
@@ -410,6 +412,10 @@ impl ProviderDef for KimiCodeProvider {
 impl Provider for KimiCodeProvider {
     fn get_name(&self) -> &str {
         &self.name
+    }
+
+    fn catalog_provider_id(&self) -> &str {
+        KIMI_CODE_CATALOG_PROVIDER_ID
     }
 
     async fn stream(

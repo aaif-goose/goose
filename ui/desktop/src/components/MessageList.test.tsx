@@ -100,7 +100,6 @@ function renderList(messages: Message[]) {
 
 beforeEach(() => {
   vi.mocked(window.electron.on).mockClear();
-  vi.mocked(window.electron.off).mockClear();
 });
 
 describe('MessageList render isolation', () => {

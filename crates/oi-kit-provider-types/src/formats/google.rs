@@ -3,9 +3,12 @@ use crate::documents::{
     document_media_type_is_supported, unsupported_document_text, UNSUPPORTED_MEDIA_TYPE_REASON,
 };
 use crate::errors::ProviderError;
-use crate::formats::openai::{is_valid_function_name, sanitize_function_name};
+use crate::formats::openai::{
+    is_valid_function_name, output_token_limit_marker, output_token_limit_tool_error,
+    sanitize_function_name,
+};
 use crate::maybe_send::MaybeSend;
-use crate::mcp_utils::extract_text_from_resource;
+use crate::mcp_utils::{extract_text_from_resource, format_tool_result_error};
 use crate::model::ModelConfig;
 use crate::thinking::ThinkingEffort;
 use anyhow::Result;
@@ -23,6 +26,7 @@ use std::collections::HashMap;
 pub const THOUGHT_SIGNATURE_KEY: &str = "thoughtSignature";
 const SYNTHETIC_THOUGHT_SIGNATURE: &str = "skip_thought_signature_validator";
 const DEFAULT_THINKING_BUDGET: i32 = 8192;
+const MAX_TOKENS: &str = "MAX_TOKENS";
 
 pub fn metadata_with_signature(signature: &str) -> ProviderMetadata {
     let mut map = ProviderMetadata::new();
@@ -47,15 +51,6 @@ fn is_user_loop_boundary(message: &Message) -> bool {
 
 fn insert_thought_signature(part: &mut Map<String, Value>, signature: &str) {
     part.insert(THOUGHT_SIGNATURE_KEY.to_string(), json!(signature));
-}
-
-fn maybe_insert_signature_from_metadata(
-    part: &mut Map<String, Value>,
-    metadata: &Option<ProviderMetadata>,
-) {
-    if let Some(signature) = get_thought_signature(metadata) {
-        insert_thought_signature(part, signature);
-    }
 }
 
 fn build_function_response_part(
@@ -216,11 +211,8 @@ pub fn format_messages(messages: &[Message], nested_function_response_media: boo
                                 .get(response.id.as_str())
                                 .map(String::as_str)
                                 .unwrap_or(response.id.as_str());
-                            let mut part =
+                            let part =
                                 build_function_response_part(&response.id, name, text, media);
-                            if include_signature {
-                                maybe_insert_signature_from_metadata(&mut part, &response.metadata);
-                            }
                             parts.push(json!(part));
                         }
                         Err(e) => {
@@ -228,15 +220,12 @@ pub fn format_messages(messages: &[Message], nested_function_response_media: boo
                                 .get(response.id.as_str())
                                 .map(String::as_str)
                                 .unwrap_or(response.id.as_str());
-                            let mut part = build_function_response_part(
+                            let part = build_function_response_part(
                                 &response.id,
                                 name,
-                                format!("Error: {}", e),
+                                format!("Error: {}", format_tool_result_error(e)),
                                 Vec::new(),
                             );
-                            if include_signature {
-                                maybe_insert_signature_from_metadata(&mut part, &response.metadata);
-                            }
                             parts.push(json!(part));
                         }
                     },
@@ -298,9 +287,10 @@ pub fn format_tools(tools: &[Tool]) -> Vec<Value> {
         .collect()
 }
 
-fn process_response_part_impl(
+fn process_response_part(
     part: &Value,
     last_signature: &mut Option<String>,
+    output_token_limit_reached: bool,
 ) -> Option<MessageContentBlock> {
     let signature = part.get(THOUGHT_SIGNATURE_KEY).and_then(|v| v.as_str());
     let is_thought = part
@@ -335,12 +325,19 @@ fn process_response_part_impl(
         );
         None
     } else if let Some(function_call) = part.get("functionCall") {
+        // Gemini signs only the first functionCall of a parallel batch.
+        let thought_signature = last_signature.take();
         let id = function_call
             .get("id")
             .and_then(Value::as_str)
             .map(str::to_string)
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         let name = function_call["name"].as_str().unwrap_or_default();
+
+        if output_token_limit_reached {
+            let error = output_token_limit_tool_error(name, &id);
+            return Some(MessageContentBlock::tool_request(id, Err(error)));
+        }
 
         if !is_valid_function_name(name) {
             let error = ErrorData {
@@ -356,8 +353,7 @@ fn process_response_part_impl(
             let arguments = function_call
                 .get("args")
                 .map(|params| object(params.clone()));
-            let effective_signature = signature.or(last_signature.as_deref());
-            let metadata = effective_signature.map(metadata_with_signature);
+            let metadata = thought_signature.as_deref().map(metadata_with_signature);
 
             Some(MessageContentBlock::tool_request_with_metadata(
                 id,
@@ -376,31 +372,33 @@ fn process_response_part_impl(
     }
 }
 
-pub fn response_to_message(response: Value) -> Result<Message> {
-    let role = Role::Assistant;
-    let created = chrono::Utc::now().timestamp();
+fn first_candidate(response: &Value) -> Option<&Value> {
+    response.get("candidates")?.as_array()?.first()
+}
 
-    let parts = response
-        .get("candidates")
-        .and_then(|v| v.as_array())
-        .and_then(|c| c.first())
+fn finish_reason(candidate: &Value) -> Option<&str> {
+    candidate.get("finishReason")?.as_str()
+}
+
+pub fn response_to_message(response: Value) -> Result<Message> {
+    let candidate = first_candidate(&response);
+    let output_token_limit_reached = candidate.and_then(finish_reason) == Some(MAX_TOKENS);
+    let parts = candidate
         .and_then(|c| c.get("content"))
         .and_then(|c| c.get("parts"))
-        .and_then(|p| p.as_array());
+        .and_then(Value::as_array);
 
-    let Some(parts) = parts else {
-        return Ok(Message::new(role, created, Vec::new()));
-    };
-
-    let mut content = Vec::new();
-    let mut last_signature: Option<String> = None;
-
-    for part in parts {
-        if let Some(msg_content) = process_response_part_impl(part, &mut last_signature) {
-            content.push(msg_content);
-        }
-    }
-    Ok(Message::new(role, created, content))
+    let mut last_signature = None;
+    let content = parts
+        .into_iter()
+        .flatten()
+        .filter_map(|part| {
+            process_response_part(part, &mut last_signature, output_token_limit_reached)
+        })
+        .collect();
+    let mut message = Message::new(Role::Assistant, chrono::Utc::now().timestamp(), content);
+    message.metadata.output_token_limit_reached = output_token_limit_reached;
+    Ok(message)
 }
 
 /// Extract usage information from Google's API response
@@ -466,9 +464,17 @@ where
         let mut incomplete_data: Option<String> = None;
         let mut last_finish_reason: Option<String> = None;
         let mut last_response_id: Option<String> = None;
+        let mut output_token_limit_reached = false;
+        // The finish reason can arrive after a function call. Hold the call and the
+        // following parts until then so a truncated call cannot be emitted as valid.
+        let mut buffered_parts = Vec::new();
 
-        while let Some(line_result) = stream.next().await {
-            let line = line_result?;
+        let stream_error = loop {
+            let line = match stream.next().await {
+                Some(Ok(line)) => line,
+                Some(Err(error)) => break Some(error),
+                None => break None,
+            };
 
             if line.trim().is_empty() {
                 continue;
@@ -485,7 +491,7 @@ where
             };
 
             if data_part.trim() == "[DONE]" {
-                break;
+                break None;
             }
 
             let chunk: Value = if let Some(ref mut incomplete) = incomplete_data {
@@ -527,9 +533,9 @@ where
                     .get("status")
                     .and_then(|s| s.as_str())
                     .unwrap_or("UNKNOWN");
-                Err::<(), ProviderError>(ProviderError::RequestFailed(format!(
+                break Some(ProviderError::RequestFailed(format!(
                     "Google API error ({status}): {message}"
-                )))?;
+                )).into());
             }
 
             if let Ok(usage) = get_usage(&chunk) {
@@ -546,15 +552,10 @@ where
                 last_response_id = Some(response_id.to_string());
             }
 
-            let candidate = chunk
-                .get("candidates")
-                .and_then(|v| v.as_array())
-                .and_then(|c| c.first());
-            if let Some(reason) = candidate
-                .and_then(|c| c.get("finishReason"))
-                .and_then(|v| v.as_str())
-            {
+            let candidate = first_candidate(&chunk);
+            if let Some(reason) = candidate.and_then(finish_reason) {
                 last_finish_reason = Some(reason.to_string());
+                output_token_limit_reached |= reason == MAX_TOKENS;
             }
 
             let parts = candidate
@@ -564,16 +565,36 @@ where
 
             if let Some(parts) = parts {
                 for part in parts {
-                    if let Some(content) = process_response_part_impl(part, &mut last_signature) {
-                        let message = Message::new(
-                            Role::Assistant,
-                            chrono::Utc::now().timestamp(),
-                            vec![content],
-                        ).with_id(stream_id.clone());
+                    if !buffered_parts.is_empty() || part.get("functionCall").is_some() {
+                        buffered_parts.push(part.clone());
+                    } else if let Some(content) =
+                        process_response_part(part, &mut last_signature, output_token_limit_reached)
+                    {
+                        let message = Message::assistant().with_content(content).with_id(stream_id.clone());
                         yield (Some(message), None);
                     }
                 }
             }
+        };
+
+        for part in buffered_parts {
+            if stream_error.is_some() && part.get("functionCall").is_some() {
+                continue;
+            }
+            if let Some(content) =
+                process_response_part(&part, &mut last_signature, output_token_limit_reached)
+            {
+                let message = Message::assistant().with_content(content).with_id(stream_id.clone());
+                yield (Some(message), None);
+            }
+        }
+
+        if output_token_limit_reached {
+            yield (Some(output_token_limit_marker(Some(stream_id))), None);
+        }
+
+        if let Some(error) = stream_error {
+            Err::<(), _>(error)?;
         }
 
         if let Some(mut usage) = final_usage {
@@ -1276,6 +1297,44 @@ mod tests {
     }
 
     #[test]
+    fn test_response_to_message_with_max_tokens() {
+        let response = json!({
+            "candidates": [{
+                "finishReason": "MAX_TOKENS",
+                "content": {
+                    "parts": [
+                        {"text": "Partial answer"},
+                        {"functionCall": {
+                            "id": "call_123",
+                            "name": "test_tool",
+                            "args": {"param": "value"}
+                        }}
+                    ]
+                }
+            }]
+        });
+
+        let message = response_to_message(response).unwrap();
+
+        assert!(message.metadata.output_token_limit_reached);
+        assert_eq!(message.as_concat_text(), "Partial answer");
+        let request = message.content[1].as_tool_request().unwrap();
+        assert_eq!(request.id, "call_123");
+        let error = request.tool_call.as_ref().unwrap_err();
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+        assert!(error.message.contains("output token limit"));
+    }
+
+    #[test]
+    fn test_response_to_message_with_only_max_tokens_finish_reason() {
+        let response = json!({"candidates": [{"finishReason": "MAX_TOKENS"}]});
+        let message = response_to_message(response).unwrap();
+
+        assert!(message.content.is_empty());
+        assert!(message.metadata.output_token_limit_reached);
+    }
+
+    #[test]
     fn test_response_to_message_with_invalid_function_name() {
         let response = json!({
             "candidates": [{
@@ -1421,11 +1480,7 @@ mod tests {
             .as_tool_request()
             .expect("Third part should be ToolRequest");
         assert_eq!(get_thought_signature(&req1.metadata), Some(SIG));
-        assert_eq!(
-            get_thought_signature(&req2.metadata),
-            Some(SIG),
-            "Should inherit"
-        );
+        assert_eq!(get_thought_signature(&req2.metadata), None);
 
         let mut tool_response = Message::user();
         tool_response.add_tool_response_with_metadata(
@@ -1439,7 +1494,8 @@ mod tests {
             false,
         );
         assert_eq!(google_out[1]["parts"][0]["thoughtSignature"], SIG);
-        assert_eq!(google_out[2]["parts"][0]["thoughtSignature"], SIG);
+        assert!(google_out[1]["parts"][1].get("thoughtSignature").is_none());
+        assert!(google_out[2]["parts"][0].get("thoughtSignature").is_none());
 
         let second_assistant = response_to_message(google_response(vec![json!({
             "functionCall": {"name": "echo", "args": {}},
@@ -1451,7 +1507,9 @@ mod tests {
             false,
         );
         assert_eq!(google_multi[1]["parts"][0]["thoughtSignature"], SIG);
-        assert_eq!(google_multi[2]["parts"][0]["thoughtSignature"], SIG);
+        assert!(google_multi[2]["parts"][0]
+            .get("thoughtSignature")
+            .is_none());
         assert_eq!(google_multi[3]["parts"][0]["thoughtSignature"], "sig_456");
 
         let final_response_with_sig =
@@ -1467,6 +1525,44 @@ mod tests {
         assert!(
             final_native_no_sig.content[0].as_text().is_some(),
             "Text without signature is regular text"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_streaming_signature_from_thought_goes_only_to_first_function_call() {
+        use futures::StreamExt;
+
+        let raw = concat!(
+            r#"data: {"candidates": [{"content": {"role": "model", "#,
+            r#""parts": [{"text": "plan", "thought": true, "thoughtSignature": "sig_stream"}]}}]}"#,
+            "\n",
+            r#"data: {"candidates": [{"content": {"role": "model", "#,
+            r#""parts": [{"functionCall": {"name": "first", "args": {}}}, "#,
+            r#"{"functionCall": {"name": "second", "args": {}}}]}}]}"#
+        );
+        let lines: Vec<Result<String, anyhow::Error>> =
+            raw.lines().map(|l| Ok(l.to_string())).collect();
+        let stream = Box::pin(futures::stream::iter(lines));
+        let mut message_stream = std::pin::pin!(response_to_streaming_message(stream));
+
+        let mut signatures = Vec::new();
+        while let Some(result) = message_stream.next().await {
+            let (message, _usage) = result.unwrap();
+            for content in message.iter().flat_map(|m| m.content.iter()) {
+                if let MessageContentBlock::ToolRequest(req) = content {
+                    let name = req.tool_call.as_ref().unwrap().name.to_string();
+                    let signature = get_thought_signature(&req.metadata).map(str::to_string);
+                    signatures.push((name, signature));
+                }
+            }
+        }
+
+        assert_eq!(
+            signatures,
+            vec![
+                ("first".to_string(), Some("sig_stream".to_string())),
+                ("second".to_string(), None),
+            ]
         );
     }
 
@@ -1627,6 +1723,89 @@ mod tests {
         }
 
         assert_eq!(tool_calls, vec!["test_tool"]);
+    }
+
+    #[tokio::test]
+    async fn test_streaming_max_tokens_preserves_text_without_usage() {
+        use futures::StreamExt;
+
+        let lines = [
+            r#"data: {"candidates":[{"content":{"parts":[{"text":"Partial answer"}]}}]}"#,
+            r#"data: {"candidates":[{"finishReason":"MAX_TOKENS"}]}"#,
+        ];
+        let stream = futures::stream::iter(lines.map(|line| Ok(line.to_string())));
+        let mut messages = std::pin::pin!(response_to_streaming_message(stream));
+
+        let (partial, usage) = messages.next().await.unwrap().unwrap();
+        let partial = partial.unwrap();
+        assert_eq!(partial.as_concat_text(), "Partial answer");
+        assert!(!partial.metadata.output_token_limit_reached);
+        assert!(usage.is_none());
+
+        let (marker, usage) = messages.next().await.unwrap().unwrap();
+        let marker = marker.unwrap();
+        assert!(marker.content.is_empty());
+        assert!(marker.metadata.output_token_limit_reached);
+        assert_eq!(marker.id, partial.id);
+        assert!(usage.is_none());
+        assert!(messages.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_streaming_max_tokens_rejects_an_earlier_function_call() {
+        use futures::StreamExt;
+
+        let lines = [
+            r#"data: {"candidates":[{"content":{"parts":[{"functionCall":{"id":"call_123","name":"test_tool","args":{"param":"value"}}}]}}]}"#,
+            r#"data: {"candidates":[{"content":{"parts":[{"text":"Partial answer"}]}}]}"#,
+            r#"data: {"candidates":[{"finishReason":"MAX_TOKENS"}],"usageMetadata":{"candidatesTokenCount":4}}"#,
+        ];
+        let stream = futures::stream::iter(lines.map(|line| Ok(line.to_string())));
+        let mut messages = std::pin::pin!(response_to_streaming_message(stream));
+
+        let (tool, _) = messages.next().await.unwrap().unwrap();
+        let tool = tool.unwrap();
+        let request = tool.content[0].as_tool_request().unwrap();
+        assert_eq!(request.id, "call_123");
+        let error = request.tool_call.as_ref().unwrap_err();
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+        assert!(error.message.contains("output token limit"));
+
+        let (partial, _) = messages.next().await.unwrap().unwrap();
+        let partial = partial.unwrap();
+        assert_eq!(partial.as_concat_text(), "Partial answer");
+        assert_eq!(partial.id, tool.id);
+
+        let (marker, _) = messages.next().await.unwrap().unwrap();
+        let marker = marker.unwrap();
+        assert!(marker.metadata.output_token_limit_reached);
+        assert_eq!(marker.id, tool.id);
+
+        let (message, usage) = messages.next().await.unwrap().unwrap();
+        assert!(message.is_none());
+        let usage = usage.unwrap();
+        assert_eq!(usage.finish_reasons, Some(vec!["MAX_TOKENS".to_string()]));
+        assert_eq!(usage.usage.output_tokens, Some(4));
+        assert!(messages.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_stream_error_keeps_text_buffered_after_a_function_call() {
+        use futures::StreamExt;
+
+        let lines = [
+            Ok(r#"data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"test_tool","args":{}}}]}}]}"#.to_string()),
+            Ok(r#"data: {"candidates":[{"content":{"parts":[{"text":"Partial answer"}]}}]}"#.to_string()),
+            Err(anyhow::anyhow!("stream disconnected")),
+        ];
+        let stream = futures::stream::iter(lines);
+        let mut messages = std::pin::pin!(response_to_streaming_message(stream));
+
+        let (message, _) = messages.next().await.unwrap().unwrap();
+        assert_eq!(message.unwrap().as_concat_text(), "Partial answer");
+        let error = messages.next().await.unwrap().unwrap_err();
+        assert_eq!(error.to_string(), "stream disconnected");
+        assert!(messages.next().await.is_none());
     }
 
     #[tokio::test]

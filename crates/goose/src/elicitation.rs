@@ -2,9 +2,20 @@ use anyhow::Result;
 use rmcp::model::ElicitationAction;
 use serde_json::Value;
 
-use crate::action_required_manager::ElicitationOutcome;
+use crate::action_required_manager::{ElicitationOutcome, PendingElicitation};
 use crate::conversation::message::{Message, MessageContent};
 use crate::session::SessionManager;
+
+pub async fn pending_elicitation(
+    session_manager: &SessionManager,
+    session_id: &str,
+    request_id: &str,
+) -> Option<PendingElicitation> {
+    session_manager
+        .action_required()
+        .pending_elicitation(session_id, request_id)
+        .await
+}
 
 fn elicitation_response_user_data(response: &ElicitationOutcome) -> Value {
     match response {

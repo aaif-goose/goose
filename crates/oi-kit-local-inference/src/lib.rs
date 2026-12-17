@@ -38,6 +38,7 @@ use oi_kit_provider_types::errors::ProviderError;
 use oi_kit_provider_types::images::ImageFormat;
 use oi_kit_provider_types::model::ModelConfig;
 use oi_kit_provider_types::request_log::{start_log, LoggerHandleExt, RequestLogHandle};
+use oi_kit_provider_types::utils::sanitize_unicode_tags;
 use rmcp::model::Tool;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -660,8 +661,8 @@ fn extract_text_content(msg: &Message) -> String {
                         parts.push(format!("Command output:\n{}", output_parts.join("\n")));
                     }
                 }
-                Err(e) => {
-                    parts.push(format!("Command error: {}", e));
+                Err(error) => {
+                    parts.push(sanitize_unicode_tags(&format!("Command error: {error}")));
                 }
             },
             MessageContent::Image(_) => {
@@ -1111,6 +1112,38 @@ mod tests {
         let message = Message::user().with_text("ordinary user content");
 
         assert_eq!(extract_text_content(&message), "ordinary user content");
+    }
+
+    #[test]
+    fn sanitizes_nested_tool_errors_in_live_and_reloaded_emulated_history() {
+        let data = json!({
+            "details": [{"pa\u{E0041}th": "miss\u{E0042}ing.rs", "retry": false}]
+        });
+        let error =
+            rmcp::model::ErrorData::resource_not_found("File not found", Some(data.clone()));
+        let message = Message::user().with_tool_response("call", Err(error));
+        let stored = serde_json::to_string(&message).unwrap();
+        let restored: Message = serde_json::from_str(&stored).unwrap();
+        assert_eq!(
+            restored.content[0]
+                .as_tool_response()
+                .unwrap()
+                .tool_result
+                .as_ref()
+                .unwrap_err()
+                .data
+                .as_ref(),
+            Some(&data),
+        );
+
+        for message in [message, restored] {
+            let history = build_openai_text_messages_json("system", &[message], None);
+            let history: Value = serde_json::from_str(&history).unwrap();
+            assert_eq!(
+                history[1]["content"],
+                r#"Command error: -32002: File not found({"details":[{"path":"missing.rs","retry":false}]})"#,
+            );
+        }
     }
 
     #[test]
