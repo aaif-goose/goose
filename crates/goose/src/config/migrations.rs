@@ -92,6 +92,21 @@ fn migrate_platform_extensions(config: &mut Mapping) -> bool {
                 })
                 .unwrap_or_default();
 
+            let max_response_size_mb =
+                existing_entry
+                    .as_ref()
+                    .and_then(|entry| match &entry.config {
+                        ExtensionConfig::Builtin {
+                            max_response_size_mb,
+                            ..
+                        }
+                        | ExtensionConfig::Platform {
+                            max_response_size_mb,
+                            ..
+                        } => *max_response_size_mb,
+                        _ => None,
+                    });
+
             // If the extension already exists as type 'builtin', preserve that type
             let is_existing_builtin = existing_entry
                 .as_ref()
@@ -105,6 +120,7 @@ fn migrate_platform_extensions(config: &mut Mapping) -> bool {
                     timeout: None,
                     bundled: Some(true),
                     available_tools,
+                    max_response_size_mb,
                 }
             } else {
                 ExtensionConfig::Platform {
@@ -113,6 +129,7 @@ fn migrate_platform_extensions(config: &mut Mapping) -> bool {
                     display_name: Some(def.display_name.to_string()),
                     bundled: Some(true),
                     available_tools,
+                    max_response_size_mb,
                 }
             };
 
@@ -304,6 +321,7 @@ mod tests {
                 display_name: Some("Old Name".to_string()),
                 bundled: Some(true),
                 available_tools: vec!["todo_read".to_string()],
+                max_response_size_mb: Some(8),
             },
             enabled: false,
         };
@@ -330,8 +348,9 @@ mod tests {
             todo_entry.config,
             ExtensionConfig::Platform {
                 available_tools,
+                max_response_size_mb,
                 ..
-            } if available_tools == ["todo_read"]
+            } if available_tools == ["todo_read"] && max_response_size_mb == Some(8)
         ));
         assert!(!run_migrations(&mut config));
     }
@@ -349,6 +368,7 @@ mod tests {
                 timeout: Some(30),
                 bundled: Some(true),
                 available_tools: vec!["todo_read".to_string()],
+                max_response_size_mb: Some(8),
             },
             enabled: true,
         };
@@ -378,8 +398,9 @@ mod tests {
             todo_entry.config,
             ExtensionConfig::Builtin {
                 available_tools,
+                max_response_size_mb,
                 ..
-            } if available_tools == ["todo_read"]
+            } if available_tools == ["todo_read"] && max_response_size_mb == Some(8)
         ));
     }
 

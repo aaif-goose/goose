@@ -195,6 +195,7 @@ timeout: 300",
             timeout: Some(300),
             bundled: Some(true),
             available_tools: vec![],
+            max_response_size_mb: None,
         };
 
         let yaml = serde_yaml::to_string(&config).unwrap();
@@ -210,6 +211,7 @@ timeout: 300",
             display_name: Some("Developer".into()),
             timeout: Some(300),
             bundled: Some(true),
+            max_response_size_mb: None,
             available_tools: vec!["shell".to_string()],
         };
 
@@ -227,6 +229,7 @@ timeout: 300",
             timeout: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         },
         ExtensionConfig::Builtin {
             name: "developer".into(),
@@ -234,6 +237,7 @@ timeout: 300",
             display_name: None,
             timeout: None,
             bundled: None,
+            max_response_size_mb: None,
             available_tools: vec![],
         }
         ; "builtin_unchanged"
@@ -262,6 +266,7 @@ timeout: 300",
             scopes: vec![],
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         }),
         ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
             name: "test".into(),
@@ -286,6 +291,7 @@ timeout: 300",
             scopes: vec![],
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
         ; "header_substitution"
     )]
@@ -301,6 +307,7 @@ timeout: 300",
             cwd: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         }),
         ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
             name: "test".into(),
@@ -313,6 +320,7 @@ timeout: 300",
             cwd: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
         ; "env_keys_cleared"
     )]
@@ -328,6 +336,7 @@ timeout: 300",
             cwd: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         }),
         ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
             name: "test".into(),
@@ -344,6 +353,7 @@ timeout: 300",
             cwd: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
         ; "env_key_resolved"
     )]
@@ -367,6 +377,7 @@ timeout: 300",
             scopes: vec![],
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         }),
         ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
             name: "test".into(),
@@ -388,6 +399,7 @@ timeout: 300",
             scopes: vec![],
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
         ; "http_env_key_and_header_substitution"
     )]
@@ -406,6 +418,7 @@ timeout: 300",
             scopes: vec![],
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         }),
         ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
             name: "test".into(),
@@ -425,6 +438,7 @@ timeout: 300",
             scopes: vec![],
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
         ; "http_env_key_uri_substitution"
     )]
@@ -444,6 +458,7 @@ timeout: 300",
             cwd: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         }),
         ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
             name: "test".into(),
@@ -460,6 +475,7 @@ timeout: 300",
             cwd: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
         ; "env_key_skipped_when_already_in_envs"
     )]
@@ -478,6 +494,7 @@ timeout: 300",
             scopes: vec!["scope.read".into()],
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         }),
         ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
             name: "test".into(),
@@ -497,6 +514,7 @@ timeout: 300",
             scopes: vec!["scope.read".into()],
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
         ; "http_client_id_substitution_and_oauth_fields_preserved"
     )]
@@ -515,6 +533,7 @@ timeout: 300",
             scopes: vec![],
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         }),
         ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
             name: "test".into(),
@@ -534,6 +553,7 @@ timeout: 300",
             scopes: vec![],
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         })
         ; "http_client_secret_key_resolved_without_env_keys_entry"
     )]
@@ -580,6 +600,7 @@ timeout: 300",
                 scopes: vec![],
                 bundled: None,
                 available_tools: vec![],
+                max_response_size_mb: None,
             });
 
         let error = config.resolve(&cfg).await.unwrap_err().to_string();
@@ -609,6 +630,7 @@ timeout: 300",
             cwd: None,
             bundled: None,
             available_tools: vec![],
+            max_response_size_mb: None,
         });
 
         let resolved = config.resolve(&cfg).await.unwrap();
@@ -641,6 +663,7 @@ timeout: 300",
                 scopes: vec![],
                 bundled: None,
                 available_tools: vec![],
+                max_response_size_mb: None,
             });
         assert_eq!(
             config.to_string(),
@@ -665,6 +688,7 @@ timeout: 300",
                 scopes: vec![],
                 bundled: None,
                 available_tools: vec![],
+                max_response_size_mb: None,
             });
         assert_eq!(
             config.to_string(),

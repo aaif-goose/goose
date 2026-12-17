@@ -145,6 +145,7 @@ async fn enable_developer(services: &Arc<StateMachineServices>, session_id: &str
                 display_name: Some("Developer".to_string()),
                 bundled: None,
                 available_tools: Vec::new(),
+                max_response_size_mb: None,
             },
         )
         .await?;
@@ -1127,6 +1128,7 @@ async fn a_subagents_elicitation_is_answered_by_the_parents_client() -> Result<(
             timeout: None,
             bundled: None,
             available_tools: Vec::new(),
+            max_response_size_mb: None,
         },
         ExtensionConfig::Platform {
             name: "summon".to_string(),
@@ -1134,6 +1136,7 @@ async fn a_subagents_elicitation_is_answered_by_the_parents_client() -> Result<(
             display_name: None,
             bundled: None,
             available_tools: Vec::new(),
+            max_response_size_mb: None,
         },
     ] {
         services.enable_extension(&session_id, config).await?;
@@ -1417,6 +1420,7 @@ async fn enable_summon(services: &Arc<StateMachineServices>, session_id: &str) -
                 display_name: None,
                 bundled: None,
                 available_tools: Vec::new(),
+                max_response_size_mb: None,
             },
         )
         .await?;

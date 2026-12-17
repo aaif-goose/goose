@@ -423,6 +423,7 @@ mod tests {
                     timeout: None,
                     bundled: None,
                     available_tools: vec![],
+                    max_response_size_mb: None,
                 },
                 Arc::new(PendingClient {
                     started: started.clone(),
@@ -546,6 +547,7 @@ mod tests {
                     timeout: None,
                     bundled: None,
                     available_tools: vec![],
+                    max_response_size_mb: None,
                 },
                 Arc::new(VisibilityClient),
                 None,
@@ -589,6 +591,7 @@ mod tests {
                     display_name: None,
                     bundled: None,
                     available_tools: Vec::new(),
+                    max_response_size_mb: None,
                 },
             )
             .await
@@ -629,6 +632,7 @@ mod tests {
                     display_name: None,
                     bundled: None,
                     available_tools: Vec::new(),
+                    max_response_size_mb: None,
                 },
             )
             .await
@@ -715,6 +719,7 @@ mod tests {
                     timeout: None,
                     bundled: None,
                     available_tools: vec![],
+                    max_response_size_mb: None,
                 },
                 Arc::new(VisibilityClient),
                 None,

@@ -664,6 +664,7 @@ impl TestPipeline {
                     display_name: None,
                     bundled: None,
                     available_tools: vec![],
+                    max_response_size_mb: None,
                 },
             )
             .await
@@ -1029,6 +1030,7 @@ pub(super) fn calculator_extension() -> ExtensionConfig {
         timeout: None,
         bundled: None,
         available_tools: vec![],
+        max_response_size_mb: None,
     }
 }
 
@@ -1039,6 +1041,7 @@ fn platform_extension(name: &str, description: &str) -> ExtensionConfig {
         display_name: None,
         bundled: None,
         available_tools: vec![],
+        max_response_size_mb: None,
     }
 }
 

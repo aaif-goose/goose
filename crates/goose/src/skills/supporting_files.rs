@@ -7,12 +7,10 @@ const LOADED_FILE_SEPARATOR: &str = "\n\n";
 const LOADED_FILE_SUFFIX: &str = "\n\n---\nFile loaded into context.";
 const MAX_SOURCE_FILE_BYTES: usize = crate::scheduler::MAX_SCHEDULE_RECIPE_BYTES as usize;
 
-#[derive(Clone, Copy)]
-enum ReadLimit {
-    Characters(usize),
-    Bytes(usize),
-}
-
+/// Loads a supporting file and wraps it for the conversation, enforcing the shared
+/// tool-response budget (`GOOSE_MAX_TOOL_RESPONSE_SIZE`) on the wrapped result. The budget is
+/// counted in bytes, matching the spill threshold and `max_response_size_mb`, so non-ASCII text
+/// cannot smuggle in several times the configured size.
 pub(crate) fn load_supporting_file(
     skill_dir: &Path,
     relative: &Path,
@@ -30,19 +28,19 @@ fn load_supporting_file_with_limit(
     skill_dir: &Path,
     relative: &Path,
     skill_name: &str,
-    max_characters: usize,
+    max_bytes: usize,
 ) -> io::Result<String> {
-    let wrapper_characters = LOADED_FILE_PREFIX.chars().count()
-        + skill_name.chars().count()
-        + LOADED_FILE_SEPARATOR.chars().count()
-        + LOADED_FILE_SUFFIX.chars().count();
-    let content_limit = max_characters
-        .checked_sub(wrapper_characters)
+    let wrapper_bytes = LOADED_FILE_PREFIX.len()
+        + skill_name.len()
+        + LOADED_FILE_SEPARATOR.len()
+        + LOADED_FILE_SUFFIX.len();
+    let content_limit = max_bytes
+        .checked_sub(wrapper_bytes)
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
-                    "maximum tool response size of {max_characters} characters is too small to load '{skill_name}'"
+                    "maximum tool response size of {max_bytes} bytes is too small to load '{skill_name}'"
                 ),
             )
         })?;
@@ -55,18 +53,13 @@ fn load_supporting_file_with_limit(
 fn read_supporting_file_with_limit(
     skill_dir: &Path,
     relative: &Path,
-    max_characters: usize,
+    max_bytes: usize,
 ) -> io::Result<String> {
-    read_supporting_file_with_hook(skill_dir, relative, max_characters, |_| {})
+    read_supporting_file_with_hook(skill_dir, relative, max_bytes, |_| {})
 }
 
 pub(crate) fn read_source_file(source_dir: &Path, relative: &Path) -> io::Result<String> {
-    read_confined_file_with_hook(
-        source_dir,
-        relative,
-        ReadLimit::Bytes(MAX_SOURCE_FILE_BYTES),
-        |_| {},
-    )
+    read_confined_file_with_hook(source_dir, relative, MAX_SOURCE_FILE_BYTES, |_| {})
 }
 
 pub(crate) fn write_source_file(
@@ -88,48 +81,10 @@ pub(crate) fn create_source_file(
 fn read_supporting_file_with_hook(
     skill_dir: &Path,
     relative: &Path,
-    max_characters: usize,
+    max_bytes: usize,
     after_opened_component: impl FnMut(&Path),
 ) -> io::Result<String> {
-    read_confined_file_with_hook(
-        skill_dir,
-        relative,
-        ReadLimit::Characters(max_characters),
-        after_opened_component,
-    )
-}
-
-fn max_utf8_bytes(max_characters: usize) -> io::Result<usize> {
-    max_characters.checked_mul(4).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "configured supporting file size limit is too large",
-        )
-    })
-}
-
-fn read_utf8_with_limit(mut reader: impl io::Read, max_characters: usize) -> io::Result<String> {
-    let max_bytes = max_utf8_bytes(max_characters)?;
-    let read_size = max_bytes.checked_add(1).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "configured supporting file size limit is too large",
-        )
-    })?;
-    let mut bytes = Vec::new();
-    reader
-        .by_ref()
-        .take(read_size as u64)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() > max_bytes {
-        return Err(file_encoding_too_large(max_bytes));
-    }
-    let content = String::from_utf8(bytes)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    if content.chars().count() > max_characters {
-        return Err(file_too_large(max_characters));
-    }
-    Ok(content)
+    read_confined_file_with_hook(skill_dir, relative, max_bytes, after_opened_component)
 }
 
 fn read_utf8_with_byte_limit(mut reader: impl io::Read, max_bytes: usize) -> io::Result<String> {
@@ -150,13 +105,6 @@ fn read_utf8_with_byte_limit(mut reader: impl io::Read, max_bytes: usize) -> io:
     String::from_utf8(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-fn file_too_large(max_characters: usize) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!("supporting file exceeds the maximum size of {max_characters} characters"),
-    )
-}
-
 fn file_encoding_too_large(max_bytes: usize) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
@@ -164,18 +112,11 @@ fn file_encoding_too_large(max_bytes: usize) -> io::Error {
     )
 }
 
-fn read_opened_file(file: fs::File, limit: ReadLimit) -> io::Result<String> {
-    let max_bytes = match limit {
-        ReadLimit::Characters(max_characters) => max_utf8_bytes(max_characters)?,
-        ReadLimit::Bytes(max_bytes) => max_bytes,
-    };
+fn read_opened_file(file: fs::File, max_bytes: usize) -> io::Result<String> {
     if file.metadata()?.len() > max_bytes as u64 {
         return Err(file_encoding_too_large(max_bytes));
     }
-    match limit {
-        ReadLimit::Characters(max_characters) => read_utf8_with_limit(file, max_characters),
-        ReadLimit::Bytes(max_bytes) => read_utf8_with_byte_limit(file, max_bytes),
-    }
+    read_utf8_with_byte_limit(file, max_bytes)
 }
 
 fn validated_relative_components(path: &Path) -> io::Result<Vec<&std::ffi::OsStr>> {
@@ -286,7 +227,7 @@ fn open_skill_root(
 fn read_confined_file_with_hook(
     skill_dir: &Path,
     relative: &Path,
-    limit: ReadLimit,
+    max_bytes: usize,
     mut after_opened_component: impl FnMut(&Path),
 ) -> io::Result<String> {
     let components = validated_relative_components(relative)?;
@@ -312,7 +253,7 @@ fn read_confined_file_with_hook(
         ));
     }
 
-    read_opened_file(file, limit)
+    read_opened_file(file, max_bytes)
 }
 
 #[cfg(unix)]
@@ -498,7 +439,7 @@ fn open_skill_root(
 fn read_confined_file_with_hook(
     skill_dir: &Path,
     relative: &Path,
-    limit: ReadLimit,
+    max_bytes: usize,
     mut after_opened_component: impl FnMut(&Path),
 ) -> io::Result<String> {
     let components = validated_relative_components(relative)?;
@@ -528,7 +469,7 @@ fn read_confined_file_with_hook(
         ));
     }
 
-    read_opened_file(file, limit)
+    read_opened_file(file, max_bytes)
 }
 
 #[cfg(windows)]
@@ -726,7 +667,7 @@ fn windows_nt_status_error(status: winapi::shared::ntdef::NTSTATUS) -> io::Error
 fn read_confined_file_with_hook(
     _skill_dir: &Path,
     relative: &Path,
-    _limit: ReadLimit,
+    _max_bytes: usize,
     _after_opened_component: impl FnMut(&Path),
 ) -> io::Result<String> {
     validated_relative_components(relative)?;
@@ -825,71 +766,92 @@ mod tests {
 
     #[cfg(any(unix, windows))]
     #[test]
-    fn reads_utf8_file_at_exact_character_limit() {
+    fn reads_utf8_file_at_exact_byte_limit() {
         let root = tempfile::tempdir().unwrap();
         let skill_dir = fs::canonicalize(root.path()).unwrap();
+        // Four emoji are four characters but sixteen bytes.
         fs::write(skill_dir.join("guide.md"), "🙂🙂🙂🙂").unwrap();
 
         let content =
-            read_supporting_file_with_limit(&skill_dir, Path::new("guide.md"), 4).unwrap();
+            read_supporting_file_with_limit(&skill_dir, Path::new("guide.md"), 16).unwrap();
 
         assert_eq!(content, "🙂🙂🙂🙂");
     }
 
     #[cfg(any(unix, windows))]
     #[test]
-    fn wrapped_file_respects_total_character_limit() {
+    fn rejects_multibyte_file_that_fits_the_character_count() {
         let root = tempfile::tempdir().unwrap();
         let skill_dir = fs::canonicalize(root.path()).unwrap();
+        // Ten emoji are ten characters but forty bytes, so a twenty byte budget must reject the
+        // file even though its character count is under the limit.
+        let text = "🙂".repeat(10);
+        assert_eq!(text.chars().count(), 10);
+        assert_eq!(text.len(), 40);
+        fs::write(skill_dir.join("guide.md"), &text).unwrap();
+
+        let error = read_supporting_file_with_limit(&skill_dir, Path::new("guide.md"), 20)
+            .expect_err("the byte budget was not enforced for multibyte content");
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn wrapped_file_respects_total_byte_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let skill_dir = fs::canonicalize(root.path()).unwrap();
+        // Sixteen bytes of content: four emoji.
         fs::write(skill_dir.join("guide.md"), "🙂🙂🙂🙂").unwrap();
         let skill_name = "test-skill/guide.md";
-        let wrapper_characters = LOADED_FILE_PREFIX.chars().count()
-            + skill_name.chars().count()
-            + LOADED_FILE_SEPARATOR.chars().count()
-            + LOADED_FILE_SUFFIX.chars().count();
-        let max_characters = wrapper_characters + 4;
+        let wrapper_bytes = LOADED_FILE_PREFIX.len()
+            + skill_name.len()
+            + LOADED_FILE_SEPARATOR.len()
+            + LOADED_FILE_SUFFIX.len();
+        let max_bytes = wrapper_bytes + 16;
 
         let content = load_supporting_file_with_limit(
             &skill_dir,
             Path::new("guide.md"),
             skill_name,
-            max_characters,
+            max_bytes,
         )
         .unwrap();
 
-        assert_eq!(content.chars().count(), max_characters);
+        assert_eq!(content.len(), max_bytes);
         assert!(content.contains("🙂🙂🙂🙂"));
     }
 
     #[cfg(any(unix, windows))]
     #[test]
-    fn rejects_file_that_exceeds_wrapped_character_limit() {
+    fn rejects_file_that_exceeds_wrapped_byte_limit() {
         let root = tempfile::tempdir().unwrap();
         let skill_dir = fs::canonicalize(root.path()).unwrap();
+        // Ten bytes of content: five two-byte characters.
         fs::write(skill_dir.join("guide.md"), "ééééé").unwrap();
         let skill_name = "test-skill/guide.md";
-        let wrapper_characters = LOADED_FILE_PREFIX.chars().count()
-            + skill_name.chars().count()
-            + LOADED_FILE_SEPARATOR.chars().count()
-            + LOADED_FILE_SUFFIX.chars().count();
+        let wrapper_bytes = LOADED_FILE_PREFIX.len()
+            + skill_name.len()
+            + LOADED_FILE_SEPARATOR.len()
+            + LOADED_FILE_SUFFIX.len();
 
         let error = load_supporting_file_with_limit(
             &skill_dir,
             Path::new("guide.md"),
             skill_name,
-            wrapper_characters + 4,
+            wrapper_bytes + 4,
         )
         .expect_err("wrapped supporting-file limit was not enforced");
 
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(error
             .to_string()
-            .contains("exceeds the maximum size of 4 characters"));
+            .contains("exceeds the maximum encoded size of 4 bytes"));
     }
 
     #[cfg(any(unix, windows))]
     #[test]
-    fn rejects_file_one_character_over_size_limit() {
+    fn rejects_file_that_exceeds_size_limit() {
         let root = tempfile::tempdir().unwrap();
         let skill_dir = fs::canonicalize(root.path()).unwrap();
         fs::write(skill_dir.join("guide.md"), "ééééé").unwrap();
@@ -900,7 +862,7 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(error
             .to_string()
-            .contains("exceeds the maximum size of 4 characters"));
+            .contains("exceeds the maximum encoded size of 4 bytes"));
     }
 
     #[test]
@@ -919,14 +881,14 @@ mod tests {
         }
 
         let bytes_read = Rc::new(Cell::new(0));
-        let error = read_utf8_with_limit(CountingReader(Rc::clone(&bytes_read)), 4)
+        let error = read_utf8_with_byte_limit(CountingReader(Rc::clone(&bytes_read)), 4)
             .expect_err("streaming size limit was not enforced");
 
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(error
             .to_string()
-            .contains("exceeds the maximum encoded size of 16 bytes"));
-        assert_eq!(bytes_read.get(), 17);
+            .contains("exceeds the maximum encoded size of 4 bytes"));
+        assert_eq!(bytes_read.get(), 5);
     }
 
     #[cfg(unix)]

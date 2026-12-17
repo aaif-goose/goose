@@ -194,6 +194,11 @@ pub enum ExtensionConfig {
         #[serde(default)]
         #[serde(skip_serializing_if = "Vec::is_empty")]
         available_tools: Vec<String>,
+        /// Maximum tool response size in MB for this extension. `None` means no
+        /// per-extension cap, so the host's global limit applies instead.
+        #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        max_response_size_mb: Option<usize>,
     },
     #[serde(rename = "streamable_http")]
     StreamableHttp {
@@ -242,6 +247,11 @@ pub enum ExtensionConfig {
         #[serde(default)]
         #[serde(skip_serializing_if = "Vec::is_empty")]
         available_tools: Vec<String>,
+        /// Maximum tool response size in MB for this extension. `None` means no
+        /// per-extension cap, so the host's global limit applies instead.
+        #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        max_response_size_mb: Option<usize>,
     },
 }
 
@@ -266,6 +276,7 @@ impl ExtensionConfig {
             scopes: Vec::new(),
             bundled: None,
             available_tools: Vec::new(),
+            max_response_size_mb: None,
         }
     }
 
@@ -286,6 +297,7 @@ impl ExtensionConfig {
             cwd: None,
             bundled: None,
             available_tools: Vec::new(),
+            max_response_size_mb: None,
         }
     }
 
@@ -305,6 +317,7 @@ impl ExtensionConfig {
                 description,
                 bundled,
                 available_tools,
+                max_response_size_mb,
                 ..
             } => Self::Stdio {
                 name,
@@ -317,6 +330,7 @@ impl ExtensionConfig {
                 cwd,
                 bundled,
                 available_tools,
+                max_response_size_mb,
             },
             other => other,
         }
@@ -347,6 +361,29 @@ impl ExtensionConfig {
         available_tools.is_empty() || available_tools.contains(&tool_name.to_string())
     }
 
+    /// The configured cap for this extension in bytes, if any. `None` means
+    /// "no per-extension cap": the caller keeps its global limit.
+    ///
+    /// `max_response_size_mb` is binary megabytes: one unit is `1024 * 1024`
+    /// bytes, multiplied with saturating math (so huge values stop at
+    /// `usize::MAX` rather than wrapping). The field is an unsigned integer,
+    /// so negative and non-numeric values are rejected at parse time.
+    /// `Some(0)` is a real zero-byte cap and spills every response; leave the
+    /// field unset to keep the global default instead of writing `0`.
+    pub fn max_response_size_bytes(&self) -> Option<usize> {
+        let mb = match self {
+            Self::Stdio {
+                max_response_size_mb,
+                ..
+            }
+            | Self::StreamableHttp {
+                max_response_size_mb,
+                ..
+            } => *max_response_size_mb,
+        };
+        mb.map(|mb| mb.saturating_mul(1024 * 1024))
+    }
+
     pub async fn resolve(self, config: &impl ExtensionConfigResolver) -> ExtensionResult<Self> {
         match self {
             Self::Stdio {
@@ -360,6 +397,7 @@ impl ExtensionConfig {
                 cwd,
                 bundled,
                 available_tools,
+                max_response_size_mb,
             } => {
                 let merged = merge_environments(&envs, env_keys.iter(), config).await?;
                 Ok(Self::Stdio {
@@ -373,6 +411,7 @@ impl ExtensionConfig {
                     cwd: cwd.map(|s| substitute_env_vars(&s, &merged)),
                     bundled,
                     available_tools,
+                    max_response_size_mb,
                 })
             }
             Self::StreamableHttp {
@@ -389,6 +428,7 @@ impl ExtensionConfig {
                 scopes,
                 bundled,
                 available_tools,
+                max_response_size_mb,
             } => {
                 // Resolve the OAuth client secret alongside env_keys so that
                 // rotating it changes the resolved config, which is what
@@ -419,6 +459,7 @@ impl ExtensionConfig {
                     scopes,
                     bundled,
                     available_tools,
+                    max_response_size_mb,
                 })
             }
         }
@@ -567,5 +608,51 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string())),
         );
         assert_eq!(substitute_env_vars(input, &env_map), expected);
+    }
+    #[test]
+    fn stdio_config_max_response_size_mb_round_trips() {
+        let config: ExtensionConfig = serde_json::from_value(serde_json::json!({
+            "type": "stdio",
+            "name": "test",
+            "cmd": "echo",
+            "args": [],
+            "max_response_size_mb": 20
+        }))
+        .expect("deserialize stdio config");
+        assert_eq!(config.max_response_size_bytes(), Some(20 * 1024 * 1024));
+
+        let value = serde_json::to_value(&config).expect("serialize stdio config");
+        assert_eq!(value["max_response_size_mb"], serde_json::json!(20));
+    }
+
+    #[test]
+    fn streamable_http_config_max_response_size_mb_round_trips() {
+        let config: ExtensionConfig = serde_json::from_value(serde_json::json!({
+            "type": "streamable_http",
+            "name": "test",
+            "uri": "https://example.com/mcp",
+            "max_response_size_mb": 20
+        }))
+        .expect("deserialize streamable_http config");
+        assert_eq!(config.max_response_size_bytes(), Some(20 * 1024 * 1024));
+
+        let value = serde_json::to_value(&config).expect("serialize streamable_http config");
+        assert_eq!(value["max_response_size_mb"], serde_json::json!(20));
+    }
+
+    #[test]
+    fn config_without_max_response_size_mb_is_none() {
+        let config: ExtensionConfig = serde_json::from_value(serde_json::json!({
+            "type": "stdio",
+            "name": "test",
+            "cmd": "echo",
+            "args": [],
+            "args": [],
+        }))
+        .expect("deserialize stdio config");
+        assert_eq!(config.max_response_size_bytes(), None);
+
+        let value = serde_json::to_value(&config).expect("serialize stdio config");
+        assert!(value.get("max_response_size_mb").is_none());
     }
 }

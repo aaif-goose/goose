@@ -1749,6 +1749,7 @@ mod tests {
                 timeout: None,
                 bundled: None,
                 available_tools: vec![],
+                max_response_size_mb: None,
             };
             let mut extension_data = session.extension_data.clone();
             EnabledExtensionsState::new(vec![extension])

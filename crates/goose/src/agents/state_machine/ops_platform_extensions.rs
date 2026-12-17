@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use rmcp::model::Tool;
 
 use super::ops_toolcalling::{
-    extension_prompt_parts, pending_tool_requests, requests_can_resolve_tools, ToolDisposition,
-    ToolExecution,
+    extension_prompt_parts, pending_tool_requests, requests_can_resolve_tools, response_limits,
+    ToolDisposition, ToolExecution,
 };
 use super::{
     messages_since_kickoff, not_applicable, Emitter, GooseEffect, Operation, OperationResult,
@@ -125,7 +125,8 @@ impl Operation<Session, GooseEffect> for PlatformExtensionOperation {
         if let Some(directory) = tools.working_dir() {
             session.working_dir = directory.to_path_buf();
         }
-        self.execution.run(calls, &session, emit).await
+        let limits = response_limits(&tools.platform_tools().await, &tools.configs());
+        self.execution.run(calls, &session, emit, &limits).await
     }
 
     async fn finalize_cancellation(
