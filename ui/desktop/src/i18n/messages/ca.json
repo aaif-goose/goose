@@ -188,6 +188,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose ha acabat la tasca."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "Màxim de {limit} imatges per missatge"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "No s'ha pogut obtenir el camí local d'aquests fitxers"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Error de dictat"
   },
@@ -1058,6 +1064,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "L'URL del punt d'accés és obligatori"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Connexió correcta (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Copia l'error"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "La connexió ha fallat"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose no ha pogut completar la prova de connexió."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Cal iniciar la sessió"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Prova la connexió"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "S'està provant la connexió…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Descripció"
   },
@@ -1189,6 +1216,9 @@
   },
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Canvis sense desar"
+  },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Utilitza el temps d'espera per defecte"
   },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Temps d'espera"
@@ -1499,14 +1529,14 @@
   "imagePreview.altText": {
     "defaultMessage": "imatge de goose"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "Fes clic per reduir"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "Fes clic per ampliar"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "No s'ha pogut carregar la imatge"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "Visor d'imatges"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "Cancel·la"
