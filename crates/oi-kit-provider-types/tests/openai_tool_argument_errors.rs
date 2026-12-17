@@ -1,6 +1,9 @@
 use futures::TryStreamExt;
 use oi_kit_provider_types::conversation::message::MessageContentBlock;
 use oi_kit_provider_types::formats::openai::response_to_streaming_message;
+use oi_kit_provider_types::formats::openai_responses::{
+    responses_api_to_message, ResponsesApiResponse,
+};
 use rmcp::model::ErrorCode;
 use serde_json::json;
 
@@ -48,5 +51,45 @@ async fn streaming_tool_argument_error_uses_finish_reason() -> anyhow::Result<()
         );
     }
 
+    Ok(())
+}
+
+#[test]
+fn nonstreaming_responses_tool_argument_error_uses_incomplete_reason() -> anyhow::Result<()> {
+    for (status, reason, reached_limit) in [
+        ("incomplete", Some("max_output_tokens"), true),
+        ("incomplete", Some("max_tokens"), true),
+        ("incomplete", Some("content_filter"), false),
+        ("incomplete", None, false),
+        ("completed", Some("max_output_tokens"), false),
+    ] {
+        let response: ResponsesApiResponse = serde_json::from_value(json!({
+            "id": "resp_1",
+            "object": "response",
+            "status": status,
+            "model": "gpt-5",
+            "incomplete_details": reason.map(|reason| json!({"reason": reason})),
+            "output": [{
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "shell",
+                "arguments": r#"{"command": "echo hi""#,
+            }],
+        }))?;
+        let message = responses_api_to_message(&response)?;
+        let [MessageContentBlock::ToolRequest(request)] = message.content.as_slice() else {
+            panic!("expected a single tool request");
+        };
+        assert_eq!(request.id, "call_1");
+        let error = request.tool_call.as_ref().expect_err("invalid arguments");
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+        assert_eq!(error.message.contains("output token limit"), reached_limit);
+        assert_eq!(error.message.contains("max_output_tokens"), reached_limit);
+        assert_eq!(
+            error.message.contains("malformed tool arguments"),
+            !reached_limit
+        );
+        assert_eq!(message.metadata.output_token_limit_reached, reached_limit);
+    }
     Ok(())
 }

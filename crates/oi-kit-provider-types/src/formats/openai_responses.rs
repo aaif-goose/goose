@@ -9,7 +9,7 @@ use crate::errors::ProviderError;
 use crate::formats::anthropic::thinking_block_is_stale;
 use crate::formats::openai::{
     describe_json_value, extract_reasoning_effort, openai_reasoning_effort_for_thinking,
-    sanitize_function_name,
+    output_token_limit_tool_error, sanitize_function_name,
 };
 use crate::json::{parse_tool_arguments, truncation_error_message};
 use crate::maybe_send::MaybeSend;
@@ -46,6 +46,8 @@ pub struct ResponsesApiResponse {
     #[serde(default)]
     pub created_at: f64,
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incomplete_details: Option<ResponseIncompleteDetails>,
     pub model: String,
     pub output: Vec<ResponseOutputItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1127,9 +1129,17 @@ fn tool_request_from_arguments(
     id: String,
     name: &str,
     arguments: &str,
+    output_token_limit_reached: bool,
 ) -> anyhow::Result<MessageContentBlock> {
     if let Some(value) = parse_tool_arguments(arguments) {
         return tool_request_from_value(id, name, value, Some(arguments));
+    }
+    if output_token_limit_reached {
+        let mut error = output_token_limit_tool_error(&strip_unicode_tags(name), &id);
+        error.message.to_mut().push_str(
+            ". Try increasing max_output_tokens for this provider or breaking the task into smaller steps.",
+        );
+        return Ok(MessageContentBlock::tool_request(id, Err(error)));
     }
     let message_text = truncation_error_message(arguments)
         .map(|msg| strip_unicode_tags(&msg))
@@ -1154,6 +1164,8 @@ fn sanitize_tool_request_id(id: &str, seen_ids: &mut HashSet<String>) -> anyhow:
 pub fn responses_api_to_message(response: &ResponsesApiResponse) -> anyhow::Result<Message> {
     let mut content = Vec::new();
     let mut tool_request_ids = HashSet::new();
+    let output_token_limit_reached =
+        response_reached_output_token_limit(&response.status, response.incomplete_details.as_ref());
 
     for item in &response.output {
         match item {
@@ -1211,7 +1223,12 @@ pub fn responses_api_to_message(response: &ResponsesApiResponse) -> anyhow::Resu
                     anyhow!("Responses function_call output missing call_id and id")
                 })?;
                 let request_id = sanitize_tool_request_id(&request_id, &mut tool_request_ids)?;
-                let block = tool_request_from_arguments(request_id, name, arguments)?;
+                let block = tool_request_from_arguments(
+                    request_id,
+                    name,
+                    arguments,
+                    output_token_limit_reached,
+                )?;
                 content.push(block);
             }
         }
@@ -1220,6 +1237,7 @@ pub fn responses_api_to_message(response: &ResponsesApiResponse) -> anyhow::Resu
     let mut message = Message::new(Role::Assistant, chrono::Utc::now().timestamp(), content);
 
     message = message.with_id(response.id.clone());
+    message.metadata.output_token_limit_reached = output_token_limit_reached;
 
     Ok(message)
 }
@@ -1278,7 +1296,7 @@ fn process_streaming_output_items(
                             arguments,
                         } => {
                             let id = sanitize_tool_request_id(&id, &mut tool_request_ids)?;
-                            let block = tool_request_from_arguments(id, &name, &arguments)?;
+                            let block = tool_request_from_arguments(id, &name, &arguments, false)?;
                             content.push(block);
                         }
                     }
@@ -1295,7 +1313,7 @@ fn process_streaming_output_items(
                     anyhow!("Responses function_call output missing call_id and id")
                 })?;
                 let request_id = sanitize_tool_request_id(&request_id, &mut tool_request_ids)?;
-                let block = tool_request_from_arguments(request_id, &name, &arguments)?;
+                let block = tool_request_from_arguments(request_id, &name, &arguments, false)?;
                 content.push(block);
             }
         }
@@ -2261,6 +2279,7 @@ mod tests {
             object: "response".to_string(),
             created_at: 0.0,
             status: "completed".to_string(),
+            incomplete_details: None,
             model: "gpt-5.3-codex".to_string(),
             output: vec![ResponseOutputItem::FunctionCall {
                 id: Some("fc_123".to_string()),
@@ -2288,6 +2307,7 @@ mod tests {
             object: "response".to_string(),
             created_at: 0.0,
             status: "completed".to_string(),
+            incomplete_details: None,
             model: "gpt-5.3-codex".to_string(),
             output: vec![
                 ResponseOutputItem::Message {
@@ -2340,6 +2360,7 @@ mod tests {
             object: "response".to_string(),
             created_at: 0.0,
             status: "completed".to_string(),
+            incomplete_details: None,
             model: "gpt-5.3-codex".to_string(),
             output: vec![
                 ResponseOutputItem::Message {
@@ -2385,6 +2406,7 @@ mod tests {
                 object: "response".to_string(),
                 created_at: 0.0,
                 status: "completed".to_string(),
+                incomplete_details: None,
                 model: "gpt-5.3-codex".to_string(),
                 output: vec![ResponseOutputItem::Message {
                     id: Some("msg_1".to_string()),
@@ -2404,6 +2426,7 @@ mod tests {
                 object: "response".to_string(),
                 created_at: 0.0,
                 status: "completed".to_string(),
+                incomplete_details: None,
                 model: "gpt-5.3-codex".to_string(),
                 output: vec![ResponseOutputItem::FunctionCall {
                     id: None,
@@ -3962,6 +3985,7 @@ mod tests {
             object: "response".to_string(),
             created_at: 0.0,
             status: "completed".to_string(),
+            incomplete_details: None,
             model: "gpt-5.3-codex".to_string(),
             output: vec![
                 ResponseOutputItem::FunctionCall {
@@ -4096,6 +4120,7 @@ mod tests {
             object: "response".to_string(),
             created_at: 0.0,
             status: "completed".to_string(),
+            incomplete_details: None,
             model: "gpt-5.3-codex".to_string(),
             output: vec![ResponseOutputItem::FunctionCall {
                 id: None,
