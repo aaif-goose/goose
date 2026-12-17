@@ -1219,6 +1219,8 @@ export default function ChatInput({
 
       evt.preventDefault();
 
+      if (isAttachmentLoading) return;
+
       // Handle interruption and queue logic
       if (handleInterruptionAndQueue()) {
         return;
@@ -1232,19 +1234,13 @@ export default function ChatInput({
 
   const onFormSubmit = (e: React.FormEvent | React.MouseEvent) => {
     e.preventDefault();
-    if (queueProcessingBlocked) {
+    if (queueProcessingBlocked || isAttachmentLoading) {
       return;
     }
     if (isSubmissionBusy && hasSubmittableContent) {
       handleInterruptionAndQueue();
       return;
     }
-    const canSubmit =
-      !isSubmissionBusy &&
-      !queueProcessingBlocked &&
-      (displayValue.trim() ||
-        pastedImages.some((img) => img.dataUrl && !img.error && !img.isLoading) ||
-        allDroppedFiles.some((file) => !file.error && !file.isLoading));
     if (canSubmit) {
       performSubmit();
     }
@@ -1338,10 +1334,10 @@ export default function ChatInput({
     allDroppedFiles.some((file) => !file.error && !file.isLoading);
   const isAnyImageLoading = pastedImages.some((img) => img.isLoading);
   const isAnyDroppedFileLoading = allDroppedFiles.some((file) => file.isLoading);
+  const isAttachmentLoading = isAnyImageLoading || isAnyDroppedFileLoading;
   const isSubmitButtonDisabled =
     !hasSubmittableContent ||
-    isAnyImageLoading ||
-    isAnyDroppedFileLoading ||
+    isAttachmentLoading ||
     isRecording ||
     isTranscribing ||
     queueProcessingBlocked ||

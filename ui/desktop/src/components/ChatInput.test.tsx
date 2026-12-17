@@ -30,20 +30,20 @@ const report = new File(['report'], 'report.pdf', { type: 'application/pdf' });
 const notes = new File(['notes'], 'notes.txt', { type: 'text/plain' });
 const image = (name: string) => new File([name], name, { type: 'image/png' });
 
-function renderComposer(externalBackend = false) {
+function renderComposer(externalBackend = false, hasActiveRun = false) {
   vi.stubGlobal('appConfig', {
     get: (key: string) => (key === 'GOOSE_EXTERNAL_BACKEND' ? externalBackend : undefined),
   });
   const handleSubmit = vi.fn();
   const draftRef = { current: 'Compare these files' };
   const user = userEvent.setup();
-  const { container } = render(
+  const composer = (active: boolean) => (
     <IntlTestWrapper>
       <TooltipProvider>
         <ChatInput
           sessionId={null}
           chatState={ChatState.Idle}
-          hasActiveRun={false}
+          hasActiveRun={active}
           handleSubmit={handleSubmit}
           draftRef={draftRef}
           setView={vi.fn()}
@@ -53,8 +53,9 @@ function renderComposer(externalBackend = false) {
       </TooltipProvider>
     </IntlTestWrapper>
   );
+  const { container, rerender } = render(composer(hasActiveRun));
   const picker = container.querySelector<HTMLInputElement>('input[type="file"]')!;
-  return { user, picker, handleSubmit, draftRef };
+  return { user, picker, handleSubmit, draftRef, finishRun: () => rerender(composer(false)) };
 }
 
 describe('ChatInput attachment picker', () => {
@@ -95,6 +96,44 @@ describe('ChatInput attachment picker', () => {
       ],
     });
   });
+
+  it.each([false, true])(
+    'keeps a mixed selection intact on Enter during compression (active run: %s)',
+    async (active) => {
+      let finishCompression!: () => void;
+      vi.mocked(compressImageDataUrl).mockImplementationOnce(
+        (url) =>
+          new Promise((resolve) => {
+            finishCompression = () => resolve(url);
+          })
+      );
+      const { user, picker, handleSubmit, finishRun } = renderComposer(false, active);
+      await user.upload(picker, [report, image('chart.png')]);
+      await waitFor(() => expect(compressImageDataUrl).toHaveBeenCalledOnce());
+      const input = screen.getByRole('textbox');
+      await user.click(input);
+      await user.keyboard('{Enter}');
+
+      const msg = 'Compare these files /workspace/report.pdf';
+      expect(handleSubmit).not.toHaveBeenCalled();
+      expect(input).toHaveValue(msg);
+
+      finishCompression();
+      await screen.findByRole('img', { name: /^Pasted image/ });
+      await user.keyboard('{Enter}');
+      if (active) {
+        expect(handleSubmit).not.toHaveBeenCalled();
+        finishRun();
+      }
+      await waitFor(() =>
+        expect(handleSubmit).toHaveBeenCalledWith({
+          msg,
+          images: [{ mimeType: 'image/png', data: window.btoa('chart.png') }],
+        })
+      );
+      expect(handleSubmit).toHaveBeenCalledOnce();
+    }
+  );
 
   it('fills only the remaining image slots and keeps documents in an oversized selection', async () => {
     const { user, picker } = renderComposer();
