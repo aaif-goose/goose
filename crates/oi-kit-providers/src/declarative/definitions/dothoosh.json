@@ -5,7 +5,16 @@
   "description": "AI API gateway with DeepSeek, Kimi, Gemini and GPT-6 models behind one OpenAI-compatible endpoint, paid from a prepaid wallet. The model list is read live from the gateway.",
   "api_key_env": "DOTHOOSH_API_KEY",
   "base_url": "https://gateway.dothoosh.com/v1",
-  "models": [],
+  "models": [
+    {
+      "name": "deepseek-flash",
+      "context_limit": null,
+      "input_token_cost": null,
+      "output_token_cost": null,
+      "currency": null,
+      "supports_cache_control": null
+    }
+  ],
   "dynamic_models": true,
   "supports_streaming": true,
   "model_doc_link": "https://www.dothoosh.com/gateway/v1/models",
