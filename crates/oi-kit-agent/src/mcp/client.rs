@@ -129,6 +129,10 @@ pub trait McpClientTrait: Send + Sync {
 
     fn get_info(&self) -> Option<&InitializeResult>;
 
+    #[cfg(feature = "mcp-connection-test")]
+    /// Close the transport and allow a stateful server to release its session.
+    async fn shutdown(&self) {}
+
     async fn list_resources(
         &self,
         _session_id: &str,
@@ -693,6 +697,16 @@ async fn send_cancel_message(
 
 #[async_trait::async_trait]
 impl McpClientTrait for McpClient {
+    #[cfg(feature = "mcp-connection-test")]
+    async fn shutdown(&self) {
+        let mut client = self.client.lock().await;
+        if let Some(service) = Arc::get_mut(&mut *client) {
+            let _ = service.close().await;
+        } else {
+            client.cancellation_token().cancel();
+        }
+    }
+
     fn get_info(&self) -> Option<&InitializeResult> {
         self.server_info.as_ref()
     }

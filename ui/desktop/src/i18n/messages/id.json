@@ -1010,6 +1010,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "URL endpoint diperlukan"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Koneksi berhasil (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Salin pesan kesalahan"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Koneksi gagal"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose tidak dapat menyelesaikan pengujian koneksi."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Anda perlu masuk"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Uji koneksi"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Menguji koneksi…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Deskripsi"
   },
@@ -1141,6 +1162,9 @@
   },
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Perubahan Belum Disimpan"
+  },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Gunakan batas waktu default"
   },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Batas Waktu"

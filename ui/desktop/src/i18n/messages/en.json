@@ -1064,6 +1064,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "Endpoint URL is required"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Connection successful (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Copy error"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Connection failed"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose could not complete the connection test."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Sign-in required"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Test connection"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Testing connection…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Description"
   },
@@ -1195,6 +1216,9 @@
   },
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Unsaved Changes"
+  },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Use default timeout"
   },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Timeout"
