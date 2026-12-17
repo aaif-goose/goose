@@ -17,6 +17,7 @@ async fn cursor_uses_the_project_extensions_and_resumes_without_replaying_histor
     let _env = env_lock::lock_env([
         ("GOOSE_PATH_ROOT", dir.path().to_str()),
         ("GOOSE_DISABLE_KEYRING", Some("1")),
+        ("GOOSE_MODE", Some("approve")),
         ("CURSOR_AGENT_COMMAND", command.to_str()),
     ]);
 
@@ -90,13 +91,12 @@ for line in sys.stdin:
             "loadSession": True, "mcpCapabilities": {"http": True}}}
     elif method in ("session/new", "session/load"):
         cwd = params["cwd"]
+        assert sys.argv[1:] == ["--workspace", cwd, "--trust", "acp"]
         if os.path.samefile(cwd, os.path.dirname(__file__)):
-            assert sys.argv[1:] == ["acp"]
             urls = [s["url"] for s in params["mcpServers"]]
             assert urls in ([], ["http://localhost:9000/mcp"])
             session = params.get("sessionId", "new" if urls else "project")
         else:
-            assert sys.argv[1:] == ["--workspace", cwd, "--trust", "acp"]
             assert not os.path.samefile(cwd, os.getcwd())
             assert not os.listdir(cwd)
             assert not params["mcpServers"]

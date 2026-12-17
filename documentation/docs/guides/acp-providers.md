@@ -186,7 +186,7 @@ Replacing the npm package does not change `~/.codex` or require recreating your 
 
 ### Cursor Agent
 
-Install the [Cursor CLI](https://cursor.com/cli) and run `cursor-agent login`. In the project directory, run `cursor-agent` to review any workspace trust prompt, then exit Cursor.
+Install the [Cursor CLI](https://cursor.com/cli) and run `cursor-agent login`. Choose a project you trust. When you start or resume a session, goose passes `--trust` for the session's working directory in all modes. Your goose approval mode still controls how goose answers Cursor's tool permission requests.
 
 ```bash
 export GOOSE_PROVIDER=cursor-agent

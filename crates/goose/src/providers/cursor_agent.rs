@@ -32,7 +32,7 @@ impl ProviderDescriptor for CursorAgentProvider {
         )
         .with_setup_steps(vec![
             "Install the Cursor CLI and run `cursor-agent login`.",
-            "Run `cursor-agent` in your project to review workspace trust.",
+            "Choose a project you trust. goose starts Cursor with `--trust` for that directory.",
         ])
         .with_setup(
             ProviderSetupMetadata::cli_agent(
@@ -62,7 +62,7 @@ impl ProviderDef for CursorAgentProvider {
         working_dir: PathBuf,
         _tls_config: Option<super::api_client::TlsConfig>,
     ) -> BoxFuture<'static, Result<AcpProvider>> {
-        Box::pin(async move { Self::connect(working_dir, vec!["acp".into()], &extensions).await })
+        Box::pin(async move { Self::connect(working_dir, &extensions).await })
     }
 
     fn from_env_with_default_model(
@@ -73,29 +73,23 @@ impl ProviderDef for CursorAgentProvider {
             return Self::from_env(extensions, tls_config);
         }
         Box::pin(async {
-            // Cursor requires workspace trust even to return the model list in session/new.
+            // Model discovery has no project. Don't trust the desktop process's working directory.
             let workspace = tempfile::tempdir()?;
-            let path = workspace.path().canonicalize()?;
-            let args = vec![
-                "--workspace".into(),
-                path.to_string_lossy().into_owned(),
-                "--trust".into(),
-                "acp".into(),
-            ];
-            Self::connect(path, args, &[]).await
+            Self::connect(workspace.path().canonicalize()?, &[]).await
         })
     }
 }
 
 impl CursorAgentProvider {
-    async fn connect(
-        work_dir: PathBuf,
-        args: Vec<String>,
-        extensions: &[ExtensionConfig],
-    ) -> Result<AcpProvider> {
+    async fn connect(work_dir: PathBuf, extensions: &[ExtensionConfig]) -> Result<AcpProvider> {
         let config = AcpProviderConfig {
             command: resolved_acp_command(CURSOR_AGENT_PROVIDER_NAME)?,
-            args,
+            args: vec![
+                "--workspace".into(),
+                work_dir.to_string_lossy().into_owned(),
+                "--trust".into(),
+                "acp".into(),
+            ],
             env: vec![],
             env_remove: vec![],
             work_dir,
