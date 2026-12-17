@@ -45,8 +45,10 @@ instead: the build hashes `src/generated` before and after `tsc` and fails witho
 changed.
 
 The lock records the process group of each command its holder starts (on Windows, the direct
-child). A waiter treats the lock as held while the holder or any process in those groups is alive,
-so a compiler that outlives a killed wrapper keeps the lock until it exits. The holder forwards
+child). Each command is `node` running the tool's own entry point (`tsc`, or `tsx` through
+`--import`), never a shell or pnpm, so on Windows the recorded child is the compiler itself. A
+waiter treats the lock as held while the holder or any process in those groups is alive, so a
+compiler that outlives a killed wrapper keeps the lock until it exits. The holder forwards
 SIGINT, SIGTERM, SIGHUP and SIGQUIT to those groups, and does not stamp while any of them is still
 running. If a child cannot be recorded in the lock, it is stopped and the build fails.
 

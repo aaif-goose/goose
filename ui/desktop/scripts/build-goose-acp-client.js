@@ -14,9 +14,10 @@ const acpClientRoot = path.join(repoRoot, 'ui', 'goose-acp-client');
 const srcDir = path.join(acpClientRoot, 'src');
 const distDir = path.join(acpClientRoot, 'dist');
 // The stamp and the build lock live with the ACP client package, whose own `build` also honours them.
-const { acquireLock, runLocked, waitForChildren, stampPath, HELD_ENV } = require(
+const { acquireLock, waitForChildren, stampPath, HELD_ENV } = require(
   path.join(acpClientRoot, 'scripts', 'build-guard.cjs')
 );
+const { runSteps } = require(path.join(acpClientRoot, 'scripts', 'build.cjs'));
 
 const force = process.argv.includes('--force') || process.env.GOOSE_ACP_CLIENT_FORCE_BUILD === '1';
 
@@ -121,37 +122,6 @@ function stalenessReason() {
   return stamp?.hash === inputsBefore ? null : 'inputs changed';
 }
 
-// Started in its own process group (see build-guard.cjs), so the lock outlives this script for as
-// long as anything in the build can still write.
-async function buildAcpClient() {
-  const args = ['--filter', '@aaif/goose-acp-client', 'run', 'build'];
-  const options = { cwd: desktopRoot };
-  // Invoking pnpm's JS entry point directly preserves paths containing spaces on Windows. Only
-  // reuse npm_execpath when it is pnpm's (bin/pnpm.cjs under corepack or `npm i -g pnpm`): under
-  // `npm run` it is npm-cli.js, which would reject pnpm's arguments. A native pnpm binary
-  // (standalone @pnpm/exe, hermit) is not a script node can run, so it takes the PATH fallback.
-  const execPath = process.env.npm_execpath;
-  let result;
-  try {
-    if (execPath && /^pnpm\.[cm]?js$/.test(path.basename(execPath)) && fs.existsSync(execPath)) {
-      result = await runLocked(process.execPath, [execPath, ...args], options);
-    } else {
-      // Windows needs a shell for pnpm.cmd; the command and arguments here are fixed.
-      result = await runLocked('pnpm', args, { ...options, shell: process.platform === 'win32' });
-    }
-  } catch (error) {
-    if (error.code === 'ENOENT') {
-      console.error(
-        'Could not run pnpm. Run this through pnpm (`pnpm run build-goose-acp-client`), ' +
-          'or put the toolchain on PATH first.'
-      );
-      process.exit(1);
-    }
-    throw error;
-  }
-  if (result.status !== 0) process.exit(result.status ?? 1);
-}
-
 const reason = stalenessReason();
 if (!reason) {
   console.log('goose ACP client is up to date — skipping rebuild (--force to rebuild anyway)');
@@ -175,7 +145,9 @@ process.on('exit', () => {
 });
 
 async function finish() {
-  await buildAcpClient();
+  // The steps of the package's own `build` script, run here rather than through pnpm so that this
+  // process, which holds the lock, starts the compiler itself and records it (see build-guard.cjs).
+  await runSteps(['generate', 'tsc']);
 
   // An input saved while the build was running was compiled from its older bytes, so dist may not
   // match the tree. The stamp is already gone, which is the whole fix on a launch: nothing describes

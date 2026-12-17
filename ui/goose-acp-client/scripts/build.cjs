@@ -4,6 +4,7 @@
 // removes the desktop freshness stamp before writing anything. See build-guard.cjs.
 //
 // Usage: node scripts/build.cjs <generate|tsc>...
+// ui/desktop/scripts/build-goose-acp-client.js, which holds the lock itself, calls runSteps().
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
@@ -38,29 +39,21 @@ function hashGenerated() {
   return hash.digest("hex");
 }
 
-// Windows needs a shell to resolve .cmd shims; the commands and arguments here are fixed.
+// Each step is node running the tool's own entry point, never a shell or a package-manager shim.
+// The lock records the process it starts, so that process has to be the one that writes: with
+// cmd.exe -> pnpm -> tsc on Windows, a killed wrapper would leave the compiler running with
+// nothing in the lock to say so. Resolved when run, relative to this package.
+const packageRoot = path.join(__dirname, "..");
 const steps = {
-  generate: ["tsx", ["generate-schema.ts"]],
-  tsc: ["tsc", []],
+  generate: () => ["--import", "tsx", "generate-schema.ts"],
+  tsc: () => [require.resolve("typescript/bin/tsc")],
 };
-const requested = process.argv.slice(2);
-if (!requested.length || requested.some((step) => !steps[step])) {
-  console.error(`Usage: build.cjs <${Object.keys(steps).join("|")}>...`);
-  process.exit(2);
-}
 
-acquireLock();
-dropStamp();
-// Anything this process starts that also goes through here already has the lock.
-process.env[HELD_ENV] = "1";
-
-(async () => {
+/** Run the named steps in order under the lock, which the caller has taken. Exits on failure. */
+async function runSteps(requested) {
   for (const step of requested) {
-    const [command, args] = steps[step];
     const generatedBefore = step === "tsc" ? hashGenerated() : null;
-    const result = await runLocked(command, args, {
-      shell: process.platform === "win32",
-    });
+    const result = await runLocked(steps[step](), { cwd: packageRoot });
     if (result.status !== 0) process.exit(result.status ?? 1);
     if (generatedBefore !== null && hashGenerated() !== generatedBefore) {
       console.error(
@@ -70,7 +63,24 @@ process.env[HELD_ENV] = "1";
       process.exit(1);
     }
   }
-})().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+}
+
+module.exports = { runSteps };
+
+if (require.main === module) {
+  const requested = process.argv.slice(2);
+  if (!requested.length || requested.some((step) => !steps[step])) {
+    console.error(`Usage: build.cjs <${Object.keys(steps).join("|")}>...`);
+    process.exit(2);
+  }
+
+  acquireLock();
+  dropStamp();
+  // Anything this process starts that also goes through here already has the lock.
+  process.env[HELD_ENV] = "1";
+
+  runSteps(requested).catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}

@@ -13,7 +13,9 @@
  * group and records that group in the lock. A waiter treats the lock as live while the holder or
  * any process in a recorded group is alive, so a compiler that outlives a killed wrapper keeps the
  * lock until it can no longer write. Windows has no process groups to signal, so there the direct
- * child is recorded instead.
+ * child is recorded instead. That child must be the process that writes, so runLocked starts node
+ * itself on a tool's entry point and never a shell or package-manager shim (cmd.exe -> pnpm -> tsc
+ * would leave the compiler outliving the pid in the lock).
  */
 const fs = require("fs");
 const path = require("path");
@@ -254,14 +256,14 @@ function acquireLock() {
 }
 
 /**
- * Run a command that writes build output and resolve with { status, signal } when it exits.
+ * Run `node <args>`, which writes build output, and resolve with { status, signal } when it exits.
  * The lock holder starts it in its own process group and records it before it can write; a
  * child of the holder runs it normally, inside a group the holder has already recorded.
  */
-function runLocked(command, args, options = {}) {
+function runLocked(args, options = {}) {
   return new Promise((resolve, reject) => {
     const ownGroup = owner !== null && useGroups;
-    const child = spawn(command, args, {
+    const child = spawn(process.execPath, args, {
       // A new group has no terminal to read from, and nothing here reads stdin.
       stdio: ["ignore", "inherit", "inherit"],
       ...options,
