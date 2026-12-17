@@ -10,7 +10,7 @@ use goose::config::declarative_providers::{
 };
 use goose::config::extensions::{
     get_all_extension_names, get_all_extensions, get_enabled_extensions, get_extension_by_name,
-    name_to_key, remove_extension, set_extension, set_extension_enabled,
+    name_to_key, remove_extension, set_extension, set_extension_enabled, set_extension_if_absent,
 };
 use goose::config::paths::Paths;
 use goose::config::permission::PermissionLevel;
@@ -309,7 +309,7 @@ async fn handle_manual_provider_setup() {
                 style("Tip").green().italic(),
                 style("goose configure").cyan()
             );
-            set_extension(ExtensionEntry {
+            set_extension_if_absent(ExtensionEntry {
                 enabled: true,
                 config: ExtensionConfig::default(),
             });
