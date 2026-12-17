@@ -1,3 +1,4 @@
+use crate::base::ReasoningFormat;
 use crate::conversation::message::{Message, MessageContentBlock, ThinkingContentBlock};
 use crate::conversation::token_usage::{ProviderUsage, Usage};
 use crate::documents::{
@@ -7,8 +8,10 @@ use crate::documents::{
 use crate::errors::ProviderError;
 use crate::formats::anthropic::thinking_block_is_stale;
 use crate::formats::openai::{
-    extract_reasoning_effort, openai_reasoning_effort_for_thinking, sanitize_function_name,
+    describe_json_value, extract_reasoning_effort, openai_reasoning_effort_for_thinking,
+    sanitize_function_name,
 };
+use crate::json::{parse_tool_arguments, truncation_error_message};
 use crate::maybe_send::MaybeSend;
 use crate::mcp_utils::extract_text_from_resource;
 use crate::model::{is_goose_internal_request_param, ModelConfig};
@@ -17,9 +20,21 @@ use anyhow::{anyhow, Error};
 use async_stream::try_stream;
 use chrono;
 use futures::Stream;
-use rmcp::model::{object, CallToolRequestParams, ContentBlock, Role, Tool};
+use regex::Regex;
+use rmcp::model::{object, CallToolRequestParams, ContentBlock, ErrorCode, ErrorData, Role, Tool};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::OnceLock;
+
+/// Some Responses API backends emit `"content": null` on message items in
+/// `response.output_item.added` where OpenAI emits `[]`. Treat null as empty.
+fn deserialize_null_default_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
+}
 use std::collections::HashSet;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -46,6 +61,7 @@ pub struct SummaryText {
 }
 
 fn reasoning_from_output(
+    id: Option<String>,
     summary: &[SummaryText],
     encrypted_content: Option<&str>,
 ) -> Option<MessageContentBlock> {
@@ -58,7 +74,12 @@ fn reasoning_from_output(
     if text.is_empty() && encrypted_content.is_empty() {
         None
     } else {
-        Some(MessageContentBlock::thinking(text, encrypted_content))
+        let id = id.filter(|s| !s.is_empty());
+        Some(MessageContentBlock::thinking_with_id(
+            text,
+            encrypted_content,
+            id,
+        ))
     }
 }
 
@@ -76,16 +97,32 @@ pub fn reasoning_input_item(
     {
         return None;
     }
+    let id = thinking.id.as_deref().filter(|s| !s.is_empty());
+    // Azure Foundry rejects replayed reasoning items that omit `id` with HTTP 400.
+    // Skip reasoning items from older sessions persisted before `id` was captured.
+    if id.is_none()
+        && message
+            .metadata
+            .inference
+            .as_ref()
+            .is_some_and(|m| m.provider == "azure_foundry")
+    {
+        return None;
+    }
     let summary: Vec<Value> = if thinking.thinking.is_empty() {
         Vec::new()
     } else {
         vec![json!({ "type": "summary_text", "text": thinking.thinking })]
     };
-    Some(json!({
+    let mut item = json!({
         "type": "reasoning",
         "summary": summary,
         "encrypted_content": thinking.signature
-    }))
+    });
+    if let Some(id) = id {
+        item["id"] = json!(id);
+    }
+    Some(item)
 }
 
 pub fn is_encrypted_reasoning_error(message: &str) -> bool {
@@ -98,6 +135,42 @@ pub fn is_encrypted_reasoning_error(message: &str) -> bool {
 pub fn strip_reasoning_items(payload: &mut Value) {
     if let Some(input) = payload.get_mut("input").and_then(Value::as_array_mut) {
         input.retain(|item| item["type"] != "reasoning");
+    }
+}
+
+// Earlier OpenAI Responses models (e.g. gpt-5.4, gpt-5.5) reject
+// `prompt_cache_options` with HTTP 400.
+fn supports_prompt_cache_options(model_name: &str) -> bool {
+    let (clean_name, _) = extract_reasoning_effort(model_name);
+    if let Some(canonical) = crate::canonical::maybe_get_canonical_model("openai", &clean_name) {
+        if canonical.id.starts_with("openai/") && canonical.cost.cache_write.is_some() {
+            return true;
+        }
+    }
+
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"(?i)(?:^|[-/.])gpt-(?:5[.-]6|6)(?:$|[-.])").unwrap());
+    re.is_match(&clean_name)
+}
+
+pub fn apply_prompt_cache_disabled(
+    model_config: &ModelConfig,
+    capability_model_name: &str,
+    payload: &mut Value,
+) {
+    if !model_config.prompt_cache_disabled() {
+        return;
+    }
+    let Some(object) = payload.as_object_mut() else {
+        return;
+    };
+    object.remove("prompt_cache_key");
+    object.remove("prompt_cache_retention");
+    if supports_prompt_cache_options(capability_model_name) {
+        object.insert(
+            "prompt_cache_options".to_string(),
+            json!({ "mode": "explicit" }),
+        );
     }
 }
 
@@ -122,6 +195,7 @@ pub enum ResponseOutputItem {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         status: Option<String>,
         role: String,
+        #[serde(default, deserialize_with = "deserialize_null_default_vec")]
         content: Vec<ResponseContentBlock>,
     },
     FunctionCall {
@@ -334,6 +408,20 @@ pub enum ResponsesStreamEvent {
     },
 }
 
+impl ResponsesStreamEvent {
+    fn is_model_output(&self) -> bool {
+        matches!(
+            self,
+            Self::OutputItemAdded { .. }
+                | Self::ContentBlockPartAdded { .. }
+                | Self::OutputTextDelta { .. }
+                | Self::FunctionCallArgumentsDelta { .. }
+                | Self::RefusalDelta { .. }
+                | Self::OutputItemDone { .. }
+        )
+    }
+}
+
 fn is_known_responses_stream_event_type(event_type: &str) -> bool {
     matches!(
         event_type,
@@ -453,6 +541,7 @@ pub enum ResponseOutputItemInfo {
         #[serde(skip_serializing_if = "Option::is_none")]
         status: Option<String>,
         role: String,
+        #[serde(default, deserialize_with = "deserialize_null_default_vec")]
         content: Vec<ContentBlockPart>,
     },
     FunctionCall {
@@ -497,6 +586,12 @@ fn add_message_items(
     supports_vision: bool,
     current_model: &str,
 ) {
+    let answered_tool_ids: HashSet<&str> = messages
+        .iter()
+        .filter(|m| m.is_agent_visible())
+        .flat_map(Message::get_tool_response_ids)
+        .collect();
+
     for message in messages.iter().filter(|m| m.is_agent_visible()) {
         let role = match message.role {
             Role::User => "user",
@@ -561,11 +656,20 @@ fn add_message_items(
                             }));
                         }
                         Err(e) => {
-                            input_items.push(json!({
-                                "type": "function_call_output",
-                                "call_id": request.id,
-                                "output": format!("Error: {}", e.message)
-                            }));
+                            if answered_tool_ids.contains(request.id.as_str()) {
+                                input_items.push(json!({
+                                    "type": "function_call",
+                                    "call_id": request.id,
+                                    "name": "unparseable_tool_call",
+                                    "arguments": "{}"
+                                }));
+                            } else {
+                                input_items.push(json!({
+                                    "type": "function_call_output",
+                                    "call_id": request.id,
+                                    "output": format!("Error: {}", e.message)
+                                }));
+                            }
                         }
                     }
                 }
@@ -717,6 +821,7 @@ pub fn create_responses_request(
         system,
         messages,
         tools,
+        ReasoningFormat::OpenAi,
     )
 }
 
@@ -727,6 +832,7 @@ pub fn create_responses_request_for_model(
     system: &str,
     messages: &[Message],
     tools: &[Tool],
+    reasoning_format: ReasoningFormat,
 ) -> anyhow::Result<Value, Error> {
     let mut input_items = Vec::new();
 
@@ -753,6 +859,7 @@ pub fn create_responses_request_for_model(
     // by the API for reasoning models regardless of whether an explicit
     // effort suffix was provided.
     let is_reasoning_model = model_config.openai_reasoning_for_model(&model_name);
+    let openai_shape = model_config.uses_openai_reasoning_shape(&model_name, reasoning_format);
     let reasoning_effort = if is_reasoning_model {
         if let Some(effort) = legacy_reasoning_effort.as_deref() {
             if effort.eq_ignore_ascii_case("none") {
@@ -806,7 +913,9 @@ pub fn create_responses_request_for_model(
     {
         if let Some(effort) = reasoning_effort {
             reasoning.entry("effort").or_insert_with(|| json!(effort));
-            reasoning.entry("summary").or_insert_with(|| json!("auto"));
+            if openai_shape {
+                reasoning.entry("summary").or_insert_with(|| json!("auto"));
+            }
         }
         if let Some(mode) = reasoning_mode {
             reasoning.entry("mode").or_insert_with(|| json!(mode));
@@ -815,10 +924,6 @@ pub fn create_responses_request_for_model(
             .as_object_mut()
             .unwrap()
             .insert("reasoning".to_string(), Value::Object(reasoning));
-    }
-
-    if is_reasoning_model {
-        payload["include"] = json!(["reasoning.encrypted_content"]);
     }
 
     if !tools.is_empty() {
@@ -841,7 +946,7 @@ pub fn create_responses_request_for_model(
             .insert("tools".to_string(), json!(tools_spec));
     }
 
-    if !is_reasoning_model {
+    if !openai_shape {
         if let Some(temp) = model_config.temperature {
             payload
                 .as_object_mut()
@@ -930,6 +1035,22 @@ pub fn create_responses_request_for_model(
         }
     }
 
+    // Reasoning is replayed from its encrypted content, also when store is
+    // enabled, since requests do not reference stored items.
+    if openai_shape {
+        const ENCRYPTED_REASONING: &str = "reasoning.encrypted_content";
+        let include = payload
+            .as_object_mut()
+            .unwrap()
+            .entry("include")
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .ok_or_else(|| anyhow!("include must be an array"))?;
+        if !include.iter().any(|item| item == ENCRYPTED_REASONING) {
+            include.push(json!(ENCRYPTED_REASONING));
+        }
+    }
+
     Ok(payload)
 }
 
@@ -977,15 +1098,47 @@ fn sanitize_tool_arguments(value: Value) -> anyhow::Result<Value> {
     }
 }
 
-fn parse_tool_arguments(arguments: &str) -> anyhow::Result<Value> {
-    if arguments.is_empty() {
-        Ok(json!({}))
-    } else {
-        match serde_json::from_str(arguments) {
-            Ok(value) => sanitize_tool_arguments(value),
-            Err(_) => Ok(json!({})),
-        }
+fn tool_request_from_value(
+    id: String,
+    name: &str,
+    value: Value,
+    raw_arguments: Option<&str>,
+) -> anyhow::Result<MessageContentBlock> {
+    let name = strip_unicode_tags(name);
+    let sanitized = sanitize_tool_arguments(value)?;
+    if sanitized.is_object() {
+        let call = CallToolRequestParams::new(name).with_arguments(object(sanitized));
+        return Ok(MessageContentBlock::tool_request(id, Ok(call)));
     }
+    let raw = raw_arguments
+        .map(|args| {
+            let sanitized_raw = strip_unicode_tags(args);
+            format!(". Raw arguments: '{sanitized_raw}'")
+        })
+        .unwrap_or_default();
+    let kind = describe_json_value(&sanitized);
+    let message =
+        format!("Tool arguments for {name} (id {id}) must be a JSON object, got {kind}{raw}");
+    let error = ErrorData::new(ErrorCode::INVALID_PARAMS, message, None);
+    Ok(MessageContentBlock::tool_request(id, Err(error)))
+}
+
+fn tool_request_from_arguments(
+    id: String,
+    name: &str,
+    arguments: &str,
+) -> anyhow::Result<MessageContentBlock> {
+    if let Some(value) = parse_tool_arguments(arguments) {
+        return tool_request_from_value(id, name, value, Some(arguments));
+    }
+    let message_text = truncation_error_message(arguments)
+        .map(|msg| strip_unicode_tags(&msg))
+        .unwrap_or_else(|| {
+            let sanitized = strip_unicode_tags(arguments);
+            format!("Could not interpret tool use parameters for id {id}: '{sanitized}'")
+        });
+    let error = ErrorData::new(ErrorCode::INVALID_PARAMS, message_text, None);
+    Ok(MessageContentBlock::tool_request(id, Err(error)))
 }
 
 fn sanitize_tool_request_id(id: &str, seen_ids: &mut HashSet<String>) -> anyhow::Result<String> {
@@ -1005,11 +1158,15 @@ pub fn responses_api_to_message(response: &ResponsesApiResponse) -> anyhow::Resu
     for item in &response.output {
         match item {
             ResponseOutputItem::Reasoning {
+                id,
                 summary,
                 encrypted_content,
-                ..
             } => {
-                content.extend(reasoning_from_output(summary, encrypted_content.as_deref()));
+                content.extend(reasoning_from_output(
+                    id.clone(),
+                    summary,
+                    encrypted_content.as_deref(),
+                ));
             }
             ResponseOutputItem::Message {
                 content: msg_content,
@@ -1037,13 +1194,8 @@ pub fn responses_api_to_message(response: &ResponsesApiResponse) -> anyhow::Resu
                         }
                         ResponseContentBlock::ToolCall { id, name, input } => {
                             let id = sanitize_tool_request_id(id, &mut tool_request_ids)?;
-                            content.push(MessageContentBlock::tool_request(
-                                id,
-                                Ok(CallToolRequestParams::new(strip_unicode_tags(name))
-                                    .with_arguments(object(sanitize_tool_arguments(
-                                        input.clone(),
-                                    )?))),
-                            ));
+                            let block = tool_request_from_value(id, name, input.clone(), None)?;
+                            content.push(block);
                         }
                     }
                 }
@@ -1059,13 +1211,8 @@ pub fn responses_api_to_message(response: &ResponsesApiResponse) -> anyhow::Resu
                     anyhow!("Responses function_call output missing call_id and id")
                 })?;
                 let request_id = sanitize_tool_request_id(&request_id, &mut tool_request_ids)?;
-                let parsed_args = parse_tool_arguments(arguments)?;
-
-                content.push(MessageContentBlock::tool_request(
-                    request_id,
-                    Ok(CallToolRequestParams::new(strip_unicode_tags(name))
-                        .with_arguments(object(parsed_args))),
-                ));
+                let block = tool_request_from_arguments(request_id, name, arguments)?;
+                content.push(block);
             }
         }
     }
@@ -1094,11 +1241,12 @@ fn process_streaming_output_items(
     for item in output_items {
         match item {
             ResponseOutputItemInfo::Reasoning {
+                id,
                 summary,
                 encrypted_content,
-                ..
             } => {
                 content.extend(reasoning_from_output(
+                    id,
                     &summary,
                     encrypted_content.as_deref(),
                 ));
@@ -1130,13 +1278,8 @@ fn process_streaming_output_items(
                             arguments,
                         } => {
                             let id = sanitize_tool_request_id(&id, &mut tool_request_ids)?;
-                            let parsed_args = parse_tool_arguments(&arguments)?;
-
-                            content.push(MessageContentBlock::tool_request(
-                                id,
-                                Ok(CallToolRequestParams::new(strip_unicode_tags(&name))
-                                    .with_arguments(object(parsed_args))),
-                            ));
+                            let block = tool_request_from_arguments(id, &name, &arguments)?;
+                            content.push(block);
                         }
                     }
                 }
@@ -1152,13 +1295,8 @@ fn process_streaming_output_items(
                     anyhow!("Responses function_call output missing call_id and id")
                 })?;
                 let request_id = sanitize_tool_request_id(&request_id, &mut tool_request_ids)?;
-                let parsed_args = parse_tool_arguments(&arguments)?;
-
-                content.push(MessageContentBlock::tool_request(
-                    request_id,
-                    Ok(CallToolRequestParams::new(strip_unicode_tags(&name))
-                        .with_arguments(object(parsed_args))),
-                ));
+                let block = tool_request_from_arguments(request_id, &name, &arguments)?;
+                content.push(block);
             }
         }
     }
@@ -1211,6 +1349,7 @@ where
         let mut output_items: Vec<ResponseOutputItemInfo> = Vec::new();
         let mut is_text_response = false;
         let mut output_token_limit_reached = false;
+        let mut first_token_at = None;
 
         'outer: while let Some(response) = stream.next().await {
             let response_str = response?;
@@ -1247,6 +1386,10 @@ where
             let Some(event) = parse_responses_stream_event(data_line)? else {
                 continue;
             };
+
+            if event.is_model_output() {
+                first_token_at.get_or_insert_with(chrono::Utc::now);
+            }
 
             match event {
                 ResponsesStreamEvent::ResponseCreated { response, .. } |
@@ -1325,17 +1468,14 @@ where
                     );
 
                     if !response.output.is_empty() {
-                        output_items = response
-                            .output
-                            .into_iter()
-                            .filter(|item| match item {
-                                ResponseOutputItemInfo::FunctionCall { status, .. } => {
-                                    status.as_deref() == Some("completed")
-                                }
-                                _ => true,
-                            })
-                            .collect();
+                        output_items = response.output;
                     }
+                    output_items.retain(|item| match item {
+                        ResponseOutputItemInfo::FunctionCall { status, .. } => {
+                            status.as_deref() == Some("completed")
+                        }
+                        _ => true,
+                    });
 
                     break 'outer;
                 }
@@ -1398,6 +1538,8 @@ where
                 "Responses stream ended without a completion event",
             ))?;
         }
+
+        let final_usage = final_usage.map(|usage| usage.with_first_token_at(first_token_at));
 
         // Process final output items and yield usage data
         let content = process_streaming_output_items(output_items, is_text_response)?;
@@ -1470,10 +1612,39 @@ mod document_tests {
 mod tests {
     use super::*;
     use crate::conversation::message::MessageContentBlock;
+    use crate::formats::test_support::first_content_window;
     use crate::model::ModelConfig;
     use futures::StreamExt;
     use rmcp::model::CallToolRequestParams;
     use rmcp::object;
+
+    #[test]
+    fn output_item_added_accepts_null_content() {
+        // Captured from a Responses-compatible backend that sends null where
+        // OpenAI sends an empty array.
+        let data_line = r#"{"item":{"content":null,"id":"msg_2f46426c-0c0d-41b4-9c8e-8df30fd07c75","role":"assistant","status":"completed","type":"message"},"output_index":0,"sequence_number":4,"type":"response.output_item.added"}"#;
+
+        let event = parse_responses_stream_event(data_line)
+            .expect("event should parse")
+            .expect("event should not be skipped");
+
+        match event {
+            ResponsesStreamEvent::OutputItemAdded {
+                item: ResponseOutputItemInfo::Message { content, role, .. },
+                ..
+            } => {
+                assert_eq!(role, "assistant");
+                assert!(content.is_empty());
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+
+        let item: ResponseOutputItem = serde_json::from_str(
+            r#"{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":null}"#,
+        )
+        .expect("output item should parse");
+        assert!(matches!(item, ResponseOutputItem::Message { content, .. } if content.is_empty()));
+    }
 
     #[tokio::test]
     async fn test_responses_stream_ignores_keepalive_event() -> anyhow::Result<()> {
@@ -1517,6 +1688,24 @@ mod tests {
         assert_eq!(usage.usage.cache_write_input_tokens, None);
 
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_responses_stream_reports_first_content_time_for_reasoning_then_tool_call() {
+        let events = [
+            r#"data: {"type":"response.created","sequence_number":1,"response":{"id":"resp_1","object":"response","created_at":1737368310,"status":"in_progress","model":"gpt-5.2-pro","output":[]}}"#,
+            r#"data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"type":"reasoning","id":"rs_1","summary":[]}}"#,
+            r#"data: {"type":"response.output_item.done","sequence_number":3,"output_index":0,"item":{"type":"reasoning","id":"rs_1","summary":[]}}"#,
+            r#"data: {"type":"response.output_item.added","sequence_number":4,"output_index":1,"item":{"type":"function_call","id":"fc_1","status":"in_progress","call_id":"call_1","name":"shell","arguments":""}}"#,
+            r#"data: {"type":"response.function_call_arguments.delta","sequence_number":5,"item_id":"fc_1","output_index":1,"delta":"{\"command\":\"ls\"}"}"#,
+            r#"data: {"type":"response.output_item.done","sequence_number":6,"output_index":1,"item":{"type":"function_call","id":"fc_1","status":"completed","call_id":"call_1","name":"shell","arguments":"{\"command\":\"ls\"}"}}"#,
+            r#"data: {"type":"response.completed","sequence_number":7,"response":{"id":"resp_1","object":"response","created_at":1737368310,"status":"completed","model":"gpt-5.2-pro","output":[],"usage":{"input_tokens":10,"output_tokens":4,"total_tokens":14}}}"#,
+        ]
+        .join("\n");
+
+        first_content_window(&events, 1, responses_api_to_streaming_message)
+            .await
+            .assert_reported_at_first_content();
     }
 
     #[tokio::test]
@@ -2658,6 +2847,28 @@ mod tests {
         let result = create_responses_request(&model_config, "", &[], &[]).unwrap();
 
         assert_eq!(result["store"], true);
+        assert_eq!(result["include"], json!(["reasoning.encrypted_content"]));
+    }
+
+    #[test]
+    fn test_request_params_include_keeps_encrypted_reasoning() {
+        let include_for = |include: Value| {
+            let mut model_config = ModelConfig::new("o3");
+            model_config.request_params = Some(std::collections::HashMap::from([(
+                "include".to_string(),
+                include,
+            )]));
+            create_responses_request(&model_config, "", &[], &[]).unwrap()["include"].clone()
+        };
+
+        assert_eq!(
+            include_for(json!(["file_search_call.results"])),
+            json!(["file_search_call.results", "reasoning.encrypted_content"])
+        );
+        assert_eq!(
+            include_for(json!(["reasoning.encrypted_content"])),
+            json!(["reasoning.encrypted_content"])
+        );
     }
 
     #[test]
@@ -3584,6 +3795,33 @@ mod tests {
             .contains("invalid arguments"));
     }
 
+    #[test]
+    fn test_tool_request_error_with_response_emits_single_pair() {
+        use rmcp::model::CallToolResult;
+
+        let msg = "invalid arguments";
+        let err = ErrorData::new(ErrorCode::INVALID_PARAMS, msg, None);
+        let err_text = ContentBlock::text("parse error");
+        let err_result = CallToolResult::error(vec![err_text]);
+        let messages = vec![
+            Message::assistant().with_tool_request("call_err1", Err(err)),
+            Message::user().with_tool_response("call_err1", Ok(err_result)),
+        ];
+
+        let model_config = ModelConfig::new("gpt-5.5");
+        let result = create_responses_request(&model_config, "", &messages, &[]).unwrap();
+        let input = result["input"].as_array().unwrap();
+
+        assert_eq!(input.len(), 2);
+        assert_eq!(input[0]["type"], "function_call");
+        assert_eq!(input[0]["call_id"], "call_err1");
+        assert_eq!(input[0]["name"], "unparseable_tool_call");
+        assert_eq!(input[0]["arguments"], "{}");
+        assert_eq!(input[1]["type"], "function_call_output");
+        assert_eq!(input[1]["call_id"], "call_err1");
+        assert_eq!(input[1]["output"], "parse error");
+    }
+
     #[tokio::test]
     async fn test_encrypted_reasoning_replays_only_for_its_model() -> anyhow::Result<()> {
         use crate::conversation::message::InferenceMetadata;
@@ -3624,7 +3862,7 @@ mod tests {
         let input = same["input"].as_array().unwrap();
         assert_eq!(
             input[1],
-            json!({ "type": "reasoning", "summary": [], "encrypted_content": "enc-1" })
+            json!({ "type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "enc-1" })
         );
         assert_eq!(input[2]["type"], "function_call");
 
@@ -3634,6 +3872,291 @@ mod tests {
             .unwrap()
             .iter()
             .any(|item| item["type"] == "reasoning"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_responses_api_to_message_preserves_reasoning_id_and_omits_when_absent(
+    ) -> anyhow::Result<()> {
+        use crate::conversation::message::InferenceMetadata;
+
+        let response: ResponsesApiResponse = serde_json::from_value(json!({
+            "id": "resp_2",
+            "object": "response",
+            "status": "completed",
+            "model": "gpt-5.6",
+            "output": [
+                {
+                    "type": "reasoning",
+                    "id": "rs_abc",
+                    "summary": [{"type": "summary_text", "text": "thought"}],
+                    "encrypted_content": "enc-abc"
+                }
+            ]
+        }))?;
+        let assistant = responses_api_to_message(&response)?.with_inference(InferenceMetadata {
+            provider: "azure_foundry".to_string(),
+            requested_model: "gpt-5.6".to_string(),
+            resolved_model: None,
+            provider_session_id: None,
+        });
+        let thinking = assistant.content[0].as_thinking().expect("thinking block");
+        assert_eq!(thinking.id.as_deref(), Some("rs_abc"));
+        assert_eq!(
+            reasoning_input_item(&assistant, thinking, "gpt-5.6"),
+            Some(json!({
+                "type": "reasoning",
+                "id": "rs_abc",
+                "summary": [{"type": "summary_text", "text": "thought"}],
+                "encrypted_content": "enc-abc"
+            }))
+        );
+
+        let legacy_assistant = Message::assistant()
+            .with_content(MessageContentBlock::thinking("thought", "enc-legacy"))
+            .with_inference(InferenceMetadata {
+                provider: "openai".to_string(),
+                requested_model: "gpt-5.6".to_string(),
+                resolved_model: None,
+                provider_session_id: None,
+            });
+        let legacy_thinking = legacy_assistant.content[0]
+            .as_thinking()
+            .expect("thinking block");
+        assert_eq!(legacy_thinking.id, None);
+        assert_eq!(
+            reasoning_input_item(&legacy_assistant, legacy_thinking, "gpt-5.6"),
+            Some(json!({
+                "type": "reasoning",
+                "summary": [{"type": "summary_text", "text": "thought"}],
+                "encrypted_content": "enc-legacy"
+            }))
+        );
+
+        let legacy_foundry_assistant = Message::assistant()
+            .with_content(MessageContentBlock::thinking("thought", "enc-legacy"))
+            .with_inference(InferenceMetadata {
+                provider: "azure_foundry".to_string(),
+                requested_model: "gpt-5.6".to_string(),
+                resolved_model: None,
+                provider_session_id: None,
+            });
+        let legacy_foundry_thinking = legacy_foundry_assistant.content[0]
+            .as_thinking()
+            .expect("thinking block");
+        assert_eq!(
+            reasoning_input_item(
+                &legacy_foundry_assistant,
+                legacy_foundry_thinking,
+                "gpt-5.6"
+            ),
+            None
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn responses_api_reports_malformed_and_non_object_tool_arguments() {
+        let response = ResponsesApiResponse {
+            id: "resp_invalid_args".to_string(),
+            object: "response".to_string(),
+            created_at: 0.0,
+            status: "completed".to_string(),
+            model: "gpt-5.3-codex".to_string(),
+            output: vec![
+                ResponseOutputItem::FunctionCall {
+                    id: None,
+                    status: Some("completed".to_string()),
+                    call_id: Some("call_truncated".to_string()),
+                    name: "read_file".to_string(),
+                    arguments: r#"{"path":"README.md""#.to_string(),
+                },
+                ResponseOutputItem::FunctionCall {
+                    id: None,
+                    status: Some("completed".to_string()),
+                    call_id: Some("call_array".to_string()),
+                    name: "read_file".to_string(),
+                    arguments: "[1, 2]".to_string(),
+                },
+                ResponseOutputItem::Message {
+                    id: Some("msg_1".to_string()),
+                    status: Some("completed".to_string()),
+                    role: "assistant".to_string(),
+                    content: vec![ResponseContentBlock::ToolCall {
+                        id: "call_number".to_string(),
+                        name: "shell".to_string(),
+                        input: json!(42),
+                    }],
+                },
+            ],
+            reasoning: None,
+            usage: None,
+        };
+
+        let message = responses_api_to_message(&response).unwrap();
+        assert_eq!(message.content.len(), 3);
+
+        for (block, expected_id) in
+            message
+                .content
+                .iter()
+                .zip(["call_truncated", "call_array", "call_number"])
+        {
+            let MessageContentBlock::ToolRequest(req) = block else {
+                panic!("expected tool request");
+            };
+            assert_eq!(req.id, expected_id);
+            let err = req.tool_call.as_ref().unwrap_err();
+            assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+            if expected_id != "call_truncated" {
+                assert!(err.message.contains("must be a JSON object"));
+            }
+        }
+    }
+
+    #[test]
+    fn streaming_output_items_report_invalid_tool_arguments() -> anyhow::Result<()> {
+        let output_items = vec![
+            ResponseOutputItemInfo::Message {
+                id: Some("msg_1".to_string()),
+                status: Some("completed".to_string()),
+                role: "assistant".to_string(),
+                content: vec![ContentBlockPart::ToolCall {
+                    id: "call_bad".to_string(),
+                    name: "shell".to_string(),
+                    arguments: "{bad".to_string(),
+                }],
+            },
+            ResponseOutputItemInfo::FunctionCall {
+                id: None,
+                status: Some("completed".to_string()),
+                call_id: Some("call_null".to_string()),
+                name: "shell".to_string(),
+                arguments: "null".to_string(),
+            },
+        ];
+
+        let content = process_streaming_output_items(output_items, false)?;
+        assert_eq!(content.len(), 2);
+
+        for (block, expected_id) in content.iter().zip(["call_bad", "call_null"]) {
+            let MessageContentBlock::ToolRequest(req) = block else {
+                panic!("expected tool request");
+            };
+            assert_eq!(req.id, expected_id);
+            let err = req.tool_call.as_ref().unwrap_err();
+            assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+            if expected_id == "call_null" {
+                assert!(err.message.contains("must be a JSON object"));
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn responses_stream_drops_incomplete_calls_when_output_empty() -> anyhow::Result<()> {
+        let lines = vec![
+            r#"data: {"type":"response.created","sequence_number":1,"response":{"id":"resp_1","object":"response","created_at":1737368310,"status":"in_progress","model":"gpt-5.2-pro","output":[]}}"#.to_string(),
+            r#"data: {"type":"response.output_item.done","sequence_number":2,"output_index":0,"item":{"type":"function_call","id":"fc_complete","status":"completed","call_id":"call_complete","name":"read_file","arguments":"{\"path\":\"README.md\"}"}}"#.to_string(),
+            r#"data: {"type":"response.output_item.done","sequence_number":3,"output_index":1,"item":{"type":"function_call","id":"fc_partial","status":"in_progress","call_id":"call_partial","name":"shell","arguments":"{\"command\":\"echo"}}"#.to_string(),
+            r#"data: {"type":"response.incomplete","sequence_number":4,"response":{"id":"resp_1","object":"response","created_at":1737368310,"status":"incomplete","model":"gpt-5.2-pro","output":[],"incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}}"#.to_string(),
+            "data: [DONE]".to_string(),
+        ];
+
+        let response_stream = tokio_stream::iter(lines.into_iter().map(Ok));
+        let messages = responses_api_to_streaming_message(response_stream);
+        futures::pin_mut!(messages);
+
+        let mut tool_request_ids = Vec::new();
+        let mut output_token_limit_reached = false;
+
+        while let Some(item) = messages.next().await {
+            let (message, _) = item?;
+            if let Some(msg) = message {
+                output_token_limit_reached |= msg.metadata.output_token_limit_reached;
+                for content in msg.content {
+                    if let MessageContentBlock::ToolRequest(request) = content {
+                        tool_request_ids.push(request.id);
+                    }
+                }
+            }
+        }
+
+        assert_eq!(tool_request_ids, vec!["call_complete"]);
+        assert!(output_token_limit_reached);
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_tool_arguments_strip_unicode_tags_from_diagnostics() -> anyhow::Result<()> {
+        let has_tag = |s: &str| s.chars().any(|c| matches!(c, '\u{E0000}'..='\u{E007F}'));
+
+        let response = ResponsesApiResponse {
+            id: "resp_unicode_malformed".to_string(),
+            object: "response".to_string(),
+            created_at: 0.0,
+            status: "completed".to_string(),
+            model: "gpt-5.3-codex".to_string(),
+            output: vec![ResponseOutputItem::FunctionCall {
+                id: None,
+                status: Some("completed".to_string()),
+                call_id: Some("call_trunc".to_string()),
+                name: "read_file".to_string(),
+                arguments: "{\"path\":\"README\u{E0041}.md\"".to_string(),
+            }],
+            reasoning: None,
+            usage: None,
+        };
+
+        let message = responses_api_to_message(&response)?;
+        assert_eq!(message.content.len(), 1);
+        let MessageContentBlock::ToolRequest(trunc_req) = &message.content[0] else {
+            panic!("expected tool request");
+        };
+        let trunc_err = trunc_req.tool_call.as_ref().unwrap_err();
+        assert_eq!(trunc_err.code, ErrorCode::INVALID_PARAMS);
+        assert!(trunc_err.message.contains("truncated"));
+        assert!(trunc_err.message.contains("README.md"));
+        assert!(!has_tag(&trunc_err.message));
+
+        let output_items = vec![
+            ResponseOutputItemInfo::FunctionCall {
+                id: None,
+                status: Some("completed".to_string()),
+                call_id: Some("call_malformed".to_string()),
+                name: "shell".to_string(),
+                arguments: "{\"key\": bad\u{E0042}}".to_string(),
+            },
+            ResponseOutputItemInfo::FunctionCall {
+                id: None,
+                status: Some("completed".to_string()),
+                call_id: Some("call_non_obj".to_string()),
+                name: "shell".to_string(),
+                arguments: "\"hidden\u{E0043}\"".to_string(),
+            },
+        ];
+
+        let content = process_streaming_output_items(output_items, false)?;
+        assert_eq!(content.len(), 2);
+
+        let MessageContentBlock::ToolRequest(malformed_req) = &content[0] else {
+            panic!("expected tool request");
+        };
+        let malformed_err = malformed_req.tool_call.as_ref().unwrap_err();
+        assert_eq!(malformed_err.code, ErrorCode::INVALID_PARAMS);
+        assert!(malformed_err.message.contains("malformed"));
+        assert!(malformed_err.message.contains("bad}"));
+        assert!(!has_tag(&malformed_err.message));
+
+        let MessageContentBlock::ToolRequest(non_obj_req) = &content[1] else {
+            panic!("expected tool request");
+        };
+        let non_obj_err = non_obj_req.tool_call.as_ref().unwrap_err();
+        assert_eq!(non_obj_err.code, ErrorCode::INVALID_PARAMS);
+        assert!(non_obj_err.message.contains("must be a JSON object"));
+        assert!(non_obj_err.message.contains("hidden"));
+        assert!(!has_tag(&non_obj_err.message));
+
         Ok(())
     }
 }

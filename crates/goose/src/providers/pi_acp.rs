@@ -26,8 +26,6 @@ impl oi_kit_providers::base::ProviderDescriptor for PiAcpProvider {
             PI_ACP_PROVIDER_NAME,
             "Pi",
             "Use goose with Pi via the pi-acp adapter.",
-            ACP_CURRENT_MODEL,
-            vec![],
             PI_ACP_DOC_URL,
             vec![],
         )
@@ -37,7 +35,6 @@ impl oi_kit_providers::base::ProviderDescriptor for PiAcpProvider {
         ])
         .with_setup(
             ProviderSetupMetadata::cli_agent(PI_ACP_BINARY, &["pi-acp", "pi"])
-                .with_acp()
                 .with_docs_url("https://github.com/badlogic/pi-mono")
                 .show_only_when_installed(),
         )

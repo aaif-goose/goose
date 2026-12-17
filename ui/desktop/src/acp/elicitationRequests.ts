@@ -5,6 +5,7 @@ import type {
   ElicitationSchema,
 } from '@agentclientprotocol/sdk/unstable';
 import { v7 as uuidv7 } from 'uuid';
+import { isRecord } from './adapter/shared';
 import { acpChatSessionActions, acpElicitationUserInputRequestId } from './chatSessionStore';
 
 type SessionScopedFormElicitationRequest = CreateElicitationRequest & {
@@ -17,6 +18,7 @@ export interface AcpElicitationRequest {
   id: string;
   sessionId: string;
   request: SessionScopedFormElicitationRequest;
+  requester?: string;
 }
 
 interface PendingElicitationRequest {
@@ -29,16 +31,20 @@ const pendingRequests = new Map<string, PendingElicitationRequest>();
 export const ACP_ELICITATION_TIMEOUT_SECONDS = 300;
 
 export async function requestAcpElicitation(
-  request: CreateElicitationRequest
+  request: CreateElicitationRequest,
+  isManagedBackend = false
 ): Promise<CreateElicitationResponse> {
   if (!isSessionScopedFormElicitation(request)) {
     return cancelledElicitationResponse();
   }
 
+  const goose = request._meta?.goose;
+  const requester = isManagedBackend && isRecord(goose) ? goose.elicitationRequester : undefined;
   const elicitationRequest: AcpElicitationRequest = {
     id: `acp_elicitation_${uuidv7()}`,
     sessionId: request.sessionId,
     request,
+    requester: typeof requester === 'string' ? requester.trim() || undefined : undefined,
   };
   const key = elicitationRequestKey(elicitationRequest.sessionId, elicitationRequest.id);
 

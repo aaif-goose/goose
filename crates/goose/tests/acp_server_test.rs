@@ -794,6 +794,196 @@ fn test_write_file() {
     run_test(async { run_write_file::<AcpServerConnection>().await });
 }
 
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WriteApprovalCase {
+    Create,
+    Overwrite,
+    Retarget,
+    WriteOnly,
+    AlwaysAllow,
+    LaterDenial,
+}
+
+#[cfg(unix)]
+#[test_case::test_case(WriteApprovalCase::Create; "create")]
+#[test_case::test_case(WriteApprovalCase::Overwrite; "overwrite")]
+#[test_case::test_case(WriteApprovalCase::Retarget; "changed destination")]
+#[cfg_attr(target_os = "macos", test_case::test_case(WriteApprovalCase::WriteOnly; "write only overwrite"))]
+#[test_case::test_case(WriteApprovalCase::AlwaysAllow; "successful always allow")]
+#[test_case::test_case(WriteApprovalCase::LaterDenial; "later denial stays in effect")]
+fn test_write_approval_destination(case: WriteApprovalCase) {
+    use agent_client_protocol::schema::v1::{
+        InitializeRequest, PermissionOptionKind, RequestPermissionRequest, SessionNotification,
+    };
+    use agent_client_protocol::schema::ProtocolVersion;
+    use agent_client_protocol::{Agent, ByteStreams, Client, ConnectionTo};
+    use common_tests::fixtures::map_permission_response;
+    use std::fs;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::time::Duration;
+
+    run_test(async move {
+        let overwrite = case != WriteApprovalCase::Create;
+        let data_root = tempfile::tempdir().unwrap();
+        let work_dir = tempfile::tempdir().unwrap();
+        let work_path = work_dir.path().canonicalize().unwrap();
+        let approved_dir = work_path.join("approved");
+        let other_dir = work_path.join("other");
+        fs::create_dir(&approved_dir).unwrap();
+        fs::create_dir(&other_dir).unwrap();
+        let alias = work_path.join("alias");
+        symlink(&approved_dir, &alias).unwrap();
+        let approved_file = approved_dir.join("note.txt");
+        let other_file = other_dir.join("note.txt");
+        if overwrite {
+            fs::write(&approved_file, "original").unwrap();
+        }
+        if case == WriteApprovalCase::WriteOnly {
+            fs::set_permissions(&approved_file, fs::Permissions::from_mode(0o200)).unwrap();
+            assert_eq!(
+                fs::File::open(&approved_file).unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+        }
+        fs::write(&other_file, "untouched").unwrap();
+
+        let action = if overwrite { "Wrote" } else { "Created" };
+        let expected_result = if case == WriteApprovalCase::Retarget {
+            "Request fresh approval".to_string()
+        } else {
+            format!("{action} {}", approved_file.display())
+        };
+        const PROMPT: &str = "Write the approval fixture";
+        let stream = if case == WriteApprovalCase::LaterDenial {
+            concat!(
+                r#"data: {"id":"write","model":"gpt-4.1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-write","type":"function","function":{"name":"write","arguments":"{\"path\":\"alias/note.txt\",\"content\":\"approved content\"}"}},{"index":1,"id":"call-denied","type":"function","function":{"name":"write","arguments":"{\"path\":\"other/note.txt\",\"content\":\"denied content\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+                "\n\ndata: [DONE]\n\n"
+            )
+        } else {
+            concat!(
+                r#"data: {"id":"write","model":"gpt-4.1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-write","type":"function","function":{"name":"write","arguments":"{\"path\":\"alias/note.txt\",\"content\":\"approved content\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+                "\n\ndata: [DONE]\n\n"
+            )
+        };
+        let openai = OpenAiFixture::new(
+            vec![
+                (PROMPT.to_string(), stream),
+                (
+                    expected_result,
+                    include_str!("acp_test_data/openai_tool_result.txt"),
+                ),
+            ],
+            AcpServerConnection::expected_session_id(),
+        )
+        .await;
+        let (transport, _server, permission_manager) = spawn_acp_server_in_process(
+            openai.uri(),
+            &["developer".to_string()],
+            data_root.path(),
+            GooseMode::Approve,
+            None,
+            goose_test_support::TEST_MODEL,
+            true,
+        )
+        .await;
+        let approved_path = approved_file.to_str().unwrap().to_owned();
+        let denied_path = other_file.to_str().unwrap().to_owned();
+        let (outgoing, incoming) = transport.into_parts();
+        tokio::time::timeout(
+            Duration::from_secs(15),
+            Client
+                .builder()
+                .on_receive_notification(
+                    |_: SessionNotification, _| async { Ok(()) },
+                    agent_client_protocol::on_receive_notification!(),
+                )
+                .on_receive_request(
+                    async move |request: RequestPermissionRequest, responder, _| {
+                        assert!(request.tool_call.fields.content.is_none());
+                        assert!(request
+                            .options
+                            .iter()
+                            .any(|option| option.kind == PermissionOptionKind::AllowAlways));
+                        let path = if request.tool_call.tool_call_id.0.as_ref() == "call-denied" {
+                            &denied_path
+                        } else {
+                            &approved_path
+                        };
+                        assert_eq!(
+                            request.tool_call.fields.raw_input.as_ref().unwrap()["path"],
+                            path.as_str()
+                        );
+                        let decision = if path == &denied_path {
+                            PermissionDecision::RejectAlways
+                        } else if case == WriteApprovalCase::Retarget {
+                            fs::remove_file(&alias).unwrap();
+                            symlink(&other_dir, &alias).unwrap();
+                            PermissionDecision::AllowAlways
+                        } else if matches!(
+                            case,
+                            WriteApprovalCase::AlwaysAllow | WriteApprovalCase::LaterDenial
+                        ) {
+                            PermissionDecision::AllowAlways
+                        } else {
+                            PermissionDecision::AllowOnce
+                        };
+                        responder.respond(map_permission_response(&request, decision))
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .connect_with(
+                    ByteStreams::new(outgoing, incoming),
+                    async move |cx: ConnectionTo<Agent>| {
+                        cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                            .block_task()
+                            .await?;
+                        let session = cx
+                            .send_request(NewSessionRequest::new(work_path))
+                            .block_task()
+                            .await?;
+                        let response = cx
+                            .send_request(PromptRequest::new(
+                                session.session_id,
+                                vec![ContentBlock::Text(TextContent::new(PROMPT))],
+                            ))
+                            .block_task()
+                            .await?;
+                        assert_eq!(response.stop_reason, StopReason::EndTurn);
+                        Ok(())
+                    },
+                ),
+        )
+        .await
+        .expect("approved write timed out")
+        .unwrap();
+
+        assert_eq!(fs::read_to_string(other_file).unwrap(), "untouched");
+        if case == WriteApprovalCase::WriteOnly {
+            fs::set_permissions(&approved_file, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        if case == WriteApprovalCase::Retarget {
+            assert_eq!(fs::read_to_string(approved_file).unwrap(), "original");
+            assert_eq!(permission_manager.get_user_permission("write"), None);
+        } else {
+            assert_eq!(
+                fs::read_to_string(approved_file).unwrap(),
+                "approved content"
+            );
+        }
+        use goose::config::permission::PermissionLevel;
+        let expected_permission = match case {
+            WriteApprovalCase::AlwaysAllow => Some(PermissionLevel::AlwaysAllow),
+            WriteApprovalCase::LaterDenial => Some(PermissionLevel::NeverAllow),
+            _ => None,
+        };
+        assert_eq!(
+            permission_manager.get_user_permission("write"),
+            expected_permission
+        );
+    });
+}
+
 #[test]
 fn test_initialize_doesnt_hit_provider() {
     run_test(async { run_initialize_doesnt_hit_provider::<AcpServerConnection>().await });
@@ -901,6 +1091,31 @@ fn test_new_session_returns_initial_config() {
 #[test]
 fn test_new_session_uses_current_config_mode() {
     run_test(async { run_new_session_uses_current_config_mode::<AcpServerConnection>().await });
+}
+
+#[test]
+fn test_new_session_persists_scheduled_job_id() {
+    run_test(async {
+        let data_root = tempfile::tempdir().unwrap();
+        let conn = new_connection(data_root.path()).await;
+        let work_dir = tempfile::tempdir().unwrap();
+        let response = conn
+            .cx()
+            .send_request(
+                NewSessionRequest::new(work_dir.path()).meta(serde_json::Map::from_iter([
+                    ("client".to_string(), "goose-desktop".into()),
+                    ("scheduledJobId".to_string(), "daily-recipe".into()),
+                ])),
+            )
+            .block_task()
+            .await
+            .unwrap();
+        let session = SessionManager::new(data_root.path().to_path_buf())
+            .get_session(&response.session_id.0, false)
+            .await
+            .unwrap();
+        assert_eq!(session.schedule_id.as_deref(), Some("daily-recipe"));
+    });
 }
 
 #[test]
@@ -1435,6 +1650,146 @@ fn test_prompt_image_attachment() {
 #[test]
 fn test_prompt_mcp() {
     run_test(async { run_prompt_mcp::<AcpServerConnection>().await });
+}
+
+#[test]
+fn test_form_elicitation_carries_requester_and_accepts_response_on_acp_thread() {
+    use futures::{io::BufReader, AsyncBufReadExt, AsyncWriteExt, StreamExt};
+    use rmcp::ServiceExt;
+    use serde_json::{json, Value};
+    use std::time::Duration;
+
+    run_test(async {
+        goose::builtin_extension::register_builtin_extension(
+            "elicitation_fixture",
+            |read, write| {
+                tokio::spawn(async move {
+                    let server =
+                        goose_test_support::mcp::McpFixtureServer::with_max_protocol_version(
+                            rmcp::model::ProtocolVersion::V_2025_11_25,
+                        );
+                    let running = server.serve((read, write)).await.unwrap();
+                    let _ = running.waiting().await;
+                });
+            },
+        );
+        let openai = OpenAiFixture::new(
+            vec![
+                (
+                    "Use the elicitation tool".to_string(),
+                    concat!(
+                        r#"data: {"id":"chatcmpl-elicit","model":"gpt-4.1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-elicit","type":"function","function":{"name":"elicitation_fixture__elicit","arguments":"{\"echo_meta\":false}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"#,
+                        "\n\ndata: [DONE]\n\n"
+                    ),
+                ),
+                (
+                    "ElicitationTestName".to_string(),
+                    include_str!("acp_test_data/openai_tool_result.txt"),
+                ),
+            ],
+            AcpServerConnection::expected_session_id(),
+        )
+        .await;
+        let data_root = tempfile::tempdir().unwrap();
+        let (transport, _server, _) = spawn_acp_server_in_process(
+            openai.uri(),
+            &["elicitation_fixture".to_string()],
+            data_root.path(),
+            GooseMode::Auto,
+            None,
+            goose_test_support::TEST_MODEL,
+            true,
+        )
+        .await;
+        let (mut outgoing, incoming) = transport.into_parts();
+        let mut incoming = BufReader::new(incoming).lines();
+
+        let session = tokio::time::timeout(Duration::from_secs(15), async {
+            for request in [
+                json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                    "protocolVersion": 1, "clientCapabilities": {"elicitation": {"form": {}}}
+                }}),
+                json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {
+                    "cwd": data_root.path(), "mcpServers": []
+                }}),
+            ] {
+                outgoing
+                    .write_all(format!("{request}\n").as_bytes())
+                    .await
+                    .unwrap();
+                outgoing.flush().await.unwrap();
+                loop {
+                    let line = incoming
+                        .next()
+                        .await
+                        .expect("ACP connection closed")
+                        .unwrap();
+                    let message: Value = serde_json::from_str(&line).unwrap();
+                    if message["id"] == request["id"] {
+                        assert!(message.get("result").is_some(), "{message}");
+                        if message["id"] == 2 {
+                            return message["result"]["sessionId"].as_str().unwrap().to_string();
+                        }
+                        break;
+                    }
+                }
+            }
+            unreachable!("session/new must return a session ID");
+        })
+        .await
+        .expect("session initialization timed out");
+
+        let prompt = json!({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {
+            "sessionId": session, "prompt": [{"type": "text", "text": "Use the elicitation tool"}]
+        }});
+        outgoing
+            .write_all(format!("{prompt}\n").as_bytes())
+            .await
+            .unwrap();
+        outgoing.flush().await.unwrap();
+
+        let mut updates = Vec::new();
+        let mut answered = false;
+        let result = tokio::time::timeout(Duration::from_secs(15), async {
+            while let Some(line) = incoming.next().await {
+                let message: Value = serde_json::from_str(&line.unwrap()).unwrap();
+                if let Some(method) = message["method"].as_str() {
+                    updates.push((
+                        method.to_string(),
+                        message["params"]["update"]["sessionUpdate"]
+                            .as_str()
+                            .map(str::to_string),
+                    ));
+                }
+                if message["method"] == "elicitation/create" {
+                    assert_eq!(message["params"]["sessionId"], session);
+                    assert_eq!(
+                        message["params"]["_meta"]["goose"]["elicitationRequester"],
+                        "elicitation_fixture"
+                    );
+                    let response = json!({"jsonrpc": "2.0", "id": message["id"], "result": {
+                        "action": "accept", "content": {"name": "ElicitationTestName"}
+                    }});
+                    outgoing
+                        .write_all(format!("{response}\n").as_bytes())
+                        .await
+                        .unwrap();
+                    outgoing.flush().await.unwrap();
+                    answered = true;
+                } else if message["id"] == 3 {
+                    assert!(answered, "prompt returned before eliciting: {message}");
+                    assert_eq!(message["result"]["stopReason"], "end_turn", "{message}");
+                    return;
+                }
+            }
+            panic!("ACP connection closed before the prompt returned");
+        })
+        .await;
+        assert!(
+            result.is_ok(),
+            "elicitation round trip timed out (answered: {answered}, updates: {updates:?})"
+        );
+    });
 }
 
 /// Two provider calls separated by a tool call. The canned responses report 2469

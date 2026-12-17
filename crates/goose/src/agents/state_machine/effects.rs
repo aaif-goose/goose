@@ -16,7 +16,7 @@ pub enum GooseEffect {
         version: &'static str,
         value: serde_json::Value,
     },
-    RecordUsage(ProviderUsage),
+    RecordUsage(Box<ProviderUsage>),
 }
 
 impl GooseEffect {
@@ -41,6 +41,13 @@ impl MachineEffect for GooseEffect {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn tool_results_mut(&mut self) -> Option<&mut Message> {
+        match self {
+            GooseEffect::Conversation(effect) => effect.tool_results_mut(),
+            _ => None,
         }
     }
 }

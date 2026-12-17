@@ -1256,7 +1256,9 @@ pub fn convert_tool_messages_to_text(messages: &[Message]) -> Conversation {
                                     .collect();
                                 format!("Tool result:\n{}", text_contents.join("\n"))
                             }
-                            Err(e) => format!("Tool error: {}", e),
+                            Err(e) => {
+                                crate::utils::sanitize_unicode_tags(&format!("Tool error: {e}"))
+                            }
                         };
                         new_content.push(MessageContent::text(text));
                     }

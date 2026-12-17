@@ -1,13 +1,14 @@
 use crate::acp::custom_notifications::*;
 use crate::acp::custom_requests::*;
 pub(super) use crate::acp::response_builder::{
-    agent_thinking_effort_support, build_config_options, build_mode_state, build_model_state,
-    build_provider_options, build_session_info, build_session_setup_config,
+    active_run_meta, agent_thinking_effort_support, build_config_options, build_mode_state,
+    build_model_state, build_provider_options, build_session_info,
+    build_session_info_with_active_run, build_session_setup_config,
     send_session_setup_notifications, session_meta, session_provider_selection,
     session_response_meta, should_refresh_inventory_for_session_init,
 };
 use crate::acp::tool_call_notifier::ToolCallNotifier;
-use crate::acp::{PermissionDecision, ACP_CURRENT_MODEL};
+use crate::acp::PermissionDecision;
 use crate::agents::extension::{Envs, PLATFORM_EXTENSIONS};
 use crate::agents::extension_config::hold_client_secret;
 use crate::agents::extension_manager::client_context;
@@ -28,6 +29,7 @@ use crate::conversation::message::{
     ToolConfirmationRequest, ToolRequest, ToolResponse,
 };
 use crate::conversation::Conversation;
+use crate::output_token_limit::OutputTokenLimitTracker;
 use crate::permission::permission_confirmation::PrincipalType;
 use crate::permission::{Permission, PermissionConfirmation};
 use crate::providers::base::Provider;
@@ -207,6 +209,7 @@ async fn resume_saved_provider_session(
     }
 }
 
+pub(super) const UNSET_MODEL_ID: &str = "unset";
 pub(super) const DEFAULT_PROVIDER_ID: &str = "goose";
 pub(super) const DEFAULT_PROVIDER_LABEL: &str = "Goose (Default)";
 const PROVIDER_CONFIG_STATUS_CHECK_CONCURRENCY: usize = 16;
@@ -313,6 +316,8 @@ static NEXT_CONNECTION_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 pub struct AcpConnection {
     live_voice: Arc<LiveVoiceService>,
     closed_session_ids: Arc<Mutex<HashSet<String>>>,
+    pending_providers: Mutex<HashMap<String, String>>,
+    config_locks: Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
     services: Arc<StateMachineServices>,
     provider_factory: AcpProviderFactory,
     builtin_selection: AcpBuiltinSelection,
@@ -685,9 +690,11 @@ fn resolve_default_provider_model_config(
         agent_client_protocol::Error::internal_error()
             .data(format!("Failed to resolve provider: {}", error))
     })?;
-    let resolved_model = config.get_goose_model().map_err(|error| {
-        agent_client_protocol::Error::internal_error()
-            .data(format!("Failed to resolve model: {}", error))
+    let resolved_model = crate::config::configured_model_for_provider(config, &resolved_provider)
+        .ok_or_else(|| {
+        agent_client_protocol::Error::internal_error().data(format!(
+            "No model configured for provider '{resolved_provider}'; select a model in settings"
+        ))
     })?;
     let resolved_model_config =
         crate::model_config::model_config_from_user_config(&resolved_provider, &resolved_model)
@@ -1015,6 +1022,8 @@ impl AcpConnection {
         Ok(Self {
             live_voice: options.live_voice,
             closed_session_ids: Arc::new(Mutex::new(HashSet::new())),
+            pending_providers: Mutex::new(HashMap::new()),
+            config_locks: Mutex::default(),
             services,
             provider_factory: options.provider_factory,
             builtin_selection: options.builtin_selection,
@@ -1251,6 +1260,7 @@ impl AcpConnection {
                 let Some(services) = services.upgrade() else {
                     break;
                 };
+                let _config = services.lock_config(&session_id).await;
                 if services
                     .closed_session_ids
                     .lock()
@@ -1411,9 +1421,12 @@ impl AcpConnection {
                     self.handle_form_elicitation(
                         cx,
                         session_id,
-                        id,
-                        elicitation_message,
-                        requested_schema,
+                        &target.session_id,
+                        elicitation::PendingFormElicitation {
+                            id,
+                            message: elicitation_message,
+                            requested_schema,
+                        },
                         message_meta_without_steer(message),
                     )
                     .await?;
@@ -1871,6 +1884,7 @@ impl AcpConnection {
         run_id: String,
         cancel_token: CancellationToken,
     ) -> Result<(), agent_client_protocol::Error> {
+        self.require_selected_model(session_id).await?;
         if self.closed_session_ids.lock().await.contains(session_id) {
             return Err(agent_client_protocol::Error::resource_not_found(Some(
                 session_id.to_string(),
@@ -1943,20 +1957,6 @@ impl AcpConnection {
         Ok(active_run_id)
     }
 
-    fn active_run_meta(active_run_id: Option<&str>) -> Meta {
-        let mut goose = serde_json::Map::new();
-        goose.insert(
-            "activeRunId".to_string(),
-            active_run_id
-                .map(|run_id| serde_json::Value::String(run_id.to_string()))
-                .unwrap_or(serde_json::Value::Null),
-        );
-
-        let mut meta = serde_json::Map::new();
-        meta.insert("goose".to_string(), serde_json::Value::Object(goose));
-        meta
-    }
-
     fn send_active_run_update(
         cx: &ConnectionTo<Client>,
         session_id: &SessionId,
@@ -1965,7 +1965,7 @@ impl AcpConnection {
         cx.send_notification(SessionNotification::new(
             session_id.clone(),
             SessionUpdate::SessionInfoUpdate(
-                SessionInfoUpdate::new().meta(Self::active_run_meta(active_run_id)),
+                SessionInfoUpdate::new().meta(active_run_meta(active_run_id)),
             ),
         ))
     }
@@ -2100,6 +2100,7 @@ impl AcpConnection {
         mut stream: BoxStream<'_, Result<crate::agents::AgentEvent>>,
     ) -> Result<AgentStreamOutcome, agent_client_protocol::Error> {
         let mut output_token_limit_reached = false;
+        let mut output_limit = OutputTokenLimitTracker::default();
         let mut tool_requests = HashMap::new();
         let mut chain_tracker = ToolChainTracker::default();
         let mut last_message_was_error = false;
@@ -2123,7 +2124,8 @@ impl AcpConnection {
                             .data(format!("Session not found: {session_id}")));
                     }
 
-                    populate_output_token_limit_content(&mut message);
+                    let limit = output_limit.observe(&message);
+                    populate_output_token_limit_content(&mut message, limit);
                     last_message_was_error = message.error_kind().is_some();
                     for content_item in &message.content {
                         if let MessageContent::ToolRequest(tool_request) = content_item {
@@ -2178,6 +2180,7 @@ impl AcpConnection {
                     }
                 }
                 Ok(crate::agents::AgentEvent::Usage(_)) => {
+                    output_limit.reset();
                     // Both agent loops persist usage before emitting this event. A failed
                     // mid-turn update must not abort the turn; the end-of-turn update
                     // still reports errors.
@@ -2194,6 +2197,7 @@ impl AcpConnection {
                     }
                 }
                 Ok(crate::agents::AgentEvent::HistoryReplaced(_)) => {
+                    output_limit.reset();
                     if let Err(error) = self
                         .send_session_usage_updates(
                             cx,
@@ -2282,9 +2286,12 @@ impl AcpConnection {
         let run_id = format!("run_{}", Uuid::new_v4());
         let cancel_token = CancellationToken::new();
 
-        self.open_session(&session_id).await?;
-        self.start_active_run(&session_id, run_id.clone(), cancel_token.clone())
-            .await?;
+        {
+            let _config = self.lock_config(&session_id).await;
+            self.open_session(&session_id).await?;
+            self.start_active_run(&session_id, run_id.clone(), cancel_token.clone())
+                .await?;
+        }
 
         // Frees the run if this future is dropped mid-prompt (e.g. the roaming
         // connection carrying it is revoked or lost); a normal completion's
@@ -2317,10 +2324,12 @@ impl AcpConnection {
         }
 
         let user_message = Self::convert_acp_prompt_to_message(&args.prompt);
-        // The client's trace context must stay attached while the turn's spans and tool calls are polled.
+        // Without a valid client traceparent, start a new trace instead of adopting the
+        // ambient span, which every prompt on the connection shares. The client's trace
+        // context must stay attached while the turn's spans and tool calls are polled.
         #[cfg(feature = "otel")]
-        let trace_cx = crate::otel::trace_context::extract_from_meta(args.meta.as_ref())
-            .unwrap_or_else(opentelemetry::Context::current);
+        let trace_cx =
+            crate::otel::trace_context::extract_from_meta(args.meta.as_ref()).unwrap_or_default();
         let session_config = SessionConfig {
             id: session_id.clone(),
             schedule_id: None,
@@ -2425,36 +2434,30 @@ impl AcpConnection {
         Ok(())
     }
 
-    async fn on_set_model(
+    // Keep each change and its published snapshot together, but never hold the
+    // session lock while discovering models or running a turn.
+    async fn lock_config(&self, session_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.config_locks.lock().await;
+            locks.retain(|_, lock| lock.strong_count() != 0);
+            let slot = locks.entry(session_id.to_owned()).or_default();
+            slot.upgrade().unwrap_or_else(|| {
+                let lock = Arc::new(Mutex::new(()));
+                *slot = Arc::downgrade(&lock);
+                lock
+            })
+        };
+        lock.lock_owned().await
+    }
+
+    async fn require_selected_model(
         &self,
         session_id: &str,
-        model_id: &str,
     ) -> Result<(), agent_client_protocol::Error> {
-        self.open_session(session_id).await?;
-        let current_provider = self
-            .services
-            .provider(session_id)
-            .await
-            .internal_err_ctx("Failed to get provider")?;
-        let provider_name = current_provider.get_name().to_string();
-        let current_model_config = self
-            .services
-            .model_config_for_session(session_id)
-            .await
-            .internal_err_ctx("Failed to resolve model config")?;
-        let model_config =
-            crate::model_config::model_config_from_user_config_with_session_settings(
-                &provider_name,
-                model_id,
-                Some(&current_model_config),
-                None,
-                None,
-            )
-            .invalid_params_err_ctx("Invalid model config")?;
-        self.services
-            .switch_provider(session_id, &provider_name, model_config)
-            .await
-            .internal_err_ctx("Failed to switch provider")?;
+        if let Some(provider) = self.pending_providers.lock().await.get(session_id) {
+            return Err(agent_client_protocol::Error::invalid_params()
+                .data(format!("Select a model for {provider} first")));
+        }
         Ok(())
     }
 
@@ -2474,37 +2477,42 @@ impl AcpConnection {
             .provider(&session_id.0)
             .await
             .internal_err_ctx("Failed to get provider")?;
-        let provider_name = provider.get_name().to_string();
+        let pending = self
+            .pending_providers
+            .lock()
+            .await
+            .get(session_id.0.as_ref())
+            .cloned();
+        let provider_name = pending.as_deref().unwrap_or_else(|| provider.get_name());
         let current_model_config = self
             .services
             .model_config_for_session(&session_id.0)
             .await
             .internal_err_ctx("Failed to resolve model config")?;
-        let current_model = current_model_config.model_name.clone();
-        let goose_mode = self
-            .services
-            .session_manager
-            .get_session(&session_id.0, false)
-            .await
-            .internal_err_ctx("Failed to read goose mode")?
-            .goose_mode;
+        let current_model = if pending.is_some() {
+            UNSET_MODEL_ID
+        } else {
+            &current_model_config.model_name
+        };
         let inventory = self
             .provider_inventory
-            .entry_for_provider(&provider_name)
+            .entry_for_provider(provider_name)
             .await
             .internal_err()?;
         let Some(inventory) = inventory else {
             return Err(agent_client_protocol::Error::internal_error()
                 .data(format!("Unknown provider inventory: {}", provider_name)));
         };
-        let model_state = build_model_state(current_model.as_str(), &inventory);
-        let mode_state = build_mode_state(goose_mode)?;
-        let provider_options = build_provider_options(Some(&provider_name)).await;
+        let model_state = build_model_state(current_model, &inventory);
+        let mode_state = build_mode_state(session.goose_mode)?;
+        let provider_options = build_provider_options(Some(provider_name)).await;
         let config_options = build_config_options(
             &mode_state,
             &model_state,
             &current_model_config,
-            session_provider_selection(&session),
+            pending
+                .as_deref()
+                .unwrap_or_else(|| session_provider_selection(&session)),
             provider_options,
             &provider.thinking_effort_support(),
         );
@@ -2541,6 +2549,7 @@ impl AcpConnection {
         session_id: &str,
         effort_id: &str,
     ) -> Result<(), agent_client_protocol::Error> {
+        self.require_selected_model(session_id).await?;
         self.open_session(session_id).await?;
         self.services
             .update_thinking_effort(session_id, effort_id)
@@ -2553,66 +2562,76 @@ impl AcpConnection {
     async fn update_provider(
         &self,
         session_id: &str,
-        provider_name: &str,
-        model_name: Option<&str>,
-        context_limit: Option<usize>,
-        request_params: Option<std::collections::HashMap<String, serde_json::Value>>,
+        provider: Option<&str>,
+        model: Option<&str>,
     ) -> Result<(), agent_client_protocol::Error> {
-        let config = self.config()?;
         self.open_session(session_id).await?;
-        let current_provider = self
+        let current = self
             .services
             .provider(session_id)
             .await
             .internal_err_ctx("Failed to get provider")?;
-        let current_provider_name = current_provider.get_name();
-        let current_model_config = self
-            .services
-            .model_config_for_session(session_id)
-            .await
-            .internal_err_ctx("Failed to resolve model config")?;
-        let current_model = current_model_config.model_name.clone();
-        let use_default_provider = provider_name == DEFAULT_PROVIDER_ID;
-        let resolved_provider_name = if use_default_provider {
+        let pending = self.pending_providers.lock().await.get(session_id).cloned();
+        let use_default = provider == Some(DEFAULT_PROVIDER_ID);
+        let config = self.config()?;
+        let target = if use_default {
             config
                 .get_goose_provider()
                 .internal_err_ctx("Failed to resolve default provider from config")?
         } else {
-            provider_name.to_string()
+            provider
+                .or(pending.as_deref())
+                .unwrap_or_else(|| current.get_name())
+                .to_owned()
         };
-        let is_changing_provider = resolved_provider_name != current_provider_name;
-        let default_model = if let Some(model_name) = model_name {
-            model_name.to_string()
-        } else if use_default_provider {
-            config
-                .get_goose_model()
-                .internal_err_ctx("Failed to resolve default model from config")?
-        } else if is_changing_provider {
-            crate::providers::get_from_registry(&resolved_provider_name)
-                .await
-                .ok()
-                .map(|entry| entry.metadata().default_model.clone())
-                .unwrap_or(ACP_CURRENT_MODEL.to_string())
+        let previous = self
+            .services
+            .model_config_for_session(session_id)
+            .await
+            .internal_err_ctx("Failed to resolve model config")?;
+        let selection = if let Some(id) = model {
+            if id == UNSET_MODEL_ID || !crate::config::model_is_selectable(&target, id) {
+                return Err(agent_client_protocol::Error::invalid_params()
+                    .data(format!("Select a model for {target}")));
+            }
+            Some(id.to_owned())
+        } else if !use_default && target == current.get_name() {
+            Some(previous.model_name.clone())
         } else {
-            current_model
+            crate::config::configured_model_for_provider(config, &target)
         };
-        let model = model_name.unwrap_or(&default_model);
+        let Some(selection) = selection else {
+            crate::providers::get_from_registry(&target)
+                .await
+                .invalid_params_err_ctx("Unknown provider")?;
+            // Only this client sees the unfinished selection. The session stays runnable elsewhere.
+            self.pending_providers
+                .lock()
+                .await
+                .insert(session_id.to_owned(), target);
+            return Ok(());
+        };
         let model_config =
             crate::model_config::model_config_from_user_config_with_session_settings(
-                &resolved_provider_name,
-                model,
-                Some(&current_model_config),
-                request_params,
-                context_limit,
+                &target,
+                selection,
+                Some(&previous),
+                None,
+                None,
             )
             .invalid_params_err_ctx("Invalid model config")?;
-
-        self.services.providers.release(session_id);
+        let switching = provider.is_some() || pending.is_some();
+        if switching {
+            self.services.providers.release(session_id);
+        }
         self.services
-            .switch_provider(session_id, &resolved_provider_name, model_config)
+            .switch_provider(session_id, &target, model_config)
             .await
             .internal_err_ctx("Failed to switch provider")?;
-        self.subscribe_thinking_effort_updates(session_id).await;
+        if switching {
+            self.pending_providers.lock().await.remove(session_id);
+            self.subscribe_thinking_effort_updates(session_id).await;
+        }
         Ok(())
     }
 
@@ -2628,6 +2647,7 @@ impl AcpConnection {
         &self,
         session_id: &str,
     ) -> Result<CloseSessionResponse, agent_client_protocol::Error> {
+        self.pending_providers.lock().await.remove(session_id);
         self.closed_session_ids
             .lock()
             .await
@@ -2738,6 +2758,7 @@ mod tests {
     };
     use std::io::Write;
     use std::path::PathBuf;
+    use std::time::Duration;
     use tempfile::NamedTempFile;
     use test_case::test_case;
 
@@ -3941,5 +3962,148 @@ print(\"hello, world\")
             .await
             .unwrap();
         client.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn session_info_reports_each_sessions_active_run_from_the_shared_registry() {
+        let root = tempfile::tempdir().unwrap();
+        let provider_factory: AcpProviderFactory = Arc::new(|_provider_name| {
+            Box::pin(async { Err(anyhow::anyhow!("unused provider factory")) })
+        });
+        // One set of services, two connections: that is what AcpServer hands to two
+        // ACP clients, and the run registry lives on the shared services.
+        let services = StateMachineServices::with_config(acp_services_config(
+            Arc::new(SessionManager::new(root.path().to_path_buf())),
+            root.path().to_path_buf(),
+            true,
+            GoosePlatform::GooseCli,
+        ));
+        let new_connection = {
+            let provider_factory = provider_factory.clone();
+            let services = services.clone();
+            let config_dir = root.path().to_path_buf();
+            move || {
+                let provider_factory = provider_factory.clone();
+                let services = services.clone();
+                let config_dir = config_dir.clone();
+                async move {
+                    let live_voice =
+                        Arc::new(LiveVoiceService::from_config(services.runtime.runs.clone()));
+                    Arc::new(
+                        AcpConnection::new(AcpConnectionOptions {
+                            provider_factory,
+                            builtin_selection: AcpBuiltinSelection::default(),
+                            config_dir,
+                            services,
+                            additional_source_roots: Vec::new(),
+                            session_cwd: None,
+                            live_voice,
+                        })
+                        .await
+                        .unwrap(),
+                    )
+                }
+            }
+        };
+        let _owner = new_connection().await;
+        let observer = new_connection().await;
+
+        let mut sessions = Vec::new();
+        for title in ["First run probe", "Second run probe"] {
+            sessions.push(
+                services
+                    .session_manager
+                    .create_session(
+                        root.path().to_path_buf(),
+                        title.to_string(),
+                        SessionType::Acp,
+                        GooseMode::Auto,
+                    )
+                    .await
+                    .unwrap(),
+            );
+        }
+
+        let probe = |connection: Arc<AcpConnection>, session_id: String| async move {
+            let info = connection
+                .on_get_session_info(GetSessionInfoRequest { session_id })
+                .await
+                .unwrap();
+            info.session
+                .meta
+                .as_ref()
+                .and_then(|meta| meta.get("goose"))
+                .and_then(|goose| goose.get("activeRunId"))
+                .cloned()
+                .expect("session info must carry goose.activeRunId")
+        };
+        let wait_for = |connection: Arc<AcpConnection>,
+                        session_id: String,
+                        expected: serde_json::Value| async move {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            loop {
+                if probe(connection.clone(), session_id.clone()).await == expected {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "session {session_id} never reported {expected}"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+
+        assert!(probe(observer.clone(), sessions[0].id.clone())
+            .await
+            .is_null());
+        assert!(probe(observer.clone(), sessions[1].id.clone())
+            .await
+            .is_null());
+
+        // Set the runs on the shared registry, which is what a prompt does; the
+        // registry accessors are available without the test-only helpers.
+        assert!(services
+            .runtime
+            .runs
+            .start_prompt_run(
+                &sessions[0].id,
+                "run-1".to_string(),
+                CancellationToken::new()
+            )
+            .is_ok());
+        assert!(services
+            .runtime
+            .runs
+            .start_prompt_run(
+                &sessions[1].id,
+                "run-2".to_string(),
+                CancellationToken::new()
+            )
+            .is_ok());
+
+        assert_eq!(
+            probe(observer.clone(), sessions[0].id.clone()).await,
+            serde_json::json!("run-1")
+        );
+        assert_eq!(
+            probe(observer.clone(), sessions[1].id.clone()).await,
+            serde_json::json!("run-2")
+        );
+
+        assert!(services
+            .runtime
+            .runs
+            .remove_agent_run(&sessions[0].id, "run-1"));
+        assert!(services
+            .runtime
+            .runs
+            .remove_agent_run(&sessions[1].id, "run-2"));
+        wait_for(
+            observer.clone(),
+            sessions[0].id.clone(),
+            serde_json::Value::Null,
+        )
+        .await;
+        wait_for(observer, sessions[1].id.clone(), serde_json::Value::Null).await;
     }
 }

@@ -18,6 +18,7 @@ ACP providers let you use goose with your existing Claude Code or ChatGPT Plus/P
 :::warning Limitations
 - **No session fork or resume**: You can start new sessions, but `goose session resume` and `goose session fork` are not supported yet.
 - **ACP session ID differs from goose session ID**: Telemetry fields may not correlate across the two.
+- **MCP Apps don't render with Claude ACP**: Claude Code is the MCP client for your extensions and doesn't advertise MCP Apps support, so tools that ship an MCP App return text or an error instead of the app. This is verified for `claude-acp` only.
 :::
 
 ## Available ACP Providers

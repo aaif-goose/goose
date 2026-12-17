@@ -584,7 +584,33 @@ pub struct GetConfigExtensionsResponse {
 pub type GetExtensionsRequest = GetConfigExtensionsRequest;
 pub type GetExtensionsResponse = GetConfigExtensionsResponse;
 
-/// Persist a new extension to the user's global goose config.
+/// Test an MCP connection without saving the configuration or starting OAuth.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
+#[request(method = "_goose/unstable/config/extensions/test", response = TestConfigExtensionResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct TestConfigExtensionRequest {
+    pub extension: GooseExtension,
+    /// Original saved configuration when testing edits to an existing extension.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_key: Option<String>,
+    /// Unsaved environment values, used only for this handshake.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub env_overrides: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TestConfigExtensionResponse {
+    Connected { protocol_version: String },
+    SignInRequired,
+    Failed { message: String },
+}
+
+/// Persist an extension to the user's global goose config.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
 #[request(method = "_goose/unstable/config/extensions/add", response = EmptyResponse)]
 #[serde(rename_all = "camelCase")]
@@ -592,6 +618,12 @@ pub struct AddConfigExtensionRequest {
     pub extension: GooseExtension,
     #[serde(default)]
     pub enabled: bool,
+    /// Original saved configuration when updating an existing extension.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_key: Option<String>,
+    /// Environment secret keys updated separately for this edit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub updated_env_keys: Vec<String>,
 }
 
 /// Remove a persisted extension from the user's global goose config.
@@ -1885,14 +1917,20 @@ pub struct ProviderInventoryEntryDto {
     pub provider_name: String,
     /// Description of the provider's capabilities.
     pub description: String,
-    /// The default/recommended model for this provider.
-    pub default_model: String,
+    /// Model resolved from configuration or a provider-native token, never a catalog suggestion.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub configured_model: Option<String>,
+    /// Setup suggestion only; not a configured model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested_model: Option<String>,
     /// Whether Goose has enough configuration to use this provider.
     pub configured: bool,
     /// Whether the provider's external runtime or required configuration is available.
     pub available: bool,
-    /// Provider classification such as `Preferred`, `Builtin`, `Declarative`, or `Custom`.
+    /// Where the provider comes from: `Builtin`, `Declarative`, `Custom`, or `Catalog`.
     pub provider_type: String,
+    /// Whether setup UIs list this provider before the user searches.
+    pub featured: bool,
     /// Whether this provider communicates through ACP.
     #[serde(default)]
     pub acp: bool,

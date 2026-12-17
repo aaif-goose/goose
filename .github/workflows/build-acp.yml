@@ -83,10 +83,10 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          cargo build -p goose --bin goose-acp \
+          cargo build -p goose -p oi-kit-provider-types --bin goose-acp \
             --profile lean \
             --no-default-features \
-            --features rustls-tls,system-keyring,online-model-meta,live-voice \
+            --features rustls-tls,system-keyring,online-model-meta,live-voice,zstd/thin \
             --target "$TARGET"
 
       - name: Verify macOS system library dependencies

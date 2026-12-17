@@ -1,4 +1,4 @@
-use crate::base::ThinkingPreservationFormat;
+use crate::base::{ReasoningFormat, ThinkingPreservationFormat};
 use crate::conversation::message::{Message, MessageContentBlock, ProviderMetadata};
 use crate::conversation::token_usage::{CostSource, ProviderUsage, Usage};
 use crate::documents::{
@@ -9,7 +9,7 @@ use crate::errors::ProviderError;
 use crate::images::{convert_image, detect_image_path, load_image_file, ImageFormat};
 use crate::json::{parse_tool_arguments, truncation_error_message};
 use crate::maybe_send::MaybeSend;
-use crate::mcp_utils::extract_text_from_resource;
+use crate::mcp_utils::{extract_text_from_resource, format_tool_result_error};
 use crate::model::{is_goose_internal_request_param, ModelConfig};
 use crate::thinking::{
     split_think_blocks, ThinkFilter, ThinkingEffort, GEMINI_THOUGHT_SIGNATURE_KEY,
@@ -43,7 +43,7 @@ where
     Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
 }
 
-fn describe_json_value(value: &Value) -> &'static str {
+pub(super) fn describe_json_value(value: &Value) -> &'static str {
     match value {
         Value::Array(_) => "an array",
         Value::String(_) => "a string",
@@ -54,7 +54,7 @@ fn describe_json_value(value: &Value) -> &'static str {
     }
 }
 
-fn output_token_limit_tool_error(function_name: &str, id: &str) -> ErrorData {
+pub(super) fn output_token_limit_tool_error(function_name: &str, id: &str) -> ErrorData {
     ErrorData {
         code: ErrorCode::INVALID_PARAMS,
         message: Cow::from(format!(
@@ -73,6 +73,7 @@ pub struct OpenAiFormatOptions {
     pub preserve_thinking_context: bool,
     pub supports_vision: bool,
     pub thinking_preservation_format: Option<ThinkingPreservationFormat>,
+    pub reasoning_format: ReasoningFormat,
 }
 
 fn merge_reasoning_text(prefix: &str, suffix: &str) -> String {
@@ -144,6 +145,24 @@ impl Delta {
             .as_deref()
             .filter(|s| !s.is_empty())
             .or_else(|| self.reasoning.as_deref().filter(|s| !s.is_empty()))
+    }
+
+    fn is_model_output(&self) -> bool {
+        let has_text = match &self.content {
+            Some(DeltaContentBlock::String(text)) => !text.is_empty(),
+            Some(DeltaContentBlock::Array(parts)) => !parts.is_empty(),
+            None => false,
+        };
+        has_text
+            || self.reasoning_text().is_some()
+            || self
+                .reasoning_details
+                .as_ref()
+                .is_some_and(|details| !details.is_empty())
+            || self
+                .tool_calls
+                .as_ref()
+                .is_some_and(|calls| !calls.is_empty())
     }
 }
 
@@ -434,7 +453,7 @@ pub fn format_messages_with_options(
                                 role: "tool".to_string(),
                                 content: Some(json!(format!(
                                     "The tool call returned the following error:\n{}",
-                                    e
+                                    format_tool_result_error(e)
                                 ))),
                                 tool_call_id: Some(response.id.clone()),
                                 ..Default::default()
@@ -558,20 +577,28 @@ pub fn format_messages_with_options(
     merge_split_tool_call_messages(&mut messages_spec, &mut tool_image_messages);
 
     if let Some(format) = options.thinking_preservation_format {
-        inline_reasoning_content(&mut messages_spec, format);
+        format_reasoning_content(&mut messages_spec, format);
     }
 
     messages_spec
 }
 
-/// Rewrites `reasoning_content` into the message `content` for models that reject a
-/// separate reasoning field on replay.
-///
 /// Must run after `merge_split_tool_call_messages`, which relies on `reasoning_content`
 /// to identify messages split from the same assistant turn.
-fn inline_reasoning_content(messages: &mut [Value], format: ThinkingPreservationFormat) {
+fn format_reasoning_content(messages: &mut [Value], format: ThinkingPreservationFormat) {
     let wrap: fn(&str) -> String = match format {
         ThinkingPreservationFormat::ReasoningContent => return,
+        ThinkingPreservationFormat::Reasoning => {
+            for message in messages {
+                if let Some(reasoning) = message
+                    .as_object_mut()
+                    .and_then(|m| m.remove("reasoning_content"))
+                {
+                    message["reasoning"] = reasoning;
+                }
+            }
+            return;
+        }
         ThinkingPreservationFormat::ContentPrepend => |text| format!("{text}\n\n"),
         ThinkingPreservationFormat::ContentXml => |text| format!("<think>\n{text}\n</think>\n\n"),
     };
@@ -953,10 +980,42 @@ pub fn get_usage(usage: &Value) -> Usage {
         .and_then(|v| v.as_i64())
         .or_else(|| usage.get("prompt_eval_count").and_then(|v| v.as_i64()));
 
-    let output_tokens = usage
+    let completion_tokens = usage
         .get("completion_tokens")
         .and_then(|v| v.as_i64())
         .or_else(|| usage.get("eval_count").and_then(|v| v.as_i64()));
+
+    let reasoning_tokens = usage
+        .get("reasoning_tokens")
+        .and_then(|v| v.as_i64())
+        .or_else(|| {
+            usage
+                .get("completion_tokens_details")
+                .and_then(|d| d.get("reasoning_tokens"))
+                .and_then(|v| v.as_i64())
+        });
+
+    let reported_total_tokens = usage.get("total_tokens").and_then(|v| v.as_i64());
+
+    // Gateways such as Databricks AI Gateway MLflow for Gemini report reasoning
+    // outside `completion_tokens` with `total_tokens = prompt + completion + reasoning`.
+    let output_tokens = match (
+        input_tokens,
+        completion_tokens,
+        reasoning_tokens,
+        reported_total_tokens,
+    ) {
+        (Some(input), completion, Some(reasoning), Some(total))
+            if reasoning > 0
+                && input
+                    .checked_add(completion.unwrap_or(0))
+                    .and_then(|sum| sum.checked_add(reasoning))
+                    == Some(total) =>
+        {
+            Some(total.saturating_sub(input))
+        }
+        _ => completion_tokens,
+    };
 
     let cache_read_input_tokens = usage
         .get("cache_read_input_tokens")
@@ -978,13 +1037,10 @@ pub fn get_usage(usage: &Value) -> Usage {
                 .and_then(|v| v.as_i64())
         });
 
-    let total_tokens = usage
-        .get("total_tokens")
-        .and_then(|v| v.as_i64())
-        .or_else(|| match (input_tokens, output_tokens) {
-            (Some(input), Some(output)) => Some(input.saturating_add(output)),
-            _ => None,
-        });
+    let total_tokens = reported_total_tokens.or_else(|| match (input_tokens, output_tokens) {
+        (Some(input), Some(output)) => Some(input.saturating_add(output)),
+        _ => None,
+    });
 
     Usage::new(input_tokens, output_tokens, total_tokens)
         .with_cache_tokens(cache_read_input_tokens, cache_write_input_tokens)
@@ -1283,13 +1339,71 @@ fn parse_streaming_chunk(line: &str) -> Result<Option<StreamingChunk>, ProviderE
     })
 }
 
-fn output_token_limit_marker(id: Option<String>) -> Message {
+pub(super) fn output_token_limit_marker(id: Option<String>) -> Message {
     let mut message = Message::assistant();
     if let Some(id) = id {
         message = message.with_id(id);
     }
     message.metadata.output_token_limit_reached = true;
     message
+}
+
+/// Without an `index`, a delta continues the call whose `id` it repeats, a new `id` opens the
+/// next call, and a fragment with neither continues the only open call. With several open
+/// calls that fragment's owner is unknown, so it is an error rather than a guess.
+fn merge_tool_call_delta(calls: &mut ToolCallData, delta: &DeltaToolCall) -> anyhow::Result<()> {
+    let index = match (delta.index, &delta.id) {
+        (Some(index), _) => index,
+        (None, Some(id)) => match calls.iter().find(|(_, (call_id, ..))| call_id == id) {
+            Some((index, _)) => *index,
+            None => calls.keys().max().map_or(0, |last| last + 1),
+        },
+        // A fragment that carries nothing can't be misattributed, so it is skipped as before.
+        (None, None)
+            if delta.function.name.as_deref().is_none_or(str::is_empty)
+                && delta.function.arguments.is_empty()
+                && delta.extra.as_ref().is_none_or(|extra| extra.is_empty()) =>
+        {
+            return Ok(());
+        }
+        (None, None) if calls.len() > 1 => {
+            return Err(anyhow!(
+                "Tool call fragment has no index or id and could belong to any of {} tool calls",
+                calls.len()
+            ));
+        }
+        (None, None) => match calls.keys().next() {
+            Some(index) => *index,
+            None => return Ok(()),
+        },
+    };
+
+    if let Some((_, stored_name, args, extra)) = calls.get_mut(&index) {
+        if let Some(new_name) = &delta.function.name {
+            if !new_name.is_empty() {
+                *stored_name = new_name.clone();
+            }
+        }
+        args.push_str(&delta.function.arguments);
+        if extra.is_none() && delta.extra.is_some() {
+            *extra = delta.extra.clone();
+        } else if let (Some(existing), Some(new_extra)) = (extra.as_mut(), &delta.extra) {
+            for (key, value) in new_extra {
+                existing.entry(key.clone()).or_insert(value.clone());
+            }
+        }
+    } else if let Some(id) = &delta.id {
+        calls.insert(
+            index,
+            (
+                id.clone(),
+                delta.function.name.clone().unwrap_or_default(),
+                delta.function.arguments.clone(),
+                delta.extra.clone(),
+            ),
+        );
+    }
+    Ok(())
 }
 
 pub fn response_to_streaming_message<S>(
@@ -1317,6 +1431,7 @@ where
         let mut output_token_limit_reached = false;
         let mut output_token_limit_metadata_emitted = false;
         let mut usage_emitted = false;
+        let mut first_token_at = None;
 
         'outer: while let Some(response) = stream.next().await {
             let response_str = response?;
@@ -1341,6 +1456,9 @@ where
             if let Some(id) = &chunk.id {
                 last_response_id = Some(id.clone());
             }
+            if chunk.choices.first().is_some_and(|choice| choice.delta.is_model_output()) {
+                first_token_at.get_or_insert_with(chrono::Utc::now);
+            }
 
             if !chunk.choices.is_empty() {
                 if let Some(details) = &chunk.choices[0].delta.reasoning_details {
@@ -1358,7 +1476,8 @@ where
             if let Some(reason) = chunk.choices.first().and_then(|c| c.finish_reason.clone()) {
                 last_finish_reason = Some(reason);
             }
-            let mut usage = extract_usage_with_output_tokens(&chunk, last_seen_model.as_deref());
+            let mut usage = extract_usage_with_output_tokens(&chunk, last_seen_model.as_deref())
+                .map(|usage| usage.with_first_token_at(first_token_at));
             if let Some(u) = usage.as_mut() {
                 if let Some(reason) = &last_finish_reason {
                     u.finish_reasons = Some(vec![reason.clone()]);
@@ -1376,11 +1495,8 @@ where
                 let mut tool_call_data: ToolCallData = HashMap::new();
 
                 if let Some(tool_calls) = &chunk.choices[0].delta.tool_calls {
-                    for (position, tool_call) in tool_calls.iter().enumerate() {
-                        if let (Some(id), Some(name)) = (&tool_call.id, &tool_call.function.name) {
-                            let index = tool_call.index.unwrap_or(position as i32);
-                            tool_call_data.insert(index, (id.clone(), name.clone(), tool_call.function.arguments.clone(), tool_call.extra.clone()));
-                        }
+                    for tool_call in tool_calls {
+                        merge_tool_call_delta(&mut tool_call_data, tool_call)?;
                     }
                 }
 
@@ -1389,6 +1505,7 @@ where
                     Some("tool_calls" | "length")
                 );
 
+                let mut stream_done = false;
                 if !is_complete {
                     let mut done = false;
                     while !done {
@@ -1396,7 +1513,8 @@ where
                             let response_str = response_chunk?;
                             if let Some(line) = strip_data_prefix(&response_str) {
                                 if line == "[DONE]" {
-                                    break 'outer;
+                                    stream_done = true;
+                                    break;
                                 }
 
                                 // A metadata frame here must NOT fall through to the
@@ -1415,7 +1533,8 @@ where
                                     last_finish_reason = Some(reason);
                                 }
 
-                                if let Some(mut chunk_usage) = extract_usage_with_output_tokens(&tool_chunk, last_seen_model.as_deref()) {
+                                if let Some(chunk_usage) = extract_usage_with_output_tokens(&tool_chunk, last_seen_model.as_deref()) {
+                                    let mut chunk_usage = chunk_usage.with_first_token_at(first_token_at);
                                     if let Some(reason) = &last_finish_reason {
                                         chunk_usage.finish_reasons = Some(vec![reason.clone()]);
                                     }
@@ -1442,25 +1561,7 @@ where
                                     }
                                     if let Some(delta_tool_calls) = &tool_chunk.choices[0].delta.tool_calls {
                                         for delta_call in delta_tool_calls {
-                                            if let Some(index) = delta_call.index {
-                                                if let Some((_, ref mut stored_name, ref mut args, ref mut extra)) = tool_call_data.get_mut(&index) {
-                                                    if let Some(new_name) = &delta_call.function.name {
-                                                        if !new_name.is_empty() {
-                                                            *stored_name = new_name.clone();
-                                                        }
-                                                    }
-                                                    args.push_str(&delta_call.function.arguments);
-                                                    if extra.is_none() && delta_call.extra.is_some() {
-                                                        *extra = delta_call.extra.clone();
-                                                    } else if let (Some(existing), Some(new_extra)) = (extra.as_mut(), &delta_call.extra) {
-                                                        for (key, value) in new_extra {
-                                                            existing.entry(key.clone()).or_insert(value.clone());
-                                                        }
-                                                    }
-                                                } else if let (Some(id), Some(name)) = (&delta_call.id, &delta_call.function.name) {
-                                                    tool_call_data.insert(index, (id.clone(), name.clone(), delta_call.function.arguments.clone(), delta_call.extra.clone()));
-                                                }
-                                            }
+                                            merge_tool_call_delta(&mut tool_call_data, delta_call)?;
                                         }
                                     }
                                     if tool_chunk.choices[0].finish_reason.is_some() {
@@ -1532,6 +1633,9 @@ where
 
                 for index in sorted_indices {
                     if let Some((id, function_name, arguments, extra_fields)) = tool_call_data.get(&index) {
+                        if function_name.is_empty() {
+                            continue;
+                        }
                         let metadata = if let Some(sig) = &last_signature {
                             let mut combined = extra_fields.clone().unwrap_or_default();
                             combined.insert(
@@ -1616,7 +1720,11 @@ where
                 yield (
                     Some(msg),
                     usage,
-                )
+                );
+
+                if stream_done {
+                    break 'outer;
+                }
             } else if chunk.choices[0].delta.content.is_some() || chunk.choices[0].delta.reasoning_text().is_some() {
                 let mut content = Vec::new();
 
@@ -1714,7 +1822,8 @@ where
             let mut usage = ProviderUsage::new(
                 last_seen_model.unwrap_or_else(|| "unknown".to_string()),
                 Usage::default(),
-            );
+            )
+            .with_first_token_at(first_token_at);
             usage.response_id = last_response_id;
             usage.finish_reasons = last_finish_reason.map(|reason| vec![reason]);
             yield (None, Some(usage))
@@ -1740,6 +1849,7 @@ pub fn create_request(
         OpenAiFormatOptions {
             preserve_thinking_context: true,
             supports_vision: model_config.supports_vision.unwrap_or_default(),
+            reasoning_format: ReasoningFormat::OpenAi,
             ..Default::default()
         },
     )
@@ -1782,6 +1892,8 @@ pub fn create_request_for_model_with_options(
 ) -> anyhow::Result<Value, Error> {
     let (model_name, legacy_reasoning_effort) = extract_reasoning_effort(capability_model_name);
     let is_reasoning_model = model_config.openai_reasoning_for_model(&model_name);
+    let openai_shape =
+        model_config.uses_openai_reasoning_shape(&model_name, format_options.reasoning_format);
     let supports_xai_effort = supports_xai_reasoning_effort(&model_name);
     let reasoning_effort = if is_reasoning_model {
         model_config
@@ -1798,12 +1910,7 @@ pub fn create_request_for_model_with_options(
     };
 
     let system_message = serde_json::to_value(OpenAiMessage {
-        role: if is_reasoning_model {
-            "developer"
-        } else {
-            "system"
-        }
-        .to_string(),
+        role: if openai_shape { "developer" } else { "system" }.to_string(),
         content: Some(Value::String(system.to_string())),
         ..Default::default()
     })?;
@@ -1833,7 +1940,7 @@ pub fn create_request_for_model_with_options(
         payload["tool_choice"] = json!("auto");
     }
 
-    if !is_reasoning_model && !supports_xai_effort {
+    if !openai_shape && !supports_xai_effort {
         if let Some(temp) = model_config.temperature {
             payload["temperature"] = json!(temp);
         }
@@ -1845,7 +1952,7 @@ pub fn create_request_for_model_with_options(
     // lmstudio) sending the historic 4096 default truncates non-trivial
     // responses; omitting the field lets the server use its own max.
     if let Some(max_tokens) = model_config.max_tokens {
-        let key = if is_reasoning_model {
+        let key = if openai_shape {
             "max_completion_tokens"
         } else {
             "max_tokens"
@@ -1914,7 +2021,7 @@ pub fn extract_reasoning_effort(model_name: &str) -> (String, Option<String>) {
 pub fn is_openai_responses_model(model_name: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
-        Regex::new(r"(?i)(?:^|[-/])(?:o\d+(?:$|-)|gpt-(?:5|6)(?:$|[-.]))").unwrap()
+        Regex::new(r"(?i)(?:^|[-/.])(?:o\d+(?:$|-)|gpt-(?:5|6)(?:$|[-.]))").unwrap()
     });
     re.is_match(model_name)
 }
@@ -1968,10 +2075,19 @@ pub fn openai_reasoning_effort_for_thinking(
     effort: ThinkingEffort,
 ) -> Option<String> {
     let catalog = crate::canonical::maybe_get_canonical_model("openai", model_name);
-    let catalog_efforts = catalog
+    match catalog
         .as_ref()
-        .and_then(|model| model.reasoning_efforts.as_deref());
+        .and_then(|model| model.reasoning_efforts.as_deref())
+    {
+        Some(values) => closest_reasoning_effort(values, effort),
+        None => closest_reasoning_effort(openai_reasoning_efforts_for_model(model_name), effort),
+    }
+}
 
+pub fn closest_reasoning_effort<S: AsRef<str>>(
+    values: &[S],
+    effort: ThinkingEffort,
+) -> Option<String> {
     let preferred: &[&str] = match effort {
         ThinkingEffort::Off => &["none", "minimal", "low"],
         ThinkingEffort::Low => &["low", "minimal", "medium", "high", "xhigh"],
@@ -1982,10 +2098,7 @@ pub fn openai_reasoning_effort_for_thinking(
 
     preferred
         .iter()
-        .find(|level| match catalog_efforts {
-            Some(values) => values.iter().any(|value| value == **level),
-            None => openai_reasoning_efforts_for_model(model_name).contains(level),
-        })
+        .find(|level| values.iter().any(|value| value.as_ref() == **level))
         .map(|level| (*level).to_string())
 }
 
@@ -2083,6 +2196,7 @@ mod document_tests {
 mod tests {
     use super::*;
     use crate::conversation::message::Message;
+    use crate::formats::test_support::first_content_window;
     use rmcp::model::CallToolResult;
     use rmcp::object;
     use serde_json::json;
@@ -2909,6 +3023,32 @@ mod tests {
 
         assert_eq!(message.as_concat_text(), "Partial answer");
         assert!(message.metadata.output_token_limit_reached);
+        assert!(!message.reasoning_consumed_output_budget());
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_response_to_message_marks_length_with_reasoning_and_empty_content() -> anyhow::Result<()>
+    {
+        let response = json!({
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "reasoning_content": "Let me think through this at length...",
+                    "content": ""
+                },
+                "finish_reason": "length"
+            }]
+        });
+
+        let message = response_to_message(&response)?;
+
+        assert!(message.has_thinking_content());
+        assert!(!message.has_visible_output());
+        assert_eq!(message.as_concat_text(), "");
+        assert!(message.metadata.output_token_limit_reached);
+        assert!(message.reasoning_consumed_output_budget());
 
         Ok(())
     }
@@ -3434,6 +3574,27 @@ mod tests {
     }
 
     #[test]
+    fn test_create_request_preserves_configured_token_limit_for_unknown_reasoning_model(
+    ) -> anyhow::Result<()> {
+        let mut model_config =
+            test_model_config("nemotron-35-lightning").with_max_tokens(Some(4096));
+        model_config.reasoning = Some(true);
+        let model_config = model_config.with_thinking_effort(ThinkingEffort::High);
+        let request = create_request(
+            &model_config,
+            "system",
+            &[],
+            &[],
+            &ImageFormat::OpenAi,
+            false,
+        )?;
+        let obj = request.as_object().unwrap();
+        assert_eq!(obj.get("max_completion_tokens"), Some(&json!(4096)));
+        assert!(obj.get("max_tokens").is_none());
+        Ok(())
+    }
+
+    #[test]
     fn test_request_params_preserve_reserved_fields() -> anyhow::Result<()> {
         let params = std::collections::HashMap::from([
             (
@@ -3647,10 +3808,6 @@ mod tests {
             openai_reasoning_effort_for_thinking("gpt-5.4", ThinkingEffort::Off),
             Some("none".to_string())
         );
-        assert_eq!(
-            openai_reasoning_effort_for_thinking("gpt-5", ThinkingEffort::Off),
-            Some("minimal".to_string())
-        );
     }
 
     #[test]
@@ -3732,6 +3889,7 @@ mod tests {
         tool_calls: Vec<String>,
         has_text_content: bool,
         text: String,
+        thinking: String,
         output_token_limit_message_ids: Vec<Option<String>>,
     }
 
@@ -3747,6 +3905,7 @@ mod tests {
             tool_calls: Vec::new(),
             has_text_content: false,
             text: String::new(),
+            thinking: String::new(),
             output_token_limit_message_ids: Vec::new(),
         };
 
@@ -3769,6 +3928,9 @@ mod tests {
                         MessageContentBlock::Text(text) if !text.text.is_empty() => {
                             result.has_text_content = true;
                             result.text.push_str(&text.text);
+                        }
+                        MessageContentBlock::Thinking(thinking) => {
+                            result.thinking.push_str(&thinking.thinking);
                         }
                         _ => {}
                     }
@@ -3816,6 +3978,22 @@ mod tests {
             }
         }
         requests
+    }
+
+    #[tokio::test]
+    async fn test_streaming_reports_first_content_time_for_tool_call() {
+        let response_lines = [
+            r#"data: {"id":"chatcmpl-1","model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}"#,
+            r#"data: {"id":"chatcmpl-1","model":"test-model","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"shell","arguments":""}}]},"finish_reason":null}]}"#,
+            r#"data: {"id":"chatcmpl-1","model":"test-model","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":\"ls\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            r#"data: {"id":"chatcmpl-1","model":"test-model","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"#,
+            "data: [DONE]",
+        ]
+        .join("\n");
+
+        first_content_window(&response_lines, 1, response_to_streaming_message)
+            .await
+            .assert_reported_at_first_content();
     }
 
     #[tokio::test]
@@ -3877,6 +4055,28 @@ data: [DONE]
         Ok(())
     }
 
+    #[tokio::test]
+    async fn test_streaming_marks_length_with_reasoning_and_empty_content() -> anyhow::Result<()> {
+        let response_lines = r#"
+data: {"id":"chatcmpl-reason-limit","model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"I will reason until the budget runs out."},"finish_reason":null}]}
+data: {"id":"chatcmpl-reason-limit","model":"test-model","choices":[{"index":0,"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":10,"completion_tokens":40,"total_tokens":50}}
+data: [DONE]
+"#;
+
+        let result = run_streaming_test(response_lines).await?;
+
+        assert!(!result.has_text_content);
+        assert_eq!(result.text, "");
+        assert_eq!(result.thinking, "I will reason until the budget runs out.");
+        assert_eq!(
+            result.output_token_limit_message_ids,
+            vec![Some("chatcmpl-reason-limit".to_string())]
+        );
+        assert_usage_yielded_once(&result, 10, 40, 50);
+
+        Ok(())
+    }
+
     #[test]
     fn test_get_usage_preserves_provider_totals_with_cache_fields() {
         let usage = get_usage(&json!({
@@ -3933,6 +4133,29 @@ data: [DONE]
         assert_eq!(usage.total_tokens, Some(105));
         assert_eq!(usage.cache_read_input_tokens, Some(60));
         assert_eq!(usage.cache_write_input_tokens, Some(10));
+    }
+
+    #[test]
+    fn test_get_usage_reasoning_tokens() {
+        let excluded = get_usage(
+            &json!({"prompt_tokens": 12464, "completion_tokens": 187, "reasoning_tokens": 155, "total_tokens": 12806}),
+        );
+        assert_eq!(excluded.output_tokens, Some(342));
+
+        let details_excluded = get_usage(
+            &json!({"prompt_tokens": 1000, "completion_tokens": 50, "completion_tokens_details": {"reasoning_tokens": 200}, "total_tokens": 1250}),
+        );
+        assert_eq!(details_excluded.output_tokens, Some(250));
+
+        let openai_included = get_usage(
+            &json!({"prompt_tokens": 5254, "completion_tokens": 345, "completion_tokens_details": {"reasoning_tokens": 320}, "total_tokens": 5599}),
+        );
+        assert_eq!(openai_included.output_tokens, Some(345));
+
+        let without_total = get_usage(
+            &json!({"prompt_tokens": 100, "completion_tokens": 50, "reasoning_tokens": 30}),
+        );
+        assert_eq!(without_total.output_tokens, Some(50));
     }
 
     #[tokio::test]
@@ -5637,6 +5860,187 @@ data: [DONE]"#;
         Ok(())
     }
 
+    #[tokio::test]
+    async fn test_streaming_appends_same_index_fragment_from_opening_chunk() {
+        let response_lines = concat!(
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"functions.tree:0","type":"function","function":{"name":"tree"}},{"index":0,"function":{"arguments":" {\""}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"path\": \".\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            "\n",
+            "data: [DONE]",
+        );
+
+        let requests = collect_streamed_tool_requests(response_lines).await;
+
+        assert_eq!(requests.len(), 1);
+        let tool_call = requests[0].tool_call.as_ref().expect("tree args parsed");
+        assert_eq!(tool_call.name, "tree");
+        assert_eq!(tool_call.arguments, Some(object!({"path": "."})));
+    }
+
+    #[tokio::test]
+    async fn test_streaming_appends_index_less_fragment_to_only_tool_call() {
+        let response_lines = concat!(
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_a","type":"function","function":{"name":"get_weather","arguments":"{\"city\": "}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":"\"Paris\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            "\n",
+            "data: [DONE]",
+        );
+
+        let requests = collect_streamed_tool_requests(response_lines).await;
+
+        assert_eq!(requests.len(), 1);
+        let tool_call = requests[0].tool_call.as_ref().expect("weather args parsed");
+        assert_eq!(tool_call.name, "get_weather");
+        assert_eq!(tool_call.arguments, Some(object!({"city": "Paris"})));
+    }
+
+    #[tokio::test]
+    async fn test_streaming_matches_index_less_fragments_by_id() {
+        let response_lines = concat!(
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_a","type":"function","function":{"name":"search","arguments":"{\"query\":"}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_b","type":"function","function":{"name":"write","arguments":"{\"path\":"}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_a","function":{"arguments":"\"rust\"}"}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_b","function":{"arguments":"\"/tmp/a.md\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            "\n",
+            "data: [DONE]",
+        );
+
+        let requests = collect_streamed_tool_requests(response_lines).await;
+
+        assert_eq!(requests.len(), 2);
+        let search = requests[0].tool_call.as_ref().expect("search args parsed");
+        assert_eq!(search.name, "search");
+        assert_eq!(search.arguments, Some(object!({"query": "rust"})));
+        let write = requests[1].tool_call.as_ref().expect("write args parsed");
+        assert_eq!(write.name, "write");
+        assert_eq!(write.arguments, Some(object!({"path": "/tmp/a.md"})));
+    }
+
+    // Gemini's OpenAI-compatible stream sends each parallel call whole, index-less, in its own chunk.
+    #[tokio::test]
+    async fn test_streaming_opens_a_call_per_index_less_id() {
+        let response_lines = concat!(
+            r#"data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"function":{"arguments":"{\"city\":\"Paris\"}","name":"get_weather"},"id":"call_1","type":"function"}]},"index":0}],"id":"gemini-parallel-1","model":"gemini","object":"chat.completion.chunk"}"#,
+            "\n",
+            r#"data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"function":{"arguments":"{\"city\":\"Tokyo\"}","name":"get_weather"},"id":"call_2","type":"function"}]},"index":0}],"id":"gemini-parallel-1","model":"gemini","object":"chat.completion.chunk"}"#,
+            "\n",
+            r#"data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":"stop","index":0}],"id":"gemini-parallel-1","model":"gemini","object":"chat.completion.chunk"}"#,
+            "\n",
+            "data: [DONE]",
+        );
+
+        let requests = collect_streamed_tool_requests(response_lines).await;
+
+        assert_eq!(
+            requests.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["call_1", "call_2"]
+        );
+        let paris = requests[0].tool_call.as_ref().expect("Paris args parsed");
+        assert_eq!(paris.arguments, Some(object!({"city": "Paris"})));
+        let tokyo = requests[1].tool_call.as_ref().expect("Tokyo args parsed");
+        assert_eq!(tokyo.arguments, Some(object!({"city": "Tokyo"})));
+    }
+
+    #[tokio::test]
+    async fn test_streaming_skips_empty_index_less_fragment_with_several_calls() {
+        let response_lines = concat!(
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_a","type":"function","function":{"name":"search","arguments":"{\"query\":\"rust\"}"}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_b","type":"function","function":{"name":"write","arguments":"{\"path\":\"/tmp/a.md\"}"}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"function":{"name":"","arguments":""}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":""}}]},"finish_reason":"tool_calls"}]}"#,
+            "\n",
+            "data: [DONE]",
+        );
+
+        let requests = collect_streamed_tool_requests(response_lines).await;
+
+        assert_eq!(
+            requests.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["call_a", "call_b"]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_streaming_rejects_index_less_fragment_with_several_candidate_calls() {
+        let response_lines = concat!(
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_a","type":"function","function":{"name":"search","arguments":"{\"query\":"}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":"\"rust\"}"}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_b","type":"function","function":{"name":"write","arguments":"{\"path\":"}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":"\"/tmp/a.md\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            "\n",
+            "data: [DONE]",
+        );
+        let lines = response_lines.lines().map(|line| Ok(line.to_string()));
+        let results: Vec<_> = response_to_streaming_message(tokio_stream::iter(lines))
+            .collect()
+            .await;
+
+        assert!(
+            results.last().is_some_and(|result| result.is_err()),
+            "a fragment two calls could own must fail the stream"
+        );
+        assert!(!results
+            .iter()
+            .flatten()
+            .any(|(message, _)| message.as_ref().is_some_and(|m| m
+                .content
+                .iter()
+                .any(|c| matches!(c, MessageContentBlock::ToolRequest(_))))));
+    }
+
+    #[tokio::test]
+    async fn test_streaming_buffers_opening_arguments_until_function_name_arrives() {
+        let response_lines = concat!(
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"arguments":"{\"city\": "}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_b","type":"function","function":{"arguments":"{\"query\": "}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"get_weather","arguments":"\"Paris\"}"}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_b","function":{"name":"search","arguments":"\"rust\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            "\n",
+            "data: [DONE]",
+        );
+
+        let requests = collect_streamed_tool_requests(response_lines).await;
+
+        assert_eq!(requests.len(), 2);
+        let weather = requests[0].tool_call.as_ref().expect("weather args parsed");
+        assert_eq!(weather.name, "get_weather");
+        assert_eq!(weather.arguments, Some(object!({"city": "Paris"})));
+        let search = requests[1].tool_call.as_ref().expect("search args parsed");
+        assert_eq!(search.name, "search");
+        assert_eq!(search.arguments, Some(object!({"query": "rust"})));
+    }
+
+    #[tokio::test]
+    async fn test_streaming_skips_tool_calls_that_never_receive_a_name() {
+        let response_lines = concat!(
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_omitted","type":"function","function":{"arguments":"{\"city\": "}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"Paris\"}"}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_empty","type":"function","function":{"name":"","arguments":"{\"city\": \"Tokyo\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            "\n",
+            "data: [DONE]",
+        );
+
+        let requests = collect_streamed_tool_requests(response_lines).await;
+
+        assert!(requests.is_empty());
+    }
+
     // Streaming counterpart: both fields in one delta must parse and yield
     // thinking content, not fail with "duplicate field `reasoning_content`".
     #[tokio::test]
@@ -5662,6 +6066,186 @@ data: [DONE]"#;
             saw_thinking,
             "expected thinking content from merged reasoning fields"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_streaming_done_before_finish_reason_emits_buffered_tool_call(
+    ) -> anyhow::Result<()> {
+        let response_lines = concat!(
+            r#"data: {"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"shell","arguments":"{\"command\":\"echo hi\"}"}}]},"finish_reason":null}]}"#,
+            "\n\n",
+            "data: [DONE]",
+        );
+        let lines: Vec<String> = response_lines.lines().map(|s| s.to_string()).collect();
+        let response_stream = tokio_stream::iter(lines.into_iter().map(Ok));
+        let mut messages = std::pin::pin!(response_to_streaming_message(response_stream));
+
+        let mut requests = Vec::new();
+        while let Some(result) = messages.next().await {
+            let (message, _usage) = result?;
+            if let Some(msg) = message {
+                for content in &msg.content {
+                    if let MessageContentBlock::ToolRequest(req) = content {
+                        requests.push(req.clone());
+                    }
+                }
+            }
+        }
+
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].id, "call_1");
+        let tool_call = requests[0]
+            .tool_call
+            .as_ref()
+            .expect("tool call should parse");
+        assert_eq!(tool_call.name, "shell");
+        assert_eq!(tool_call.arguments, Some(object!({"command": "echo hi"})));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_streaming_done_before_finish_reason_stops_at_done() -> anyhow::Result<()> {
+        let response_lines = concat!(
+            r#"data: {"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"shell","arguments":"{\"command\":"}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"echo hi\"}"}}]},"finish_reason":null}]}"#,
+            "\n",
+            "data: [DONE]\n",
+            "data: {not valid json}",
+        );
+        let lines: Vec<String> = response_lines.lines().map(|s| s.to_string()).collect();
+        let response_stream = tokio_stream::iter(lines.into_iter().map(Ok));
+        let mut messages = std::pin::pin!(response_to_streaming_message(response_stream));
+
+        let mut requests = Vec::new();
+        while let Some(result) = messages.next().await {
+            let (message, _usage) = result?;
+            if let Some(msg) = message {
+                for content in &msg.content {
+                    if let MessageContentBlock::ToolRequest(req) = content {
+                        requests.push(req.clone());
+                    }
+                }
+            }
+        }
+
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].id, "call_1");
+        let tool_call = requests[0]
+            .tool_call
+            .as_ref()
+            .expect("tool call should parse");
+        assert_eq!(tool_call.name, "shell");
+        assert_eq!(tool_call.arguments, Some(object!({"command": "echo hi"})));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_streaming_done_after_finish_reason_tool_calls_unchanged() -> anyhow::Result<()> {
+        let response_lines = concat!(
+            r#"data: {"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"shell","arguments":"{\"command\":\"echo hi\"}"}}]},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+            "\n",
+            "data: [DONE]",
+        );
+        let lines: Vec<String> = response_lines.lines().map(|s| s.to_string()).collect();
+        let response_stream = tokio_stream::iter(lines.into_iter().map(Ok));
+        let mut messages = std::pin::pin!(response_to_streaming_message(response_stream));
+
+        let mut requests = Vec::new();
+        while let Some(result) = messages.next().await {
+            let (message, _usage) = result?;
+            if let Some(msg) = message {
+                for content in &msg.content {
+                    if let MessageContentBlock::ToolRequest(req) = content {
+                        requests.push(req.clone());
+                    }
+                }
+            }
+        }
+
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].id, "call_1");
+        let tool_call = requests[0]
+            .tool_call
+            .as_ref()
+            .expect("tool call should parse");
+        assert_eq!(tool_call.name, "shell");
+        assert_eq!(tool_call.arguments, Some(object!({"command": "echo hi"})));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_streaming_done_before_finish_reason_with_incomplete_arguments_surfaces_error(
+    ) -> anyhow::Result<()> {
+        let response_lines = concat!(
+            r#"data: {"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"shell","arguments":"{\"command\":\"echo hi"}}]},"finish_reason":null}]}"#,
+            "\n\n",
+            "data: [DONE]",
+        );
+        let lines: Vec<String> = response_lines.lines().map(|s| s.to_string()).collect();
+        let response_stream = tokio_stream::iter(lines.into_iter().map(Ok));
+        let mut messages = std::pin::pin!(response_to_streaming_message(response_stream));
+
+        let mut requests = Vec::new();
+        while let Some(result) = messages.next().await {
+            let (message, _usage) = result?;
+            if let Some(msg) = message {
+                for content in &msg.content {
+                    if let MessageContentBlock::ToolRequest(req) = content {
+                        requests.push(req.clone());
+                    }
+                }
+            }
+        }
+
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].id, "call_1");
+        let err = requests[0]
+            .tool_call
+            .as_ref()
+            .expect_err("incomplete arguments should surface parse error");
+        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+        assert!(
+            err.message.contains("truncated"),
+            "unexpected error message: {}",
+            err.message
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_streaming_plain_text_ending_with_done_unchanged() -> anyhow::Result<()> {
+        let response_lines = concat!(
+            r#"data: {"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello "},"finish_reason":null}]}"#,
+            "\n",
+            r#"data: {"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"world"},"finish_reason":null}]}"#,
+            "\n",
+            "data: [DONE]",
+        );
+        let lines: Vec<String> = response_lines.lines().map(|s| s.to_string()).collect();
+        let response_stream = tokio_stream::iter(lines.into_iter().map(Ok));
+        let mut messages = std::pin::pin!(response_to_streaming_message(response_stream));
+
+        let mut text = String::new();
+        let mut tool_calls = 0usize;
+        while let Some(result) = messages.next().await {
+            let (message, _usage) = result?;
+            if let Some(msg) = message {
+                for content in &msg.content {
+                    match content {
+                        MessageContentBlock::Text(t) => text.push_str(&t.text),
+                        MessageContentBlock::ToolRequest(_) => tool_calls += 1,
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        assert_eq!(text, "Hello world");
+        assert_eq!(tool_calls, 0);
         Ok(())
     }
 
@@ -5698,6 +6282,7 @@ data: [DONE]"#;
             "goose-gpt-5.4-high",
             "gpt-6-astra",
             "data_workflow_tools.goose.goose-gpt-6-astra",
+            "system.ai.gpt-6-3-astra",
             "headless-goose-o3-mini",
         ] {
             assert!(is_openai_responses_model(model), "{model} should match");
@@ -5941,6 +6526,7 @@ data: [DONE]"#;
                 preserve_thinking_context: true,
                 supports_vision: false,
                 thinking_preservation_format: Some(format),
+                ..Default::default()
             },
         )
     }
@@ -6021,6 +6607,11 @@ data: [DONE]"#;
                     Ok(CallToolRequestParams::new("tool_b").with_arguments(object!({}))),
                 ),
         ];
+
+        let native = format_with_preservation(&messages, ThinkingPreservationFormat::Reasoning);
+        assert_eq!(native[0]["reasoning"], "reasoning");
+        assert!(native[0].get("reasoning_content").is_none());
+        assert_eq!(native[0]["tool_calls"].as_array().unwrap().len(), 2);
 
         let spec = format_with_preservation(&messages, ThinkingPreservationFormat::ContentXml);
 

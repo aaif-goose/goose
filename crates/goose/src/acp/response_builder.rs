@@ -1,6 +1,7 @@
 use crate::agents::{ExtensionLoadResult, StateMachineServices};
 use crate::config::{Config, GooseMode};
 use crate::providers::inventory::{ProviderInventoryEntry, ProviderInventoryService};
+use crate::providers::maps_all_responses_efforts;
 use crate::session::session_manager::SessionUsageTotals;
 use crate::session::Session;
 use crate::slash_commands::types::{SlashCommandEntry, SlashCommandSource};
@@ -16,7 +17,9 @@ use serde::Serialize;
 use strum::{EnumMessage, VariantNames};
 
 use super::provider::resolve_effort_value;
-use super::server::{build_usage_updates, DEFAULT_PROVIDER_ID, DEFAULT_PROVIDER_LABEL};
+use super::server::{
+    build_usage_updates, DEFAULT_PROVIDER_ID, DEFAULT_PROVIDER_LABEL, UNSET_MODEL_ID,
+};
 
 pub(super) fn session_provider_selection(session: &Session) -> &str {
     session
@@ -100,8 +103,26 @@ pub(super) fn session_response_meta(
     meta
 }
 
-pub(super) fn build_session_info(session: Session) -> SessionInfo {
-    let meta = session_meta(&session);
+pub(super) fn active_run_meta(
+    active_run_id: Option<&str>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut goose = serde_json::Map::new();
+    goose.insert(
+        "activeRunId".to_string(),
+        active_run_id
+            .map(|run_id| serde_json::Value::String(run_id.to_string()))
+            .unwrap_or(serde_json::Value::Null),
+    );
+
+    let mut meta = serde_json::Map::new();
+    meta.insert("goose".to_string(), serde_json::Value::Object(goose));
+    meta
+}
+
+fn session_info_from_meta(
+    session: Session,
+    meta: serde_json::Map<String, serde_json::Value>,
+) -> SessionInfo {
     let mut info = SessionInfo::new(SessionId::new(session.id), session.working_dir)
         .updated_at(session.updated_at.to_rfc3339())
         .meta(meta);
@@ -109,6 +130,22 @@ pub(super) fn build_session_info(session: Session) -> SessionInfo {
         info = info.title(session.name);
     }
     info
+}
+
+pub(super) fn build_session_info(session: Session) -> SessionInfo {
+    let meta = session_meta(&session);
+    session_info_from_meta(session, meta)
+}
+
+/// Session info is the only payload that reports a session's active run; list
+/// and schedule snapshots omit the key instead of claiming a session is idle.
+pub(super) fn build_session_info_with_active_run(
+    session: Session,
+    active_run_id: Option<&str>,
+) -> SessionInfo {
+    let mut meta = session_meta(&session);
+    meta.extend(active_run_meta(active_run_id));
+    session_info_from_meta(session, meta)
 }
 
 /// A model and its label, used to build the "model" session config option.
@@ -135,6 +172,7 @@ pub(super) fn build_model_state(
     let mut available_models = inventory
         .models
         .iter()
+        .filter(|model| model.id != UNSET_MODEL_ID)
         .map(|model| ModelOption {
             id: model.id.clone(),
             name: model.name.clone(),
@@ -148,7 +186,11 @@ pub(super) fn build_model_state(
             0,
             ModelOption {
                 id: current_model.to_string(),
-                name: current_model.to_string(),
+                name: if current_model == UNSET_MODEL_ID {
+                    "Select a model".to_string()
+                } else {
+                    current_model.to_string()
+                },
             },
         );
     }
@@ -299,9 +341,7 @@ pub(super) fn build_config_options(
         .iter()
         .map(|m| SessionConfigSelectOption::new(m.id.clone(), m.name.clone()))
         .collect();
-    let (thinking_effort_options, current_thinking_effort) =
-        build_thinking_effort_choices(model_config, effort_support);
-    vec![
+    let mut options = vec![
         SessionConfigOption::select(
             "provider",
             "Provider",
@@ -322,6 +362,13 @@ pub(super) fn build_config_options(
             model_options,
         )
         .category(SessionConfigOptionCategory::Model),
+    ];
+    if model_state.current_model_id == UNSET_MODEL_ID {
+        return options;
+    }
+    let (thinking_effort_options, current_thinking_effort) =
+        build_thinking_effort_choices(provider_selection, model_config, effort_support);
+    options.push(
         SessionConfigOption::select(
             "thinking_effort",
             "Thinking effort",
@@ -330,15 +377,17 @@ pub(super) fn build_config_options(
         )
         .description("Controls reasoning effort for models that support extended thinking.")
         .category(SessionConfigOptionCategory::ThoughtLevel),
-    ]
+    );
+    options
 }
 
 /// A provider that manages its own reasoning decides the menu: it mirrors the
 /// agent's effort selector verbatim, or honestly offers nothing when the agent
 /// has no such knob for the current model. Only providers that leave effort to
-/// goose fall back to the model-name based values, which the ACP sentinel model
-/// name can never satisfy.
+/// goose fall back to the model's own effort levels (catalog or model name),
+/// which the ACP sentinel model name can never satisfy.
 fn build_thinking_effort_choices(
+    provider_name: &str,
     model_config: &ModelConfig,
     effort_support: &ThinkingEffortSupport,
 ) -> (Vec<SessionConfigSelectOption>, String) {
@@ -360,16 +409,17 @@ fn build_thinking_effort_choices(
                 off,
             )
         }
-        ThinkingEffortSupport::Unspecified => (
-            thinking_effort_values(model_config)
-                .iter()
+        ThinkingEffortSupport::Unspecified => {
+            let (levels, current) = model_effort_choices(provider_name, model_config);
+            let options = levels
+                .into_iter()
                 .map(|effort| {
                     let effort = effort.to_string();
                     SessionConfigSelectOption::new(effort.clone(), effort)
                 })
-                .collect(),
-            current_thinking_effort_value(model_config),
-        ),
+                .collect();
+            (options, current.to_string())
+        }
     }
 }
 
@@ -386,47 +436,51 @@ fn capability_thinking_effort_value(
         .unwrap_or_default()
 }
 
-fn thinking_effort_values(model_config: &ModelConfig) -> &'static [ThinkingEffort] {
-    if !model_config.is_reasoning_model() {
-        &[ThinkingEffort::Off]
-    } else if model_config.is_glm_5_3_reasoning_model() || model_config.is_kimi_k3_reasoning_model()
-    {
-        &[
-            ThinkingEffort::Low,
-            ThinkingEffort::High,
-            ThinkingEffort::Max,
-        ]
-    } else {
-        &[
+// Only providers that send every effort consult the catalog row, so the menu
+// never offers an effort the request would drop.
+fn model_effort_choices(
+    provider_name: &str,
+    model_config: &ModelConfig,
+) -> (Vec<ThinkingEffort>, ThinkingEffort) {
+    let maps_all = maps_all_responses_efforts(provider_name);
+    let reasoning = model_config
+        .reasoning
+        .or_else(|| {
+            if !maps_all {
+                return None;
+            }
+            oi_kit_providers::canonical::maybe_get_canonical_model(
+                &crate::providers::catalog_provider_id(provider_name),
+                &model_config.model_name,
+            )?
+            .reasoning
+        })
+        .unwrap_or_else(|| model_config.is_reasoning_model());
+    if !reasoning {
+        return (vec![ThinkingEffort::Off], ThinkingEffort::Off);
+    }
+    let configured = model_config
+        .thinking_effort()
+        .or_else(|| Config::global().get_goose_thinking_effort());
+    if !maps_all {
+        if let Some(levels) = model_config.thinking_effort_levels(provider_name) {
+            let current = model_config
+                .closest_thinking_effort(provider_name, configured)
+                .or(configured)
+                .unwrap_or(ThinkingEffort::Off);
+            return (levels, current);
+        }
+    }
+    (
+        vec![
             ThinkingEffort::Off,
             ThinkingEffort::Low,
             ThinkingEffort::Medium,
             ThinkingEffort::High,
             ThinkingEffort::Max,
-        ]
-    }
-}
-
-fn current_thinking_effort_value(model_config: &ModelConfig) -> String {
-    if !model_config.is_reasoning_model() {
-        return "off".to_string();
-    }
-
-    let configured = model_config
-        .thinking_effort()
-        .or_else(|| Config::global().get_goose_thinking_effort());
-    if model_config.is_glm_5_3_reasoning_model() || model_config.is_kimi_k3_reasoning_model() {
-        return match configured {
-            Some(ThinkingEffort::Off | ThinkingEffort::Low) => ThinkingEffort::Low,
-            Some(ThinkingEffort::Medium | ThinkingEffort::High) => ThinkingEffort::High,
-            Some(ThinkingEffort::Max) | None => ThinkingEffort::Max,
-        }
-        .to_string();
-    }
-
-    configured
-        .map(|effort| effort.to_string())
-        .unwrap_or_else(|| "off".to_string())
+        ],
+        configured.unwrap_or(ThinkingEffort::Off),
+    )
 }
 
 fn slash_command_meta(entry: &SlashCommandEntry) -> serde_json::Map<String, serde_json::Value> {
@@ -541,10 +595,11 @@ mod tests {
             provider_id: "mock".to_string(),
             provider_name: "Mock".to_string(),
             description: "Mock".to_string(),
-            default_model: "unused".to_string(),
+            suggested_model: None,
             configured: true,
             available: true,
             provider_type: crate::providers::base::ProviderType::Builtin,
+            featured: false,
             acp: false,
             visible_in_setup: true,
             deprecated: false,
@@ -842,6 +897,206 @@ mod tests {
                 SessionConfigSelectOption::new("high", "high"),
                 SessionConfigSelectOption::new("max", "max"),
             ])
+        );
+    }
+
+    #[test_case(Some(ThinkingEffort::Off) => "off".to_string() ; "off stays off")]
+    #[test_case(Some(ThinkingEffort::Max) => "max".to_string() ; "max stays max")]
+    #[test_case(Some(ThinkingEffort::Low) => "high".to_string() ; "low maps to the lowest level")]
+    fn test_build_config_options_offers_catalog_effort_levels_for_zai(
+        effort: Option<ThinkingEffort>,
+    ) -> String {
+        let _guard = env_lock::lock_env([("GOOSE_THINKING_EFFORT", None::<&str>)]);
+        let mode_state = build_mode_state(GooseMode::Auto).unwrap();
+        let model_state = model_selection("glm-5.2", &["glm-5.2"]);
+        let mut model_config = ModelConfig::new("glm-5.2").with_default_thinking_effort(effort);
+        model_config.reasoning = Some(true);
+        let options = build_config_options(
+            &mode_state,
+            &model_state,
+            &model_config,
+            "zai",
+            vec![SessionConfigSelectOption::new("zai", "zai")],
+            &ThinkingEffortSupport::Unspecified,
+        );
+        let option = options
+            .iter()
+            .find(|option| option.id.0.as_ref() == "thinking_effort")
+            .expect("thinking_effort option");
+        let SessionConfigKind::Select(select) = &option.kind else {
+            panic!("thinking_effort should be a select option");
+        };
+
+        assert_eq!(
+            select.options,
+            agent_client_protocol::schema::v1::SessionConfigSelectOptions::Ungrouped(vec![
+                SessionConfigSelectOption::new("off", "off"),
+                SessionConfigSelectOption::new("high", "high"),
+                SessionConfigSelectOption::new("max", "max"),
+            ])
+        );
+        select.current_value.0.to_string()
+    }
+
+    #[test]
+    fn test_build_config_options_resolves_reasoning_from_provider_catalog() {
+        const NEMOTRON: &str = "perplexity/nemotron-3.5-super-120b-a12b";
+        let _guard = env_lock::lock_env([("GOOSE_THINKING_EFFORT", Some("high"))]);
+        let model_config =
+            crate::model_config::model_config_from_user_config("perplexity", NEMOTRON).unwrap();
+
+        let options = build_config_options(
+            &build_mode_state(GooseMode::Auto).unwrap(),
+            &model_selection(NEMOTRON, &[NEMOTRON]),
+            &model_config,
+            "perplexity",
+            vec![SessionConfigSelectOption::new("perplexity", "perplexity")],
+            &ThinkingEffortSupport::Unspecified,
+        );
+        let option = options
+            .iter()
+            .find(|option| option.id.0.as_ref() == "thinking_effort")
+            .expect("thinking_effort option");
+        let SessionConfigKind::Select(select) = &option.kind else {
+            panic!("thinking_effort should be a select option");
+        };
+
+        assert_eq!(select.current_value.0.as_ref(), "high");
+        assert_eq!(
+            select.options,
+            agent_client_protocol::schema::v1::SessionConfigSelectOptions::Ungrouped(
+                ["off", "low", "medium", "high", "max"]
+                    .into_iter()
+                    .map(|effort| SessionConfigSelectOption::new(effort, effort))
+                    .collect()
+            )
+        );
+    }
+
+    #[test]
+    fn test_build_config_options_prefers_explicit_reasoning_over_provider_catalog() {
+        const NEMOTRON: &str = "perplexity/nemotron-3.5-super-120b-a12b";
+        let mut model_config =
+            ModelConfig::new(NEMOTRON).with_thinking_effort(ThinkingEffort::High);
+        model_config.reasoning = Some(false);
+
+        let options = build_config_options(
+            &build_mode_state(GooseMode::Auto).unwrap(),
+            &model_selection(NEMOTRON, &[NEMOTRON]),
+            &model_config,
+            "perplexity",
+            vec![SessionConfigSelectOption::new("perplexity", "perplexity")],
+            &ThinkingEffortSupport::Unspecified,
+        );
+        let option = options
+            .iter()
+            .find(|option| option.id.0.as_ref() == "thinking_effort")
+            .expect("thinking_effort option");
+        let SessionConfigKind::Select(select) = &option.kind else {
+            panic!("thinking_effort should be a select option");
+        };
+
+        assert_eq!(select.current_value.0.as_ref(), "off");
+        assert_eq!(
+            select.options,
+            agent_client_protocol::schema::v1::SessionConfigSelectOptions::Ungrouped(vec![
+                SessionConfigSelectOption::new("off", "off")
+            ])
+        );
+    }
+
+    #[test]
+    fn test_build_config_options_ignores_catalog_reasoning_the_provider_does_not_send() {
+        // Catalogued with reasoning only under fireworks-ai, and not inferable
+        // from the name.
+        const MODEL: &str = "accounts/fireworks/models/deepseek-v4p1-flash";
+        let temp_dir = tempfile::tempdir().unwrap();
+        let temp_root = temp_dir.path().display().to_string();
+        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(temp_root.as_str()))]);
+        let provider = crate::config::declarative_providers::create_custom_provider(
+            crate::config::declarative_providers::CreateCustomProviderParams {
+                engine: "openai".to_string(),
+                display_name: "Catalog Effort Self Test".to_string(),
+                api_url: "https://example.invalid".to_string(),
+                api_key: None,
+                models: vec![oi_kit_providers::base::ModelInfo::new(MODEL)],
+                supports_streaming: Some(false),
+                headers: None,
+                requires_auth: false,
+                catalog_provider_id: Some("fireworks-ai".to_string()),
+                base_path: None,
+                toolshim: false,
+                preserves_thinking: None,
+                auth: None,
+            },
+        )
+        .unwrap();
+
+        let options = build_config_options(
+            &build_mode_state(GooseMode::Auto).unwrap(),
+            &model_selection(MODEL, &[MODEL]),
+            &ModelConfig::new(MODEL).with_thinking_effort(ThinkingEffort::High),
+            &provider.name,
+            vec![SessionConfigSelectOption::new(
+                provider.name.clone(),
+                provider.name.clone(),
+            )],
+            &ThinkingEffortSupport::Unspecified,
+        );
+        let option = options
+            .iter()
+            .find(|option| option.id.0.as_ref() == "thinking_effort")
+            .expect("thinking_effort option");
+        let SessionConfigKind::Select(select) = &option.kind else {
+            panic!("thinking_effort should be a select option");
+        };
+
+        assert_eq!(select.current_value.0.as_ref(), "off");
+        assert_eq!(
+            select.options,
+            agent_client_protocol::schema::v1::SessionConfigSelectOptions::Ungrouped(vec![
+                SessionConfigSelectOption::new("off", "off")
+            ])
+        );
+    }
+
+    #[test_case("perplexity/kimi-k3", "off" ; "kimi k3 off")]
+    #[test_case("perplexity/kimi-k3", "medium" ; "kimi k3 medium")]
+    #[test_case("perplexity/glm-5.3", "off" ; "glm 5.3 off")]
+    #[test_case("perplexity/glm-5.3-flash", "medium" ; "glm 5.3 flash medium")]
+    fn test_build_config_options_offers_every_effort_the_provider_maps(
+        model_name: &str,
+        effort: &str,
+    ) {
+        let _guard = env_lock::lock_env([("GOOSE_THINKING_EFFORT", Some(effort))]);
+        let model_config =
+            crate::model_config::model_config_from_user_config("perplexity", model_name).unwrap();
+
+        let options = build_config_options(
+            &build_mode_state(GooseMode::Auto).unwrap(),
+            &model_selection(model_name, &[model_name]),
+            &model_config,
+            "perplexity",
+            vec![SessionConfigSelectOption::new("perplexity", "perplexity")],
+            &ThinkingEffortSupport::Unspecified,
+        );
+        let option = options
+            .iter()
+            .find(|option| option.id.0.as_ref() == "thinking_effort")
+            .expect("thinking_effort option");
+        let SessionConfigKind::Select(select) = &option.kind else {
+            panic!("thinking_effort should be a select option");
+        };
+
+        assert_eq!(select.current_value.0.as_ref(), effort);
+        assert_eq!(
+            select.options,
+            agent_client_protocol::schema::v1::SessionConfigSelectOptions::Ungrouped(
+                ["off", "low", "medium", "high", "max"]
+                    .into_iter()
+                    .map(|effort| SessionConfigSelectOption::new(effort, effort))
+                    .collect()
+            )
         );
     }
 

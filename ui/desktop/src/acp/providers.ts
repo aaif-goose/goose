@@ -4,8 +4,6 @@ import type {
   CustomProviderReadResponse_unstable,
   ProviderSecretDto,
   ProviderInventoryEntryDto,
-  ProviderTemplateCatalogEntryDto,
-  ProviderTemplateDto,
 } from '@aaif/goose-acp-client';
 import { methods } from '@agentclientprotocol/sdk/unstable';
 import type {
@@ -19,6 +17,7 @@ export type { CanonicalModelInfoDto, ProviderSecretDto };
 
 const INVENTORY_REFRESH_POLL_INTERVAL_MS = 100;
 const INVENTORY_REFRESH_TIMEOUT_MS = 30_000;
+const INITIAL_DISCOVERY_RETRY_MS = 60_000;
 
 function throwIfAborted(signal?: globalThis.AbortSignal) {
   if (signal?.aborted) throw new DOMException('The operation was aborted', 'AbortError');
@@ -50,12 +49,15 @@ function providerEntryToDetails(entry: ProviderInventoryEntryDto): ProviderDetai
     deprecated: entry.deprecated,
     replacement: entry.replacement ?? null,
     provider_type: entry.providerType as ProviderDetails['provider_type'],
+    featured: entry.featured,
     uses_acp: entry.acp ?? false,
+    models: entry.models,
     metadata: {
       name: entry.providerId,
       display_name: entry.providerName,
       description: entry.description,
-      default_model: entry.defaultModel,
+      configured_model: entry.configuredModel,
+      suggested_model: entry.suggestedModel,
       model_doc_link: '',
       config_keys: entry.configKeys.map((key) => ({
         name: key.name,
@@ -65,11 +67,6 @@ function providerEntryToDetails(entry: ProviderInventoryEntryDto): ProviderDetai
         oauth_flow: key.oauthFlow ?? false,
         device_code_flow: key.deviceCodeFlow ?? false,
         primary: key.primary ?? false,
-      })),
-      known_models: entry.models.map((model) => ({
-        name: model.id,
-        context_limit: model.contextLimit ?? undefined,
-        reasoning: model.reasoning ?? undefined,
       })),
       setup_steps: entry.setupSteps,
     },
@@ -111,11 +108,29 @@ export async function acpListSettingsProviderDetails(): Promise<ProviderDetails[
   return providers.filter((provider) => provider.visible_in_setup || provider.is_configured);
 }
 
-export async function acpGetProviderDetails(providerId: string): Promise<ProviderDetails> {
+export async function acpGetProviderDetails(
+  providerId: string,
+  { discoverModels = false }: { discoverModels?: boolean } = {}
+): Promise<ProviderDetails> {
   const client = await getAcpClient();
   const { entries } = await client.goose.providersList_unstable({ providerIds: [providerId] });
   const entry = entries.find((candidate) => candidate.providerId === providerId);
   if (!entry) throw new Error(`Unknown provider: ${providerId}`);
+  const discoveryDue =
+    !entry.lastUpdatedAt &&
+    (!entry.lastRefreshAttemptAt ||
+      Date.now() - Date.parse(entry.lastRefreshAttemptAt) >= INITIAL_DISCOVERY_RETRY_MS);
+  if (
+    discoverModels &&
+    entry.configured &&
+    entry.supportsRefresh &&
+    (entry.refreshing || discoveryDue)
+  ) {
+    if (!entry.refreshing) {
+      await client.goose.providersInventoryRefresh_unstable({ providerIds: [providerId] });
+    }
+    return waitForProviderInventoryRefresh(client, providerId, true);
+  }
   return providerEntryToDetails(entry);
 }
 
@@ -202,18 +217,29 @@ export async function acpListProviderModels(providerId: string) {
   return entries.find((e) => e.providerId === providerId)?.models ?? [];
 }
 
-export async function acpListProviderCatalogEntries(
-  format?: string
-): Promise<ProviderTemplateCatalogEntryDto[]> {
+export async function acpListCatalogProviderDetails(): Promise<ProviderDetails[]> {
   const client = await getAcpClient();
-  const { providers } = await client.goose.providersCatalogList_unstable(format ? { format } : {});
-  return providers;
-}
-
-export async function acpGetProviderTemplate(providerId: string): Promise<ProviderTemplateDto> {
-  const client = await getAcpClient();
-  const { template } = await client.goose.providersCatalogTemplate_unstable({ providerId });
-  return template;
+  const { providers } = await client.goose.providersCatalogList_unstable({});
+  return providers.map((entry) => {
+    const name = `catalog_${entry.providerId}`;
+    return {
+      name,
+      is_configured: false,
+      is_available: false,
+      visible_in_setup: true,
+      deprecated: false,
+      provider_type: 'Catalog',
+      featured: false,
+      uses_acp: false,
+      metadata: {
+        name,
+        display_name: entry.name,
+        description: new URL(entry.apiUrl).host,
+        model_doc_link: entry.docUrl,
+        config_keys: [],
+      },
+    };
+  });
 }
 
 export async function acpGetCustomProvider(
@@ -376,7 +402,8 @@ function extractAppliedSessionProviderModel(configOptions: unknown): AppliedSess
     if (id === 'provider') {
       applied.providerId = currentValue;
     } else {
-      applied.modelId = currentValue;
+      // An empty display value suppresses fallback to the global model while pending.
+      applied.modelId = currentValue === 'unset' ? '' : currentValue;
     }
   }
 
@@ -405,7 +432,8 @@ export async function acpSetSessionProviderModel(
   sessionId: string,
   providerId: string,
   modelId?: string | null,
-  thinkingEffort?: ThinkingEffort | null
+  thinkingEffort?: ThinkingEffort | null,
+  onPartialChange?: (applied: AppliedSessionProviderModel) => void
 ): Promise<AppliedSessionProviderModel> {
   const client = await getAcpClient();
   let response = await client.connection.agent.request(methods.agent.session.setConfigOption, {
@@ -413,19 +441,25 @@ export async function acpSetSessionProviderModel(
     configId: 'provider',
     value: providerId,
   });
-  if (modelId) {
-    response = await client.connection.agent.request(methods.agent.session.setConfigOption, {
-      sessionId,
-      configId: 'model',
-      value: modelId,
-    });
-  }
-  if (thinkingEffort != null) {
-    response = await client.connection.agent.request(methods.agent.session.setConfigOption, {
-      sessionId,
-      configId: 'thinking_effort',
-      value: thinkingEffort,
-    });
+  try {
+    if (modelId) {
+      response = await client.connection.agent.request(methods.agent.session.setConfigOption, {
+        sessionId,
+        configId: 'model',
+        value: modelId,
+      });
+    }
+    if (thinkingEffort != null) {
+      response = await client.connection.agent.request(methods.agent.session.setConfigOption, {
+        sessionId,
+        configId: 'thinking_effort',
+        value: thinkingEffort,
+      });
+    }
+  } catch (error) {
+    // Earlier requests have already taken effect, even though the switch failed.
+    onPartialChange?.(extractAppliedSessionProviderModel(response.configOptions));
+    throw error;
   }
 
   return extractAppliedSessionProviderModel(response.configOptions);
