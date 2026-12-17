@@ -121,10 +121,6 @@ pub fn parse_openai_base_url(raw_url: &str) -> Result<OpenAiBaseUrlParts> {
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OpenAiCompatibility {
-    /// Use Chat Completions with system messages even for OpenAI reasoning models.
-    pub standard_chat: bool,
-    /// The endpoint rejects `max_completion_tokens` and expects `max_tokens`.
-    pub use_max_tokens: bool,
     /// Streaming tool calls require an explicit `tool_stream` flag.
     pub tool_stream: bool,
     /// Send `thinking: {"type": "disabled"}` when the model has no `none` effort.
@@ -621,10 +617,6 @@ impl OpenAiProvider {
         normalized.ends_with("responses") || normalized.contains("/responses")
     }
 
-    fn is_responses_model(model_name: &str) -> bool {
-        is_openai_responses_model(model_name)
-    }
-
     fn should_use_responses_api(model_name: &str, base_path: &str) -> bool {
         let normalized_base_path = Self::normalize_base_path(base_path);
         // Only the standard "v1/chat/completions" is treated as a default
@@ -643,7 +635,7 @@ impl OpenAiProvider {
             }
         }
 
-        Self::is_responses_model(model_name)
+        is_openai_responses_model(model_name)
     }
 
     fn declared_model(&self, model_name: &str) -> Option<&ModelInfo> {
@@ -679,41 +671,12 @@ impl OpenAiProvider {
             if self.compat.tool_stream && obj.get("stream") == Some(&json!(true)) {
                 obj.entry("tool_stream").or_insert(json!(true));
             }
-
-            if self.compat.use_max_tokens {
-                if let Some(value) = obj.remove("max_completion_tokens") {
-                    obj.entry("max_tokens").or_insert(value);
-                }
-            }
-
-            if self.compat.standard_chat {
-                let model_name = obj.get("model").and_then(|model| model.as_str());
-                if !model_name.is_some_and(Self::is_responses_model) {
-                    obj.remove("reasoning_effort");
-                }
-
-                if let Some(messages) = obj.get_mut("messages").and_then(|m| m.as_array_mut()) {
-                    for message in messages {
-                        if message
-                            .get("role")
-                            .and_then(|role| role.as_str())
-                            .is_some_and(|role| role == "developer")
-                        {
-                            message["role"] = serde_json::Value::String("system".to_string());
-                        }
-                    }
-                }
-            }
         }
 
         payload
     }
 
     fn should_use_responses_api_for_provider(&self, model_name: &str) -> bool {
-        if self.compat.standard_chat {
-            return false;
-        }
-
         if self
             .name
             .starts_with(crate::declarative::CATALOG_PROVIDER_PREFIX)
@@ -1371,142 +1334,44 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_legacy_chat_endpoints_remap_max_completion_tokens() {
-        for (name, key) in [
-            ("mistral", "max_tokens"),
-            ("groq", "max_completion_tokens"),
-            ("cerebras", "max_completion_tokens"),
+    #[tokio::test]
+    async fn compatible_endpoints_use_the_token_limit_for_the_selected_route() {
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let chat = ("/v1/chat/completions", "max_tokens");
+        let responses = ("/v1/responses", "max_output_tokens");
+        for (name, model, (route, key)) in [
+            ("custom_deepseek", "deepseek-flash", chat),
+            ("mistral", "mistral-medium-latest", chat),
+            ("lmstudio", "local-model", chat),
+            ("ovhcloud", "gpt-oss-120b", chat),
+            ("nearai", "Qwen/Qwen3.8-27B", chat),
+            ("nearai", "openai/gpt-5.5", responses),
+            ("pleumrouter", "gpt-5.5", responses),
         ] {
-            let result = bundled_provider(name).sanitize_request_for_compat(
-                json!({"max_completion_tokens": 16384}),
-                &ModelConfig::new("model"),
-            );
-            assert_eq!(result, json!({(key): 16384}), "{name}");
-        }
-    }
-
-    #[test]
-    fn sanitize_preserves_existing_max_tokens_for_compat_provider() {
-        let provider = bundled_provider("mistral");
-        let payload = json!({
-            "model": "mistral-medium-latest",
-            "messages": [],
-            "max_tokens": 4096,
-            "max_completion_tokens": 16384
-        });
-
-        let result = provider
-            .sanitize_request_for_compat(payload, &ModelConfig::new("mistral-medium-latest"));
-        let obj = result.as_object().unwrap();
-
-        assert!(!obj.contains_key("max_completion_tokens"));
-        assert_eq!(obj.get("max_tokens").unwrap(), &json!(4096));
-    }
-
-    #[test]
-    fn sanitize_noop_for_native_openai_provider() {
-        let provider = make_provider("openai");
-        let payload = json!({
-            "model": "o3",
-            "messages": [],
-            "max_completion_tokens": 16384
-        });
-
-        let result = provider.sanitize_request_for_compat(payload, &ModelConfig::new("o3"));
-        let obj = result.as_object().unwrap();
-
-        assert!(obj.contains_key("max_completion_tokens"));
-        assert!(!obj.contains_key("max_tokens"));
-    }
-
-    #[test]
-    fn sanitize_noop_for_unknown_provider() {
-        let provider = make_provider("some_future_provider");
-        let payload = json!({
-            "model": "future-model",
-            "messages": [],
-            "max_completion_tokens": 16384
-        });
-
-        let result =
-            provider.sanitize_request_for_compat(payload, &ModelConfig::new("future-model"));
-        let obj = result.as_object().unwrap();
-
-        assert!(obj.contains_key("max_completion_tokens"));
-        assert!(!obj.contains_key("max_tokens"));
-    }
-
-    #[test]
-    fn sanitize_no_token_params() {
-        let provider = bundled_provider("groq");
-        let payload = json!({
-            "model": "llama-3.3-70b-versatile",
-            "messages": []
-        });
-
-        let result = provider.sanitize_request_for_compat(
-            payload.clone(),
-            &ModelConfig::new("llama-3.3-70b-versatile"),
-        );
-        assert_eq!(result, payload);
-    }
-
-    #[test]
-    fn sanitize_nearai_reasoning_chat_params() {
-        let provider = bundled_provider("nearai");
-        let payload = json!({
-            "model": "Qwen/Qwen3.6-35B-A3B-FP8",
-            "messages": [
-                {
-                    "role": "developer",
-                    "content": "system instructions"
-                },
-                {
-                    "role": "user",
-                    "content": "hello"
-                }
-            ],
-            "reasoning_effort": "medium",
-            "max_completion_tokens": 16384
-        });
-
-        let result = provider
-            .sanitize_request_for_compat(payload, &ModelConfig::new("Qwen/Qwen3.6-35B-A3B-FP8"));
-        let obj = result.as_object().unwrap();
-
-        assert!(!obj.contains_key("reasoning_effort"));
-        assert!(!obj.contains_key("max_completion_tokens"));
-        assert_eq!(obj.get("max_tokens").unwrap(), &json!(16384));
-        assert_eq!(obj["messages"][0]["role"], "system");
-        assert_eq!(obj["messages"][1]["role"], "user");
-    }
-
-    #[test]
-    fn sanitize_nearai_preserves_openai_reasoning_effort() {
-        let provider = bundled_provider("nearai");
-        let payload = json!({
-            "model": "openai/gpt-5",
-            "messages": [],
-            "reasoning_effort": "medium",
-            "max_completion_tokens": 16384
-        });
-
-        let result =
-            provider.sanitize_request_for_compat(payload, &ModelConfig::new("openai/gpt-5"));
-        let obj = result.as_object().unwrap();
-
-        assert_eq!(obj.get("reasoning_effort"), Some(&json!("medium")));
-        assert!(!obj.contains_key("max_completion_tokens"));
-        assert_eq!(obj.get("max_tokens").unwrap(), &json!(16384));
-    }
-
-    #[test]
-    fn standard_chat_gateways_keep_openai_reasoning_models_on_chat_completions() {
-        for name in ["nearai", "pleumrouter"] {
-            let provider = bundled_provider(name);
-            assert!(!provider.should_use_responses_api_for_provider("openai/gpt-5"));
-            assert!(!provider.should_use_responses_api_for_provider("openai/o3"));
+            let mut provider = bundled_provider(name);
+            provider.api_client =
+                ApiClient::new_with_tls(server.uri(), AuthMethod::NoAuth, None).unwrap();
+            let config = ModelConfig::new(model).with_max_tokens(Some(16384));
+            let _ = provider
+                .stream(
+                    &config,
+                    "system",
+                    &[Message::user().with_text("hello")],
+                    &[],
+                )
+                .await;
+            let requests = server.received_requests().await.unwrap();
+            let request = requests.last().unwrap();
+            assert_eq!(request.url.path(), route, "{name}");
+            let payload: serde_json::Value = request.body_json().unwrap();
+            assert_eq!(payload["model"], model, "{name}");
+            assert_eq!(payload[key], 16384, "{name}");
+            assert!(payload.get("max_completion_tokens").is_none(), "{name}");
         }
     }
 

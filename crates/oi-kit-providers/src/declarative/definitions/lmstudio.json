@@ -1,7 +1,6 @@
 {
   "name": "lmstudio",
   "engine": "openai",
-  "openai_compat": { "use_max_tokens": true },
   "display_name": "LM Studio",
   "description": "Run local models with LM Studio",
   "api_key_env": "LMSTUDIO_API_KEY",

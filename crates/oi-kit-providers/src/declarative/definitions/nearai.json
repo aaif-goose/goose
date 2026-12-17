@@ -1,7 +1,6 @@
 {
   "name": "nearai",
   "engine": "openai",
-  "openai_compat": { "standard_chat": true, "use_max_tokens": true },
   "display_name": "NEAR AI Cloud",
   "description": "TEE-backed private inference through NEAR AI Cloud's OpenAI-compatible API.",
   "api_key_env": "NEARAI_API_KEY",

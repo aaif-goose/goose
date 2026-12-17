@@ -1,11 +1,10 @@
 {
   "name": "pleumrouter",
   "engine": "openai",
-  "openai_compat": { "standard_chat": true },
   "display_name": "PleumRouter",
   "description": "Korea-region OpenAI-compatible multi-provider LLM gateway — one key for OpenAI, Anthropic, Google, and more.",
   "api_key_env": "PLEUMROUTER_API_KEY",
-  "base_url": "https://router.pleum.ai/v1",
+  "base_url": "https://apirouter.pleum.ai/v1",
   "catalog_provider_id": "pleumrouter",
   "headers": {
     "http-referer": "https://goose-docs.ai",

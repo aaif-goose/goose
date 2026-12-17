@@ -2,7 +2,6 @@
   "name": "mistral",
   "catalog_provider_id": "mistralai",
   "engine": "openai",
-  "openai_compat": { "use_max_tokens": true },
   "display_name": "Mistral AI",
   "description": "Frontier models from Mistral AI",
   "api_key_env": "MISTRAL_API_KEY",
