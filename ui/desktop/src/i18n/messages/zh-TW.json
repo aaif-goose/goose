@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose 已完成工作。"
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "每則訊息最多可附加 {limit} 張圖片"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "無法取得這些檔案的本機路徑"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "聽寫錯誤"
   },
@@ -1004,6 +1010,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "端點 URL 為必填"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "連線成功（MCP {version}）"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "複製錯誤訊息"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "連線失敗"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose 無法完成連線測試。"
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "需要登入"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "測試連線"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "正在測試連線…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "說明"
   },
@@ -1135,6 +1162,9 @@
   },
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "尚未儲存的變更"
+  },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "使用預設逾時時間"
   },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "逾時"
@@ -1421,14 +1451,14 @@
   "imagePreview.altText": {
     "defaultMessage": "goose 圖片"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "按一下以收合"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "按一下以展開"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "無法載入圖片"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "圖片檢視器"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "取消"

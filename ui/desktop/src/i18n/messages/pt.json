@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "O Goose concluiu a tarefa."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "Máximo de {limit} imagens por mensagem"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "Não foi possível obter o caminho local destes arquivos"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Erro de ditado"
   },
@@ -1004,6 +1010,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "A URL do endpoint é obrigatória"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Conexão bem-sucedida (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Copiar erro"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Falha na conexão"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "O Goose não conseguiu concluir o teste de conexão."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "É necessário fazer login"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Testar conexão"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Testando a conexão…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Descrição"
   },
@@ -1135,6 +1162,9 @@
   },
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Alterações não salvas"
+  },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Usar o tempo limite padrão"
   },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Tempo limite"
@@ -1421,14 +1451,14 @@
   "imagePreview.altText": {
     "defaultMessage": "imagem do goose"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "Clique para recolher"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "Clique para expandir"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "Não foi possível carregar a imagem"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "Visualizador de imagens"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "Cancelar"

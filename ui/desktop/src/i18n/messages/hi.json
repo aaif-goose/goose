@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose ने कार्य पूरा किया।"
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "हर संदेश में अधिकतम {limit} छवियाँ"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "इन फ़ाइलों का स्थानीय पथ नहीं मिल सका"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "श्रुतलेख त्रुटि"
   },
@@ -1004,6 +1010,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "समापन बिंदु URL आवश्यक है"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "कनेक्शन सफल (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "त्रुटि कॉपी करें"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "कनेक्शन विफल"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose कनेक्शन की जाँच पूरी नहीं कर सका।"
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "साइन इन करना ज़रूरी है"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "कनेक्शन की जाँच करें"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "कनेक्शन की जाँच हो रही है…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "विवरण"
   },
@@ -1135,6 +1162,9 @@
   },
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "सहेजे न गए परिवर्तन"
+  },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "डिफ़ॉल्ट टाइमआउट का उपयोग करें"
   },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "समयबाह्य"
@@ -1421,14 +1451,14 @@
   "imagePreview.altText": {
     "defaultMessage": "goose छवि"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "संक्षिप्त करने के लिए क्लिक करें"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "विस्तार करने के लिए क्लिक करें"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "छवि लोड करने में असमर्थ"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "छवि व्यूअर"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "रद्द करें"

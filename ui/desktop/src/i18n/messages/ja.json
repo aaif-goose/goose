@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Gooseがタスクを完了しました。"
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "メッセージごとに最大 {limit} 枚の画像を添付できます"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "これらのファイルのローカルパスを取得できませんでした"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "音声入力エラー"
   },
@@ -1004,6 +1010,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "エンドポイントURLは必須です"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "接続に成功しました（MCP {version}）"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "エラーをコピー"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "接続に失敗しました"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose は接続テストを完了できませんでした。"
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "サインインが必要です"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "接続をテスト"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "接続をテスト中…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "説明"
   },
@@ -1135,6 +1162,9 @@
   },
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "未保存の変更"
+  },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "デフォルトのタイムアウトを使用"
   },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "タイムアウト"
@@ -1421,14 +1451,14 @@
   "imagePreview.altText": {
     "defaultMessage": "goose画像"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "クリックして折りたたむ"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "クリックして展開"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "画像を読み込めません"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "画像ビューア"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "キャンセル"

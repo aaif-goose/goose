@@ -33,9 +33,9 @@ pub fn name_to_key(name: &str) -> String {
 #[derive(Error, Debug)]
 #[error("MCP stdio handshake failed ({source}), stderr = {stderr}")]
 pub struct ProcessExit {
-    stderr: String,
+    pub(crate) stderr: String,
     #[source]
-    source: Box<ClientInitializeError>,
+    pub(crate) source: Box<ClientInitializeError>,
 }
 
 impl ProcessExit {

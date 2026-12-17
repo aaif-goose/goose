@@ -53,15 +53,6 @@ fn insert_thought_signature(part: &mut Map<String, Value>, signature: &str) {
     part.insert(THOUGHT_SIGNATURE_KEY.to_string(), json!(signature));
 }
 
-fn maybe_insert_signature_from_metadata(
-    part: &mut Map<String, Value>,
-    metadata: &Option<ProviderMetadata>,
-) {
-    if let Some(signature) = get_thought_signature(metadata) {
-        insert_thought_signature(part, signature);
-    }
-}
-
 fn build_function_response_part(
     id: &str,
     name: &str,
@@ -220,11 +211,8 @@ pub fn format_messages(messages: &[Message], nested_function_response_media: boo
                                 .get(response.id.as_str())
                                 .map(String::as_str)
                                 .unwrap_or(response.id.as_str());
-                            let mut part =
+                            let part =
                                 build_function_response_part(&response.id, name, text, media);
-                            if include_signature {
-                                maybe_insert_signature_from_metadata(&mut part, &response.metadata);
-                            }
                             parts.push(json!(part));
                         }
                         Err(e) => {
@@ -232,15 +220,12 @@ pub fn format_messages(messages: &[Message], nested_function_response_media: boo
                                 .get(response.id.as_str())
                                 .map(String::as_str)
                                 .unwrap_or(response.id.as_str());
-                            let mut part = build_function_response_part(
+                            let part = build_function_response_part(
                                 &response.id,
                                 name,
                                 format!("Error: {}", format_tool_result_error(e)),
                                 Vec::new(),
                             );
-                            if include_signature {
-                                maybe_insert_signature_from_metadata(&mut part, &response.metadata);
-                            }
                             parts.push(json!(part));
                         }
                     },
@@ -340,6 +325,8 @@ fn process_response_part(
         );
         None
     } else if let Some(function_call) = part.get("functionCall") {
+        // Gemini signs only the first functionCall of a parallel batch.
+        let thought_signature = last_signature.take();
         let id = function_call
             .get("id")
             .and_then(Value::as_str)
@@ -366,8 +353,7 @@ fn process_response_part(
             let arguments = function_call
                 .get("args")
                 .map(|params| object(params.clone()));
-            let effective_signature = signature.or(last_signature.as_deref());
-            let metadata = effective_signature.map(metadata_with_signature);
+            let metadata = thought_signature.as_deref().map(metadata_with_signature);
 
             Some(MessageContentBlock::tool_request_with_metadata(
                 id,
@@ -1494,11 +1480,7 @@ mod tests {
             .as_tool_request()
             .expect("Third part should be ToolRequest");
         assert_eq!(get_thought_signature(&req1.metadata), Some(SIG));
-        assert_eq!(
-            get_thought_signature(&req2.metadata),
-            Some(SIG),
-            "Should inherit"
-        );
+        assert_eq!(get_thought_signature(&req2.metadata), None);
 
         let mut tool_response = Message::user();
         tool_response.add_tool_response_with_metadata(
@@ -1512,7 +1494,8 @@ mod tests {
             false,
         );
         assert_eq!(google_out[1]["parts"][0]["thoughtSignature"], SIG);
-        assert_eq!(google_out[2]["parts"][0]["thoughtSignature"], SIG);
+        assert!(google_out[1]["parts"][1].get("thoughtSignature").is_none());
+        assert!(google_out[2]["parts"][0].get("thoughtSignature").is_none());
 
         let second_assistant = response_to_message(google_response(vec![json!({
             "functionCall": {"name": "echo", "args": {}},
@@ -1524,7 +1507,9 @@ mod tests {
             false,
         );
         assert_eq!(google_multi[1]["parts"][0]["thoughtSignature"], SIG);
-        assert_eq!(google_multi[2]["parts"][0]["thoughtSignature"], SIG);
+        assert!(google_multi[2]["parts"][0]
+            .get("thoughtSignature")
+            .is_none());
         assert_eq!(google_multi[3]["parts"][0]["thoughtSignature"], "sig_456");
 
         let final_response_with_sig =
@@ -1540,6 +1525,44 @@ mod tests {
         assert!(
             final_native_no_sig.content[0].as_text().is_some(),
             "Text without signature is regular text"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_streaming_signature_from_thought_goes_only_to_first_function_call() {
+        use futures::StreamExt;
+
+        let raw = concat!(
+            r#"data: {"candidates": [{"content": {"role": "model", "#,
+            r#""parts": [{"text": "plan", "thought": true, "thoughtSignature": "sig_stream"}]}}]}"#,
+            "\n",
+            r#"data: {"candidates": [{"content": {"role": "model", "#,
+            r#""parts": [{"functionCall": {"name": "first", "args": {}}}, "#,
+            r#"{"functionCall": {"name": "second", "args": {}}}]}}]}"#
+        );
+        let lines: Vec<Result<String, anyhow::Error>> =
+            raw.lines().map(|l| Ok(l.to_string())).collect();
+        let stream = Box::pin(futures::stream::iter(lines));
+        let mut message_stream = std::pin::pin!(response_to_streaming_message(stream));
+
+        let mut signatures = Vec::new();
+        while let Some(result) = message_stream.next().await {
+            let (message, _usage) = result.unwrap();
+            for content in message.iter().flat_map(|m| m.content.iter()) {
+                if let MessageContentBlock::ToolRequest(req) = content {
+                    let name = req.tool_call.as_ref().unwrap().name.to_string();
+                    let signature = get_thought_signature(&req.metadata).map(str::to_string);
+                    signatures.push((name, signature));
+                }
+            }
+        }
+
+        assert_eq!(
+            signatures,
+            vec![
+                ("first".to_string(), Some("sig_stream".to_string())),
+                ("second".to_string(), None),
+            ]
         );
     }
 
