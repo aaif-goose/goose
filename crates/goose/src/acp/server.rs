@@ -3,7 +3,7 @@ use crate::acp::custom_requests::*;
 pub(super) use crate::acp::response_builder::{
     active_run_meta, agent_thinking_effort_support, build_config_options, build_mode_state,
     build_model_state, build_provider_options, build_session_info,
-    build_session_info_with_active_run, build_session_setup_config,
+    build_session_info_with_active_run, build_session_setup_config, insert_confinement,
     send_session_setup_notifications, session_meta, session_provider_selection,
     session_response_meta, should_refresh_inventory_for_session_init,
 };
@@ -12,6 +12,7 @@ use crate::acp::PermissionDecision;
 use crate::agents::extension::{Envs, PLATFORM_EXTENSIONS};
 use crate::agents::extension_config::hold_client_secret;
 use crate::agents::extension_manager::client_context;
+use crate::agents::platform_extensions::developer::shell::shell_confinement;
 use crate::agents::state_machine::{
     has_unapplied_tool_confirmation_response, pending_tool_confirmations,
 };
@@ -37,6 +38,7 @@ use crate::providers::inventory::{
     ProviderInventoryEntry, ProviderInventoryService, RefreshJobPlan, RefreshPlan,
     RefreshSkipReason,
 };
+use crate::sandbox::Confinement;
 use crate::session::session_manager::SessionUsageTotals;
 use crate::session::{
     EnabledExtensionsState, ExtensionData, ExtensionState, Session, SessionManager, SessionType,
@@ -868,6 +870,13 @@ pub(super) fn validate_absolute_cwd(cwd: &Path) -> Result<(), agent_client_proto
     }
 
     Ok(())
+}
+
+/// What the session's shell will get, for the session response. A sandbox that is asked
+/// for but unavailable doesn't stop the session: the client (Desktop, an editor) decides
+/// what to do with it, and every shell call is refused while it lasts.
+pub(super) async fn session_confinement(cwd: &Path) -> Confinement {
+    shell_confinement(Some(cwd)).await
 }
 
 impl AcpConnection {

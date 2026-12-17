@@ -2,6 +2,7 @@ use crate::agents::{ExtensionLoadResult, StateMachineServices};
 use crate::config::{Config, GooseMode};
 use crate::providers::inventory::{ProviderInventoryEntry, ProviderInventoryService};
 use crate::providers::maps_all_responses_efforts;
+use crate::sandbox::Confinement;
 use crate::session::session_manager::SessionUsageTotals;
 use crate::session::Session;
 use crate::slash_commands::types::{SlashCommandEntry, SlashCommandSource};
@@ -75,6 +76,17 @@ pub(super) fn session_meta(session: &Session) -> serde_json::Map<String, serde_j
     match serde_json::to_value(SessionMeta::from(session)) {
         Ok(serde_json::Value::Object(meta)) => meta,
         _ => serde_json::Map::new(),
+    }
+}
+
+/// The sandbox status checked before the session was stored, as `session/new`, `load` and
+/// `fork` report it.
+pub(super) fn insert_confinement(
+    meta: &mut serde_json::Map<String, serde_json::Value>,
+    confinement: &Confinement,
+) {
+    if let Ok(v) = serde_json::to_value(confinement) {
+        meta.insert("confinement".to_string(), v);
     }
 }
 
