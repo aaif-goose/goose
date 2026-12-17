@@ -121,8 +121,6 @@ pub fn parse_openai_base_url(raw_url: &str) -> Result<OpenAiBaseUrlParts> {
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OpenAiCompatibility {
-    /// Streaming tool calls require an explicit `tool_stream` flag.
-    pub tool_stream: bool,
     /// Send `thinking: {"type": "disabled"}` when the model has no `none` effort.
     pub thinking_toggle: bool,
     /// Send all five effort levels via Responses, mapping `off` to `minimal`.
@@ -135,8 +133,7 @@ pub struct OpenAiCompatibility {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AliasCapabilities {
-    pub context_limit: Option<usize>,
-    pub supports_vision: Option<bool>,
+    pub supports_vision: bool,
 }
 
 impl OpenAiCompatibility {
@@ -648,7 +645,11 @@ impl OpenAiProvider {
     fn vision_support(&self, model_config: &ModelConfig) -> Option<bool> {
         self.declared_model(&model_config.model_name)
             .and_then(|model| model.supports_vision)
-            .or_else(|| self.compat.alias(&model_config.model_name)?.supports_vision)
+            .or_else(|| {
+                self.compat
+                    .alias(&model_config.model_name)
+                    .map(|alias| alias.supports_vision)
+            })
             .or(model_config.supports_vision)
     }
 
@@ -666,10 +667,6 @@ impl OpenAiProvider {
             }
             if self.catalog_rejects_temperature(model_config) {
                 obj.remove("temperature");
-            }
-
-            if self.compat.tool_stream && obj.get("stream") == Some(&json!(true)) {
-                obj.entry("tool_stream").or_insert(json!(true));
             }
         }
 
@@ -923,7 +920,6 @@ impl Provider for OpenAiProvider {
             .declared_model(model)
             .and_then(|declared| declared.context_limit)
             .filter(|limit| *limit > 0)
-            .or_else(|| self.compat.alias(model)?.context_limit)
             .map(|limit| (model.to_string(), limit));
         let resolver = oi_kit_provider_types::context_limit::ContextLimitResolver::new(
             self.catalog_provider_id(),
@@ -1305,33 +1301,6 @@ mod tests {
             &ModelConfig::new("deepseek-flash").with_thinking_effort(ThinkingEffort::Off),
         );
         assert_eq!(payload["thinking"], json!({"type": "enabled"}));
-    }
-
-    #[test]
-    fn coding_plan_tool_stream_is_scoped_and_preserves_explicit_overrides() {
-        let model = ModelConfig::new("glm-future");
-        for (provider, payload, expected) in [
-            (
-                "zai_coding_plan",
-                json!({"stream": true}),
-                Some(json!(true)),
-            ),
-            ("zai_coding_plan", json!({"stream": false}), None),
-            ("openai", json!({"stream": true}), None),
-            (
-                "zai_coding_plan",
-                json!({"stream": true, "tool_stream": false}),
-                Some(json!(false)),
-            ),
-        ] {
-            let provider = if provider == "openai" {
-                make_provider(provider)
-            } else {
-                bundled_provider(provider)
-            };
-            let request = provider.sanitize_request_for_compat(payload, &model);
-            assert_eq!(request.get("tool_stream"), expected.as_ref());
-        }
     }
 
     #[tokio::test]
@@ -2268,15 +2237,13 @@ mod tests {
             .build()
     }
 
-    #[tokio::test]
-    async fn endpoint_aliases_supply_capabilities_without_populating_inventory() {
+    #[test]
+    fn endpoint_aliases_supply_vision_without_populating_inventory() {
         let provider = bundled_provider("amazeeai");
         assert!(provider.configured_models().is_empty());
         assert!(provider.fallback_model_names().is_empty());
         for name in ["chat", "chat_with_image_vision"] {
             assert_eq!(provider.vision_support(&ModelConfig::new(name)), Some(true));
-            assert_eq!(provider.get_context_limit(name, None).await, 200_000);
-            assert_eq!(provider.get_context_limit(name, Some(4096)).await, 4096);
         }
         assert_eq!(provider.vision_support(&ModelConfig::new("other")), None);
     }

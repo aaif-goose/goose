@@ -3,8 +3,8 @@
   "engine": "openai",
   "openai_compat": {
     "aliases": {
-      "chat": { "context_limit": 200000, "supports_vision": true },
-      "chat_with_image_vision": { "context_limit": 200000, "supports_vision": true }
+      "chat": { "supports_vision": true },
+      "chat_with_image_vision": { "supports_vision": true }
     }
   },
   "display_name": "amazee.ai",

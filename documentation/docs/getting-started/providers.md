@@ -113,13 +113,11 @@ or set `GOOSE_PROVIDER=zai_coding_plan`, `GOOSE_MODEL=glm-5.3`, and
 [models.dev](https://models.dev) catalog for Z.AI Coding Plan.
 
 This provider uses the dedicated OpenAI-compatible endpoint
-`https://api.z.ai/api/coding/paas/v4`. It enables both `stream` and `tool_stream`
-for streaming requests, including newly discovered models, so tool arguments arrive incrementally, and preserves
+`https://api.z.ai/api/coding/paas/v4`. It streams responses and preserves
 `reasoning_content` across tool-result turns. The existing **Z.AI** provider
 continues to use the Anthropic-compatible endpoint.
 
-See Z.AI's [Coding Plan model availability](https://docs.z.ai/devpack/overview),
-[tool streaming](https://docs.z.ai/guides/capabilities/stream-tool), and
+See Z.AI's [Coding Plan model availability](https://docs.z.ai/devpack/overview) and
 [thinking preservation](https://docs.z.ai/guides/capabilities/thinking-mode) documentation.
 
 ## Configure Provider and Model
