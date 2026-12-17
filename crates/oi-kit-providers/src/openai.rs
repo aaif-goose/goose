@@ -1,8 +1,5 @@
 use super::api_client::ApiClient;
-use super::base::{
-    find_declared_model, known_models_from_registry, ConfigKey, ModelInfo, Provider,
-    ProviderMetadata,
-};
+use super::base::{find_declared_model, ConfigKey, ModelInfo, Provider, ProviderMetadata};
 use super::retry::ProviderRetry;
 use crate::api_client::{AuthMethod, TlsConfig};
 use crate::canonical::{maybe_get_canonical_model, CanonicalModel};
@@ -24,8 +21,7 @@ use crate::formats::openai_responses::{
 use crate::http_status::{extract_request_id, read_json_response};
 use crate::images::ImageFormat;
 use crate::openai_compatible::{
-    annotate_request_id, handle_response_openai_compat, handle_status, stream_openai_compat,
-    stream_responses_compat,
+    annotate_request_id, handle_status, stream_openai_compat, stream_responses_compat,
 };
 use crate::request_log::{start_log, LoggerHandleExt};
 use crate::thinking::ThinkingEffort;
@@ -37,7 +33,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::base::{MessageStream, ProviderDescriptor, ReasoningFormat};
+use crate::base::{MessageStream, ProviderDescriptor, ReasoningFormat, ThinkingPreservationFormat};
 use crate::model::ModelConfig;
 use rmcp::model::Tool;
 
@@ -64,7 +60,6 @@ impl CachedContextLimit {
         }
     }
 }
-pub const OPEN_AI_DEFAULT_MODEL: &str = "gpt-6.1-sol";
 
 pub const OPEN_AI_DOC_URL: &str = "https://platform.openai.com/docs/models";
 const DEFAULT_TIMEOUT_SECONDS: u64 = 600;
@@ -123,6 +118,22 @@ pub fn parse_openai_base_url(raw_url: &str) -> Result<OpenAiBaseUrlParts> {
     Ok((format!("{}{}", authority, path), query_params, false))
 }
 
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OpenAiCompatibility {
+    /// Send `thinking: {"type": "disabled"}` when the model has no `none` effort.
+    pub thinking_toggle: bool,
+    /// Send all five effort levels via Responses, mapping `off` to `minimal`.
+    pub map_responses_effort: bool,
+    pub thinking_preservation_format: Option<ThinkingPreservationFormat>,
+}
+
+impl OpenAiCompatibility {
+    pub(crate) fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
 #[derive(serde::Serialize)]
 pub struct OpenAiProvider {
     #[serde(skip)]
@@ -139,6 +150,7 @@ pub struct OpenAiProvider {
     skip_canonical_filtering: bool,
     preserve_thinking_context: bool,
     reasoning_format: ReasoningFormat,
+    compat: OpenAiCompatibility,
     native_openai: bool,
     #[serde(skip)]
     session_id_provider: Option<OpenAiSessionIdProvider>,
@@ -170,6 +182,7 @@ pub struct OpenAiProviderBuilder {
     preserve_thinking_context: bool,
     session_id_provider: Option<OpenAiSessionIdProvider>,
     reasoning_format: ReasoningFormat,
+    compat: OpenAiCompatibility,
     native_openai: bool,
 }
 
@@ -190,6 +203,7 @@ impl OpenAiProviderBuilder {
             preserve_thinking_context: false,
             session_id_provider: None,
             reasoning_format: ReasoningFormat::default(),
+            compat: Default::default(),
             native_openai: false,
         }
     }
@@ -277,6 +291,11 @@ impl OpenAiProviderBuilder {
         self
     }
 
+    pub fn compatibility(mut self, compat: OpenAiCompatibility) -> Self {
+        self.compat = compat;
+        self
+    }
+
     pub fn native_openai(mut self, native_openai: bool) -> Self {
         self.native_openai = native_openai;
         self
@@ -298,6 +317,7 @@ impl OpenAiProviderBuilder {
             preserve_thinking_context: self.preserve_thinking_context,
             session_id_provider: self.session_id_provider,
             reasoning_format: self.reasoning_format,
+            compat: self.compat,
             native_openai: self.native_openai,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -392,10 +412,8 @@ impl OpenAiProvider {
         )
     }
 
-    /// DeepSeek thinks by default and has no `none` effort: turning thinking
-    /// off takes `thinking: {"type": "disabled"}`.
     fn disables_thinking_with_toggle(&self, model_config: &ModelConfig) -> bool {
-        Self::PROVIDERS_WITH_THINKING_TOGGLE.contains(&self.name.as_str())
+        self.compat.thinking_toggle
             && model_config.thinking_effort() == Some(ThinkingEffort::Off)
             && model_config.reasoning != Some(false)
             && !self.sets_reasoning_effort(model_config)
@@ -423,14 +441,17 @@ impl OpenAiProvider {
         payload: &mut serde_json::Value,
         model_config: &ModelConfig,
     ) {
-        if !Self::maps_all_responses_thinking_efforts(&self.name)
+        if !self.compat.map_responses_effort
             || model_config.reasoning == Some(false)
             || self.sets_reasoning_effort(model_config)
         {
             return;
         }
         if let Some(effort) = model_config.thinking_effort() {
-            payload["reasoning"]["effort"] = json!(Self::agent_api_reasoning_effort(effort));
+            payload["reasoning"]["effort"] = match effort {
+                ThinkingEffort::Off => json!("minimal"),
+                other => json!(other.to_string()),
+            };
         }
     }
 
@@ -554,6 +575,7 @@ impl OpenAiProvider {
             preserve_thinking_context: false,
             session_id_provider: None,
             reasoning_format: ReasoningFormat::default(),
+            compat: Default::default(),
             native_openai: false,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -577,10 +599,6 @@ impl OpenAiProvider {
         normalized.ends_with("responses") || normalized.contains("/responses")
     }
 
-    fn is_responses_model(model_name: &str) -> bool {
-        is_openai_responses_model(model_name)
-    }
-
     fn should_use_responses_api(model_name: &str, base_path: &str) -> bool {
         let normalized_base_path = Self::normalize_base_path(base_path);
         // Only the standard "v1/chat/completions" is treated as a default
@@ -599,47 +617,14 @@ impl OpenAiProvider {
             }
         }
 
-        Self::is_responses_model(model_name)
-    }
-
-    const PROVIDERS_NEEDING_MAX_TOKENS_REMAP: &[&str] = &[
-        "cerebras",
-        "custom_deepseek",
-        "groq",
-        "inception",
-        "kimi",
-        "lmstudio",
-        "mistral",
-        "moonshot",
-        "nearai",
-        "ovhcloud",
-    ];
-
-    const PROVIDERS_NEEDING_STANDARD_CHAT_PARAMS: &[&str] = &["nearai", "pleumrouter"];
-
-    const PROVIDERS_NEEDING_TOOL_STREAM: &[&str] = &["zai_coding_plan"];
-
-    const PROVIDERS_WITH_THINKING_TOGGLE: &[&str] = &["custom_deepseek"];
-
-    const PROVIDERS_NEEDING_RESPONSES_REASONING_EFFORT_MAPPING: &[&str] = &["perplexity"];
-
-    pub fn maps_all_responses_thinking_efforts(provider_name: &str) -> bool {
-        Self::PROVIDERS_NEEDING_RESPONSES_REASONING_EFFORT_MAPPING.contains(&provider_name)
-    }
-
-    /// The Perplexity Agent API rejects `off`; `minimal` is its lightest level.
-    fn agent_api_reasoning_effort(effort: ThinkingEffort) -> &'static str {
-        match effort {
-            ThinkingEffort::Off => "minimal",
-            ThinkingEffort::Low => "low",
-            ThinkingEffort::Medium => "medium",
-            ThinkingEffort::High => "high",
-            ThinkingEffort::Max => "max",
-        }
+        is_openai_responses_model(model_name)
     }
 
     fn declared_model(&self, model_name: &str) -> Option<&ModelInfo> {
-        find_declared_model(self.custom_models.as_deref()?, model_name)
+        find_declared_model(
+            self.custom_models.as_deref().unwrap_or_default(),
+            model_name,
+        )
     }
 
     fn vision_support(&self, model_config: &ModelConfig) -> Option<bool> {
@@ -663,47 +648,12 @@ impl OpenAiProvider {
             if self.catalog_rejects_temperature(model_config) {
                 obj.remove("temperature");
             }
-
-            if Self::PROVIDERS_NEEDING_TOOL_STREAM.contains(&self.name.as_str())
-                && obj.get("stream") == Some(&json!(true))
-            {
-                obj.entry("tool_stream").or_insert(json!(true));
-            }
-
-            if Self::PROVIDERS_NEEDING_MAX_TOKENS_REMAP.contains(&self.name.as_str()) {
-                if let Some(value) = obj.remove("max_completion_tokens") {
-                    obj.entry("max_tokens").or_insert(value);
-                }
-            }
-
-            if Self::PROVIDERS_NEEDING_STANDARD_CHAT_PARAMS.contains(&self.name.as_str()) {
-                let model_name = obj.get("model").and_then(|model| model.as_str());
-                if !model_name.is_some_and(Self::is_responses_model) {
-                    obj.remove("reasoning_effort");
-                }
-
-                if let Some(messages) = obj.get_mut("messages").and_then(|m| m.as_array_mut()) {
-                    for message in messages {
-                        if message
-                            .get("role")
-                            .and_then(|role| role.as_str())
-                            .is_some_and(|role| role == "developer")
-                        {
-                            message["role"] = serde_json::Value::String("system".to_string());
-                        }
-                    }
-                }
-            }
         }
 
         payload
     }
 
     fn should_use_responses_api_for_provider(&self, model_name: &str) -> bool {
-        if Self::PROVIDERS_NEEDING_STANDARD_CHAT_PARAMS.contains(&self.name.as_str()) {
-            return false;
-        }
-
         if self
             .name
             .starts_with(crate::declarative::CATALOG_PROVIDER_PREFIX)
@@ -739,7 +689,7 @@ impl OpenAiProvider {
         }
     }
 
-    async fn fetch_models_from_api(&self) -> Result<Vec<String>, ProviderError> {
+    async fn fetch_models_from_api(&self) -> Result<Vec<serde_json::Value>, ProviderError> {
         let models_path =
             Self::map_base_path(&self.base_path, "models", OPEN_AI_DEFAULT_MODELS_PATH);
         let response = self.api_client.request(&models_path).response_get().await?;
@@ -766,7 +716,58 @@ impl OpenAiProvider {
             return Err(ProviderError::Authentication(msg.to_string()));
         }
 
-        parse_model_ids(&json)
+        let models = model_entries(json)?;
+        if let Ok(mut cache) = self.n_ctx_cache.lock() {
+            for model in &models {
+                if let (Some(id), Some(limit)) =
+                    (model["id"].as_str(), context_window_from_entry(model))
+                {
+                    cache.insert(id.to_owned(), CachedContextLimit::Success(Some(limit)));
+                }
+            }
+        }
+        Ok(models)
+    }
+
+    async fn model_ids(
+        &self,
+        include: impl Fn(&str, &serde_json::Value) -> bool,
+    ) -> Result<Vec<String>, ProviderError> {
+        if self.dynamic_models == Some(false) {
+            return Ok(self.fallback_model_names());
+        }
+        let models = self.fetch_models_from_api().await?;
+        let mut ids: Vec<_> = models
+            .iter()
+            .filter_map(|model| {
+                let id = model["id"].as_str()?;
+                include(id, model).then(|| id.to_owned())
+            })
+            .collect();
+        ids.sort();
+        Ok(ids)
+    }
+
+    fn model_info(&self, names: &[String]) -> Vec<ModelInfo> {
+        let mut models = crate::base::merge_configured_model_info(
+            self.catalog_provider_id(),
+            names,
+            self.configured_models(),
+        );
+        let Ok(cache) = self.n_ctx_cache.lock() else {
+            return models;
+        };
+        for model in &mut models {
+            if self.declared_model(&model.name).is_some()
+                && model.context_limit.is_some_and(|limit| limit > 0)
+            {
+                continue;
+            }
+            if let Some(CachedContextLimit::Success(Some(limit))) = cache.get(&model.name) {
+                model.context_limit = Some(*limit);
+            }
+        }
+        models
     }
 
     /// Ask `/v1/models` for the context window actually served for `model_name`.
@@ -775,37 +776,28 @@ impl OpenAiProvider {
     /// `CONTEXT_WINDOW_FIELDS`. Returns `None` when the server advertises nothing
     /// (e.g. real OpenAI).
     async fn fetch_n_ctx_from_api(&self, model_name: &str) -> Result<Option<usize>, ProviderError> {
-        let models_path =
-            Self::map_base_path(&self.base_path, "models", OPEN_AI_DEFAULT_MODELS_PATH);
-        let response = self.api_client.request(&models_path).response_get().await?;
-        if response.status() == StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-        let json = handle_response_openai_compat(response).await.map_err(|error| {
-            if matches!(&error, ProviderError::RequestFailed(message) if message.contains("not valid JSON")) {
-                ProviderError::EndpointNotFound(error.to_string())
-            } else {
-                error
-            }
-        })?;
-        Ok(parse_n_ctx_from_models(&json, model_name))
+        let models = self.fetch_models_from_api().await?;
+        Ok(parse_n_ctx_from_models(&models, model_name))
     }
 }
 
-fn parse_model_ids(json: &serde_json::Value) -> Result<Vec<String>, ProviderError> {
-    let models = json
-        .get("data")
-        .and_then(|value| value.as_array())
-        .or_else(|| json.as_array())
-        .ok_or_else(|| {
-            ProviderError::RequestFailed("Missing models array in JSON response".into())
-        })?;
-    let mut model_ids: Vec<String> = models
-        .iter()
-        .filter_map(|m| m.get("id").and_then(|v| v.as_str()).map(str::to_string))
-        .collect();
-    model_ids.sort();
-    Ok(model_ids)
+// Plain OpenAI-compatible listings only promise IDs. Missing fields are not negative evidence.
+fn advertises(values: &serde_json::Value, capability: &str) -> bool {
+    values
+        .as_array()
+        .is_none_or(|items| items.iter().any(|item| item == capability))
+}
+
+fn model_entries(mut json: serde_json::Value) -> Result<Vec<serde_json::Value>, ProviderError> {
+    if let Some(data) = json.get_mut("data") {
+        json = data.take();
+    }
+    match json {
+        serde_json::Value::Array(models) => Ok(models),
+        _ => Err(ProviderError::RequestFailed(
+            "Missing models array in JSON response".into(),
+        )),
+    }
 }
 
 /// Served-window fields on an OpenAI-compatible `/v1/models` entry, first match
@@ -828,29 +820,12 @@ const CONTEXT_WINDOW_FIELDS: &[&[&str]] = &[
     &["max_model_len"],
 ];
 
-/// Extract the served context window for `model_name` from a `/v1/models` body.
-///
-/// Accepts both the OpenAI `{ "data": [...] }` envelope and a bare array
-/// (Together). A non-positive or non-integer advertisement is skipped so the
-/// next field, or the next resolution step, can still win. `0` is "unknown"
-/// on some gateways, not a window.
-fn parse_n_ctx_from_models(json: &serde_json::Value, model_name: &str) -> Option<usize> {
-    let data = json
-        .get("data")
-        .and_then(|value| value.as_array())
-        .or_else(|| json.as_array())?;
-
-    if let Some(entry) = data
-        .iter()
-        .find(|e| e.get("id").and_then(|v| v.as_str()) == Some(model_name))
-    {
+fn parse_n_ctx_from_models(models: &[serde_json::Value], model_name: &str) -> Option<usize> {
+    if let Some(entry) = models.iter().find(|entry| entry["id"] == model_name) {
         return context_window_from_entry(entry);
     }
-
-    // For single-model servers without --alias, llama.cpp reports the loaded model
-    // file path as id rather than the client's alias, so no entry matches above.
-    // Fall back to the sole entry's window.
-    match data.as_slice() {
+    // llama.cpp can advertise a file path instead of the requested alias.
+    match models {
         [only] => context_window_from_entry(only),
         _ => None,
     }
@@ -868,12 +843,10 @@ fn context_window_from_entry(entry: &serde_json::Value) -> Option<usize> {
 
 impl ProviderDescriptor for OpenAiProvider {
     fn metadata() -> ProviderMetadata {
-        ProviderMetadata::with_models(
+        ProviderMetadata::new(
             OPEN_AI_PROVIDER_NAME,
             "OpenAI",
             "OpenAI models, including OpenAI compatible ones",
-            OPEN_AI_DEFAULT_MODEL,
-            known_models_from_registry(OPEN_AI_PROVIDER_NAME, OPEN_AI_PROVIDER_NAME),
             OPEN_AI_DOC_URL,
             vec![
                 ConfigKey::new("OPENAI_API_KEY", false, true, None, true),
@@ -924,14 +897,18 @@ impl Provider for OpenAiProvider {
 
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
         let configured_limits = self
-            .custom_models
-            .iter()
-            .flatten()
-            .filter_map(|model| model.context_limit.map(|limit| (model.name.clone(), limit)));
+            .declared_model(model)
+            .and_then(|declared| declared.context_limit)
+            .filter(|limit| *limit > 0)
+            .map(|limit| (model.to_string(), limit));
         let resolver = oi_kit_provider_types::context_limit::ContextLimitResolver::new(
             self.catalog_provider_id(),
         )
         .with_configured_limits(configured_limits);
+
+        if self.dynamic_models == Some(false) {
+            return resolver.resolve_local(model, override_limit);
+        }
 
         resolver
             .resolve(model, override_limit, || async {
@@ -971,36 +948,46 @@ impl Provider for OpenAiProvider {
             .await
     }
 
-    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        if let Some(custom_models) = &self.custom_models {
-            let names: Vec<String> = custom_models.iter().map(|m| m.name.clone()).collect();
-            if self.dynamic_models == Some(false) {
-                return Ok(names);
-            }
-            match self.fetch_models_from_api().await {
-                Ok(models) => return Ok(models),
-                Err(e) if e.is_endpoint_not_found() => {
-                    tracing::debug!(
-                        "Models endpoint not implemented for provider '{}' ({}), using predefined list",
-                        self.name,
-                        e
-                    );
-                    return Ok(names);
-                }
-                Err(e) => return Err(e),
-            }
-        }
+    fn configured_models(&self) -> &[ModelInfo] {
+        self.custom_models.as_deref().unwrap_or_default()
+    }
 
-        self.fetch_models_from_api().await
+    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
+        self.model_ids(|_, _| true).await
+    }
+
+    async fn fetch_recommended_models(&self, toolshim: bool) -> Result<Vec<String>, ProviderError> {
+        let candidates = self
+            .model_ids(|id, model| {
+                let endpoint = if self.should_use_responses_api_for_provider(id) {
+                    "responses"
+                } else {
+                    "chat.completions"
+                };
+                advertises(&model["supported_api_endpoints"], endpoint)
+                    && advertises(&model["architecture"]["input_modalities"], "text")
+                    && (toolshim || advertises(&model["supported_parameters"], "tools"))
+            })
+            .await?;
+        crate::base::recommended_model_ids(
+            self.catalog_provider_id(),
+            candidates,
+            self.skip_canonical_filtering(),
+            toolshim,
+        )
     }
 
     async fn fetch_supported_model_info(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         let names = self.fetch_supported_models().await?;
-        Ok(crate::base::merge_configured_model_info(
-            self.catalog_provider_id(),
-            &names,
-            self.custom_models.as_deref().unwrap_or_default(),
-        ))
+        Ok(self.model_info(&names))
+    }
+
+    async fn fetch_recommended_model_info(
+        &self,
+        toolshim: bool,
+    ) -> Result<Vec<ModelInfo>, ProviderError> {
+        let names = self.fetch_recommended_models(toolshim).await?;
+        Ok(self.model_info(&names))
     }
 
     async fn stream(
@@ -1024,8 +1011,9 @@ impl Provider for OpenAiProvider {
             .await
         } else {
             let declared_model = self.declared_model(&model_config.model_name);
-            let thinking_preservation_format =
-                declared_model.and_then(|m| m.thinking_preservation_format);
+            let thinking_preservation_format = declared_model
+                .and_then(|m| m.thinking_preservation_format)
+                .or(self.compat.thinking_preservation_format);
             let supports_vision = self.vision_support(model_config).unwrap_or_default();
 
             let mut payload = create_request_with_options(
@@ -1129,14 +1117,6 @@ pub fn from_declarative_config(
         None
     };
 
-    if config.dynamic_models == Some(false) && custom_models.is_none() {
-        return Err(anyhow::anyhow!(
-            "Provider '{}' has dynamic_models: false but no static models listed; \
-             at least one entry in `models` is required.",
-            config.name
-        ));
-    }
-
     config.validate_auth()?;
 
     let api_key = if config.api_key_env.is_empty() {
@@ -1211,6 +1191,7 @@ pub fn from_declarative_config(
         .dynamic_models(config.dynamic_models)
         .skip_canonical_filtering(config.skip_canonical_filtering)
         .preserve_thinking_context(config.preserves_thinking)
+        .compatibility(config.openai_compat)
         .reasoning_format(config.reasoning_format))
 }
 
@@ -1252,40 +1233,14 @@ mod tests {
     use serde_json::json;
 
     fn make_provider(name: &str) -> OpenAiProvider {
-        OpenAiProvider {
-            api_client: ApiClient::new_with_tls(
-                "http://localhost".to_string(),
-                AuthMethod::NoAuth,
-                None,
-            )
-            .unwrap(),
-            base_path: "v1/chat/completions".to_string(),
-            organization: None,
-            project: None,
-            custom_headers: None,
-            supports_streaming: true,
-            name: name.to_string(),
-            catalog_provider_id: None,
-            custom_models: None,
-            dynamic_models: None,
-            skip_canonical_filtering: false,
-            preserve_thinking_context: false,
-            session_id_provider: None,
-            reasoning_format: ReasoningFormat::default(),
-            native_openai: false,
-            n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
-        }
-    }
-
-    fn deepseek_provider() -> OpenAiProvider {
-        OpenAiProvider {
-            catalog_provider_id: Some("deepseek".to_string()),
-            ..make_provider("custom_deepseek")
-        }
+        let client =
+            ApiClient::new_with_tls("http://localhost".to_string(), AuthMethod::NoAuth, None)
+                .unwrap();
+        OpenAiProviderBuilder::new(client).name(name).build()
     }
 
     fn deepseek_payload(model_config: &ModelConfig) -> serde_json::Value {
-        deepseek_provider()
+        bundled_provider("custom_deepseek")
             .sanitize_request_for_compat(json!({"model": "deepseek-flash"}), model_config)
     }
 
@@ -1321,173 +1276,52 @@ mod tests {
 
     #[test]
     fn deepseek_thinking_off_respects_explicit_thinking() {
-        let payload = deepseek_provider().sanitize_request_for_compat(
+        let payload = bundled_provider("custom_deepseek").sanitize_request_for_compat(
             json!({"model": "deepseek-flash", "thinking": {"type": "enabled"}}),
             &ModelConfig::new("deepseek-flash").with_thinking_effort(ThinkingEffort::Off),
         );
         assert_eq!(payload["thinking"], json!({"type": "enabled"}));
     }
 
-    #[test]
-    fn coding_plan_tool_stream_is_scoped_and_preserves_explicit_overrides() {
-        let model = ModelConfig::new("glm-future");
-        for (provider, payload, expected) in [
-            (
-                "zai_coding_plan",
-                json!({"stream": true}),
-                Some(json!(true)),
-            ),
-            ("zai_coding_plan", json!({"stream": false}), None),
-            ("openai", json!({"stream": true}), None),
-            (
-                "zai_coding_plan",
-                json!({"stream": true, "tool_stream": false}),
-                Some(json!(false)),
-            ),
+    #[tokio::test]
+    async fn compatible_endpoints_use_the_token_limit_for_the_selected_route() {
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let chat = ("/v1/chat/completions", "max_tokens");
+        let responses = ("/v1/responses", "max_output_tokens");
+        for (name, model, (route, key)) in [
+            ("custom_deepseek", "deepseek-flash", chat),
+            ("mistral", "mistral-medium-latest", chat),
+            ("lmstudio", "local-model", chat),
+            ("ovhcloud", "gpt-oss-120b", chat),
+            ("nearai", "Qwen/Qwen3.8-27B", chat),
+            ("nearai", "openai/gpt-5.5", responses),
+            ("pleumrouter", "gpt-5.5", responses),
         ] {
-            let request = make_provider(provider).sanitize_request_for_compat(payload, &model);
-            assert_eq!(request.get("tool_stream"), expected.as_ref());
+            let mut provider = bundled_provider(name);
+            provider.api_client =
+                ApiClient::new_with_tls(server.uri(), AuthMethod::NoAuth, None).unwrap();
+            let config = ModelConfig::new(model).with_max_tokens(Some(16384));
+            let _ = provider
+                .stream(
+                    &config,
+                    "system",
+                    &[Message::user().with_text("hello")],
+                    &[],
+                )
+                .await;
+            let requests = server.received_requests().await.unwrap();
+            let request = requests.last().unwrap();
+            assert_eq!(request.url.path(), route, "{name}");
+            let payload: serde_json::Value = request.body_json().unwrap();
+            assert_eq!(payload["model"], model, "{name}");
+            assert_eq!(payload[key], 16384, "{name}");
+            assert!(payload.get("max_completion_tokens").is_none(), "{name}");
         }
-    }
-
-    #[test]
-    fn sanitize_remaps_max_completion_tokens_for_compat_provider() {
-        let provider = make_provider("mistral");
-        let payload = json!({
-            "model": "mistral-medium-latest",
-            "messages": [],
-            "max_completion_tokens": 16384
-        });
-
-        let result = provider
-            .sanitize_request_for_compat(payload, &ModelConfig::new("mistral-medium-latest"));
-        let obj = result.as_object().unwrap();
-
-        assert!(!obj.contains_key("max_completion_tokens"));
-        assert_eq!(obj.get("max_tokens").unwrap(), &json!(16384));
-    }
-
-    #[test]
-    fn sanitize_preserves_existing_max_tokens_for_compat_provider() {
-        let provider = make_provider("mistral");
-        let payload = json!({
-            "model": "mistral-medium-latest",
-            "messages": [],
-            "max_tokens": 4096,
-            "max_completion_tokens": 16384
-        });
-
-        let result = provider
-            .sanitize_request_for_compat(payload, &ModelConfig::new("mistral-medium-latest"));
-        let obj = result.as_object().unwrap();
-
-        assert!(!obj.contains_key("max_completion_tokens"));
-        assert_eq!(obj.get("max_tokens").unwrap(), &json!(4096));
-    }
-
-    #[test]
-    fn sanitize_noop_for_native_openai_provider() {
-        let provider = make_provider("openai");
-        let payload = json!({
-            "model": "o3",
-            "messages": [],
-            "max_completion_tokens": 16384
-        });
-
-        let result = provider.sanitize_request_for_compat(payload, &ModelConfig::new("o3"));
-        let obj = result.as_object().unwrap();
-
-        assert!(obj.contains_key("max_completion_tokens"));
-        assert!(!obj.contains_key("max_tokens"));
-    }
-
-    #[test]
-    fn sanitize_noop_for_unknown_provider() {
-        let provider = make_provider("some_future_provider");
-        let payload = json!({
-            "model": "future-model",
-            "messages": [],
-            "max_completion_tokens": 16384
-        });
-
-        let result =
-            provider.sanitize_request_for_compat(payload, &ModelConfig::new("future-model"));
-        let obj = result.as_object().unwrap();
-
-        assert!(obj.contains_key("max_completion_tokens"));
-        assert!(!obj.contains_key("max_tokens"));
-    }
-
-    #[test]
-    fn sanitize_no_token_params() {
-        let provider = make_provider("groq");
-        let payload = json!({
-            "model": "llama-3.3-70b-versatile",
-            "messages": []
-        });
-
-        let result = provider.sanitize_request_for_compat(
-            payload.clone(),
-            &ModelConfig::new("llama-3.3-70b-versatile"),
-        );
-        assert_eq!(result, payload);
-    }
-
-    #[test]
-    fn sanitize_nearai_reasoning_chat_params() {
-        let provider = make_provider("nearai");
-        let payload = json!({
-            "model": "Qwen/Qwen3.6-35B-A3B-FP8",
-            "messages": [
-                {
-                    "role": "developer",
-                    "content": "system instructions"
-                },
-                {
-                    "role": "user",
-                    "content": "hello"
-                }
-            ],
-            "reasoning_effort": "medium",
-            "max_completion_tokens": 16384
-        });
-
-        let result = provider
-            .sanitize_request_for_compat(payload, &ModelConfig::new("Qwen/Qwen3.6-35B-A3B-FP8"));
-        let obj = result.as_object().unwrap();
-
-        assert!(!obj.contains_key("reasoning_effort"));
-        assert!(!obj.contains_key("max_completion_tokens"));
-        assert_eq!(obj.get("max_tokens").unwrap(), &json!(16384));
-        assert_eq!(obj["messages"][0]["role"], "system");
-        assert_eq!(obj["messages"][1]["role"], "user");
-    }
-
-    #[test]
-    fn sanitize_nearai_preserves_openai_reasoning_effort() {
-        let provider = make_provider("nearai");
-        let payload = json!({
-            "model": "openai/gpt-5",
-            "messages": [],
-            "reasoning_effort": "medium",
-            "max_completion_tokens": 16384
-        });
-
-        let result =
-            provider.sanitize_request_for_compat(payload, &ModelConfig::new("openai/gpt-5"));
-        let obj = result.as_object().unwrap();
-
-        assert_eq!(obj.get("reasoning_effort"), Some(&json!("medium")));
-        assert!(!obj.contains_key("max_completion_tokens"));
-        assert_eq!(obj.get("max_tokens").unwrap(), &json!(16384));
-    }
-
-    #[test]
-    fn nearai_uses_chat_completions_for_openai_reasoning_models() {
-        let provider = make_provider("nearai");
-
-        assert!(!provider.should_use_responses_api_for_provider("openai/gpt-5"));
-        assert!(!provider.should_use_responses_api_for_provider("openai/o3"));
     }
 
     #[test]
@@ -1555,33 +1389,53 @@ mod tests {
     }
 
     #[test]
-    fn parse_model_ids_accepts_openai_response() {
-        let response = json!({"data": [{"id": "model-b"}, {"id": "model-a"}]});
-
-        assert_eq!(parse_model_ids(&response).unwrap(), ["model-a", "model-b"]);
+    fn model_entries_accepts_bare_arrays() {
+        let models = model_entries(json!([{"id":"model-a", "type":"chat"}])).unwrap();
+        assert_eq!(models[0]["id"], "model-a");
     }
 
-    #[test]
-    fn parse_model_ids_accepts_together_response() {
-        let response = json!([
-            {"id": "meta-llama/Llama-3.3-70B-Instruct-Turbo", "type": "chat"},
-            {"id": "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8", "type": "code"}
-        ]);
-
+    #[tokio::test]
+    async fn discovery_only_filters_recommendations_using_advertised_capabilities() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let response = json!({"data": [
+            {"id": "plain"},
+            {"id": "embed", "supported_api_endpoints": ["embeddings"]},
+            {"id": "audio", "architecture": {"input_modalities": ["audio"]}},
+            {"id": "no-tools", "supported_parameters": ["stream"]},
+            {
+                "id": "chat",
+                "supported_api_endpoints": ["chat.completions"],
+                "supported_parameters": ["tools"],
+                "context_length": 64000
+            },
+            {"id": "gpt-5", "supported_api_endpoints": ["responses"]}
+        ]});
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .expect(3)
+            .mount(&server)
+            .await;
+        let provider =
+            make_provider_with_custom_models(&server.uri(), "v1/chat/completions", vec![]);
         assert_eq!(
-            parse_model_ids(&response).unwrap(),
-            [
-                "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8",
-                "meta-llama/Llama-3.3-70B-Instruct-Turbo"
-            ]
+            provider.fetch_supported_models().await.unwrap(),
+            ["audio", "chat", "embed", "gpt-5", "no-tools", "plain"]
         );
-    }
+        let mut recommended = provider.fetch_recommended_models(false).await.unwrap();
+        recommended.sort_unstable();
+        assert_eq!(recommended, ["chat", "gpt-5", "plain"]);
 
-    #[test]
-    fn parse_model_ids_rejects_unknown_response() {
-        let response = json!({"models": []});
-
-        assert!(parse_model_ids(&response).is_err());
+        let mut models = provider.fetch_recommended_model_info(true).await.unwrap();
+        models.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(
+            models.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+            ["chat", "gpt-5", "no-tools", "plain"]
+        );
+        assert_eq!(models[0].context_limit, Some(64000));
+        assert_eq!(provider.get_context_limit("chat", None).await, 64000);
     }
 
     #[test]
@@ -1678,6 +1532,7 @@ mod tests {
             setup_steps: vec![],
             toolshim: false,
             preserves_thinking: false,
+            openai_compat: Default::default(),
             emit_clear_thinking: false,
             reasoning_format: Default::default(),
             featured: false,
@@ -1741,7 +1596,10 @@ mod tests {
                 { "id": "/models/qwen3.gguf", "meta": { "n_ctx": 32768 } }
             ]
         });
-        assert_eq!(parse_n_ctx_from_models(&body, "qwen3"), Some(32768));
+        assert_eq!(
+            parse_n_ctx_from_models(&model_entries(body).unwrap(), "qwen3"),
+            Some(32768)
+        );
     }
 
     #[test]
@@ -1752,7 +1610,10 @@ mod tests {
                 { "id": "model-b", "meta": { "n_ctx": 8192 } }
             ]
         });
-        assert_eq!(parse_n_ctx_from_models(&body, "model-c"), None);
+        assert_eq!(
+            parse_n_ctx_from_models(&model_entries(body).unwrap(), "model-c"),
+            None
+        );
     }
 
     #[test]
@@ -1767,6 +1628,7 @@ mod tests {
                 { "id": "unknown", "object": "model", "context_length": 0 }
             ]
         });
+        let body = model_entries(body).unwrap();
         assert_eq!(parse_n_ctx_from_models(&body, "auto"), Some(262_144));
         assert_eq!(parse_n_ctx_from_models(&body, "glm"), Some(1_048_576));
         // 0 means unknown, not a window of zero tokens.
@@ -1779,6 +1641,7 @@ mod tests {
             { "id": "Qwen/Qwen3-Coder-480B", "context_length": 131_072 },
             { "id": "meta-llama/Llama-3.3-70B", "type": "chat" }
         ]);
+        let body = model_entries(body).unwrap();
         assert_eq!(
             parse_n_ctx_from_models(&body, "Qwen/Qwen3-Coder-480B"),
             Some(131_072)
@@ -1840,6 +1703,7 @@ mod tests {
             ),
         ] {
             let body = json!({ "data": [entry] });
+            let body = model_entries(body).unwrap();
             assert_eq!(
                 parse_n_ctx_from_models(&body, "model"),
                 Some(expected),
@@ -1859,6 +1723,7 @@ mod tests {
                 "max_model_len": 1_048_576
             }]
         });
+        let body = model_entries(body).unwrap();
         assert_eq!(parse_n_ctx_from_models(&body, "model"), Some(32_768));
 
         // Without llama.cpp's meta, the served window still outranks vLLM's
@@ -1866,6 +1731,7 @@ mod tests {
         let body = json!({
             "data": [{ "id": "model", "context_length": 262_144, "max_model_len": 1_048_576 }]
         });
+        let body = model_entries(body).unwrap();
         assert_eq!(parse_n_ctx_from_models(&body, "model"), Some(262_144));
     }
 
@@ -1881,6 +1747,7 @@ mod tests {
             ("array", json!([262_144])),
         ] {
             let body = json!({ "data": [{ "id": "model", "context_length": value }] });
+            let body = model_entries(body).unwrap();
             assert_eq!(
                 parse_n_ctx_from_models(&body, "model"),
                 None,
@@ -1898,12 +1765,14 @@ mod tests {
                 "context_length": 262_144
             }]
         });
+        let body = model_entries(body).unwrap();
         assert_eq!(parse_n_ctx_from_models(&body, "model"), Some(262_144));
     }
 
     #[test]
     fn parse_n_ctx_trusts_windows_larger_than_the_catalog_max() {
         let body = json!({ "data": [{ "id": "model", "context_length": 20_000_000 }] });
+        let body = model_entries(body).unwrap();
         assert_eq!(parse_n_ctx_from_models(&body, "model"), Some(20_000_000));
     }
 
@@ -1912,6 +1781,7 @@ mod tests {
         let body = json!({
             "data": [{ "id": "/models/qwen3.gguf", "context_length": 262_144 }]
         });
+        let body = model_entries(body).unwrap();
         assert_eq!(parse_n_ctx_from_models(&body, "qwen3"), Some(262_144));
     }
 
@@ -1971,6 +1841,7 @@ mod tests {
             preserve_thinking_context: false,
             session_id_provider: None,
             reasoning_format: ReasoningFormat::default(),
+            compat: Default::default(),
             native_openai: false,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -2147,7 +2018,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_supported_models_falls_back_on_invalid_payload() {
+    async fn configured_models_precede_catalog_when_endpoint_returns_non_json() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -2158,18 +2029,17 @@ mod tests {
             .mount(&server)
             .await;
 
-        let predefined = vec!["glm-4.5".to_string(), "glm-5".to_string()];
-        let provider = make_provider_with_custom_models(
+        let mut provider = make_provider_with_custom_models(
             &server.uri(),
             "v1/chat/completions",
-            predefined.clone(),
+            vec!["manual-model".into()],
         );
-
-        let models = provider
-            .fetch_supported_models()
-            .await
-            .expect("should fall back");
-        assert_eq!(models, predefined);
+        provider.catalog_provider_id = Some("openai".into());
+        let found = provider.fetch_supported_models().await;
+        assert!(matches!(found, Err(ProviderError::EndpointNotFound(_))));
+        let models =
+            crate::base::with_catalog_fallback(found, || provider.fallback_model_names()).unwrap();
+        assert_eq!(models, ["manual-model"]);
     }
 
     #[tokio::test]
@@ -2324,91 +2194,70 @@ mod tests {
         assert_eq!(models, vec!["model-a".to_string(), "model-b".to_string()]);
     }
 
-    use crate::base::ThinkingPreservationFormat;
-
-    fn cerebras_config() -> DeclarativeProviderConfig {
-        crate::declarative::fixed_provider_configs()
-            .expect("bundled providers should load")
-            .into_iter()
-            .find(|config| config.name == "cerebras")
-            .expect("cerebras should be bundled")
-    }
-
-    fn cerebras_provider() -> OpenAiProvider {
+    fn bundled_provider(name: &str) -> OpenAiProvider {
         struct StaticKeyResolver;
         impl KeyResolver for StaticKeyResolver {
             type Error = std::convert::Infallible;
 
-            fn resolve_key(&self, _key: &str) -> std::result::Result<String, Self::Error> {
+            fn resolve_key(&self, _key: &str) -> Result<String, Self::Error> {
                 Ok("test-key".to_string())
             }
         }
 
-        from_declarative_config(cerebras_config(), None, StaticKeyResolver)
-            .expect("cerebras config should build a provider")
-            .build()
-    }
-
-    #[test]
-    fn cerebras_models_declare_thinking_preservation_and_reasoning_format() {
-        let provider = cerebras_provider();
-
-        for (model, expected_format) in [
-            ("gpt-oss-120b", ThinkingPreservationFormat::ContentPrepend),
-            ("zai-glm-4.7", ThinkingPreservationFormat::ContentXml),
-            ("gemma-4-31b", ThinkingPreservationFormat::ContentPrepend),
-        ] {
-            let declared = provider
-                .declared_model(model)
-                .unwrap_or_else(|| panic!("{model} should be declared"));
-
-            assert_eq!(declared.thinking_preservation_format, Some(expected_format));
-
-            let reasoning_format = declared
-                .request_params
-                .as_ref()
-                .and_then(|params| params.get("reasoning_format"));
-            assert_eq!(
-                reasoning_format,
-                Some(&json!("parsed")),
-                "{model} must request parsed reasoning"
-            );
-        }
-
-        assert!(provider.declared_model("not-a-cerebras-model").is_none());
-    }
-
-    #[test]
-    fn cerebras_preserves_thinking_by_default() {
-        assert!(cerebras_config().preserves_thinking);
-    }
-
-    fn perplexity_config() -> DeclarativeProviderConfig {
-        crate::declarative::fixed_provider_configs()
-            .expect("bundled providers should load")
+        let mut config = crate::declarative::fixed_provider_configs()
+            .unwrap()
             .into_iter()
-            .find(|config| config.name == "perplexity")
-            .expect("perplexity should be bundled")
+            .find(|config| config.name == name)
+            .expect("bundled provider");
+        if config.base_url.contains("${") {
+            config.base_url = "https://example.invalid/v1".to_string();
+        }
+        from_declarative_config(config, None, StaticKeyResolver)
+            .unwrap()
+            .build()
     }
 
-    fn perplexity_provider() -> OpenAiProvider {
-        struct StaticKeyResolver;
-        impl KeyResolver for StaticKeyResolver {
-            type Error = std::convert::Infallible;
+    #[tokio::test]
+    async fn cerebras_replays_native_reasoning_without_rewriting_the_answer() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
 
-            fn resolve_key(&self, _key: &str) -> std::result::Result<String, Self::Error> {
-                Ok("test-key".to_string())
-            }
-        }
-
-        from_declarative_config(perplexity_config(), None, StaticKeyResolver)
-            .expect("perplexity config should build a provider")
-            .build()
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let mut provider = bundled_provider("cerebras");
+        provider.api_client =
+            ApiClient::new_with_tls(server.uri(), AuthMethod::NoAuth, None).unwrap();
+        assert!(provider.configured_models().is_empty());
+        let _ = provider
+            .stream(
+                &ModelConfig::new("deployment-id"),
+                "system",
+                &[
+                    Message::user().with_text("first"),
+                    Message::assistant()
+                        .with_thinking("plan", "")
+                        .with_text("answer"),
+                    Message::user().with_text("next"),
+                ],
+                &[],
+            )
+            .await;
+        let payload: serde_json::Value = server.received_requests().await.unwrap()[0]
+            .body_json()
+            .unwrap();
+        let assistant = &payload["messages"][2];
+        assert_eq!(assistant["reasoning"], "plan");
+        assert_eq!(assistant["content"], "answer");
+        assert!(assistant.get("reasoning_content").is_none());
     }
 
     #[test]
     fn perplexity_requests_agent_api_responses_endpoint() {
-        let provider = perplexity_provider();
+        let provider = bundled_provider("perplexity");
 
         assert_eq!(
             format!("{}/{}", provider.api_client.host(), provider.base_path),
@@ -2430,17 +2279,6 @@ mod tests {
         assert!(payload.get("messages").is_none());
     }
 
-    #[test]
-    fn perplexity_lists_agent_api_model_ids() {
-        let config = perplexity_config();
-
-        assert_eq!(config.dynamic_models, None);
-        let names: Vec<&str> = config.models.iter().map(|m| m.name.as_str()).collect();
-        // The registry uses the first entry as the provider default model.
-        assert_eq!(names[0], "anthropic/claude-opus-5-5");
-        assert!(names.iter().all(|name| name.contains('/')));
-    }
-
     async fn perplexity_payload(model_config: &ModelConfig) -> serde_json::Value {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -2452,7 +2290,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let mut provider = perplexity_provider();
+        let mut provider = bundled_provider("perplexity");
         provider.api_client =
             ApiClient::new_with_tls(server.uri(), AuthMethod::NoAuth, None).unwrap();
         let _ = provider
@@ -2622,19 +2460,15 @@ mod tests {
     }
 
     #[test]
-    fn metadata_comes_from_the_registry() {
-        let metadata = OpenAiProvider::metadata();
-        let gpt_4o = metadata
-            .known_models
+    fn fallback_models_come_from_the_registry() {
+        let models = crate::base::catalog_model_info("openai");
+        let gpt_4o = models
             .iter()
             .find(|model| model.name == "gpt-4o")
             .expect("gpt-4o should come from the catalog");
         assert_eq!(gpt_4o.context_limit, Some(128_000));
         assert!(
-            metadata
-                .known_models
-                .iter()
-                .any(|model| model.name == "gpt-6-sol"),
+            models.iter().any(|model| model.name == "gpt-6-sol"),
             "registry-only list should include models the old hardcoded list had drifted past"
         );
     }

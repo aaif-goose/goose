@@ -874,7 +874,8 @@ async fn execute_job(
     .map_err(|e| anyhow!(e.to_string()))?;
 
     let (provider_name, model_config) =
-        resolve_provider_and_model_config(Config::global(), None, recipe.settings.as_ref()).await?;
+        resolve_provider_and_model_config(Config::global(), None, None, recipe.settings.as_ref())
+            .await?;
     let model_config = model_config.with_cache_ttl_clamped();
 
     let session = services

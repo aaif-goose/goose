@@ -238,6 +238,7 @@ pub fn create_custom_provider(
         setup_steps: vec![],
         toolshim: params.toolshim,
         preserves_thinking,
+        openai_compat: Default::default(),
         emit_clear_thinking: false,
         reasoning_format: Default::default(),
         featured: false,
@@ -362,6 +363,7 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()> 
             setup_steps: existing_config.setup_steps,
             toolshim: params.toolshim,
             preserves_thinking,
+            openai_compat: existing_config.openai_compat,
             emit_clear_thinking: existing_config.emit_clear_thinking,
             reasoning_format: existing_config.reasoning_format,
             featured: existing_config.featured,
@@ -486,7 +488,7 @@ pub fn register_declarative_provider(
                     .register_with_name_and_inventory_configured::<HuggingFaceProvider, _, _, _>(
                         &config,
                         provider_type,
-                        config.dynamic_models.unwrap_or(false),
+                        config.dynamic_models != Some(false),
                         move |tls_config| {
                             let mut cfg = captured.clone();
                             resolve_config(&mut cfg)?;
@@ -509,7 +511,7 @@ pub fn register_declarative_provider(
                 registry.register_with_name::<crate::providers::ollama_cloud::OllamaCloudProvider, _, _>(
                     &config,
                     provider_type,
-                    config.dynamic_models.unwrap_or(false),
+                    config.dynamic_models != Some(false),
                     move |tls_config| {
                         let mut cfg = captured.clone();
                         resolve_config(&mut cfg)?;
@@ -525,7 +527,7 @@ pub fn register_declarative_provider(
                 registry.register_with_name::<OpenAiProviderDef, _, _>(
                     &config,
                     provider_type,
-                    config.dynamic_models.unwrap_or(false),
+                    config.dynamic_models != Some(false),
                     move |tls_config| {
                         let mut cfg = captured.clone();
                         resolve_config(&mut cfg)?;
@@ -545,7 +547,7 @@ pub fn register_declarative_provider(
             registry.register_with_name::<OllamaProviderDef, _, _>(
                 &config,
                 provider_type,
-                config.dynamic_models.unwrap_or(false),
+                config.dynamic_models != Some(false),
                 move |tls_config| {
                     let mut cfg = captured.clone();
                     resolve_config(&mut cfg)?;
@@ -564,7 +566,7 @@ pub fn register_declarative_provider(
             registry.register_with_name::<AnthropicProviderDef, _, _>(
                 &config,
                 provider_type,
-                config.dynamic_models.unwrap_or(false),
+                config.dynamic_models != Some(false),
                 move |tls_config| {
                     let mut cfg = captured.clone();
                     resolve_config(&mut cfg)?;
@@ -700,6 +702,7 @@ mod tests {
             setup_steps: Vec::new(),
             toolshim: false,
             preserves_thinking: true,
+            openai_compat: Default::default(),
             emit_clear_thinking: false,
             reasoning_format: Default::default(),
             featured: false,

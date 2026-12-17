@@ -2032,9 +2032,19 @@
           "type": "string",
           "description": "Description of the provider's capabilities."
         },
-        "defaultModel": {
-          "type": "string",
-          "description": "The default/recommended model for this provider."
+        "configuredModel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Model resolved from configuration or a provider-native token, never a catalog suggestion."
+        },
+        "suggestedModel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Setup suggestion only; not a configured model."
         },
         "configured": {
           "type": "boolean",
@@ -2131,7 +2141,6 @@
         "providerId",
         "providerName",
         "description",
-        "defaultModel",
         "configured",
         "available",
         "providerType",

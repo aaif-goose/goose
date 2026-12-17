@@ -267,16 +267,10 @@ goose session
 | Environment Variable | Description | Default |
 |---------------------|-------------|---------|
 | `GOOSE_PROVIDER` | Set to `claude-code` to use this provider | None |
-| `GOOSE_MODEL` | Model to use (only `sonnet` or `opus` are passed to CLI) | `claude-sonnet-4-20250514` |
+| `GOOSE_MODEL` | Model ID or alias to pass to the Claude CLI | `default` |
 | `CLAUDE_CODE_COMMAND` | Path to the Claude CLI command | `claude` |
 
-**Known Models:**
-
-The following models are recognized and passed to the Claude CLI via the `--model` flag. If `GOOSE_MODEL` is set to a value not in this list, no model flag is passed and Claude Code uses its default:
-
-- `default` (opus)
-- `sonnet`
-- `haiku`
+goose reads available models from the Claude CLI. You can also enter a model ID or alias manually.
 
 **Permission Modes (`GOOSE_MODE`):**
 
@@ -313,24 +307,11 @@ GOOSE_PROVIDER=claude-code GOOSE_MODE=approve goose session
 | Environment Variable | Description | Default |
 |---------------------|-------------|---------|
 | `GOOSE_PROVIDER` | Set to `codex` to use this provider | None |
-| `GOOSE_MODEL` | Model to use (only known models are passed to CLI) | `gpt-5.2-codex` |
+| `GOOSE_MODEL` | Model ID to pass to the Codex CLI | `gpt-5.2-codex` |
 | `CODEX_COMMAND` | Path to the Codex CLI command | `codex` |
 | `CODEX_REASONING_EFFORT` | Reasoning effort level: `low`, `medium`, `high`, or `xhigh` (`none` is only supported on non-codex models like `gpt-5.2`) | `high` |
 | `CODEX_ENABLE_SKILLS` | Enable Codex skills: `true` or `false` | `true` |
 | `CODEX_SKIP_GIT_CHECK` | Skip git repository requirement: `true` or `false` | `false` |
-
-**Known Models:**
-
-The following models are recognized and passed to the Codex CLI via the `-m` flag. If `GOOSE_MODEL` is set to a value not in this list, no model flag is passed and Codex uses its default:
-
-- `gpt-5.2-codex` (400K context, auto-compacting)
-- `gpt-5.2` (400K context, auto-compacting)
-- `gpt-5.1-codex-max` (256K context)
-- `gpt-5.1-codex-mini` (256K context)
-
-:::note Legacy Models
-These are the default models supported by Codex CLI v0.77.0. To access older or legacy models, you can run `codex -m <model_name>` directly or configure them in Codex's `config.toml`. See the [Codex CLI documentation](https://developers.openai.com/codex/cli) for details.
-:::
 
 **Permission Modes (`GOOSE_MODE`):**
 

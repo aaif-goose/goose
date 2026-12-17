@@ -38,6 +38,7 @@ fn custom_config_with_auth(base_url: &str, auth: AuthConfig) -> DeclarativeProvi
         setup_steps: vec![],
         toolshim: false,
         preserves_thinking: false,
+        openai_compat: Default::default(),
         emit_clear_thinking: false,
         reasoning_format: Default::default(),
         featured: false,
