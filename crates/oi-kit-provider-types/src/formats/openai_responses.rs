@@ -4100,7 +4100,7 @@ mod tests {
             output: vec![ResponseOutputItem::FunctionCall {
                 id: None,
                 status: Some("completed".to_string()),
-                call_id: Some("call_trunc".to_string()),
+                call_id: Some("call_incomplete".to_string()),
                 name: "read_file".to_string(),
                 arguments: "{\"path\":\"README\u{E0041}.md\"".to_string(),
             }],
@@ -4110,14 +4110,14 @@ mod tests {
 
         let message = responses_api_to_message(&response)?;
         assert_eq!(message.content.len(), 1);
-        let MessageContentBlock::ToolRequest(trunc_req) = &message.content[0] else {
+        let MessageContentBlock::ToolRequest(request) = &message.content[0] else {
             panic!("expected tool request");
         };
-        let trunc_err = trunc_req.tool_call.as_ref().unwrap_err();
-        assert_eq!(trunc_err.code, ErrorCode::INVALID_PARAMS);
-        assert!(trunc_err.message.contains("truncated"));
-        assert!(trunc_err.message.contains("README.md"));
-        assert!(!has_tag(&trunc_err.message));
+        let error = request.tool_call.as_ref().unwrap_err();
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+        assert!(error.message.contains("malformed tool arguments"));
+        assert!(error.message.contains("README.md"));
+        assert!(!has_tag(&error.message));
 
         let output_items = vec![
             ResponseOutputItemInfo::FunctionCall {

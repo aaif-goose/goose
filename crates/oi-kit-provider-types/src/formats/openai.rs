@@ -5965,6 +5965,7 @@ data: [DONE]"#;
         while let Some(result) = messages.next().await {
             let (message, _usage) = result?;
             if let Some(msg) = message {
+                assert!(!msg.metadata.output_token_limit_reached);
                 for content in &msg.content {
                     if let MessageContentBlock::ToolRequest(req) = content {
                         requests.push(req.clone());
@@ -5981,10 +5982,11 @@ data: [DONE]"#;
             .expect_err("incomplete arguments should surface parse error");
         assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
         assert!(
-            err.message.contains("truncated"),
+            err.message.contains("malformed tool arguments"),
             "unexpected error message: {}",
             err.message
         );
+        assert!(!err.message.contains("output token limit"));
         Ok(())
     }
 
