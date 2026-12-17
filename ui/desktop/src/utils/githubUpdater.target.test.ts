@@ -142,8 +142,6 @@ describe('isTargetWritable', () => {
     expect(await fs.readdir(root)).toEqual(['Goose.app']);
   });
 
-  // Root ignores permission bits and Windows does not apply POSIX modes, so neither can
-  // reproduce a read-only parent this way.
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     'rejects a writable install inside a folder that is not writable',
     async () => {

@@ -34,21 +34,15 @@ let githubUpdateInfo: {
   downloadPath?: string;
 } = {};
 
-// Each update check replaces githubUpdateInfo, so a Restart-now notification keeps the archive it
-// announced rather than reading whatever the latest check left behind.
 interface DownloadedGithubUpdate {
   version: string;
   downloadPath: string;
 }
 
-// Both the settings button and the Restart-now notification can start an install. A second swap
-// script racing the first would move the freshly installed app aside, so later callers wait on the
-// install already under way and receive its outcome instead of starting another.
 let githubInstall: Promise<void> | null = null;
 
-// Electron stops delivering a notification's click once the object is garbage collected, so the
-// latest Restart-now notification is kept alive until the user acts on it.
-let restartNotification: Notification | null = null;
+// Electron can stop delivering click events once the notification is garbage collected.
+let githubRestartNotification: Notification | null = null;
 
 class UpdateNeedsPermissionError extends Error {}
 
@@ -189,7 +183,7 @@ export function registerUpdateIpcHandlers() {
 
             if (!autoDownloadDisabled) {
               log.info('Auto-downloading update via GitHub fallback...');
-              await githubAutoDownload(result.downloadUrl!, result.latestVersion!, 'manual check');
+              await downloadGithubUpdate(result.downloadUrl!, result.latestVersion!);
             } else {
               log.info('Auto-download disabled — skipping GitHub fallback download');
             }
@@ -239,43 +233,10 @@ export function registerUpdateIpcHandlers() {
   ipcMain.handle('download-update', async () => {
     try {
       if (isUsingGitHubFallback && githubUpdateInfo.downloadUrl && githubUpdateInfo.latestVersion) {
-        log.info('Using GitHub fallback for download...');
-        lastReportedProgress = 0; // Reset progress tracking
-        trackUpdateDownloadStarted(githubUpdateInfo.latestVersion, 'github-fallback');
-
-        const result = await githubUpdater.downloadUpdate(
+        return await downloadGithubUpdate(
           githubUpdateInfo.downloadUrl,
-          githubUpdateInfo.latestVersion,
-          (percent) => {
-            // Only send if progress increased (monotonic)
-            if (percent > lastReportedProgress) {
-              lastReportedProgress = percent;
-              trackUpdateDownloadProgress(percent);
-              sendStatusToWindow('download-progress', { percent });
-            }
-          }
+          githubUpdateInfo.latestVersion
         );
-
-        if (result.success && result.downloadPath) {
-          githubUpdateInfo.downloadPath = result.downloadPath;
-          trackUpdateDownloadCompleted(true, githubUpdateInfo.latestVersion, 'github-fallback');
-          sendStatusToWindow('update-downloaded', { version: githubUpdateInfo.latestVersion });
-          const downloaded = {
-            version: githubUpdateInfo.latestVersion,
-            downloadPath: result.downloadPath,
-          };
-          showRestartNotification(downloaded.version, () => restartIntoGithubUpdate(downloaded));
-          return { success: true, error: null };
-        } else {
-          const errorMsg = result.error || 'Download failed';
-          trackUpdateDownloadCompleted(
-            false,
-            githubUpdateInfo.latestVersion,
-            'github-fallback',
-            errorMsg
-          );
-          throw new Error(errorMsg);
-        }
       } else {
         // Use electron-updater
         const version = lastUpdateState?.latestVersion || 'unknown';
@@ -498,11 +459,7 @@ export function setupAutoUpdater() {
 
                 if (!autoDownloadDisabled) {
                   log.info('Auto-downloading update via GitHub fallback on startup...');
-                  await githubAutoDownload(
-                    result.downloadUrl!,
-                    result.latestVersion!,
-                    'on startup'
-                  );
+                  await downloadGithubUpdate(result.downloadUrl!, result.latestVersion!);
                 } else {
                   log.info('Auto-download disabled — skipping GitHub fallback download on startup');
                 }
@@ -608,7 +565,7 @@ export function setupAutoUpdater() {
 
           if (!autoDownloadDisabled) {
             log.info('Auto-downloading update via GitHub fallback after error...');
-            await githubAutoDownload(result.downloadUrl!, result.latestVersion!, 'after error');
+            await downloadGithubUpdate(result.downloadUrl!, result.latestVersion!);
           } else {
             log.info('Auto-download disabled — skipping GitHub fallback download after error');
           }
@@ -653,36 +610,36 @@ export function setupAutoUpdater() {
     log.info('Update downloaded:', info);
     trackUpdateDownloadCompleted(true, info.version, 'electron-updater');
     sendStatusToWindow('update-downloaded', info);
-    showRestartNotification(info.version, () => {
+    const notification = new Notification({
+      title: 'Update Ready',
+      body: `Version ${info.version} will be installed when you quit Goose. Click to install now.`,
+    });
+    notification.on('click', () => {
       trackUpdateInstallInitiated(info.version, 'electron-updater', 'quit_and_install');
       autoUpdater.quitAndInstall(false, true);
     });
+    notification.show();
   });
 }
 
-function showRestartNotification(version: string, restart: () => void) {
-  // An older notification would install the archive it was shown for, so only the newest stays.
-  restartNotification?.close();
-  restartNotification = new Notification({
+function showGithubRestartNotification(update: DownloadedGithubUpdate) {
+  githubRestartNotification?.close();
+  githubRestartNotification = new Notification({
     title: 'Update Ready',
-    body: `Version ${version} has been downloaded. Click to restart Goose now and install it.`,
+    body: `Version ${update.version} has been downloaded. Click to restart Goose now and install it.`,
   });
-  restartNotification.on('click', restart);
-  restartNotification.show();
-}
-
-function restartIntoGithubUpdate(update: DownloadedGithubUpdate) {
-  installGithubUpdate(update).catch((error) => {
-    log.error('Error installing update from notification:', error);
-    // The settings page shows install errors inline, but a notification click has nowhere else
-    // to report one. A permission failure has already been announced by its own notification.
-    if (!(error instanceof UpdateNeedsPermissionError)) {
-      new Notification({
-        title: 'Update failed',
-        body: errorMessage(error, 'Goose could not install the update.'),
-      }).show();
-    }
+  githubRestartNotification.on('click', () => {
+    installGithubUpdate(update).catch((error) => {
+      log.error('Error installing update from notification:', error);
+      if (!(error instanceof UpdateNeedsPermissionError)) {
+        new Notification({
+          title: 'Update failed',
+          body: errorMessage(error, 'Goose could not install the update.'),
+        }).show();
+      }
+    });
   });
+  githubRestartNotification.show();
 }
 
 async function reportFailedGithubInstall() {
@@ -744,55 +701,36 @@ function sendStatusToWindow(event: string, data?: unknown) {
   });
 }
 
-// centralize GitHub fallback auto-download logic.
-async function githubAutoDownload(
-  downloadUrl: string,
-  latestVersion: string,
-  contextLabel = ''
-): Promise<void> {
-  // Reset progress tracking for new download
+async function downloadGithubUpdate(downloadUrl: string, version: string) {
+  const isCurrentUpdate = () =>
+    isUsingGitHubFallback &&
+    githubUpdateInfo.downloadUrl === downloadUrl &&
+    githubUpdateInfo.latestVersion === version;
+
   lastReportedProgress = 0;
-  trackUpdateDownloadStarted(latestVersion, 'github-fallback');
+  trackUpdateDownloadStarted(version, 'github-fallback');
 
-  try {
-    const downloadResult = await githubUpdater.downloadUpdate(
-      downloadUrl,
-      latestVersion,
-      (percent) => {
-        // Only send if progress increased (monotonic)
-        if (percent > lastReportedProgress) {
-          lastReportedProgress = percent;
-          trackUpdateDownloadProgress(percent);
-          sendStatusToWindow('download-progress', { percent });
-        }
-      }
-    );
-
-    if (downloadResult.success && downloadResult.downloadPath) {
-      const downloaded = { version: latestVersion, downloadPath: downloadResult.downloadPath };
-      githubUpdateInfo.downloadPath = downloaded.downloadPath;
-      trackUpdateDownloadCompleted(true, latestVersion, 'github-fallback');
-      sendStatusToWindow('update-downloaded', { version: latestVersion });
-      showRestartNotification(latestVersion, () => restartIntoGithubUpdate(downloaded));
-    } else {
-      trackUpdateDownloadCompleted(false, latestVersion, 'github-fallback', downloadResult.error);
-      log.error(
-        `GitHub auto-download failed${contextLabel ? ` (${contextLabel})` : ''}:`,
-        downloadResult.error
-      );
+  const result = await githubUpdater.downloadUpdate(downloadUrl, version, (percent) => {
+    if (isCurrentUpdate() && percent > lastReportedProgress) {
+      lastReportedProgress = percent;
+      trackUpdateDownloadProgress(percent);
+      sendStatusToWindow('download-progress', { percent });
     }
-  } catch (downloadError) {
-    trackUpdateDownloadCompleted(
-      false,
-      latestVersion,
-      'github-fallback',
-      errorMessage(downloadError, 'unknown')
-    );
-    log.error(
-      `Error during GitHub auto-download${contextLabel ? ` (${contextLabel})` : ''}:`,
-      downloadError
-    );
+  });
+
+  if (!result.success || !result.downloadPath) {
+    const error = result.error || 'Download failed';
+    trackUpdateDownloadCompleted(false, version, 'github-fallback', error);
+    return { success: false, error };
   }
+
+  trackUpdateDownloadCompleted(true, version, 'github-fallback');
+  if (isCurrentUpdate()) {
+    githubUpdateInfo.downloadPath = result.downloadPath;
+    sendStatusToWindow('update-downloaded', { version });
+    showGithubRestartNotification({ version, downloadPath: result.downloadPath });
+  }
+  return { success: true, error: null };
 }
 
 function updateTrayIcon(hasUpdate: boolean) {
