@@ -1,4 +1,4 @@
-mod import_files;
+pub(crate) mod import_files;
 pub mod load_hints;
 
 pub use load_hints::{

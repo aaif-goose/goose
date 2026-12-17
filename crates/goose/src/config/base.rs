@@ -606,14 +606,26 @@ impl Config {
             return Ok(Mapping::new());
         }
         let content = std::fs::read_to_string(target)?;
-        let mut values = parse_yaml_content(&content).unwrap_or_else(|e| {
-            tracing::warn!(
-                "Config file {:?} is corrupt: {}. Starting fresh.",
-                self.write_path(),
-                e
-            );
-            Mapping::new()
-        });
+        let mut values = match parse_yaml_content(&content) {
+            Ok(values) => values,
+            // Starting fresh would drop the sandbox the file asks for, and every shell command
+            // after the write would run unconfined.
+            Err(e) if content.contains(crate::sandbox::SANDBOX_COMMAND_KEY) => {
+                return Err(ConfigError::DeserializeError(format!(
+                    "{} can't be parsed and names {}; fix it before goose writes to it: {e}",
+                    target.display(),
+                    crate::sandbox::SANDBOX_COMMAND_KEY
+                )));
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "Config file {:?} is corrupt: {}. Starting fresh.",
+                    self.write_path(),
+                    e
+                );
+                Mapping::new()
+            }
+        };
 
         if crate::config::migrations::run_migrations(&mut values) {
             if let Err(e) = self.save_values(target, &values) {
@@ -2286,6 +2298,19 @@ mod tests {
             "{:?}",
             config.config_paths()
         );
+    }
+
+    #[test]
+    fn a_corrupt_file_naming_the_sandbox_is_not_rewritten() -> Result<(), ConfigError> {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.yaml");
+        let broken = "GOOSE_SANDBOX_COMMAND: [\"box\"\nplugins: [unclosed";
+        std::fs::write(&path, broken)?;
+        let config = Config::new_with_config_paths(vec![path.clone()], dir.path().join("secrets"))?;
+
+        assert!(config.set_param("plugins", serde_json::json!({})).is_err());
+        assert_eq!(std::fs::read_to_string(&path)?, broken);
+        Ok(())
     }
 
     #[test]

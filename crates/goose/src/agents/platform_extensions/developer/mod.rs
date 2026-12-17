@@ -3,7 +3,7 @@ mod edit;
 pub mod image;
 pub mod shell;
 mod shell_output_streaming;
-mod shell_process;
+pub(crate) mod shell_process;
 pub mod tree;
 
 use crate::agents::platform_extensions::PlatformExtension;

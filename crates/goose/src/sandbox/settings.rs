@@ -1,0 +1,146 @@
+//! Reading `GOOSE_SANDBOX_COMMAND` and `GOOSE_SANDBOX_STATUS_COMMAND` from goose's config.
+
+use std::path::Path;
+
+use super::{
+    CWD_PLACEHOLDER, READONLY_FLAG_PLACEHOLDER, SANDBOX_COMMAND_KEY, SANDBOX_STATUS_COMMAND_KEY,
+};
+use crate::config::search_path::SearchPaths;
+use crate::config::{Config, ConfigError};
+
+#[derive(Debug)]
+pub(super) struct SandboxConfig {
+    pub(super) command: Vec<String>,
+    pub(super) status_command: Option<Vec<String>>,
+}
+
+/// `Ok(None)` when unset. Anything set but unusable is an error, so the caller refuses.
+pub(super) fn configured() -> Result<Option<SandboxConfig>, String> {
+    let config = Config::global();
+    let Some(command) = read_argv(config, SANDBOX_COMMAND_KEY)? else {
+        return Ok(None);
+    };
+    let status_command = read_argv(config, SANDBOX_STATUS_COMMAND_KEY)?;
+    Ok(Some(SandboxConfig {
+        command,
+        status_command,
+    }))
+}
+
+/// Whether a sandbox was asked for, valid or not, without probing it.
+pub(crate) fn requested() -> bool {
+    !matches!(configured(), Ok(None))
+}
+
+/// Read like any other setting. A confined command can't break the config files (they are
+/// protected paths), but a person can, and goose skips a file it can't parse for every
+/// setting. One that names this key was meant to set it: neither another file's value nor
+/// none at all is what it asked for.
+fn read_argv(config: &Config, key: &str) -> Result<Option<Vec<String>>, String> {
+    // `get_param` treats a variable it can't decode as unset and falls back to the files.
+    if std::env::var_os(key).is_some_and(|value| value.to_str().is_none()) {
+        return Err(format!("{key} is not valid UTF-8"));
+    }
+    let (value, unreadable) = config.get_param_reporting_unreadable::<Vec<String>>(key);
+    if let Some(file) = unreadable.iter().find(|file| file.mentions(key)) {
+        return Err(format!(
+            "{} can't be parsed and names {key}; fix the file",
+            file.path.display()
+        ));
+    }
+    match value {
+        Err(ConfigError::NotFound(_)) => Ok(None),
+        Err(error) => Err(format!(
+            "{key} must be a list such as [\"my-sandbox\", \"--\"]: {error}"
+        )),
+        Ok(argv) => validate_argv(key, argv)
+            .and_then(|argv| resolve_program(key, argv))
+            .map(Some),
+    }
+}
+
+fn validate_argv(key: &str, argv: Vec<String>) -> Result<Vec<String>, String> {
+    if argv.first().is_none_or(|program| program.trim().is_empty()) {
+        return Err(format!("{key} is set but names no program"));
+    }
+    Ok(argv)
+}
+
+/// A relative program would resolve against the session's working directory, which the
+/// workspace (or an ACP client) controls.
+fn check_program_path(key: &str, program: &str) -> Result<(), String> {
+    let path = Path::new(program);
+    if program.contains(CWD_PLACEHOLDER) || program.starts_with(READONLY_FLAG_PLACEHOLDER.0) {
+        return Err(format!("{key} cannot take its program from a placeholder"));
+    }
+    if !path.is_absolute() && path.components().count() > 1 {
+        return Err(format!(
+            "{key} names {program}: use an absolute path or a name on PATH"
+        ));
+    }
+    Ok(())
+}
+
+fn resolve_program(key: &str, mut argv: Vec<String>) -> Result<Vec<String>, String> {
+    check_program_path(key, &argv[0])?;
+    let resolved = SearchPaths::builder()
+        .resolve(&argv[0])
+        .map_err(|error| format!("{key}: cannot find {}: {error}", argv[0]))?;
+    match resolved.to_str() {
+        Some(path) if resolved.is_absolute() => argv[0] = path.to_string(),
+        _ => {
+            return Err(format!(
+                "{key}: {} resolved to {}, not an absolute path",
+                argv[0],
+                resolved.display()
+            ))
+        }
+    }
+    Ok(argv)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn argv_names_a_program() {
+        assert!(validate_argv("K", vec!["box".into(), "--".into()]).is_ok());
+        assert!(validate_argv("K", vec![]).is_err());
+        assert!(validate_argv("K", vec![" ".into()]).is_err());
+    }
+
+    #[test]
+    fn program_never_resolves_against_the_workspace() {
+        assert!(check_program_path("K", "my-sandbox").is_ok());
+        #[cfg(not(windows))]
+        assert!(check_program_path("K", "/usr/bin/sandbox-exec").is_ok());
+        #[cfg(windows)]
+        assert!(check_program_path("K", r"C:\tools\sandbox.exe").is_ok());
+        assert!(check_program_path("K", "./sandbox").is_err());
+        assert!(check_program_path("K", "bin/sandbox").is_err());
+        assert!(check_program_path("K", "{cwd}/sandbox").is_err());
+        assert!(check_program_path("K", "{readonly:--x}").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_file_naming_the_key_wins_over_another_files_value() {
+        let key = "GOOSE_SANDBOX_LAYERS_TEST";
+        let dir = tempfile::tempdir().unwrap();
+        let [readable, broken] = ["readable.yaml", "broken.yaml"].map(|name| dir.path().join(name));
+        std::fs::write(&readable, format!("{key}: [\"/bin/sh\"]\n")).unwrap();
+        let config = Config::new_with_config_paths(
+            vec![readable, broken.clone()],
+            dir.path().join("secrets"),
+        )
+        .unwrap();
+
+        std::fs::write(&broken, format!("{key}: [unclosed")).unwrap();
+        let error = read_argv(&config, key).unwrap_err();
+        assert!(error.contains("can't be parsed"), "{error}");
+
+        std::fs::write(&broken, "OTHER: [unclosed").unwrap();
+        assert!(read_argv(&config, key).unwrap().is_some());
+    }
+}
