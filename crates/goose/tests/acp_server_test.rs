@@ -794,6 +794,196 @@ fn test_write_file() {
     run_test(async { run_write_file::<AcpServerConnection>().await });
 }
 
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WriteApprovalCase {
+    Create,
+    Overwrite,
+    Retarget,
+    WriteOnly,
+    AlwaysAllow,
+    LaterDenial,
+}
+
+#[cfg(unix)]
+#[test_case::test_case(WriteApprovalCase::Create; "create")]
+#[test_case::test_case(WriteApprovalCase::Overwrite; "overwrite")]
+#[test_case::test_case(WriteApprovalCase::Retarget; "changed destination")]
+#[cfg_attr(target_os = "macos", test_case::test_case(WriteApprovalCase::WriteOnly; "write only overwrite"))]
+#[test_case::test_case(WriteApprovalCase::AlwaysAllow; "successful always allow")]
+#[test_case::test_case(WriteApprovalCase::LaterDenial; "later denial stays in effect")]
+fn test_write_approval_destination(case: WriteApprovalCase) {
+    use agent_client_protocol::schema::v1::{
+        InitializeRequest, PermissionOptionKind, RequestPermissionRequest, SessionNotification,
+    };
+    use agent_client_protocol::schema::ProtocolVersion;
+    use agent_client_protocol::{Agent, ByteStreams, Client, ConnectionTo};
+    use common_tests::fixtures::map_permission_response;
+    use std::fs;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::time::Duration;
+
+    run_test(async move {
+        let overwrite = case != WriteApprovalCase::Create;
+        let data_root = tempfile::tempdir().unwrap();
+        let work_dir = tempfile::tempdir().unwrap();
+        let work_path = work_dir.path().canonicalize().unwrap();
+        let approved_dir = work_path.join("approved");
+        let other_dir = work_path.join("other");
+        fs::create_dir(&approved_dir).unwrap();
+        fs::create_dir(&other_dir).unwrap();
+        let alias = work_path.join("alias");
+        symlink(&approved_dir, &alias).unwrap();
+        let approved_file = approved_dir.join("note.txt");
+        let other_file = other_dir.join("note.txt");
+        if overwrite {
+            fs::write(&approved_file, "original").unwrap();
+        }
+        if case == WriteApprovalCase::WriteOnly {
+            fs::set_permissions(&approved_file, fs::Permissions::from_mode(0o200)).unwrap();
+            assert_eq!(
+                fs::File::open(&approved_file).unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+        }
+        fs::write(&other_file, "untouched").unwrap();
+
+        let action = if overwrite { "Wrote" } else { "Created" };
+        let expected_result = if case == WriteApprovalCase::Retarget {
+            "Request fresh approval".to_string()
+        } else {
+            format!("{action} {}", approved_file.display())
+        };
+        const PROMPT: &str = "Write the approval fixture";
+        let stream = if case == WriteApprovalCase::LaterDenial {
+            concat!(
+                r#"data: {"id":"write","model":"gpt-4.1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-write","type":"function","function":{"name":"write","arguments":"{\"path\":\"alias/note.txt\",\"content\":\"approved content\"}"}},{"index":1,"id":"call-denied","type":"function","function":{"name":"write","arguments":"{\"path\":\"other/note.txt\",\"content\":\"denied content\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+                "\n\ndata: [DONE]\n\n"
+            )
+        } else {
+            concat!(
+                r#"data: {"id":"write","model":"gpt-4.1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-write","type":"function","function":{"name":"write","arguments":"{\"path\":\"alias/note.txt\",\"content\":\"approved content\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+                "\n\ndata: [DONE]\n\n"
+            )
+        };
+        let openai = OpenAiFixture::new(
+            vec![
+                (PROMPT.to_string(), stream),
+                (
+                    expected_result,
+                    include_str!("acp_test_data/openai_tool_result.txt"),
+                ),
+            ],
+            AcpServerConnection::expected_session_id(),
+        )
+        .await;
+        let (transport, _server, permission_manager) = spawn_acp_server_in_process(
+            openai.uri(),
+            &["developer".to_string()],
+            data_root.path(),
+            GooseMode::Approve,
+            None,
+            goose_test_support::TEST_MODEL,
+            true,
+        )
+        .await;
+        let approved_path = approved_file.to_str().unwrap().to_owned();
+        let denied_path = other_file.to_str().unwrap().to_owned();
+        let (outgoing, incoming) = transport.into_parts();
+        tokio::time::timeout(
+            Duration::from_secs(15),
+            Client
+                .builder()
+                .on_receive_notification(
+                    |_: SessionNotification, _| async { Ok(()) },
+                    agent_client_protocol::on_receive_notification!(),
+                )
+                .on_receive_request(
+                    async move |request: RequestPermissionRequest, responder, _| {
+                        assert!(request.tool_call.fields.content.is_none());
+                        assert!(request
+                            .options
+                            .iter()
+                            .any(|option| option.kind == PermissionOptionKind::AllowAlways));
+                        let path = if request.tool_call.tool_call_id.0.as_ref() == "call-denied" {
+                            &denied_path
+                        } else {
+                            &approved_path
+                        };
+                        assert_eq!(
+                            request.tool_call.fields.raw_input.as_ref().unwrap()["path"],
+                            path.as_str()
+                        );
+                        let decision = if path == &denied_path {
+                            PermissionDecision::RejectAlways
+                        } else if case == WriteApprovalCase::Retarget {
+                            fs::remove_file(&alias).unwrap();
+                            symlink(&other_dir, &alias).unwrap();
+                            PermissionDecision::AllowAlways
+                        } else if matches!(
+                            case,
+                            WriteApprovalCase::AlwaysAllow | WriteApprovalCase::LaterDenial
+                        ) {
+                            PermissionDecision::AllowAlways
+                        } else {
+                            PermissionDecision::AllowOnce
+                        };
+                        responder.respond(map_permission_response(&request, decision))
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .connect_with(
+                    ByteStreams::new(outgoing, incoming),
+                    async move |cx: ConnectionTo<Agent>| {
+                        cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                            .block_task()
+                            .await?;
+                        let session = cx
+                            .send_request(NewSessionRequest::new(work_path))
+                            .block_task()
+                            .await?;
+                        let response = cx
+                            .send_request(PromptRequest::new(
+                                session.session_id,
+                                vec![ContentBlock::Text(TextContent::new(PROMPT))],
+                            ))
+                            .block_task()
+                            .await?;
+                        assert_eq!(response.stop_reason, StopReason::EndTurn);
+                        Ok(())
+                    },
+                ),
+        )
+        .await
+        .expect("approved write timed out")
+        .unwrap();
+
+        assert_eq!(fs::read_to_string(other_file).unwrap(), "untouched");
+        if case == WriteApprovalCase::WriteOnly {
+            fs::set_permissions(&approved_file, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        if case == WriteApprovalCase::Retarget {
+            assert_eq!(fs::read_to_string(approved_file).unwrap(), "original");
+            assert_eq!(permission_manager.get_user_permission("write"), None);
+        } else {
+            assert_eq!(
+                fs::read_to_string(approved_file).unwrap(),
+                "approved content"
+            );
+        }
+        use goose::config::permission::PermissionLevel;
+        let expected_permission = match case {
+            WriteApprovalCase::AlwaysAllow => Some(PermissionLevel::AlwaysAllow),
+            WriteApprovalCase::LaterDenial => Some(PermissionLevel::NeverAllow),
+            _ => None,
+        };
+        assert_eq!(
+            permission_manager.get_user_permission("write"),
+            expected_permission
+        );
+    });
+}
+
 #[test]
 fn test_initialize_doesnt_hit_provider() {
     run_test(async { run_initialize_doesnt_hit_provider::<AcpServerConnection>().await });
