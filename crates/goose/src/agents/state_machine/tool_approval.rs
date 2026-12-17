@@ -18,6 +18,8 @@ use crate::tool_inspection::{
     get_security_finding_id_from_results, InspectionAction, ToolInspectionManager,
 };
 
+const SECURITY_FINDING_ID_KEY: &str = "goose.security_finding_id";
+
 pub struct GooseToolApproval<'a> {
     tool_inspection_manager: &'a ToolInspectionManager,
     tools: Arc<Mutex<Option<Arc<ToolSnapshot>>>>,
@@ -49,7 +51,7 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
         let to_inspect: Vec<ToolRequest> =
             requests.iter().map(|request| (*request).clone()).collect();
         if to_inspect.is_empty() {
-            return Ok(requests.iter().map(|_| ApprovalDecision::Allow).collect());
+            return Ok(Vec::new());
         }
 
         let inspection_results = self
@@ -111,18 +113,17 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
                     }
                 }
             }
-            if let Some(finding_id) =
-                get_security_finding_id_from_results(&request.id, &inspection_results)
-            {
-                tracing::info!(
-                    monotonic_counter.goose.prompt_injection_user_decisions = 1,
-                    security.event_type = "approval_request",
-                    security.finding_id = %finding_id,
-                    tool.request_id = %request.id,
-                    "security finding: approval requested"
-                );
-            }
-            decisions.push(ApprovalDecision::Ask { prompt });
+            let metadata = get_security_finding_id_from_results(&request.id, &inspection_results)
+                .map(|finding_id| {
+                    tracing::info!(
+                        security.event_type = "approval_request",
+                        security.finding_id = %finding_id,
+                        tool.request_id = %request.id,
+                        "security finding: approval requested"
+                    );
+                    serde_json::json!({ SECURITY_FINDING_ID_KEY: finding_id })
+                });
+            decisions.push(ApprovalDecision::Ask { prompt, metadata });
         }
         Ok(decisions)
     }
@@ -152,7 +153,26 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
         session: &Session,
         request: &ToolRequest,
         permission: &Permission,
+        metadata: Option<&serde_json::Value>,
     ) -> Result<()> {
+        if let Some(finding_id) = metadata
+            .and_then(|meta| meta.get(SECURITY_FINDING_ID_KEY))
+            .and_then(serde_json::Value::as_str)
+        {
+            let action = match permission {
+                Permission::AllowOnce | Permission::AlwaysAllow => "ALLOW",
+                _ => "BLOCK",
+            };
+            tracing::info!(
+                monotonic_counter.goose.prompt_injection_user_decisions = 1,
+                security.event_type = "user_decision",
+                security.action = action,
+                security.finding_id = %finding_id,
+                tool.request_id = %request.id,
+                user.decision = ?permission,
+                "security finding: user decision"
+            );
+        }
         let level = match permission {
             Permission::AlwaysAllow => PermissionLevel::AlwaysAllow,
             Permission::AlwaysDeny => PermissionLevel::NeverAllow,
