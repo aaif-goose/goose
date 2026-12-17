@@ -129,3 +129,22 @@ pub(crate) fn resolve_model(name: &str, available: &[String]) -> String {
         .cloned()
         .unwrap_or_else(|| name.to_owned())
 }
+
+#[test]
+fn resolve_saved_cursor_models() {
+    let models = [
+        "default[]".into(),
+        "composer-2.5[fast=true]".into(),
+        "composer-2.5[fast=false]".into(),
+    ];
+    for (saved, expected) in [
+        ("auto", "default[]"),
+        ("composer-2.5-fast", "composer-2.5[fast=true]"),
+        ("composer-2.5", "composer-2.5[fast=false]"),
+    ] {
+        assert_eq!(resolve_model(saved, &models), expected);
+    }
+    let exact = ["default[]".into(), "auto".into()];
+    assert_eq!(resolve_model("auto", &exact), "auto");
+    assert_eq!(resolve_model("auto", &[]), "auto");
+}
