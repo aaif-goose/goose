@@ -2,6 +2,7 @@ use crate::{
     agents::{
         state_machine::messages_since_kickoff, AgentEvent, SessionConfig, StateMachineServices,
     },
+    config::Config,
     conversation::message::{ActionRequiredData, Message, MessageContent},
     prompt_template::render_template,
     session::extension_data::{EnabledExtensionsState, ExtensionState},
@@ -22,6 +23,7 @@ use tracing::Instrument;
 
 #[derive(Serialize)]
 pub struct SubagentPromptContext {
+    pub self_identify_text: Option<String>,
     pub max_turns: usize,
     pub tool_count: usize,
     pub available_tools: String,
@@ -292,6 +294,7 @@ async fn build_subagent_prompt(
     render_template(
         "subagent_system.md",
         &SubagentPromptContext {
+            self_identify_text: Config::global().get_goose_self_identify_text(),
             max_turns,
             tool_count: tool_names.len(),
             available_tools: tool_names.join(", "),

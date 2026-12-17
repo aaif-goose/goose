@@ -8,6 +8,7 @@
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
 
 use oi_kit_provider_types::conversation::message::Message;
+use oi_kit_provider_types::utils::sanitize_unicode_tags;
 use rmcp::model::{CallToolRequestParams, Tool};
 use serde_json::json;
 use std::borrow::Cow;
@@ -35,7 +36,13 @@ pub(crate) fn load_tiny_model_prompt() -> String {
 
     let shell = env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
 
+    let self_identify_text = crate::config_resolver::string_param("GOOSE_SELF_IDENTIFY_TEXT")
+        .ok()
+        .flatten()
+        .map(|text| sanitize_unicode_tags(text.trim()));
+
     let context = json!({
+        "self_identify_text": self_identify_text,
         "os": os,
         "working_directory": working_directory,
         "shell": shell,
@@ -534,6 +541,17 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn identity_setting_reaches_small_model_prompt() {
+        crate::config_resolver::set_string_param_resolver(|key| {
+            Ok((key == "GOOSE_SELF_IDENTIFY_TEXT").then(|| "You are Acme Assistant.".to_string()))
+        });
+
+        let prompt = load_tiny_model_prompt();
+
+        assert!(prompt.starts_with("You are Acme Assistant."), "{prompt}");
     }
 
     #[test]
