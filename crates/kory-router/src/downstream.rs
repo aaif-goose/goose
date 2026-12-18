@@ -7,8 +7,8 @@ use std::time::Duration;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::schema::v1::{
     AuthMethod, AuthenticateRequest, Error as AcpError, InitializeRequest, InitializeResponse,
-    NewSessionRequest, NewSessionResponse, SessionConfigId, SessionConfigKind, SessionConfigOption,
-    SessionConfigOptionCategory,
+    NewSessionRequest, NewSessionResponse, NoticeCapabilities, SessionConfigId, SessionConfigKind,
+    SessionConfigOption, SessionConfigOptionCategory,
 };
 use agent_client_protocol::{Client as ClientRole, on_receive_dispatch};
 
@@ -42,6 +42,7 @@ pub enum SelectionKind {
 pub struct ProcessTargetSpec {
     pub key: ProcessKey,
     pub agent_name: String,
+    pub(crate) is_codex: bool,
     pub command: String,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
@@ -106,10 +107,12 @@ fn claude_code_env(
 
 /// Expand one agent config into its process targets.
 pub(crate) fn agent_targets(agent: &AgentConfig) -> Vec<ProcessTargetSpec> {
+    let is_codex = crate::accounts::provider(agent) == Some("codex");
     match &agent.model_selection {
         ModelSelectionConfig::ConfigOption => vec![ProcessTargetSpec {
             key: ProcessKey(agent.name.clone()),
             agent_name: agent.name.clone(),
+            is_codex,
             command: agent.command.command.clone(),
             args: agent.command.args.clone(),
             env: claude_code_env(
@@ -152,6 +155,7 @@ pub(crate) fn agent_targets(agent: &AgentConfig) -> Vec<ProcessTargetSpec> {
                 ProcessTargetSpec {
                     key: ProcessKey(format!("{}#{}", agent.name, model.id)),
                     agent_name: agent.name.clone(),
+                    is_codex,
                     command: agent.command.command.clone(),
                     args,
                     env,
@@ -623,8 +627,11 @@ async fn probe_target_inner(shared: &Arc<Shared>, key: &ProcessKey) -> ProbeOutc
 
     // 1. initialize, passing through the upstream client's capabilities so
     //    fs/terminal callbacks relay cleanly.
-    let init_req = InitializeRequest::new(ProtocolVersion::V1)
-        .client_capabilities(shared.upstream_client_capabilities());
+    let mut capabilities = shared.upstream_client_capabilities();
+    if spec.is_codex {
+        capabilities.session.get_or_insert_default().notices = Some(NoticeCapabilities::new());
+    }
+    let init_req = InitializeRequest::new(ProtocolVersion::V1).client_capabilities(capabilities);
     let init: InitializeResponse = match conn.send_request(init_req).block_task().await {
         Ok(resp) => resp,
         Err(err) => {

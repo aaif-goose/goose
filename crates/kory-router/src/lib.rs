@@ -9,6 +9,7 @@ pub mod auth;
 pub mod candidate;
 pub mod classifier;
 pub mod cli;
+mod codex_diagnostics;
 pub mod codex_logs;
 pub mod config;
 pub mod config_admin;

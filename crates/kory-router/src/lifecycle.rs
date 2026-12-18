@@ -105,6 +105,7 @@ pub fn on_session_load(
     };
     let mut raw_response = false;
     let mut last_raw_tool = None;
+    let mut diagnostics = crate::codex_diagnostics::Diagnostics::default();
     for entry in entries {
         if entry.kind == "router_notice" {
             let mut notif = SessionNotification::new(
@@ -133,6 +134,7 @@ pub fn on_session_load(
             "user_prompt" | "user_steer" => {
                 if entry.kind == "user_prompt" {
                     raw_response = false;
+                    diagnostics.begin_turn();
                 }
                 let blocks: Vec<ContentBlock> = entry
                     .detail
@@ -146,10 +148,14 @@ pub fn on_session_load(
                     .collect()
             }
             "session_update" => {
-                let update = entry
-                    .detail
-                    .as_ref()
-                    .and_then(|v| serde_json::from_value::<SessionUpdate>(v.clone()).ok());
+                let update = entry.detail.as_ref().and_then(|detail| {
+                    serde_json::from_value::<SessionUpdate>(
+                        diagnostics
+                            .failed_command_result(detail)
+                            .unwrap_or_else(|| detail.clone()),
+                    )
+                    .ok()
+                });
                 if matches!(update, Some(SessionUpdate::AgentMessageChunk(_))) {
                     raw_response = true;
                 }
@@ -170,7 +176,12 @@ pub fn on_session_load(
             )],
             "tool_call" if entry.detail != last_raw_tool => entry
                 .detail
-                .and_then(|v| serde_json::from_value(v).ok())
+                .and_then(|detail| {
+                    serde_json::from_value(
+                        diagnostics.failed_command_result(&detail).unwrap_or(detail),
+                    )
+                    .ok()
+                })
                 .into_iter()
                 .collect(),
             _ => Vec::new(),

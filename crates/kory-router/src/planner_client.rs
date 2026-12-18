@@ -137,6 +137,7 @@ pub(crate) async fn open_child(
         DownstreamRoute::Delegate {
             parent_router_sid: sid.into(),
             capture,
+            diagnostics: Arc::default(),
         },
     )
     .await;

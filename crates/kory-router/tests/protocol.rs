@@ -10868,6 +10868,167 @@ async fn prompt_command_reaps_downstream_adapter_on_sigterm() {
 }
 
 #[tokio::test]
+async fn codex_diagnostics_are_readable_live_and_on_replay() {
+    use serde_json::{Value, json};
+
+    let state = temp_state_file("codex-diagnostics");
+    let log = temp_log("codex-diagnostics");
+    let yaml = format!(
+        "state_file: {}\ndelegation: {{ enabled: false }}\nagents:\n{}",
+        state.display(),
+        agent_yaml(
+            "codex",
+            &[("gpt-5.6", 1)],
+            &[("MOCK_LOG", log.to_str().unwrap())]
+        )
+    );
+    run_test(yaml, async |cx, observed| {
+        init(&cx).await?;
+        let sid = new_session(&cx).await?.session_id.0.to_string();
+        let notice = |title: &str, detail: &str| {
+            json!({"sessionUpdate":"notice", "severity":"warning",
+                   "title":title, "description":detail})
+        };
+        let delta = |id: &str, text: &str| {
+            let mut update = json!({"sessionUpdate":"tool_call_update", "toolCallId":id,
+                   "_meta":{"terminal_output_delta":{"terminal_id":id, "data":text}}});
+            if id == "failed-b" {
+                update["content"] = json!([{"type":"terminal", "terminalId":id}]);
+            }
+            update
+        };
+        let finish = |id: &str, status: &str, code: i32| {
+            json!({"sessionUpdate":"tool_call_update", "toolCallId":id, "status":status,
+                   "_meta":{"terminal_exit":{"terminal_id":id, "exit_code":code, "signal":null}}})
+        };
+        let script = |updates: &[Value]| format!("ACP_UPDATES:{}", json!(updates));
+        let title = "PreToolUse hook blocked the tool call";
+        let ordinary = format!("{title}: This sentence is from the model.\n\n");
+        let legacy = json!({"sessionUpdate":"agent_message_chunk",
+                            "content":{"type":"text", "text":format!("{title}: Check the file.\n\n")}});
+        let mut updates = vec![notice(title, "Check the file."), legacy];
+        for id in ["ok", "failed-a", "failed-b"] {
+            let mut update = json!({"sessionUpdate":"tool_call", "toolCallId":id, "kind":"execute",
+                                "name":"exec_command", "title":id, "status":"in_progress"});
+            if id != "failed-b" {
+                update["content"] = json!([{"type":"terminal", "terminalId":id}]);
+            }
+            updates.push(update);
+        }
+        updates.extend([
+            delta("failed-a", "first "),
+            delta("failed-b", "second"),
+            delta("failed-a", "failure"),
+            finish("failed-b", "failed", 9),
+            finish("failed-a", "failed", 7),
+            delta("ok", "successful output"),
+            finish("ok", "completed", 0),
+            json!({"sessionUpdate":"agent_message_chunk", "messageId":"model-message",
+                   "content":{"type":"text", "text":ordinary}}),
+        ]);
+        let response = prompt_text(&cx, &sid, &script(&updates)).await?;
+        assert_eq!(response.stop_reason, StopReason::EndTurn);
+        assert!(read_log(&log).iter().any(|row|
+            row["event"] == "initialize" && row["client_notices"] == true));
+
+        // A new turn may report the same denial, even if the turn ends before
+        // Codex emits any model text.
+        let stop = script(&[notice(title, "Check the file."),
+            notice("UserPromptSubmit hook blocked the prompt", "Change the prompt.")]);
+        assert_eq!(prompt_text(&cx, &sid, &stop).await?.stop_reason, StopReason::EndTurn);
+        let check_updates = || {
+            let notices = notices_for(&observed, &sid);
+            let details: Vec<_> = notices.iter().filter(|n| n["kind"] == "hook")
+                .map(|n| n["detail"].as_str().unwrap()).collect();
+            assert_eq!(details, ["Check the file.", "Check the file.", "Change the prompt."]);
+            let text = agent_text(&observed, &sid);
+            assert!(text.contains(&ordinary), "{text}");
+            assert!(text.contains("Change the prompt."), "{text}");
+            let finished: Vec<Value> = observed.lock().unwrap().updates.iter()
+                .filter_map(|n| match &n.update {
+                    SessionUpdate::ToolCallUpdate(update) if update.fields.status.is_some() => {
+                        Some(serde_json::to_value(update).unwrap())
+                    }
+                    _ => None,
+                }).collect();
+            assert_eq!(finished.len(), 3, "{finished:?}");
+            assert_eq!(finished[0]["toolCallId"], "failed-b");
+            assert_eq!(finished[0]["content"][0]["terminalId"], "failed-b");
+            assert_eq!(finished[0]["content"][1]["content"]["text"], "Command exited with code 9.\n\nsecond");
+            assert_eq!(finished[1]["toolCallId"], "failed-a");
+            assert_eq!(finished[1]["content"][1]["content"]["text"], "Command exited with code 7.\n\nfirst failure");
+            assert_eq!(finished[2]["toolCallId"], "ok");
+            assert!(finished[2].get("content").is_none(), "{finished:?}");
+        };
+        check_updates();
+        observed.lock().unwrap().updates.clear();
+        cx.send_request(agent_client_protocol::schema::v1::LoadSessionRequest::new(
+            sid.clone(), std::env::temp_dir(),
+        )).block_task().await?;
+        check_updates();
+        Ok(())
+    }).await;
+}
+
+#[tokio::test]
+async fn codex_delegate_returns_diagnostics_on_each_turn() {
+    use kory_router::delegate_mcp::{
+        DelegateFollowupArgs, DelegateTaskArgs, run_delegate_followup, run_delegate_task,
+    };
+    use serde_json::json;
+
+    let state = temp_state_file("codex-delegate-diagnostics");
+    let yaml = format!(
+        "state_file: {}\nauto_upgrade: {{enabled: false}}\ndelegation: {{enabled: true}}\nagents:\n{}{}",
+        state.display(),
+        agent_yaml("parent", &[("opus", 4)], &[]),
+        agent_yaml("codex", &[("gpt-5.6", 1)], &[]),
+    );
+    run_test_shared(yaml, async |cx, _observed, shared| {
+        init(&cx).await?;
+        let sid = new_session(&cx).await?.session_id.0.to_string();
+        prompt_text(&cx, &sid, "[router: candidate=parent/opus]\nprepare").await?;
+        let denial = "PreToolUse hook blocked the tool call: Check the file.";
+        let script = |output: &str, code: i32| {
+            format!(
+                "ACP_UPDATES:{}",
+                json!([
+                    {"sessionUpdate":"notice", "severity":"warning",
+                     "title":"PreToolUse hook blocked the tool call", "description":"Check the file."},
+                    {"sessionUpdate":"agent_message_chunk",
+                     "content":{"type":"text", "text":format!("{denial}\n\n")}},
+                    {"sessionUpdate":"tool_call_update", "toolCallId":"shell",
+                     "_meta":{"terminal_output_delta":{"terminal_id":"shell", "data":output}}},
+                    {"sessionUpdate":"tool_call_update", "toolCallId":"shell", "status":"failed",
+                     "_meta":{"terminal_exit":{"terminal_id":"shell", "exit_code":code}}},
+                    {"sessionUpdate":"agent_message_chunk", "messageId":"model-message",
+                     "content":{"type":"text", "text":"Model response."}}
+                ])
+            )
+        };
+        let args = serde_json::from_value::<DelegateTaskArgs>(json!({
+            "task": script("first stderr", 7),
+            "keep_open": true,
+            "hints": {"candidate": "codex/gpt-5.6"}
+        })).unwrap();
+        let first = run_delegate_task(&shared, &sid, args).await.unwrap();
+        assert_eq!(first.matches(denial).count(), 1, "{first}");
+        assert!(first.contains("Tool call shell: Command exited with code 7.\n\nfirst stderr"), "{first}");
+        assert!(first.contains("Model response."), "{first}");
+        let delegate_id = shared.live_delegates.lock().unwrap().keys().next().unwrap().clone();
+        let second = run_delegate_followup(&shared, &sid, DelegateFollowupArgs {
+            delegate_id,
+            message: script("second stderr", 9),
+            ..Default::default()
+        }).await.unwrap();
+        assert_eq!(second.matches(denial).count(), 1, "{second}");
+        assert!(second.contains("Tool call shell: Command exited with code 9.\n\nsecond stderr"), "{second}");
+        assert!(!second.contains("first stderr"), "{second}");
+        Ok(())
+    }).await;
+}
+
+#[tokio::test]
 async fn lifecycle_list_load_delete_roundtrip() {
     let state = temp_state_file("lifecycle");
     let yaml = format!(

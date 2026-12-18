@@ -510,6 +510,22 @@ async fn run_prompt(
         return responder.respond(PromptResponse::new(StopReason::EndTurn));
     }
 
+    if let Some(updates) = text
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("ACP_UPDATES:"))
+    {
+        let updates: Vec<serde_json::Value> = serde_json::from_str(updates)
+            .map_err(|error| AcpError::invalid_params().data(error.to_string()))?;
+        for update in updates {
+            cx.send_notification(UntypedMessage::new(
+                "session/update",
+                json!({ "sessionId": session_id, "update": update }),
+            )?)?;
+        }
+        return responder.respond(PromptResponse::new(StopReason::EndTurn));
+    }
+
     if mock.exit_on_prompt {
         // Simulate a crash mid-turn.
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -1454,6 +1470,8 @@ async fn main() {
                             .elicitation
                             .as_ref()
                             .is_some_and(|e| e.form.is_some()),
+                        "client_notices": req.client_capabilities.session.as_ref()
+                            .is_some_and(|s| s.notices.is_some()),
                     }));
                     let session_caps = if mock.supports_lifecycle {
                         agent_client_protocol::schema::v1::SessionCapabilities::new()

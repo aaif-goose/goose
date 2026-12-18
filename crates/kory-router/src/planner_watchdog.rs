@@ -100,6 +100,10 @@ impl TurnProgress {
             return;
         };
         let text = match update.get("sessionUpdate").and_then(Value::as_str) {
+            Some("notice") if update["severity"] == "warning" => update["description"]
+                .as_str()
+                .filter(|description| !description.trim().is_empty())
+                .or_else(|| update["title"].as_str()),
             Some("agent_message_chunk" | "agent_thought_chunk") => update
                 .pointer("/content/text")
                 .and_then(Value::as_str)
@@ -781,6 +785,21 @@ mod tests {
         adapter.kill().unwrap();
         adapter.wait().unwrap();
         assert!(wait_until(&|| !watch.command_running()));
+    }
+
+    #[test]
+    fn warning_with_blank_description_uses_its_title() {
+        let mut progress = TurnProgress::new(Instant::now());
+        progress.note_adapter_notice(&json_update(json!({
+            "sessionUpdate": "notice",
+            "severity": "warning",
+            "title": "PreToolUse hook blocked the tool call",
+            "description": " \n"
+        })));
+        assert_eq!(
+            progress.adapter_notice.as_deref(),
+            Some("PreToolUse hook blocked the tool call")
+        );
     }
 
     // A child that never starts names its adapter's notice, and a broken hook

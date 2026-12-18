@@ -28,6 +28,7 @@ use crate::candidate::{CandidateId, RequiredCaps, TaskClass};
 use crate::classifier::{ClassifyInput, classify_heuristic};
 use crate::config::{CandidateHintMode, StrategyKind};
 use crate::delegate_hook::DelegateEvent;
+use crate::downstream::ProcessKey;
 use crate::session::{
     DelegateHandle, DownstreamRoute, Shared, close_downstream_session, open_downstream_session,
     resolve_mode_id,
@@ -2058,6 +2059,7 @@ async fn run_delegate_task_inner(
                 DownstreamRoute::Delegate {
                     parent_router_sid: router_sid.to_string(),
                     capture: capture.clone(),
+                    diagnostics: Arc::default(),
                 },
             )
             .await
@@ -2417,6 +2419,7 @@ async fn run_delegate_task_inner(
                 let result = prompt_unless_stalled(
                     shared,
                     &opened.conn,
+                    &opened.process_key,
                     &sub_sid,
                     prompt,
                     &candidate,
@@ -2437,6 +2440,7 @@ async fn run_delegate_task_inner(
                         gate_turns(
                             shared,
                             &TurnGate {
+                                process_key: &opened.process_key,
                                 lifecycle: lifecycle.as_ref(),
                                 conn: &opened.conn,
                                 downstream_sid: &opened.downstream_sid,
@@ -2641,6 +2645,7 @@ async fn run_delegate_task_inner(
 /// What `gate_turns` needs to continue one delegate session.
 struct TurnGate<'a> {
     candidate: &'a CandidateId,
+    process_key: &'a ProcessKey,
     lifecycle: Option<&'a DelegateEvent>,
     conn: &'a agent_client_protocol::ConnectionTo<agent_client_protocol::Agent>,
     downstream_sid: &'a str,
@@ -2794,6 +2799,7 @@ async fn gate_turns(
         resp = prompt_unless_stalled(
             shared,
             gate.conn,
+            gate.process_key,
             gate.sub_sid,
             prompt,
             gate.candidate,
@@ -2902,6 +2908,7 @@ fn worker_stopped(
 async fn prompt_unless_stalled(
     shared: &Arc<Shared>,
     conn: &agent_client_protocol::ConnectionTo<agent_client_protocol::Agent>,
+    process_key: &ProcessKey,
     sub_sid: &str,
     prompt: PromptRequest,
     candidate: &CandidateId,
@@ -2909,6 +2916,11 @@ async fn prompt_unless_stalled(
     planner: Option<&crate::planner_workflow::WorkerIdentity>,
     capture: &Mutex<String>,
 ) -> Result<agent_client_protocol::schema::v1::PromptResponse, AcpError> {
+    if let Some(DownstreamRoute::Delegate { diagnostics, .. }) =
+        shared.route_for(process_key, &prompt.session_id.0)
+    {
+        diagnostics.lock().unwrap().begin_turn();
+    }
     let _turn = DelegateTurn::begin(shared, sub_sid);
     let mut next = prompt.clone();
     loop {
@@ -3859,6 +3871,7 @@ async fn run_delegate_followup_inner(
     let result = prompt_unless_stalled(
         shared,
         &conn,
+        &process_key,
         &sub_sid,
         prompt,
         &candidate,
@@ -3877,6 +3890,7 @@ async fn run_delegate_followup_inner(
             gate_turns(
                 shared,
                 &TurnGate {
+                    process_key: &process_key,
                     lifecycle: lifecycle.as_ref(),
                     conn: &conn,
                     downstream_sid: &downstream_sid,

@@ -833,6 +833,8 @@ credentials, and incomplete coverage fails closed.
   `delegation.candidate_hints: exact` a parent may instead name any eligible
   candidate (any tier, agent or account), and the call fails rather than
   substituting another model.
+  Codex delegate results include hook denial reasons and failed shell command
+  diagnostics. Identical hook denials appear once per delegate turn.
 - **Reasoning effort.** An explicit request (the `router.effort` option or
   `[router: effort=…]`) is used as given and never capped. Otherwise the
   router uses Medium for routine work. Bounded trivial UI/writing may use Low.
