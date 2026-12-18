@@ -44,7 +44,7 @@ jobs:
           sudo apt install -y libdbus-1-dev gnome-keyring libxcb1-dev jq
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
 
       - name: Build Binary
         run: cargo build --bin goose
