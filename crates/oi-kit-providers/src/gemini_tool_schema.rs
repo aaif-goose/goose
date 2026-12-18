@@ -8,7 +8,8 @@
 //! 07, where those are ignored), merges `allOf`, turns `oneOf` into `anyOf`, a
 //! string `const` into a one-value `enum` (from draft-06 on), and type lists
 //! into `nullable`/`anyOf` (or, next to an `anyOf`, into the branches they
-//! allow). Each embedded schema resource follows its own `$schema`. A schema it
+//! allow), and lets a tuple (a draft-07 `items` list, or a 2020-12 `prefixItems`)
+//! take any item. Each embedded schema resource follows its own `$schema`. A schema it
 //! can't express (a missing, non-local or recursive `$ref`, one inside an
 //! embedded schema resource, one past the limits, or `allOf` entries, `$ref`
 //! siblings or a type list and an `anyOf` that conflict) is an error naming the
@@ -53,7 +54,7 @@ const KEPT_KEYS: [&str; 22] = [
 const ANNOTATION_KEYS: [&str; 4] = ["title", "description", "default", "example"];
 
 /// Keys that only apply to arrays, moved onto the array branch of a type list.
-const ARRAY_KEYS: [&str; 3] = ["items", "minItems", "maxItems"];
+const ARRAY_KEYS: [&str; 4] = ["items", "prefixItems", "minItems", "maxItems"];
 
 /// Keys whose values are data, not schemas.
 const DATA_KEYS: [&str; 5] = ["enum", "const", "default", "example", "examples"];
@@ -76,6 +77,8 @@ struct Dialect {
     no_const: bool,
     /// Before draft-06 a schema resource is named by `id`, not `$id`.
     legacy_ids: bool,
+    /// `prefixItems` arrived in 2020-12; before it, `items` covers every element.
+    no_prefix_items: bool,
 }
 
 impl Dialect {
@@ -89,7 +92,33 @@ impl Dialect {
             legacy_refs: uri.contains("draft-0"),
             no_const: before_draft_06,
             legacy_ids: before_draft_06,
+            no_prefix_items: uri.contains("draft-0") || uri.contains("2019-09"),
         })
+    }
+
+    /// Whether this dialect ignores the sibling keywords of `object`'s `$ref`.
+    fn ignores_ref_siblings(self, object: &Map<String, Value>) -> bool {
+        self.legacy_refs && object.get("$ref").is_some_and(Value::is_string)
+    }
+
+    /// Whether `object` (not the root) opens an embedded schema resource: it
+    /// declares `$schema`, or an id that isn't empty or only a fragment (`#foo`,
+    /// a plain-name anchor that keeps the current base). Ids beside a `$ref`
+    /// that this dialect ignores open nothing.
+    fn opens_resource(self, object: &Map<String, Value>) -> bool {
+        let id_keys: &[&str] = if self.legacy_ids {
+            &["$id", "id"]
+        } else {
+            &["$id"]
+        };
+        !self.ignores_ref_siblings(object)
+            && (object.get("$schema").is_some_and(Value::is_string)
+                || id_keys.iter().any(|key| {
+                    object
+                        .get(*key)
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| !id.is_empty() && !id.starts_with('#'))
+                }))
     }
 }
 
@@ -102,6 +131,7 @@ pub fn sanitize(schema: &Value) -> Result<Value> {
         root_dialect: dialect,
         dialect,
         stack: Vec::new(),
+        checked: Vec::new(),
         nodes: 0,
     }
     .clean(schema)
@@ -151,29 +181,20 @@ fn reject_embedded_refs(
         _ => return Ok(()),
     };
     let dialect = Dialect::of(schema).unwrap_or(dialect);
-    for key in ["$dynamicRef", "$recursiveRef"] {
-        if let Some(reference) = object.get(key).and_then(Value::as_str) {
-            bail!("{key} \"{reference}\" has no fixed target, which Gemini tool schemas can't express");
-        }
-    }
-    let id_keys: &[&str] = if dialect.legacy_ids {
-        &["$id", "id"]
-    } else {
-        &["$id"]
-    };
-    // An id that is empty or only a fragment (`#foo`, a plain-name anchor)
-    // keeps the current base, so it opens no resource.
-    let opens_resource = object.get("$schema").is_some_and(Value::is_string)
-        || id_keys.iter().any(|key| {
-            object
-                .get(*key)
-                .and_then(Value::as_str)
-                .is_some_and(|id| !id.is_empty() && !id.starts_with('#'))
-        });
-    let in_resource = in_resource || (!is_root && opens_resource);
+    let in_resource = in_resource || (!is_root && dialect.opens_resource(object));
     if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
         if in_resource {
             bail!("$ref \"{reference}\" is inside an embedded schema resource (a nested $id, draft-04 id or $schema), which Gemini tool schemas can't express");
+        }
+    }
+    // Before 2019-09 a `$ref`'s siblings are ignored, so none of them is
+    // walked; the `Cleaner` checks a target found below them when it inlines it.
+    if dialect.ignores_ref_siblings(object) {
+        return Ok(());
+    }
+    for key in ["$dynamicRef", "$recursiveRef"] {
+        if let Some(reference) = object.get(key).and_then(Value::as_str) {
+            bail!("{key} \"{reference}\" has no fixed target, which Gemini tool schemas can't express");
         }
     }
     for (key, value) in object {
@@ -492,6 +513,8 @@ struct Cleaner<'a> {
     /// The dialect of the schema resource being cleaned.
     dialect: Dialect,
     stack: Vec<String>,
+    /// Targets below ignored `$ref` siblings already checked for embedded refs.
+    checked: Vec<String>,
     nodes: usize,
 }
 
@@ -506,17 +529,31 @@ impl<'a> Cleaner<'a> {
             .ok_or_else(|| anyhow!("$ref \"{reference}\" doesn't resolve in the schema"))
     }
 
-    /// The dialect in force at a `$ref`'s target: the last `$schema` declared on
-    /// the way down from the root, not counting the target's own (`clean` reads that).
-    fn dialect_at(&self, pointer: &str) -> Dialect {
+    /// What holds at a `$ref`'s target from the way down to it: the dialect
+    /// (the last `$schema` declared above it; `clean` reads the target's own),
+    /// whether an ancestor opened an embedded schema resource, and whether the
+    /// path left what `reject_embedded_refs` walks (below an ignored `$ref`
+    /// sibling, or in data).
+    fn context_at(&self, pointer: &str) -> (Dialect, bool, bool) {
         let mut dialect = self.root_dialect;
+        let mut in_resource = false;
+        let mut unwalked = false;
         let mut node = self.root;
+        let mut is_schema = true;
         let tokens: Vec<String> = pointer
             .split('/')
             .skip(1)
             .map(|token| token.replace("~1", "/").replace("~0", "~"))
             .collect();
-        for token in tokens.iter().take(tokens.len().saturating_sub(1)) {
+        for (at, token) in tokens.iter().enumerate() {
+            if let (true, Value::Object(object)) = (is_schema, node) {
+                if at > 0 {
+                    dialect = Dialect::of(node).unwrap_or(dialect);
+                    in_resource |= dialect.opens_resource(object);
+                }
+                unwalked |=
+                    dialect.ignores_ref_siblings(object) || DATA_KEYS.contains(&token.as_str());
+            }
             let next = match node {
                 Value::Object(object) => object.get(token),
                 Value::Array(items) => token.parse::<usize>().ok().and_then(|at| items.get(at)),
@@ -525,10 +562,11 @@ impl<'a> Cleaner<'a> {
             let Some(next) = next else {
                 break;
             };
+            // A name-to-schema map holds schemas, but isn't one.
+            is_schema = !(is_schema && next.is_object() && SCHEMA_MAPS.contains(&token.as_str()));
             node = next;
-            dialect = Dialect::of(node).unwrap_or(dialect);
         }
-        dialect
+        (dialect, in_resource, unwalked)
     }
 
     fn inline(&mut self, reference: &str) -> Result<Value> {
@@ -539,7 +577,13 @@ impl<'a> Cleaner<'a> {
         if self.stack.len() >= MAX_REF_DEPTH {
             bail!("$ref \"{reference}\" nests more than {MAX_REF_DEPTH} references deep");
         }
-        let dialect = self.dialect_at(&pointer);
+        let (dialect, in_resource, unwalked) = self.context_at(&pointer);
+        // The preflight skipped this target, so check it here, from the
+        // resource state its ancestors leave.
+        if unwalked && !self.checked.contains(&pointer) {
+            reject_embedded_refs(target, dialect, in_resource, pointer.is_empty())?;
+            self.checked.push(pointer.clone());
+        }
         let outer = std::mem::replace(&mut self.dialect, dialect);
         self.stack.push(pointer);
         let resolved = self.clean(target);
@@ -566,6 +610,16 @@ impl<'a> Cleaner<'a> {
         let cleaned = self.clean_object(object);
         self.dialect = outer;
         cleaned
+    }
+
+    /// Whether `object` constrains leading items with a non-empty `prefixItems`
+    /// that its dialect knows, so its `items` holds only after them.
+    fn has_prefix_items(&self, object: &Map<String, Value>) -> bool {
+        !self.dialect.no_prefix_items
+            && object
+                .get("prefixItems")
+                .and_then(Value::as_array)
+                .is_some_and(|prefix| !prefix.is_empty())
     }
 
     fn clean_object(&mut self, object: &Map<String, Value>) -> Result<Value> {
@@ -617,8 +671,11 @@ impl<'a> Cleaner<'a> {
                     ),
                     None => continue,
                 },
-                // Tuple form (draft-07): Gemini has no per-position items.
-                "items" if value.is_array() => Value::Object(Map::new()),
+                // Tuple form (draft-07, or `prefixItems` from 2020-12): Gemini
+                // has no per-position items, so any item is allowed.
+                "items" if value.is_array() || self.has_prefix_items(object) => {
+                    Value::Object(Map::new())
+                }
                 "items" => self.clean(value)?,
                 "anyOf" => match value.as_array() {
                     Some(options) => Value::Array(
@@ -838,6 +895,37 @@ mod tests {
             "properties": {"tree": {"type": "object", "properties": {"child": {"$recursiveRef": "#"}}}}
         }),
         "$recursiveRef \"#\" has no fixed target" ; "recursive ref"
+    )]
+    #[test_case::test_case(
+        json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "$defs": {"Mode": {"type": "string", "enum": ["fast"]}},
+            "properties": {"mode": {"$ref": "#/$defs/Mode", "$id": "https://example.com/other"}}
+        }),
+        "$ref \"#/$defs/Mode\" is inside an embedded schema resource" ; "modern ref beside its own id"
+    )]
+    #[test_case::test_case(
+        json!({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "$ref": "#/definitions/Outer",
+            "definitions": {
+                "Mode": {"type": "string", "enum": ["fast"]},
+                "Outer": {"type": "object", "properties": {"x": {"$id": "inner.json", "properties": {"y": {"$ref": "#/definitions/Mode"}}}}}
+            }
+        }),
+        "$ref \"#/definitions/Mode\" is inside an embedded schema resource" ; "legacy root ref to a target holding a resource"
+    )]
+    #[test_case::test_case(
+        json!({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "$ref": "#/definitions/Unused/properties/x",
+            "definitions": {
+                "Mode": {"type": "string", "enum": ["fast"]},
+                "Unused": {"$id": "unused.json", "type": "object", "properties": {"x": {"$ref": "#/definitions/Mode"}}}
+            }
+        }),
+        "$ref \"#/definitions/Mode\" is inside an embedded schema resource" ; "legacy root ref below a resource"
     )]
     fn rejects_refs_it_cannot_inline(schema: Value, error: &str) {
         let message = sanitize(&schema).unwrap_err().to_string();
@@ -1536,6 +1624,96 @@ mod tests {
     fn rejects_all_of_entries_that_conflict(schema: Value, error: &str) {
         let message = sanitize(&schema).unwrap_err().to_string();
         assert!(message.starts_with(error), "{message}");
+    }
+
+    #[test]
+    fn ignores_ids_beside_refs_before_draft_2019_09() {
+        let mode = json!({"type": "string", "enum": ["fast", "slow"]});
+        for (dialect, id) in [
+            ("http://json-schema.org/draft-07/schema#", "$id"),
+            ("http://json-schema.org/draft-04/schema#", "id"),
+        ] {
+            let schema = json!({
+                "$schema": dialect,
+                "type": "object",
+                "definitions": {"Mode": mode},
+                "properties": {
+                    "mode": {"$ref": "#/definitions/Mode", id: "ignored.json"},
+                    "outer": {"type": "object", "properties": {"x": {id: "inner.json", "$ref": "#/definitions/Mode"}}}
+                }
+            });
+            assert_eq!(
+                sanitize(&schema).unwrap(),
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "mode": mode,
+                        "outer": {"type": "object", "properties": {"x": mode}}
+                    }
+                }),
+                "{dialect}"
+            );
+        }
+    }
+
+    #[test]
+    fn skips_unused_resources_beside_a_legacy_root_ref() {
+        let schema = json!({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "$ref": "#/definitions/Mode",
+            "definitions": {
+                "Mode": {"type": "string", "enum": ["fast"]},
+                "Unused": {"$id": "unused.json", "type": "object", "properties": {"x": {"$ref": "#/definitions/Mode"}}}
+            }
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({"type": "string", "enum": ["fast"]})
+        );
+    }
+
+    #[test_case::test_case(
+        json!({"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "array", "prefixItems": [{"type": "string"}], "items": {"type": "integer"}, "minItems": 1, "maxItems": 3}),
+        json!({"type": "array", "items": {}, "minItems": 1, "maxItems": 3}) ; "2020-12 prefix and tail"
+    )]
+    #[test_case::test_case(
+        json!({"type": "array", "prefixItems": [{"type": "string"}], "items": {"type": "integer"}}),
+        json!({"type": "array", "items": {}}) ; "undeclared prefix and tail"
+    )]
+    #[test_case::test_case(
+        json!({"type": "array", "prefixItems": [{"type": "string"}], "items": false}),
+        json!({"type": "array", "items": {}}) ; "closed tuple"
+    )]
+    #[test_case::test_case(
+        json!({"type": "array", "prefixItems": [{"type": "string"}], "minItems": 1}),
+        json!({"type": "array", "minItems": 1, "items": {}}) ; "prefix only"
+    )]
+    #[test_case::test_case(
+        json!({"type": "array", "prefixItems": [], "items": {"type": "integer"}}),
+        json!({"type": "array", "items": {"type": "integer"}}) ; "empty prefix"
+    )]
+    #[test_case::test_case(
+        json!({"$schema": "http://json-schema.org/draft-07/schema#", "type": "array", "prefixItems": [{"type": "string"}], "items": {"type": "integer"}}),
+        json!({"type": "array", "items": {"type": "integer"}}) ; "draft-07 has no prefix"
+    )]
+    #[test_case::test_case(
+        json!({"$schema": "https://json-schema.org/draft/2019-09/schema", "type": "array", "prefixItems": [{"type": "string"}], "items": {"type": "integer"}}),
+        json!({"type": "array", "items": {"type": "integer"}}) ; "2019-09 has no prefix"
+    )]
+    #[test_case::test_case(
+        json!({"type": ["array", "string"], "prefixItems": [{"type": "string"}], "items": {"type": "integer"}, "maxItems": 2}),
+        json!({"anyOf": [{"type": "array", "items": {}, "maxItems": 2}, {"type": "string"}]}) ; "type list"
+    )]
+    #[test_case::test_case(
+        json!({"$schema": "http://json-schema.org/draft-07/schema#", "type": ["array", "string"], "prefixItems": [{"type": "string"}], "items": {"type": "integer"}}),
+        json!({"anyOf": [{"type": "array", "items": {"type": "integer"}}, {"type": "string"}]}) ; "draft-07 type list"
+    )]
+    #[test_case::test_case(
+        json!({"type": "array", "allOf": [{"prefixItems": [{"type": "string"}], "items": {"type": "integer"}}]}),
+        json!({"type": "array", "items": {}}) ; "allOf entry with a prefix"
+    )]
+    fn allows_any_item_after_a_prefix_the_dialect_knows(schema: Value, expected: Value) {
+        assert_eq!(sanitize(&schema).unwrap(), expected);
     }
 
     #[test]

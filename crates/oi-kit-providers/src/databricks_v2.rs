@@ -1770,6 +1770,39 @@ mod tests {
                 "required": ["v"]
             }) ; "string enum beside a type list leaves null out"
         )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "type": "object",
+                "properties": {"mode": {"$ref": "#/definitions/Mode", "$id": "ignored.json"}},
+                "required": ["mode"],
+                "definitions": {"Mode": {"type": "string", "enum": ["fast", "slow"]}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {"mode": {"type": "string", "enum": ["fast", "slow"]}},
+                "required": ["mode"]
+            }) ; "draft-07 ref ignores its sibling id"
+        )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                    "pair": {"type": "array", "prefixItems": [{"type": "string"}], "items": {"type": "integer"}, "minItems": 2},
+                    "either": {"type": ["array", "string"], "prefixItems": [{"type": "string"}], "items": {"type": "integer"}}
+                },
+                "required": ["pair"]
+            }),
+            json!({
+                "type": "object",
+                "properties": {
+                    "pair": {"type": "array", "items": {}, "minItems": 2},
+                    "either": {"anyOf": [{"type": "array", "items": {}}, {"type": "string"}]}
+                },
+                "required": ["pair"]
+            }) ; "prefix items allow any item"
+        )]
         #[tokio::test]
         async fn gemini_tool_schemas_keep_their_parameters(schema: Value, expected: Value) {
             let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
