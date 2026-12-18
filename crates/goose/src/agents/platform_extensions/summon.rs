@@ -2,7 +2,7 @@ use crate::agents::extension::PlatformExtensionContext;
 use crate::agents::platform_extensions::PlatformExtension;
 use crate::agents::state_machine::DELEGATED_META_KEY;
 use crate::agents::tool_execution::ToolCallContext;
-use crate::config::paths::Paths;
+use crate::config::paths::SourceDirs;
 use crate::config::{resolve_extensions_for_new_session, Config, GooseMode};
 use crate::conversation::message::Message;
 use crate::recipe::build_recipe::build_recipe_from_template;
@@ -246,58 +246,30 @@ fn scan_agents_from_dir(
 }
 
 pub fn discover_filesystem_sources(working_dir: &Path) -> Vec<SourceEntry> {
+    discover_sources(working_dir, crate::sandbox::requested())
+}
+
+fn discover_sources(working_dir: &Path, sandboxed: bool) -> Vec<SourceEntry> {
     let mut sources: Vec<SourceEntry> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let SourceDirs {
+        local_recipes: local_recipe_dirs,
+        global_recipes: global_recipe_dirs,
+        local_agents: local_agent_dirs,
+        global_agents: global_agent_dirs,
+    } = SourceDirs::for_working_dir(working_dir);
 
-    let home = dirs::home_dir();
-    let config = Paths::config_dir();
-
-    let local_recipe_dirs: Vec<PathBuf> = vec![
-        working_dir.join(".goose/recipes"),
-        working_dir.join(".agents/recipes"),
-    ];
-
-    let global_recipe_dirs: Vec<PathBuf> = std::env::var("GOOSE_RECIPE_PATH")
-        .ok()
-        .into_iter()
-        .flat_map(|p| {
-            let sep = if cfg!(windows) { ';' } else { ':' };
-            p.split(sep).map(PathBuf::from).collect::<Vec<_>>()
-        })
-        .chain(
-            [
-                home.as_ref().map(|h| h.join(".goose/recipes")),
-                Some(config.join("recipes")),
-                home.as_ref().map(|h| h.join(".agents/recipes")),
-            ]
-            .into_iter()
-            .flatten(),
-        )
-        .collect();
-
-    let local_agent_dirs: Vec<PathBuf> = vec![
-        working_dir.join(".goose/agents"),
-        working_dir.join(".claude/agents"),
-        working_dir.join(".agents/agents"),
-    ];
-
-    let global_agent_dirs: Vec<PathBuf> = [
-        home.as_ref().map(|h| h.join(".goose/agents")),
-        home.as_ref().map(|h| h.join(".agents/agents")),
-        Some(config.join("agents")),
-        home.as_ref().map(|h| h.join(".claude/agents")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-
-    scan_recipes_from_dir(
-        working_dir,
-        SourceType::Recipe,
-        true,
-        &mut sources,
-        &mut seen,
-    );
+    // Loose recipe files at the top of the working directory can't be kept read-only
+    // without freezing the whole workspace, so a sandboxed session doesn't load them.
+    if !sandboxed {
+        scan_recipes_from_dir(
+            working_dir,
+            SourceType::Recipe,
+            true,
+            &mut sources,
+            &mut seen,
+        );
+    }
 
     for dir in local_recipe_dirs {
         scan_recipes_from_dir(&dir, SourceType::Recipe, false, &mut sources, &mut seen);
@@ -393,7 +365,8 @@ pub struct SummonClient {
     source_cache: Mutex<Option<CachedSources>>,
 }
 
-type CachedSources = (Instant, PathBuf, Vec<SourceEntry>);
+/// Keyed by working dir and by whether a sandbox is requested, since that changes what is listed.
+type CachedSources = (Instant, PathBuf, bool, Vec<SourceEntry>);
 
 impl SummonClient {
     pub fn new(context: PlatformExtensionContext) -> Result<Self> {
@@ -572,14 +545,31 @@ impl SummonClient {
     }
 
     async fn get_filesystem_sources(&self, working_dir: &Path) -> Vec<SourceEntry> {
+        self.cached_filesystem_sources(working_dir, crate::sandbox::requested())
+            .await
+    }
+
+    async fn cached_filesystem_sources(
+        &self,
+        working_dir: &Path,
+        sandboxed: bool,
+    ) -> Vec<SourceEntry> {
         let mut cache = self.source_cache.lock().await;
-        if let Some((cached_at, cached_dir, sources)) = cache.as_ref() {
-            if cached_dir == working_dir && cached_at.elapsed() < Duration::from_secs(60) {
+        if let Some((cached_at, cached_dir, cached_sandboxed, sources)) = cache.as_ref() {
+            if cached_dir == working_dir
+                && *cached_sandboxed == sandboxed
+                && cached_at.elapsed() < Duration::from_secs(60)
+            {
                 return sources.clone();
             }
         }
-        let sources = self.discover_filesystem_sources(working_dir);
-        *cache = Some((Instant::now(), working_dir.to_path_buf(), sources.clone()));
+        let sources = discover_sources(working_dir, sandboxed);
+        *cache = Some((
+            Instant::now(),
+            working_dir.to_path_buf(),
+            sandboxed,
+            sources.clone(),
+        ));
         sources
     }
 
@@ -632,10 +622,6 @@ impl SummonClient {
             }
         }
         Ok(content)
-    }
-
-    fn discover_filesystem_sources(&self, working_dir: &Path) -> Vec<SourceEntry> {
-        discover_filesystem_sources(working_dir)
     }
 
     async fn add_subrecipes(
@@ -2231,6 +2217,32 @@ You review code."#;
     }
 
     #[tokio::test]
+    async fn sandboxed_listing_drops_root_recipes_even_when_cached() {
+        let temp_dir = TempDir::new().unwrap();
+        let recipe = "title: R\ndescription: d\ninstructions: i";
+        fs::write(temp_dir.path().join("root-recipe.yaml"), recipe).unwrap();
+        let recipes = temp_dir.path().join(".goose/recipes");
+        fs::create_dir_all(&recipes).unwrap();
+        fs::write(recipes.join("kept.yaml"), recipe).unwrap();
+        let client = SummonClient::new(create_test_context()).unwrap();
+        let names = |sources: Vec<SourceEntry>| {
+            let mut names: Vec<String> = sources.into_iter().map(|s| s.name).collect();
+            names.retain(|name| name == "root-recipe" || name == "kept");
+            names.sort();
+            names
+        };
+
+        let open = client
+            .cached_filesystem_sources(temp_dir.path(), false)
+            .await;
+        assert_eq!(names(open), ["kept", "root-recipe"]);
+        let sandboxed = client
+            .cached_filesystem_sources(temp_dir.path(), true)
+            .await;
+        assert_eq!(names(sandboxed), ["kept"]);
+    }
+
+    #[tokio::test]
     async fn test_discover_recipes_and_agents() {
         let temp_dir = TempDir::new().unwrap();
 
@@ -2250,8 +2262,7 @@ You review code."#;
         )
         .unwrap();
 
-        let client = SummonClient::new(create_test_context()).unwrap();
-        let sources = client.discover_filesystem_sources(temp_dir.path());
+        let sources = discover_filesystem_sources(temp_dir.path());
 
         let recipe = sources
             .iter()
@@ -2288,8 +2299,7 @@ You review code."#;
         )
         .unwrap();
 
-        let client = SummonClient::new(create_test_context()).unwrap();
-        let sources = client.discover_filesystem_sources(temp_dir.path());
+        let sources = discover_filesystem_sources(temp_dir.path());
 
         let deploys: Vec<_> = sources.iter().filter(|s| s.name == "deploy").collect();
         assert_eq!(deploys.len(), 1);

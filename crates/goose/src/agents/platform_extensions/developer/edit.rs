@@ -5,6 +5,8 @@ use rmcp::model::{Annotations, CallToolResult, ContentBlock, TextContent};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use super::approved_write::{ApprovedWrite, SandboxRefusal};
+
 const NO_MATCH_PREVIEW_LINES: usize = 20;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -43,26 +45,15 @@ impl EditTools {
         params: FileWriteParams,
         working_dir: Option<&Path>,
     ) -> CallToolResult {
-        let path = resolve_path(&params.path, working_dir);
+        let destination = match pin_destination(&params.path, working_dir) {
+            Ok(destination) => destination,
+            Err(message) => return CallToolResult::error(vec![visible_text(message)]),
+        };
 
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() && !parent.exists() {
-                if let Err(error) = fs::create_dir_all(parent) {
-                    return CallToolResult::error(vec![visible_text(format!(
-                        "Failed to create directory {}: {}",
-                        parent.display(),
-                        error
-                    ))]);
-                }
-            }
-        }
-
-        let is_new = !path.exists();
-
-        match fs::write(path, &params.content) {
-            Ok(()) => {
+        match destination.write_now(&params.path, working_dir, params.content.as_bytes()) {
+            Ok(created) => {
                 let line_count = params.content.lines().count();
-                let action = if is_new { "Created" } else { "Wrote" };
+                let action = if created { "Created" } else { "Wrote" };
                 CallToolResult::success(vec![visible_text(format!(
                     "{} {} ({} lines)",
                     action, params.path, line_count
@@ -85,9 +76,12 @@ impl EditTools {
         params: FileEditParams,
         working_dir: Option<&Path>,
     ) -> CallToolResult {
-        let path = resolve_path(&params.path, working_dir);
+        let destination = match pin_destination(&params.path, working_dir) {
+            Ok(destination) => destination,
+            Err(message) => return CallToolResult::error(vec![visible_text(message)]),
+        };
 
-        let content = match fs::read_to_string(&path) {
+        let content = match fs::read_to_string(destination.path()) {
             Ok(c) => c,
             Err(error) => {
                 return CallToolResult::error(vec![visible_text(format!(
@@ -103,8 +97,8 @@ impl EditTools {
                 return CallToolResult::error(vec![visible_text(msg)]);
             }
         };
-        match fs::write(&path, &new_content) {
-            Ok(()) => {
+        match destination.write_now(&params.path, working_dir, new_content.as_bytes()) {
+            Ok(_) => {
                 let old_lines = params.before.lines().count();
                 let new_lines = params.after.lines().count();
                 CallToolResult::success(vec![visible_text(format!(
@@ -173,6 +167,13 @@ fn string_replace(content: &str, before: &str, after: &str) -> Result<String, St
             Err(msg)
         }
     }
+}
+
+fn pin_destination(path: &str, working_dir: Option<&Path>) -> Result<ApprovedWrite, String> {
+    ApprovedWrite::capture(path, working_dir).map_err(|error| match SandboxRefusal::in_io(&error) {
+        Some(refusal) => refusal.to_string(),
+        None => format!("Failed to write {path}: {error}"),
+    })
 }
 
 pub(super) fn resolve_path(path: &str, working_dir: Option<&Path>) -> PathBuf {

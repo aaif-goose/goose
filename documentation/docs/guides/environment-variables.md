@@ -318,6 +318,8 @@ These variables control security features, credential storage, and anonymous usa
 | `SECURITY_PROMPT_CLASSIFIER_ENDPOINT` | Classification endpoint URL for ML-based prompt injection detection | URL (e.g., "https://api.example.com/classify") | Unset |
 | `SECURITY_PROMPT_CLASSIFIER_TOKEN` | Authentication token for `SECURITY_PROMPT_CLASSIFIER_ENDPOINT` | String | Unset |
 | `GOOSE_TELEMETRY_ENABLED` | Enable or disable [anonymous usage data collection](/docs/guides/usage-data) | true/false | false |
+| `GOOSE_SANDBOX_COMMAND` | Runs every Developer extension shell command through an external sandbox launcher. goose refuses to run shell commands if the launcher cannot start | List of strings: the launcher and its arguments. `{cwd}` is replaced with the command's working directory, and `{readonly:<flag>}` with `<flag> <path>` for each protected path | Unset (no sandbox) |
+| `GOOSE_SANDBOX_STATUS_COMMAND` | Required with `GOOSE_SANDBOX_COMMAND`. Command that reports the sandbox state as JSON (`active`, `engine`, and each protected path in `readonly`) for the session banner and `goose info`. goose refuses shell commands when a protected path isn't reported as held | List of strings, same expansion as `GOOSE_SANDBOX_COMMAND` | Unset |
 
 **Examples**
 
@@ -346,6 +348,45 @@ When the keyring is disabled (or cannot be accessed and goose [falls back to fil
 * macOS/Linux: `~/.config/goose/secrets.yaml`
 * Windows: `%APPDATA%\Block\goose\config\secrets.yaml`
 :::
+
+### Sandboxing shell commands
+
+`GOOSE_SANDBOX_COMMAND` names a launcher, and goose runs each shell command as `<launcher...> <shell> -c "<command>"`. goose does not include a sandbox engine: any launcher that confines the process it starts works (a bubblewrap or `sandbox-exec` script, a container runtime, a dedicated agent sandbox).
+
+```yaml
+# config.yaml
+GOOSE_SANDBOX_COMMAND: ["my-sandbox", "--write", "{cwd}", "{readonly:--deny-write}", "--"]
+GOOSE_SANDBOX_STATUS_COMMAND: ["my-sandbox", "status", "--json"]
+```
+
+```bash
+# environment: a JSON array
+export GOOSE_SANDBOX_COMMAND='["my-sandbox", "--write", "{cwd}", "{readonly:--deny-write}", "--"]'
+export GOOSE_SANDBOX_STATUS_COMMAND='["my-sandbox", "status", "--json"]'
+```
+
+A sandbox that reads its policy from a settings file instead of flags needs a small adapter that turns `GOOSE_SANDBOX_CWD` and `GOOSE_SANDBOX_READONLY` into that file.
+
+What goose checks:
+
+- Before the first command in a working directory, goose runs `exit 0` through the launcher, built like a real command, and then the status command. If either fails, the status command isn't set, or it reports `"active": false`, every shell command is refused with the reason and nothing runs outside the launcher. A launcher that passed is trusted for the rest of the process in that directory, until its settings change; a failing one is checked again on the next command. The probe counts against the command's timeout.
+- The status command prints JSON and must list each protected path it was given as held. A missing path, or one not `"held": true`, refuses the shell. A `note` says what holding the path costs and is shown with the status:
+
+  ```json
+  {"active": true, "engine": "my-sandbox", "readonly": [
+    {"path": "/work/.git/hooks", "held": true, "note": "no new files directly in /work/.git"},
+    {"path": "/home/me/.config/goose", "held": true}
+  ]}
+  ```
+
+- When the shell is refused, the interactive CLI and ACP clients still open the session and show the reason (`sandbox: refused: <reason>` in the banner, `confinement` in ACP responses). A headless `goose run` exits non-zero before it creates or resumes a session and prints the reason in the requested output format.
+- A value that is set but unusable refuses the shell, and the file tools write nothing. A config file goose can't parse is skipped as for any setting, and the status shows `sandbox: off (could not parse …)`. If that file contains `GOOSE_SANDBOX_COMMAND`, or goose can't read it at all, the shell is refused and goose doesn't rewrite the file.
+- Both programs must be an absolute path or a name on `PATH`, never relative to the working directory. Keep the launcher outside the workspace and off any `PATH` entry the workspace can write.
+- The launcher must confine the process before starting it and exit non-zero without running it when it can't. `"sandboxed": true` on a shell result means the command was handed to a launcher that passed these checks. ACP session responses and `goose run` JSON output carry the `confinement` object; the banner and `goose info` show a summary of it.
+
+The protected paths are where goose or git later load code or config from outside the sandbox: goose's config directory and config files, saved sessions, `schedule.json` and `scheduled_recipes`, `~/.agents/plugins`, `~/.agents/agents`, `~/.claude/agents`, the recipe directories (including `GOOSE_RECIPE_PATH`), the launcher and status programs and any file their arguments name, every plugin directory goose loaded, the repository's `hooks`, `config`, `config.worktree` and `commondir` (also of a linked worktree, and the `.git` file that points to them), and `.agents`, `.goose`, `.claude/agents`, `.config/goose` and the same git files in the working directory and in the directory goose started in. `{readonly:--deny-write}` becomes `--deny-write <path>` once per path and `{readonly}` the bare paths. Launchers configured by file get `GOOSE_SANDBOX_CWD` and `GOOSE_SANDBOX_READONLY` (a `:`-separated list) in their environment.
+
+Only the Developer extension's shell tool and the processes it starts run through the launcher. MCP servers, hooks, recipe `retry` and `on_failure` commands, CLI providers and the file tools run outside it. The file tools, including approved writes, refuse the protected paths, also through a symlink, `..` or a file with more than one hard link (so they can't edit hard-linked files such as a pnpm `node_modules`). With the sandbox on, Summon doesn't load recipe files from the top of the working directory; keep them under `.goose/recipes`. On Windows and inside Flatpak the setting is refused for now.
 
 ## Network Configuration
 

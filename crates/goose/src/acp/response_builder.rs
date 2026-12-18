@@ -2,6 +2,7 @@ use crate::agents::{ExtensionLoadResult, StateMachineServices};
 use crate::config::{Config, GooseMode};
 use crate::providers::inventory::{ProviderInventoryEntry, ProviderInventoryService};
 use crate::providers::maps_all_responses_efforts;
+use crate::sandbox::Confinement;
 use crate::session::session_manager::SessionUsageTotals;
 use crate::session::Session;
 use crate::slash_commands::types::{SlashCommandEntry, SlashCommandSource};
@@ -76,6 +77,13 @@ pub(super) fn session_meta(session: &Session) -> serde_json::Map<String, serde_j
         Ok(serde_json::Value::Object(meta)) => meta,
         _ => serde_json::Map::new(),
     }
+}
+
+pub(super) fn insert_confinement(
+    meta: &mut serde_json::Map<String, serde_json::Value>,
+    confinement: &Confinement,
+) {
+    meta.insert("confinement".to_string(), serde_json::json!(confinement));
 }
 
 pub(super) fn session_response_meta(

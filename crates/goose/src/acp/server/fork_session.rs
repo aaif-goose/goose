@@ -21,6 +21,7 @@ impl AcpConnection {
         // bad request cannot leave a stray "(copy)" session in the store.
         let cwd = effective_session_cwd(self.session_cwd.as_deref(), &args.cwd);
         validate_absolute_cwd(&cwd)?;
+        let confinement = shell_confinement(Some(&cwd)).await;
 
         let fork_name = if source.name.trim().is_empty() {
             "(copy)".to_string()
@@ -70,6 +71,7 @@ impl AcpConnection {
         if let Ok(v) = serde_json::to_value(&extension_results) {
             meta.insert("extensionResults".to_string(), v);
         }
+        insert_confinement(&mut meta, &confinement);
 
         let (mode_state, config_options) =
             build_session_setup_config(&self.provider_inventory, &goose_session, &effort_support)
