@@ -4062,7 +4062,6 @@ version = "1.64.0"
 dependencies = [
  "agent-client-protocol",
  "agent-client-protocol-http",
- "agent-client-protocol-schema",
  "anyhow",
  "arboard",
  "async-stream",
