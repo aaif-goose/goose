@@ -1940,8 +1940,12 @@ mod tests {
 
     #[test]
     fn provider_creation_context_preserves_acp_error_code() {
-        let source = anyhow::Error::new(agent_client_protocol::Error::auth_required())
-            .context("ACP session/new failed: Authentication required");
+        let source = anyhow::Error::new(oi_kit_acp::client::Error {
+            code: -32000,
+            message: "Authentication required".to_string(),
+            data: None,
+        })
+        .context("ACP session/new failed: Authentication required");
 
         let error = provider_creation_error(source, "Could not create provider");
 
@@ -1949,13 +1953,7 @@ mod tests {
             error.to_string(),
             "Could not create provider: ACP session/new failed: Authentication required"
         );
-        assert!(error.chain().any(|source| {
-            source
-                .downcast_ref::<agent_client_protocol::Error>()
-                .is_some_and(|error| {
-                    error.code == agent_client_protocol::schema::v1::ErrorCode::AuthRequired
-                })
-        }));
+        assert!(crate::acp::is_auth_required(&error));
     }
 
     #[derive(Debug, Default)]

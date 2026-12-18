@@ -90,7 +90,6 @@ impl CursorAgentProvider {
                 "--trust".into(),
                 "acp".into(),
             ],
-            env: vec![],
             env_remove: vec![],
             work_dir,
             mcp_servers: extension_configs_to_mcp_servers(extensions),
@@ -98,7 +97,6 @@ impl CursorAgentProvider {
             session_config_options: vec![],
             model_config_option_id: Some("model".into()),
             mode_mapping: Default::default(),
-            notification_callback: None,
         };
         AcpProvider::connect(
             CURSOR_AGENT_PROVIDER_NAME.into(),

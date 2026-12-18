@@ -5,7 +5,6 @@ use super::{
 use agent_client_protocol::schema::v1::{
     ListSessionsResponse, McpServer, SessionUpdate, ToolCallStatus,
 };
-use agent_client_protocol::{Client, DynConnectTo};
 use async_trait::async_trait;
 use futures::StreamExt;
 use goose::acp::{AcpProvider, AcpProviderConfig};
@@ -101,7 +100,12 @@ impl AcpProviderSession {
                         MessageContent::ActionRequired(action) => {
                             if let ActionRequiredData::ToolConfirmation { id, .. } = action.data {
                                 saw_tool = true;
-                                tool_error |= decision.should_record_rejection();
+                                tool_error |= matches!(
+                                    decision,
+                                    PermissionDecision::RejectAlways
+                                        | PermissionDecision::RejectOnce
+                                        | PermissionDecision::Cancel
+                                );
 
                                 let confirmation = PermissionConfirmation {
                                     principal_type: PrincipalType::Tool,
@@ -174,14 +178,36 @@ impl Connection for AcpProviderConnection {
 
         let notification_sink: NotificationSink = Arc::new(std::sync::Mutex::new(Vec::new()));
         let session_models: SessionModels = Arc::new(std::sync::Mutex::new(HashMap::new()));
-        let sink_clone = notification_sink.clone();
         let provider_config = AcpProviderConfig {
             command: "unused".into(),
             args: vec![],
-            env: vec![],
             env_remove: vec![],
             work_dir: cwd_path.clone(),
-            mcp_servers,
+            mcp_servers: mcp_servers
+                .into_iter()
+                .map(|server| match server {
+                    McpServer::Stdio(stdio) => oi_kit_acp::client::McpServer::Stdio {
+                        name: stdio.name,
+                        command: stdio.command.to_string_lossy().into_owned(),
+                        args: stdio.args,
+                        env: stdio
+                            .env
+                            .into_iter()
+                            .map(|variable| (variable.name, variable.value))
+                            .collect(),
+                    },
+                    McpServer::Http(http) => oi_kit_acp::client::McpServer::Http {
+                        name: http.name,
+                        url: http.url,
+                        headers: http
+                            .headers
+                            .into_iter()
+                            .map(|header| (header.name, header.value))
+                            .collect(),
+                    },
+                    other => panic!("the ACP provider cannot pass on {other:?}"),
+                })
+                .collect(),
             session_mode_id: None,
             session_config_options: vec![],
             model_config_option_id: None,
@@ -192,20 +218,19 @@ impl Connection for AcpProviderConnection {
                     (mode, vec![mode.to_string()])
                 })
                 .collect(),
-            notification_callback: Some(Arc::new(move |n| {
-                sink_clone.lock().unwrap().push(n.update.clone());
-            })),
         };
 
-        let transport: DynConnectTo<Client> = DynConnectTo::new(transport.into_byte_streams());
-        let provider = AcpProvider::connect_with_transport(
-            "acp-test".to_string(),
-            goose_mode,
-            provider_config,
-            transport,
-        )
+        let (outgoing, incoming) = transport.into_parts();
+        let sink_clone = notification_sink.clone();
+        let agent = oi_kit_acp::client::testing::connect_observed(outgoing, incoming, move |n| {
+            sink_clone.lock().unwrap().push(n.update.clone());
+        })
         .await
         .unwrap();
+        let provider =
+            AcpProvider::from_agent("acp-test".to_string(), goose_mode, provider_config, agent)
+                .await
+                .unwrap();
 
         Self {
             provider: Arc::new(Mutex::new(Some(provider))),

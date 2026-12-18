@@ -7,8 +7,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use agent_client_protocol::schema::v1::ContentBlock;
-
 use crate::context_mgmt::format_message_for_compacting;
 use crate::conversation::message::{Message, MessageContent};
 use crate::conversation::Conversation;
@@ -40,12 +38,13 @@ pub(crate) fn memo_token_budget(context_limit: usize, current_prompt_tokens: usi
 
 /// What the current turn already costs the agent. Images are forwarded alongside the memo,
 /// so charging them here keeps a picture-heavy turn from spending its window twice.
-pub(crate) fn prompt_token_cost(blocks: &[ContentBlock], counter: &TokenCounter) -> usize {
-    blocks
+pub(crate) fn prompt_token_cost(prompt: &Message, counter: &TokenCounter) -> usize {
+    prompt
+        .content
         .iter()
-        .map(|block| match block {
-            ContentBlock::Text(text) => counter.count_tokens(&text.text),
-            ContentBlock::Image(_) => IMAGE_TOKEN_ESTIMATE,
+        .map(|content| match content {
+            MessageContent::Text(text) => counter.count_tokens(&text.text),
+            MessageContent::Image(_) => IMAGE_TOKEN_ESTIMATE,
             _ => 0,
         })
         .sum()
@@ -338,7 +337,6 @@ fn ceil_char_boundary(text: &str, mut index: usize) -> usize {
 mod tests {
     use super::*;
     use crate::token_counter::create_token_counter;
-    use agent_client_protocol::schema::v1::{ImageContent, TextContent};
     use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock as RmcpContent};
 
     fn tool_exchange(id: &str, output: &str) -> Vec<Message> {
@@ -368,11 +366,8 @@ mod tests {
     #[tokio::test]
     async fn images_in_the_current_turn_are_charged_against_the_budget() {
         let counter = create_token_counter().await.unwrap();
-        let text_only = vec![ContentBlock::Text(TextContent::new("current request"))];
-        let with_image = vec![
-            ContentBlock::Text(TextContent::new("current request")),
-            ContentBlock::Image(ImageContent::new("base64data", "image/png")),
-        ];
+        let text_only = Message::user().with_text("current request");
+        let with_image = text_only.clone().with_image("base64data", "image/png");
 
         let text_cost = prompt_token_cost(&text_only, &counter);
         let image_cost = prompt_token_cost(&with_image, &counter);

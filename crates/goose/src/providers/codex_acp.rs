@@ -74,7 +74,6 @@ impl ProviderDef for CodexAcpProvider {
             let provider_config = AcpProviderConfig {
                 command: resolved_command,
                 args: vec![],
-                env: vec![],
                 env_remove: vec![],
                 work_dir: working_dir,
                 mcp_servers,
@@ -82,7 +81,6 @@ impl ProviderDef for CodexAcpProvider {
                 session_config_options: vec![],
                 model_config_option_id: Some("model".to_string()),
                 mode_mapping,
-                notification_callback: None,
             };
 
             let metadata = Self::metadata();

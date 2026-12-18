@@ -78,7 +78,6 @@ impl ProviderDef for ClaudeAcpProvider {
             let provider_config = AcpProviderConfig {
                 command: resolved_command,
                 args: vec![],
-                env: vec![],
                 // Prevent nested-session detection in claude-agent-acp (wraps Claude Code)
                 env_remove: vec!["CLAUDECODE".to_string()],
                 work_dir: working_dir,
@@ -90,7 +89,6 @@ impl ProviderDef for ClaudeAcpProvider {
                 // via query.setModel, so forward the picker's selection.
                 model_config_option_id: Some("model".to_string()),
                 mode_mapping,
-                notification_callback: None,
             };
 
             let metadata = Self::metadata();
