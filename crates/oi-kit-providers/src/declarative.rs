@@ -63,6 +63,7 @@ pub(crate) mod declarative_providers {
         tensorix,
         together,
         trustedrouter,
+        uncensoredlabs,
         venice,
         vercel_ai_gateway,
         zai,
