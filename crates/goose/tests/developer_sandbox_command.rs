@@ -181,7 +181,7 @@ async fn unconfigured_runs_directly(root: &Path, work: &Path) {
         status
             .reason
             .as_deref()
-            .is_some_and(|reason| reason.contains("could not read")),
+            .is_some_and(|reason| reason.contains("could not parse")),
         "{status:?}"
     );
     assert_eq!(run(work, "echo still").await.stdout.trim(), "still");

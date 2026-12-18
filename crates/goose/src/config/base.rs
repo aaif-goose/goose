@@ -80,12 +80,6 @@ pub struct UnreadableFile {
 }
 
 impl UnreadableFile {
-    pub fn mentions(&self, text: &str) -> bool {
-        self.content
-            .as_deref()
-            .is_some_and(|content| content.contains(text))
-    }
-
     /// Whether this file could set `key`. One goose couldn't read at all might.
     pub fn may_set(&self, key: &str) -> bool {
         self.content
@@ -2273,8 +2267,8 @@ mod tests {
         let paths =
             |files: Vec<UnreadableFile>| files.into_iter().map(|f| f.path).collect::<Vec<_>>();
         assert_eq!(paths(unreadable.clone()), vec![bad.clone(), binary.clone()]);
-        assert!(unreadable[0].mentions("[unclosed"));
-        assert!(!unreadable[1].mentions("unreadable_files_test_key"));
+        assert!(unreadable[0].was_read() && unreadable[0].may_set("[unclosed"));
+        assert!(!unreadable[1].may_set("unreadable_files_test_key"));
         assert_eq!(paths(config.unreadable_files()), vec![bad, binary]);
         Ok(())
     }
@@ -2291,7 +2285,7 @@ mod tests {
         assert!(value.is_err(), "a file that doesn't decode is skipped");
         assert_eq!(unreadable.len(), 1);
         assert_eq!(unreadable[0].path, file);
-        assert!(unreadable[0].mentions("not_utf8_test_key"));
+        assert!(unreadable[0].may_set("not_utf8_test_key"));
         Ok(())
     }
 

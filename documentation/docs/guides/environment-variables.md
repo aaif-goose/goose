@@ -379,7 +379,7 @@ What goose checks:
   ```
 
 - When the shell is refused, the interactive CLI and ACP clients still open the session and show the reason (`sandbox: refused: <reason>` in the banner, `confinement` in ACP responses). A headless `goose run` exits non-zero before it creates or resumes a session and prints the reason in the requested output format.
-- A value that is set but unusable refuses the shell, and the file tools write nothing. A config file goose can't parse is skipped as for any setting, and the status shows `sandbox: off (could not read …)`. If that file contains `GOOSE_SANDBOX_COMMAND`, or goose can't read it at all, the shell is refused and goose doesn't rewrite the file.
+- A value that is set but unusable refuses the shell, and the file tools write nothing. A config file goose can't parse is skipped as for any setting, and the status shows `sandbox: off (could not parse …)`. If that file contains `GOOSE_SANDBOX_COMMAND`, or goose can't read it at all, the shell is refused and goose doesn't rewrite the file.
 - Both programs must be an absolute path or a name on `PATH`, never relative to the working directory. Keep the launcher outside the workspace and off any `PATH` entry the workspace can write.
 - The launcher must confine the process before starting it and exit non-zero without running it when it can't. `"sandboxed": true` on a shell result means the command was handed to a launcher that passed these checks. ACP session responses and `goose run` JSON output carry the `confinement` object; the banner and `goose info` show a summary of it.
 

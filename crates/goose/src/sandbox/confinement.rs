@@ -41,7 +41,7 @@ impl Confinement {
         }
     }
 
-    /// Off, but a config file could not be read, so a sandbox set there is not applied.
+    /// Off, but a config file could not be parsed, so a sandbox set there is not applied.
     fn off_unverified(unreadable: &[PathBuf]) -> Self {
         let files = unreadable
             .iter()
@@ -50,7 +50,7 @@ impl Confinement {
             .join(", ");
         Self {
             reason: Some(format!(
-                "could not read {files}; a {SANDBOX_COMMAND_KEY} set there is not applied"
+                "could not parse {files}; a {SANDBOX_COMMAND_KEY} set there is not applied"
             )),
             ..Self::off()
         }
@@ -155,7 +155,7 @@ mod tests {
             ),
             (
                 Confinement::off_unverified(&[PathBuf::from("/c/config.yaml")]),
-                "off (could not read /c/config.yaml; a GOOSE_SANDBOX_COMMAND set there is not applied)",
+                "off (could not parse /c/config.yaml; a GOOSE_SANDBOX_COMMAND set there is not applied)",
             ),
             (Confinement::off(), "off"),
         ];
