@@ -1,0 +1,25 @@
+{
+  "name": "nodecode",
+  "engine": "openai",
+  "display_name": "Nodecode",
+  "description": "Zero-data-retention OpenAI-compatible API serving Cyber v1 (security and coding model, 1M context).",
+  "api_key_env": "NODECODE_API_KEY",
+  "base_url": "https://api.nodecode.ai/v1",
+  "models": [
+    {
+      "name": "nodecode-cyber-v1",
+      "context_limit": 1048576,
+      "reasoning": true,
+      "supports_vision": true
+    }
+  ],
+  "dynamic_models": true,
+  "supports_streaming": true,
+  "preserves_thinking": true,
+  "model_doc_link": "https://nodecode.ai/cyber",
+  "setup_steps": [
+    "Sign up at https://nodecode.ai/cyber",
+    "Create an API key at https://nodecode.ai/account/keys (starts with sk-nc-)",
+    "Paste the key above as NODECODE_API_KEY"
+  ]
+}
