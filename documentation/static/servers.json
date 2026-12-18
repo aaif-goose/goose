@@ -648,6 +648,18 @@
     "environmentVariables": []
   },
   {
+    "id": "socialfetch",
+    "name": "Social Fetch",
+    "description": "Real-time social media scraper across 88 platforms (TikTok, Instagram, X, YouTube, LinkedIn, Reddit, and Ad Libraries) for AI agents.",
+    "url": "https://api.socialfetch.dev/mcp",
+    "link": "https://www.socialfetch.dev/docs/integrations/mcp",
+    "installation_notes": "Hosted remote server. Sign in with your Social Fetch account via OAuth on first connect (100 free credits on signup, no card required).",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [],
+    "type": "streamable-http"
+  },
+  {
     "id": "square-mcp",
     "name": "Square",
     "description": "Square API for payments and business management",
