@@ -22,7 +22,7 @@ use crate::agents::session_runtime::{Attachment, SessionRuntime};
 use crate::agents::state_machine::{
     has_unapplied_tool_confirmation_response, pending_tool_confirmations,
     persist_tool_confirmation_decision, run_goose, AutoEffortOperation, Emitter, GooseEffect,
-    Operation, StateMachine, DEFAULT_BLOCK_CAP,
+    Operation, StateMachine, SystemPromptSnapshot, DEFAULT_BLOCK_CAP,
 };
 use crate::agents::state_machine_builder::{build_state_machine, StateMachineConfig};
 use crate::agents::subagent_handler::ForegroundSubagentRunner;
@@ -922,12 +922,10 @@ impl StateMachineServices {
         cancel: CancellationToken,
         steer_queue: SteerQueue,
     ) -> Result<StateMachine<'_, Session, GooseEffect>> {
-        let tool_snapshot = self
-            .runtime
-            .confirmations
-            .session(&session_config.id)
-            .tool_snapshot();
-        self.create_state_machine_with_lease(
+        let confirmation_state = self.runtime.confirmations.session(&session_config.id);
+        let tool_snapshot = confirmation_state.tool_snapshot();
+        let system_prompt_snapshot = confirmation_state.system_prompt_snapshot();
+        self.create_state_machine_with_snapshots(
             provider,
             model_config,
             context_limit,
@@ -935,6 +933,7 @@ impl StateMachineServices {
             cancel,
             steer_queue,
             tool_snapshot,
+            system_prompt_snapshot,
         )
         .await
     }
@@ -949,6 +948,31 @@ impl StateMachineServices {
         cancel: CancellationToken,
         steer_queue: SteerQueue,
         tool_snapshot: Arc<StdMutex<Option<Arc<ToolSnapshot>>>>,
+    ) -> Result<StateMachine<'_, Session, GooseEffect>> {
+        self.create_state_machine_with_snapshots(
+            provider,
+            model_config,
+            context_limit,
+            session_config,
+            cancel,
+            steer_queue,
+            tool_snapshot,
+            Arc::default(),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn create_state_machine_with_snapshots(
+        self: &Arc<Self>,
+        provider: Arc<dyn Provider>,
+        model_config: oi_kit_providers::model::ModelConfig,
+        context_limit: usize,
+        session_config: SessionConfig,
+        cancel: CancellationToken,
+        steer_queue: SteerQueue,
+        tool_snapshot: Arc<StdMutex<Option<Arc<ToolSnapshot>>>>,
+        system_prompt_snapshot: Arc<StdMutex<Option<SystemPromptSnapshot>>>,
     ) -> Result<StateMachine<'_, Session, GooseEffect>> {
         let settings = match &self.turn_settings {
             Some(settings) => settings.clone(),
@@ -977,6 +1001,7 @@ impl StateMachineServices {
             session_manager: self.session_manager.clone(),
             services: Arc::clone(self),
             tool_snapshot,
+            system_prompt_snapshot,
             tool_inspection_manager: &self.tool_inspection_manager,
             hook_manager: self.hook_manager.clone(),
             steer_queue,
