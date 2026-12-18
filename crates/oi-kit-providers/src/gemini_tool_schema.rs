@@ -77,25 +77,29 @@ struct Dialect {
     legacy_refs: bool,
     /// `const` arrived in draft-06.
     no_const: bool,
+    /// Before draft-06 a schema resource is named by `id`, not `$id`.
+    legacy_ids: bool,
 }
 
 impl Dialect {
     /// The dialect a schema declares, if it declares one.
     fn of(schema: &Value) -> Option<Self> {
         let uri = schema.get("$schema")?.as_str()?;
+        let before_draft_06 = ["draft-00", "draft-01", "draft-02", "draft-03", "draft-04"]
+            .iter()
+            .any(|old| uri.contains(old));
         Some(Self {
             legacy_refs: uri.contains("draft-0"),
-            no_const: ["draft-00", "draft-01", "draft-02", "draft-03", "draft-04"]
-                .iter()
-                .any(|old| uri.contains(old)),
+            no_const: before_draft_06,
+            legacy_ids: before_draft_06,
         })
     }
 }
 
 /// Rewrites one tool's parameter schema for Gemini.
 pub fn sanitize(schema: &Value) -> Result<Value> {
-    reject_embedded_refs(schema, false, true)?;
     let dialect = Dialect::of(schema).unwrap_or_default();
+    reject_embedded_refs(schema, dialect, false, true)?;
     Cleaner {
         root: schema,
         root_dialect: dialect,
@@ -128,38 +132,56 @@ pub fn sanitize_chat_tools(payload: &mut Value) -> Result<()> {
     Ok(())
 }
 
-/// Fails on a `$ref` inside an embedded schema resource (a non-root `$id` or
-/// `$schema`): its local refs resolve against that resource, not the tool's
-/// root, so inlining them from the root could pick the wrong schema.
-fn reject_embedded_refs(schema: &Value, in_resource: bool, is_root: bool) -> Result<()> {
+/// Fails on references the rewrite can't inline. A `$dynamicRef` or
+/// `$recursiveRef` resolves at evaluation time, so it has no fixed target. A
+/// `$ref` inside an embedded schema resource (a non-root `$id`, `id` before
+/// draft-06, or `$schema`) resolves against that resource, not the tool's root,
+/// so inlining it from the root could pick the wrong schema.
+fn reject_embedded_refs(
+    schema: &Value,
+    dialect: Dialect,
+    in_resource: bool,
+    is_root: bool,
+) -> Result<()> {
     let object = match schema {
         Value::Object(object) => object,
         Value::Array(items) => {
             return items
                 .iter()
-                .try_for_each(|item| reject_embedded_refs(item, in_resource, false));
+                .try_for_each(|item| reject_embedded_refs(item, dialect, in_resource, false));
         }
         _ => return Ok(()),
     };
+    let dialect = Dialect::of(schema).unwrap_or(dialect);
+    for key in ["$dynamicRef", "$recursiveRef"] {
+        if let Some(reference) = object.get(key).and_then(Value::as_str) {
+            bail!("{key} \"{reference}\" has no fixed target, which Gemini tool schemas can't express");
+        }
+    }
+    let id_keys: &[&str] = if dialect.legacy_ids {
+        &["$id", "id", "$schema"]
+    } else {
+        &["$id", "$schema"]
+    };
     let in_resource = in_resource
         || (!is_root
-            && ["$id", "$schema"]
+            && id_keys
                 .iter()
                 .any(|key| object.get(*key).is_some_and(Value::is_string)));
     if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
         if in_resource {
-            bail!("$ref \"{reference}\" is inside an embedded schema resource ($id or $schema), which Gemini tool schemas can't express");
+            bail!("$ref \"{reference}\" is inside an embedded schema resource (a nested $id, draft-04 id or $schema), which Gemini tool schemas can't express");
         }
     }
     for (key, value) in object {
         match value {
             Value::Object(map) if SCHEMA_MAPS.contains(&key.as_str()) => {
                 for schema in map.values() {
-                    reject_embedded_refs(schema, in_resource, false)?;
+                    reject_embedded_refs(schema, dialect, in_resource, false)?;
                 }
             }
             _ if DATA_KEYS.contains(&key.as_str()) => {}
-            _ => reject_embedded_refs(value, in_resource, false)?,
+            _ => reject_embedded_refs(value, dialect, in_resource, false)?,
         }
     }
     Ok(())
@@ -325,7 +347,7 @@ fn split_type_list(object: &Map<String, Value>) -> Option<Value> {
 /// Keeps what a type list allows of the cleaned `anyOf` branches beside it,
 /// since both must hold: a branch of a listed type stays (`number` narrows to a
 /// listed `integer`), an untyped branch splits into one per listed type, and
-/// `null` stays only when listed. Each copy of a split branch counts toward
+/// `null` stays only when listed and the branch allows it. Each copy of a split branch counts toward
 /// `nodes`, the expansion budget.
 fn restrict_to_types(
     options: Vec<Value>,
@@ -370,7 +392,8 @@ fn restrict_to_types(
                     if kind == "array" && !branch.contains_key("items") {
                         branch.insert("items".to_string(), Value::Object(Map::new()));
                     }
-                    if listed("null") {
+                    // A string enum leaves null out, even when the list has it.
+                    if listed("null") && !enum_only {
                         branch.insert("nullable".to_string(), Value::Bool(true));
                     }
                     kept.push(Value::Object(branch));
@@ -722,6 +745,39 @@ mod tests {
         }),
         "$ref \"#\" is inside an embedded schema resource" ; "embedded schema"
     )]
+    #[test_case::test_case(
+        json!({
+            "$schema": "http://json-schema.org/draft-04/schema#",
+            "type": "object",
+            "definitions": {"Mode": {"type": "string", "enum": ["fast", "slow"]}},
+            "properties": {
+                "mode": {"$ref": "#/definitions/Mode"},
+                "embedded": {
+                    "id": "https://example.com/embedded",
+                    "definitions": {"Mode": {"type": "string", "enum": ["other"]}},
+                    "properties": {"inner": {"$ref": "#/definitions/Mode"}}
+                }
+            }
+        }),
+        "$ref \"#/definitions/Mode\" is inside an embedded schema resource" ; "embedded draft-04 id"
+    )]
+    #[test_case::test_case(
+        json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {"args": {"$dynamicRef": "#/$defs/Args"}},
+            "$defs": {"Args": {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"]}}
+        }),
+        "$dynamicRef \"#/$defs/Args\" has no fixed target" ; "dynamic ref"
+    )]
+    #[test_case::test_case(
+        json!({
+            "$schema": "https://json-schema.org/draft/2019-09/schema",
+            "type": "object",
+            "properties": {"tree": {"type": "object", "properties": {"child": {"$recursiveRef": "#"}}}}
+        }),
+        "$recursiveRef \"#\" has no fixed target" ; "recursive ref"
+    )]
     fn rejects_refs_it_cannot_inline(schema: Value, error: &str) {
         let message = sanitize(&schema).unwrap_err().to_string();
         assert!(message.starts_with(error), "{message}");
@@ -761,6 +817,23 @@ mod tests {
         assert_eq!(
             sanitize(&schema).unwrap(),
             json!({"type": "object", "properties": {"inner": {"type": "string", "default": {"$ref": "#"}}}})
+        );
+    }
+
+    #[test]
+    fn reads_id_as_a_resource_only_before_draft_06() {
+        let schema = json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "$defs": {"Mode": {"type": "string", "enum": ["fast"]}},
+            "properties": {"inner": {"id": "not-a-resource", "type": "object", "properties": {"mode": {"$ref": "#/$defs/Mode"}}}}
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({
+                "type": "object",
+                "properties": {"inner": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["fast"]}}}}
+            })
         );
     }
 
@@ -999,7 +1072,8 @@ mod tests {
                 "split": {"type": ["integer", "string"], "oneOf": [{"type": "number", "minimum": 0}, {"minLength": 1}]},
                 "enum": {"type": ["integer", "string"], "anyOf": [{"enum": ["a"]}, {"type": "integer"}]},
                 "null_dropped": {"type": ["string", "integer"], "anyOf": [{"type": ["string", "null"]}, {"type": "null"}]},
-                "null_kept": {"type": ["string", "integer", "null"], "anyOf": [{"type": ["string", "null"]}, {"minimum": 1}]}
+                "null_kept": {"type": ["string", "integer", "null"], "anyOf": [{"type": ["string", "null"]}, {"minimum": 1}]},
+                "enum_excludes_null": {"type": ["string", "integer", "null"], "anyOf": [{"enum": ["a"]}, {"type": "integer"}]}
             }
         });
         assert_eq!(
@@ -1019,7 +1093,8 @@ mod tests {
                         {"type": "string", "nullable": true},
                         {"type": "string", "minimum": 1, "nullable": true},
                         {"type": "integer", "minimum": 1, "nullable": true}
-                    ]}
+                    ]},
+                    "enum_excludes_null": {"anyOf": [{"type": "string", "enum": ["a"]}, {"type": "integer"}]}
                 }
             })
         );

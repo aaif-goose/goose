@@ -1775,7 +1775,7 @@ mod tests {
                     }
                 }
             }),
-            "$ref \"#/$defs/Mode\" is inside an embedded schema resource ($id or $schema), which Gemini tool schemas can't express" ; "embedded resource"
+            "$ref \"#/$defs/Mode\" is inside an embedded schema resource (a nested $id, draft-04 id or $schema), which Gemini tool schemas can't express" ; "embedded resource"
         )]
         #[tokio::test]
         async fn gemini_tool_schema_that_cannot_be_inlined_fails_before_sending(
