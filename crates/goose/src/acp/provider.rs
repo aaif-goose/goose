@@ -386,15 +386,21 @@ impl Provider for AcpProvider {
             return Ok(());
         }
 
-        Self::open(
+        let opened = Self::open(
             &self.agent,
             &self.config,
             self.goose_mode(),
             Some(session_id),
         )
         .await
-        .map_err(|error| ProviderError::RequestFailed(error.to_string()))?;
-        let config_options = self.agent.snapshot().config_options;
+        .map_err(|error| ProviderError::RequestFailed(error.to_string()));
+        // An agent that loaded the session stays on it when it then rejects an option
+        // or the mode, so only a failed load leaves the session that was open.
+        let snapshot = self.agent.snapshot();
+        if snapshot.session_id.as_deref() != Some(session_id) {
+            return opened;
+        }
+        let config_options = snapshot.config_options;
         *self.applied_model.lock().unwrap() =
             self.config
                 .model_config_option_id
@@ -409,7 +415,7 @@ impl Provider for AcpProvider {
         if let Some(previous_session_id) = previous_session_id {
             self.agent.close_session(&previous_session_id).await;
         }
-        Ok(())
+        opened
     }
 
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
