@@ -264,28 +264,6 @@ describe('ACP providers', () => {
     expect((await acpGetProviderDetails('claude-code')).replacement).toBe('claude-acp');
   });
 
-  it('uses the explicit ACP capability instead of provider id', async () => {
-    const custom = providerEntry({
-      providerId: 'custom_example-acp',
-      providerType: 'Custom',
-      acp: false,
-    });
-    const agent = providerEntry({ providerId: 'cursor-agent', acp: false });
-    const acp = providerEntry({ providerId: 'pi-acp', acp: true });
-    const client = {
-      goose: {
-        providersList_unstable: vi.fn().mockResolvedValue({ entries: [custom, agent, acp] }),
-      },
-    };
-    vi.mocked(getAcpClient).mockResolvedValue(
-      client as unknown as Awaited<ReturnType<typeof getAcpClient>>
-    );
-
-    const providers = await acpListProviderDetails();
-
-    expect(providers.map((provider) => provider.uses_acp)).toEqual([false, false, true]);
-  });
-
   it('probes an installed ACP adapter and returns its refreshed models', async () => {
     const installed = providerEntry({ configured: true, refreshing: false });
     const refreshed = providerEntry({

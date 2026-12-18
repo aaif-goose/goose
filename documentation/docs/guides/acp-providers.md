@@ -16,7 +16,7 @@ ACP providers let you use goose with your existing Claude Code or ChatGPT Plus/P
 :::
 
 :::warning Limitations
-- **No session fork or resume**: You can start new sessions, but `goose session resume` and `goose session fork` are not supported yet.
+- **Session history**: Resuming a remote session requires an agent that supports `session/load`, such as Cursor Agent. Session forking is not supported.
 - **ACP session ID differs from goose session ID**: Telemetry fields may not correlate across the two.
 - **MCP Apps don't render with Claude ACP**: Claude Code is the MCP client for your extensions and doesn't advertise MCP Apps support, so tools that ship an MCP App return text or an error instead of the app. This is verified for `claude-acp` only.
 :::
@@ -50,6 +50,10 @@ Use goose with ChatGPT Plus/Pro or OpenAI API credits via the [codex-acp](https:
 - Node.js and npm
 - Active ChatGPT Plus/Pro subscription or OpenAI API credits
 - Authenticated with your OpenAI account (`codex` CLI working)
+
+### Cursor Agent
+
+goose runs `cursor-agent acp` directly. You need a recent [Cursor CLI](https://cursor.com/cli) and a Cursor account. You don't need a separate adapter.
 
 ### Pi ACP
 
@@ -180,6 +184,18 @@ Wraps `pi-acp`, an ACP adapter for Pi. Uses your existing Pi installation.
 
 Replacing the npm package does not change `~/.codex` or require recreating your goose configuration. goose does not replace the package automatically.
 
+### Cursor Agent
+
+Install the [Cursor CLI](https://cursor.com/cli) and run `cursor-agent login`. Choose a project you trust. When you start or resume a session, goose passes `--trust` for the session's working directory in all modes. Your goose approval mode still controls how goose answers Cursor's tool permission requests.
+
+```bash
+export GOOSE_PROVIDER=cursor-agent
+export GOOSE_MODEL=current
+goose session
+```
+
+If you used the previous CLI provider, keep the same provider ID and command. If Cursor rejects a saved model name, select a model from the list in `goose configure` or set `GOOSE_MODEL=current` to use Cursor's selection.
+
 ### Pi ACP
 
 1. **Install the Pi CLI and ACP adapter**
@@ -276,6 +292,14 @@ Codex ACP reports its available models dynamically. Keep `current` to use Codex'
 
 See [codex-acp](https://github.com/agentclientprotocol/codex-acp) for session mode details.
 
+### Cursor Agent Configuration
+
+| Environment Variable | Description | Default |
+|----------------------|-------------|---------|
+| `GOOSE_PROVIDER` | Set to `cursor-agent` | None |
+| `GOOSE_MODEL` | Cursor's current selection or a model ID reported over ACP | `current` |
+| `CURSOR_AGENT_COMMAND` | Path to the Cursor executable, without the `acp` argument | `cursor-agent` |
+
 ### Pi ACP Configuration
 
 | Environment Variable | Description      | Default   |
@@ -288,7 +312,7 @@ See [codex-acp](https://github.com/agentclientprotocol/codex-acp) for session mo
 
 ACP providers depend on external binaries, so ensure:
 
-- The ACP agent binary is installed and in your PATH (`amp-acp`, `claude-agent-acp`, `codex-acp`, `pi-acp`, or `copilot`)
+- The ACP agent binary is installed and in your PATH (`amp-acp`, `claude-agent-acp`, `codex-acp`, `cursor-agent`, `pi-acp`, or `copilot`)
 - The underlying CLI tool is authenticated and working
 - Subscription limits are not exceeded
 - Node.js and npm are installed (for npm-distributed adapters)

@@ -2,7 +2,7 @@
 sidebar_position: 8
 title: CLI Providers
 sidebar_label: CLI Providers
-description: Use Claude Code, Codex, Cursor Agent, or Gemini CLI subscriptions in goose
+description: Use Claude Code, Codex, or Gemini CLI subscriptions in goose
 ---
 
 # CLI Providers
@@ -11,7 +11,9 @@ description: Use Claude Code, Codex, Cursor Agent, or Gemini CLI subscriptions i
 The Claude Code (`claude-code`), Codex (`codex`), Gemini CLI (`gemini-cli`), and Gemini OAuth (`gemini_oauth`) providers are deprecated. Use the [ACP providers](/docs/guides/acp-providers) (`claude-acp`, `codex-acp`) instead for Claude and Codex. For Gemini, use the [Google provider](/docs/getting-started/providers#google-gemini) with a Gemini API key or [Vertex AI](https://cloud.google.com/vertex-ai). Deprecated providers remain available for backward compatibility only.
 :::
 
-goose can make use of pass-through providers that integrate with existing CLI tools from Anthropic, OpenAI, Cursor, and Google. These providers allow you to use your existing Claude Code, Codex, Cursor Agent, and Google Gemini CLI subscriptions through goose's interface, adding session management, persistence, and workflow integration capabilities to these tools. The Gemini OAuth provider is deprecated because Google no longer supports the underlying Code Assist login flow for some account types. See Google's [announcement](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/) and [deprecation notice](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals).
+For Cursor Agent, see the [ACP setup instructions](/docs/guides/acp-providers#cursor-agent-1). The provider ID is still `cursor-agent`.
+
+goose can make use of pass-through providers that integrate with existing CLI tools from Anthropic, OpenAI, and Google. These providers allow you to use your existing Claude Code, Codex, and Google Gemini CLI subscriptions through goose's interface, adding session management, persistence, and workflow integration capabilities to these tools. The Gemini OAuth provider is deprecated because Google no longer supports the underlying Code Assist login flow for some account types. See Google's [announcement](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/) and [deprecation notice](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals).
 
 :::warning Limitations
 These providers don’t fully support all goose features, may have platform or capability limitations, and can sometimes require advanced debugging if issues arise. They’re included here purely as a convenience.
@@ -21,7 +23,7 @@ These providers don’t fully support all goose features, may have platform or c
 
 CLI providers are useful if you:
 
-- already have a Claude Code, Codex, Cursor, or Google Gemini CLI subscription and want to use it through goose instead of paying per token
+- already have a Claude Code, Codex, or Google Gemini CLI subscription and want to use it through goose instead of paying per token
 - need session persistence to save, resume, and export conversation history
 - want to use goose recipes and scheduled tasks to create repeatable workflows
 - prefer unified commands across different AI providers
@@ -81,20 +83,6 @@ The Codex provider integrates with OpenAI's [Codex CLI tool](https://developers.
 - Active ChatGPT Plus/Pro subscription or OpenAI API credits
 - CLI tool authenticated with your OpenAI account
 - By default, Codex requires running from a git repository. Set `CODEX_SKIP_GIT_CHECK=true` to bypass this requirement
-
-### Cursor Agent
-
-The Cursor provider integrates with Cursor's [CLI agent](https://docs.cursor.com/en/cli/installation), providing access to through your existing subscription.
-
-**Features:**
-
-- integrates with Cursor Agent CLI coding tasks.
-- ideal for code-related workflows and file interactions.
-
-**Requirements:**
-
-- cursor-agent tool installed and configured.
-- CLI tool authenticated.
 
 ### Gemini CLI
 
@@ -181,41 +169,6 @@ The Gemini CLI provider integrates with Google's [Gemini CLI tool](https://ai.go
    │  gpt-5.2-codex
    ```
 
-### Cursor Agent
-
-1. **Install Cursor agent Tool**
-
-   Follow the [installation instructions for Cursor Agent](https://docs.cursor.com/en/cli/installation) to install and configure the cursor agent tool.
-
-2. **Authenticate with Cursor**
-
-   Ensure your Cursor Agent is authenticated and working
-
-3. **Configure goose**
-
-   Set the provider environment variable:
-
-   ```bash
-   export GOOSE_PROVIDER=cursor-agent
-   ```
-
-   Or configure through the goose CLI using `goose configure`:
-
-   ```bash
-   ┌   goose-configure
-   │
-   ◇  What would you like to configure?
-   │  Configure Providers
-   │
-   ◇  Which model provider should we use?
-   │  Cursor Agent
-   │
-   ◇  Model fetch complete
-   │
-   ◇  Enter a model from that provider:
-   │  default
-   ```
-
 ### Gemini CLI
 
 1. **Install Gemini CLI Tool**
@@ -295,13 +248,6 @@ GOOSE_PROVIDER=claude-code GOOSE_MODE=approve goose session
 ```
 :::
 
-### Cursor Agent Configuration
-
-| Environment Variable | Description | Default |
-|---------------------|-------------|---------|
-| `GOOSE_PROVIDER` | Set to `cursor-agent` to use this provider | None |
-| `CURSOR_AGENT_COMMAND` | Path to the Cursor Agent command | `cursor-agent` |
-
 ### OpenAI Codex Configuration
 
 | Environment Variable | Description | Default |
@@ -338,14 +284,12 @@ The CLI providers automatically filter out goose's extension information from sy
 
 - **Claude Code**: Converts goose messages to text content blocks with role prefixes (Human:/Assistant:), similar to Codex and Gemini CLI
 - **Codex**: Converts messages to simple text prompts with role prefixes (Human:/Assistant:), similar to Gemini CLI
-- **Cursor Agent**: Converts goose messages to Cursor's JSON message format, handling tool calls and responses appropriately
 - **Gemini CLI**: Converts messages to simple text prompts with role prefixes (Human:/Assistant:)
 
 ### Response Processing
 
 - **Claude Code**: Parses streaming JSON responses to extract text content and usage information
 - **Codex**: Parses newline-delimited JSON events to extract text content and usage information
-- **Cursor Agent**: Parses JSON responses to extract text content and usage information
 - **Gemini CLI**: Processes plain text responses from the CLI tool
 
 ## Error Handling

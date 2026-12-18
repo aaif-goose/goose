@@ -84,7 +84,7 @@ goose keeps using the Application Default Credentials source selected when the p
 
 | Provider                                                                    | Description                                                                                                                                                                                                               | Requirements                                                                                                                                                                          |
 |-----------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [Cursor Agent](https://docs.cursor.com/en/cli/overview) (`cursor-agent`)   | Uses Cursor's AI CLI tool with your Cursor subscription. Provides access to GPT-5, Claude 4, and other models through the cursor-agent command-line interface.                                              | cursor-agent CLI installed and authenticated                                                                                                         |
+| [Cursor Agent](/docs/guides/acp-providers#cursor-agent-1) (`cursor-agent`) | Uses Cursor's native ACP support to run your coding session and call goose extensions. | Cursor CLI with `cursor-agent acp` support, signed in to Cursor |
 
 ### ACP Providers
 

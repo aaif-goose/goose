@@ -135,7 +135,7 @@ mod tests {
             .find(|entry| entry.provider_id == "cursor-agent")
             .expect("setup catalog should include cursor-agent");
         assert_eq!(cursor.category, ProviderSetupCategory::Agent);
-        assert!(!crate::providers::is_acp_provider(&cursor.provider_id));
+        assert!(crate::providers::is_acp_provider(&cursor.provider_id));
 
         let claude = entries
             .iter()

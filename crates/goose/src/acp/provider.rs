@@ -537,8 +537,14 @@ impl AcpProvider {
             }
         }
 
-        self.send_set_config_option("", config_id, model_name.to_string())
-            .await?;
+        let value = if self.name == crate::providers::cursor_agent::CURSOR_AGENT_PROVIDER_NAME {
+            let session = self.session.lock().unwrap();
+            let (_, models) = resolve_model_info(&self.name, &session.response)?;
+            crate::providers::cursor_agent::resolve_model(model_name, &models)
+        } else {
+            model_name.to_owned()
+        };
+        self.send_set_config_option("", config_id, value).await?;
 
         let mut applied = self
             .applied_model
