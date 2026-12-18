@@ -16,9 +16,9 @@ use serde_json::Value;
 use crate::conversation::message::{Message, MessageContent};
 use crate::providers::canonical::maybe_get_canonical_model;
 use crate::providers::formats::anthropic::{
-    adaptive_output_effort, model_supports_temperature, requires_explicit_thinking_disable,
-    thinking_block_is_stale, thinking_budget_tokens, thinking_type_for_provider, ThinkingType,
-    ANTHROPIC_PROVIDER_NAME, MIN_ANSWER_TOKENS,
+    adaptive_output_effort, flatten_top_level_combinators, model_supports_temperature,
+    requires_explicit_thinking_disable, thinking_block_is_stale, thinking_budget_tokens,
+    thinking_type_for_provider, ThinkingType, ANTHROPIC_PROVIDER_NAME, MIN_ANSWER_TOKENS,
 };
 use crate::utils::{sanitize_unicode_tags, strip_unicode_tags};
 use oi_kit_providers::conversation::token_usage::Usage;
@@ -389,7 +389,15 @@ pub fn to_bedrock_tool_config(tools: &[Tool]) -> Result<bedrock::ToolConfigurati
 }
 
 pub fn to_bedrock_tool(tool: &Tool) -> Result<bedrock::Tool> {
-    let mut input_schema = tool.input_schema.as_ref().clone();
+    // Claude models on Bedrock reject top level combinators, and a model behind an inference
+    // profile ARN can't be recognized by name, so flatten for every model.
+    let (mut input_schema, description) = match flatten_top_level_combinators(tool) {
+        Some(flattened) => flattened,
+        None => (
+            tool.input_schema.as_ref().clone(),
+            tool.description.as_deref().map(str::to_string),
+        ),
+    };
 
     // If the schema doesn't have a "type" field, add it
     // This is required by Bedrock
@@ -402,9 +410,9 @@ pub fn to_bedrock_tool(tool: &Tool) -> Result<bedrock::Tool> {
         bedrock::ToolSpecification::builder()
             .name(tool.name.to_string())
             .description(
-                tool.description
-                    .as_ref()
-                    .map(|d| strip_unicode_tags(d))
+                description
+                    .as_deref()
+                    .map(strip_unicode_tags)
                     .unwrap_or_default(),
             )
             .input_schema(bedrock::ToolInputSchema::Json(to_bedrock_json(
@@ -933,6 +941,79 @@ mod tests {
                 }
             })
         );
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_to_bedrock_tool_flattens_top_level_combinators() -> Result<()> {
+        let tool = Tool::new(
+            "pages_create",
+            "Create a page",
+            serde_json::Map::from_iter([
+                ("type".to_string(), json!("object")),
+                (
+                    "properties".to_string(),
+                    json!({"book_id": {"type": "integer"}, "chapter_id": {"type": "integer"}}),
+                ),
+                (
+                    "anyOf".to_string(),
+                    json!([{"required": ["book_id"]}, {"required": ["chapter_id"]}]),
+                ),
+            ]),
+        );
+
+        let bedrock_tool = to_bedrock_tool(&tool)?;
+        let spec = bedrock_tool
+            .as_tool_spec()
+            .expect("expected Bedrock tool specification");
+        assert_eq!(
+            spec.description(),
+            Some("Input constraint: Provide parameters for at least one of: (book_id) or (chapter_id).\n\nCreate a page")
+        );
+        let schema = spec
+            .input_schema()
+            .expect("expected input schema")
+            .as_json()
+            .expect("expected JSON input schema");
+        assert_eq!(
+            from_bedrock_json(schema)?,
+            json!({
+                "type": "object",
+                "properties": {"book_id": {"type": "integer"}, "chapter_id": {"type": "integer"}}
+            })
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_to_bedrock_tool_sends_other_combinator_schemas_in_the_description() -> Result<()> {
+        let input_schema = serde_json::Map::from_iter([
+            ("type".to_string(), json!("object")),
+            (
+                "$defs".to_string(),
+                json!({"ById": {"properties": {"id": {"type": "string"}}, "required": ["id"]}}),
+            ),
+            ("anyOf".to_string(), json!([{"$ref": "#/$defs/ById"}])),
+        ]);
+        let tool = Tool::new("get", "Get a record", input_schema.clone());
+
+        let bedrock_tool = to_bedrock_tool(&tool)?;
+        let spec = bedrock_tool
+            .as_tool_spec()
+            .expect("expected Bedrock tool specification");
+        let description = format!(
+            "Input constraint: The input must match this JSON Schema: {}\n\nGet a record",
+            serde_json::Value::Object(input_schema)
+        );
+        assert_eq!(spec.description(), Some(description.as_str()));
+        let schema = spec
+            .input_schema()
+            .expect("expected input schema")
+            .as_json()
+            .expect("expected JSON input schema");
+        assert_eq!(from_bedrock_json(schema)?, json!({"type": "object"}));
 
         Ok(())
     }
