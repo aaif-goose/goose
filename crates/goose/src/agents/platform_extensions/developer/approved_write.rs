@@ -17,6 +17,8 @@ mod macos;
 
 pub(crate) const EXPIRED_WRITE_APPROVAL: &str =
     "The approved write destination can no longer be verified. No file was written. Request fresh approval.";
+const CHANGED_DURING_WRITE: &str =
+    "The file changed while it was being written. No file was written.";
 
 #[derive(Debug)]
 pub(crate) struct SandboxRefusal(String);
@@ -31,13 +33,19 @@ impl std::error::Error for SandboxRefusal {}
 
 impl SandboxRefusal {
     pub(crate) fn find(error: &anyhow::Error) -> Option<&Self> {
+        error.downcast_ref::<io::Error>().and_then(Self::in_io)
+    }
+
+    pub(super) fn in_io(error: &io::Error) -> Option<&Self> {
         error
-            .downcast_ref::<io::Error>()
-            .and_then(io::Error::get_ref)
+            .get_ref()
             .and_then(|inner| inner.downcast_ref::<Self>())
     }
 }
 
+/// A write destination pinned by handle. Approved writes capture it before asking;
+/// the `write` and `edit` tools capture it just before writing, so a path swapped for a
+/// symlink in between can't redirect the write onto a protected file.
 pub(crate) struct ApprovedWrite {
     path: PathBuf,
     ancestor: PathBuf,
@@ -127,7 +135,27 @@ impl ApprovedWrite {
     }
 
     fn write(&self, path: &str, working_dir: Option<&Path>, content: &[u8]) -> io::Result<bool> {
-        let changed = || io::Error::other(EXPIRED_WRITE_APPROVAL);
+        self.write_checked(path, working_dir, content, EXPIRED_WRITE_APPROVAL)
+    }
+
+    /// Writes without an approval; fails if the destination changed since `capture`.
+    pub(super) fn write_now(
+        &self,
+        path: &str,
+        working_dir: Option<&Path>,
+        content: &[u8],
+    ) -> io::Result<bool> {
+        self.write_checked(path, working_dir, content, CHANGED_DURING_WRITE)
+    }
+
+    fn write_checked(
+        &self,
+        path: &str,
+        working_dir: Option<&Path>,
+        content: &[u8],
+        stale: &'static str,
+    ) -> io::Result<bool> {
+        let changed = || io::Error::other(stale);
         let destination = resolve_destination(path, working_dir).map_err(|_| changed())?;
         if destination.path != self.path || destination.exists != self.existing_file.is_some() {
             return Err(changed());
@@ -361,6 +389,42 @@ mod tests {
         assert_eq!(error.to_string(), EXPIRED_WRITE_APPROVAL);
         assert_eq!(fs::read(moved).unwrap(), b"original");
         assert_eq!(fs::read(original).unwrap(), b"replacement");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_refuses_a_symlink_swapped_in_after_capture() {
+        let dir = tempfile::tempdir().unwrap();
+        let protected = dir.path().join("protected");
+        let path = "note.txt";
+        let original = dir.path().join(path);
+        fs::write(&protected, b"protected").unwrap();
+        fs::write(&original, b"original").unwrap();
+        let pinned = ApprovedWrite::capture(path, Some(dir.path())).unwrap();
+        fs::remove_file(&original).unwrap();
+        std::os::unix::fs::symlink(&protected, &original).unwrap();
+
+        let error = pinned
+            .write_now(path, Some(dir.path()), b"redirected")
+            .unwrap_err();
+        assert_eq!(error.to_string(), CHANGED_DURING_WRITE);
+        assert_eq!(fs::read(&protected).unwrap(), b"protected");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_refuses_a_symlink_that_appeared_after_capture() {
+        let dir = tempfile::tempdir().unwrap();
+        let protected = dir.path().join("protected");
+        let path = "new.txt";
+        fs::write(&protected, b"protected").unwrap();
+        let pinned = ApprovedWrite::capture(path, Some(dir.path())).unwrap();
+        std::os::unix::fs::symlink(&protected, dir.path().join(path)).unwrap();
+
+        assert!(pinned
+            .write_now(path, Some(dir.path()), b"redirected")
+            .is_err());
+        assert_eq!(fs::read(&protected).unwrap(), b"protected");
     }
 
     #[test]
