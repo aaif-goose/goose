@@ -2,7 +2,7 @@ use anyhow::Result;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::acp::{extension_configs_to_mcp_servers, AgentConfig, ACP_CURRENT_MODEL};
+use crate::acp::{extension_configs_to_mcp_servers, AgentConfig};
 use crate::config::search_path::SearchPaths;
 use crate::config::{ExtensionConfig, GooseMode};
 use crate::providers::base::ProviderMetadata;
@@ -16,8 +16,6 @@ pub(crate) fn metadata() -> ProviderMetadata {
         CODEX_ACP_PROVIDER_NAME,
         "Codex ACP",
         "Use goose with ChatGPT Plus/Pro or OpenAI API credits via the codex-acp adapter.",
-        ACP_CURRENT_MODEL,
-        vec![],
         CODEX_ACP_DOC_URL,
         vec![],
     )
@@ -29,7 +27,6 @@ pub(crate) fn metadata() -> ProviderMetadata {
     ])
     .with_setup(
         ProviderSetupMetadata::cli_agent(CODEX_ACP_PROVIDER_NAME, &["codex-acp", "codex_cli", "codex"])
-            .with_acp()
             .with_docs_url("https://github.com/openai/codex")
             .with_capabilities(true, true, true),
     )

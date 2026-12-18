@@ -490,7 +490,7 @@ const config: Config = {
           position: "left",
         },
         {
-          to: "/docs/oi-kit/",
+          href: "https://www.oi-kit.org/",
           label: "oi-kit",
           position: "left",
         },
@@ -532,7 +532,7 @@ const config: Config = {
             },
             {
               label: "oi-kit",
-              to: "/docs/oi-kit/",
+              href: "https://www.oi-kit.org/",
             },
           ],
         },

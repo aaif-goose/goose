@@ -493,10 +493,7 @@ async fn handle_oauth_configuration(provider_name: &str, key_name: &str) -> anyh
 
 const UNLISTED_MODEL_KEY: &str = "__unlisted__";
 
-fn interactive_model_search(
-    models: &[String],
-    provider_meta: &goose::providers::base::ProviderMetadata,
-) -> anyhow::Result<String> {
+fn interactive_model_search(models: &[String], suggestion: Option<&str>) -> anyhow::Result<String> {
     const MAX_VISIBLE: usize = 30;
     let mut query = String::new();
 
@@ -536,7 +533,7 @@ fn interactive_model_search(
                 .interact()?;
 
             if selection == UNLISTED_MODEL_KEY {
-                return prompt_unlisted_model(provider_meta);
+                return prompt_unlisted_model(suggestion);
             }
 
             query.clear();
@@ -589,7 +586,7 @@ fn interactive_model_search(
             query.clear();
             continue;
         } else if selection == UNLISTED_MODEL_KEY {
-            return prompt_unlisted_model(provider_meta);
+            return prompt_unlisted_model(suggestion);
         } else {
             return Ok(selection);
         }
@@ -598,22 +595,17 @@ fn interactive_model_search(
 
 fn select_model_from_list(
     models: &[String],
-    provider_meta: &goose::providers::base::ProviderMetadata,
+    catalog_id: &str,
+    toolshim: bool,
 ) -> anyhow::Result<String> {
     const MAX_MODELS: usize = 10;
-
-    // Smart model selection:
-    // If we have more than MAX_MODELS models, show the recommended models with additional search option.
-    // Otherwise, show all models without search.
+    let available: std::collections::HashSet<_> = models.iter().map(String::as_str).collect();
+    let suggestions = goose::providers::canonical::setup_suggestions(catalog_id, toolshim, |id| {
+        available.contains(id)
+    });
     if models.len() > MAX_MODELS {
-        let recommended_models: Vec<String> = provider_meta
-            .known_models
-            .iter()
-            .map(|m| m.name.clone())
-            .filter(|name| models.contains(name))
-            .collect();
-
-        if !recommended_models.is_empty() {
+        let recommended_models = &suggestions[..suggestions.len().min(MAX_MODELS)];
+        if let Some(suggestion) = recommended_models.first() {
             let mut model_items: Vec<(String, String, &str)> = recommended_models
                 .iter()
                 .map(|m| (m.clone(), m.clone(), "Recommended"))
@@ -636,19 +628,22 @@ fn select_model_from_list(
 
             let selection = cliclack::select("Select a model:")
                 .items(&model_items)
+                .initial_value(suggestion.clone())
                 .interact()?;
+            let suggestion = Some(suggestion.as_str());
 
             if selection == "search_all" {
-                interactive_model_search(models, provider_meta)
+                interactive_model_search(models, suggestion)
             } else if selection == UNLISTED_MODEL_KEY {
-                prompt_unlisted_model(provider_meta)
+                prompt_unlisted_model(suggestion)
             } else {
                 Ok(selection)
             }
         } else {
-            interactive_model_search(models, provider_meta)
+            interactive_model_search(models, None)
         }
     } else {
+        let suggestion = suggestions.first().map(String::as_str);
         let mut model_items: Vec<(String, String, &str)> =
             models.iter().map(|m| (m.clone(), m.clone(), "")).collect();
 
@@ -658,23 +653,99 @@ fn select_model_from_list(
             "",
         ));
 
-        let selection = cliclack::select("Select a model:")
-            .items(&model_items)
-            .interact()?;
+        let mut prompt = cliclack::select("Select a model:").items(&model_items);
+        if let Some(id) = suggestion {
+            prompt = prompt.initial_value(id.to_string());
+        }
+        let selection = prompt.interact()?;
 
         if selection == UNLISTED_MODEL_KEY {
-            prompt_unlisted_model(provider_meta)
+            prompt_unlisted_model(suggestion)
         } else {
             Ok(selection)
         }
     }
 }
 
-fn prompt_unlisted_model(
-    provider_meta: &goose::providers::base::ProviderMetadata,
-) -> anyhow::Result<String> {
+async fn prompt_provider_model(
+    config: &Config,
+    provider_name: &str,
+    temp_provider: &dyn goose::providers::base::Provider,
+    toolshim: bool,
+) -> anyhow::Result<Option<String>> {
+    let spin = spinner();
+    spin.start("Attempting to fetch supported models...");
+    let models_res = retry_operation(&RetryConfig::default(), || async {
+        temp_provider.fetch_recommended_models(toolshim).await
+    })
+    .await;
+    let discovery_failed = models_res.is_err();
+    let models_res = oi_kit_providers::base::with_catalog_fallback(models_res, || {
+        temp_provider.fallback_chat_models(toolshim)
+    });
+
+    spin.stop(style("Model fetch complete").green());
+    let model: String = match models_res {
+        Err(
+            e @ (oi_kit_providers::errors::ProviderError::Authentication(_)
+            | oi_kit_providers::errors::ProviderError::NotConfigured),
+        ) => {
+            cliclack::outro(style(e.to_string()).on_red().white())?;
+            return Ok(None);
+        }
+        Ok(models) if !models.is_empty() => {
+            select_model_from_list(&models, temp_provider.catalog_provider_id(), toolshim)?
+        }
+        result => {
+            if let Err(error) = result {
+                cliclack::log::warning(format!("Could not fetch models: {error}"))?;
+            }
+            let saved_model = goose::config::configured_model_for_provider(config, provider_name);
+            let placeholder = if discovery_failed {
+                goose::providers::canonical::default_model_suggestion(
+                    temp_provider.catalog_provider_id(),
+                    toolshim,
+                    |_| true,
+                )
+            } else {
+                None
+            };
+            let mut prompt = cliclack::input("Enter a model from that provider:")
+                .placeholder(placeholder.as_deref().unwrap_or_default())
+                .validate(|model: &String| {
+                    if model.trim().is_empty() {
+                        Err("Please enter a model name")
+                    } else {
+                        Ok(())
+                    }
+                });
+            if let Some(model) = &saved_model {
+                prompt = prompt.default_input(model);
+            }
+            prompt.interact()?
+        }
+    };
+
+    Ok(Some(model))
+}
+
+async fn choose_signup_model(config: &Config, provider_name: &str) -> anyhow::Result<()> {
+    let provider = create(provider_name, Vec::new()).await?;
+    let model = prompt_provider_model(
+        config,
+        provider_name,
+        provider.as_ref(),
+        goose::model_config::global_toolshim(),
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("No model selected for {provider_name}"))?;
+    goose::config::set_active_provider(config, provider_name, &model)?;
+    Ok(())
+}
+
+fn prompt_unlisted_model(suggestion: Option<&str>) -> anyhow::Result<String> {
     let model: String = cliclack::input("Enter the model name:")
-        .placeholder(&provider_meta.default_model)
+        .placeholder(suggestion.unwrap_or_default())
         .validate(|input: &String| {
             if input.trim().is_empty() {
                 Err("Please enter a model name")
@@ -952,7 +1023,11 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
         };
         spin.stop(style("Configuration check complete").green());
         let model = match agent.models() {
-            Ok(models) if !models.is_empty() => select_model_from_list(&models, provider_meta)?,
+            Ok(models) if !models.is_empty() => select_model_from_list(
+                &models,
+                &goose::providers::catalog_provider_id(&provider_name),
+                false,
+            )?,
             _ => ACP_CURRENT_MODEL.to_string(),
         };
         goose::config::set_active_provider(config, &provider_name, &model)?;
@@ -960,32 +1035,12 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
         return Ok(true);
     }
 
-    let spin = spinner();
-    spin.start("Attempting to fetch supported models...");
     let temp_provider = create(&provider_name, Vec::new()).await?;
-    let models_res = retry_operation(&RetryConfig::default(), || async {
-        temp_provider
-            .fetch_recommended_models(goose::model_config::global_toolshim())
-            .await
-    })
-    .await;
-    spin.stop(style("Model fetch complete").green());
-
-    // Select a model: on fetch error show styled error and abort; if models available, show list; otherwise free-text input
-    let model: String = match models_res {
-        Err(e) => {
-            // Provider hook error
-            cliclack::outro(style(e.to_string()).on_red().white())?;
-            return Ok(false);
-        }
-        Ok(models) if !models.is_empty() => select_model_from_list(&models, provider_meta)?,
-        Ok(_) => {
-            let default_model =
-                std::env::var("GOOSE_MODEL").unwrap_or(provider_meta.default_model.clone());
-            cliclack::input("Enter a model from that provider:")
-                .default_input(&default_model)
-                .interact()?
-        }
+    let toolshim = provider_entry.toolshim_enabled(goose::model_config::global_toolshim());
+    let Some(model) =
+        prompt_provider_model(config, &provider_name, temp_provider.as_ref(), toolshim).await?
+    else {
+        return Ok(false);
     };
 
     {
@@ -1995,9 +2050,9 @@ pub async fn handle_openrouter_auth() -> anyhow::Result<()> {
     // Get config instance
     let config = Config::global();
 
-    // Use the existing configure_openrouter function to set everything up
     println!("\nConfiguring OpenRouter...");
     configure_openrouter(config, api_key)?;
+    choose_signup_model(config, "openrouter").await?;
 
     println!("✓ OpenRouter configuration complete");
     println!("✓ Models configured successfully");
@@ -2078,6 +2133,7 @@ pub async fn handle_tetrate_auth() -> anyhow::Result<()> {
 
     println!("\nConfiguring Tetrate Agent Router Service...");
     configure_tetrate(config, api_key)?;
+    choose_signup_model(config, "tetrate").await?;
 
     println!("✓ Tetrate Agent Router Service configuration complete");
     println!("✓ Models configured successfully");
@@ -2287,6 +2343,8 @@ fn add_provider() -> anyhow::Result<()> {
                 refresh_interval,
                 timeout_seconds: None,
                 cwd: None,
+                header_name: None,
+                header_value_prefix: None,
             });
         } else {
             api_key = cliclack::password("API key:").mask('▪').interact()?;

@@ -447,7 +447,6 @@ async fn build_canonical_models() -> Result<()> {
 
 async fn check_provider(
     provider_name: &str,
-    _model_for_init: &str,
 ) -> Result<(Vec<String>, Vec<ModelMapping>, Vec<String>)> {
     println!("Checking provider: {}", provider_name);
 
@@ -508,23 +507,23 @@ async fn check_canonical_mappings() -> Result<()> {
     println!("Checking model mappings for top providers...\n");
 
     let providers = vec![
-        ("anthropic", "claude-3-5-sonnet-20241022"),
-        ("openai", "gpt-4"),
-        ("openrouter", "anthropic/claude-3.5-sonnet"),
-        ("google", "gemini-1.5-pro-002"),
-        ("databricks", "claude-3-5-sonnet-20241022"),
-        ("tetrate", "claude-3-5-sonnet-computer-use"),
-        ("xai", "grok-code-fast-1"),
-        ("azure_openai", "gpt-4o"),
-        ("aws_bedrock", "anthropic.claude-3-5-sonnet-20241022-v2:0"),
-        ("venice", "llama-3.3-70b"),
-        ("gcp_vertex_ai", "gemini-1.5-pro-002"),
+        "anthropic",
+        "openai",
+        "openrouter",
+        "google",
+        "databricks",
+        "tetrate",
+        "xai",
+        "azure_openai",
+        "aws_bedrock",
+        "venice",
+        "gcp_vertex_ai",
     ];
 
     let mut report = MappingReport::new();
 
-    for (provider_name, default_model) in providers {
-        let (fetched, mappings, recommended) = check_provider(provider_name, default_model).await?;
+    for provider_name in providers {
+        let (fetched, mappings, recommended) = check_provider(provider_name).await?;
         report.add_provider_results(provider_name, fetched, mappings, recommended);
         println!();
     }

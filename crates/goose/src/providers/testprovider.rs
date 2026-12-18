@@ -145,8 +145,6 @@ impl oi_kit_providers::base::ProviderDescriptor for TestProvider {
             Self::PROVIDER_NAME,
             "Test Provider",
             "Provider for testing that can record/replay interactions",
-            "test-model",
-            vec!["test-model"],
             "",
             vec![],
         )

@@ -2,7 +2,7 @@ use anyhow::Result;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::acp::{extension_configs_to_mcp_servers, AgentConfig, ACP_CURRENT_MODEL};
+use crate::acp::{extension_configs_to_mcp_servers, AgentConfig};
 use crate::config::search_path::SearchPaths;
 use crate::config::{ExtensionConfig, GooseMode};
 use crate::providers::base::ProviderMetadata;
@@ -17,8 +17,6 @@ pub(crate) fn metadata() -> ProviderMetadata {
         AMP_ACP_PROVIDER_NAME,
         "Amp",
         "Use goose with your Amp subscription via the amp-acp adapter.",
-        ACP_CURRENT_MODEL,
-        vec![],
         AMP_ACP_DOC_URL,
         vec![],
     )
@@ -29,7 +27,6 @@ pub(crate) fn metadata() -> ProviderMetadata {
     ])
     .with_setup(
         ProviderSetupMetadata::cli_agent(AMP_ACP_BINARY, &["amp-acp", "amp"])
-            .with_acp()
             .with_docs_url("https://ampcode.com")
             .with_capabilities(true, true, true),
     )

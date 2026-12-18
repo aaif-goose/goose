@@ -2,7 +2,7 @@ use anyhow::Result;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::acp::{extension_configs_to_mcp_servers, AgentConfig, ACP_CURRENT_MODEL};
+use crate::acp::{extension_configs_to_mcp_servers, AgentConfig};
 use crate::config::search_path::SearchPaths;
 use crate::config::{ExtensionConfig, GooseMode};
 use crate::providers::base::ProviderMetadata;
@@ -17,8 +17,6 @@ pub(crate) fn metadata() -> ProviderMetadata {
         CLAUDE_ACP_PROVIDER_NAME,
         "Claude Code ACP",
         "Use goose with your Claude Code subscription via the claude-agent-acp adapter.",
-        ACP_CURRENT_MODEL,
-        vec![],
         CLAUDE_ACP_DOC_URL,
         vec![],
     )
@@ -31,7 +29,6 @@ pub(crate) fn metadata() -> ProviderMetadata {
             CLAUDE_ACP_BINARY,
             &["claude-acp", "claude_code", "claude"],
         )
-        .with_acp()
         .with_docs_url("https://docs.anthropic.com/en/docs/claude-code")
         .with_capabilities(true, true, true),
     )

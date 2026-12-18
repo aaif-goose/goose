@@ -577,20 +577,28 @@ pub fn format_messages_with_options(
     merge_split_tool_call_messages(&mut messages_spec, &mut tool_image_messages);
 
     if let Some(format) = options.thinking_preservation_format {
-        inline_reasoning_content(&mut messages_spec, format);
+        format_reasoning_content(&mut messages_spec, format);
     }
 
     messages_spec
 }
 
-/// Rewrites `reasoning_content` into the message `content` for models that reject a
-/// separate reasoning field on replay.
-///
 /// Must run after `merge_split_tool_call_messages`, which relies on `reasoning_content`
 /// to identify messages split from the same assistant turn.
-fn inline_reasoning_content(messages: &mut [Value], format: ThinkingPreservationFormat) {
+fn format_reasoning_content(messages: &mut [Value], format: ThinkingPreservationFormat) {
     let wrap: fn(&str) -> String = match format {
         ThinkingPreservationFormat::ReasoningContent => return,
+        ThinkingPreservationFormat::Reasoning => {
+            for message in messages {
+                if let Some(reasoning) = message
+                    .as_object_mut()
+                    .and_then(|m| m.remove("reasoning_content"))
+                {
+                    message["reasoning"] = reasoning;
+                }
+            }
+            return;
+        }
         ThinkingPreservationFormat::ContentPrepend => |text| format!("{text}\n\n"),
         ThinkingPreservationFormat::ContentXml => |text| format!("<think>\n{text}\n</think>\n\n"),
     };
@@ -6599,6 +6607,11 @@ data: [DONE]"#;
                     Ok(CallToolRequestParams::new("tool_b").with_arguments(object!({}))),
                 ),
         ];
+
+        let native = format_with_preservation(&messages, ThinkingPreservationFormat::Reasoning);
+        assert_eq!(native[0]["reasoning"], "reasoning");
+        assert!(native[0].get("reasoning_content").is_none());
+        assert_eq!(native[0]["tool_calls"].as_array().unwrap().len(), 2);
 
         let spec = format_with_preservation(&messages, ThinkingPreservationFormat::ContentXml);
 

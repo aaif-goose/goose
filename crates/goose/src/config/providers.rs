@@ -98,6 +98,26 @@ pub fn get_active_model(config: &Config) -> Option<String> {
     config.get_param::<String>("GOOSE_MODEL").ok()
 }
 
+pub fn model_is_selectable(provider: &str, model: &str) -> bool {
+    match model.trim() {
+        "" => false,
+        crate::acp::ACP_CURRENT_MODEL => crate::providers::is_acp_provider(provider),
+        _ => true,
+    }
+}
+
+pub fn configured_model_for_provider(config: &Config, provider: &str) -> Option<String> {
+    if get_active_provider(config).as_deref() == Some(provider) {
+        if let Some(model) = get_active_model(config).filter(|m| model_is_selectable(provider, m)) {
+            return Some(model);
+        }
+    }
+    get_provider_entry(config, provider)
+        .map(|entry| entry.model)
+        .filter(|model| model_is_selectable(provider, model))
+        .or_else(|| crate::providers::provider_managed_model(provider))
+}
+
 pub fn set_active_provider(config: &Config, name: &str, model: &str) -> Result<(), ConfigError> {
     config.set_param(ACTIVE_PROVIDER_KEY, name)?;
     let entry = ProviderEntry {

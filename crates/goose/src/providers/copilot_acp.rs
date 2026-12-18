@@ -21,8 +21,6 @@ pub(crate) fn metadata() -> ProviderMetadata {
         COPILOT_ACP_PROVIDER_NAME,
         "GitHub Copilot CLI (ACP)",
         "Use goose with your GitHub Copilot subscription via the Copilot CLI.",
-        ACP_CURRENT_MODEL,
-        vec![],
         COPILOT_ACP_DOC_URL,
         vec![],
     )
@@ -35,7 +33,6 @@ pub(crate) fn metadata() -> ProviderMetadata {
             COPILOT_ACP_BINARY,
             &["copilot-acp", "github_copilot", "github_copilot_cli"],
         )
-        .with_acp()
         .with_docs_url("https://docs.github.com/en/copilot/github-copilot-in-the-cli")
         .with_capabilities(true, true, false),
     )

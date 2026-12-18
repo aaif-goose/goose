@@ -156,10 +156,9 @@ impl AgentSession {
                     candidates.join(", ")
                 );
             };
-            let result = if option_in_category(&snapshot.config_options, "mode").is_some() {
-                self.agent.set_config_option("mode", &mode_id).await
-            } else {
-                self.agent.set_mode(&mode_id).await
+            let result = match option_in_category(&snapshot.config_options, "mode") {
+                Some(option) => self.agent.set_config_option(&option.id, &mode_id).await,
+                None => self.agent.set_mode(&mode_id).await,
             };
             result.map_err(|error| explained("Failed to set mode", error))?;
         }
@@ -178,7 +177,12 @@ impl AgentSession {
             return Ok(());
         }
 
-        self.agent.set_config_option(config_id, model_name).await?;
+        let value = if self.name == crate::providers::cursor_agent::CURSOR_AGENT_PROVIDER_NAME {
+            crate::providers::cursor_agent::resolve_model(model_name, &self.models()?)
+        } else {
+            model_name.to_owned()
+        };
+        self.agent.set_config_option(config_id, &value).await?;
         *self.applied_model.lock().unwrap() = Some(model_name.to_string());
         Ok(())
     }
@@ -1284,6 +1288,30 @@ mod tests {
             (GooseMode::Auto, vec!["yolo".to_string()]),
             (GooseMode::Approve, vec!["default".to_string()]),
         ])
+    }
+
+    #[tokio::test]
+    async fn update_mode_sets_the_option_of_an_agent_that_reports_its_mode_as_one() {
+        let (session, agent) = connect(
+            MockAgent {
+                config_options: vec![SessionConfigOption::select(
+                    "approval",
+                    "Approval",
+                    "yolo",
+                    select_options(&["default", "yolo"]),
+                )
+                .category(SessionConfigOptionCategory::Mode)],
+                ..Default::default()
+            },
+            GooseMode::Auto,
+            test_config(yolo_mode_mapping()),
+        )
+        .await;
+
+        session.update_mode(GooseMode::Approve).await.unwrap();
+
+        assert_eq!(config_options_set(&agent), ["approval=default"]);
+        assert_eq!(session.goose_mode(), GooseMode::Approve);
     }
 
     /// The agent reports its mode twice and confirms `session/set_mode` with nothing but

@@ -1607,37 +1607,26 @@ impl StateMachineServices {
         let config = Config::global();
         let provider_name = crate::agents::provider_manager::provider_name_for(session)?;
 
-        let mut model_config = match session.model_config.clone() {
-            Some(saved_config) => crate::model_config::with_rederived_cache_ttl(saved_config)
-                .map_err(|e| anyhow!("Could not configure agent: {}", e))?,
-            None => {
-                let model_name = config
-                    .get_goose_model()
-                    .ok()
-                    .ok_or_else(|| anyhow!("Could not configure agent: missing model"))?;
-                crate::model_config::model_config_from_user_config(&provider_name, &model_name)
-                    .map_err(|e| anyhow!("Could not configure agent: invalid model {}", e))?
-            }
+        let configured_model = |provider: &str| -> Result<_> {
+            let model = crate::config::configured_model_for_provider(config, provider)
+                .ok_or_else(|| anyhow!("No model configured for provider '{provider}'"))?;
+            crate::model_config::model_config_from_user_config(provider, &model)
+                .with_context(|| format!("Could not configure model for provider '{provider}'"))
         };
-
-        // if the saved model is the ACP sentinel "current", only preserve this if the provider
-        // uses this sentinel to indicate it's an ACP provider that manages its model
-        if model_config.model_name == crate::acp::ACP_CURRENT_MODEL {
-            if let Ok(entry) = crate::providers::get_from_registry(&provider_name).await {
-                if entry.metadata().default_model != crate::acp::ACP_CURRENT_MODEL {
-                    model_config = crate::model_config::model_config_from_user_config(
-                        &provider_name,
-                        &entry.metadata().default_model,
-                    )
-                    .map_err(|e| anyhow!("Could not resolve default model: {}", e))?;
-                }
-            }
-        }
 
         if crate::providers::get_from_registry(&provider_name)
             .await
             .is_ok()
         {
+            let model_config = match session.model_config.as_ref() {
+                Some(saved)
+                    if crate::config::model_is_selectable(&provider_name, &saved.model_name) =>
+                {
+                    crate::model_config::with_rederived_cache_ttl(saved.clone())
+                        .context("Could not configure agent")?
+                }
+                _ => configured_model(&provider_name)?,
+            };
             self.switch_provider(&session.id, &provider_name, model_config)
                 .await?;
             return Ok(false);
@@ -1660,15 +1649,7 @@ impl StateMachineServices {
             fallback_provider_name
         );
 
-        let fallback_model_name = config
-            .get_goose_model()
-            .ok()
-            .ok_or_else(|| anyhow!("Could not configure fallback provider: missing model"))?;
-        let fallback_model_config = crate::model_config::model_config_from_user_config(
-            &fallback_provider_name,
-            &fallback_model_name,
-        )
-        .map_err(|e| anyhow!("Could not configure fallback provider: invalid model {}", e))?;
+        let fallback_model_config = configured_model(&fallback_provider_name)?;
 
         self.switch_provider(&session.id, &fallback_provider_name, fallback_model_config)
             .await
