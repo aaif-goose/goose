@@ -1803,6 +1803,19 @@ mod tests {
                 "required": ["pair"]
             }) ; "prefix items allow any item"
         )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "x-ui": {"$dynamicRef": "#widget"},
+                "properties": {"mode": {"type": "string", "x-ui": {"$dynamicRef": "#widget"}}},
+                "required": ["mode"]
+            }),
+            json!({
+                "type": "object",
+                "properties": {"mode": {"type": "string"}},
+                "required": ["mode"]
+            }) ; "unused extension metadata is dropped"
+        )]
         #[tokio::test]
         async fn gemini_tool_schemas_keep_their_parameters(schema: Value, expected: Value) {
             let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
@@ -1856,6 +1869,13 @@ mod tests {
                 }
             }),
             "$ref \"#/$defs/Mode\" is inside an embedded schema resource (a nested $id, draft-04 id or $schema), which Gemini tool schemas can't express" ; "embedded resource"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {"x-ui": {"$dynamicRef": "#widget"}}
+            }),
+            "$dynamicRef \"#widget\" has no fixed target, which Gemini tool schemas can't express" ; "property named like metadata"
         )]
         #[tokio::test]
         async fn gemini_tool_schema_that_cannot_be_inlined_fails_before_sending(

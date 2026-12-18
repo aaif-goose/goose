@@ -56,8 +56,24 @@ const ANNOTATION_KEYS: [&str; 4] = ["title", "description", "default", "example"
 /// Keys that only apply to arrays, moved onto the array branch of a type list.
 const ARRAY_KEYS: [&str; 4] = ["items", "prefixItems", "minItems", "maxItems"];
 
-/// Keys whose values are data, not schemas.
-const DATA_KEYS: [&str; 5] = ["enum", "const", "default", "example", "examples"];
+/// Keywords whose value is one schema.
+const SCHEMA_KEYS: [&str; 12] = [
+    "items",
+    "additionalItems",
+    "additionalProperties",
+    "contains",
+    "propertyNames",
+    "not",
+    "if",
+    "then",
+    "else",
+    "unevaluatedItems",
+    "unevaluatedProperties",
+    "contentSchema",
+];
+
+/// Keywords whose value lists schemas (`items` in its draft-07 tuple form).
+const SCHEMA_LISTS: [&str; 5] = ["anyOf", "oneOf", "allOf", "prefixItems", "items"];
 
 /// Keys whose values map names to schemas.
 const SCHEMA_MAPS: [&str; 5] = [
@@ -67,6 +83,59 @@ const SCHEMA_MAPS: [&str; 5] = [
     "patternProperties",
     "dependentSchemas",
 ];
+
+/// What a keyword's value holds, in the one rule for schema positions that
+/// `reject_embedded_refs` and `Cleaner::context_at` share.
+#[derive(Clone, Copy, PartialEq)]
+enum Holds {
+    /// A schema.
+    Schema,
+    /// A list of schemas, or a map from names to schemas.
+    Schemas,
+    /// `dependencies`: a map whose object or boolean values are schemas; its
+    /// other values list property names.
+    Dependencies,
+    /// No schema: data (`enum`, `default`, ...), names, or keywords this
+    /// doesn't know, such as `x-` extension metadata, which the rewrite drops.
+    Nothing,
+}
+
+impl Holds {
+    fn of(key: &str, value: &Value) -> Self {
+        match value {
+            Value::Object(_) | Value::Bool(_) if SCHEMA_KEYS.contains(&key) => Self::Schema,
+            Value::Array(_) if SCHEMA_LISTS.contains(&key) => Self::Schemas,
+            Value::Object(_) if SCHEMA_MAPS.contains(&key) => Self::Schemas,
+            Value::Object(_) if key == "dependencies" => Self::Dependencies,
+            _ => Self::Nothing,
+        }
+    }
+
+    /// Whether `entry`, one entry of a value this holds, is a schema.
+    fn entry_is_schema(self, entry: &Value) -> bool {
+        match self {
+            Self::Schemas => true,
+            Self::Dependencies => entry.is_object() || entry.is_boolean(),
+            Self::Schema | Self::Nothing => false,
+        }
+    }
+
+    /// The schemas in `value`, the value of a keyword this holds.
+    fn schemas(self, value: &Value) -> Vec<&Value> {
+        match (self, value) {
+            (Self::Schema, _) => vec![value],
+            (_, Value::Array(entries)) => entries
+                .iter()
+                .filter(|entry| self.entry_is_schema(entry))
+                .collect(),
+            (_, Value::Object(entries)) => entries
+                .values()
+                .filter(|entry| self.entry_is_schema(entry))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+}
 
 /// What a schema's `$schema` dialect changes in the rewrite.
 #[derive(Clone, Copy, Default)]
@@ -198,14 +267,8 @@ fn reject_embedded_refs(
         }
     }
     for (key, value) in object {
-        match value {
-            Value::Object(map) if SCHEMA_MAPS.contains(&key.as_str()) => {
-                for schema in map.values() {
-                    reject_embedded_refs(schema, dialect, in_resource, false)?;
-                }
-            }
-            _ if DATA_KEYS.contains(&key.as_str()) => {}
-            _ => reject_embedded_refs(value, dialect, in_resource, false)?,
+        for schema in Holds::of(key, value).schemas(value) {
+            reject_embedded_refs(schema, dialect, in_resource, false)?;
         }
     }
     Ok(())
@@ -533,27 +596,23 @@ impl<'a> Cleaner<'a> {
     /// (the last `$schema` declared above it; `clean` reads the target's own),
     /// whether an ancestor opened an embedded schema resource, and whether the
     /// path left what `reject_embedded_refs` walks (below an ignored `$ref`
-    /// sibling, or in data).
+    /// sibling, or through a position `Holds` says holds no schema). Past such
+    /// a position every object still counts as a schema here, so an id there
+    /// still opens a resource for the target's check.
     fn context_at(&self, pointer: &str) -> (Dialect, bool, bool) {
         let mut dialect = self.root_dialect;
         let mut in_resource = false;
         let mut unwalked = false;
         let mut node = self.root;
-        let mut is_schema = true;
+        // What holds the current node: `None` when it is a schema, else the
+        // keyword value (a list or map of schemas) it is.
+        let mut holder: Option<Holds> = None;
         let tokens: Vec<String> = pointer
             .split('/')
             .skip(1)
             .map(|token| token.replace("~1", "/").replace("~0", "~"))
             .collect();
         for (at, token) in tokens.iter().enumerate() {
-            if let (true, Value::Object(object)) = (is_schema, node) {
-                if at > 0 {
-                    dialect = Dialect::of(node).unwrap_or(dialect);
-                    in_resource |= dialect.opens_resource(object);
-                }
-                unwalked |=
-                    dialect.ignores_ref_siblings(object) || DATA_KEYS.contains(&token.as_str());
-            }
             let next = match node {
                 Value::Object(object) => object.get(token),
                 Value::Array(items) => token.parse::<usize>().ok().and_then(|at| items.get(at)),
@@ -562,8 +621,25 @@ impl<'a> Cleaner<'a> {
             let Some(next) = next else {
                 break;
             };
-            // A name-to-schema map holds schemas, but isn't one.
-            is_schema = !(is_schema && next.is_object() && SCHEMA_MAPS.contains(&token.as_str()));
+            holder = match (holder, node) {
+                (None, Value::Object(object)) => {
+                    if at > 0 {
+                        dialect = Dialect::of(node).unwrap_or(dialect);
+                        in_resource |= dialect.opens_resource(object);
+                    }
+                    let holds = Holds::of(token, next);
+                    unwalked |= dialect.ignores_ref_siblings(object) || holds == Holds::Nothing;
+                    match holds {
+                        Holds::Schemas | Holds::Dependencies => Some(holds),
+                        Holds::Schema | Holds::Nothing => None,
+                    }
+                }
+                (None, _) => None,
+                (Some(holds), _) => {
+                    unwalked |= !holds.entry_is_schema(next);
+                    None
+                }
+            };
             node = next;
         }
         (dialect, in_resource, unwalked)
@@ -927,9 +1003,77 @@ mod tests {
         }),
         "$ref \"#/definitions/Mode\" is inside an embedded schema resource" ; "legacy root ref below a resource"
     )]
+    #[test_case::test_case(
+        json!({"type": "object", "properties": {"x-ui": {"$dynamicRef": "#x"}}}),
+        "$dynamicRef \"#x\" has no fixed target" ; "property named like metadata"
+    )]
+    #[test_case::test_case(
+        json!({"type": "object", "properties": {"w": {"$ref": "#/x-ui"}}, "x-ui": {"$dynamicRef": "#x"}}),
+        "$dynamicRef \"#x\" has no fixed target" ; "ref to skipped metadata"
+    )]
+    #[test_case::test_case(
+        json!({"type": "object", "properties": {"w": {"$ref": "#/x-ui/widget"}}, "x-ui": {"widget": {"$dynamicRef": "#x"}}}),
+        "$dynamicRef \"#x\" has no fixed target" ; "ref into skipped metadata"
+    )]
+    #[test_case::test_case(
+        json!({
+            "type": "object",
+            "$defs": {"Mode": {"type": "string"}},
+            "properties": {"w": {"$ref": "#/x-ui/widget"}},
+            "x-ui": {"$id": "ui.json", "widget": {"$ref": "#/$defs/Mode"}}
+        }),
+        "$ref \"#/$defs/Mode\" is inside an embedded schema resource" ; "ref into skipped metadata holding a resource"
+    )]
+    #[test_case::test_case(
+        json!({"type": "object", "properties": {"w": {"$dynamicRef": "#x"}}}),
+        "$dynamicRef \"#x\" has no fixed target" ; "dynamic ref under properties"
+    )]
+    #[test_case::test_case(
+        json!({"type": "array", "items": {"$dynamicRef": "#x"}}),
+        "$dynamicRef \"#x\" has no fixed target" ; "dynamic ref under items"
+    )]
+    #[test_case::test_case(
+        json!({"anyOf": [{"type": "string"}, {"$dynamicRef": "#x"}]}),
+        "$dynamicRef \"#x\" has no fixed target" ; "dynamic ref under anyOf"
+    )]
+    #[test_case::test_case(
+        json!({"oneOf": [{"type": "string"}, {"$dynamicRef": "#x"}]}),
+        "$dynamicRef \"#x\" has no fixed target" ; "dynamic ref under oneOf"
+    )]
+    #[test_case::test_case(
+        json!({"type": "object", "allOf": [{"$dynamicRef": "#x"}]}),
+        "$dynamicRef \"#x\" has no fixed target" ; "dynamic ref under allOf"
+    )]
+    #[test_case::test_case(
+        json!({"type": "object", "$defs": {"Unused": {"$dynamicRef": "#x"}}}),
+        "$dynamicRef \"#x\" has no fixed target" ; "dynamic ref in an unused definition"
+    )]
+    #[test_case::test_case(
+        json!({"type": "object", "dependencies": {"a": {"properties": {"b": {"$dynamicRef": "#x"}}}}}),
+        "$dynamicRef \"#x\" has no fixed target" ; "dynamic ref in a schema dependency"
+    )]
+    #[test_case::test_case(
+        json!({"type": "object", "properties": {"w": {"$ref": "#/dependencies/a/0"}}, "dependencies": {"a": [{"$dynamicRef": "#x"}]}}),
+        "$dynamicRef \"#x\" has no fixed target" ; "ref into a property dependency list"
+    )]
     fn rejects_refs_it_cannot_inline(schema: Value, error: &str) {
         let message = sanitize(&schema).unwrap_err().to_string();
         assert!(message.starts_with(error), "{message}");
+    }
+
+    #[test]
+    fn skips_keywords_that_hold_no_schema() {
+        let schema = json!({
+            "type": "object",
+            "x-ui": {"$dynamicRef": "#widget", "form": {"$id": "form.json", "$ref": "#/$defs/Mode"}},
+            "properties": {"mode": {"type": "string", "x-ui": {"$recursiveRef": "#"}}},
+            "dependencies": {"mode": ["other", {"$dynamicRef": "#widget"}]},
+            "examples": [{"$dynamicRef": "#widget"}]
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({"type": "object", "properties": {"mode": {"type": "string"}}})
+        );
     }
 
     #[test]
