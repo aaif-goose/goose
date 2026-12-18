@@ -30,6 +30,11 @@ Any statement about goose behavior cites `path::symbol` on `platform`. Statement
 - **Q1 Method.** (a) STRIDE per trust boundary, mapped to OWASP Agentic Top 10 IDs, plus the lethal-trifecta check *(recommended: STRIDE is the classic per-boundary method, OWASP Agentic is the risk list the fork is tested against in F0/F10)*; (b) OWASP Agentic Top 10 only; (c) CSA MAESTRO (layered, agent-specific; more work, less familiar).
 - **Q2 Email flow scope.** goose has no email extension today. (a) Model the planned flow as "planned" (read-only email via an MCP server, F3/F5), separated from the current config *(recommended)*; (b) only the current config, add email when the extension exists.
 
+## Decisions taken
+
+- Q1: (a) STRIDE per trust boundary + OWASP Agentic Top 10 mapping + lethal-trifecta check. Architect, 2026-12-18.
+- Q2: (a) Planned email flow modelled separately from the current config. Architect, 2026-12-18.
+
 ## Risks / Trade-offs
 
 - A drafting model may describe goose from memory instead of the code. Mitigation: D-B plus the evaluator checks a sample of at least 10 citations against the code.

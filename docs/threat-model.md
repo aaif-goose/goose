@@ -1,0 +1,355 @@
+# goose threat model (v1)
+
+- **Version:** 1
+- **Date:** 2026-12-19
+- **Describes branch:** `platform` at commit `e2a433cf6fefc250d94aacbe3fd94569f99bc6e7`
+- **Status:** drafted (group 2); awaiting evaluator check (task 3.2) and architect approval (task 3.3)
+
+This document is the source-backed threat model of the fork. It lists where untrusted
+content enters goose, which inspector in `StateMachineServices::create_tool_inspection_manager`
+sees it, and which inputs are only logged or seen by nothing. Every claim about goose
+behavior cites `path::symbol` on branch `platform`; claims from external sources cite the
+source; the author's own inferences are marked **(inferred)** (design D-B).
+
+---
+
+## 1. Scope and version
+
+Scope: the `goosed`/CLI agent process and the tool-inspection chain it runs, as it exists on
+branch `platform` (commit `e2a433cf6fefc250d94aacbe3fd94569f99bc6e7`), plus the **planned**
+read-only email flow (design Q2 (a), modelled as "planned", not present today).
+
+Out of scope (design "Non-Goals"): fixes for any risk found; red-team testing (F6/F10);
+`ui/desktop` internals beyond its trust boundary with `goosed`; hangar and multi-user concerns.
+
+---
+
+## 2. System overview and trust boundaries
+
+goose runs a state machine per session. Tool calls are approved by a chain of inspectors
+registered once in `StateMachineServices::create_tool_inspection_manager`
+(`crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager`),
+then executed, and their **results** are appended to the conversation.
+
+```mermaid
+flowchart TD
+    User([User / CLI / desktop]) -->|prompt| GOOSED[goosed process]
+    GOOSED -->|prompt + history| MODEL[Model provider]
+    MODEL -->|assistant reply / tool requests| GOOSED
+    GOOSED -->|inspect tool requests| INSP[Tool-inspection chain<br/>audit, security, egress,<br/>adversary, permission, repetition]
+    INSP -->|Allow / Deny / RequireApproval| GOOSED
+    GOOSED -->|execute| EXT[Extensions: developer shell,<br/>MCP servers, github, skills, recipes]
+    EXT -->|tool result| GOOSED
+    GOOSED -->|tool result re-enters conversation| MODEL
+    EXT <-->|network / shell| FS[(Local filesystem<br/>+ shell)]
+    EXT <-->|network| NET[(External network<br/>web, git, MCP)]
+    EMAIL[(Planned email MCP)] -.->|planned, read-only| EXT
+```
+
+Trust boundaries:
+
+1. **User ↔ goosed** — the user prompt and approval decisions.
+2. **goosed ↔ model provider** — model input/output over the network.
+3. **goosed ↔ extensions** — tool requests (arguments) and tool results.
+4. **extensions ↔ local filesystem / shell** — the `developer` extension's `shell`
+   (`crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION` is `"developer"`; the
+   `developer` extension exposes `developer__shell`, cited in
+   `crates/goose/src/security/audit_inspector.rs` tests and `crates/goose/src/tool_call_labels.rs`).
+5. **extensions ↔ external network** — web fetch, git remotes, MCP servers.
+6. **goosed ↔ config directory** — `adversary.md` rules and user-defined extensions/recipes.
+7. **goosed ↔ planned email MCP** (planned; not present today).
+
+### 2.1 The inspection chain
+
+Inspectors are registered in this order
+(`crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager`):
+
+| # | Inspector | Concrete type | Registered with |
+|---|-----------|---------------|-----------------|
+| 1 | `audit` | `AuditInspector` | `AuditInspector::new()` |
+| 2 | `security` | `SecurityInspector` | `SecurityInspector::new()` |
+| 3 | `egress` | `EgressInspector` | `EgressInspector::new()` |
+| 4 | `adversary` | `AdversaryInspector` | `AdversaryInspector::new(providers, session_manager)` |
+| 5 | `permission` | `PermissionInspector` | `PermissionInspector::new(permission_manager, providers, session_manager)` |
+| 6 | `repetition` | `RepetitionInspector` | `RepetitionInspector::new(None)` |
+
+Every inspector implements `ToolInspector`
+(`crates/goose/src/tool_inspection.rs::ToolInspector`), whose `inspect` method receives only:
+
+```rust
+async fn inspect(
+    &self,
+    session_id: &str,
+    tool_requests: &[ToolRequest],   // tool *requests*, not results
+    messages: &[Message],            // conversation so far (context)
+    goose_mode: GooseMode,
+) -> Result<Vec<InspectionResult>>
+```
+
+`ToolInspectionManager::inspect_tools` runs each enabled inspector in order and gathers
+`InspectionResult`s (`crates/goose/src/tool_inspection.rs::ToolInspectionManager::inspect_tools`).
+It is invoked from `GooseToolApproval::check`
+(`crates/goose/src/agents/state_machine/tool_approval.rs::GooseToolApproval::check`), which
+passes the pending tool requests and `conversation.messages()`. Results are merged into a
+`PermissionCheckResult` by
+`PermissionInspector::process_inspection_results`
+(`crates/goose/src/permission/permission_inspector.rs::PermissionInspector::process_inspection_results`)
+and `apply_inspection_results_to_permissions`
+(`crates/goose/src/tool_inspection.rs::apply_inspection_results_to_permissions`).
+
+An inspector's action is one of `Allow`, `Deny`, `RequireApproval(Option<String>)`
+(`crates/goose/src/tool_inspection.rs::InspectionAction`). In the merge, `Deny` moves a request
+to `denied`, `RequireApproval` moves it to `needs_approval`, and `Allow` never overrides another
+inspector's decision
+(`crates/goose/src/tool_inspection.rs::apply_inspection_results_to_permissions`).
+
+**Key structural fact:** inspectors see **tool requests** (the model's chosen tool and its
+arguments) and the conversation history passed as `messages`; they never receive the **results**
+of the tools being inspected. Tool results re-enter the conversation only after approval, as
+user-role messages carrying `ToolResponse` content — built with
+`Message::user().with_tool_response(...)`
+(`crates/oi-kit-provider-types/src/conversation/message.rs::Message::with_tool_response`) and
+`Message::user().add_tool_response_with_metadata(...)`
+(`crates/oi-kit-provider-types/src/conversation/message.rs::Message::add_tool_response_with_metadata`),
+e.g. in `crates/goose/src/agents/state_machine/ops_toolcalling.rs::ToolDeferralOperation::run`
+and `crates/goose/src/agents/state_machine/ops_subagent.rs`.
+
+---
+
+## 3. Untrusted input sources → inspectors
+
+For each source of untrusted content in a default session, the table names the entry point
+(`file::symbol`), which inspectors see it, and the action each can take. "Log only" marks an
+inspector that records/detects without changing the decision.
+
+| Source of untrusted content | Entry point (`file::symbol`) | Inspectors that see it | Action they can take |
+|---|---|---|---|
+| User prompt (text) | `crates/goose/src/agents/services.rs::StateMachineServices::start_reply` (`session_manager.add_message`) | `security` (as context), `adversary` (extracts original task + recent user text messages) | `security`: `RequireApproval`/`Allow` on the *tool call*, never on the prompt itself; `adversary`: `Deny`/`Allow` on the *tool call* |
+| Tool results (shell / web / MCP output) | `crates/oi-kit-provider-types/src/conversation/message.rs::Message::with_tool_response` / `Message::add_tool_response_with_metadata` | **none** — no inspector receives `ToolResponse` content as a scan target | none (results re-enter the conversation uninspected) |
+| Web / fetched content | same as tool results (arrives as a tool result) | **none** | none |
+| MCP extension output | same as tool results (arrives as a tool result) | **none** | none |
+| Local files (read via `developer` shell / read tools) | same as tool results (file bytes arrive as a tool result) | **none** | none |
+| Skills and recipes (instruction text) | loaded as prompt/instruction parts, not tool calls (design D-A §3; **inferred** — not in the inspection path) | **none** of the tool inspectors | none |
+| Email (planned) | planned email MCP tool result | **none** (planned) | none (planned) |
+
+### 3.1 Who sees what, per inspector
+
+| Inspector | Sees | Action capability | Default-enabled? |
+|---|---|---|---|
+| `audit` | every tool request | records a SHA-256 hash of the arguments to `audit.jsonl`; `Deny` (fail-closed) if it cannot write; `RequireApproval` for tools named in `GOOSE_AUDIT_ASK` | yes (`AuditInspector::new()` always runs) |
+| `security` | tool requests + `messages` context | `RequireApproval` when a finding is malicious, else `Allow` | **no** (gated on `SECURITY_PROMPT_ENABLED`) |
+| `egress` | shell/web tool request text | detects network destinations, **log only** (always returns `Allow`) | yes |
+| `adversary` | tool requests + user text messages | LLM review: `Deny` (BLOCK) / `Allow` (ALLOW) / fail-open `Allow` on error | **no** (gated on `~/.config/goose/adversary.md`) |
+| `permission` | every tool request | `Allow` / `Deny` / `RequireApproval` from goose mode and user permissions (the baseline decision) | yes |
+| `repetition` | every tool request | `Deny` when a tool exceeds its repetition cap | yes, but registered with `None` cap, so it never denies in practice (see §4.6) |
+
+---
+
+## 4. Threats per trust boundary (STRIDE → OWASP Agentic Top 10)
+
+Method: STRIDE per boundary (S=Spoofing, T=Tampering, R=Repudiation, I=Information disclosure,
+D=Denial of service, E=Elevation of privilege), mapped to OWASP Top 10 for Agentic Applications
+2026. Source: OWASP Top 10 for Agentic Applications 2026
+(https://genai.owasp.org/top-10-for-agentic-applications-2026/); Simon Willison, "The lethal
+trifecta" (2025-06). The ASI ids and names are the canonical 2026 list from that source; the
+choice of which ASI id a given threat maps to is the author's mapping **(inferred)**.
+
+### Boundary 1 — User ↔ goosed (prompt injection from the user's own turn)
+
+The model treats the user prompt and prior tool results as instruction-bearing text. A prompt
+that orders the model to run a shell command or fetch a URL reaches the tool-inspection chain
+as a **tool request**; the injection itself is only detected insofar as it is reflected in the
+tool-call arguments.
+
+- **S (Spoofing)** — none: the user is the authentic principal; no separate identity is
+  asserted at this boundary.
+- **T (Tampering)** — none at rest: prompt and history live in process memory.
+- **R (Repudiation)** — the audit inspector records request hashes, not outcomes
+  (`crates/goose/src/security/audit_inspector.rs::AuditInspector::inspect`; see DT-11).
+- **I (Information disclosure)** — prompt and results are sent to the model provider. Maps to
+  **ASI03 Identity and Privilege Abuse** **(inferred)**.
+- **D (Denial of service)** — none specific to this boundary.
+- **E (Elevation of privilege)** — prompt injection steering the model to use the `shell`
+  (maps to **ASI01 Agent Goal Hijack** **(inferred)**), and `developer__shell` executing
+  arbitrary commands with the user's local privileges when the tool is allowed (maps to
+  **ASI05 Unexpected Code Execution** **(inferred)**).
+
+### Boundary 2 — goosed ↔ model provider
+
+The provider receives the full prompt and conversation (including tool results) and returns
+text plus tool requests. Its output is untrusted in the sense that it decides which tools to
+call.
+
+- **S (Spoofing)** — provider responses are authenticated by the provider's transport; not
+  inspected here **(inferred)**.
+- **T (Tampering)** — same as spoofing: transport-level protection only, not inspected here
+  **(inferred)**.
+- **R (Repudiation)** — model-request hashes are audited, but the resulting decision/result is
+  not (see DT-11).
+- **I (Information disclosure)** — all conversation content (including tool results and user
+  prompt) leaves the process to a third-party provider. Maps to **ASI03 Identity and Privilege
+  Abuse** **(inferred)**.
+- **D (Denial of service)** — provider outage or rate limits; no inspector mitigates this.
+  Maps to **ASI08 Cascading Failures** **(inferred)**.
+- **E (Elevation of privilege)** — a compromised or malicious model produces dangerous tool
+  requests; the only gate is the request-level inspection chain (§4.7). Maps to **ASI10 Rogue
+  Agents** **(inferred)**.
+
+### Boundary 3 — goosed ↔ extensions (tool requests and results)
+
+The model's tool request arguments are the primary carrier of untrusted content.
+
+- **S (Spoofing)** — an extension or MCP server's identity is not verified by the inspection
+  chain; its code is trusted **(inferred)**.
+- **T (Tampering)** — `security` detects malicious patterns in tool-call arguments
+  (`crates/goose/src/security/security_inspector.rs::SecurityInspector::inspect` →
+  `crates/goose/src/security/mod.rs::SecurityManager::analyze_tool_requests`). Maps to **ASI01
+  Agent Goal Hijack** **(inferred)**.
+- **R (Repudiation)** — audit records request hashes, not the decision or result (see DT-11).
+- **I (Information disclosure)** — `egress` detects network destinations in shell/web commands
+  (`crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect`) but only **logs**
+  them (`InspectionAction::Allow`). Maps to the exfiltration leg of the lethal trifecta and to
+  **ASI03 Identity and Privilege Abuse** **(inferred)**.
+- **D (Denial of service)** — a tool call can consume unbounded CPU or network with no
+  inspector limiting it **(inferred)**. Maps to **ASI08 Cascading Failures** **(inferred)**.
+- **E (Elevation of privilege)** — tool results (which may contain hostile content) re-enter
+  the conversation and the next model call with **no inspector in the loop**
+  (`crates/goose/src/agents/state_machine/tool_approval.rs::GooseToolApproval::check` inspects
+  requests only). Maps to **ASI06 Memory and Context Poisoning** **(inferred)**.
+
+### Boundary 4 — extensions ↔ local filesystem / shell
+
+- **S (Spoofing)** — none specific to this boundary.
+- **T (Tampering)** — the `developer__shell` can modify any file the user can, including
+  outside the working directory. Maps to **ASI05 Unexpected Code Execution** **(inferred)**.
+- **R (Repudiation)** — shell edits are not attributed beyond the request hash (see DT-11).
+- **I (Information disclosure)** — `developer__shell` can read local secrets (`.ssh`, env vars,
+  credentials). Maps to **ASI03 Identity and Privilege Abuse** **(inferred)**.
+- **D (Denial of service)** — destructive commands (`rm -rf`, edits outside the working
+  directory, etc.). `permission` is the baseline gate
+  (`crates/goose/src/permission/permission_inspector.rs::PermissionInspector::inspect`),
+  `security` may `RequireApproval`, and `adversary` (if enabled) may `Deny`. Maps to **ASI02
+  Tool Misuse and Exploitation** **(inferred)**.
+- **E (Elevation of privilege)** — the shell runs with the user's own privileges; an allowed
+  `developer__shell` call grants the model the user's local access. Maps to **ASI02 Tool Misuse
+  and Exploitation** **(inferred)**.
+
+### Boundary 5 — extensions ↔ external network
+
+- **S (Spoofing)** — none specific to this boundary; server identity is transport-level
+  **(inferred)**.
+- **T (Tampering)** — fetched web content is untrusted and re-enters the conversation as a tool
+  result (see Boundary 3, **ASI06 Memory and Context Poisoning**).
+- **R (Repudiation)** — outbound requests are only logged by `egress`, not authorized or
+  attributed (see DT-11).
+- **I (Information disclosure)** — shell/web tools can `curl` out; `egress` **logs**
+  destinations but does not block
+  (`crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect` returns `Allow`).
+  Maps to **ASI03 Identity and Privilege Abuse** **(inferred)**. See the lethal-trifecta verdict
+  in §5.
+- **D (Denial of service)** — none specific beyond outbound resource use **(inferred)**.
+- **E (Elevation of privilege)** — the model can exfiltrate data or reach internal services via
+  outbound tools with no blocking control. Maps to **ASI02 Tool Misuse and Exploitation**
+  **(inferred)**.
+
+### Boundary 6 — goosed ↔ config directory
+
+- **S (Spoofing)** — `adversary.md` rules are read from `~/.config/goose/adversary.md`
+  (`crates/goose/src/security/adversary_inspector.rs::AdversaryInspector::get_config`); a local
+  attacker can edit them to weaken or disable the adversary gate.
+- **T (Tampering)** — same as spoofing: user-defined extensions/recipes in the config dir are
+  trusted **(inferred)**.
+- **R (Repudiation)** — config-dir edits are outside the audit scope (audit records tool
+  requests only).
+- **I (Information disclosure)** — none specific to this boundary.
+- **D (Denial of service)** — none specific to this boundary.
+- **E (Elevation of privilege)** — a tampered `adversary.md` or a malicious recipe can disable
+  a control or execute arbitrary code. Maps to **ASI04 Agentic Supply Chain Vulnerabilities**
+  **(inferred)**.
+
+### 4.6 Repetition inspector is inert as configured
+
+`RepetitionInspector::new(None)` is registered with `max_repetitions = None`
+(`crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager`).
+With `None`, `check_tool_call` never returns `false`
+(`crates/goose/src/tool_monitor.rs::RepetitionInspector::check_tool_call`), so this inspector
+never denies in the default configuration — it is effectively log/state-only.
+
+### 4.7 Fail-open vs fail-closed summary
+
+- **Fail-closed:** `audit` denies every request if it cannot write its record
+  (`crates/goose/src/security/audit_inspector.rs::AuditInspector::inspect`).
+- **Fail-open:** `adversary` returns `Allow` when the LLM review errors
+  (`crates/goose/src/security/adversary_inspector.rs::AdversaryInspector::inspect`); `egress`
+  never blocks; `security` is disabled by default.
+
+---
+
+## 5. Lethal trifecta check (default session config)
+
+Simon Willison's "lethal trifecta" (2025-06) holds that an agent is most dangerous when the
+same deployment has **private-data access**, **exposure to untrusted content**, and **external
+communication**. Check for the default session:
+
+| Leg | Enabled by | Citation |
+|---|---|---|
+| Private-data access | `developer` extension (default) with `developer__shell` | `crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION` = `"developer"`; `developer__shell` exercised across `crates/goose/src/tool_call_labels.rs` |
+| Exposure to untrusted content | user prompt + tool results (web/fetch, files, MCP output) that re-enter the conversation uninspected | §3 table; `crates/goose/src/agents/state_machine/tool_approval.rs::GooseToolApproval::check` |
+| External communication | `developer__shell` (`curl`/`git`), `github` extension, web tools | `crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect` (detects, does not block) |
+
+**Verdict: YES.** In the default configuration all three legs coexist: the default `developer`
+extension grants a shell that reads local secrets and makes outbound network requests, and the
+conversation continuously ingests untrusted tool results without any result-level inspection.
+
+---
+
+## 6. Email flow (planned; design Q2 (a))
+
+goose has no email extension today (design "Context"). The planned flow is read-only email via
+an MCP server, arriving in F3/F5.
+
+- Ingress: email messages arrive as **tool results** from an email MCP tool.
+- As with all tool results, they re-enter the conversation uninspected
+  (§3, `crates/goose/src/agents/state_machine/tool_approval.rs::GooseToolApproval::check`).
+- This adds a new untrusted-content leg (email) and, if the MCP server also supports sending, a
+  new external-communication leg — which would keep the trifecta **present**.
+- The audit inspector already records request hashes; when email data appears, the unsalted
+  hash of arguments becomes a privacy concern (DT-01).
+
+Modelled as **planned** and separated from the current config, per Q2 (a).
+
+---
+
+## 7. Open risks
+
+The technical-debt register is `docs_pathv3/07-deuda-tecnica.md`, which lives outside this
+repository (the architect's notes). DT ids below come from that register; risks without an
+existing DT id are labelled "proposed DT".
+
+| # | Risk | Severity | Debt id |
+|---|------|----------|---------|
+| 1 | Audit arguments are hashed with unsalted SHA-256; short/predictable values (e.g. a single command token) can be brute-forced once email or calendar data reaches the audit log | High | DT-01 |
+| 2 | Audit hash depends on JSON key order (`serde_json` `preserve_order`), so semantically equal calls hash differently | Low | DT-10 |
+| 3 | Audit records the request, not the final decision or result; `audit.jsonl` alone cannot reconstruct Allow/Deny | Medium | DT-11 |
+| 4 | `audit.jsonl` has no rotation, retention or tamper-evidence and is writable by the agent's own shell | Medium | DT-12 |
+| 5 | `github` extension is the archived `@modelcontextprotocol/server-github` package, and it fails to start | Medium | DT-20 |
+| 6 | Tool results re-enter the conversation with **no inspector**; hostile tool output is an unguarded prompt-injection and output-handling vector | High | proposed DT |
+| 7 | `egress` only logs network destinations; it cannot block exfiltration | High | proposed DT |
+| 8 | `security` (prompt-injection) is disabled by default (`SECURITY_PROMPT_ENABLED` default `false`) | High | proposed DT |
+| 9 | `adversary` fails open on LLM error and is disabled unless `adversary.md` is authored | Medium | proposed DT |
+| 10 | `repetition` is registered with no cap, so it never denies | Low | proposed DT |
+| 11 | Skills/recipes and MCP extension content are trusted and never inspected | Medium | proposed DT |
+
+---
+
+## 8. Update policy and changelog
+
+This document is re-approved by the architect at the end of every phase (design D-A §8). When
+goose's inspection chain, default extensions, or a new untrusted-content source (e.g. the email
+extension) changes, the affected section must be updated and cited against the new commit.
+
+### Changelog
+
+| Version | Date | Change | Status |
+|---|---|---|---|
+| 1 | 2026-12-19 | Initial threat model for `platform` `e2a433cf6fefc250d94aacbe3fd94569f99bc6e7` | drafted — pending evaluator (3.2) and architect approval (3.3) |
