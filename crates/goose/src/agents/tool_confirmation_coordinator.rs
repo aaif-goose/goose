@@ -5,6 +5,7 @@ use anyhow::{anyhow, Result};
 use tokio::sync::{Mutex, Notify, OwnedMutexGuard};
 use tokio_util::sync::CancellationToken;
 
+use crate::agents::state_machine::SystemPromptSnapshot;
 use crate::agents::tool_snapshot::ToolSnapshot;
 use crate::permission::Permission;
 
@@ -22,6 +23,7 @@ pub(super) struct SessionToolConfirmationState {
     // Tracks requests from the current confirmation pause; None means still unanswered.
     confirmations: StdMutex<HashMap<String, Option<ConfirmationAnswer>>>,
     tool_snapshot: Arc<StdMutex<Option<Arc<ToolSnapshot>>>>,
+    system_prompt_snapshot: Arc<StdMutex<Option<SystemPromptSnapshot>>>,
     // Wakes wait_for_all_confirmation_answers; confirmations remains the source of truth.
     confirmation_answered: Notify,
 }
@@ -33,6 +35,7 @@ impl SessionToolConfirmationState {
             confirmation_submission_lock: Mutex::new(()),
             confirmations: StdMutex::new(HashMap::new()),
             tool_snapshot: Arc::new(StdMutex::new(None)),
+            system_prompt_snapshot: Arc::new(StdMutex::new(None)),
             confirmation_answered: Notify::new(),
         }
     }
@@ -159,9 +162,14 @@ impl SessionToolConfirmationState {
         Arc::clone(&self.tool_snapshot)
     }
 
+    pub(super) fn system_prompt_snapshot(&self) -> Arc<StdMutex<Option<SystemPromptSnapshot>>> {
+        Arc::clone(&self.system_prompt_snapshot)
+    }
+
     pub(super) fn start_new_turn(&self) {
         self.clear_confirmations();
         self.clear_tool_snapshot();
+        self.clear_system_prompt_snapshot();
     }
 
     fn has_confirmations(&self) -> bool {
@@ -177,6 +185,13 @@ impl SessionToolConfirmationState {
             .tool_snapshot
             .lock()
             .expect("tool snapshot unavailable") = None;
+    }
+
+    pub(super) fn clear_system_prompt_snapshot(&self) {
+        *self
+            .system_prompt_snapshot
+            .lock()
+            .expect("system prompt snapshot unavailable") = None;
     }
 }
 
@@ -195,6 +210,7 @@ impl Drop for ActiveTurnGuard {
     fn drop(&mut self) {
         if !self.state.has_confirmations() {
             self.state.clear_tool_snapshot();
+            self.state.clear_system_prompt_snapshot();
         }
     }
 }
@@ -367,5 +383,56 @@ mod tests {
             session.answer("request"),
             Some(ConfirmationAnswer::StateMachine(Permission::AllowOnce))
         );
+    }
+
+    #[test]
+    fn system_prompt_snapshot_persists_across_open_confirmations_and_clears_on_turn_end() {
+        let coordinator = ToolConfirmationCoordinator::new();
+        let session = coordinator.session("session");
+        let guard = session.try_start_turn().unwrap();
+        *session.system_prompt_snapshot().lock().unwrap() =
+            Some(SystemPromptSnapshot::for_test("session", "pinned prompt"));
+        session.register_request("request".to_string());
+
+        // Dropping the guard while a confirmation is pending keeps the cached prompt.
+        drop(guard);
+        assert_eq!(
+            session
+                .system_prompt_snapshot()
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(SystemPromptSnapshot::system_prompt),
+            Some("pinned prompt")
+        );
+
+        let resumed_guard = session.try_start_turn().unwrap();
+        session.clear_confirmations();
+        drop(resumed_guard);
+        assert!(session.system_prompt_snapshot().lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn start_new_turn_and_clear_drop_system_prompt_snapshot() {
+        let coordinator = ToolConfirmationCoordinator::new();
+        let session = coordinator.session("session");
+        let guard = session.try_start_turn().unwrap();
+        *session.system_prompt_snapshot().lock().unwrap() =
+            Some(SystemPromptSnapshot::for_test("session", "stale prompt"));
+        session.register_request("request".to_string());
+        drop(guard);
+
+        // Even with a pending confirmation from an interrupted turn, start_new_turn clears all snapshots.
+        let next_turn = session.try_start_turn().unwrap();
+        session.start_new_turn();
+        assert!(session.system_prompt_snapshot().lock().unwrap().is_none());
+        assert!(session.tool_snapshot().lock().unwrap().is_none());
+        assert!(!session.contains_request("request"));
+
+        *session.system_prompt_snapshot().lock().unwrap() =
+            Some(SystemPromptSnapshot::for_test("session", "manual clear"));
+        session.clear_system_prompt_snapshot();
+        assert!(session.system_prompt_snapshot().lock().unwrap().is_none());
+        drop(next_turn);
     }
 }
