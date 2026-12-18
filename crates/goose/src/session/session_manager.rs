@@ -13,7 +13,9 @@ use crate::providers::base::Provider;
 use crate::recipe::validate_recipe::strip_unreferenced_parameters;
 use crate::recipe::Recipe;
 use crate::session::export_markdown::export_session_to_markdown;
-use crate::session::extension_data::{EnabledExtensionsState, ExtensionData, ExtensionState};
+use crate::session::extension_data::{
+    AcpClientMcpServersState, EnabledExtensionsState, ExtensionData, ExtensionState,
+};
 use crate::session::session_naming::{
     generate_session_name, MSG_COUNT_FOR_SESSION_NAME_GENERATION,
 };
@@ -792,6 +794,22 @@ impl SessionManager {
             .await
     }
 
+    /// Reads, changes and writes `extension_data` in one transaction, so
+    /// concurrent changes from other connections are not lost.
+    pub async fn update_extension_data<R>(
+        &self,
+        session_id: &str,
+        update: impl FnOnce(&mut ExtensionData) -> Result<R>,
+    ) -> Result<R> {
+        let mut outcome = None;
+        self.storage
+            .update_json_column(session_id, "extension_data", |data: &mut ExtensionData| {
+                outcome = Some(update(data));
+            })
+            .await?;
+        outcome.expect("the update ran")
+    }
+
     /// Reads, changes and writes the selection in one transaction, so
     /// concurrent changes from other connections are not lost.
     pub async fn update_enabled_extensions<R>(
@@ -805,10 +823,34 @@ impl SessionManager {
                 let mut extensions = EnabledExtensionsState::from_extension_data(data)
                     .map(|state| state.extensions)
                     .unwrap_or_default();
+                let before: HashMap<String, ExtensionConfig> = extensions
+                    .iter()
+                    .map(|ext| (ext.key(), ext.clone()))
+                    .collect();
                 let output = update(&mut extensions);
                 outcome = Some(
                     EnabledExtensionsState::check_unique_keys(&extensions)
                         .and_then(|()| {
+                            if let Some(mut acp_state) =
+                                AcpClientMcpServersState::from_extension_data(data)
+                            {
+                                let prev_len = acp_state.keys.len();
+                                let prev_shadowed_len = acp_state.shadowed.len();
+                                acp_state.keys.retain(|key| {
+                                    extensions
+                                        .iter()
+                                        .find(|ext| ext.key() == *key)
+                                        .is_some_and(|after| before.get(key) == Some(after))
+                                });
+                                acp_state
+                                    .shadowed
+                                    .retain(|ext| acp_state.keys.contains(&ext.key()));
+                                if acp_state.keys.len() != prev_len
+                                    || acp_state.shadowed.len() != prev_shadowed_len
+                                {
+                                    acp_state.to_extension_data(data)?;
+                                }
+                            }
                             EnabledExtensionsState::new(extensions).to_extension_data(data)
                         })
                         .map(|()| output),

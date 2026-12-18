@@ -361,7 +361,11 @@ impl ExtensionConfig {
                 bundled,
                 available_tools,
             } => {
-                let merged = merge_environments(&envs, env_keys.iter(), config).await?;
+                let original_envs = envs.get_env();
+                let mut merged = merge_environments(&envs, env_keys.iter(), config).await?;
+                for (k, v) in original_envs {
+                    merged.insert(k, substitute_env_vars(&v, &merged));
+                }
                 Ok(Self::Stdio {
                     name,
                     description,

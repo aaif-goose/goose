@@ -170,6 +170,24 @@ impl EnabledExtensionsState {
     }
 }
 
+/// Tracks extension keys supplied by an ACP client via `mcpServers`
+/// (`session/new`, `session/load`, `session/fork`) together with any
+/// non-client extensions shadowed by a same-name client server, so subsequent
+/// `session/load` and `session/fork` calls replace only the client-supplied set
+/// without disturbing built-in, recipe, plugin, or user-configured extensions.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AcpClientMcpServersState {
+    #[serde(default)]
+    pub keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shadowed: Vec<ExtensionConfig>,
+}
+
+impl ExtensionState for AcpClientMcpServersState {
+    const EXTENSION_NAME: &'static str = "acp_client_mcp_servers";
+    const VERSION: &'static str = "v0";
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

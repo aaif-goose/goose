@@ -153,7 +153,18 @@ impl ExtensionConfig {
     }
     pub async fn resolve(self, resolver: &impl ExtensionConfigResolver) -> ExtensionResult<Self> {
         match self {
-            Self::External(config) => Ok(Self::External(config.resolve(resolver).await?)),
+            Self::External(config) => {
+                let mut resolved = config.resolve(resolver).await?;
+                if let TransportConfig::Stdio { envs, .. } = &mut resolved {
+                    let filtered = envs
+                        .get_env()
+                        .into_iter()
+                        .filter(|(k, _)| !k.starts_with(CLIENT_SECRET_PREFIX))
+                        .collect();
+                    *envs = Envs::new(filtered);
+                }
+                Ok(Self::External(resolved))
+            }
             other => Ok(other),
         }
     }
