@@ -238,13 +238,25 @@ impl AcpProvider {
             })?;
         }
 
-        let Some(modes) = agent.snapshot().modes else {
-            return Ok(());
-        };
         let candidates = initial_mode_candidates(config, goose_mode);
         if candidates.is_empty() {
             return Ok(());
         }
+        let snapshot = agent.snapshot();
+        // An agent can report its mode as a config option only. Its opening value decides
+        // how permission requests are answered, so it has to be the one goose asked for.
+        let mode_option = match snapshot.modes {
+            Some(_) => None,
+            None => option_in_category(&snapshot.config_options, "mode"),
+        };
+        let Some(modes) = snapshot.modes.clone().or_else(|| {
+            mode_option.map(|option| Modes {
+                current: option.current.clone(),
+                available: option.values.clone(),
+            })
+        }) else {
+            return Ok(());
+        };
         let Some(mode_id) = select_mode_id(&candidates, Some(&modes)) else {
             let available: Vec<&str> = modes.available.iter().map(|(id, _)| id.as_str()).collect();
             bail!(
@@ -253,13 +265,24 @@ impl AcpProvider {
                 available.join(", ")
             );
         };
-        if modes.current != mode_id {
-            agent
+        if modes.current == mode_id {
+            return Ok(());
+        }
+        match mode_option {
+            Some(option) => agent
+                .set_config_option(&option.id, &mode_id)
+                .await
+                .map_err(|err| {
+                    anyhow!(
+                        "ACP agent rejected session/set_config_option for '{}': {err}",
+                        option.id
+                    )
+                }),
+            None => agent
                 .set_mode(&mode_id)
                 .await
-                .map_err(|err| anyhow!("ACP agent rejected session/set_mode: {err}"))?;
+                .map_err(|err| anyhow!("ACP agent rejected session/set_mode: {err}")),
         }
-        Ok(())
     }
 
     fn goose_mode(&self) -> GooseMode {
@@ -442,10 +465,9 @@ impl Provider for AcpProvider {
                     candidates.join(", ")
                 ))
             })?;
-            let result = if option_in_category(&snapshot.config_options, "mode").is_some() {
-                self.agent.set_config_option("mode", &mode_id).await
-            } else {
-                self.agent.set_mode(&mode_id).await
+            let result = match option_in_category(&snapshot.config_options, "mode") {
+                Some(option) => self.agent.set_config_option(&option.id, &mode_id).await,
+                None => self.agent.set_mode(&mode_id).await,
             };
             result.map_err(|e| ProviderError::RequestFailed(format!("Failed to set mode: {e}")))?;
         }
@@ -2603,6 +2625,37 @@ mod tests {
             agent.received("session/set_mode"),
             [serde_json::json!({ "sessionId": SESSION_ID, "modeId": "default" })]
         );
+
+        let mut asked = provider
+            .stream(
+                &ModelConfig::new("test-model"),
+                "",
+                &[Message::user().with_text("clean up")],
+                &[],
+            )
+            .await
+            .unwrap();
+
+        let (card, _) = asked.next().await.unwrap().unwrap();
+        assert!(matches!(
+            card.unwrap().content[..],
+            [MessageContent::ActionRequired(_)]
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_mode_reported_only_as_a_config_option_is_set_to_goose_mode_at_open() {
+        let (provider, agent) = connect(
+            MockAgent {
+                config_options: vec![mode_option("yolo", &["default", "yolo"])],
+                prompts: vec![vec![asks_permission("call-1")]],
+                ..Default::default()
+            },
+            GooseMode::Approve,
+            test_acp_config(yolo_mode_mapping(), None),
+        )
+        .await;
+        assert_eq!(config_options_set(&agent), ["mode=default"]);
 
         let mut asked = provider
             .stream(
