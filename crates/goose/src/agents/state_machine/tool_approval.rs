@@ -107,9 +107,9 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
                     if let Err(error) = tools.prepare_write_approval(&request.id, call).await {
                         let reason = match SandboxRefusal::find(&error) {
                             Some(refusal) => refusal.to_string(),
-                            None => format!(
-                                "Cannot verify the write destination for approval: {error}"
-                            ),
+                            None => {
+                                format!("Cannot verify the write destination for approval: {error}")
+                            }
                         };
                         decisions.push(ApprovalDecision::Deny { reason });
                         continue;
