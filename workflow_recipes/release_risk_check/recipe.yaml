@@ -25,7 +25,7 @@ instructions: |
   - **Permission system** (`crates/goose/src/permission/`) — controls what the agent is allowed to do. Permission bypass = agent has unrestricted access to user's machine.
   - **Tool execution pipeline** (`crates/goose/src/agents/tool_execution.rs`, `agent.rs`) — dispatches shell commands, file edits, etc. Bugs here can cause uncontrolled execution.
   - **Security inspection** (`crates/goose/src/tool_inspection.rs`) — detects prompt injection and destructive operations. Disabling or weakening = injection attacks succeed.
-  - **ACP permission flow** (`crates/goose/src/acp/server/elicitation.rs`, `crates/goose/src/acp/provider.rs`) — user approval and permission request handling. If broken, agent executes without user consent.
+  - **ACP permission flow** (`crates/goose/src/acp/server/elicitation.rs`, `crates/goose/src/acp/agent_session.rs`, `crates/oi-kit-acp/src/client/turn.rs`) — user approval and permission request handling. If broken, agent executes without user consent.
   - **Session database** (`crates/goose/src/session/session_manager.rs`) — stores all conversations in SQLite. Schema changes risk data loss.
   - **ACP authentication** (`crates/goose/src/acp/transport/auth.rs`, `crates/goose-cli/src/cli.rs`) — access control for `goose serve`.
 

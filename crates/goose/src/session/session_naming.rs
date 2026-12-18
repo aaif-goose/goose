@@ -88,8 +88,7 @@ fn get_initial_user_messages(messages: &Conversation) -> Vec<String> {
 }
 
 pub(crate) async fn generate_session_name(
-    provider: &dyn Provider,
-    model_config: &oi_kit_providers::model::ModelConfig,
+    model: Option<(&dyn Provider, &oi_kit_providers::model::ModelConfig)>,
     session_id: &str,
     messages: &Conversation,
     working_dir: Option<&Path>,
@@ -125,29 +124,25 @@ pub(crate) async fn generate_session_name(
         SESSION_NAME_SUFFIX,
     );
     let message = Message::user().with_text(&user_text);
-    let result = if provider.uses_local_session_naming() {
-        crate::providers::cli_common::generate_simple_session_description(
-            provider.get_name(),
-            &[message],
-        )?
-    } else {
-        crate::model_config::complete_one_shot(
-            provider,
-            model_config,
-            session_id,
-            &system,
-            &[message],
-            &[],
-        )
-        .await?
+    let raw: String = match model {
+        Some((provider, model_config)) if !provider.uses_local_session_naming() => {
+            crate::model_config::complete_one_shot(
+                provider,
+                model_config,
+                session_id,
+                &system,
+                &[message],
+                &[],
+            )
+            .await?
+            .0
+            .content
+            .iter()
+            .filter_map(|c| c.as_text())
+            .collect()
+        }
+        _ => crate::providers::cli_common::generate_simple_session_description(&[message]),
     };
-
-    let raw: String = result
-        .0
-        .content
-        .iter()
-        .filter_map(|c| c.as_text())
-        .collect();
     let description = strip_xml_tags(&raw)
         .split_whitespace()
         .collect::<Vec<_>>()

@@ -4,8 +4,8 @@ use rmcp::model::Role;
 
 use crate::agents::state_machine::effects::GooseEffect;
 use crate::agents::state_machine::{
-    applied, ends_turn, messages_since_kickoff, not_applicable, yielded, yielded_with, Emitter,
-    Operation, OperationResult,
+    applied, ends_turn, messages_since_kickoff, not_applicable, turn_completed, yielded,
+    yielded_with, Emitter, Operation, OperationResult,
 };
 use crate::conversation::message::{Message, SystemNotificationType};
 use crate::conversation::Conversation;
@@ -81,7 +81,7 @@ impl Operation<Session, GooseEffect> for StopHookOperation {
         emit: &Emitter,
     ) -> Result<OperationResult<GooseEffect>> {
         let messages = messages_since_kickoff(conversation)?;
-        if !ends_turn(messages) {
+        if !ends_turn(messages) && !turn_completed(messages) {
             return not_applicable();
         }
         let context = HookContext::new(HookEvent::Stop, &session.id)
