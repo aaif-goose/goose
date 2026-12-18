@@ -2251,6 +2251,11 @@ async fn handle_run_command(
     // there to see it: stop before storing a session or starting the agent, in the directory
     // the run will use.
     let headless = !run_behavior.interactive;
+    if headless {
+        // Plugin hooks load from here when the agent starts, and their directories are
+        // protected paths: load them now so the check below sees the whole set.
+        goose::hooks::HookManager::load(Some(&std::env::current_dir()?));
+    }
     if headless && !run_behavior.resume {
         let dir = std::env::current_dir()?;
         crate::session::exit_if_refused(

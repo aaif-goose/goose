@@ -18,9 +18,7 @@ const REFUSAL_DEADLINE: Duration = Duration::from_secs(30);
 struct Fixture {
     _dir: tempfile::TempDir,
     root: PathBuf,
-    /// The launcher refuses to start here.
     broken: PathBuf,
-    /// The launcher works here.
     ready: PathBuf,
     launcher: String,
     /// Reports every protected path as held, so only the launcher decides.
@@ -157,6 +155,31 @@ async fn fresh_headless_run_exits_before_starting_in_every_format() {
     assert!(stdout(&out).contains(&not_ready), "{out:?}");
 
     // Refused before a session was stored.
+    assert!(fx.sessions().list_sessions().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn plugin_directories_are_checked_before_a_session_is_stored() {
+    let mut fx = Fixture::new();
+    std::fs::create_dir_all(fx.ready.join(".agents/plugins/unheld-plugin")).unwrap();
+    let status = fx.root.join("status-without-plugin");
+    std::fs::write(
+        &status,
+        HELD_STATUS.replace(
+            r#"printf '%s{"path":"%s","held":true}' "$sep" "$p""#,
+            r#"case "$p" in */unheld-plugin) h=false ;; *) h=true ;; esac
+  printf '%s{"path":"%s","held":%s}' "$sep" "$p" "$h""#,
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&status, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fx.status = status.display().to_string();
+
+    let out = fx.goose(&fx.ready, &["run", "-t", "hi", "--output-format", "json"]);
+    assert!(!out.status.success(), "{out:?}");
+    let json: serde_json::Value = serde_json::from_str(stdout(&out).trim())
+        .unwrap_or_else(|e| panic!("json output: {e}: {out:?}"));
+    assert!(refusal_reason(&json).contains("unheld-plugin"), "{json}");
     assert!(fx.sessions().list_sessions().await.unwrap().is_empty());
 }
 
