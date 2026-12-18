@@ -172,22 +172,17 @@ impl Dialect {
 
     /// Whether `object` (not the root) opens an embedded schema resource: it
     /// declares `$schema`, or an id that isn't empty or only a fragment (`#foo`,
-    /// a plain-name anchor that keeps the current base). Ids beside a `$ref`
-    /// that this dialect ignores open nothing.
+    /// a plain-name anchor that keeps the current base). The id is `id` before
+    /// draft-06 and `$id` from it on; the other is an unknown keyword. Ids
+    /// beside a `$ref` that this dialect ignores open nothing.
     fn opens_resource(self, object: &Map<String, Value>) -> bool {
-        let id_keys: &[&str] = if self.legacy_ids {
-            &["$id", "id"]
-        } else {
-            &["$id"]
-        };
+        let id_key = if self.legacy_ids { "id" } else { "$id" };
         !self.ignores_ref_siblings(object)
             && (object.get("$schema").is_some_and(Value::is_string)
-                || id_keys.iter().any(|key| {
-                    object
-                        .get(*key)
-                        .and_then(Value::as_str)
-                        .is_some_and(|id| !id.is_empty() && !id.starts_with('#'))
-                }))
+                || object
+                    .get(id_key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !id.is_empty() && !id.starts_with('#')))
     }
 }
 
@@ -1152,6 +1147,55 @@ mod tests {
             sanitize(&schema).unwrap(),
             json!({"type": "object", "properties": {"a": {"type": "string"}}})
         );
+    }
+
+    #[test_case::test_case("http://json-schema.org/draft-04/schema#", "id", true ; "draft-04 id")]
+    #[test_case::test_case("http://json-schema.org/draft-04/schema#", "$id", false ; "draft-04 dollar id")]
+    #[test_case::test_case("http://json-schema.org/draft-06/schema#", "$id", true ; "draft-06 dollar id")]
+    #[test_case::test_case("http://json-schema.org/draft-07/schema#", "$id", true ; "draft-07 dollar id")]
+    #[test_case::test_case("http://json-schema.org/draft-07/schema#", "id", false ; "draft-07 id")]
+    #[test_case::test_case("https://json-schema.org/draft/2020-12/schema", "$id", true ; "2020-12 dollar id")]
+    #[test_case::test_case("https://json-schema.org/draft/2020-12/schema", "id", false ; "2020-12 id")]
+    fn reads_only_its_dialects_id_keyword(dialect: &str, key: &str, opens: bool) {
+        // The id sits on an ancestor of the `$ref`, not beside it.
+        let mode = json!({"type": "string", "enum": ["fast", "slow"]});
+        let mut holder =
+            json!({"type": "object", "properties": {"mode": {"$ref": "#/definitions/Mode"}}});
+        holder[key] = json!("inner.json");
+        let nested = json!({
+            "$schema": dialect,
+            "type": "object",
+            "properties": {"inner": holder},
+            "definitions": {"Mode": mode}
+        });
+        // A root pointer below the id, which only `context_at` sees.
+        let pointed = json!({
+            "$schema": dialect,
+            "$ref": "#/definitions/Outer/properties/mode",
+            "definitions": {"Mode": mode, "Outer": holder}
+        });
+        let resolved = [
+            json!({"type": "object", "properties": {"inner": {"type": "object", "properties": {"mode": mode}}}}),
+            mode.clone(),
+        ];
+        for (schema, expected) in [nested, pointed].iter().zip(resolved) {
+            match sanitize(schema) {
+                Ok(cleaned) => {
+                    assert!(!opens, "{schema} should be refused");
+                    assert_eq!(cleaned, expected);
+                }
+                Err(error) => {
+                    assert!(opens, "{schema} failed: {error}");
+                    let message = error.to_string();
+                    assert!(
+                        message.starts_with(
+                            "$ref \"#/definitions/Mode\" is inside an embedded schema resource"
+                        ),
+                        "{message}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

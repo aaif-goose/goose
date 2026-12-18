@@ -1816,6 +1816,28 @@ mod tests {
                 "required": ["mode"]
             }) ; "unused extension metadata is dropped"
         )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "http://json-schema.org/draft-04/schema#",
+                "type": "object",
+                "properties": {
+                    "inner": {"$id": "inner.json", "type": "object", "properties": {"mode": {"$ref": "#/definitions/Mode"}}}
+                },
+                "required": ["inner"],
+                "definitions": {"Mode": {"type": "string", "enum": ["fast", "slow"]}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {
+                    "inner": {
+                        "type": "object",
+                        "properties": {"mode": {"type": "string", "enum": ["fast", "slow"]}},
+                        "required": []
+                    }
+                },
+                "required": ["inner"]
+            }) ; "draft-04 ignores a nested dollar id"
+        )]
         #[tokio::test]
         async fn gemini_tool_schemas_keep_their_parameters(schema: Value, expected: Value) {
             let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
