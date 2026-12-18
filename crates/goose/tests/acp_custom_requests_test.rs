@@ -2449,6 +2449,27 @@ fn test_provider_requests_about_an_acp_agent_are_answered_by_a_session_opened_fo
     use goose::acp::{AgentConfig, AgentSession};
     use oi_kit_acp::client::testing::MockAgent;
 
+    // The inventory identifies an agent by the path of its command, so the command has
+    // to resolve on a machine without the adapter. The agent itself is the mock below.
+    let bin = tempfile::tempdir().unwrap();
+    let command = bin.path().join(if cfg!(windows) {
+        "claude-agent-acp.exe"
+    } else {
+        "claude-agent-acp"
+    });
+    std::fs::write(&command, "").unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(
+        &command,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let path = std::env::join_paths(std::iter::once(bin.path().to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let _guard = env_lock::lock_env([("PATH", Some(path.to_str().unwrap()))]);
+
     write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
     let data_root = tempfile::tempdir().unwrap();
     std::fs::write(
