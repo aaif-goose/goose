@@ -18,6 +18,26 @@ mod macos;
 pub(crate) const EXPIRED_WRITE_APPROVAL: &str =
     "The approved write destination can no longer be verified. No file was written. Request fresh approval.";
 
+#[derive(Debug)]
+pub(crate) struct SandboxRefusal(String);
+
+impl std::fmt::Display for SandboxRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SandboxRefusal {}
+
+impl SandboxRefusal {
+    pub(crate) fn find(error: &anyhow::Error) -> Option<&Self> {
+        error
+            .downcast_ref::<io::Error>()
+            .and_then(io::Error::get_ref)
+            .and_then(|inner| inner.downcast_ref::<Self>())
+    }
+}
+
 pub(crate) struct ApprovedWrite {
     path: PathBuf,
     ancestor: PathBuf,
@@ -58,7 +78,7 @@ impl ApprovedWrite {
         let destination = resolve_destination(path, working_dir)?;
         // Refused before anyone is asked to approve it.
         if let Some(refusal) = sandbox_write_refusal(&destination.path, working_dir) {
-            return Err(io::Error::other(refusal));
+            return Err(io::Error::other(SandboxRefusal(refusal)));
         }
         let directory = open_absolute_directory(&destination.ancestor)?;
         let existing_file = if destination.exists {

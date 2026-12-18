@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use oi_kit_agent::tool_approval::{ApprovalDecision, ToolApproval};
 use rmcp::model::{CallToolRequestParams, JsonObject};
 
+use crate::agents::platform_extensions::developer::approved_write::SandboxRefusal;
 use crate::agents::tool_execution::DECLINED_RESPONSE;
 use crate::agents::tool_snapshot::ToolSnapshot;
 use crate::agents::StateMachineServices;
@@ -104,11 +105,13 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
                     let tools =
                         ToolSnapshot::for_session(&self.tools, &self.services, &session.id).await?;
                     if let Err(error) = tools.prepare_write_approval(&request.id, call).await {
-                        decisions.push(ApprovalDecision::Deny {
-                            reason: format!(
+                        let reason = match SandboxRefusal::find(&error) {
+                            Some(refusal) => refusal.to_string(),
+                            None => format!(
                                 "Cannot verify the write destination for approval: {error}"
                             ),
-                        });
+                        };
+                        decisions.push(ApprovalDecision::Deny { reason });
                         continue;
                     }
                 }
