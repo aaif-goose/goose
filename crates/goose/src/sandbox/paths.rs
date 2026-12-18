@@ -33,15 +33,24 @@ fn readonly_paths(cwd: &Path) -> Vec<PathBuf> {
 
 /// Every place goose later reads code or config from, outside any sandbox: the config
 /// files `Config` actually loads (including `GOOSE_ADDITIONAL_CONFIG_FILES`), the plugin and
-/// agent homes, Summon's recipe and agent directories (taken from Summon itself), the
-/// workspace loaders, the git directories of the repository the session is in, and what
-/// goose loaded at startup. A new loader adds its path here.
+/// agent homes, the saved sessions and scheduled recipes, Summon's recipe and agent
+/// directories (taken from Summon itself), the workspace loaders, the git directories of the
+/// repository the session is in, and what goose loaded at startup. A new loader adds its path
+/// here.
 fn base_paths(cwd: &Path) -> Vec<PathBuf> {
     let mut paths = vec![
         Paths::config_dir(),
         Paths::plugins_dir(),
         Paths::agents_dir(),
     ];
+    // Sessions keep the extensions a resume starts again, and the scheduler runs its recipes
+    // headless: both start code outside the sandbox.
+    let data = Paths::data_dir();
+    paths.extend([
+        data.join(crate::session::session_manager::SESSIONS_FOLDER),
+        data.join("schedule.json"),
+        data.join("scheduled_recipes"),
+    ]);
     // Relative entries (GOOSE_RECIPE_PATH, GOOSE_ADDITIONAL_CONFIG_FILES) are read from
     // goose's own directory, but the launcher runs in the session's.
     let absolute = |path: &PathBuf| std::path::absolute(path).unwrap_or_else(|_| path.clone());
