@@ -242,6 +242,7 @@ fn init_registry() -> RwLock<ProviderRegistry> {
 }
 
 fn load_custom_providers_into_registry(registry: &mut ProviderRegistry) -> Result<()> {
+    super::acp_agent::register_acp_agents(registry);
     register_declarative_providers(registry)
 }
 

@@ -233,16 +233,19 @@ pub fn xai_oauth_inventory() -> InventoryRegistration {
 }
 
 pub fn acp_inventory(
-    provider_id: &'static str,
-    command: &'static str,
+    provider_id: impl Into<String>,
+    command: impl Into<String>,
     supports_refresh: bool,
 ) -> InventoryRegistration {
+    let provider_id = provider_id.into();
+    let command = command.into();
+    let installed_command = command.clone();
     InventoryRegistration::new(supports_refresh, move || {
-        let resolved_command = resolved_acp_command(command)?;
-        Ok(InventoryIdentityInput::new(provider_id, provider_id)
+        let resolved_command = resolved_acp_command(&command)?;
+        Ok(InventoryIdentityInput::new(&provider_id, &provider_id)
             .with_public("command", resolved_command.display().to_string()))
     })
-    .with_configured(move || acp_adapter_installed(command))
+    .with_configured(move || acp_adapter_installed(&installed_command))
 }
 
 pub fn amp_acp_inventory() -> InventoryRegistration {

@@ -44,11 +44,17 @@ impl ProviderManager {
             return Ok(provider);
         }
 
-        let mut extensions = EnabledExtensionsState::extensions_or_default(
-            Some(&session.extension_data),
-            Config::global(),
-        );
-        extensions.retain(|config| !self.disabled_extension_keys.contains(&config.key()));
+        let extensions = match crate::acp::goose_mcp::bridge_extensions(&name, &session.id).await? {
+            Some(extensions) => extensions,
+            None => {
+                let mut extensions = EnabledExtensionsState::extensions_or_default(
+                    Some(&session.extension_data),
+                    Config::global(),
+                );
+                extensions.retain(|config| !self.disabled_extension_keys.contains(&config.key()));
+                extensions
+            }
+        };
         let provider = entry
             .create_with_working_dir(extensions, session.working_dir.clone())
             .await?;
@@ -80,6 +86,7 @@ impl ProviderManager {
 
     pub fn release(&self, session_id: &str) {
         self.sessions.lock().unwrap().remove(session_id);
+        crate::acp::goose_mcp::release(session_id);
     }
 
     fn slot(&self, session_id: &str) -> SessionSlot {
