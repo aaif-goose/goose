@@ -11,6 +11,7 @@ use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
 use oi_kit_provider_types::permission::Permission;
 use rmcp::model::{CallToolRequestParams, JsonObject};
 
+use crate::events::AgentEvent;
 use crate::operation::{
     applied, messages_since_kickoff, not_applicable, yielded, Emitter, Operation, OperationResult,
 };
@@ -187,6 +188,29 @@ fn confirmation_request(
         .with_action_required(request.id.clone(), call.name.to_string(), arguments, prompt)
         .user_only()
         .with_generated_id_if_missing()
+}
+
+fn confirmation_request_id(message: &Message) -> Option<&str> {
+    message.content.iter().find_map(|content| match content {
+        MessageContent::ActionRequired(action) => match &action.data {
+            ActionRequiredData::ToolConfirmation { id, .. } => Some(id.as_str()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// Sends the confirmation requests that `saved` has and `before` does not.
+pub(crate) fn send_new_confirmation_requests(
+    before: &Conversation,
+    saved: &Conversation,
+    emit: &Emitter,
+) {
+    let known: HashSet<_> = before.iter().filter_map(confirmation_request_id).collect();
+    saved
+        .iter()
+        .filter(|message| confirmation_request_id(message).is_some_and(|id| !known.contains(id)))
+        .for_each(|message| emit.emit(AgentEvent::Message(message.clone())));
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]

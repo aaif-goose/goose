@@ -4,12 +4,16 @@ use anyhow::Result;
 use async_trait::async_trait;
 use oi_kit_agent::{
     events::AgentEvent,
-    operation::{ConversationEffect, Emitter, Operation, OperationResult, RunStatus},
+    machine::{EffectHandler, MachineSession, SessionLoader, StateMachine, Step},
+    operation::{
+        applied, messages_since_kickoff, not_applicable, yielded, ConversationEffect, Emitter,
+        Operation, OperationResult, RunStatus,
+    },
     tool_approval::{
         confirmation_response_message, ApprovalDecision, ToolApproval, ToolApprovalOperation,
         DEFAULT_DECLINED_MESSAGE,
     },
-    tool_call_state::EXECUTABLE_KEY,
+    tool_call_state::{pending_tool_requests, EXECUTABLE_KEY},
 };
 use oi_kit_provider_types::conversation::{
     message::{
@@ -56,10 +60,10 @@ impl FakeApproval {
 }
 
 #[async_trait]
-impl ToolApproval<()> for FakeApproval {
+impl<S: Sync> ToolApproval<S> for FakeApproval {
     async fn check(
         &self,
-        _session: &(),
+        _session: &S,
         _conversation: &Conversation,
         requests: &[&ToolRequest],
     ) -> Result<Vec<ApprovalDecision>> {
@@ -92,7 +96,7 @@ impl ToolApproval<()> for FakeApproval {
 
     async fn on_confirmation(
         &self,
-        _session: &(),
+        _session: &S,
         request: &ToolRequest,
         permission: &Permission,
         _metadata: Option<&serde_json::Value>,
@@ -530,4 +534,248 @@ async fn a_decision_count_that_does_not_match_the_calls_ends_the_run() {
         error.to_string(),
         "tool approval returned 1 decisions for 2 tool calls"
     );
+}
+
+#[derive(Clone)]
+struct Session(Conversation);
+
+impl MachineSession for Session {
+    fn id(&self) -> &str {
+        "session"
+    }
+
+    fn conversation(&self) -> Option<&Conversation> {
+        Some(&self.0)
+    }
+}
+
+/// A host's saved conversation and the events it has been sent.
+struct Host {
+    saved: Mutex<Vec<Message>>,
+    tx: mpsc::UnboundedSender<AgentEvent>,
+    rx: Mutex<mpsc::UnboundedReceiver<AgentEvent>>,
+    sent_before_saving: Mutex<Vec<Message>>,
+}
+
+impl Host {
+    fn new(messages: Vec<Message>) -> Self {
+        let (tx, rx) = mpsc::unbounded_channel();
+        Self {
+            saved: Mutex::new(messages),
+            tx,
+            rx: Mutex::new(rx),
+            sent_before_saving: Mutex::default(),
+        }
+    }
+
+    fn save(&self, message: Message) {
+        self.saved.lock().unwrap().push(message);
+    }
+
+    fn sent(&self) -> Vec<Message> {
+        let mut rx = self.rx.lock().unwrap();
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|event| match event {
+                AgentEvent::Message(message) => Some(message),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What a host reopening the session finds still waiting for an answer.
+    fn unanswered(&self) -> Vec<String> {
+        let saved = self.saved.lock().unwrap();
+        let answered: Vec<_> = saved
+            .iter()
+            .flat_map(|message| &message.content)
+            .filter_map(|content| match content {
+                MessageContent::ActionRequired(action) => match &action.data {
+                    ActionRequiredData::ToolConfirmationResponse { id, .. } => Some(id.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        saved
+            .iter()
+            .filter_map(confirmation_request_of)
+            .map(|(id, _, _)| id)
+            .filter(|id| !answered.contains(id))
+            .collect()
+    }
+
+    fn responded(&self) -> Vec<String> {
+        let saved = self.saved.lock().unwrap();
+        saved
+            .iter()
+            .flat_map(|message| &message.content)
+            .filter_map(|content| match content {
+                MessageContent::ToolResponse(response) => Some(response.id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Runs a newly built machine, as a host does after it reopens the session.
+    async fn run_steps(&self, steps: Vec<Step<'_, Session>>) -> Result<()> {
+        let cancel = CancellationToken::new();
+        StateMachine::new(steps, cancel.clone())
+            .run(self, "session", &Emitter::new(self.tx.clone(), cancel))
+            .await?;
+        Ok(())
+    }
+
+    /// The IDs of the confirmation requests the run sent, each already saved.
+    async fn run(&self, approval: Arc<FakeApproval>) -> Result<Vec<String>> {
+        self.run_steps(vec![
+            Step::Operation(Arc::new(ToolApprovalOperation::new(approval))),
+            Step::Operation(Arc::new(InertTools)),
+        ])
+        .await?;
+        let sent_before_saving = std::mem::take(&mut *self.sent_before_saving.lock().unwrap());
+        assert!(sent_before_saving
+            .iter()
+            .all(|message| confirmation_request_of(message).is_none()));
+        let sent = self.sent();
+        let saved = self.saved.lock().unwrap();
+        assert!(sent.iter().all(|message| saved.contains(message)));
+        Ok(sent
+            .iter()
+            .map(|message| confirmation_request_of(message).unwrap().0)
+            .collect())
+    }
+}
+
+#[async_trait]
+impl SessionLoader<Session> for Host {
+    async fn load(&self, _session_id: &str) -> Result<Session> {
+        let saved = self.saved.lock().unwrap().clone();
+        Ok(Session(Conversation::new_unvalidated(saved)))
+    }
+}
+
+#[async_trait]
+impl EffectHandler<Session, ConversationEffect> for Host {
+    async fn apply_effects(
+        &self,
+        _session: &Session,
+        effects: &mut [ConversationEffect],
+        _emit: &Emitter,
+    ) -> Result<()> {
+        self.sent_before_saving.lock().unwrap().extend(self.sent());
+        for effect in effects {
+            let ConversationEffect::AppendMessage(message) = effect else {
+                panic!("unexpected effect");
+            };
+            self.save(message.clone());
+        }
+        Ok(())
+    }
+}
+
+struct InertTools;
+
+#[async_trait]
+impl Operation<Session> for InertTools {
+    fn name(&self) -> &'static str {
+        "inert_tools"
+    }
+
+    async fn run(
+        &self,
+        _session: &Session,
+        conversation: &Conversation,
+        _emit: &Emitter,
+    ) -> Result<OperationResult> {
+        let mut responses = Message::user();
+        for request in pending_tool_requests(messages_since_kickoff(conversation)?) {
+            responses = responses.with_tool_response(
+                request.id.clone(),
+                Ok(CallToolResult::success(vec![ContentBlock::text("ran")])),
+            );
+        }
+        if responses.content.is_empty() {
+            return not_applicable();
+        }
+        applied([responses.into()])
+    }
+}
+
+async fn answers_two_requests_across_reloads(first: &str, second: &str) -> Result<()> {
+    let approval = FakeApproval::new(&[("a", Reply::Ask(None)), ("b", Reply::Ask(None))]);
+    let host = Host::new(vec![kickoff(), calls(&["a", "b"])]);
+
+    assert_eq!(host.run(approval.clone()).await?, ["a", "b"]);
+    assert_eq!(host.unanswered(), ["a", "b"]);
+
+    assert!(host.run(approval.clone()).await?.is_empty());
+    assert_eq!(host.unanswered(), ["a", "b"]);
+
+    host.save(click(first, Permission::AllowOnce));
+    assert!(host.run(approval.clone()).await?.is_empty());
+    assert_eq!(host.unanswered(), [second]);
+    assert!(host.responded().is_empty());
+
+    assert!(host.run(approval.clone()).await?.is_empty());
+    assert_eq!(host.unanswered(), [second]);
+
+    host.save(click(second, Permission::AllowOnce));
+    assert!(host.run(approval.clone()).await?.is_empty());
+    assert!(host.unanswered().is_empty());
+    assert_eq!(host.responded(), ["a", "b"]);
+    assert_eq!(approval.checked(), vec![vec!["a", "b"]]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn run_sends_each_confirmation_request_once_across_reloads() -> Result<()> {
+    answers_two_requests_across_reloads("a", "b").await?;
+    answers_two_requests_across_reloads("b", "a").await
+}
+
+#[tokio::test]
+async fn run_sends_no_confirmation_request_for_allowed_calls() -> Result<()> {
+    let host = Host::new(vec![kickoff(), calls(&["a", "b"])]);
+
+    assert!(host.run(FakeApproval::new(&[])).await?.is_empty());
+
+    assert_eq!(host.responded(), ["a", "b"]);
+    Ok(())
+}
+
+/// Stands in for inference streaming a provider's own permission card.
+struct ProviderCard;
+
+#[async_trait]
+impl Operation<Session> for ProviderCard {
+    fn name(&self) -> &'static str {
+        "provider_card"
+    }
+
+    async fn run(
+        &self,
+        _session: &Session,
+        conversation: &Conversation,
+        emit: &Emitter,
+    ) -> Result<OperationResult> {
+        if conversation
+            .iter()
+            .any(|message| confirmation_request_of(message).is_some())
+        {
+            return yielded();
+        }
+        applied([emit.message(confirmation_request("card")).into()])
+    }
+}
+
+#[tokio::test]
+async fn run_does_not_resend_a_confirmation_request_another_step_sent() -> Result<()> {
+    let host = Host::new(vec![kickoff()]);
+
+    host.run_steps(vec![Step::Operation(Arc::new(ProviderCard))])
+        .await?;
+
+    assert_eq!(host.sent_before_saving.lock().unwrap().len(), 1);
+    assert!(host.sent().is_empty());
+    Ok(())
 }
