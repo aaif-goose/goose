@@ -196,14 +196,13 @@ async fn test_adversary_custom_tool_filter() {
 const REVIEWER: &str = "mock-reviewer";
 
 struct RecordingReviewer {
-    name: &'static str,
     models: Arc<Mutex<Vec<String>>>,
 }
 
 #[async_trait]
 impl Provider for RecordingReviewer {
     fn get_name(&self) -> &str {
-        self.name
+        REVIEWER
     }
 
     async fn stream(
@@ -225,16 +224,6 @@ impl Provider for RecordingReviewer {
 }
 
 async fn review_shell_call(adversary_md: &str) -> (InspectionResult, Vec<String>) {
-    review_shell_call_with_session_provider(REVIEWER, adversary_md).await
-}
-
-/// Reviews one `shell` call in a session whose provider is a [`RecordingReviewer`] named
-/// `session_provider`, with model `session-model`; returns the inspection result and the
-/// models the reviewer was called with.
-async fn review_shell_call_with_session_provider(
-    session_provider: &'static str,
-    adversary_md: &str,
-) -> (InspectionResult, Vec<String>) {
     let tmp = tempfile::tempdir().unwrap();
     write_adversary_md(tmp.path(), adversary_md);
 
@@ -250,7 +239,7 @@ async fn review_shell_call_with_session_provider(
         .unwrap();
     session_manager
         .update(&session.id)
-        .provider_name(session_provider)
+        .provider_name(REVIEWER)
         .model_config(ModelConfig::new("session-model"))
         .apply()
         .await
@@ -262,7 +251,6 @@ async fn review_shell_call_with_session_provider(
         .set_provider(
             &session.id,
             Arc::new(RecordingReviewer {
-                name: session_provider,
                 models: models.clone(),
             }),
         )
@@ -341,30 +329,6 @@ async fn test_adversary_denies_when_provider_is_session_bound() {
     );
     assert!(
         result.reason.contains("own agent session"),
-        "{}",
-        result.reason
-    );
-    assert!(models.is_empty());
-}
-
-#[tokio::test]
-async fn test_adversary_denies_when_model_is_set_for_a_session_bound_session() {
-    let (result, models) = review_shell_call_with_session_provider(
-        "codex-acp",
-        "model: review-model\n---\nBLOCK bad stuff",
-    )
-    .await;
-
-    assert_eq!(result.action, InspectionAction::Deny);
-    assert!(
-        result
-            .reason
-            .contains("`model: review-model` in adversary.md"),
-        "{}",
-        result.reason
-    );
-    assert!(
-        result.reason.contains("add a `provider:` line"),
         "{}",
         result.reason
     );

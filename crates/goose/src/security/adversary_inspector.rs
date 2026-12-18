@@ -36,8 +36,8 @@ struct AdversaryConfig {
     rules: String,
 }
 
-/// A `provider:` or `model:` line in `adversary.md` that can't be used. Unlike other
-/// review errors this does not fail open: a typo would otherwise disable every review.
+/// Unlike other review errors, this one does not fail open: a typo in adversary.md would
+/// otherwise turn every review off.
 #[derive(Debug, thiserror::Error)]
 #[error("`{setting}` in adversary.md: {error}")]
 struct ReviewerSettingError {
@@ -291,8 +291,6 @@ impl AdversaryInspector {
         "(unknown)".to_string()
     }
 
-    /// The provider and model that review tool calls: the `provider:` and `model:` lines of
-    /// adversary.md when set, otherwise the session's own. `None` when the session has none.
     async fn reviewer(
         &self,
         session_id: &str,
@@ -341,22 +339,8 @@ impl AdversaryInspector {
             return Ok(None);
         };
         let model_config = match &config.model {
-            Some(model) => {
-                let provider_name = provider_name_for(&session)?;
-                let model_error = setting_error("model", model);
-                // A session-bound provider applies the requested model to the user's own agent
-                // conversation, so a reviewer model would switch the model there on every review.
-                if crate::providers::get_from_registry(&provider_name)
-                    .await
-                    .is_ok_and(|entry| entry.session_bound())
-                {
-                    return Err(model_error(anyhow::anyhow!(
-                        "the session's provider runs its own agent session, so add a `provider:` line for the reviewer"
-                    ))
-                    .into());
-                }
-                model_config_from_user_config(&provider_name, model).map_err(model_error)?
-            }
+            Some(model) => model_config_from_user_config(&provider_name_for(&session)?, model)
+                .map_err(setting_error("model", model))?,
             None => model_config_for(&session)?,
         };
         Ok(Some((provider, model_config)))
