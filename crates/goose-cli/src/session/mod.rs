@@ -133,10 +133,9 @@ pub(crate) fn derive_extension_name_from_command(cmd: &str, args: &[String]) -> 
 /// A headless caller has nobody to read the banner, so a refused shell stops it before the
 /// session changes or the agent starts. It still answers in the format asked for, in the same
 /// shape as any other run that ends in an error.
-pub async fn exit_if_shell_refused(working_dir: &std::path::Path, output_format: &str) {
-    let confinement = shell_confinement(Some(working_dir)).await;
+pub fn exit_if_refused(confinement: &Confinement, output_format: &str) {
     if confinement.is_refused() {
-        report_refusal(output_format, &confinement);
+        report_refusal(output_format, confinement);
         std::process::exit(1);
     }
 }

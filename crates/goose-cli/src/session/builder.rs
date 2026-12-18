@@ -659,17 +659,15 @@ pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::
         handle_resumed_session_workdir(&services, &session_id, session_config.interactive).await;
     }
 
+    let confinement = super::session_confinement(&services, &session_id)
+        .await
+        .unwrap_or_else(|e| {
+            output::render_error(&format!("Failed to read session metadata: {}", e));
+            process::exit(1);
+        });
     // `goose run` checked before creating or resuming its session; this covers `goose term run`.
     if !session_config.interactive {
-        let session = services
-            .session_manager
-            .get_session(&session_id, false)
-            .await
-            .unwrap_or_else(|e| {
-                output::render_error(&format!("Failed to read session metadata: {}", e));
-                process::exit(1);
-            });
-        super::exit_if_shell_refused(&session.working_dir, &session_config.output_format).await;
+        super::exit_if_refused(&confinement, &session_config.output_format);
     }
 
     if session_config.container.is_some() {

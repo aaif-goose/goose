@@ -2,6 +2,7 @@ use anyhow::Result;
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use clap_complete::{generate, Shell as ClapShell};
 use clap_complete_nushell::Nushell as ClapNushell;
+use goose::agents::platform_extensions::developer::shell::shell_confinement;
 use goose::agents::{GoosePlatform, StateMachineServices, StateMachineServicesConfig};
 #[cfg(feature = "bundled-mcp")]
 use goose::builtin_extension::register_builtin_extensions;
@@ -2251,11 +2252,11 @@ async fn handle_run_command(
     // the run will use.
     let headless = !run_behavior.interactive;
     if headless && !run_behavior.resume {
-        crate::session::exit_if_shell_refused(
-            &std::env::current_dir()?,
+        let dir = std::env::current_dir()?;
+        crate::session::exit_if_refused(
+            &shell_confinement(Some(&dir)).await,
             &output_opts.output_format,
-        )
-        .await;
+        );
     }
 
     let goose_mode = Config::global().get_goose_mode().unwrap_or_default();
@@ -2270,11 +2271,10 @@ async fn handle_run_command(
     if headless && run_behavior.resume {
         if let Some(id) = &session_id {
             if let Ok(resumed) = SessionManager::instance().get_session(id, false).await {
-                crate::session::exit_if_shell_refused(
-                    &resumed.working_dir,
+                crate::session::exit_if_refused(
+                    &shell_confinement(Some(&resumed.working_dir)).await,
                     &output_opts.output_format,
-                )
-                .await;
+                );
             }
         }
     }
