@@ -475,6 +475,13 @@ pub enum UsageSourceConfig {
     /// Antigravity runtime directory, shared box-wide through the usage
     /// snapshot cache (`usage/antigravity.json`).
     AntigravityUsage,
+    /// The signed-in Grok seat's credit allowance, read from the Grok CLI chat
+    /// proxy's billing endpoint (`GET <cli-chat-proxy>/billing?format=credits`)
+    /// with the browser login the router stores and refreshes, shared
+    /// box-wide through the usage snapshot cache (`usage/grok-billing.json`).
+    /// Display only: it never cordons a candidate; Grok's binary access gate
+    /// stays the only routing stop.
+    GrokBilling,
 }
 
 /// Parse a duration string like `30d`, `12h`, `90m`, `3600s`, or a bare

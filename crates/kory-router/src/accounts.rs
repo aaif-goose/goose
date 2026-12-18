@@ -85,6 +85,7 @@ pub fn provider(agent: &AgentConfig) -> Option<&'static str> {
         Some(UsageSourceConfig::AnthropicOauth) => Some("claude"),
         Some(UsageSourceConfig::CodexRollout) => Some("codex"),
         Some(UsageSourceConfig::AntigravityUsage) => Some("gemini"),
+        Some(UsageSourceConfig::GrokBilling) => Some("grok"),
         _ => PROVIDERS
             .into_iter()
             .find(|p| {

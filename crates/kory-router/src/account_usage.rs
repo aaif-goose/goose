@@ -357,18 +357,15 @@ fn pretty_account_section(shared: &Arc<Shared>, agent: &AgentConfig) -> String {
         rows.push(reserves);
     }
 
-    if provider == "grok" {
-        if reactive_cordon.is_none() {
-            rows.push("Access gate: available".to_string());
-        }
-    } else {
-        let snapshot = crate::usage_cache::read_agent_snapshot(agent);
-        rows.extend(pretty_snapshot_lines(
-            provider,
-            snapshot.as_ref(),
-            unix_now(),
-        ));
+    if provider == "grok" && reactive_cordon.is_none() {
+        rows.push("Access gate: available".to_string());
     }
+    let snapshot = crate::usage_cache::read_agent_snapshot(agent);
+    rows.extend(pretty_snapshot_lines(
+        provider,
+        snapshot.as_ref(),
+        unix_now(),
+    ));
 
     let mut out = format!("{header}  ");
     for row in rows {
@@ -421,8 +418,43 @@ fn pretty_payload_lines(provider: &str, payload: &Value) -> Vec<String> {
         "claude" => pretty_claude_lines(payload),
         "codex" => pretty_codex_lines(payload),
         "gemini" => pretty_gemini_lines(payload),
+        "grok" => pretty_grok_lines(payload),
         _ => Vec::new(),
     }
+}
+
+fn pretty_grok_lines(payload: &Value) -> Vec<String> {
+    grok_windows(payload)
+        .into_iter()
+        .map(|(label, percent, resets_at)| pretty_window_line(&label, percent, resets_at))
+        .collect()
+}
+
+/// `(label, percent, resetsAt)` from the normalized account-status view, so
+/// the text and JSON forms never disagree.
+fn grok_windows(payload: &Value) -> Vec<(String, f64, Option<String>)> {
+    let view = crate::usage_view::view(
+        Some(&crate::config::UsageSourceConfig::GrokBilling),
+        Some(&crate::usage_cache::on_success(
+            "grok-billing",
+            "",
+            1,
+            payload.clone(),
+        )),
+        &Value::Null,
+    );
+    view["windows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| {
+            Some((
+                w["label"].as_str()?.to_string(),
+                w["percent"].as_f64()?,
+                w["resetsAt"].as_str().map(str::to_string),
+            ))
+        })
+        .collect()
 }
 
 fn pretty_gemini_lines(payload: &Value) -> Vec<String> {
@@ -636,12 +668,8 @@ fn account_lines(shared: &Arc<Shared>, agent: &AgentConfig) -> Vec<String> {
         lines.push(reserves);
     }
 
-    if provider == "grok" {
-        lines.push("numeric usage unavailable; Grok exposes a binary access gate".to_string());
-        if reactive_cordon.is_none() {
-            lines.push("gate: available or not yet observed".to_string());
-        }
-        return lines;
+    if provider == "grok" && reactive_cordon.is_none() {
+        lines.push("gate: available or not yet observed".to_string());
     }
 
     let snapshot = crate::usage_cache::read_agent_snapshot(agent);
@@ -664,8 +692,20 @@ pub fn format_payload(provider: &str, payload: &Value) -> String {
         "claude" => format_claude(payload),
         "codex" => format_codex(payload),
         "gemini" => format_gemini(payload),
-        "grok" => "numeric usage unavailable; Grok exposes a binary access gate".to_string(),
+        "grok" => format_grok(payload),
         _ => "numeric usage unavailable for this provider".to_string(),
+    }
+}
+
+fn format_grok(payload: &Value) -> String {
+    let lines: Vec<String> = grok_windows(payload)
+        .into_iter()
+        .map(|(label, percent, resets_at)| window_line(&label, percent, resets_at))
+        .collect();
+    if lines.is_empty() {
+        "usage: unknown (payload has no credit percent)".to_string()
+    } else {
+        lines.join("\n")
     }
 }
 
@@ -1362,14 +1402,22 @@ mod tests {
     }
 
     #[test]
-    fn missing_snapshot_is_unknown_and_grok_is_binary_only() {
+    fn missing_snapshot_is_unknown_and_grok_needs_a_credit_percent() {
         assert_eq!(
             format_snapshot("claude", None, 0, 300),
             "cache: unknown (no account-matched snapshot)"
         );
-        assert!(
-            format_payload("grok", &json!({"percent": 99})).contains("numeric usage unavailable")
+        assert_eq!(
+            format_payload("grok", &json!({"percent": 99})),
+            "usage: unknown (payload has no credit percent)"
         );
+        let grok_out = format_payload(
+            "grok",
+            &json!({"creditUsagePercent": 42,
+                "currentPeriod": {"start": "2026-12-14T00:00:00Z", "end": "2026-12-21T00:00:00Z"}}),
+        );
+        assert!(grok_out.contains("Weekly credits"), "{grok_out}");
+        assert!(grok_out.contains("42%"), "{grok_out}");
         assert_eq!(
             format_payload("gemini", &json!({})),
             "usage: unknown (payload has no numeric limits)"
@@ -1467,6 +1515,35 @@ mod tests {
         // Another sign-in in the same directory is another account's quota.
         login("someone-else@example.test");
         assert_eq!(status(now)["available"], true);
+    }
+
+    #[test]
+    fn a_full_grok_allowance_never_cordons_the_seat() {
+        let agent: AgentConfig = serde_yaml::from_str(
+            "name: grok@one\ncommand: {type: stdio, command: /opt/bin/grok}\nmodel_selection: {type: config-option}\nusage_source: {type: grok-billing}\nmodels: [{id: grok-4.7, cost_rank: 5}]\n",
+        )
+        .unwrap();
+        let now = SystemTime::now();
+        let now_secs = now.duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let spent = Snapshot {
+            source: "grok-billing".to_string(),
+            account: "acct".to_string(),
+            access_generation: None,
+            fetched_at: now_secs,
+            attempted_at: now_secs,
+            consecutive_failures: 0,
+            last_error: None,
+            payload: Some(json!({"creditUsagePercent": 100,
+                "currentPeriod": {"start": "2026-12-14T00:00:00Z", "end": "2026-12-21T00:00:00Z"}})),
+        };
+        let status = routing_status(
+            &agent,
+            Some(&spent),
+            &AuthAvailability::Authenticated,
+            true,
+            now,
+        );
+        assert_eq!(status["available"], true, "{status}");
     }
 
     #[test]

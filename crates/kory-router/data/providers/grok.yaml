@@ -40,6 +40,8 @@ model_selection:
     - --model
     - ${model_id}
     - stdio
+usage_source:
+  type: grok-billing
 budget_prompts_5h: 400
 auth_probe:
   command: ~/.grok/bin/grok

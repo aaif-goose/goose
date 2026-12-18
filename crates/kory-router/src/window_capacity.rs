@@ -202,7 +202,8 @@ pub fn record(agent: &AgentConfig, spend: &SpendLookup, now: SystemTime) {
         Some(UsageSourceConfig::AnthropicOauth) => anthropic_windows(payload, now),
         Some(UsageSourceConfig::CodexRollout) => codex_windows(payload, now),
         Some(UsageSourceConfig::AntigravityUsage) => gemini_windows(payload, now),
-        None => return,
+        // A credit percent has no metered spend to measure dollars against.
+        Some(UsageSourceConfig::GrokBilling) | None => return,
     };
     let windows: Vec<_> = windows
         .iter()

@@ -255,7 +255,7 @@ SDK traps below, which were all discovered the hard way.
   the request (pinned and delegate) and maps the form result back to Grok's
   `{outcome, answers}` shape; otherwise the raw method is forwarded.
 - **Grok subscription-gate cordon** (`note_xai_gate`/`xai_gate_reason` in
-  `src/session.rs`): xAI Grok has NO numeric usage meter — a live-frame capture
+  `src/session.rs`): xAI Grok's ACP stream carries no numeric usage meter — a live-frame capture
   (July 2026) found no used-percent/reset/quota anywhere in its ACP stream
   (methods are `_x.ai/{announcements,models,settings,session_notification,
   sessions}/update`; the prompt-response `_meta.usage` carries per-turn *tokens*
@@ -267,9 +267,18 @@ SDK traps below, which were all discovered the hard way.
   owning agent via `target_spec(key)`, and `headroom.cordon`s it (per-agent
   reactive cordon; `cordon_default_secs` since grok reports no reset time),
   gated on `cordon.enabled`. Fail-open: a `true`/absent flag with empty
-  `gate_message` never cordons. Grok therefore needs **no** `usage_source` in
-  config — the cordon is automatic. Pure decision is `xai_gate_reason` (tested,
-  `xai_gate_tests`).
+  `gate_message` never cordons. The cordon is automatic. Pure decision is
+  `xai_gate_reason` (tested, `xai_gate_tests`). The provider default
+  `usage_source: grok-billing` is **display only**: `poll_all` refreshes the
+  `grok-billing.json` snapshot from the CLI chat proxy's
+  `billing?format=credits` (stored browser login, 401 → `credentials::repair`)
+  and `continue`s before any cordon, availability or `observed_agents` work,
+  so the access gate stays the only routing stop. `usage_view::grok` publishes
+  `creditUsagePercent` over `currentPeriod` as one window (≤ 8 days weekly,
+  else monthly); no percent → no window, never one derived from budgets.
+  Tests: `grok_credit_percent_becomes_one_window_with_its_reset`,
+  `grok_payload_without_a_percent_has_no_windows`,
+  `a_full_grok_allowance_never_cordons_the_seat`.
 - **Plan-aware effective cost, in real dollars** (`availability_preference.*`;
   same poll + client hints): `eligible_views` uses the lower of local
   sliding-window headroom and `SeatAvailability::seat_budget` in the quota
@@ -652,9 +661,9 @@ fails.
   is a native ACP agent (verified — valid `initialize`, `authMethods:[grok.com]`);
   model fixed per process via `grok agent --model <id> stdio` (spawn-config, args
   `["agent"]` + template `["--model","${model_id}","stdio"]`); `grok login`, only
-  native router ACP `/login`; only `grok-4.6` is confirmed. grok has no
-  usage_source (no pollable/on-disk snapshot) —
-  its subscription **access gate** drives a cordon instead (see the grok-gate
+  native router ACP `/login`; only `grok-4.6` is confirmed. Its `grok-billing`
+  usage_source is display only —
+  its subscription **access gate** drives the cordon (see the grok-gate
   invariant above). **kimi** (Moonshot `kimi-cli` v1.49.0, `uv tool install
   kimi-cli` → `~/.local/bin/kimi`): `kimi acp` is a native ACP agent (verified —
   valid `initialize` `{name:"Kimi Code CLI"}`, `sessionCapabilities:{list,resume}`,

@@ -35,6 +35,7 @@ pub fn view(
         Some(UsageSourceConfig::AnthropicOauth) => claude(payload),
         Some(UsageSourceConfig::CodexRollout) => codex(payload),
         Some(UsageSourceConfig::AntigravityUsage) => gemini(payload),
+        Some(UsageSourceConfig::GrokBilling) => grok(payload),
         None => (None, Vec::new(), Value::Null),
     };
     let error = snapshot
@@ -228,6 +229,57 @@ fn claude_credits(data: &Value) -> Value {
         "currency": currency(extra.get("currency")),
         "resetsAt": text_or_null(extra.get("resets_at")),
     })
+}
+
+/// Grok's credit allowance: `creditUsagePercent` over `currentPeriod`. The
+/// period's length names the window: up to 8 days is weekly, longer is
+/// monthly. A payload with no percent has no window; the router never derives
+/// one from budgets or balances.
+fn grok(data: &Value) -> Normalized {
+    let config = data.get("config").filter(|c| c.is_object()).unwrap_or(data);
+    let Some(percent) = round(config.get("creditUsagePercent")) else {
+        return (None, Vec::new(), Value::Null);
+    };
+    let period = config.get("currentPeriod");
+    let start = instant(period.and_then(|p| p.get("start")))
+        .or_else(|| instant(config.get("billingPeriodStart")));
+    let end = instant(period.and_then(|p| p.get("end")))
+        .or_else(|| instant(config.get("billingPeriodEnd")));
+    let minutes = match (start, end) {
+        (Some(start), Some(end)) if end > start => Some((end - start).num_minutes() as f64),
+        _ => None,
+    };
+    let (id, label) = match minutes {
+        Some(m) if m <= 8.0 * 1440.0 => ("weekly", "Weekly credits"),
+        Some(_) => ("monthly", "Monthly credits"),
+        None => ("credits", "Credits"),
+    };
+    let window = Window {
+        id: id.to_string(),
+        label: label.to_string(),
+        percent,
+        resets_at: end
+            .map(|t| Value::String(t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)))
+            .unwrap_or(Value::Null),
+        severity: severity(percent),
+        active: percent >= 100,
+        scope: None,
+        minutes,
+    };
+    (None, vec![window.into_map()], Value::Null)
+}
+
+/// An RFC 3339 string or a unix time in seconds or milliseconds.
+fn instant(v: Option<&Value>) -> Option<chrono::DateTime<chrono::Utc>> {
+    let v = v?;
+    if let Some(text) = v.as_str() {
+        return chrono::DateTime::parse_from_rfc3339(text)
+            .ok()
+            .map(|t| t.with_timezone(&chrono::Utc));
+    }
+    let n = v.as_f64().filter(|n| n.is_finite() && *n > 0.0)?;
+    let millis = if n > 1e12 { n } else { n * 1000.0 };
+    chrono::DateTime::from_timestamp_millis(millis as i64)
 }
 
 fn text_or_null(v: Option<&Value>) -> Value {
@@ -654,6 +706,63 @@ mod tests {
         assert_eq!(windows[1]["label"], "Member limit");
         assert_eq!(windows[1]["percent"], 63);
         assert_eq!(windows[1]["amountUsed"], Value::Null);
+    }
+
+    #[test]
+    fn grok_credit_percent_becomes_one_window_with_its_reset() {
+        let weekly = view(
+            Some(&UsageSourceConfig::GrokBilling),
+            Some(&snap(
+                json!({"config": {"creditUsagePercent": 37.6,
+                    "currentPeriod": {"start": "2026-12-14T00:00:00Z", "end": "2026-12-21T00:00:00Z"},
+                    "monthlyLimit": {"val": 5000}}}),
+                None,
+            )),
+            &Value::Null,
+        );
+        assert_eq!(column(&weekly, "id"), [json!("weekly")]);
+        assert_eq!(column(&weekly, "label"), [json!("Weekly credits")]);
+        assert_eq!(column(&weekly, "percent"), [json!(38)]);
+        assert_eq!(
+            column(&weekly, "resetsAt"),
+            [json!("2026-12-21T00:00:00.000Z")]
+        );
+        assert_eq!(column(&weekly, "windowMinutes"), [json!(10080.0)]);
+
+        // A team seat whose period is a month, in epoch seconds.
+        let monthly = view(
+            Some(&UsageSourceConfig::GrokBilling),
+            Some(&snap(
+                json!({"creditUsagePercent": 12,
+                    "currentPeriod": {"start": 1_796_083_200, "end": 1_798_761_600}}),
+                None,
+            )),
+            &Value::Null,
+        );
+        assert_eq!(column(&monthly, "id"), [json!("monthly")]);
+        assert_eq!(
+            column(&monthly, "resetsAt"),
+            [json!("2027-01-01T00:00:00.000Z")]
+        );
+    }
+
+    #[test]
+    fn grok_payload_without_a_percent_has_no_windows() {
+        for payload in [
+            json!({"config": {"monthlyLimit": {"val": 5000}, "prepaidBalance": {"val": 0},
+                "currentPeriod": {"start": "2026-12-01T00:00:00Z", "end": "2027-01-01T00:00:00Z"}}}),
+            json!({}),
+        ] {
+            let v = view(
+                Some(&UsageSourceConfig::GrokBilling),
+                Some(&snap(payload, None)),
+                &Value::Null,
+            );
+            assert_eq!(v["windows"], json!([]), "{v}");
+            assert_eq!(v["error"], Value::Null);
+        }
+        let unread = view(Some(&UsageSourceConfig::GrokBilling), None, &Value::Null);
+        assert_eq!(unread["error"], json!(NO_READING));
     }
 
     #[test]

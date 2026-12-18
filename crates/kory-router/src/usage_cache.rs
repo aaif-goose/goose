@@ -37,6 +37,9 @@
 //! round-trip (`{rateLimits, rateLimitsByLimitId, rateLimitResetCredits}`,
 //! camelCase), `account` fingerprints `~/.codex/auth.json`'s account id (or
 //! refresh token / API key) — both recipes byte-match the Kory Code relay's.
+//! `grok-billing.json`: `payload` is the raw Grok chat-proxy
+//! `billing?format=credits` JSON, `account` fingerprints the xAI principal
+//! (or refresh token) and `access_generation` the access token used.
 //!
 //! Coordination is deliberately primitive (no daemon, no IPC): atomic
 //! write-temp-then-rename for the snapshot, an `O_EXCL` lockfile as the
@@ -63,6 +66,7 @@ const LOCK_STALE_SECS: u64 = 60;
 const ANTHROPIC_SOURCE: &str = "anthropic-oauth";
 const CODEX_SOURCE: &str = "codex";
 const GEMINI_SOURCE: &str = "antigravity-usage";
+const GROK_SOURCE: &str = "grok-billing";
 
 /// The on-disk snapshot — see the module doc for field semantics.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -344,6 +348,14 @@ pub fn read_agent_snapshot(agent: &crate::config::AgentConfig) -> Option<Snapsho
             crate::usage::gemini_account_fingerprint(Some(agent))?,
             crate::credentials::access_generation(agent),
         ),
+        UsageSourceConfig::GrokBilling => {
+            let (account, token) = crate::usage::grok_login(Some(agent))?;
+            (
+                account_snapshot_path("grok-billing.json", Some(agent), "GROK_HOME", ".grok")?,
+                account,
+                Some(fingerprint(&token)),
+            )
+        }
     };
     let snapshot = read_snapshot(&path)?;
     if snapshot.account != account
@@ -681,6 +693,56 @@ pub(crate) async fn cached_gemini_usage_for_agent(
         |_token| async move { crate::usage::fetch_gemini_usage(agent).await },
     )
     .await
+}
+
+/// Grok's credit allowance from the chat proxy's billing read, with the
+/// router-stored browser login. A 401 repairs the login like a Claude read.
+pub(crate) async fn cached_grok_usage_for_agent(
+    min_refresh_secs: u64,
+    agent: Option<&crate::config::AgentConfig>,
+) -> CachedUsage {
+    let Some(initial) = grok_cache_request(agent) else {
+        return CachedUsage::Unknown(None);
+    };
+    let observed = agent.and_then(crate::credentials::request_generation);
+    let Some(path) = account_snapshot_path("grok-billing.json", agent, "GROK_HOME", ".grok") else {
+        return CachedUsage::Unknown(None);
+    };
+    cached_usage_at(
+        path,
+        GROK_SOURCE,
+        initial,
+        min_refresh_secs,
+        true,
+        || grok_cache_request(agent),
+        |token| {
+            let observed = observed.clone();
+            async move {
+                let Some(token) = token else {
+                    return Err("Grok access credential is unavailable".to_string());
+                };
+                let result = crate::usage::fetch_grok_billing(&token).await;
+                if result
+                    .as_ref()
+                    .is_err_and(|e| crate::auth::error_is_auth_rejection(e))
+                    && let Some(agent) = agent
+                {
+                    crate::credentials::repair(agent, observed.as_deref()).await;
+                }
+                result
+            }
+        },
+    )
+    .await
+}
+
+fn grok_cache_request(agent: Option<&crate::config::AgentConfig>) -> Option<CacheRequest> {
+    let (account, token) = crate::usage::grok_login(agent)?;
+    Some(CacheRequest {
+        account,
+        access_generation: Some(fingerprint(&token)),
+        access_token: Some(token),
+    })
 }
 
 #[derive(Clone)]
