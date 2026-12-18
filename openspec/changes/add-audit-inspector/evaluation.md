@@ -161,3 +161,15 @@ Ninguno de código frente a D-31/D-D/D-27. D-27 conserva fail-closed; D-31 se ap
    - Actualizar los checkboxes y registrar la deuda aprobada pendiente.
 
 > Nota del orquestador (17 dic 2026): la casilla 5.3 sí está marcada en `tasks.md` (línea 47); Kimi la leyó mal. 3.3 queda abierta: la corrida paralela falla por DT-16 (ambiental, ver `gate/round2-final/gate-summary.md`) y la serial de `state_machine` pasa 178/178. 4.1 y 4.2 siguen pendientes (sesión real fuera del sandbox).
+
+## Sesión real (tareas 4.1 y 4.2), 18 dic 2026
+
+Hecha por el arquitecto en su Terminal, fuera del sandbox, con `./target/debug/goose` de la rama `add-audit-inspector`. Evidencia que reportó:
+
+- **4.1** `GOOSE_MODE=auto goose run -t "Run the shell command: echo zebra-4815"`. Línea nueva en `~/.local/state/goose/audit.jsonl`:
+  `{"ts":"2026-12-18T17:09:51.700778+00:00","session_id":"20261218_1","tool_request_id":"shell_0_523520d3","tool_name":"shell","args_sha256":"8caa3981...eb54"}`.
+  `grep -c zebra-4815 audit.jsonl` = 0: no se guardan argumentos crudos. **PASS**.
+- **4.2** `GOOSE_MODE=auto GOOSE_AUDIT_ASK=shell goose session`, pidiendo `echo zebra-4815`. goose pidió aprobación antes de correrla, aun en Auto (confirmado por él: "yes"), y quedó la línea
+  `{"session_id":"20261218_2","tool_request_id":"shell_0_f7df7471","tool_name":"shell","args_sha256":"8caa3981...eb54"}`, con el mismo hash que 4.1 (mismos argumentos). **PASS**.
+
+Con esto, todas las tareas del cambio quedan cerradas. Merge a `platform` y `/opsx:archive` esperan la aprobación del arquitecto.

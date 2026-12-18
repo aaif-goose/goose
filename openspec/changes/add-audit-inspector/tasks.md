@@ -25,14 +25,14 @@ Run goose tests as `cargo test -p goose -p goose-cli ...` (DT-07: `-p goose` alo
 
 ## 3. Quality gates
 
-- [ ] 3.1 `cargo fmt --check` reports no changes.
-- [ ] 3.2 `cargo clippy --all-targets -- -D warnings` passes.
+- [x] 3.1 `cargo fmt --check` reports no changes. (PASS in gate/round3-nextest/summary-full.md)
+- [x] 3.2 `cargo clippy --all-targets -- -D warnings` passes. (PASS in gate/round3-nextest/summary-full.md)
 - [x] 3.3 Full `cargo test -p goose -p goose-cli` shows no failures outside the 26-test baseline in DT-02 (compare failing test names, not only counts); new tests from 1.5 and 2.2 pass. Evidence (18 dic 2026, nextest per D-34/D-35): 3155 passed / 21 failed, 0 outside the baseline. 4 of the 21 (`developer_shell_cleanup`, SIGABRT) were missed by the first version of the factory script and added to the baseline as DT-19: the sandbox blocks `ps` (EPERM), unrelated to this change. See gate/round3-nextest/.
 
 ## 4. End-to-end verification (real session)
 
-- [ ] 4.1 Build the CLI and run a real session that calls at least one tool (for example a shell `ls`); verify new lines appear in `audit.jsonl` under goose's state dir, with the fields of 1.5(a) and no raw arguments (grep for the command text returns nothing).
-- [ ] 4.2 Run a session with `GOOSE_AUDIT_ASK=<that tool's full name>` in Auto mode; verify goose asks for approval before running the tool and the request is still recorded.
+- [x] 4.1 Build the CLI and run a real session that calls at least one tool (for example a shell `ls`); verify new lines appear in `audit.jsonl` under goose's state dir, with the fields of 1.5(a) and no raw arguments (grep for the command text returns nothing).
+- [x] 4.2 Run a session with `GOOSE_AUDIT_ASK=<that tool's full name>` in Auto mode; verify goose asks for approval before running the tool and the request is still recorded.
 
 ## Workflow follow-up
 
