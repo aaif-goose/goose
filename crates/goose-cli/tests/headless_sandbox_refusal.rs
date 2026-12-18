@@ -23,7 +23,20 @@ struct Fixture {
     /// The launcher works here.
     ready: PathBuf,
     launcher: String,
+    /// Reports every protected path as held, so only the launcher decides.
+    status: String,
 }
+
+const HELD_STATUS: &str = r#"#!/bin/sh
+printf '{"active":true,"readonly":['
+sep=
+IFS=:
+for p in $GOOSE_SANDBOX_READONLY; do
+  printf '%s{"path":"%s","held":true}' "$sep" "$p"
+  sep=,
+done
+printf ']}'
+"#;
 
 impl Fixture {
     fn new() -> Self {
@@ -44,8 +57,12 @@ impl Fixture {
         )
         .unwrap();
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let status = root.join("status");
+        std::fs::write(&status, HELD_STATUS).unwrap();
+        std::fs::set_permissions(&status, std::fs::Permissions::from_mode(0o755)).unwrap();
         Self {
             launcher: launcher.display().to_string(),
+            status: status.display().to_string(),
             _dir: dir,
             root,
             broken,
@@ -70,7 +87,10 @@ impl Fixture {
                 "GOOSE_SANDBOX_COMMAND",
                 serde_json::to_string(&[&self.launcher]).unwrap(),
             )
-            .env_remove("GOOSE_SANDBOX_STATUS_COMMAND")
+            .env(
+                "GOOSE_SANDBOX_STATUS_COMMAND",
+                serde_json::to_string(&[&self.status]).unwrap(),
+            )
             .env_remove("GOOSE_ADDITIONAL_CONFIG_FILES")
             .env_remove("GOOSE_PROVIDER")
             .env_remove("GOOSE_MODEL")

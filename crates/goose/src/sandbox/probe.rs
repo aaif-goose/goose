@@ -14,7 +14,7 @@ use tokio::sync::Mutex;
 
 use super::launcher::expand;
 use super::settings::SandboxConfig;
-use super::Confinement;
+use super::{Confinement, SANDBOX_STATUS_COMMAND_KEY};
 use crate::agents::platform_extensions::developer::shell_process::ShellProcess;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -109,8 +109,9 @@ struct Status {
     notes: Vec<String>,
 }
 
-/// The probe has to exit 0, then the status command (if any) has to report active and
-/// every protected path as held.
+/// The probe has to exit 0, then the status command has to report active and every
+/// protected path as held. Without a status command nothing says which paths the launcher
+/// holds, so the launcher isn't used.
 async fn check(
     config: &SandboxConfig,
     probe: tokio::process::Command,
@@ -118,6 +119,12 @@ async fn check(
     readonly: &[PathBuf],
     env: &[(OsString, OsString)],
 ) -> Result<Status, String> {
+    let Some(status_command) = &config.status_command else {
+        return Err(format!(
+            "{SANDBOX_STATUS_COMMAND_KEY} is not set: goose can't check which protected paths \
+             the launcher holds"
+        ));
+    };
     let output = run_quiet(probe, &config.command[0]).await?;
     if output.code != Some(0) {
         return Err(format!(
@@ -126,10 +133,7 @@ async fn check(
             first_line(&output.stderr).map_or(String::new(), |line| format!(": {line}"))
         ));
     }
-    match &config.status_command {
-        None => Ok(Status::default()),
-        Some(status_command) => status(status_command, cwd, readonly, env).await,
-    }
+    status(status_command, cwd, readonly, env).await
 }
 
 async fn status(

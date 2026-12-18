@@ -226,7 +226,9 @@ pub struct ShellOutput {
     #[serde(default)]
     #[serde(skip_serializing_if = "is_zero")]
     pub capture_dropped_bytes: usize,
-    /// True when the command was handed to the `GOOSE_SANDBOX_COMMAND` launcher.
+    /// True when the command was handed to the `GOOSE_SANDBOX_COMMAND` launcher, after its
+    /// probe and status command passed for this directory. What the launcher enforced is what
+    /// that status reported; goose doesn't observe it per command.
     #[serde(default)]
     pub sandboxed: bool,
 }

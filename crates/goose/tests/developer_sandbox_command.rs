@@ -31,12 +31,15 @@ async fn sandbox_command_contract() {
 
     unset();
     unconfigured_runs_directly(&root, &work).await;
+    // Every launcher below reports all of its protected paths held unless a case says otherwise.
+    let held = status_script(&root, "held-status", "", "", "");
+    set("GOOSE_SANDBOX_STATUS_COMMAND", &[&held]);
     launcher_receives_the_contract(&work).await;
     file_tools_keep_protected_paths(&root, &work);
     file_tools_refuse_through_the_tool(&work).await;
     failed_probe_refuses_until_fixed(&work).await;
     unusable_settings_refuse(&work).await;
-    status_command_decides(&work).await;
+    status_command_decides(&work, &held).await;
     probe_timeout_stops_the_launcher_tree(&work.join("slow")).await;
     unset();
     assert_eq!(
@@ -305,7 +308,7 @@ async fn unusable_settings_refuse(work: &Path) {
     }
 }
 
-async fn status_command_decides(work: &Path) {
+async fn status_command_decides(work: &Path, held: &str) {
     let marker = work.join("ran-unconfined");
     let pass = script(work, "pass-sandbox", "exec \"$@\"");
     let named = status_script(work, "named-status", "landlock", "", "");
@@ -357,7 +360,19 @@ async fn status_command_decides(work: &Path) {
     let out = run(work, &touch(&marker)).await;
     assert!(out.stderr.contains("did not report"), "{out:?}");
     assert!(!marker.exists());
+
+    // Without a status command nothing says which paths the launcher holds.
     std::env::remove_var("GOOSE_SANDBOX_STATUS_COMMAND");
+    let out = run(work, &touch(&marker)).await;
+    assert!(!out.sandboxed, "{out:?}");
+    assert!(
+        out.stderr
+            .contains("GOOSE_SANDBOX_STATUS_COMMAND is not set"),
+        "{out:?}"
+    );
+    assert!(!marker.exists(), "ran without a status command");
+    assert!(shell_confinement(Some(work)).await.is_refused());
+    set("GOOSE_SANDBOX_STATUS_COMMAND", &[held]);
 }
 
 /// A launcher that hangs is stopped with everything it started once the command's own
@@ -442,7 +457,7 @@ fn script(dir: &Path, name: &str, body: &str) -> String {
     path.display().to_string()
 }
 
-/// A status command that reports `engine` and each path in `GOOSE_SANDBOX_READONLY` as held,
+/// A status command that reports `engine` (left out when empty) and each path in `GOOSE_SANDBOX_READONLY` as held,
 /// except those matching the `case` pattern `unheld`. `note_case` holds extra `case` arms that
 /// set `note` for some paths.
 fn status_script(dir: &Path, name: &str, engine: &str, unheld: &str, note_case: &str) -> String {
@@ -451,11 +466,16 @@ fn status_script(dir: &Path, name: &str, engine: &str, unheld: &str, note_case: 
     } else {
         format!("{unheld}) continue ;;")
     };
+    let engine_field = if engine.is_empty() {
+        String::new()
+    } else {
+        format!(r#""engine":"{engine}","#)
+    };
     script(
         dir,
         name,
         &format!(
-            r#"printf '{{"active":true,"engine":"{engine}","readonly":['
+            r#"printf '{{"active":true,{engine_field}"readonly":['
 sep=
 IFS=:
 for p in $GOOSE_SANDBOX_READONLY; do

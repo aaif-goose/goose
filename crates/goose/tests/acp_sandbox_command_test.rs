@@ -15,17 +15,29 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 const SANDBOX_COMMAND: &str = "GOOSE_SANDBOX_COMMAND";
+const STATUS_COMMAND: &str = "GOOSE_SANDBOX_STATUS_COMMAND";
 
-/// Sets the launcher for one test and unsets it even when the test fails. `run_test`
+/// Reports every protected path goose passed as held.
+const HELD_STATUS: &str = r#"printf '{"active":true,"readonly":['
+sep=
+IFS=:
+for p in $GOOSE_SANDBOX_READONLY; do
+  printf '%s{"path":"%s","held":true}' "$sep" "$p"
+  sep=,
+done
+printf ']}'"#;
+
+/// Sets the launcher, and a status command that reports its paths held, for one test and
+/// unsets them even when the test fails. `run_test`
 /// serializes the tests in this binary, so they don't see each other's value.
 struct Launcher;
 
 impl Launcher {
     fn set(dir: &Path, name: &str, body: &str) -> Self {
-        let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::env::set_var(SANDBOX_COMMAND, serde_json::json!([path]).to_string());
+        let launcher = write_script(dir, name, body);
+        let status = write_script(dir, &format!("{name}-status"), HELD_STATUS);
+        std::env::set_var(SANDBOX_COMMAND, serde_json::json!([launcher]).to_string());
+        std::env::set_var(STATUS_COMMAND, serde_json::json!([status]).to_string());
         Self
     }
 }
@@ -33,7 +45,15 @@ impl Launcher {
 impl Drop for Launcher {
     fn drop(&mut self) {
         std::env::remove_var(SANDBOX_COMMAND);
+        std::env::remove_var(STATUS_COMMAND);
     }
+}
+
+fn write_script(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
 }
 
 async fn new_connection(data_root: &Path) -> AcpServerConnection {
