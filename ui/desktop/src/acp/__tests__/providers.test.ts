@@ -68,9 +68,65 @@ describe('ACP providers', () => {
     expect(client.goose.providersInventoryRefresh_unstable).toHaveBeenCalledWith({
       providerIds: ['zai_coding_plan'],
     });
-    expect(refreshed.provider.metadata.known_models.map((model) => model.name)).toEqual([
-      'glm-future',
-    ]);
+    expect(refreshed.provider.models?.map((model) => model.id)).toEqual(['glm-future']);
+  });
+
+  it.each([
+    { supportsRefresh: true, elapsed: null, refreshes: true },
+    { supportsRefresh: false, elapsed: null, refreshes: false },
+    { supportsRefresh: true, elapsed: 10_000, refreshes: false },
+    { supportsRefresh: true, elapsed: 61_000, refreshes: true },
+  ])(
+    'refreshes on picker access: supportsRefresh=$supportsRefresh, ms since first failure=$elapsed',
+    async ({ supportsRefresh, elapsed, refreshes }) => {
+      const entry = providerEntry({
+        supportsRefresh,
+        lastRefreshAttemptAt: elapsed == null ? null : new Date(Date.now() - elapsed).toISOString(),
+        lastRefreshError: elapsed == null ? null : 'Offline',
+        models: [{ id: 'catalog-model', name: 'Catalog model', recommended: false }],
+      });
+      const client = {
+        goose: {
+          providersList_unstable: vi
+            .fn()
+            .mockResolvedValueOnce({ entries: [entry] })
+            .mockResolvedValueOnce({ entries: [{ ...entry, models: [] }] }),
+          providersInventoryRefresh_unstable: vi.fn().mockResolvedValue({
+            refreshed: ['claude-acp'],
+          }),
+        },
+      };
+      vi.mocked(getAcpClient).mockResolvedValue(
+        client as unknown as Awaited<ReturnType<typeof getAcpClient>>
+      );
+
+      const provider = await acpGetProviderDetails('claude-acp', { discoverModels: true });
+
+      expect(provider.models?.map(({ id }) => id)).toEqual(refreshes ? [] : ['catalog-model']);
+      expect(client.goose.providersInventoryRefresh_unstable).toHaveBeenCalledTimes(
+        refreshes ? 1 : 0
+      );
+    }
+  );
+
+  it('reports the pending provider if the subsequent model request fails', async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({
+        configOptions: [
+          selectConfigOption('provider', 'anthropic'),
+          selectConfigOption('model', 'unset'),
+        ],
+      })
+      .mockRejectedValueOnce(new Error('Model rejected'));
+    vi.mocked(getAcpClient).mockResolvedValue({
+      connection: { agent: { request } },
+    } as unknown as Awaited<ReturnType<typeof getAcpClient>>);
+    const partial = vi.fn();
+    await expect(
+      acpSetSessionProviderModel('session-1', 'anthropic', 'claude', null, partial)
+    ).rejects.toThrow('Model rejected');
+    expect(partial).toHaveBeenCalledWith({ providerId: 'anthropic', modelId: '' });
   });
 
   it('sets thinking effort after provider and model, then returns the final config response', async () => {
@@ -260,8 +316,8 @@ describe('ACP providers', () => {
     const result = await acpRefreshProviderDetails('claude-acp');
 
     expect(result.connectionChecked).toBe(true);
-    expect(result.provider.metadata.known_models).toEqual([
-      { name: 'claude-sonnet', context_limit: undefined, reasoning: undefined },
+    expect(result.provider.models).toEqual([
+      { id: 'claude-sonnet', name: 'Claude Sonnet', recommended: true },
     ]);
   });
 
@@ -300,7 +356,7 @@ describe('ACP providers', () => {
     const enabled = await acpEnableProvider('claude-acp');
 
     expect(checked.provider.is_configured).toBe(false);
-    expect(checked.provider.metadata.known_models).toEqual([]);
+    expect(checked.provider.models).toEqual([]);
     expect(client.goose.providersConfigSave_unstable).toHaveBeenCalledWith({
       providerId: 'claude-acp',
       fields: [],
@@ -310,8 +366,8 @@ describe('ACP providers', () => {
       providerIds: ['claude-acp'],
     });
     expect(enabled.is_configured).toBe(true);
-    expect(enabled.metadata.known_models).toEqual([
-      { name: 'claude-sonnet', context_limit: undefined, reasoning: undefined },
+    expect(enabled.models).toEqual([
+      { id: 'claude-sonnet', name: 'Claude Sonnet', recommended: true },
     ]);
   });
 
@@ -377,7 +433,7 @@ function providerEntry(overrides: Record<string, unknown> = {}) {
     providerId: 'claude-acp',
     providerName: 'Claude Code',
     description: 'Use Claude Code through ACP',
-    defaultModel: 'current',
+    configuredModel: 'current',
     configured: true,
     available: true,
     providerType: 'Builtin',

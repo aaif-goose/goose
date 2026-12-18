@@ -1,6 +1,6 @@
 //! Native filesystem skill discovery under caller-supplied roots.
 
-use goose_acp_types::custom_requests::{SourceEntry, SourceType};
+use super::{Skill, SkillKind};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -52,12 +52,7 @@ fn parse_frontmatter<T: for<'de> Deserialize<'de>>(
     Ok(Some((metadata, body)))
 }
 
-fn parse_skill_content(
-    content: &str,
-    path: &Path,
-    global: bool,
-    writable: bool,
-) -> Option<SourceEntry> {
+fn parse_skill_content(content: &str, path: &Path, global: bool, writable: bool) -> Option<Skill> {
     let (metadata, body): (Frontmatter, String) = match parse_frontmatter(content) {
         Ok(Some(parsed)) => parsed,
         Ok(None) => return None,
@@ -83,8 +78,8 @@ fn parse_skill_content(
         return None;
     }
 
-    Some(SourceEntry {
-        source_type: SourceType::Skill,
+    Some(Skill {
+        kind: SkillKind::Filesystem,
         name,
         description: metadata.description,
         content: body,
@@ -151,7 +146,7 @@ fn scan_skills_from_dir(
     writable: bool,
     preserve_path: bool,
     seen: &mut HashSet<String>,
-) -> Vec<SourceEntry> {
+) -> Vec<Skill> {
     let Ok(canonical_root) = dir.canonicalize() else {
         return Vec::new();
     };
@@ -257,8 +252,8 @@ fn scan_skills_from_dir(
 /// root. Canonical directory identities prevent cycles. `preserve_path` only
 /// affects returned path spelling; discovery is not a confined file-open API.
 /// The caller must enforce access policy when opening returned paths.
-pub fn discover_skills(roots: impl IntoIterator<Item = SkillRoot>) -> Vec<SourceEntry> {
-    let mut sources: Vec<SourceEntry> = Vec::new();
+pub fn discover_skills(roots: impl IntoIterator<Item = SkillRoot>) -> Vec<Skill> {
+    let mut sources: Vec<Skill> = Vec::new();
     let mut seen = HashSet::new();
 
     for dir in roots {

@@ -57,11 +57,11 @@ fn filter_tool_responses(messages: &[Message], remove_percent: u32) -> Vec<&Mess
     for i in 0..num_to_remove {
         let offset = i / 2;
         if i % 2 == 0 {
-            if middle > offset {
-                indices_to_remove.push(tool_indices[middle - offset - 1]);
+            if middle + offset < tool_indices.len() {
+                indices_to_remove.push(tool_indices[middle + offset]);
             }
-        } else if middle + offset < tool_indices.len() {
-            indices_to_remove.push(tool_indices[middle + offset]);
+        } else if middle > offset {
+            indices_to_remove.push(tool_indices[middle - offset - 1]);
         }
     }
 
@@ -185,6 +185,7 @@ mod tests {
     use crate::model::CompactionModel;
     use crate::templates::Templates;
     use async_trait::async_trait;
+    use oi_kit_provider_types::conversation::token_usage::Usage;
     use rmcp::model::CallToolResult;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -258,5 +259,134 @@ mod tests {
             error.to_string(),
             "Failed to compact: context limit exceeded even after removing all tool responses"
         );
+    }
+
+    struct RejectSubstringModel {
+        rejected: &'static str,
+        request_count: AtomicUsize,
+    }
+
+    impl RejectSubstringModel {
+        fn new(rejected: &'static str) -> Self {
+            Self {
+                rejected,
+                request_count: AtomicUsize::new(0),
+            }
+        }
+
+        fn request_count(&self) -> usize {
+            self.request_count.load(Ordering::Relaxed)
+        }
+    }
+
+    #[async_trait]
+    impl CompactionModel for RejectSubstringModel {
+        async fn complete(
+            &self,
+            system: &str,
+            _messages: &[Message],
+        ) -> Result<(Message, ProviderUsage), ProviderError> {
+            self.request_count.fetch_add(1, Ordering::Relaxed);
+            if system.contains(self.rejected) {
+                return Err(ProviderError::ContextLengthExceeded(
+                    "Prompt exceeds context limit".to_string(),
+                ));
+            }
+            Ok((
+                Message::assistant().with_text("Compacted summary"),
+                ProviderUsage::new("test-model".to_string(), Usage::default()),
+            ))
+        }
+    }
+
+    fn tool_response_message(id: &str, text: &str) -> Message {
+        let content = vec![rmcp::model::ContentBlock::text(text)];
+        Message::user().with_tool_response(id, Ok(CallToolResult::success(content)))
+    }
+
+    fn remaining_tool_ids<'a>(messages: &[&'a Message]) -> Vec<&'a str> {
+        messages
+            .iter()
+            .flat_map(|msg| msg.content.iter())
+            .filter_map(|content| match content {
+                MessageContent::ToolResponse(res) => Some(res.id.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn filter_tool_responses_removes_all_at_100_percent() {
+        for count in 1..=6 {
+            let mut messages = vec![Message::user().with_text("start")];
+            for i in 0..count {
+                messages.push(tool_response_message(&format!("tool_{i}"), "output"));
+            }
+            messages.push(Message::user().with_text("end"));
+
+            let filtered = filter_tool_responses(&messages, 100);
+            assert!(
+                remaining_tool_ids(&filtered).is_empty(),
+                "expected all {count} tool responses removed at 100%"
+            );
+            assert_eq!(filtered.len(), 2);
+        }
+    }
+
+    #[test]
+    fn filter_tool_responses_removes_middle_outward_for_odd_counts() {
+        let single = vec![
+            Message::user().with_text("start"),
+            tool_response_message("tool_0", "output"),
+        ];
+        let filtered = filter_tool_responses(&single, 10);
+        assert!(remaining_tool_ids(&filtered).is_empty());
+
+        let three = vec![
+            tool_response_message("tool_0", "a"),
+            tool_response_message("tool_1", "b"),
+            tool_response_message("tool_2", "c"),
+        ];
+        let filtered = filter_tool_responses(&three, 10);
+        let ids = remaining_tool_ids(&filtered);
+        assert_eq!(ids, ["tool_0", "tool_2"]);
+
+        let five = vec![
+            tool_response_message("tool_0", "a"),
+            tool_response_message("tool_1", "b"),
+            tool_response_message("tool_2", "c"),
+            tool_response_message("tool_3", "d"),
+            tool_response_message("tool_4", "e"),
+        ];
+        let filtered = filter_tool_responses(&five, 50);
+        let ids = remaining_tool_ids(&filtered);
+        assert_eq!(ids, ["tool_0", "tool_3", "tool_4"]);
+    }
+
+    #[tokio::test]
+    async fn summarize_recovers_by_removing_single_or_last_tool_response() -> Result<()> {
+        let templates = Templates::default();
+
+        let single_model = RejectSubstringModel::new("oversized_single");
+        let single_messages = vec![
+            Message::user().with_text("read log"),
+            tool_response_message("tool_0", "oversized_single"),
+        ];
+        let summary = summarize(&single_model, None, &templates, &single_messages).await?;
+        assert_eq!(single_model.request_count(), 2);
+        assert_eq!(summary.message.as_concat_text(), "Compacted summary");
+
+        let odd_model = RejectSubstringModel::new("oversized_last");
+        let odd_messages = vec![
+            Message::user().with_text("run commands"),
+            tool_response_message("tool_0", "small_0"),
+            tool_response_message("tool_1", "small_1"),
+            tool_response_message("tool_2", "oversized_last"),
+        ];
+        let summary = summarize(&odd_model, None, &templates, &odd_messages).await?;
+        assert_eq!(odd_model.request_count(), REMOVAL_PERCENTAGES.len());
+        assert_eq!(summary.message.as_concat_text(), "Compacted summary");
+
+        Ok(())
     }
 }

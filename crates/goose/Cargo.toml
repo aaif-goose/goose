@@ -9,8 +9,9 @@ repository.workspace = true
 description.workspace = true
 
 [features]
-default = ["legacy-charsets"]
+default = ["legacy-charsets", "aws-lc-rs", "mcp-connection-test"]
 legacy-charsets = ["reqwest/charset"]
+mcp-connection-test = ["oi-kit-agent/mcp-connection-test"]
 online-model-meta = []
 build-canonical-models = ["dep:psl", "rustls-tls"]
 telemetry = []
@@ -58,6 +59,7 @@ cuda = ["local-inference", "candle-core/cuda", "candle-nn/cuda", "oi-kit-provide
 vulkan = ["local-inference", "oi-kit-providers/vulkan"]
 mlx = ["local-inference", "oi-kit-providers/mlx"]
 rustls-tls = [
+    "aws-lc-rs",
     "dep:rustls",
     "dep:rcgen",
     "dep:axum-server",
@@ -72,11 +74,9 @@ rustls-tls = [
     "oi-kit-context-management/rustls-tls",
 ]
 native-tls = [
-    "dep:rcgen",
     "dep:axum-server",
     "dep:openssl",
     "axum-server/tls-openssl",
-    "rcgen/aws_lc_rs",
     "reqwest/native-tls",
     "rmcp/reqwest-native-tls",
     "smithy-transport-reqwest?/native-tls",
@@ -88,6 +88,7 @@ native-tls = [
 system-keyring = ["dep:keyring"]
 portable-default = [
     "legacy-charsets",
+    "mcp-connection-test",
     "rustls-tls",
     "tree-sitter",
     "live-voice",
@@ -238,7 +239,7 @@ tracing-appender = { workspace = true }
 rustls = { workspace = true, optional = true }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem"], optional = true }
 axum-server = { workspace = true, optional = true }
-aws-lc-rs = { version = "1.17.1", default-features = false, features = ["non-fips"] }
+aws-lc-rs = { version = "1.17.1", default-features = false, features = ["non-fips"], optional = true }
 openssl = { version = "0.10.66", default-features = false, optional = true }
 pem = { version = "4.0.0", default-features = false, features = ["std"] }
 
