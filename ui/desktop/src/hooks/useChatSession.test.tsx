@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   snapshot: undefined as unknown,
@@ -76,5 +76,80 @@ describe('useChatSession handleSubmit', () => {
 
     expect(mocks.submitMessage).toHaveBeenCalledTimes(1);
     expect(mocks.submitMessage).toHaveBeenCalledWith('sess-1', question, expect.anything());
+  });
+});
+
+describe('useChatSession power save blocker', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('starts power save blocker while task is running and stops when idle', () => {
+    const startSpy = vi.mocked(window.electron.startPowerSaveBlocker);
+    const stopSpy = vi.mocked(window.electron.stopPowerSaveBlocker);
+
+    const baseSnapshot = {
+      session: { id: 'sess-1' },
+      messages: [],
+      chatState: ChatState.Idle,
+      pendingCancelPromptAttemptId: null,
+      activeRunId: null,
+    };
+    mocks.snapshot = baseSnapshot;
+
+    const { rerender } = renderHook(
+      () => useChatSession({ sessionId: 'sess-1', onStreamFinish: vi.fn() }),
+      { wrapper: IntlTestWrapper }
+    );
+
+    expect(startSpy).not.toHaveBeenCalled();
+
+    mocks.snapshot = { ...baseSnapshot, chatState: ChatState.Thinking };
+    rerender();
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(startSpy).toHaveBeenCalledWith('sess-1');
+    expect(stopSpy).not.toHaveBeenCalled();
+
+    // Transitioning Thinking -> Streaming keeps the blocker active without flapping
+    mocks.snapshot = { ...baseSnapshot, chatState: ChatState.Streaming };
+    rerender();
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(stopSpy).not.toHaveBeenCalled();
+
+    mocks.snapshot = { ...baseSnapshot, chatState: ChatState.Idle };
+    rerender();
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(stopSpy).toHaveBeenCalledWith('sess-1');
+  });
+
+  it('releases power save blocker after the 15-minute safety timeout', () => {
+    const startSpy = vi.mocked(window.electron.startPowerSaveBlocker);
+    const stopSpy = vi.mocked(window.electron.stopPowerSaveBlocker);
+
+    mocks.snapshot = {
+      session: { id: 'sess-1' },
+      messages: [],
+      chatState: ChatState.Streaming,
+      pendingCancelPromptAttemptId: null,
+      activeRunId: 'run-1',
+    };
+
+    const { unmount } = renderHook(
+      () => useChatSession({ sessionId: 'sess-1', onStreamFinish: vi.fn() }),
+      { wrapper: IntlTestWrapper }
+    );
+
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(stopSpy).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(15 * 60 * 1000);
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+
+    unmount();
   });
 });
