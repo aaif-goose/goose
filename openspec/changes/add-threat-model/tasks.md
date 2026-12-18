@@ -51,3 +51,14 @@ Edit only `docs/threat-model.md`. Verify in code before writing.
 - [x] 7.1 §5 must cover the spec's "default session configuration": first the goose defaults (which built-in extensions are enabled out of the box; cite where the defaults are defined, or mark "(inferred)"), then the architect's current config (2026-12-18) as a second table. Give a yes/no verdict for each.
 - [x] 7.2 Add `path::symbol` or "(inferred)" to the facts in §4 boundary 1-I and 2-I (prompt and tool results sent to the provider) and boundary 4-I (reading secrets from disk).
 - [x] 7.3 Re-run the self-check (3.1) honestly; leave 3.2 and 3.3 unticked (they belong to the evaluator and the architect).
+
+## 8. Fix round 5 (Kimi with repo access)
+
+Edit only `docs/threat-model.md`. Verify in code before writing.
+
+- [x] 8.1 Conversations ARE persisted: `SessionStorage` stores `content_json` in SQLite. Replace "none at rest" (§4 boundary 1-T and wherever it appears) and add local session storage as an asset: Tampering and Information disclosure threats, with `path::symbol` citations (where the DB lives and who can read/write it). Add an open risk ("proposed DT") if nothing protects it.
+- [x] 8.2 Shell: not necessarily a login shell; it uses the configured shell or `bash`/`sh` with `-c`. Fix the wording and cite the symbol.
+- [x] 8.3 Security inspector: on a safe call it normally emits no `InspectionResult` (not `Allow`). Fix §3.1.
+- [x] 8.4 Repetition with cap `None` is a no-op (no log, no state change from `inspect`). Fix the wording.
+- [x] 8.5 Recipes as prompt parts: cite `ops_recipe.rs::prompt_parts` (verify); replace the `ops_subagent.rs` citation without symbol.
+- [x] 8.6 Re-run the self-check of 3.1 against every scenario, including that each code citation supports its statement.
