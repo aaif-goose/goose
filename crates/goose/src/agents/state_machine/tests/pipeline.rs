@@ -282,13 +282,18 @@ impl TestPipeline {
 
     pub(super) fn with_context_relevance(
         mut self,
-        decisions: Arc<dyn oi_kit_providers::decision::DecisionProvider>,
+        decisions: Arc<dyn oi_kit_provider_types::decision::DecisionProvider>,
     ) -> Self {
         assert!(
             !self.services.initialized(),
             "configure the pipeline before using it"
         );
-        self.turn_settings.context_relevance = Some(decisions);
+        self.turn_settings.context_relevance =
+            Some(crate::agents::services::ConfiguredDecisionModel {
+                provider: decisions,
+                name: "test-model".into(),
+                timeout: std::time::Duration::from_secs(6),
+            });
         self
     }
 

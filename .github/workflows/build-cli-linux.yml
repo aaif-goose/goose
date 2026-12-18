@@ -56,14 +56,6 @@ jobs:
             target-suffix: unknown-linux-musl
             build-on: ubuntu-22.04-arm
             variant: musl
-          - architecture: x86_64
-            target-suffix: unknown-linux-gnu
-            build-on: ubuntu-24.04
-            variant: vulkan
-          - architecture: aarch64
-            target-suffix: unknown-linux-gnu
-            build-on: ubuntu-24.04-arm
-            variant: vulkan
 
     steps:
       - name: Checkout code
@@ -89,13 +81,6 @@ jobs:
             libdbus-1-dev \
             libxcb1-dev
 
-          if [ "${{ matrix.variant }}" = "vulkan" ]; then
-            sudo apt-get install -y \
-              libvulkan-dev \
-              libvulkan1 \
-              glslc
-          fi
-
           if [ "${{ matrix.variant }}" = "musl" ]; then
             sudo apt-get install -y musl-tools
           fi
@@ -105,7 +90,6 @@ jobs:
         run: |
           # perl-core provides FindBin, File::Compare, etc. that openssl-sys's
           # vendored openssl build needs; in AlmaLinux 8 these aren't standalone packages.
-          # clang provides libclang.so for bindgen (used by llama-cpp-sys-2).
           # Defensive: avoid actions/checkout falling back to a tarball download if base image changes.
           dnf install -y --setopt=install_weak_deps=False \
             openssl-devel \
@@ -135,17 +119,12 @@ jobs:
           echo "Rust toolchain info:"
           rustup show
 
-          FEATURE_ARGS=()
-          if [ "${{ matrix.variant }}" = "vulkan" ]; then
-            FEATURE_ARGS=(--features vulkan)
-          fi
-
           if [ "${{ matrix.variant }}" = "musl" ]; then
             cargo build --release --target ${TARGET} -p goose-cli --bin goose \
               --no-default-features \
               --features portable-default
           else
-            cargo build --release --target ${TARGET} -p goose-cli --bin goose "${FEATURE_ARGS[@]}"
+            cargo build --release --target ${TARGET} -p goose-cli --bin goose
           fi
 
       - name: Build CLI (manylinux container)
@@ -176,10 +155,6 @@ jobs:
             source ./bin/activate-hermit
           fi
           export TARGET="${{ matrix.architecture }}-${{ matrix.target-suffix }}"
-          export VARIANT_SUFFIX=""
-          if [ "${{ matrix.variant }}" = "vulkan" ]; then
-            VARIANT_SUFFIX="-vulkan"
-          fi
 
           # Create a directory for the package contents
           mkdir -p "target/${TARGET}/release/goose-package"
@@ -188,15 +163,15 @@ jobs:
           cp "target/${TARGET}/release/goose" "target/${TARGET}/release/goose-package/"
 
           cd "target/${TARGET}/release"
-          tar -cjf "goose-${TARGET}${VARIANT_SUFFIX}.tar.bz2" -C goose-package .
-          tar -czf "goose-${TARGET}${VARIANT_SUFFIX}.tar.gz" -C goose-package .
-          echo "ARTIFACT_BZ2=target/${TARGET}/release/goose-${TARGET}${VARIANT_SUFFIX}.tar.bz2" >> $GITHUB_ENV
-          echo "ARTIFACT_GZ=target/${TARGET}/release/goose-${TARGET}${VARIANT_SUFFIX}.tar.gz" >> $GITHUB_ENV
+          tar -cjf "goose-${TARGET}.tar.bz2" -C goose-package .
+          tar -czf "goose-${TARGET}.tar.gz" -C goose-package .
+          echo "ARTIFACT_BZ2=target/${TARGET}/release/goose-${TARGET}.tar.bz2" >> $GITHUB_ENV
+          echo "ARTIFACT_GZ=target/${TARGET}/release/goose-${TARGET}.tar.gz" >> $GITHUB_ENV
 
       - name: Upload CLI artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: goose-${{ matrix.architecture }}-${{ matrix.target-suffix }}${{ matrix.variant != 'standard' && matrix.variant != 'musl' && format('-{0}', matrix.variant) || '' }}
+          name: goose-${{ matrix.architecture }}-${{ matrix.target-suffix }}
           path: |
             ${{ env.ARTIFACT_BZ2 }}
             ${{ env.ARTIFACT_GZ }}
@@ -205,17 +180,16 @@ jobs:
         if: ${{ inputs.package_desktop && matrix.target-suffix == 'unknown-linux-gnu' }}
         env:
           TARGET: ${{ matrix.architecture }}-${{ matrix.target-suffix }}
-          VARIANT_SUFFIX: ${{ matrix.variant == 'vulkan' && '-vulkan' || '' }}
         run: |
           mkdir -p artifacts
-          cp "target/${TARGET}/release/goose" "artifacts/internal-goose-${TARGET}${VARIANT_SUFFIX}"
+          cp "target/${TARGET}/release/goose" "artifacts/internal-goose-${TARGET}"
 
       - name: Upload internal Goose binary
         if: ${{ inputs.package_desktop && matrix.target-suffix == 'unknown-linux-gnu' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: internal-goose-${{ matrix.architecture }}-${{ matrix.target-suffix }}${{ matrix.variant == 'vulkan' && '-vulkan' || '' }}
-          path: artifacts/internal-goose-${{ matrix.architecture }}-${{ matrix.target-suffix }}${{ matrix.variant == 'vulkan' && '-vulkan' || '' }}
+          name: internal-goose-${{ matrix.architecture }}-${{ matrix.target-suffix }}
+          path: artifacts/internal-goose-${{ matrix.architecture }}-${{ matrix.target-suffix }}
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -233,26 +207,12 @@ jobs:
             electron_arch: x64
             flatpak_arch: x86_64
             variant: standard
-            variant_suffix: ''
             build_on: ubuntu-22.04
           - target: aarch64-unknown-linux-gnu
             electron_arch: arm64
             flatpak_arch: aarch64
             variant: standard
-            variant_suffix: ''
             build_on: ubuntu-22.04-arm
-          - target: x86_64-unknown-linux-gnu
-            electron_arch: x64
-            flatpak_arch: x86_64
-            variant: vulkan
-            variant_suffix: '-vulkan'
-            build_on: ubuntu-24.04
-          - target: aarch64-unknown-linux-gnu
-            electron_arch: arm64
-            flatpak_arch: aarch64
-            variant: vulkan
-            variant_suffix: '-vulkan'
-            build_on: ubuntu-24.04-arm
 
     steps:
       - name: Checkout repository
@@ -292,8 +252,6 @@ jobs:
           df -h
 
       - name: Install system dependencies
-        env:
-          VARIANT: ${{ matrix.variant }}
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -314,15 +272,7 @@ jobs:
             flatpak-builder \
             elfutils
 
-          if [ "${VARIANT}" = "vulkan" ]; then
-            sudo apt-get install -y \
-              libasound2t64 \
-              libvulkan-dev \
-              libvulkan1 \
-              glslc
-          else
-            sudo apt-get install -y libasound2
-          fi
+          sudo apt-get install -y libasound2
 
       - name: Configure RPM packaging
         run: |
@@ -335,12 +285,12 @@ jobs:
       - name: Download internal Goose binary
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: internal-goose-${{ matrix.target }}${{ matrix.variant_suffix }}
+          name: internal-goose-${{ matrix.target }}
           path: backend
 
       - name: Prepare desktop backend
         env:
-          INTERNAL_BINARY: internal-goose-${{ matrix.target }}${{ matrix.variant_suffix }}
+          INTERNAL_BINARY: internal-goose-${{ matrix.target }}
         run: |
           mkdir -p ui/desktop/src/bin
           rm -f ui/desktop/src/bin/goose
@@ -368,23 +318,10 @@ jobs:
         env:
           ELECTRON_ARCH: ${{ matrix.electron_arch }}
           FLATPAK_ARCH: ${{ matrix.flatpak_arch }}
-          GOOSE_DESKTOP_LINUX_VARIANT: ${{ matrix.variant }}
         run: |
           source ./bin/activate-hermit
           cd ui/desktop
           pnpm run make --platform=linux --arch="${ELECTRON_ARCH}"
-
-          if [ "${GOOSE_DESKTOP_LINUX_VARIANT}" = "vulkan" ]; then
-            for package in \
-              "out/make/deb/${ELECTRON_ARCH}/"*.deb \
-              "out/make/rpm/${ELECTRON_ARCH}/"*.rpm \
-              "out/make/flatpak/${FLATPAK_ARCH}/"*.flatpak; do
-              [ -e "${package}" ] || continue
-              extension="${package##*.}"
-              base="${package%.*}"
-              mv "${package}" "${base}-vulkan.${extension}"
-            done
-          fi
 
           for package in "out/make/rpm/${ELECTRON_ARCH}/"*.rpm; do
             package_contents="$(rpm -qlp "${package}")"
@@ -399,20 +336,20 @@ jobs:
       - name: Upload .deb package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: Goose-linux-${{ matrix.electron_arch }}${{ matrix.variant_suffix }}-deb
-          path: ui/desktop/out/make/deb/${{ matrix.electron_arch }}/*${{ matrix.variant_suffix }}.deb
+          name: Goose-linux-${{ matrix.electron_arch }}-deb
+          path: ui/desktop/out/make/deb/${{ matrix.electron_arch }}/*.deb
           if-no-files-found: error
 
       - name: Upload .rpm package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: Goose-linux-${{ matrix.electron_arch }}${{ matrix.variant_suffix }}-rpm
-          path: ui/desktop/out/make/rpm/${{ matrix.electron_arch }}/*${{ matrix.variant_suffix }}.rpm
+          name: Goose-linux-${{ matrix.electron_arch }}-rpm
+          path: ui/desktop/out/make/rpm/${{ matrix.electron_arch }}/*.rpm
           if-no-files-found: error
 
       - name: Upload .flatpak package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: Goose-linux-${{ matrix.electron_arch }}${{ matrix.variant_suffix }}-flatpak
-          path: ui/desktop/out/make/flatpak/${{ matrix.flatpak_arch }}/*${{ matrix.variant_suffix }}.flatpak
+          name: Goose-linux-${{ matrix.electron_arch }}-flatpak
+          path: ui/desktop/out/make/flatpak/${{ matrix.flatpak_arch }}/*.flatpak
           if-no-files-found: error

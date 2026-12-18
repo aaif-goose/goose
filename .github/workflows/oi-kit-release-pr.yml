@@ -9,7 +9,6 @@ on:
       - "crates/oi-kit-provider-types/**"
       - "crates/goose-acp-types/**"
       - "crates/oi-kit-download-manager/**"
-      - "crates/oi-kit-local-inference/**"
       - "crates/oi-kit-providers/**"
       - "crates/oi-kit-context-management/**"
       - "crates/oi-kit-agent/**"

@@ -1,9 +1,9 @@
 use crate::api_client::ApiClient;
-use crate::decision::{DecisionProvider, DecisionRequest, DecisionResponse};
 use crate::errors::ProviderError;
 use crate::http_status::read_json_response;
 use crate::openai_compatible::handle_status;
 use async_trait::async_trait;
+use oi_kit_provider_types::decision::{DecisionProvider, DecisionRequest, DecisionResponse};
 
 pub const TYPESAFE_DEFAULT_HOST: &str = "https://api.typesafe.ai";
 pub const TYPESAFE_DEFAULT_MODEL: &str = "jev-latest";
@@ -41,7 +41,7 @@ impl DecisionProvider for TypeSafeProvider {
 mod tests {
     use super::*;
     use crate::api_client::AuthMethod;
-    use crate::decision::{DecisionAnswer, DecisionQuestion};
+    use oi_kit_provider_types::decision::{DecisionAnswer, DecisionQuestion};
     use serde_json::json;
     use std::collections::HashMap;
     use wiremock::matchers::{body_json, method, path};

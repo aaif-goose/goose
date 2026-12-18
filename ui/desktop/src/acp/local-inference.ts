@@ -15,7 +15,6 @@ export type HfModelInfo = LocalInferenceHfModelInfoDto;
 export type HfModelVariant = LocalInferenceHfModelVariantDto;
 export type ModelSettings = LocalInferenceModelSettingsDto;
 export type SamplingConfig = NonNullable<LocalInferenceModelSettingsDto['sampling']>;
-export type ToolCallingMode = NonNullable<LocalInferenceModelSettingsDto['toolCalling']>;
 export type ChatTemplate = NonNullable<LocalInferenceModelSettingsDto['chatTemplate']>;
 
 export type RepoVariantsResponse = {
@@ -95,10 +94,4 @@ export async function getRepoFiles(repoId: string): Promise<RepoVariantsResponse
     downloadedQuants: response.downloadedQuants,
     downloadedVariants: response.downloadedVariants,
   };
-}
-
-export async function listBuiltinChatTemplates(): Promise<string[]> {
-  const client = await getAcpClient();
-  const response = await client.goose.localInferenceChatTemplatesBuiltinList_unstable({});
-  return response.templates;
 }

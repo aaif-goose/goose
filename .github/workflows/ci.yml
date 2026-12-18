@@ -111,6 +111,14 @@ jobs:
           sudo apt update -y
           sudo apt install -y libdbus-1-dev libxcb1-dev
 
+      - name: Check local inference provider dependencies
+        run: |
+          deps=$(cargo tree --locked -e normal,build --prefix none -p oi-kit-providers --features local-inference-hf-hub)
+          if grep -E '^(goose(-[^ ]+)?|agent-client-protocol(-[^ ]+)?) ' <<< "$deps"; then
+            echo "Unexpected Goose or ACP dependency in oi-kit-providers"
+            exit 1
+          fi
+
       - name: Build and Test
         run: |
           export CARGO_INCREMENTAL=0

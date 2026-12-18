@@ -14,7 +14,6 @@ use crate::base::{ConfigKey, MessageStream, Provider, ProviderMetadata};
 use crate::cache_semantics::{apply_chat_payload_breakpoints, CacheSemantics};
 use crate::canonical::{maybe_get_canonical_model_with_variant_fallback, strip_openrouter_variant};
 use crate::conversation::message::Message;
-use crate::decision::{DecisionProvider, DecisionRequest, DecisionResponse};
 use crate::errors::ProviderError;
 use crate::formats::openai::create_request;
 use crate::http_status::read_json_response;
@@ -23,6 +22,7 @@ use crate::openai_compatible::{handle_status, stream_openai_compat};
 use crate::openrouter_format;
 use crate::request_log::{start_log, LoggerHandleExt};
 use crate::retry::ProviderRetry;
+use oi_kit_provider_types::decision::{DecisionProvider, DecisionRequest, DecisionResponse};
 use rmcp::model::Tool;
 
 pub const OPENROUTER_PROVIDER_NAME: &str = "openrouter";
