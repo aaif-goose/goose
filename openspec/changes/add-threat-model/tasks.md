@@ -43,3 +43,11 @@ Edit only `docs/threat-model.md`. Verify in code before writing.
 - [x] 6.1 Where `tool_call_labels.rs` is cited without a symbol (§2 boundary 4, §5), add the symbol that names `developer__shell`.
 - [x] 6.2 Mark as "(inferred)" or cite: §4 boundary 4-E (shell runs with the user's privileges), §4 boundary 6-S (malicious edit of `adversary.md`).
 - [x] 6.3 §5: rename "default session config" to "architect's current config (2026-12-18)" and list the enabled extensions as given in design.md Context (source: architect's goose config, read 2026-12-18). For `github` and web tools, cite the code that defines their capabilities or mark "(inferred)"; keep the verdict if `developer__shell` alone supports it.
+
+## 7. Fix round 4 (Kimi round 4)
+
+Edit only `docs/threat-model.md`. Verify in code before writing.
+
+- [x] 7.1 §5 must cover the spec's "default session configuration": first the goose defaults (which built-in extensions are enabled out of the box; cite where the defaults are defined, or mark "(inferred)"), then the architect's current config (2026-12-18) as a second table. Give a yes/no verdict for each.
+- [x] 7.2 Add `path::symbol` or "(inferred)" to the facts in §4 boundary 1-I and 2-I (prompt and tool results sent to the provider) and boundary 4-I (reading secrets from disk).
+- [x] 7.3 Re-run the self-check (3.1) honestly; leave 3.2 and 3.3 unticked (they belong to the evaluator and the architect).

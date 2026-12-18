@@ -181,7 +181,10 @@ tool-call arguments.
   `crates/oi-kit-provider-types/src/conversation.rs::Conversation` is a `Vec<Message>`).
 - **R (Repudiation)** — the audit inspector records request hashes, not outcomes
   (`crates/goose/src/security/audit_inspector.rs::AuditInspector::inspect`; see DT-11).
-- **I (Information disclosure)** — prompt and results are sent to the model provider. Maps to
+- **I (Information disclosure)** — prompt and results are sent to the model provider
+  (`crates/goose/src/agents/reply_parts.rs::stream_response_from_provider` calls
+  `provider.stream(..., messages_for_provider.messages(), ...)` with the conversation, reached via
+  `crates/goose/src/agents/state_machine/ops_llm.rs::GooseInferenceProvider::stream`). Maps to
   **ASI03 Identity and Privilege Abuse** **(inferred)**.
 - **D (Denial of service)** — none specific to this boundary.
 - **E (Elevation of privilege)** — prompt injection steering the model to use the `shell`
@@ -203,8 +206,11 @@ call.
   model's assistant text and not the resulting decision/result
   (`crates/goose/src/security/audit_inspector.rs::AuditInspector::inspect`; see DT-11).
 - **I (Information disclosure)** — all conversation content (including tool results and user
-  prompt) leaves the process to a third-party provider. Maps to **ASI03 Identity and Privilege
-  Abuse** **(inferred)**.
+  prompt) leaves the process to a third-party provider
+  (`crates/goose/src/agents/reply_parts.rs::stream_response_from_provider` →
+  `provider.stream(..., messages_for_provider.messages(), ...)`,
+  reached via `crates/goose/src/agents/state_machine/ops_llm.rs::GooseInferenceProvider::stream`).
+  Maps to **ASI03 Identity and Privilege Abuse** **(inferred)**.
 - **D (Denial of service)** — provider outage or rate limits; no inspector mitigates this.
   Maps to **ASI08 Cascading Failures** **(inferred)**.
 - **E (Elevation of privilege)** — a compromised or malicious model produces dangerous tool
@@ -243,7 +249,12 @@ The model's tool request arguments are the primary carrier of untrusted content.
   Unexpected Code Execution** **(inferred)**.
 - **R (Repudiation)** — shell edits are not attributed beyond the request hash (see DT-11).
 - **I (Information disclosure)** — `developer__shell` can read local secrets (`.ssh`, env vars,
-  credentials). Maps to **ASI03 Identity and Privilege Abuse** **(inferred)**.
+  credentials): `build_shell_command` spawns the shell as a plain subprocess with no sandbox or
+  privilege drop, so it runs as the process user and inherits the process environment
+  (`crates/goose/src/agents/platform_extensions/developer/shell.rs::build_shell_command` →
+  `crates/goose/src/agents/platform_extensions/developer/shell.rs::unix_shell`, spawned in
+  `crates/goose/src/agents/platform_extensions/developer/shell.rs::run_command`). Maps to **ASI03
+  Identity and Privilege Abuse** **(inferred)**.
 - **D (Denial of service)** — destructive commands (`rm -rf`, edits outside the working
   directory, etc.). `permission` is the baseline gate
   (`crates/goose/src/permission/permission_inspector.rs::PermissionInspector::inspect`),
@@ -307,26 +318,74 @@ never denies in the default configuration — it is effectively log/state-only.
 
 ---
 
-## 5. Lethal trifecta check (architect's current config (2026-12-18))
+## 5. Lethal trifecta check
 
 Simon Willison's "lethal trifecta" (2025-06) holds that an agent is most dangerous when the
 same deployment has **private-data access**, **exposure to untrusted content**, and **external
-communication**. Check for the architect's current config (read 2026-12-18), which enables the
-`developer` shell, `github` (the archived `@modelcontextprotocol/server-github` package, DT-20),
-`oreilly`, `summon`, `skills`, `apps`, `extensionmanager`, `todo`, `analyze` and `tom`; there is
-no email extension yet (source: architect's goose config, read 2026-12-18; design.md "Context").
+communication**. This section checks two configurations and gives a per-leg yes/no verdict for
+each: the **goose defaults** (what is enabled out of the box) and the **architect's current
+config** (2026-12-18).
 
-| Leg | Enabled by | Citation |
+### 5.1 Goose defaults (out of the box)
+
+Which built-in extensions are enabled out of the box is decided by the `default_enabled` field of
+each platform-extension definition in
+`crates/goose/src/agents/platform_extensions/mod.rs::PLATFORM_EXTENSIONS`, applied by
+`crates/goose/src/config/migrations.rs::migrate_platform_extensions` (injects an extension with
+`def.default_enabled` when no user entry exists), which runs on every read via
+`crates/goose/src/config/base.rs::Config::load` →
+`crates/goose/src/config/migrations.rs::run_read_migrations`. `developer` is additionally the
+constant `crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION` = `"developer"`, and
+`crates/goose/src/config/extensions.rs::tests::test_default_on_extension_enabled_when_config_empty`
+asserts `developer` is enabled when the config is empty.
+
+| Extension | `default_enabled` | Citation |
 |---|---|---|
-| Private-data access | `developer` extension (enabled) with `developer__shell` | `crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION` = `"developer"`; `developer__shell` named in `crates/goose/src/tool_call_labels.rs::tests::tool_request` |
-| Exposure to untrusted content | user prompt + tool results (web/fetch, files, MCP output) that re-enter the conversation uninspected | §3 table; `crates/goose/src/agents/state_machine/tool_approval.rs::GooseToolApproval::check` |
-| External communication | `developer__shell` (`curl`/`git`), `github` extension, web tools | `crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect` (detects, does not block); web-tool names defined by `crates/goose/src/security/egress_inspector.rs::is_web_tool`; `github` capability **(inferred)** (archived `@modelcontextprotocol/server-github`, DT-20) |
+| `developer` | true | `PLATFORM_EXTENSIONS` (`developer::EXTENSION_NAME` entry) |
+| `extensionmanager` | true | `PLATFORM_EXTENSIONS` (`ext_manager::EXTENSION_NAME` entry) |
+| `summon` | true | `PLATFORM_EXTENSIONS` (`summon::EXTENSION_NAME` entry) |
+| `tom` | true | `PLATFORM_EXTENSIONS` (`tom::EXTENSION_NAME` entry) |
+| `analyze` | true (feature `tree-sitter`) | `PLATFORM_EXTENSIONS` (`analyze::EXTENSION_NAME` entry, `#[cfg(feature = "tree-sitter")]`) |
+| `apps` | true (feature `platform-apps`) | `PLATFORM_EXTENSIONS` (`apps::EXTENSION_NAME` entry, `#[cfg(feature = "platform-apps")]`) |
+| `scheduler` | true (feature `scheduler`, hidden) | `PLATFORM_EXTENSIONS` (`scheduler::EXTENSION_NAME` entry, `#[cfg(feature = "scheduler")]`) |
+| `todo` | false | `PLATFORM_EXTENSIONS` (`todo::EXTENSION_NAME` entry) |
+| `summarize` | false | `PLATFORM_EXTENSIONS` (`summarize::EXTENSION_NAME` entry) |
+| `chatrecall` | false (feature `chat-recall`) | `PLATFORM_EXTENSIONS` (`chatrecall::EXTENSION_NAME` entry, `#[cfg(feature = "chat-recall")]`) |
+| `code_execution` | false (feature `code-mode`) | `PLATFORM_EXTENSIONS` (`code_execution::EXTENSION_NAME` entry, `#[cfg(feature = "code-mode")]`) |
 
-**Verdict: YES.** In the architect's current config all three legs coexist: the enabled
-`developer` extension grants a shell that reads local secrets and makes outbound network
-requests, and the conversation continuously ingests untrusted tool results without any
-result-level inspection. The verdict rests on `developer__shell` alone, so it holds regardless
-of `github` or web tools.
+Separate from the above, the builtin MCP servers
+(`crates/goose-mcp/src/lib.rs::BUILTIN_EXTENSIONS` — `autovisualiser`, `computercontroller`,
+`memory`, `tutorial`, each behind its own cargo feature) register only spawn functions and have no
+`default_enabled`; they are not enabled unless a config entry enables them.
+
+Trifecta legs for the defaults:
+
+| Leg | Enabled by | Citation | Verdict |
+|---|---|---|---|
+| Private-data access | `developer` enabled by default; `developer__shell` spawns the user's shell | `crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION`; `crates/goose/src/agents/platform_extensions/developer/shell.rs::build_shell_command` | Yes |
+| Exposure to untrusted content | user prompt + tool results re-enter the conversation uninspected (independent of extension config) | §3 table; `crates/goose/src/agents/state_machine/tool_approval.rs::GooseToolApproval::check` | Yes |
+| External communication | `developer__shell` can `curl`/`git` out; `egress` logs but does not block | `crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect` | Yes |
+
+**Verdict (defaults): YES.** The `developer` extension is enabled out of the box, so all three
+legs coexist with no user configuration required.
+
+### 5.2 Architect's current config (2026-12-18)
+
+The architect's current config (read 2026-12-18) enables the `developer` shell, `github` (the
+archived `@modelcontextprotocol/server-github` package, DT-20), `oreilly`, `summon`, `skills`,
+`apps`, `extensionmanager`, `todo`, `analyze` and `tom`; there is no email extension yet (source:
+architect's goose config, read 2026-12-18; design.md "Context").
+
+| Leg | Enabled by | Citation | Verdict |
+|---|---|---|---|
+| Private-data access | `developer` extension (enabled) with `developer__shell` | `crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION` = `"developer"`; `developer__shell` named in `crates/goose/src/tool_call_labels.rs::tests::tool_request` | Yes |
+| Exposure to untrusted content | user prompt + tool results (web/fetch, files, MCP output) that re-enter the conversation uninspected | §3 table; `crates/goose/src/agents/state_machine/tool_approval.rs::GooseToolApproval::check` | Yes |
+| External communication | `developer__shell` (`curl`/`git`), `github` extension, web tools | `crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect` (detects, does not block); web-tool names defined by `crates/goose/src/security/egress_inspector.rs::is_web_tool`; `github` capability **(inferred)** (archived `@modelcontextprotocol/server-github`, DT-20) | Yes |
+
+**Verdict (architect's config): YES.** All three legs coexist: the enabled `developer` extension
+grants a shell that reads local secrets and makes outbound network requests, and the conversation
+continuously ingests untrusted tool results without any result-level inspection. The verdict rests
+on `developer__shell` alone, so it holds regardless of `github` or web tools.
 
 ---
 
