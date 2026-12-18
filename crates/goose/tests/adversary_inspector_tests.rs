@@ -6,7 +6,7 @@ use goose::providers::base::{stream_from_single_message, MessageStream, Provider
 use goose::security::adversary_inspector::AdversaryInspector;
 use goose::session::session_manager::SessionType;
 use goose::session::SessionManager;
-use goose::tool_inspection::{InspectionAction, ToolInspector};
+use goose::tool_inspection::{InspectionAction, InspectionResult, ToolInspector};
 use oi_kit_providers::conversation::token_usage::{ProviderUsage, Usage};
 use oi_kit_providers::errors::ProviderError;
 use oi_kit_providers::model::ModelConfig;
@@ -224,17 +224,17 @@ impl Provider for RecordingReviewer {
     }
 }
 
-async fn review_shell_call(adversary_md: &str) -> (InspectionAction, Vec<String>) {
+async fn review_shell_call(adversary_md: &str) -> (InspectionResult, Vec<String>) {
     review_shell_call_with_session_provider(REVIEWER, adversary_md).await
 }
 
 /// Reviews one `shell` call in a session whose provider is a [`RecordingReviewer`] named
-/// `session_provider`, with model `session-model`; returns the inspection action and the
+/// `session_provider`, with model `session-model`; returns the inspection result and the
 /// models the reviewer was called with.
 async fn review_shell_call_with_session_provider(
     session_provider: &'static str,
     adversary_md: &str,
-) -> (InspectionAction, Vec<String>) {
+) -> (InspectionResult, Vec<String>) {
     let tmp = tempfile::tempdir().unwrap();
     write_adversary_md(tmp.path(), adversary_md);
 
@@ -287,71 +287,86 @@ async fn review_shell_call_with_session_provider(
 
     assert_eq!(results.len(), 1);
     let models = models.lock().unwrap().clone();
-    (results.remove(0).action, models)
+    (results.remove(0), models)
 }
 
 #[tokio::test]
 async fn test_adversary_reviews_with_session_model_by_default() {
-    let (action, models) = review_shell_call("tools: shell\n---\nBLOCK bad stuff").await;
+    let (result, models) = review_shell_call("tools: shell\n---\nBLOCK bad stuff").await;
 
-    assert_eq!(action, InspectionAction::Allow);
+    assert_eq!(result.action, InspectionAction::Allow);
     assert_eq!(models, vec!["session-model"]);
 }
 
 #[tokio::test]
 async fn test_adversary_reviews_with_model_from_adversary_md() {
-    let (action, models) = review_shell_call("model: review-model\n---\nBLOCK bad stuff").await;
+    let (result, models) = review_shell_call("model: review-model\n---\nBLOCK bad stuff").await;
 
-    assert_eq!(action, InspectionAction::Allow);
+    assert_eq!(result.action, InspectionAction::Allow);
     assert_eq!(models, vec!["review-model"]);
 }
 
 #[tokio::test]
-async fn test_adversary_asks_for_approval_when_provider_cannot_be_created() {
-    let (action, models) =
+async fn test_adversary_denies_when_provider_cannot_be_created() {
+    let (result, models) =
         review_shell_call("provider: no-such-provider\n---\nBLOCK bad stuff").await;
 
-    let InspectionAction::RequireApproval(Some(prompt)) = action else {
-        panic!("expected an approval prompt, got {action:?}");
-    };
+    assert_eq!(result.action, InspectionAction::Deny);
     assert!(
-        prompt.contains("`provider: no-such-provider` in adversary.md"),
-        "{prompt}"
+        result
+            .reason
+            .contains("`provider: no-such-provider` in adversary.md"),
+        "{}",
+        result.reason
     );
-    assert!(prompt.contains("Unknown provider"), "{prompt}");
+    assert!(
+        result.reason.contains("Unknown provider"),
+        "{}",
+        result.reason
+    );
     assert!(models.is_empty());
 }
 
 #[tokio::test]
-async fn test_adversary_asks_for_approval_when_provider_is_session_bound() {
-    let (action, models) = review_shell_call("provider: codex-acp\n---\nBLOCK bad stuff").await;
+async fn test_adversary_denies_when_provider_is_session_bound() {
+    let (result, models) = review_shell_call("provider: codex-acp\n---\nBLOCK bad stuff").await;
 
-    let InspectionAction::RequireApproval(Some(prompt)) = action else {
-        panic!("expected an approval prompt, got {action:?}");
-    };
+    assert_eq!(result.action, InspectionAction::Deny);
     assert!(
-        prompt.contains("`provider: codex-acp` in adversary.md"),
-        "{prompt}"
+        result
+            .reason
+            .contains("`provider: codex-acp` in adversary.md"),
+        "{}",
+        result.reason
     );
-    assert!(prompt.contains("own agent session"), "{prompt}");
+    assert!(
+        result.reason.contains("own agent session"),
+        "{}",
+        result.reason
+    );
     assert!(models.is_empty());
 }
 
 #[tokio::test]
-async fn test_adversary_asks_for_approval_when_model_is_set_for_a_session_bound_session() {
-    let (action, models) = review_shell_call_with_session_provider(
+async fn test_adversary_denies_when_model_is_set_for_a_session_bound_session() {
+    let (result, models) = review_shell_call_with_session_provider(
         "codex-acp",
         "model: review-model\n---\nBLOCK bad stuff",
     )
     .await;
 
-    let InspectionAction::RequireApproval(Some(prompt)) = action else {
-        panic!("expected an approval prompt, got {action:?}");
-    };
+    assert_eq!(result.action, InspectionAction::Deny);
     assert!(
-        prompt.contains("`model: review-model` in adversary.md"),
-        "{prompt}"
+        result
+            .reason
+            .contains("`model: review-model` in adversary.md"),
+        "{}",
+        result.reason
     );
-    assert!(prompt.contains("add a `provider:` line"), "{prompt}");
+    assert!(
+        result.reason.contains("add a `provider:` line"),
+        "{}",
+        result.reason
+    );
     assert!(models.is_empty());
 }

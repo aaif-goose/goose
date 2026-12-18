@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::agents::provider_manager::{model_config_for, provider_name_for, ProviderManager};
 use crate::config::paths::Paths;
-use crate::config::GooseMode;
+use crate::config::{configured_model_for_provider, Config, GooseMode};
 use crate::conversation::message::{Message, MessageContent, ToolRequest};
 use crate::conversation::Conversation;
 use crate::model_config::model_config_from_user_config;
@@ -73,7 +73,7 @@ fn setting_error(key: &str, value: &str) -> impl Fn(anyhow::Error) -> ReviewerSe
 /// If the `tools:` line is omitted, only `shell` is reviewed by default.
 /// Without `provider:` and `model:`, the session's provider and model review the call.
 /// If the file is absent, this inspector is disabled.
-/// If `provider:` or `model:` can't be used, each reviewed call asks the user for approval.
+/// If `provider:` or `model:` can't be used, each reviewed call is denied.
 /// If the review fails for any other reason, the inspector fails open (allows the tool call).
 pub struct AdversaryInspector {
     providers: Arc<ProviderManager>,
@@ -320,15 +320,15 @@ impl AdversaryInspector {
                 Some(model) => model_config_from_user_config(provider_name, model)
                     .map_err(setting_error("model", model))?,
                 None => {
-                    let default_model = &entry.metadata().default_model;
-                    if default_model.is_empty() {
+                    let Some(model) =
+                        configured_model_for_provider(Config::global(), provider_name)
+                    else {
                         return Err(provider_error(anyhow::anyhow!(
-                            "the provider has no default model, add a `model:` line"
+                            "no model is configured for this provider, add a `model:` line"
                         ))
                         .into());
-                    }
-                    model_config_from_user_config(provider_name, default_model)
-                        .map_err(&provider_error)?
+                    };
+                    model_config_from_user_config(provider_name, &model).map_err(&provider_error)?
                 }
             };
             return Ok(Some((provider, model_config)));
@@ -558,7 +558,7 @@ impl ToolInspector for AdversaryInspector {
                 Err(e) if e.is::<ReviewerSettingError>() => {
                     tracing::warn!(
                         security.event_type = "adversary_detection",
-                        security.action = "ALERT",
+                        security.action = "BLOCK",
                         security.confidence = 0.0_f32,
                         security.explanation = %e,
                         tool.name = %tool_call_name,
@@ -567,10 +567,8 @@ impl ToolInspector for AdversaryInspector {
                     );
                     results.push(InspectionResult {
                         tool_request_id: request.id.clone(),
-                        action: InspectionAction::RequireApproval(Some(format!(
-                            "🛡️ Adversary review did not run: {e}"
-                        ))),
-                        reason: format!("Adversary settings error: {e}"),
+                        action: InspectionAction::Deny,
+                        reason: format!("🛡️ Adversary review did not run: {e}"),
                         confidence: 0.0,
                         inspector_name: self.name().to_string(),
                         finding_id: None,
