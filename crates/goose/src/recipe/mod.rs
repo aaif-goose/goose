@@ -40,6 +40,57 @@ pub fn strip_error_location(error_msg: &str) -> String {
         .to_string()
 }
 
+const MAX_DISPLAYED_SOURCE_LINE: usize = 240;
+
+fn truncate_source_line(line: &str) -> String {
+    if line.chars().count() > MAX_DISPLAYED_SOURCE_LINE {
+        let truncated: String = line.chars().take(MAX_DISPLAYED_SOURCE_LINE).collect();
+        format!("{truncated}…")
+    } else {
+        line.to_string()
+    }
+}
+
+/// Formats a YAML *syntax* error with the offending source line and a caret, e.g.:
+/// `invalid YAML at line 29, column 3: did not find expected key`
+fn format_yaml_syntax_error(content: &str, error: &serde_yaml::Error) -> String {
+    let message = strip_error_location(&error.to_string());
+    let Some(location) = error.location() else {
+        return format!("invalid YAML: {message}");
+    };
+    let line = location.line();
+    let column = location.column();
+    let lines: Vec<&str> = content.lines().collect();
+    let width = line.to_string().len();
+    let mut formatted = format!("invalid YAML at line {line}, column {column}: {message}");
+
+    if lines.is_empty() {
+        return formatted;
+    }
+    let error_index = line.saturating_sub(1).min(lines.len() - 1);
+    let first_index = error_index.saturating_sub(1);
+    let last_index = (error_index + 1).min(lines.len().saturating_sub(1));
+    for (index, source_line) in lines
+        .iter()
+        .enumerate()
+        .take(last_index + 1)
+        .skip(first_index)
+    {
+        let displayed_line = truncate_source_line(source_line);
+        let number = index + 1;
+        formatted.push_str(&format!("\n{number:>width$} | {displayed_line}"));
+        if index == error_index {
+            let caret_pad: String = source_line
+                .chars()
+                .take(column.saturating_sub(1))
+                .map(|c| if c == '\t' { '\t' } else { ' ' })
+                .collect();
+            formatted.push_str(&format!("\n{} | {caret_pad}^", " ".repeat(width)));
+        }
+    }
+    formatted
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Recipe {
     // Required fields
@@ -337,8 +388,12 @@ impl Recipe {
                         .map_err(|e| anyhow::anyhow!("{}", strip_error_location(&e.to_string())))?
                 }
             }
-            Err(_) => serde_yaml::from_str(content)
-                .map_err(|e| anyhow::anyhow!("{}", strip_error_location(&e.to_string())))?,
+            Err(error) => {
+                return Err(anyhow::anyhow!(
+                    "{}",
+                    format_yaml_syntax_error(content, &error)
+                ))
+            }
         };
 
         recipe.ensure_analyze_for_developer();
@@ -832,5 +887,29 @@ isGlobal: true"#;
             error_msg,
             "settings.temperature: invalid type: string \"not_a_number\", expected f32"
         );
+    }
+
+    #[test]
+    fn test_from_content_syntax_error_reports_line_and_source() {
+        let content = "version: 1.0.0\ntitle: Test\n\
+instructions: |\n  hello\n# column-0 comment ends the block scalar\n  orphaned line\n";
+        let result = Recipe::from_content(content);
+        assert!(result.is_err());
+
+        let error_msg = result.unwrap_err().to_string();
+        assert!(
+            error_msg.starts_with("invalid YAML at line"),
+            "expected line info in: {error_msg}"
+        );
+        assert!(error_msg.contains("orphaned line"));
+        assert!(error_msg.contains('^'));
+    }
+
+    #[test]
+    fn test_format_yaml_syntax_error_without_location() {
+        use serde::de::Error as _;
+
+        let err = format_yaml_syntax_error("content", &serde_yaml::Error::custom("broken"));
+        assert_eq!(err, "invalid YAML: broken");
     }
 }
