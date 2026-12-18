@@ -47,7 +47,7 @@ impl EditTools {
     ) -> CallToolResult {
         let destination = match pin_destination(&params.path, working_dir) {
             Ok(destination) => destination,
-            Err(error) => return error,
+            Err(message) => return CallToolResult::error(vec![visible_text(message)]),
         };
 
         match destination.write_now(&params.path, working_dir, params.content.as_bytes()) {
@@ -78,7 +78,7 @@ impl EditTools {
     ) -> CallToolResult {
         let destination = match pin_destination(&params.path, working_dir) {
             Ok(destination) => destination,
-            Err(error) => return error,
+            Err(message) => return CallToolResult::error(vec![visible_text(message)]),
         };
 
         let content = match fs::read_to_string(destination.path()) {
@@ -169,16 +169,10 @@ fn string_replace(content: &str, before: &str, after: &str) -> Result<String, St
     }
 }
 
-fn pin_destination(
-    path: &str,
-    working_dir: Option<&Path>,
-) -> Result<ApprovedWrite, CallToolResult> {
-    ApprovedWrite::capture(path, working_dir).map_err(|error| {
-        let message = match SandboxRefusal::in_io(&error) {
-            Some(refusal) => refusal.to_string(),
-            None => format!("Failed to write {path}: {error}"),
-        };
-        CallToolResult::error(vec![visible_text(message)])
+fn pin_destination(path: &str, working_dir: Option<&Path>) -> Result<ApprovedWrite, String> {
+    ApprovedWrite::capture(path, working_dir).map_err(|error| match SandboxRefusal::in_io(&error) {
+        Some(refusal) => refusal.to_string(),
+        None => format!("Failed to write {path}: {error}"),
     })
 }
 
