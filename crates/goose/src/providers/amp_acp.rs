@@ -77,7 +77,6 @@ impl ProviderDef for AmpAcpProvider {
             let provider_config = AcpProviderConfig {
                 command: resolved_command,
                 args: vec![],
-                env: vec![],
                 env_remove: vec![],
                 work_dir: working_dir,
                 mcp_servers: extension_configs_to_mcp_servers(&extensions),
@@ -85,7 +84,6 @@ impl ProviderDef for AmpAcpProvider {
                 session_config_options: vec![],
                 model_config_option_id: None,
                 mode_mapping,
-                notification_callback: None,
             };
 
             let metadata = Self::metadata();

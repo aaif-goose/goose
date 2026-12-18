@@ -84,7 +84,6 @@ impl CopilotAcpProvider {
             let provider_config = AcpProviderConfig {
                 command: resolved_command,
                 args,
-                env: vec![],
                 env_remove: vec![],
                 work_dir: working_dir,
                 mcp_servers: extension_configs_to_mcp_servers(&extensions),
@@ -92,7 +91,6 @@ impl CopilotAcpProvider {
                 session_config_options,
                 model_config_option_id: Some("model".to_string()),
                 mode_mapping,
-                notification_callback: None,
             };
 
             let metadata = Self::metadata();

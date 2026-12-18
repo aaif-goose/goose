@@ -4115,6 +4115,7 @@ dependencies = [
  "nanoid",
  "ntapi",
  "oauth2",
+ "oi-kit-acp",
  "oi-kit-agent",
  "oi-kit-context-management",
  "oi-kit-download-manager",
@@ -6612,6 +6613,25 @@ dependencies = [
  "objc2",
  "objc2-core-foundation",
  "objc2-security",
+]
+
+[[package]]
+name = "oi-kit-acp"
+version = "0.1.0-alpha.17"
+dependencies = [
+ "agent-client-protocol",
+ "anyhow",
+ "async-stream",
+ "chrono",
+ "futures",
+ "oi-kit-agent",
+ "oi-kit-provider-types",
+ "rmcp",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
