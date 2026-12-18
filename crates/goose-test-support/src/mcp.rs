@@ -56,10 +56,24 @@ pub struct ElicitArgs {
     pub echo_meta: bool,
 }
 
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AddArgs {
+    a: f64,
+    b: f64,
+}
+
+#[derive(Clone)]
+struct AddFixture {
+    result: CallToolResult,
+    calls: Arc<AtomicUsize>,
+}
+
 #[derive(Clone)]
 pub struct McpFixtureServer {
     instance_id: String,
     max_protocol_version: ProtocolVersion,
+    add: Option<AddFixture>,
     /// Set by `change_tools`; `late_tool` is only published afterwards.
     tools_changed: Arc<AtomicBool>,
     tool_router: rmcp::handler::server::router::tool::ToolRouter<Self>,
@@ -85,6 +99,7 @@ impl McpFixtureServer {
                 NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed)
             ),
             max_protocol_version,
+            add: None,
             tools_changed: Arc::new(AtomicBool::new(false)),
             tool_router: Self::tool_router(),
         }
@@ -93,6 +108,18 @@ impl McpFixtureServer {
     #[tool(description = "Get the code", annotations(read_only_hint = true))]
     fn get_code(&self) -> Result<CallToolResult, McpError> {
         Ok(CallToolResult::success(vec![ContentBlock::text(FAKE_CODE)]))
+    }
+
+    #[tool(description = "Add two numbers.", annotations(read_only_hint = true))]
+    fn add(&self, Parameters(args): Parameters<AddArgs>) -> Result<CallToolResult, McpError> {
+        let Some(add) = &self.add else {
+            return Err(McpError::invalid_params("add is disabled", None));
+        };
+        add.calls.fetch_add(1, Ordering::SeqCst);
+        if (args.a, args.b) != (42.0, 58.0) {
+            return Err(McpError::invalid_params("expected add(42, 58)", None));
+        }
+        Ok(add.result.clone())
     }
 
     #[tool(description = "Get an image")]
@@ -277,6 +304,7 @@ impl ServerHandler for McpFixtureServer {
                 .list_all()
                 .into_iter()
                 .filter(|tool| changed || tool.name != "late_tool")
+                .filter(|tool| self.add.is_some() || tool.name != "add")
                 .collect(),
         ))
     }
@@ -313,6 +341,7 @@ pub struct McpFixture {
     /// Stateless 2026 HTTP builds a fresh server per request, so this counts
     /// requests served, which is the observable a caller can reason about.
     requests: Arc<AtomicUsize>,
+    add: Option<AddFixture>,
     handle: JoinHandle<()>,
 }
 
@@ -328,7 +357,23 @@ impl McpFixture {
     }
 
     pub async fn with_max_protocol_version(max_protocol_version: ProtocolVersion) -> Self {
-        Self::serve(max_protocol_version, None).await
+        Self::serve(max_protocol_version, None, None).await
+    }
+
+    pub async fn with_add_result(result: CallToolResult) -> Self {
+        let add = AddFixture {
+            result,
+            calls: Arc::new(AtomicUsize::new(0)),
+        };
+        Self::serve(ProtocolVersion::V_2026_07_28, None, Some(add)).await
+    }
+
+    pub fn add_call_count(&self) -> usize {
+        self.add
+            .as_ref()
+            .expect("add is disabled")
+            .calls
+            .load(Ordering::SeqCst)
     }
 
     /// A fixture that answers 401 to any request without this header value.
@@ -336,6 +381,7 @@ impl McpFixture {
         Self::serve(
             ProtocolVersion::V_2026_07_28,
             Some((name, value.to_string())),
+            None,
         )
         .await
     }
@@ -343,15 +389,18 @@ impl McpFixture {
     async fn serve(
         max_protocol_version: ProtocolVersion,
         required_header: Option<(&'static str, String)>,
+        add: Option<AddFixture>,
     ) -> Self {
         let requests = Arc::new(AtomicUsize::new(0));
         let service_factory = {
             let requests = Arc::clone(&requests);
+            let add = add.clone();
             move || {
                 requests.fetch_add(1, Ordering::SeqCst);
-                Ok::<_, std::io::Error>(McpFixtureServer::with_max_protocol_version(
-                    max_protocol_version.clone(),
-                ))
+                let mut server =
+                    McpFixtureServer::with_max_protocol_version(max_protocol_version.clone());
+                server.add = add.clone();
+                Ok::<_, std::io::Error>(server)
             }
         };
 
@@ -391,6 +440,7 @@ impl McpFixture {
         Self {
             url,
             requests,
+            add,
             handle,
         }
     }
