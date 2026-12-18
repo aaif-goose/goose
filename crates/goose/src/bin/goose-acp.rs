@@ -33,5 +33,7 @@ async fn main() -> Result<()> {
     #[cfg(feature = "online-model-meta")]
     goose::model_catalog::initialize();
 
-    goose::acp::server::run(builtins, false).await
+    let result = goose::acp::server::run(builtins, false).await;
+    goose::subprocess::stop_extension_processes().await;
+    result
 }
