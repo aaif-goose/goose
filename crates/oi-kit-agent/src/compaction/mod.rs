@@ -14,7 +14,7 @@ use std::sync::Arc;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use oi_kit_context_management::{
-    summarize, summary_message, CompactionModel, EmptySummaryError, Templates, TokenEstimator,
+    summarize, summary_message, CompactionModel, Templates, TokenEstimator, UnusableSummaryError,
 };
 use oi_kit_provider_types::conversation::message::{
     Message, MessageContent, MessageErrorKind, MessageMetadata, SystemNotificationType,
@@ -354,8 +354,8 @@ impl CompactionOperation {
                 )
             }
             Err(error) => {
-                if let Some(empty) = error.downcast_ref::<EmptySummaryError>() {
-                    effects.push(E::record_usage(empty.usage.clone()));
+                if let Some(unusable) = error.downcast_ref::<UnusableSummaryError>() {
+                    effects.push(E::record_usage(unusable.usage.clone()));
                 }
                 if let Some(request_index) = request_index {
                     effects.extend(Self::abandon(messages, request_index)?);
