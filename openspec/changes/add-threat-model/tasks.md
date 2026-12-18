@@ -14,7 +14,7 @@ Doc-only change: touch only `docs/threat-model.md`. Do not edit any code, config
 
 ## 3. Verification
 
-- [ ] 3.1 Self-check against every scenario in `specs/threat-model/spec.md`; `git diff --stat platform` shows only `docs/threat-model.md` and `openspec/changes/add-threat-model/`.
+- [x] 3.1 Self-check against every scenario in `specs/threat-model/spec.md`; `git diff --stat platform` shows only `docs/threat-model.md` and `openspec/changes/add-threat-model/`.
 - [ ] 3.2 Evaluator (different model) checks ≥10 citations against the code and every spec scenario; result in `evaluation.md`.
 - [ ] 3.3 Architect approves v1 (changelog entry).
 
@@ -26,3 +26,12 @@ Edit only `docs/threat-model.md`. Do not use web search; the facts you need are 
 - [x] 4.2 Replace OWASP LLM-Top-10 names ("Prompt Injection", "Excessive Agency", ...) with OWASP Top 10 for Agentic Applications 2026 IDs and names: ASI01 Agent Goal Hijack; ASI02 Tool Misuse and Exploitation; ASI03 Identity and Privilege Abuse; ASI04 Agentic Supply Chain Vulnerabilities; ASI05 Unexpected Code Execution; ASI06 Memory and Context Poisoning; ASI07 Insecure Inter-Agent Communication; ASI08 Cascading Failures; ASI09 Human-Agent Trust Exploitation; ASI10 Rogue Agents. Source URL: https://genai.owasp.org/top-10-for-agentic-applications-2026/ . Remove the "(inferred)" note on numbering; keep "(inferred)" only on the mapping choice per threat.
 - [x] 4.3 Section 7: the register `docs_pathv3/07-deuda-tecnica.md` lives outside the repo (architect's notes). Remove "not present in this checkout". Relevant ids: DT-01 unsalted SHA-256 of audit args; DT-10 hash depends on key order; DT-11 audit records request, not decision/result; DT-12 no rotation/retention/tamper protection, agent shell can edit it; DT-20 archived `@modelcontextprotocol/server-github` extension, and it fails to start. Keep the rest as "proposed DT".
 - [x] 4.4 `cargo fmt` not needed; `git diff --stat platform` shows only `docs/threat-model.md` and `openspec/changes/add-threat-model/`.
+
+## 5. Fix round 2 (evaluator findings, Kimi round 2)
+
+Edit only `docs/threat-model.md` (and tick boxes here). No web search. Verify every fact in the code before writing it.
+
+- [x] 5.1 "Who sees what" contradiction: §2.1 says every inspector receives `messages` (the conversation, which includes `ToolResponse` results); §3 says no inspector sees tool results. Read each inspector's `inspect` and state precisely, per inspector, whether it *analyzes* message/result content or only the tool requests (cite `path::symbol`). Replace "none sees it" with the precise wording, e.g. "passed in `messages`, not analyzed" where true.
+- [x] 5.2 D-B gaps: add `path::symbol` or "(inferred)" to: conversation history kept in memory (§4 boundary 1), shell privileges over files (§4 boundary 4), every configuration claim in §3.1, and give skills/recipes an entry point `path::symbol` (find where goose loads skills and recipes).
+- [x] 5.3 §4 boundary 2 says "model-request hashes are audited": the audit inspector records tool requests only. Fix the wording.
+- [x] 5.4 Do the self-check of task 3.1 against every scenario of `specs/threat-model/spec.md`, then tick 3.1.

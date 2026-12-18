@@ -103,16 +103,22 @@ to `denied`, `RequireApproval` moves it to `needs_approval`, and `Allow` never o
 inspector's decision
 (`crates/goose/src/tool_inspection.rs::apply_inspection_results_to_permissions`).
 
-**Key structural fact:** inspectors see **tool requests** (the model's chosen tool and its
-arguments) and the conversation history passed as `messages`; they never receive the **results**
-of the tools being inspected. Tool results re-enter the conversation only after approval, as
-user-role messages carrying `ToolResponse` content — built with
-`Message::user().with_tool_response(...)`
+**Key structural fact:** every inspector is called with the same two inputs
+(`crates/goose/src/tool_inspection.rs::ToolInspector::inspect`): the pending **tool requests**
+(the model's chosen tool and its arguments) and the conversation history passed as `messages`.
+The `messages` slice can already contain earlier `ToolResponse` results, because tool results
+re-enter the conversation only after approval, as user-role messages carrying `ToolResponse`
+content — built with `Message::user().with_tool_response(...)`
 (`crates/oi-kit-provider-types/src/conversation/message.rs::Message::with_tool_response`) and
 `Message::user().add_tool_response_with_metadata(...)`
 (`crates/oi-kit-provider-types/src/conversation/message.rs::Message::add_tool_response_with_metadata`),
 e.g. in `crates/goose/src/agents/state_machine/ops_toolcalling.rs::ToolDeferralOperation::run`
 and `crates/goose/src/agents/state_machine/ops_subagent.rs`.
+
+Receiving `messages` is not the same as analyzing it: four inspectors bind it to `_messages`
+and never read it (`audit`, `egress`, `permission`, `repetition`), and the two that read it
+(`security`, `adversary`) extract only user-role `MessageContent::Text`, skipping `ToolResponse`
+content. No inspector reads tool-result content as a scan target — see §3 and §3.1.
 
 ---
 
@@ -125,23 +131,28 @@ inspector that records/detects without changing the decision.
 | Source of untrusted content | Entry point (`file::symbol`) | Inspectors that see it | Action they can take |
 |---|---|---|---|
 | User prompt (text) | `crates/goose/src/agents/services.rs::StateMachineServices::start_reply` (`session_manager.add_message`) | `security` (as context), `adversary` (extracts original task + recent user text messages) | `security`: `RequireApproval`/`Allow` on the *tool call*, never on the prompt itself; `adversary`: `Deny`/`Allow` on the *tool call* |
-| Tool results (shell / web / MCP output) | `crates/oi-kit-provider-types/src/conversation/message.rs::Message::with_tool_response` / `Message::add_tool_response_with_metadata` | **none** — no inspector receives `ToolResponse` content as a scan target | none (results re-enter the conversation uninspected) |
-| Web / fetched content | same as tool results (arrives as a tool result) | **none** | none |
-| MCP extension output | same as tool results (arrives as a tool result) | **none** | none |
-| Local files (read via `developer` shell / read tools) | same as tool results (file bytes arrive as a tool result) | **none** | none |
-| Skills and recipes (instruction text) | loaded as prompt/instruction parts, not tool calls (design D-A §3; **inferred** — not in the inspection path) | **none** of the tool inspectors | none |
-| Email (planned) | planned email MCP tool result | **none** (planned) | none (planned) |
+| Tool results (shell / web / MCP output) | `crates/oi-kit-provider-types/src/conversation/message.rs::Message::with_tool_response` / `Message::add_tool_response_with_metadata` | passed in `messages`, not analyzed — no inspector reads `ToolResponse` content (see §3.1) | none (results re-enter the conversation uninspected) |
+| Web / fetched content | same as tool results (arrives as a tool result) | passed in `messages`, not analyzed (see §3.1) | none |
+| MCP extension output | same as tool results (arrives as a tool result) | passed in `messages`, not analyzed (see §3.1) | none |
+| Local files (read via `developer` shell / read tools) | same as tool results (file bytes arrive as a tool result) | passed in `messages`, not analyzed (see §3.1) | none |
+| Skills and recipes (instruction text) | `crates/goose/src/skills/mod.rs::discover_skills` (reads `SKILL.md`); `crates/goose/src/recipe/build_recipe/mod.rs::build_recipe_from_template` (renders recipe instructions, attached at `crates/goose/src/session/session_manager.rs::Session.recipe`) | loaded as prompt/instruction parts, not tool calls; **none** of the tool inspectors | none |
+| Email (planned) | planned email MCP tool result | passed in `messages`, not analyzed (planned) | none (planned) |
 
 ### 3.1 Who sees what, per inspector
 
-| Inspector | Sees | Action capability | Default-enabled? |
+| Inspector | Sees (analyzes) | Action capability | Default-enabled? |
 |---|---|---|---|
-| `audit` | every tool request | records a SHA-256 hash of the arguments to `audit.jsonl`; `Deny` (fail-closed) if it cannot write; `RequireApproval` for tools named in `GOOSE_AUDIT_ASK` | yes (`AuditInspector::new()` always runs) |
-| `security` | tool requests + `messages` context | `RequireApproval` when a finding is malicious, else `Allow` | **no** (gated on `SECURITY_PROMPT_ENABLED`) |
-| `egress` | shell/web tool request text | detects network destinations, **log only** (always returns `Allow`) | yes |
-| `adversary` | tool requests + user text messages | LLM review: `Deny` (BLOCK) / `Allow` (ALLOW) / fail-open `Allow` on error | **no** (gated on `~/.config/goose/adversary.md`) |
-| `permission` | every tool request | `Allow` / `Deny` / `RequireApproval` from goose mode and user permissions (the baseline decision) | yes |
-| `repetition` | every tool request | `Deny` when a tool exceeds its repetition cap | yes, but registered with `None` cap, so it never denies in practice (see §4.6) |
+| `audit` | tool requests only; binds `messages` to `_messages`, never reads it (`crates/goose/src/security/audit_inspector.rs::AuditInspector::inspect`) | records a SHA-256 hash of each request's arguments to `audit.jsonl`; `Deny` (fail-closed) if it cannot write; `RequireApproval` for tools named in `GOOSE_AUDIT_ASK` (`crates/goose/src/security/audit_inspector.rs::AuditInspector::inspect`) | yes — `AuditInspector::new()` registered unconditionally (`crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager`) |
+| `security` | tool requests, plus `messages` only as user-role text context — `PromptInjectionScanner::extract_user_messages` keeps `effective_role == User` and `MessageContent::Text`, skipping `ToolResponse` (`crates/goose/src/security/scanner.rs::PromptInjectionScanner::extract_user_messages`) | `RequireApproval` when a finding is malicious, else `Allow` (`crates/goose/src/security/security_inspector.rs::SecurityInspector::inspect`) | **no** — `is_enabled` = `SECURITY_PROMPT_ENABLED`, default `false` (`crates/goose/src/security/mod.rs::SecurityManager::is_prompt_injection_detection_enabled`) |
+| `egress` | shell/web tool request text only; binds `messages` to `_messages` (`crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect`) | detects network destinations, **log only** (always returns `Allow`) (`crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect`) | yes — `EgressInspector::new()` registered unconditionally (`crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager`) |
+| `adversary` | tool requests, plus `messages` only as user-role `MessageContent::Text` (original task + last 4 user text messages); `ToolResponse` content is skipped (`crates/goose/src/security/adversary_inspector.rs::AdversaryInspector::extract_original_task` / `extract_recent_user_messages`) | LLM review: `Deny` (BLOCK) / `Allow` (ALLOW) / fail-open `Allow` on error (`crates/goose/src/security/adversary_inspector.rs::AdversaryInspector::inspect`) | **no** — `is_enabled` = `adversary.md` present (`crates/goose/src/security/adversary_inspector.rs::AdversaryInspector::get_config`) |
+| `permission` | every tool request only; binds `messages` to `_messages` (`crates/goose/src/permission/permission_inspector.rs::PermissionInspector::inspect`) | `Allow` / `Deny` / `RequireApproval` from goose mode and user permissions (the baseline decision) (`crates/goose/src/permission/permission_inspector.rs::PermissionInspector::inspect`) | yes — `PermissionInspector::new(...)` registered unconditionally (`crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager`) |
+| `repetition` | every tool request only; binds `messages` to `_messages` (`crates/goose/src/tool_monitor.rs::RepetitionInspector::inspect`) | `Deny` when a tool exceeds its repetition cap (`crates/goose/src/tool_monitor.rs::RepetitionInspector::check_tool_call`) | yes, but registered with `None` cap (`crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager` → `RepetitionInspector::new(None)`), so it never denies in practice (see §4.6) |
+
+**Summary of the "who sees what" resolution:** all six inspectors receive the `messages` slice
+via `ToolInspector::inspect`, but only `security` and `adversary` read it at all, and both read
+only user-role `MessageContent::Text`, skipping `ToolResponse`. The other four bind `messages`
+to `_messages` and analyze tool requests only. No inspector analyzes tool-result content.
 
 ---
 
@@ -163,7 +174,10 @@ tool-call arguments.
 
 - **S (Spoofing)** — none: the user is the authentic principal; no separate identity is
   asserted at this boundary.
-- **T (Tampering)** — none at rest: prompt and history live in process memory.
+- **T (Tampering)** — none at rest: prompt and history live in process memory as a
+  `Conversation` held on the session
+  (`crates/goose/src/session/session_manager.rs::Session.conversation`;
+  `crates/oi-kit-provider-types/src/conversation.rs::Conversation` is a `Vec<Message>`).
 - **R (Repudiation)** — the audit inspector records request hashes, not outcomes
   (`crates/goose/src/security/audit_inspector.rs::AuditInspector::inspect`; see DT-11).
 - **I (Information disclosure)** — prompt and results are sent to the model provider. Maps to
@@ -184,8 +198,9 @@ call.
   inspected here **(inferred)**.
 - **T (Tampering)** — same as spoofing: transport-level protection only, not inspected here
   **(inferred)**.
-- **R (Repudiation)** — model-request hashes are audited, but the resulting decision/result is
-  not (see DT-11).
+- **R (Repudiation)** — the audit inspector records hashes of **tool requests** only, not the
+  model's assistant text and not the resulting decision/result
+  (`crates/goose/src/security/audit_inspector.rs::AuditInspector::inspect`; see DT-11).
 - **I (Information disclosure)** — all conversation content (including tool results and user
   prompt) leaves the process to a third-party provider. Maps to **ASI03 Identity and Privilege
   Abuse** **(inferred)**.
@@ -220,8 +235,11 @@ The model's tool request arguments are the primary carrier of untrusted content.
 ### Boundary 4 — extensions ↔ local filesystem / shell
 
 - **S (Spoofing)** — none specific to this boundary.
-- **T (Tampering)** — the `developer__shell` can modify any file the user can, including
-  outside the working directory. Maps to **ASI05 Unexpected Code Execution** **(inferred)**.
+- **T (Tampering)** — the `developer__shell` spawns the user's shell as a subprocess
+  (`crates/goose/src/agents/platform_extensions/developer/shell.rs::run_command` →
+  `crates/goose/src/agents/platform_extensions/developer/shell.rs::build_shell_command`), so it
+  can modify any file the OS user can, including outside the working directory. Maps to **ASI05
+  Unexpected Code Execution** **(inferred)**.
 - **R (Repudiation)** — shell edits are not attributed beyond the request hash (see DT-11).
 - **I (Information disclosure)** — `developer__shell` can read local secrets (`.ssh`, env vars,
   credentials). Maps to **ASI03 Identity and Privilege Abuse** **(inferred)**.
