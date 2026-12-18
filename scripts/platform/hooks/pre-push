@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Repo-local pre-push for the platform fork. Blocks pushes to upstream and to
+# main, then delegates to the global governance hook (agents never push).
+set -euo pipefail
+
+remote_name="$1"
+remote_url="$2"
+refs="$(cat)"
+
+if [[ -n "${CLAUDECODE:-}" ]]; then
+  echo "ERROR: push reservado al operador humano (gobernanza)." >&2
+  exit 1
+fi
+
+remote_lc="$(tr '[:upper:]' '[:lower:]' <<< "$remote_url")"
+if [[ "$remote_lc" == *aaif-goose/goose* || "$remote_name" == "upstream" ]]; then
+  echo "ERROR: push a upstream bloqueado (solo lectura)." >&2
+  exit 1
+fi
+
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  [[ -z "${remote_ref:-}" ]] && continue
+  if [[ "$remote_ref" == "refs/heads/main" && "${ALLOW_MAIN_PUSH:-0}" != "1" ]]; then
+    echo "ERROR: push a main bloqueado. Si es intencional: ALLOW_MAIN_PUSH=1 git push ..." >&2
+    exit 1
+  fi
+done <<< "$refs"
+
+global_hooks="$(git config --global core.hooksPath || true)"
+global_hooks="${global_hooks/#\~/$HOME}"
+if [[ -n "$global_hooks" && -x "$global_hooks/pre-push" ]]; then
+  printf '%s\n' "$refs" | "$global_hooks/pre-push" "$@"
+fi

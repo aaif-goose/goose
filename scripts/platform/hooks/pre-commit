@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+global_hooks="$(git config --global core.hooksPath || true)"
+global_hooks="${global_hooks/#\~/$HOME}"
+if [[ -n "$global_hooks" && -x "$global_hooks/pre-commit" ]]; then
+  exec "$global_hooks/pre-commit" "$@"
+fi
