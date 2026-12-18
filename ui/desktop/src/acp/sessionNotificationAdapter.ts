@@ -33,6 +33,8 @@ export interface AcpSessionNotificationAdapter {
   applyElicitationRequest(request: AcpElicitationRequest): AcpChatStateChange[];
   applyElicitationStatus(elicitationId: string, status: ElicitationStatus): AcpChatStateChange[];
   getMessages(): Message[];
+  /** Ids of the steer messages whose text the server has started to stream. */
+  getStreamedSteerMessageIds(): Set<string>;
 }
 
 export function createAcpSessionNotificationAdapter(
@@ -66,6 +68,9 @@ export function createAcpSessionNotificationAdapter(
     },
     getMessages() {
       return state.messages.map(cloneMessage);
+    },
+    getStreamedSteerMessageIds() {
+      return new Set(state.localSteerTextByMessageId.keys());
     },
   };
 }

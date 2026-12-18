@@ -83,10 +83,6 @@ const DATABRICKS_V2_MODEL_SERVICES_CATALOG: ModelCatalog = ModelCatalog {
     label: "model services",
 };
 
-pub const DATABRICKS_V2_DEFAULT_MODEL: &str = "databricks-gpt-5-5";
-pub const DATABRICKS_V2_KNOWN_MODELS: &[&str] =
-    &["databricks-gpt-5-5", "databricks-claude-opus-4-7"];
-
 pub const DATABRICKS_V2_DOC_URL: &str = "https://docs.databricks.com/en/generative-ai/ai-gateway/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +91,8 @@ enum DatabricksV2Route {
     AnthropicMessages,
     MlflowChatCompletions,
 }
+
+pub type PromptCacheKeyProvider = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 #[derive(Serialize)]
 pub struct DatabricksV2Provider {
@@ -108,6 +106,8 @@ pub struct DatabricksV2Provider {
     token_cache: Arc<Mutex<Option<String>>>,
     #[serde(skip)]
     refresh_hook: Option<DatabricksRefreshHook>,
+    #[serde(skip)]
+    prompt_cache_key_provider: Option<PromptCacheKeyProvider>,
     #[serde(skip)]
     gateway_path: String,
     /// Models that rejected a replayed thinking block as bound to a different
@@ -161,9 +161,15 @@ impl DatabricksV2Provider {
             name: DATABRICKS_V2_PROVIDER_NAME.to_string(),
             token_cache,
             refresh_hook,
+            prompt_cache_key_provider: None,
             gateway_path: DATABRICKS_V2_DEFAULT_GATEWAY_PATH.to_string(),
             binding_models: Arc::default(),
         })
+    }
+
+    pub fn with_prompt_cache_key_provider(mut self, provider: PromptCacheKeyProvider) -> Self {
+        self.prompt_cache_key_provider = Some(provider);
+        self
     }
 
     /// Routes requests through a gateway deployment served under a different
@@ -359,6 +365,43 @@ impl DatabricksV2Provider {
         Ok((models, next_page_token))
     }
 
+    fn insert_prompt_cache_key(&self, model_config: &ModelConfig, payload: &mut Value) {
+        if model_config.prompt_cache_disabled() {
+            return;
+        }
+        let Some(cache_key) = self
+            .prompt_cache_key_provider
+            .as_ref()
+            .and_then(|provider| provider())
+            .filter(|key| !key.is_empty())
+        else {
+            return;
+        };
+        payload
+            .as_object_mut()
+            .unwrap()
+            .entry("prompt_cache_key")
+            .or_insert_with(|| Value::String(cache_key));
+    }
+
+    async fn post_openai_responses(
+        &self,
+        model_config: &ModelConfig,
+        payload: &Value,
+    ) -> Result<reqwest::Response, ProviderError> {
+        self.with_retry(|| async {
+            let resp = self
+                .api_client
+                .request(&self.route_path(DatabricksV2Route::OpenAiResponses))
+                .model_headers(model_config)?
+                .streaming(true)
+                .response_post(payload)
+                .await?;
+            handle_status(resp).await
+        })
+        .await
+    }
+
     async fn stream_openai_responses(
         &self,
         model_config: &ModelConfig,
@@ -369,20 +412,33 @@ impl DatabricksV2Provider {
         let mut payload =
             openai_responses::create_responses_request(model_config, system, messages, tools)?;
         payload["stream"] = Value::Bool(true);
+        self.insert_prompt_cache_key(model_config, &mut payload);
+        openai_responses::apply_prompt_cache_disabled(
+            model_config,
+            &model_config.model_name,
+            &mut payload,
+        );
         let mut log = start_log(model_config, &payload)?;
 
-        let response = self
-            .with_retry(|| async {
-                let resp = self
-                    .api_client
-                    .request(&self.route_path(DatabricksV2Route::OpenAiResponses))
-                    .model_headers(model_config)?
-                    .streaming(true)
-                    .response_post(&payload)
-                    .await?;
-                handle_status(resp).await
-            })
-            .await
+        let response =
+            match self.post_openai_responses(model_config, &payload).await {
+                Err(ProviderError::RequestFailed(message))
+                    if openai_responses::is_encrypted_reasoning_error(&message)
+                        && payload.get("input").and_then(Value::as_array).is_some_and(
+                            |items| items.iter().any(|item| item["type"] == "reasoning"),
+                        ) =>
+                {
+                    tracing::warn!(
+                        error = %message,
+                        "API rejected replayed reasoning; retrying once without it"
+                    );
+                    let _ = log.error(&message);
+                    openai_responses::strip_reasoning_items(&mut payload);
+                    log = start_log(model_config, &payload)?;
+                    self.post_openai_responses(model_config, &payload).await
+                }
+                other => other,
+            }
             .inspect_err(|e| {
                 let _ = log.error(e);
             })?;
@@ -605,14 +661,13 @@ impl crate::base::ProviderDescriptor for DatabricksV2Provider {
             DATABRICKS_V2_PROVIDER_NAME,
             "Databricks AI Gateway",
             "Models on Databricks AI Gateway v2",
-            DATABRICKS_V2_DEFAULT_MODEL,
-            DATABRICKS_V2_KNOWN_MODELS.to_vec(),
             DATABRICKS_V2_DOC_URL,
             vec![
                 ConfigKey::new("DATABRICKS_HOST", true, false, None, true),
                 ConfigKey::new("DATABRICKS_TOKEN", false, true, None, true),
             ],
         )
+        .with_catalog_provider_id(crate::databricks::DATABRICKS_PROVIDER_NAME)
     }
 }
 
@@ -620,6 +675,10 @@ impl crate::base::ProviderDescriptor for DatabricksV2Provider {
 impl Provider for DatabricksV2Provider {
     fn get_name(&self) -> &str {
         &self.name
+    }
+
+    fn catalog_provider_id(&self) -> &str {
+        crate::databricks::DATABRICKS_PROVIDER_NAME
     }
 
     fn retry_config(&self) -> RetryConfig {

@@ -1,19 +1,51 @@
+use crate::config::declarative_providers::DeclarativeProviderConfig;
+use crate::config::{get_provider_entry, Config};
+use anyhow::Result;
 pub use oi_kit_providers::canonical::catalog::{
     ModelCapabilities, ModelTemplate, ProviderCatalogEntry, ProviderFormat,
     ProviderSetupCapabilities, ProviderSetupCatalogEntry, ProviderSetupCategory,
     ProviderSetupField, ProviderSetupFieldOverride, ProviderSetupGroup, ProviderSetupMetadata,
     ProviderSetupMethod, ProviderTemplate,
 };
-use std::collections::HashSet;
+pub use oi_kit_providers::declarative::CATALOG_PROVIDER_PREFIX;
 
-pub async fn get_providers_by_format(format: ProviderFormat) -> Vec<ProviderCatalogEntry> {
-    let native_provider_ids = super::init::providers()
-        .await
+pub fn catalog_provider_definition(provider_id: &str) -> Option<DeclarativeProviderConfig> {
+    if let Some(definition) = oi_kit_providers::declarative::catalog_provider_config(provider_id) {
+        return Some(definition);
+    }
+
+    get_provider_entry(Config::global(), provider_id)?;
+    let display_name = provider_id.strip_prefix(CATALOG_PROVIDER_PREFIX)?;
+    serde_json::from_value(serde_json::json!({
+        "name": provider_id,
+        "engine": "openai",
+        "display_name": display_name,
+        "description": format!("{display_name} is no longer in the models.dev catalog"),
+        "api_key_env": "",
+        "base_url": "",
+        "models": [],
+    }))
+    .ok()
+}
+
+pub fn remove_catalog_provider(config: &Config, provider_id: &str) -> Result<()> {
+    let prefix = oi_kit_providers::declarative::catalog_provider_api_key_prefix(provider_id);
+    let keys: Vec<String> = config
+        .all_secrets()?
+        .into_keys()
+        .filter(|key| key.starts_with(&prefix))
+        .collect();
+    config.delete_secret_values(&keys)?;
+    crate::config::remove_provider_entry(config, provider_id)?;
+    Ok(())
+}
+
+pub async fn catalog_directory() -> Vec<ProviderCatalogEntry> {
+    let bundled = super::init::catalog_ids_with_a_bundled_provider().await;
+    oi_kit_providers::canonical::catalog::catalog_entries()
         .into_iter()
-        .map(|(metadata, _)| metadata.name)
-        .collect::<HashSet<_>>();
-
-    oi_kit_providers::canonical::catalog::get_providers_by_format(format, &native_provider_ids)
+        .filter(|entry| !bundled.contains(&entry.id))
+        .collect()
 }
 
 pub async fn get_setup_catalog_entries() -> Vec<ProviderSetupCatalogEntry> {
@@ -44,8 +76,7 @@ mod tests {
         let metadata = zai.metadata();
         assert_eq!(metadata.display_name, "Z.AI");
         assert!(
-            !metadata.known_models.is_empty(),
-            "z.ai should have known models"
+            !super::super::canonical::catalog_model_names(zai.catalog_provider_id()).is_empty()
         );
         assert!(
             metadata
@@ -95,7 +126,7 @@ mod tests {
             .find(|entry| entry.provider_id == "goose")
             .expect("setup catalog should include synthetic goose");
         assert_eq!(goose.category, ProviderSetupCategory::Agent);
-        assert!(!goose.acp);
+        assert!(!crate::providers::is_acp_provider(&goose.provider_id));
         assert_eq!(goose.setup_method, ProviderSetupMethod::None);
         assert!(goose.fields.is_empty());
 
@@ -104,14 +135,14 @@ mod tests {
             .find(|entry| entry.provider_id == "cursor-agent")
             .expect("setup catalog should include cursor-agent");
         assert_eq!(cursor.category, ProviderSetupCategory::Agent);
-        assert!(!cursor.acp);
+        assert!(crate::providers::is_acp_provider(&cursor.provider_id));
 
         let claude = entries
             .iter()
             .find(|entry| entry.provider_id == "claude-acp")
             .expect("setup catalog should include claude-acp");
         assert_eq!(claude.category, ProviderSetupCategory::Agent);
-        assert!(claude.acp);
+        assert!(crate::providers::is_acp_provider(&claude.provider_id));
 
         let ollama = entries
             .iter()

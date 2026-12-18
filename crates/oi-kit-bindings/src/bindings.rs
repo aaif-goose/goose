@@ -24,7 +24,7 @@ use oi_kit_providers::{
         DecisionQuestion as GooseDecisionQuestion, DecisionRequest as GooseDecisionRequest,
         NoulCriteria as GooseNoulCriteria,
     },
-    declarative::{DeclarativeProviderConfig, EnvKeyResolver},
+    declarative::EnvKeyResolver,
     documents::{document_media_type_is_supported, SUPPORTED_DOCUMENT_MEDIA_TYPES},
     http_status::{parse_request_id_suffix, request_id_message_suffix},
     model::ModelConfig,
@@ -519,12 +519,12 @@ impl From<ModelInfo> for ProviderModelInfo {
 impl ProviderModelConfig {
     fn to_goose_model_config(
         &self,
-        provider_name: &str,
-        declared: &DeclaredVision,
+        catalog_provider_id: &str,
+        declared_models: &[ModelInfo],
     ) -> Result<ModelConfig, OiKitError> {
         let mut config = ModelConfig::new(&self.model_name)
-            .with_declared_vision_support(&declared.models)
-            .with_provider_vision_support(provider_name, declared.catalog_provider_id.as_deref())
+            .with_declared_vision_support(declared_models)
+            .with_canonical_vision_support(catalog_provider_id)
             .with_temperature(self.temperature)
             .with_max_tokens(self.max_tokens)
             .with_toolshim(self.toolshim)
@@ -757,22 +757,16 @@ where
     })
 }
 
-#[derive(Default)]
-struct DeclaredVision {
-    catalog_provider_id: Option<String>,
-    models: Vec<ModelInfo>,
-}
-
 struct ProviderHandle {
     provider: Arc<dyn GooseProvider>,
-    declared: DeclaredVision,
+    declared_models: Vec<ModelInfo>,
 }
 
 impl ProviderHandle {
-    fn new(provider: Box<dyn GooseProvider>, declared: DeclaredVision) -> Self {
+    fn new(provider: Box<dyn GooseProvider>, declared_models: Vec<ModelInfo>) -> Self {
         Self {
             provider: Arc::from(provider),
-            declared,
+            declared_models,
         }
     }
 
@@ -781,7 +775,7 @@ impl ProviderHandle {
     }
 
     fn model_config(&self, model: &ProviderModelConfig) -> Result<ModelConfig, OiKitError> {
-        model.to_goose_model_config(self.provider.get_name(), &self.declared)
+        model.to_goose_model_config(self.provider.catalog_provider_id(), &self.declared_models)
     }
 
     async fn context_limit(&self, model: ProviderModelConfig) -> Result<usize, OiKitError> {
@@ -800,8 +794,24 @@ impl ProviderHandle {
 
     async fn list_models(&self) -> Result<Vec<ProviderModelInfo>, OiKitError> {
         let provider = Arc::clone(&self.provider);
-        let models =
-            run_on_runtime(async move { provider.fetch_supported_model_info().await }).await??;
+        let models = run_on_runtime(async move {
+            oi_kit_providers::base::with_catalog_fallback(
+                provider.fetch_supported_model_info().await,
+                || {
+                    oi_kit_providers::base::resolve_model_inventory(
+                        None,
+                        provider.configured_models(),
+                        |models| models.to_vec(),
+                        || {
+                            oi_kit_providers::base::catalog_model_info(
+                                provider.catalog_provider_id(),
+                            )
+                        },
+                    )
+                },
+            )
+        })
+        .await??;
         Ok(models.into_iter().map(ProviderModelInfo::from).collect())
     }
 
@@ -1116,12 +1126,15 @@ pub struct Provider {
 
 impl Provider {
     fn new(provider: Box<dyn GooseProvider>) -> Arc<Self> {
-        Self::new_declarative(provider, DeclaredVision::default())
+        Self::new_declarative(provider, vec![])
     }
 
-    fn new_declarative(provider: Box<dyn GooseProvider>, declared: DeclaredVision) -> Arc<Self> {
+    fn new_declarative(
+        provider: Box<dyn GooseProvider>,
+        declared_models: Vec<ModelInfo>,
+    ) -> Arc<Self> {
         Arc::new(Self {
-            handle: ProviderHandle::new(provider, declared),
+            handle: ProviderHandle::new(provider, declared_models),
         })
     }
 }
@@ -1285,11 +1298,7 @@ pub fn default_compaction_templates() -> CompactionTemplates {
 pub fn declarative_provider_from_json(json: String) -> Result<Arc<Provider>, OiKitError> {
     let provider = oi_kit_providers::declarative::from_json(&json, None, EnvKeyResolver {})?;
     let config = oi_kit_providers::declarative::deserialize_provider_config(&json)?;
-    let declared = DeclaredVision {
-        catalog_provider_id: config.catalog_provider_id,
-        models: config.models,
-    };
-    Ok(Provider::new_declarative(provider, declared))
+    Ok(Provider::new_declarative(provider, config.models))
 }
 
 fn decision_provider(provider: impl GooseDecisionProvider + 'static) -> Arc<DecisionProvider> {
@@ -1338,9 +1347,11 @@ pub fn typesafe_decision_default_model() -> String {
     oi_kit_providers::typesafe::TYPESAFE_DEFAULT_MODEL.to_string()
 }
 
+/// Setup suggestion only. Returns an empty string when the catalog has no match.
 #[uniffi::export]
 pub fn openai_default_model() -> String {
-    oi_kit_providers::openai::OPEN_AI_DEFAULT_MODEL.to_string()
+    oi_kit_providers::canonical::default_model_suggestion("openai", false, |_| true)
+        .unwrap_or_default()
 }
 
 /// Simple one-argument wrapper for Rust callers who do not need a custom base URL.
@@ -1425,9 +1436,11 @@ fn is_direct_openai_host(raw_url: &str) -> bool {
     h == "api.openai.com" || h.ends_with(".api.openai.com")
 }
 
+/// Setup suggestion only. Returns an empty string when the catalog has no match.
 #[uniffi::export]
 pub fn anthropic_default_model() -> String {
-    oi_kit_providers::anthropic::ANTHROPIC_DEFAULT_MODEL.to_string()
+    oi_kit_providers::canonical::default_model_suggestion("anthropic", false, |_| true)
+        .unwrap_or_default()
 }
 
 #[uniffi::export]
@@ -1459,13 +1472,11 @@ pub fn anthropic_provider(
     Ok(Provider::new(Box::new(provider)))
 }
 
+/// Setup suggestion only. Returns an empty string when the catalog has no match.
 #[uniffi::export]
 pub fn groq_default_model() -> String {
-    groq_config()
-        .models
-        .first()
-        .map(|model| model.name.clone())
-        .unwrap_or_else(|| "openai/gpt-oss-120b".to_string())
+    oi_kit_providers::canonical::default_model_suggestion("groq", false, |_| true)
+        .unwrap_or_default()
 }
 
 #[uniffi::export]
@@ -1480,11 +1491,6 @@ pub fn groq_provider(api_key: String) -> Result<Arc<Provider>, OiKitError> {
         },
     )?;
     Ok(Provider::new(provider))
-}
-
-fn groq_config() -> DeclarativeProviderConfig {
-    oi_kit_providers::declarative::deserialize_provider_config(oi_kit_providers::groq::JSON)
-        .expect("bundled groq provider config is valid")
 }
 
 struct StaticKeyResolver {
@@ -1504,9 +1510,11 @@ impl oi_kit_providers::declarative::KeyResolver for StaticKeyResolver {
     }
 }
 
+/// Setup suggestion only. Returns an empty string when the catalog has no match.
 #[uniffi::export]
 pub fn databricks_default_model() -> String {
-    oi_kit_providers::databricks::DATABRICKS_DEFAULT_MODEL.to_string()
+    oi_kit_providers::canonical::default_model_suggestion("databricks", false, |_| true)
+        .unwrap_or_default()
 }
 
 #[uniffi::export]
@@ -1528,9 +1536,11 @@ pub fn databricks_provider(host: String, token: String) -> Result<Arc<Provider>,
     Ok(Provider::new(Box::new(provider)))
 }
 
+/// Setup suggestion only. Returns an empty string when the catalog has no match.
 #[uniffi::export]
 pub fn databricks_v2_default_model() -> String {
-    oi_kit_providers::databricks_v2::DATABRICKS_V2_DEFAULT_MODEL.to_string()
+    oi_kit_providers::canonical::default_model_suggestion("databricks", false, |_| true)
+        .unwrap_or_default()
 }
 
 #[uniffi::export(default(gateway_path = None))]
@@ -1777,45 +1787,36 @@ mod tests {
             ..base_model_config()
         };
 
-        assert!(config
-            .to_goose_model_config("openai", &DeclaredVision::default())
-            .is_err());
+        assert!(config.to_goose_model_config("openai", &[]).is_err());
     }
 
     const KIMI: &str = "accounts/fireworks/models/kimi-k3";
 
-    fn kimi_vision(declared: &DeclaredVision) -> Option<bool> {
+    fn kimi_vision(catalog_provider_id: &str, declared_models: &[ModelInfo]) -> Option<bool> {
         let config = ProviderModelConfig {
             model_name: KIMI.to_string(),
             ..base_model_config()
         };
         config
-            .to_goose_model_config("fireworks-live", declared)
+            .to_goose_model_config(catalog_provider_id, declared_models)
             .unwrap()
             .supports_vision
     }
 
     #[test]
     fn model_config_uses_catalog_provider_id_for_vision() {
-        let declared = DeclaredVision {
-            catalog_provider_id: Some("fireworks-ai".to_string()),
-            models: vec![],
-        };
-        assert_eq!(kimi_vision(&declared), Some(true));
+        assert_eq!(kimi_vision("fireworks-ai", &[]), Some(true));
     }
 
     #[test]
     fn model_config_without_catalog_provider_id_has_no_vision_for_renamed_provider() {
-        assert_eq!(kimi_vision(&DeclaredVision::default()), None);
+        assert_eq!(kimi_vision("fireworks-live", &[]), None);
     }
 
     #[test]
     fn model_config_declared_vision_wins_over_catalog() {
-        let declared = DeclaredVision {
-            catalog_provider_id: Some("fireworks-ai".to_string()),
-            models: vec![ModelInfo::new(KIMI).with_vision_support(false)],
-        };
-        assert_eq!(kimi_vision(&declared), Some(false));
+        let declared = [ModelInfo::new(KIMI).with_vision_support(false)];
+        assert_eq!(kimi_vision("fireworks-ai", &declared), Some(false));
     }
 
     #[test]
@@ -1841,8 +1842,8 @@ mod tests {
             .unwrap();
         assert_eq!(model.supports_vision, Some(false));
         assert_eq!(
-            provider.handle.declared.catalog_provider_id.as_deref(),
-            Some("fireworks-ai")
+            provider.handle.provider.catalog_provider_id(),
+            "fireworks-ai"
         );
     }
 

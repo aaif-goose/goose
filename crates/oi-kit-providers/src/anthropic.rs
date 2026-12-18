@@ -15,9 +15,7 @@ use tokio::pin;
 use tokio_util::io::StreamReader;
 
 use super::api_client::ApiClient;
-use super::base::{
-    known_models_from_registry, ConfigKey, MessageStream, ModelInfo, Provider, ProviderMetadata,
-};
+use super::base::{ConfigKey, MessageStream, ModelInfo, Provider, ProviderMetadata};
 pub use super::formats::anthropic::AnthropicFormatOptions;
 use super::formats::anthropic::{
     block_binding_behavior, create_request_for_model, error_for_type,
@@ -31,8 +29,6 @@ use crate::conversation::message::Message;
 use crate::http_status::extract_request_id;
 use crate::model::ModelConfig;
 use rmcp::model::Tool;
-
-pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 
 const ANTHROPIC_DOC_URL: &str = "https://docs.anthropic.com/en/docs/about-claude/models";
 pub const ANTHROPIC_API_VERSION: &str = "2023-06-01";
@@ -49,6 +45,7 @@ pub struct AnthropicProvider {
     api_client: ApiClient,
     supports_streaming: bool,
     name: String,
+    catalog_provider_id: Option<String>,
     custom_models: Option<Vec<ModelInfo>>,
     dynamic_models: Option<bool>,
     skip_canonical_filtering: bool,
@@ -66,6 +63,7 @@ pub struct AnthropicProviderBuilder {
     api_client: ApiClient,
     supports_streaming: bool,
     name: String,
+    catalog_provider_id: Option<String>,
     custom_models: Option<Vec<ModelInfo>>,
     dynamic_models: Option<bool>,
     skip_canonical_filtering: bool,
@@ -78,6 +76,7 @@ impl AnthropicProviderBuilder {
             api_client,
             supports_streaming: true,
             name: ANTHROPIC_PROVIDER_NAME.to_string(),
+            catalog_provider_id: None,
             custom_models: None,
             dynamic_models: None,
             skip_canonical_filtering: false,
@@ -113,6 +112,11 @@ impl AnthropicProviderBuilder {
         self
     }
 
+    pub fn catalog_provider_id(mut self, catalog_provider_id: impl Into<String>) -> Self {
+        self.catalog_provider_id = Some(catalog_provider_id.into());
+        self
+    }
+
     pub fn custom_models(mut self, custom_models: Option<Vec<ModelInfo>>) -> Self {
         self.custom_models = custom_models;
         self
@@ -138,6 +142,7 @@ impl AnthropicProviderBuilder {
             api_client: self.api_client,
             supports_streaming: self.supports_streaming,
             name: self.name,
+            catalog_provider_id: self.catalog_provider_id,
             custom_models: self.custom_models,
             dynamic_models: self.dynamic_models,
             skip_canonical_filtering: self.skip_canonical_filtering,
@@ -157,7 +162,7 @@ impl AnthropicProvider {
         format_options: AnthropicFormatOptions,
     ) -> Result<Value, ProviderError> {
         let mut payload = create_request_for_model(
-            &self.name,
+            self.catalog_provider_id(),
             model_config,
             wire_model,
             system,
@@ -328,12 +333,10 @@ impl AnthropicProvider {
 
 impl ProviderDescriptor for AnthropicProvider {
     fn metadata() -> ProviderMetadata {
-        ProviderMetadata::with_models(
+        ProviderMetadata::new(
             ANTHROPIC_PROVIDER_NAME,
             "Anthropic",
             "Claude and other models from Anthropic",
-            ANTHROPIC_DEFAULT_MODEL,
-            known_models_from_registry(ANTHROPIC_PROVIDER_NAME),
             ANTHROPIC_DOC_URL,
             vec![
                 ConfigKey::new("ANTHROPIC_API_KEY", true, true, None, true),
@@ -360,6 +363,10 @@ impl Provider for AnthropicProvider {
         &self.name
     }
 
+    fn catalog_provider_id(&self) -> &str {
+        self.catalog_provider_id.as_deref().unwrap_or(&self.name)
+    }
+
     async fn refresh_credentials(&self) -> Result<(), ProviderError> {
         self.api_client
             .refresh_credentials()
@@ -377,44 +384,27 @@ impl Provider for AnthropicProvider {
             .iter()
             .flatten()
             .filter_map(|model| model.context_limit.map(|limit| (model.name.clone(), limit)));
-        crate::context_limit::ContextLimitResolver::new(&self.name)
+        crate::context_limit::ContextLimitResolver::new(self.catalog_provider_id())
             .with_configured_limits(configured_limits)
             .resolve(model, override_limit, || async { Ok(None) })
             .await
     }
 
-    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        if let Some(custom_models) = &self.custom_models {
-            if self.dynamic_models == Some(false) {
-                return Ok(custom_models
-                    .iter()
-                    .map(|model| model.name.clone())
-                    .collect());
-            }
-            match self.fetch_models_from_api().await {
-                Ok(models) => return Ok(models),
-                Err(e) if e.is_endpoint_not_found() => {
-                    tracing::debug!(
-                        "Models endpoint not implemented for provider '{}' ({}), using predefined list",
-                        self.name,
-                        e
-                    );
-                    return Ok(custom_models
-                        .iter()
-                        .map(|model| model.name.clone())
-                        .collect());
-                }
-                Err(e) => return Err(e),
-            }
-        }
+    fn configured_models(&self) -> &[ModelInfo] {
+        self.custom_models.as_deref().unwrap_or_default()
+    }
 
+    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
+        if self.dynamic_models == Some(false) {
+            return Ok(self.fallback_model_names());
+        }
         self.fetch_models_from_api().await
     }
 
     async fn fetch_supported_model_info(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         let names = self.fetch_supported_models().await?;
         Ok(crate::base::merge_configured_model_info(
-            &self.name,
+            self.catalog_provider_id(),
             &names,
             self.custom_models.as_deref().unwrap_or_default(),
         ))
@@ -498,19 +488,12 @@ pub fn from_declarative_config(
     tls_config: Option<TlsConfig>,
     key_resolver: impl KeyResolver,
 ) -> Result<AnthropicProviderBuilder> {
+    let catalog_provider_id = config.catalog_id().to_string();
     let custom_models = if !config.models.is_empty() {
         Some(config.models.clone())
     } else {
         None
     };
-
-    if config.dynamic_models == Some(false) && custom_models.is_none() {
-        return Err(anyhow::anyhow!(
-            "Provider '{}' has dynamic_models: false but no static models listed; \
-             at least one entry in `models` is required.",
-            config.name
-        ));
-    }
 
     config.validate_auth()?;
 
@@ -549,6 +532,13 @@ pub fn from_declarative_config(
         tls_config,
     )?;
 
+    if config
+        .name
+        .starts_with(crate::declarative::CATALOG_PROVIDER_PREFIX)
+    {
+        api_client = api_client.with_same_origin_redirects()?;
+    }
+
     if let Some(headers) = &config.headers {
         let mut header_map = reqwest::header::HeaderMap::new();
         header_map.insert(
@@ -576,6 +566,7 @@ pub fn from_declarative_config(
 
     Ok(AnthropicProviderBuilder::new(api_client)
         .supports_streaming(supports_streaming)
+        .catalog_provider_id(catalog_provider_id)
         .name(config.name.clone())
         .custom_models(custom_models)
         .dynamic_models(config.dynamic_models)
@@ -653,6 +644,7 @@ mod tests {
                 .unwrap(),
             supports_streaming: true,
             name: "test-provider".to_string(),
+            catalog_provider_id: None,
             custom_models: Some(custom_models.into_iter().map(ModelInfo::new).collect()),
             dynamic_models: Some(true),
             skip_canonical_filtering: false,
@@ -711,7 +703,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_supported_models_falls_back_on_invalid_payload() {
+    async fn configured_models_precede_catalog_when_endpoint_returns_non_json() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -722,17 +714,14 @@ mod tests {
             .mount(&server)
             .await;
 
-        let predefined = vec![
-            "claude-sonnet-4-5".to_string(),
-            "claude-haiku-4-5".to_string(),
-        ];
-        let provider = make_provider_with_custom_models(&server.uri(), predefined.clone());
-
-        let models = provider
-            .fetch_supported_models()
-            .await
-            .expect("should fall back to predefined list on invalid payload");
-        assert_eq!(models, predefined);
+        let mut provider =
+            make_provider_with_custom_models(&server.uri(), vec!["manual-model".into()]);
+        provider.catalog_provider_id = Some("anthropic".into());
+        let found = provider.fetch_supported_models().await;
+        assert!(matches!(found, Err(ProviderError::EndpointNotFound(_))));
+        let models =
+            crate::base::with_catalog_fallback(found, || provider.fallback_model_names()).unwrap();
+        assert_eq!(models, ["manual-model"]);
     }
 
     #[tokio::test]
@@ -884,33 +873,28 @@ mod tests {
     }
 
     #[test]
-    fn metadata_comes_from_the_registry() {
-        let metadata = AnthropicProvider::metadata();
-        let sonnet = metadata
-            .known_models
+    fn fallback_models_come_from_the_registry() {
+        let models = crate::base::catalog_model_info("anthropic");
+        let sonnet = models
             .iter()
             .find(|model| model.name == "claude-sonnet-5-5")
             .expect("claude-sonnet-5-5 should come from the catalog");
         assert_eq!(sonnet.context_limit, Some(1_000_000));
         assert!(
-            metadata
-                .known_models
-                .iter()
-                .all(|model| !model.name.contains('.')),
+            models.iter().all(|model| !model.name.contains('.')),
             "Anthropic picker ids must be dashed wire names, not dotted catalog names"
         );
     }
 
     #[test]
-    fn default_model_exists_in_catalog() {
-        use crate::canonical::maybe_get_canonical_model;
-
-        let metadata = AnthropicProvider::metadata();
-        let model = &metadata.default_model;
-        assert!(
-            maybe_get_canonical_model(ANTHROPIC_PROVIDER_NAME, model).is_some(),
-            "Anthropic default model {model} should resolve in the catalog"
-        );
+    fn setup_suggestion_is_the_newest_available_recommended_model() {
+        let models =
+            crate::canonical::recommended_models_from_catalog(ANTHROPIC_PROVIDER_NAME, false);
+        let suggestion =
+            crate::canonical::default_model_suggestion(ANTHROPIC_PROVIDER_NAME, false, |id| {
+                id != models[0]
+            });
+        assert_eq!(suggestion.as_ref(), models.get(1));
     }
 
     #[test]

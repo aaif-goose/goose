@@ -1,7 +1,7 @@
 use super::api_client::{ApiClient, AuthMethod, AuthProvider};
 use super::base::{ConfigKey, MessageStream, Provider, ProviderDef, ProviderMetadata};
 use super::openai_compatible::OpenAiCompatibleProvider;
-use super::xai::{xai_known_model_info, XAI_API_HOST, XAI_DEFAULT_MODEL};
+use super::xai::XAI_API_HOST;
 use crate::config::paths::Paths;
 use crate::conversation::message::Message;
 use crate::providers::private_file::write_private_file;
@@ -64,6 +64,7 @@ const DEVICE_CODE_SLOW_DOWN_INCREMENT_SECS: u64 = 5;
 const DEVICE_CODE_DEFAULT_EXPIRES_SECS: u64 = 5 * 60;
 
 const XAI_OAUTH_PROVIDER_NAME: &str = "xai_oauth";
+const XAI_OAUTH_CATALOG_PROVIDER_ID: &str = "x-ai";
 const XAI_OAUTH_DOC_URL: &str = "https://x.ai/grok";
 
 #[derive(Debug)]
@@ -719,6 +720,10 @@ impl Provider for XaiOAuthProvider {
         self.inner.get_name()
     }
 
+    fn catalog_provider_id(&self) -> &str {
+        XAI_OAUTH_CATALOG_PROVIDER_ID
+    }
+
     async fn stream(
         &self,
         model_config: &ModelConfig,
@@ -775,18 +780,17 @@ impl Provider for XaiOAuthProvider {
 
 impl oi_kit_providers::base::ProviderDescriptor for XaiOAuthProvider {
     fn metadata() -> ProviderMetadata {
-        ProviderMetadata::with_models(
+        ProviderMetadata::new(
             XAI_OAUTH_PROVIDER_NAME,
             "xAI (SuperGrok Subscription)",
             "Use your xAI SuperGrok subscription via OAuth instead of an API key. Falls back to a device-code flow on headless / remote machines.",
-            XAI_DEFAULT_MODEL,
-            xai_known_model_info(),
             XAI_OAUTH_DOC_URL,
             vec![
                 ConfigKey::new_oauth("XAI_OAUTH_TOKEN", true, true, None, false),
                 ConfigKey::new("XAI_HOST", false, false, Some(XAI_API_HOST), false),
             ],
         )
+        .with_catalog_provider_id(XAI_OAUTH_CATALOG_PROVIDER_ID)
         .with_setup(
             crate::providers::catalog::ProviderSetupMetadata::new(
                 crate::providers::catalog::ProviderSetupCategory::Model,
@@ -826,7 +830,8 @@ impl ProviderDef for XaiOAuthProvider {
                 XAI_OAUTH_PROVIDER_NAME.to_string(),
                 api_client,
                 String::new(),
-            );
+            )
+            .with_catalog_provider_id(XAI_OAUTH_CATALOG_PROVIDER_ID);
 
             Ok(Self {
                 inner,
@@ -934,12 +939,13 @@ mod tests {
                 XAI_OAUTH_PROVIDER_NAME.to_string(),
                 api_client,
                 String::new(),
-            ),
+            )
+            .with_catalog_provider_id(XAI_OAUTH_CATALOG_PROVIDER_ID),
             auth_provider,
         };
 
         let error = provider
-            .stream(&ModelConfig::new(XAI_DEFAULT_MODEL), "", &[], &[])
+            .stream(&ModelConfig::new("grok-4.5"), "", &[], &[])
             .await
             .err()
             .unwrap();

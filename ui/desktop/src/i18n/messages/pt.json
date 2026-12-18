@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "O Goose concluiu a tarefa."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "Máximo de {limit} imagens por mensagem"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "Não foi possível obter o caminho local destes arquivos"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Erro de ditado"
   },
@@ -641,9 +647,6 @@
   "customProviderForm.apiUrlRequired": {
     "defaultMessage": "O URL da API é obrigatório"
   },
-  "customProviderForm.attachments": {
-    "defaultMessage": "Anexos"
-  },
   "customProviderForm.authHint": {
     "defaultMessage": "LLMs locais como o Ollama normalmente não requerem uma chave de API."
   },
@@ -653,26 +656,11 @@
   "customProviderForm.availableModels": {
     "defaultMessage": "Modelos disponíveis (separados por vírgulas)"
   },
-  "customProviderForm.back": {
-    "defaultMessage": "← Voltar"
-  },
   "customProviderForm.cancel": {
     "defaultMessage": "Cancelar"
   },
   "customProviderForm.cannotDeleteActive": {
     "defaultMessage": "Não pode eliminar este fornecedor enquanto estiver a ser utilizado. Mude primeiro para um modelo diferente."
-  },
-  "customProviderForm.chooseSetup": {
-    "defaultMessage": "Escolha como pretende configurar o seu fornecedor."
-  },
-  "customProviderForm.clear": {
-    "defaultMessage": "Limpar"
-  },
-  "customProviderForm.configureManually": {
-    "defaultMessage": "Configurar manualmente"
-  },
-  "customProviderForm.configureManuallyDesc": {
-    "defaultMessage": "Introduza você mesmo todos os detalhes do fornecedor"
   },
   "customProviderForm.confirmDelete": {
     "defaultMessage": "Confirmar eliminação"
@@ -701,9 +689,6 @@
   "customProviderForm.displayNameRequired": {
     "defaultMessage": "O nome a apresentar é obrigatório"
   },
-  "customProviderForm.docs": {
-    "defaultMessage": "Documentação"
-  },
   "customProviderForm.headerBothRequired": {
     "defaultMessage": "É necessário introduzir o nome e o valor do cabeçalho"
   },
@@ -731,17 +716,8 @@
   "customProviderForm.providerType": {
     "defaultMessage": "Tipo de fornecedor"
   },
-  "customProviderForm.reasoning": {
-    "defaultMessage": "Raciocínio"
-  },
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Este fornecedor requer uma chave de API"
-  },
-  "customProviderForm.startFromTemplate": {
-    "defaultMessage": "Começar a partir de um modelo de fornecedor"
-  },
-  "customProviderForm.startFromTemplateDesc": {
-    "defaultMessage": "Escolha um fornecedor conhecido e preencheremos automaticamente a configuração"
   },
   "customProviderForm.submitError": {
     "defaultMessage": "Falha ao guardar o fornecedor. Verifique a sua configuração e tente novamente."
@@ -749,14 +725,8 @@
   "customProviderForm.supportsStreaming": {
     "defaultMessage": "O provedor suporta respostas em streaming"
   },
-  "customProviderForm.toolCalling": {
-    "defaultMessage": "Chamada de ferramentas"
-  },
   "customProviderForm.updateProvider": {
     "defaultMessage": "Atualizar provedor"
-  },
-  "customProviderForm.usingTemplate": {
-    "defaultMessage": "Usando modelo: {name}"
   },
   "customProviderForm.valuePlaceholder": {
     "defaultMessage": "Valor"
@@ -1040,6 +1010,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "A URL do endpoint é obrigatória"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Conexão bem-sucedida (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Copiar erro"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Falha na conexão"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "O Goose não conseguiu concluir o teste de conexão."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "É necessário fazer login"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Testar conexão"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Testando a conexão…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Descrição"
   },
@@ -1171,6 +1162,9 @@
   },
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Alterações não salvas"
+  },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Usar o tempo limite padrão"
   },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Tempo limite"
@@ -1457,14 +1451,14 @@
   "imagePreview.altText": {
     "defaultMessage": "imagem do goose"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "Clique para recolher"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "Clique para expandir"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "Não foi possível carregar a imagem"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "Visualizador de imagens"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "Cancelar"
@@ -2735,42 +2729,6 @@
   "providerCard.unknownProvider": {
     "defaultMessage": "Fornecedor desconhecido"
   },
-  "providerCatalogPicker.anthropicCompatible": {
-    "defaultMessage": "Compatível com Anthropic"
-  },
-  "providerCatalogPicker.apiFormat": {
-    "defaultMessage": "Formato da API"
-  },
-  "providerCatalogPicker.chooseProvider": {
-    "defaultMessage": "Escolher fornecedor"
-  },
-  "providerCatalogPicker.errorPrefix": {
-    "defaultMessage": "Erro: {error}"
-  },
-  "providerCatalogPicker.loadingProviders": {
-    "defaultMessage": "A carregar fornecedores..."
-  },
-  "providerCatalogPicker.modelsAvailable": {
-    "defaultMessage": "{count} modelos disponíveis"
-  },
-  "providerCatalogPicker.noProvidersAvailable": {
-    "defaultMessage": "Não há fornecedores disponíveis"
-  },
-  "providerCatalogPicker.noProvidersFound": {
-    "defaultMessage": "Não foram encontrados fornecedores para \"{query}\""
-  },
-  "providerCatalogPicker.openaiCompatible": {
-    "defaultMessage": "Compatível com OpenAI"
-  },
-  "providerCatalogPicker.requiresEnvVar": {
-    "defaultMessage": "• Requer {envVar}"
-  },
-  "providerCatalogPicker.searchProviders": {
-    "defaultMessage": "Pesquisar fornecedores..."
-  },
-  "providerCatalogPicker.selectFormatDescription": {
-    "defaultMessage": "Selecione um formato de API e um fornecedor. Preencheremos a configuração automaticamente por si."
-  },
   "providerConfigForm.browserWindowOpen": {
     "defaultMessage": "Será aberta uma janela do navegador para concluir o início de sessão."
   },
@@ -2872,9 +2830,6 @@
   },
   "providerGrid.editProvider": {
     "defaultMessage": "Editar fornecedor"
-  },
-  "providerGrid.fromTemplateOrManual": {
-    "defaultMessage": "A partir de um modelo ou configuração manual"
   },
   "providerGrid.noMatch": {
     "defaultMessage": "Nenhum fornecedor corresponde a \"{query}\""

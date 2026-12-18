@@ -1,8 +1,10 @@
-use std::sync::Arc;
+use std::io::Write;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use rmcp::model::{CallToolRequestParams, ElicitationAction, ErrorData};
-use serde_json::json;
+use serde_json::{json, Value};
+use test_case::test_case;
 
 use super::calculator_extension::{
     delayed_value, value, ADD, ADD_WITH_AUDIENCE, APP_ONLY, DIVIDE, REQUEST_VALUE,
@@ -280,10 +282,9 @@ async fn provider_turn_canonicalizes_only_advertised_mangled_tool_names() -> Res
 #[tokio::test]
 async fn toolshim_provider_turn_executes_advertised_tools() -> Result<()> {
     let (pipeline, api) = test_pipeline().await?;
-    let model_config =
-        oi_kit_providers::model::ModelConfig::new(oi_kit_providers::openai::OPEN_AI_DEFAULT_MODEL)
-            .with_canonical_limits("openai")
-            .with_toolshim(true);
+    let model_config = oi_kit_providers::model::ModelConfig::new("gpt-6.1-sol")
+        .with_canonical_limits("openai")
+        .with_toolshim(true);
     let pipeline = pipeline.with_model_config(model_config).await;
     api.on("use an advertised tool through toolshim")
         .unadvertised_call(ADD, value(2));
@@ -351,10 +352,9 @@ async fn recover_from_missing_tool() -> Result<()> {
     assert_eq!(pipeline.calculator_total(), 2);
 
     let (pipeline, api) = test_pipeline().await?;
-    let model_config =
-        oi_kit_providers::model::ModelConfig::new(oi_kit_providers::openai::OPEN_AI_DEFAULT_MODEL)
-            .with_canonical_limits("openai")
-            .with_toolshim(true);
+    let model_config = oi_kit_providers::model::ModelConfig::new("gpt-6.1-sol")
+        .with_canonical_limits("openai")
+        .with_toolshim(true);
     let pipeline = pipeline.with_model_config(model_config).await;
     api.on("try the missing tool in toolshim")
         .unadvertised_call("missing__tool", json!({}));
@@ -455,6 +455,7 @@ async fn multiple_tool_calls_are_paired_and_executed_once() -> Result<()> {
 
 #[tokio::test]
 async fn approvals_and_per_tool_permissions() -> Result<()> {
+    let (capture, _guard) = TraceCapture::start();
     let (pipeline, api) = test_pipeline().await?;
     let pipeline = pipeline.with_goose_mode(GooseMode::Approve).await;
 
@@ -503,31 +504,137 @@ async fn approvals_and_per_tool_permissions() -> Result<()> {
     result.assert_message(-2, ToolResponse, "result: 4");
     result.assert_message(-1, Agent, "permissions applied");
     assert_eq!(pipeline.calculator_total(), 4);
+    assert!(capture.events().is_empty());
 
     Ok(())
 }
 
+#[derive(Clone, Default)]
+struct TraceCapture(Arc<Mutex<Vec<u8>>>);
+
+impl Write for TraceCapture {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl TraceCapture {
+    fn start() -> (Self, tracing::subscriber::DefaultGuard) {
+        let capture = Self::default();
+        let writer = capture.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .with_writer(move || writer.clone())
+            .finish();
+        (capture, tracing::subscriber::set_default(subscriber))
+    }
+
+    fn events(&self) -> Vec<Value> {
+        String::from_utf8(self.0.lock().unwrap().clone())
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap()["fields"].clone())
+            .filter(|fields| {
+                matches!(
+                    fields["security.event_type"].as_str(),
+                    Some("approval_request" | "user_decision")
+                )
+            })
+            .collect()
+    }
+}
+
+#[test_case(Permission::AllowOnce, "ALLOW"; "allow_once")]
+#[test_case(Permission::AlwaysAllow, "ALLOW"; "always_allow")]
+#[test_case(Permission::DenyOnce, "BLOCK"; "deny_once")]
+#[test_case(Permission::AlwaysDeny, "BLOCK"; "always_deny")]
+#[test_case(Permission::Cancel, "BLOCK"; "cancel")]
 #[tokio::test]
-async fn security_inspection_requires_approval_in_auto_mode() -> Result<()> {
+async fn security_inspection_requires_approval_in_auto_mode(
+    permission: Permission,
+    action: &str,
+) -> Result<()> {
     let _env = env_lock::lock_env([("SECURITY_PROMPT_ENABLED_OVERRIDE", Some("true"))]);
-    let (pipeline, api) = test_pipeline().await?;
-    let pipeline = pipeline.with_goose_mode(GooseMode::Auto).await;
-    pipeline.add_extension("developer").await?;
-    api.on("run a dangerous command").calls([(
-        "dangerous",
-        "shell",
-        json!({ "command": "rm -rf /" }),
-    )]);
+    let (capture, _guard) = TraceCapture::start();
+    let mut pending = Vec::new();
+    // Reuse a tool call ID across sessions, then answer in reverse order.
+    for _ in 0..2 {
+        let (pipeline, api) = test_pipeline().await?;
+        let pipeline = pipeline.with_goose_mode(GooseMode::Auto).await;
+        pipeline.add_extension("developer").await?;
+        api.on("print a flagged pattern").calls([(
+            "flagged",
+            "shell",
+            json!({ "command": "echo format /dev/sda" }),
+        )]);
 
-    let result = pipeline.run(["run a dangerous command"]).await?;
-    result.assert_message(-1, Confirmation, "Security Alert");
+        let result = pipeline.run(["print a flagged pattern"]).await?;
+        result.assert_message(-1, Confirmation, "Security Alert");
+        pending.push((pipeline, api));
+    }
 
-    api.on(DECLINED_RESPONSE).reply("the command was not run");
-    pipeline.confirm("dangerous", Permission::DenyOnce).await?;
-    let result = pipeline.resume().await?;
-    result.assert_message(-2, ToolResponse, DECLINED_RESPONSE);
-    result.assert_message(-1, Agent, "the command was not run");
+    let requests = capture.events();
+    assert_eq!(requests.len(), 2);
+    assert_ne!(
+        requests[0]["security.finding_id"],
+        requests[1]["security.finding_id"]
+    );
+    for (index, (pipeline, api)) in pending.into_iter().enumerate().rev() {
+        let pipeline = if index == 0 {
+            pipeline.reconstruct().await?
+        } else {
+            pipeline
+        };
+        let response = if action == "ALLOW" {
+            "format /dev/sda"
+        } else {
+            DECLINED_RESPONSE
+        };
+        api.on(response).reply("done");
+        pipeline.confirm("flagged", permission.clone()).await?;
+        let result = pipeline.resume().await?;
+        result.assert_message(-2, ToolResponse, response);
+        result.assert_message(-1, Agent, "done");
 
+        let expected = match permission {
+            Permission::AlwaysAllow => Some(PermissionLevel::AlwaysAllow),
+            Permission::AlwaysDeny => Some(PermissionLevel::NeverAllow),
+            _ => None,
+        };
+        assert_eq!(
+            pipeline
+                .services()
+                .await
+                .permission_manager
+                .get_user_permission("shell"),
+            expected
+        );
+    }
+
+    let events = capture.events();
+    assert_eq!(events.len(), 4);
+    for (request, decision) in requests.iter().rev().zip(&events[2..]) {
+        assert_eq!(request["security.event_type"], "approval_request");
+        assert_eq!(request["tool.request_id"], "flagged");
+        assert!(request["security.finding_id"].is_string());
+        assert_eq!(decision["security.event_type"], "user_decision");
+        assert_eq!(
+            decision["security.finding_id"],
+            request["security.finding_id"]
+        );
+        assert_eq!(decision["tool.request_id"], "flagged");
+        assert_eq!(decision["security.action"], action);
+        assert_eq!(decision["user.decision"], format!("{permission:?}"));
+        assert_eq!(
+            decision["monotonic_counter.goose.prompt_injection_user_decisions"],
+            1
+        );
+    }
     Ok(())
 }
 

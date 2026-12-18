@@ -30,6 +30,7 @@ use rmcp::model::Tool;
 
 pub struct OpenAiCompatibleProvider {
     name: String,
+    catalog_provider_id: Option<String>,
     /// Client targeted at the base URL (e.g. `https://api.x.ai/v1`)
     api_client: ApiClient,
     /// Path prefix prepended to `chat/completions` (e.g. `"deployments/{name}/"` for Azure).
@@ -41,10 +42,16 @@ impl OpenAiCompatibleProvider {
     pub fn new(name: String, api_client: ApiClient, completions_prefix: String) -> Self {
         Self {
             name,
+            catalog_provider_id: None,
             api_client,
             completions_prefix,
             supports_streaming: true,
         }
+    }
+
+    pub fn with_catalog_provider_id(mut self, catalog_provider_id: &str) -> Self {
+        self.catalog_provider_id = Some(catalog_provider_id.to_string());
+        self
     }
 
     pub fn with_supports_streaming(mut self, supports_streaming: bool) -> Self {
@@ -177,6 +184,10 @@ impl OpenAiCompatibleProvider {
 impl Provider for OpenAiCompatibleProvider {
     fn get_name(&self) -> &str {
         &self.name
+    }
+
+    fn catalog_provider_id(&self) -> &str {
+        self.catalog_provider_id.as_deref().unwrap_or(&self.name)
     }
 
     async fn refresh_credentials(&self) -> Result<(), ProviderError> {

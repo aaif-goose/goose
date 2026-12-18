@@ -15,6 +15,7 @@ import log from './logger';
 import { githubUpdater, isInstallerManaged } from './githubUpdater';
 import { loadRecentDirs } from './recentDirs';
 import { errorMessage } from './conversionUtils';
+import { UPDATES_ENABLED } from '../updates';
 import {
   trackUpdateCheckStarted,
   trackUpdateCheckCompleted,
@@ -70,7 +71,7 @@ function canUseGithubFallback(error: Error): boolean {
 
 // Register IPC handlers (only once)
 export function registerUpdateIpcHandlers() {
-  if (ipcUpdateHandlersRegistered) {
+  if (!UPDATES_ENABLED || ipcUpdateHandlersRegistered) {
     return;
   }
 
@@ -341,6 +342,11 @@ export function registerUpdateIpcHandlers() {
 
 // Configure auto-updater
 export function setupAutoUpdater() {
+  // Also covers ENABLE_DEV_UPDATES, which main.ts lets start the updater on its own.
+  if (!UPDATES_ENABLED) {
+    return;
+  }
+
   log.info('Setting up auto-updater...');
   log.info(`Current app version: ${app.getVersion()}`);
   log.info(`Platform: ${process.platform}, Arch: ${process.arch}`);

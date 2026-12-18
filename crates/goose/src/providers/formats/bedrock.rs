@@ -14,7 +14,6 @@ use rmcp::model::{
 use serde_json::Value;
 
 use crate::conversation::message::{Message, MessageContent};
-use crate::providers::bedrock::BEDROCK_PROVIDER_NAME;
 use crate::providers::canonical::maybe_get_canonical_model;
 use crate::providers::formats::anthropic::{
     adaptive_output_effort, model_supports_temperature, requires_explicit_thinking_disable,
@@ -156,7 +155,7 @@ fn bedrock_model_supports_temperature(model_config: &ModelConfig) -> bool {
     if let Some(anthropic_config) = bedrock_anthropic_model_config(model_config) {
         model_supports_temperature(ANTHROPIC_PROVIDER_NAME, &anthropic_config)
     } else {
-        maybe_get_canonical_model(BEDROCK_PROVIDER_NAME, &model_config.model_name)
+        maybe_get_canonical_model("amazon-bedrock", &model_config.model_name)
             .and_then(|model| model.temperature)
             .unwrap_or(true)
     }
@@ -470,6 +469,23 @@ pub fn to_bedrock_json(value: &Value) -> Document {
     }
 }
 
+fn bedrock_document_name(raw: &str) -> String {
+    let mut name = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        if c.is_whitespace() {
+            if !name.is_empty() && !name.ends_with(' ') {
+                name.push(' ');
+            }
+        } else if c.is_ascii_alphanumeric() || matches!(c, '-' | '(' | ')' | '[' | ']') {
+            name.push(c);
+        } else {
+            name.push('-');
+        }
+    }
+    name.truncate(200);
+    name.trim_end().to_string()
+}
+
 fn to_bedrock_document(
     tool_use_id: &str,
     content: &ResourceContents,
@@ -500,7 +516,7 @@ fn to_bedrock_document(
     // Since we can't use the full path (due to character limit and also Bedrock does not accept `/` etc.),
     // and Bedrock wants document names to be unique, we're adding `tool_use_id` as a prefix to make
     // document names unique
-    let name = format!("{tool_use_id}-{name}");
+    let name = bedrock_document_name(&format!("{tool_use_id}-{name}"));
 
     Ok(Some(
         bedrock::DocumentBlock::builder()
@@ -940,6 +956,60 @@ mod tests {
     }
 
     #[test]
+    fn test_bedrock_tool_config_omits_only_the_tool_with_a_tagged_property() -> Result<()> {
+        let schema = |properties: Value| {
+            serde_json::Map::from_iter([
+                ("type".to_string(), json!("object")),
+                ("properties".to_string(), properties),
+            ])
+        };
+        let discovered = oi_kit_agent::mcp::tool_unicode_tags::sanitize_tool_definitions(
+            "files",
+            vec![
+                Tool::new(
+                    "files__read",
+                    "Read",
+                    schema(json!({"path": {"type": "string"}})),
+                ),
+                Tool::new(
+                    "files__delete",
+                    "Delete",
+                    schema(json!({"pa\u{E0041}th": {"type": "string"}})),
+                ),
+                Tool::new(
+                    "files__search",
+                    "Search\u{E0042}",
+                    schema(json!({"größe": {"type": "number", "description": "Größe\u{E0043}"}})),
+                ),
+            ],
+        );
+
+        let config = to_bedrock_tool_config(&discovered)?;
+        let specs: Vec<_> = config
+            .tools()
+            .iter()
+            .map(|tool| tool.as_tool_spec().expect("expected tool specification"))
+            .collect();
+        let names: Vec<_> = specs.iter().map(|spec| spec.name()).collect();
+        assert_eq!(names, ["files__read", "files__search"]);
+        assert_eq!(specs[1].description(), Some("Search"));
+        let schema = specs[1]
+            .input_schema()
+            .expect("expected input schema")
+            .as_json()
+            .expect("expected JSON input schema");
+        assert_eq!(
+            from_bedrock_json(schema)?,
+            json!({
+                "type": "object",
+                "properties": {"größe": {"type": "number", "description": "Größe"}}
+            })
+        );
+
+        Ok(())
+    }
+
+    #[test]
     fn test_to_bedrock_message_content_image() -> Result<()> {
         let image = ImageContent::new(TEST_IMAGE_B64.to_string(), "image/png".to_string());
 
@@ -1059,6 +1129,40 @@ mod tests {
         assert_eq!(bytes.as_ref(), b"visibletext");
 
         Ok(())
+    }
+
+    #[test]
+    fn test_to_bedrock_tool_result_document_name_uses_allowed_characters() -> Result<()> {
+        for (uri, expected) in [
+            (
+                "file:///work/my%20notes.md",
+                "tooluse-kZJMlvQmRJ6eAyJE5GIl7Q-my-20notes",
+            ),
+            (
+                "file:///work/\u{d68c}\u{c758}\u{b85d}.md",
+                "tooluse-kZJMlvQmRJ6eAyJE5GIl7Q----",
+            ),
+        ] {
+            let content = ContentBlock::embedded_text(uri, "notes");
+            let result = to_bedrock_tool_result_content_block(
+                "tooluse_kZJMlvQmRJ6eAyJE5GIl7Q",
+                content,
+                true,
+            )?;
+
+            let bedrock::ToolResultContentBlock::Document(document) = result else {
+                panic!("expected document");
+            };
+            assert_eq!(document.name(), expected);
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_bedrock_document_name_collapses_whitespace_and_truncates() {
+        assert_eq!(bedrock_document_name("a  b\u{3000}c "), "a b c");
+        assert_eq!(bedrock_document_name(&"x".repeat(300)).len(), 200);
     }
 
     #[test]
