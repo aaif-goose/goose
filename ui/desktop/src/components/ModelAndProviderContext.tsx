@@ -46,7 +46,11 @@ const i18n = defineMessages({
 interface ModelAndProviderContextType {
   currentModel: string | null;
   currentProvider: string | null;
-  changeModel: (sessionId: string | null, model: Model) => Promise<boolean>;
+  changeModel: (
+    sessionId: string | null,
+    model: Model,
+    thinkingEffortConfigId?: string
+  ) => Promise<boolean>;
   getCurrentModelAndProvider: () => Promise<{ model: string | null; provider: string }>;
   getFallbackModelAndProvider: () => Promise<{ model: string; provider: string }>;
   getCurrentModelAndProviderForDisplay: () => Promise<{ model: string | null; provider: string }>;
@@ -65,9 +69,10 @@ export { i18n as modelAndProviderMessages };
 
 function patchAcpSessionProviderModel(
   sessionId: string,
-  { providerId, modelId }: AppliedSessionProviderModel
+  providerModel: AppliedSessionProviderModel
 ) {
-  if (!providerId && !modelId) return;
+  const { providerId, modelId } = providerModel;
+  if (!providerId && !modelId && !providerModel.configOptions) return;
 
   const currentSession = acpChatSessionStore.getSnapshot(sessionId)?.session;
   if (!currentSession) return;
@@ -81,6 +86,7 @@ function patchAcpSessionProviderModel(
         : modelId === ''
           ? { toolshim: false, model_name: '' }
           : { ...(currentSession.model_config ?? { toolshim: false }), model_name: modelId },
+    acp_config_options: providerModel.configOptions ?? currentSession.acp_config_options,
   });
 }
 
@@ -90,7 +96,7 @@ export const ModelAndProviderProvider: React.FC<ModelAndProviderProviderProps> =
   const intl = useIntl();
 
   const changeModel = useCallback(
-    async (sessionId: string | null, model: Model) => {
+    async (sessionId: string | null, model: Model, thinkingEffortConfigId?: string) => {
       const modelName = model.name;
       const providerName = model.provider;
       let phase = 'agent';
@@ -102,7 +108,8 @@ export const ModelAndProviderProvider: React.FC<ModelAndProviderProviderProps> =
             providerName,
             modelName,
             model.request_params?.thinking_effort ?? null,
-            (partial) => patchAcpSessionProviderModel(sessionId, partial)
+            (partial) => patchAcpSessionProviderModel(sessionId, partial),
+            thinkingEffortConfigId
           );
           patchAcpSessionProviderModel(sessionId, applied);
         }
