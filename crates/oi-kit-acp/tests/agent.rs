@@ -1,26 +1,22 @@
+mod common;
+
 use agent_client_protocol::schema::v1::{
     AgentCapabilities, AvailableCommand, AvailableCommandInput, AvailableCommandsUpdate,
-    ConfigOptionUpdate, CurrentModeUpdate, PermissionOption, PermissionOptionKind,
-    RequestPermissionRequest, SessionConfigOption, SessionConfigOptionCategory,
+    ConfigOptionUpdate, CurrentModeUpdate, PermissionOptionKind, SessionCapabilities,
+    SessionCloseCapabilities, SessionConfigOption, SessionConfigOptionCategory,
     SessionConfigSelectOption, SessionInfoUpdate, SessionMode, SessionModeState, SessionUpdate,
-    StopReason, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
-    UnstructuredCommandInput, Usage, UsageUpdate,
+    StopReason, ToolCall, UnstructuredCommandInput, Usage, UsageUpdate,
 };
+use common::{connect, finished, permission, permission_request, says, settle, withdrawn, within};
+use futures::future::BoxFuture;
 use futures::StreamExt;
-use oi_kit_acp::testing::{MockAgent, MockHandle, Step, SESSION_ID};
+use oi_kit_acp::testing::{MockAgent, Step, SESSION_ID};
 use oi_kit_acp::{AcpAgent, AgentCommand, ConfigOption, McpServer, Modes, Snapshot, TurnEvent};
 use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::permission::Permission;
 use std::path::Path;
 use std::time::Duration;
-
-async fn connect(agent: MockAgent) -> (AcpAgent, MockHandle) {
-    let (mock, outgoing, incoming) = agent.start();
-    let agent = AcpAgent::connect_with_streams(outgoing, incoming)
-        .await
-        .unwrap();
-    (agent, mock)
-}
+use tokio::sync::oneshot;
 
 async fn run_prompt(agent: &AcpAgent) -> Vec<TurnEvent> {
     agent
@@ -61,26 +57,6 @@ fn effort_option(current: &str) -> ConfigOption {
 
 fn title(title: &str) -> SessionUpdate {
     SessionUpdate::SessionInfoUpdate(SessionInfoUpdate::new().title(title.to_string()))
-}
-
-fn permission_request(call: &'static str, kinds: &[PermissionOptionKind]) -> Step {
-    Step::Permission(RequestPermissionRequest::new(
-        SESSION_ID,
-        ToolCallUpdate::new(call, ToolCallUpdateFields::new().title(call.to_string())),
-        kinds
-            .iter()
-            .map(|kind| PermissionOption::new(format!("{kind:?}"), "label", *kind))
-            .collect(),
-    ))
-}
-
-fn finished(call: &'static str, output: &str) -> Step {
-    Step::Update(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
-        call,
-        ToolCallUpdateFields::new()
-            .status(ToolCallStatus::Completed)
-            .content(vec![output.to_string().into()]),
-    )))
 }
 
 #[tokio::test]
@@ -465,6 +441,325 @@ async fn giving_up_on_a_turn_withdraws_its_open_permission_request() {
     assert_eq!(
         mock.received("session/request_permission"),
         [serde_json::json!({ "outcome": { "outcome": "cancelled" } })]
+    );
+}
+
+#[tokio::test]
+async fn a_turn_nobody_listened_to_does_not_leave_the_agent_waiting() {
+    let (agent, mock) = connect(MockAgent {
+        prompts: vec![
+            vec![permission_request(
+                "call",
+                &[PermissionOptionKind::AllowOnce],
+            )],
+            vec![says("second")],
+        ],
+        ..Default::default()
+    })
+    .await;
+    agent.open_new(Path::new("/work"), &[]).await.unwrap();
+    let unpolled = agent
+        .prompt(&Message::user().with_text("one"))
+        .await
+        .unwrap();
+    // The agent has the prompt after the first, and the client its request after the second.
+    settle(&agent).await;
+    settle(&agent).await;
+
+    drop(unpolled);
+
+    let events = within(async {
+        let events = agent.prompt(&Message::user().with_text("two")).await;
+        events.unwrap().collect::<Vec<_>>().await
+    })
+    .await;
+    assert_eq!(mock.received("session/request_permission"), [withdrawn()]);
+    assert!(
+        matches!(&events[..], [TurnEvent::Message(_), TurnEvent::End { .. }]),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_finished_turn_that_is_still_held_leaves_the_next_turns_request_alone() {
+    let (agent, mock) = connect(MockAgent {
+        prompts: vec![
+            vec![says("first")],
+            vec![permission_request(
+                "call",
+                &[PermissionOptionKind::AllowOnce],
+            )],
+        ],
+        ..Default::default()
+    })
+    .await;
+    agent.open_new(Path::new("/work"), &[]).await.unwrap();
+    let mut first = agent
+        .prompt(&Message::user().with_text("one"))
+        .await
+        .unwrap();
+    while !matches!(within(first.next()).await, Some(TurnEvent::End { .. })) {}
+    let mut second = agent
+        .prompt(&Message::user().with_text("two"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        within(second.next()).await,
+        Some(TurnEvent::Permission { .. })
+    ));
+
+    drop(first);
+
+    assert!(agent.answer_permission("call", Permission::AllowOnce).await);
+    mock.wait_for("session/request_permission", 1).await;
+    assert_eq!(
+        mock.received("session/request_permission"),
+        [serde_json::json!({ "outcome": { "outcome": "selected", "optionId": "AllowOnce" } })]
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_turn_tells_the_agent_and_withdraws_its_open_requests() {
+    use PermissionOptionKind::AllowOnce;
+    let (agent, mock) = connect(MockAgent {
+        prompts: vec![vec![
+            Step::Permissions(vec![
+                permission("first", &[AllowOnce]),
+                permission("second", &[AllowOnce]),
+            ]),
+            Step::End(StopReason::Cancelled, None),
+        ]],
+        ..Default::default()
+    })
+    .await;
+    agent.open_new(Path::new("/work"), &[]).await.unwrap();
+
+    agent.cancel().await;
+    settle(&agent).await;
+    assert!(
+        mock.received("session/cancel").is_empty(),
+        "there was no turn to cancel"
+    );
+
+    let mut events = agent
+        .prompt(&Message::user().with_text("clean up"))
+        .await
+        .unwrap();
+    let mut open = Vec::new();
+    for _ in 0..2 {
+        match within(events.next()).await {
+            Some(TurnEvent::Permission { id, .. }) => open.push(id),
+            other => panic!("expected a permission request, got {other:?}"),
+        }
+    }
+    assert_eq!(open, ["first", "second"]);
+
+    agent.cancel().await;
+
+    mock.wait_for("session/request_permission", 2).await;
+    assert_eq!(
+        mock.received("session/cancel"),
+        [serde_json::json!({ "sessionId": SESSION_ID })]
+    );
+    assert_eq!(
+        mock.received("session/request_permission"),
+        [withdrawn(), withdrawn()]
+    );
+    assert!(
+        !agent
+            .answer_permission("first", Permission::AllowOnce)
+            .await
+    );
+    let rest: Vec<_> = within(events.collect()).await;
+    assert!(
+        matches!(&rest[..], [TurnEvent::End { stop_reason, .. }] if stop_reason == "cancelled"),
+        "{rest:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_cancel_does_not_wait_for_a_request_the_agent_sits_on() {
+    for ignored in ["session/set_mode", "session/set_config_option"] {
+        let (_finish_turn, turn_finished) = oneshot::channel();
+        let (agent, mock) = connect(MockAgent {
+            ignores: Some(ignored),
+            prompts: vec![vec![Step::Gate(turn_finished)]],
+            ..Default::default()
+        })
+        .await;
+        agent.open_new(Path::new("/work"), &[]).await.unwrap();
+        let reached = {
+            let mut unanswered: BoxFuture<_> = if ignored == "session/set_mode" {
+                Box::pin(agent.set_mode("code"))
+            } else {
+                Box::pin(agent.set_config_option("effort", "high"))
+            };
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), &mut unanswered)
+                    .await
+                    .is_err()
+            );
+            let _events = agent
+                .prompt(&Message::user().with_text("go"))
+                .await
+                .unwrap();
+            agent.cancel().await;
+            tokio::time::timeout(Duration::from_secs(5), mock.wait_for("session/cancel", 1))
+                .await
+                .is_ok()
+        };
+
+        // Not dropped, because a client that is stuck behind the request never stops.
+        agent.abandon();
+        assert!(reached, "the cancel is stuck behind {ignored}");
+        assert_eq!(
+            mock.methods()[3..],
+            ["session/prompt", "session/cancel"],
+            "after initialize, session/new and {ignored}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_turn_that_was_given_up_is_finished_before_the_next_one_starts() {
+    let (finish_first, first_finished) = oneshot::channel();
+    let (agent, mock) = connect(MockAgent {
+        prompts: vec![
+            vec![
+                says("first"),
+                Step::Gate(first_finished),
+                says("late"),
+                permission_request("late", &[PermissionOptionKind::AllowOnce]),
+                Step::End(StopReason::Cancelled, None),
+            ],
+            vec![says("second")],
+        ],
+        ..Default::default()
+    })
+    .await;
+    agent.open_new(Path::new("/work"), &[]).await.unwrap();
+    let mut events = agent
+        .prompt(&Message::user().with_text("one"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        within(events.next()).await,
+        Some(TurnEvent::Message(_))
+    ));
+    drop(events);
+
+    let two = Message::user().with_text("two");
+    let mut second = std::pin::pin!(agent.prompt(&two));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut second)
+            .await
+            .is_err(),
+        "the first turn is still running"
+    );
+    settle(&agent).await;
+    assert_eq!(mock.received("session/prompt").len(), 1);
+
+    finish_first.send(()).unwrap();
+    let events: Vec<_> = within(async { second.await.unwrap().collect().await }).await;
+
+    assert_eq!(
+        mock.received("session/request_permission"),
+        [withdrawn()],
+        "nobody is left to answer a request of the first turn"
+    );
+    let [TurnEvent::Message(message), TurnEvent::End { stop_reason, .. }] = &events[..] else {
+        panic!("expected one message and the end of the turn, got {events:?}");
+    };
+    assert_eq!(message.as_concat_text(), "second");
+    assert_eq!(stop_reason, "end_turn");
+}
+
+#[tokio::test]
+async fn a_permission_request_nobody_can_answer_is_withdrawn() {
+    use PermissionOptionKind::AllowOnce;
+    let (ask, asked) = oneshot::channel();
+    let (agent, mock) = connect(MockAgent {
+        prompts: vec![vec![
+            Step::Permissions(vec![
+                permission("call", &[AllowOnce]),
+                permission("call", &[AllowOnce]),
+            ]),
+            Step::End(StopReason::EndTurn, None),
+            Step::Gate(asked),
+            permission_request("after the turn", &[AllowOnce]),
+        ]],
+        ..Default::default()
+    })
+    .await;
+    agent.open_new(Path::new("/work"), &[]).await.unwrap();
+    let mut events = agent
+        .prompt(&Message::user().with_text("go"))
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert!(matches!(
+            within(events.next()).await,
+            Some(TurnEvent::Permission { id, .. }) if id == "call"
+        ));
+    }
+    assert!(agent.answer_permission("call", Permission::AllowOnce).await);
+    assert!(matches!(
+        within(events.next()).await,
+        Some(TurnEvent::End { .. })
+    ));
+    settle(&agent).await;
+
+    ask.send(()).unwrap();
+
+    mock.wait_for("session/request_permission", 3).await;
+    assert_eq!(
+        mock.received("session/request_permission"),
+        [
+            withdrawn(),
+            serde_json::json!({ "outcome": { "outcome": "selected", "optionId": "AllowOnce" } }),
+            withdrawn(),
+        ],
+        "the request that was asked again, its repeat, and the one after the turn"
+    );
+    assert!(
+        !agent
+            .answer_permission("after the turn", Permission::AllowOnce)
+            .await
+    );
+}
+
+#[tokio::test]
+async fn dropping_an_agent_closes_its_session_without_waiting_for_a_turn() {
+    let (finish_turn, turn_finished) = oneshot::channel();
+    let (agent, mock) = connect(MockAgent {
+        capabilities: AgentCapabilities::new().session_capabilities(
+            SessionCapabilities::new().close(SessionCloseCapabilities::new()),
+        ),
+        prompts: vec![vec![Step::Gate(turn_finished)]],
+        ..Default::default()
+    })
+    .await;
+    agent.open_new(Path::new("/work"), &[]).await.unwrap();
+    drop(
+        agent
+            .prompt(&Message::user().with_text("go"))
+            .await
+            .unwrap(),
+    );
+    mock.wait_for("session/prompt", 1).await;
+
+    let dropped = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || drop(agent)),
+    )
+    .await;
+
+    // Lets a client that waited for its turn stop, so the test fails and does not hang.
+    drop(finish_turn);
+    assert!(dropped.is_ok(), "the turn was never going to end");
+    assert_eq!(
+        mock.received("session/close"),
+        [serde_json::json!({ "sessionId": SESSION_ID })]
     );
 }
 

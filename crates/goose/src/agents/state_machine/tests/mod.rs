@@ -8,6 +8,7 @@ use crate::agents::state_machine::Emitter;
 use crate::session::extension_data::{EnabledExtensionsState, ExtensionData, ExtensionState};
 use oi_kit_agent::max_turns::MAX_TURNS_MESSAGE;
 
+mod acp_agent;
 mod agent_reply;
 mod calculator_extension;
 mod cancellation;

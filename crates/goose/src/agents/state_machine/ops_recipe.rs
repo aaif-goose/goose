@@ -49,11 +49,15 @@ pub(super) fn command_error(
 
 pub struct RecipeOperation {
     services: Arc<StateMachineServices>,
+    runs_tools: bool,
 }
 
 impl RecipeOperation {
-    pub fn new(services: Arc<StateMachineServices>) -> Self {
-        Self { services }
+    pub fn new(services: Arc<StateMachineServices>, runs_tools: bool) -> Self {
+        Self {
+            services,
+            runs_tools,
+        }
     }
 
     async fn run_recipe(
@@ -74,6 +78,20 @@ impl RecipeOperation {
             if let Err(error) = response.validate() {
                 return command_error(conversation, format!("Recipe is not valid: {error}"), emit);
             }
+        }
+
+        // A recipe with sub-recipes is loaded with the summon extension.
+        let needs_goose_tools =
+            recipe.extensions.iter().flatten().next().is_some() || recipe.response.is_some();
+        if needs_goose_tools && !self.runs_tools {
+            return command_error(
+                conversation,
+                format!(
+                    "Recipe '{name}' declares extensions, sub-recipes or a structured response. \
+                     That needs goose to run its tools, and in this session the agent runs its own."
+                ),
+                emit,
+            );
         }
 
         for extension in recipe

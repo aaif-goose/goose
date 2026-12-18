@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Result};
 use console::style;
+use goose::acp::AgentSession;
 use goose::config::paths::Paths;
 use goose::config::Config;
 use goose::conversation::message::Message;
@@ -76,24 +77,37 @@ async fn check_provider(
     let model_config = goose::model_config::model_config_from_user_config(&provider, &model)
         .map_err(|e| ProviderCheckError::InvalidModel(e.to_string()))?;
 
-    let provider_client = goose::providers::create(&provider, Vec::new())
+    let create_failed = |e: anyhow::Error| {
+        let error = e.to_string();
+        ProviderCheckError::ProviderCreate {
+            show_api_key_hint: error.contains("not found") || error.contains("API_KEY"),
+            error,
+        }
+    };
+    let entry = goose::providers::get_from_registry(&provider)
         .await
-        .map_err(|e| {
-            let error = e.to_string();
-            ProviderCheckError::ProviderCreate {
-                show_api_key_hint: error.contains("not found") || error.contains("API_KEY"),
-                error,
-            }
-        })?;
-
-    let test_msg = Message::user().with_text("Say 'ok'");
-    let start = std::time::Instant::now();
-    goose::session_context::with_session_id(
-        Some("check".to_string()),
-        provider_client.complete(&model_config, "", &[test_msg], &[]),
-    )
-    .await
-    .map_err(ProviderCheckError::ProviderRequest)?;
+        .map_err(create_failed)?;
+    let start;
+    if let Some(agent_config) = entry.agent() {
+        // An agent is checked by opening a session, not by spending a prompt on it.
+        start = std::time::Instant::now();
+        AgentSession::standalone(&provider, agent_config)
+            .await
+            .map_err(|e| ProviderCheckError::ProviderCreate {
+                error: e.to_string(),
+                show_api_key_hint: false,
+            })?;
+    } else {
+        let provider_client = entry.create(Vec::new()).await.map_err(create_failed)?;
+        let test_msg = Message::user().with_text("Say 'ok'");
+        start = std::time::Instant::now();
+        goose::session_context::with_session_id(
+            Some("check".to_string()),
+            provider_client.complete(&model_config, "", &[test_msg], &[]),
+        )
+        .await
+        .map_err(ProviderCheckError::ProviderRequest)?;
+    }
 
     Ok(ProviderCheckSuccess {
         provider,

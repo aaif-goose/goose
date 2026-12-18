@@ -655,7 +655,7 @@ impl SessionManager {
     pub async fn maybe_update_name(
         &self,
         id: &str,
-        provider: Arc<dyn Provider>,
+        provider: Option<Arc<dyn Provider>>,
     ) -> Result<Option<SessionNameUpdate>> {
         let session = self.get_session(id, true).await?;
 
@@ -676,20 +676,25 @@ impl SessionManager {
             return self.system_generated_name_update(id, name).await;
         }
 
-        let model_config = match session.model_config.clone() {
-            Some(model_config) => model_config,
-            None => {
-                let model_name =
-                    crate::config::Config::global()
-                        .get_goose_model()
-                        .map_err(|_| {
-                            anyhow::anyhow!("Could not resolve model config: missing model")
-                        })?;
-                crate::model_config::model_config_from_user_config(
-                    provider.get_name(),
-                    &model_name,
-                )?
+        let model = match provider {
+            Some(provider) => {
+                let model_config = match session.model_config.clone() {
+                    Some(model_config) => model_config,
+                    None => {
+                        let model_name = crate::config::Config::global()
+                            .get_goose_model()
+                            .map_err(|_| {
+                                anyhow::anyhow!("Could not resolve model config: missing model")
+                            })?;
+                        crate::model_config::model_config_from_user_config(
+                            provider.get_name(),
+                            &model_name,
+                        )?
+                    }
+                };
+                Some((provider, model_config))
             }
+            None => None,
         };
         let conversation = session
             .conversation
@@ -701,16 +706,18 @@ impl SessionManager {
             .filter(|m| matches!(m.role, Role::User) && m.is_user_visible())
             .count();
 
-        let should_generate_name = if provider.manages_own_context() {
-            user_message_count == 1
-        } else {
-            user_message_count <= MSG_COUNT_FOR_SESSION_NAME_GENERATION
+        let should_generate_name = match &model {
+            Some((provider, _)) if !provider.manages_own_context() => {
+                user_message_count <= MSG_COUNT_FOR_SESSION_NAME_GENERATION
+            }
+            _ => user_message_count == 1,
         };
 
         if should_generate_name {
             let name = generate_session_name(
-                provider.as_ref(),
-                &model_config,
+                model
+                    .as_ref()
+                    .map(|(provider, model_config)| (provider.as_ref(), model_config)),
                 id,
                 &conversation,
                 Some(session.working_dir.as_path()),
@@ -3839,7 +3846,7 @@ mod tests {
         add_user_message(&sm, &session.id).await;
 
         let update = sm
-            .maybe_update_name(&session.id, naming_test_provider())
+            .maybe_update_name(&session.id, Some(naming_test_provider()))
             .await
             .unwrap();
         assert_eq!(
@@ -3879,7 +3886,7 @@ mod tests {
         .unwrap();
 
         let update = sm
-            .maybe_update_name(&session.id, Arc::new(StatefulNamingTestProvider))
+            .maybe_update_name(&session.id, Some(Arc::new(StatefulNamingTestProvider)))
             .await
             .unwrap()
             .unwrap();
@@ -3914,12 +3921,49 @@ mod tests {
         .unwrap();
 
         let update = sm
-            .maybe_update_name(&session.id, Arc::new(LocalNamingTestProvider))
+            .maybe_update_name(&session.id, Some(Arc::new(LocalNamingTestProvider)))
             .await
             .unwrap()
             .unwrap();
 
         assert_eq!(update.name, "investigate local naming without");
+    }
+
+    #[tokio::test]
+    async fn test_maybe_update_name_without_a_provider_uses_the_first_message_only() {
+        let temp_dir = TempDir::new().unwrap();
+        let sm = SessionManager::new(temp_dir.path().to_path_buf());
+        let session = sm
+            .create_session(
+                temp_dir.path().to_path_buf(),
+                "New Chat".to_string(),
+                SessionType::User,
+                GooseMode::default(),
+            )
+            .await
+            .unwrap();
+        sm.add_message(
+            &session.id,
+            &Message::user().with_text("investigate session naming with ACP agents"),
+        )
+        .await
+        .unwrap();
+
+        let update = sm
+            .maybe_update_name(&session.id, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(update.name, "investigate session naming with");
+
+        sm.add_message(&session.id, &Message::user().with_text("a second request"))
+            .await
+            .unwrap();
+        assert!(sm
+            .maybe_update_name(&session.id, None)
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[tokio::test]
@@ -3945,7 +3989,7 @@ mod tests {
         add_user_message(&sm, &session.id).await;
 
         let update = sm
-            .maybe_update_name(&session.id, naming_test_provider())
+            .maybe_update_name(&session.id, Some(naming_test_provider()))
             .await
             .unwrap();
         assert!(update.is_none());
@@ -3984,7 +4028,7 @@ mod tests {
             let sm = sm.clone();
             let id = session.id.clone();
             let provider: Arc<dyn Provider> = provider.clone();
-            async move { sm.maybe_update_name(&id, provider).await }
+            async move { sm.maybe_update_name(&id, Some(provider)).await }
         });
 
         provider.started.notified().await;
@@ -4026,7 +4070,7 @@ mod tests {
         add_user_message(&sm, &session.id).await;
 
         let update = sm
-            .maybe_update_name(&session.id, naming_test_provider())
+            .maybe_update_name(&session.id, Some(naming_test_provider()))
             .await
             .unwrap();
         assert_eq!(
@@ -4039,7 +4083,7 @@ mod tests {
         assert!(!reloaded.user_set_name);
 
         let update = sm
-            .maybe_update_name(&session.id, naming_test_provider())
+            .maybe_update_name(&session.id, Some(naming_test_provider()))
             .await
             .unwrap();
         assert!(update.is_none());
@@ -4119,7 +4163,7 @@ mod tests {
         add_user_message(&sm, &session.id).await;
 
         let update = sm
-            .maybe_update_name(&session.id, naming_test_provider())
+            .maybe_update_name(&session.id, Some(naming_test_provider()))
             .await
             .unwrap();
         assert!(update.is_none());

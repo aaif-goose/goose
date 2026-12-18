@@ -239,21 +239,20 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                                     let refresh_provider_id = refresh_job.provider_id;
                                     let mut refresh_guard =
                                         connection_bg.provider_inventory.refresh_guard(&refresh_identity);
-                                    let provider_result: Result<Arc<dyn Provider>> =
+                                    let backend_result: Result<Backend> =
                                         AssertUnwindSafe(async {
                                             connection_bg.open_session(&session_id_bg.0).await?;
-                                            let provider = connection_bg
+                                            let backend = connection_bg
                                                 .services
-                                                .provider(&session_id_bg.0)
+                                                .backend(&session_id_bg.0)
                                                 .await
                                                 .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-                                            let provider_name = provider.get_name().to_string();
-                                            if provider_name != refresh_provider_id {
+                                            if backend.name() != refresh_provider_id {
                                                 return Err(anyhow::anyhow!(
                                                     "provider changed before inventory refresh completed"
                                                 ));
                                             }
-                                            Ok(provider)
+                                            Ok(backend)
                                         })
                                         .catch_unwind()
                                 .await
@@ -262,8 +261,8 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                                 })
                                 .and_then(|result| result);
 
-                                let fetch_result = match provider_result {
-                                    Ok(provider) => {
+                                let fetch_result = match backend_result {
+                                    Ok(backend) => {
                                         match ensure_refresh_identity_current(
                                             &refresh_provider_id,
                                             &refresh_identity,
@@ -271,7 +270,7 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                                         .await
                                         {
                                             Ok(()) => match AssertUnwindSafe(
-                                                provider.fetch_recommended_models(
+                                                backend.recommended_models(
                                                     crate::model_config::global_toolshim(),
                                                 ),
                                             )

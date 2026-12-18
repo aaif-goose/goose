@@ -1,8 +1,5 @@
-use std::sync::Arc;
-
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use oi_kit_providers::base::Provider;
 use oi_kit_providers::model::ModelConfig;
 
 use crate::agents::state_machine::{
@@ -14,15 +11,24 @@ use crate::conversation::Conversation;
 use crate::session::Session;
 
 pub struct StatusOperation {
-    provider: Arc<dyn Provider>,
+    provider_name: String,
     model_config: ModelConfig,
+    context_limit: usize,
+    can_clear: bool,
 }
 
 impl StatusOperation {
-    pub fn new(provider: Arc<dyn Provider>, model_config: ModelConfig) -> Self {
+    pub fn new(
+        provider_name: String,
+        model_config: ModelConfig,
+        context_limit: usize,
+        can_clear: bool,
+    ) -> Self {
         Self {
-            provider,
+            provider_name,
             model_config,
+            context_limit,
+            can_clear,
         }
     }
 
@@ -44,23 +50,18 @@ impl StatusOperation {
         ])
     }
 
-    async fn status(
+    fn status(
         &self,
         session: &Session,
         conversation: &Conversation,
         emit: &Emitter,
     ) -> Result<OperationResult<GooseEffect>> {
-        let context_limit = crate::context_limit::get_context_limit(
-            self.provider.as_ref(),
-            &self.model_config.model_name,
-        )
-        .await?;
         let context_tokens = session.usage.total_tokens.unwrap_or(0);
         let lifetime_tokens = session.accumulated_usage.total_tokens.unwrap_or(0);
-        let context_pct = if context_limit > 0 {
+        let context_pct = if self.context_limit > 0 {
             format!(
                 "{}%",
-                ((context_tokens as f64 / context_limit as f64) * 100.0)
+                ((context_tokens as f64 / self.context_limit as f64) * 100.0)
                     .round()
                     .min(100.0) as usize
             )
@@ -78,11 +79,11 @@ impl StatusOperation {
                  - Context: {} / {} tokens ({})",
                 session.id,
                 self.model_config.model_name,
-                self.provider.get_name(),
+                self.provider_name,
                 session.goose_mode,
                 lifetime_tokens,
                 context_tokens,
-                context_limit,
+                self.context_limit,
                 context_pct,
             ))
             .with_visibility(true, false);
@@ -118,9 +119,11 @@ impl Operation<Session, GooseEffect> for StatusOperation {
         let mut commands = vec![Command::new(
             "status",
             "Show session status: session ID, model, provider, mode, and token usage",
-            move |call| Box::pin(self.status(call.session, call.conversation, call.emit)),
+            move |call| {
+                Box::pin(async move { self.status(call.session, call.conversation, call.emit) })
+            },
         )];
-        if !self.provider.manages_own_context() {
+        if self.can_clear {
             commands.push(Command::new(
                 "clear",
                 "Clear the conversation history",

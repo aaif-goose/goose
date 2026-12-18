@@ -140,14 +140,17 @@ fn fresh_text_run() -> (String, i64) {
     )
 }
 
-/// Dropping the pending requests makes the handler that waits on each one answer the
-/// agent with `Cancelled`, so a stream that is dropped with a card open does not leave
-/// the agent waiting.
-struct PendingPermissions(Arc<Shared>);
+struct OpenPrompt {
+    updates: mpsc::UnboundedReceiver<PromptUpdate>,
+    shared: Arc<Shared>,
+}
 
-impl Drop for PendingPermissions {
+impl Drop for OpenPrompt {
     fn drop(&mut self) {
-        self.0.permissions.lock().unwrap().clear();
+        // Closed first: a request that is stored after the others were withdrawn then
+        // fails to reach this stream, and the client withdraws it.
+        self.updates.close();
+        client::cancel_permissions(&self.shared);
     }
 }
 
@@ -301,28 +304,30 @@ impl AcpAgent {
         response_rx.await.context("ACP request cancelled")?
     }
 
-    /// Text and image content of `input` is sent; other content is ignored.
+    /// Text and image content of `input` is sent; other content is ignored. Waits until
+    /// the agent has answered the prompt before this one, also when that was cancelled.
     pub async fn prompt(&self, input: &Message) -> Result<BoxStream<'static, TurnEvent>> {
         let shared = self.shared.clone();
+        let turn = shared.prompt_lock.clone().lock_owned().await;
         shared.pending_tool_updates.lock().unwrap().clear();
-        shared.permissions.lock().unwrap().clear();
         shared.rejected.lock().unwrap().clear();
 
-        let (response_tx, mut updates) = mpsc::channel(64);
+        let (response_tx, updates) = mpsc::unbounded_channel();
+        let mut open = OpenPrompt { updates, shared };
         self.send(ClientRequest::Prompt {
             session_id: self.session_id()?,
             content: convert::prompt_content(input),
             response_tx,
+            turn,
         })
         .await?;
 
         Ok(Box::pin(async_stream::stream! {
-            let _pending_permissions = PendingPermissions(shared.clone());
             // One id and timestamp per contiguous run, so a client can join the chunks into one message.
             let mut text_run: Option<(String, i64)> = None;
             let mut thought_run: Option<(String, i64)> = None;
 
-            while let Some(update) = updates.recv().await {
+            while let Some(update) = open.updates.recv().await {
                 match update {
                     PromptUpdate::Text(text) => {
                         let (id, created) = text_run.get_or_insert_with(fresh_text_run).clone();
@@ -358,7 +363,7 @@ impl AcpAgent {
                     PromptUpdate::ToolCallComplete { id, raw_output, content, is_error } => {
                         text_run = None;
                         thought_run = None;
-                        let denied = shared.rejected.lock().unwrap().remove(&id);
+                        let denied = open.shared.rejected.lock().unwrap().remove(&id);
                         let result = if denied {
                             CallToolResult::error(vec![RmcpContent::text("Tool call was denied.")])
                         } else if is_error {
@@ -368,19 +373,18 @@ impl AcpAgent {
                         };
                         yield TurnEvent::Message(Message::user().with_tool_response(id, Ok(result)));
                     }
-                    PromptUpdate::PermissionRequest { request, response_tx } => {
+                    PromptUpdate::PermissionRequest(request) => {
                         text_run = None;
                         thought_run = None;
-                        let id = request.tool_call.tool_call_id.0.to_string();
-                        let card = convert::permission_card(&request);
-                        shared
-                            .permissions
-                            .lock()
-                            .unwrap()
-                            .insert(id.clone(), (response_tx, request.options));
-                        yield TurnEvent::Permission { id, card };
+                        yield TurnEvent::Permission {
+                            id: request.tool_call.tool_call_id.0.to_string(),
+                            card: convert::permission_card(&request),
+                        };
                     }
                     PromptUpdate::Complete(stop_reason, usage) => {
+                        // A stream that is kept after its turn must not withdraw the
+                        // requests of a later one when it is dropped.
+                        drop(open);
                         yield TurnEvent::End {
                             stop_reason: convert::stop_reason(stop_reason),
                             usage: usage.map(|usage| {
@@ -394,6 +398,7 @@ impl AcpAgent {
                         break;
                     }
                     PromptUpdate::Error(error) => {
+                        drop(open);
                         yield TurnEvent::Failed(convert::error(error));
                         break;
                     }
@@ -404,8 +409,7 @@ impl AcpAgent {
 
     /// False when no request with this id is waiting for an answer.
     pub async fn answer_permission(&self, id: &str, permission: Permission) -> bool {
-        let Some((response_tx, options)) = self.shared.permissions.lock().unwrap().remove(id)
-        else {
+        let Some((responder, options)) = self.shared.permissions.lock().unwrap().remove(id) else {
             return false;
         };
         if matches!(
@@ -414,8 +418,14 @@ impl AcpAgent {
         ) {
             self.shared.rejected.lock().unwrap().insert(id.to_string());
         }
-        let _ = response_tx.send(convert::permission_response(&options, permission));
+        let _ = responder.respond(convert::permission_response(&options, permission));
         true
+    }
+
+    pub async fn cancel(&self) {
+        if self.shared.prompt_lock.try_lock().is_err() {
+            let _ = self.send(ClientRequest::Cancel).await;
+        }
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -424,14 +434,6 @@ impl AcpAgent {
 
     pub fn subscribe(&self) -> watch::Receiver<Snapshot> {
         self.shared.snapshot.subscribe()
-    }
-
-    pub async fn close_session(&self, session_id: &str) {
-        let _ = self
-            .send(ClientRequest::CloseSession {
-                session_id: SessionId::new(session_id),
-            })
-            .await;
     }
 
     /// Stops the client without waiting for the agent, which may never answer. Nothing
