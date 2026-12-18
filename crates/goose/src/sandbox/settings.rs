@@ -167,5 +167,17 @@ mod tests {
         let error = read_argv(&config, key).unwrap_err();
         assert!(error.contains("can't be read"), "{error}");
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        // Inside a directory that can't be searched, the file can't even be seen.
+        let hidden_dir = dir.path().join("hidden");
+        std::fs::create_dir(&hidden_dir).unwrap();
+        let hidden = hidden_dir.join("config.yaml");
+        std::fs::write(&hidden, format!("{key}: [\"/bin/sh\"]\n")).unwrap();
+        std::fs::set_permissions(&hidden_dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let config =
+            Config::new_with_config_paths(vec![hidden], dir.path().join("secrets")).unwrap();
+        let error = read_argv(&config, key).unwrap_err();
+        std::fs::set_permissions(&hidden_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(error.contains("can't be read"), "{error}");
     }
 }

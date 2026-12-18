@@ -651,8 +651,18 @@ impl Config {
         let mut unreadable = Vec::new();
 
         for path in &self.config_paths {
-            if !path.exists() {
-                continue;
+            match path.try_exists() {
+                Ok(true) => {}
+                Ok(false) => continue,
+                // A file whose directory can't be searched may exist: it isn't absent.
+                Err(e) => {
+                    tracing::warn!("Failed to load config {:?}: {}. Skipping.", path, e);
+                    unreadable.push(UnreadableFile {
+                        path: path.clone(),
+                        content: None,
+                    });
+                    continue;
+                }
             }
             let content = match std::fs::read(path).map(String::from_utf8) {
                 Ok(Ok(content)) => content,
