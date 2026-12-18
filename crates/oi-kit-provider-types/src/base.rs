@@ -518,6 +518,8 @@ pub async fn collect_stream(
         if let Some(msg) = msg_opt {
             final_message = Some(match final_message {
                 Some(mut prev) => {
+                    prev.metadata.output_token_limit_reached |=
+                        msg.metadata.output_token_limit_reached;
                     // A multi-block message is a complete unit from the
                     // provider (e.g. a closing Thinking block bundled with the
                     // start of subsequent content), not a raw incremental
@@ -528,7 +530,6 @@ pub async fn collect_stream(
                     let is_single_block_delta = msg.content.len() == 1;
                     for new_content in msg.content {
                         match (&mut prev.content.last_mut(), &new_content) {
-                            // Coalesce consecutive text blocks
                             (
                                 Some(MessageContentBlock::Text(last_text)),
                                 MessageContentBlock::Text(new_text),
@@ -543,11 +544,6 @@ pub async fn collect_stream(
                             {
                                 last_text.text.push_str(&new_text.text);
                             }
-                            // Coalesce consecutive thinking blocks, mirroring
-                            // Conversation::push's signature rules: append while
-                            // the previous block is unsigned or the incoming
-                            // delta shares its signature; a signed block never
-                            // absorbs a differently-signed delta.
                             (
                                 Some(MessageContentBlock::Thinking(last_thinking)),
                                 MessageContentBlock::Thinking(new_thinking),
@@ -984,6 +980,24 @@ mod tests {
         let (msg, usage) = collect_stream(Box::pin(stream)).await.unwrap();
         assert_eq!(content_to_strings(&msg), vec!["Hello"]);
         assert_eq!(usage.model, "unknown");
+    }
+
+    #[tokio::test]
+    async fn test_collect_stream_preserves_trailing_output_limit() {
+        let mut marker = Message::assistant();
+        marker.metadata.output_token_limit_reached = true;
+        let stream = futures::stream::iter([
+            Ok((
+                Some(Message::assistant().with_text("Partial summary")),
+                None,
+            )),
+            Ok((Some(marker), None)),
+        ]);
+
+        let (message, _) = collect_stream(Box::pin(stream)).await.unwrap();
+
+        assert_eq!(message.as_concat_text(), "Partial summary");
+        assert!(message.metadata.output_token_limit_reached);
     }
 
     #[tokio::test]
