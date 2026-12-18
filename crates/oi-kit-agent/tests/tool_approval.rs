@@ -554,7 +554,7 @@ struct Host {
     saved: Mutex<Vec<Message>>,
     tx: mpsc::UnboundedSender<AgentEvent>,
     rx: Mutex<mpsc::UnboundedReceiver<AgentEvent>>,
-    /// Sent while the run still had something to save.
+    /// Sent before the effects of the same step were saved.
     sent_before_a_save: Mutex<Vec<Message>>,
 }
 

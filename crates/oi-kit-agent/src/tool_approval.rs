@@ -200,7 +200,7 @@ fn confirmation_request_id(message: &Message) -> Option<&str> {
     })
 }
 
-/// Sends the confirmation requests that the turn has in `saved` and not in `before`.
+/// Only this turn's requests count, so a call ID reused from an earlier turn is still sent.
 pub(crate) fn send_new_confirmation_requests(
     before: &Conversation,
     saved: &Conversation,
