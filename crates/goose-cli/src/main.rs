@@ -38,6 +38,10 @@ fn main() -> Result<()> {
     #[cfg(windows)]
     enable_windows_vt_processing();
 
+    if goose_cli::glibc_trim::is_serve_invocation(std::env::args_os()) {
+        goose_cli::glibc_trim::configure_serve_arenas();
+    }
+
     let handle = std::thread::Builder::new()
         .name("goose-cli-main".to_string())
         .stack_size(8 * 1024 * 1024)
