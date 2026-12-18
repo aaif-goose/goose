@@ -401,6 +401,10 @@ async fn handle_requests(
                 mcp_servers,
                 response_tx,
             } => {
+                // The new session's id is not known until the agent answers. Without a
+                // session every update is accepted, so the ones it sends first are kept.
+                let previous = shared.snapshot.borrow().clone();
+                shared.update(|snapshot| *snapshot = Snapshot::default());
                 let result = cx
                     .send_request(NewSessionRequest::new(work_dir).mcp_servers(
                         convert::mcp_servers(&mcp_servers, &capabilities.mcp_capabilities),
@@ -417,7 +421,10 @@ async fn handle_requests(
                         });
                         session_ids.push(session.session_id);
                     })
-                    .map_err(|error| method_error(AGENT_METHOD_NAMES.session_new, error));
+                    .map_err(|error| {
+                        shared.snapshot.send_replace(previous);
+                        method_error(AGENT_METHOD_NAMES.session_new, error)
+                    });
                 log_undelivered(response_tx.send(result), AGENT_METHOD_NAMES.session_new);
             }
             ClientRequest::LoadSession {

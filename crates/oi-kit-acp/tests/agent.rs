@@ -302,6 +302,28 @@ async fn loading_a_session_leaves_nothing_of_the_one_it_replaces() {
 }
 
 #[tokio::test]
+async fn opening_another_session_leaves_nothing_of_the_one_it_replaces() {
+    let (agent, _mock) = connect(MockAgent {
+        opening_updates: vec![title("Just opened")],
+        prompts: vec![vec![
+            Step::Update(title("First session")),
+            Step::Update(SessionUpdate::UsageUpdate(UsageUpdate::new(1_200, 200_000))),
+        ]],
+        ..Default::default()
+    })
+    .await;
+    agent.open_new(Path::new("/work"), &[]).await.unwrap();
+    let opened = agent.snapshot();
+    assert_eq!(opened.title.as_deref(), Some("Just opened"));
+    run_prompt(&agent).await;
+    assert_eq!(agent.snapshot().context_size, 200_000);
+
+    agent.open_new(Path::new("/work"), &[]).await.unwrap();
+
+    assert_eq!(agent.snapshot(), opened);
+}
+
+#[tokio::test]
 async fn a_failed_load_keeps_the_open_session() {
     let (agent, mock) = connect(MockAgent {
         capabilities: AgentCapabilities::new().load_session(true),
