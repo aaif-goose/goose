@@ -1959,7 +1959,7 @@ mod tests {
 
     #[test]
     fn provider_creation_context_preserves_acp_error_code() {
-        let source = anyhow::Error::new(oi_kit_acp::Error {
+        let source = anyhow::Error::new(oi_kit_acp::client::Error {
             code: -32000,
             message: "Authentication required".to_string(),
             data: None,

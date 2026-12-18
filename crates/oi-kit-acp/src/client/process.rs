@@ -1,4 +1,4 @@
-use crate::AgentProcess;
+use crate::client::AgentProcess;
 use anyhow::{Context, Result};
 use oi_kit_agent::subprocess::configure_subprocess;
 use std::process::Stdio;

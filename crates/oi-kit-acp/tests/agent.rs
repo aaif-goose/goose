@@ -7,8 +7,10 @@ use agent_client_protocol::schema::v1::{
     UnstructuredCommandInput, Usage, UsageUpdate,
 };
 use futures::StreamExt;
-use oi_kit_acp::testing::{MockAgent, MockHandle, Step, SESSION_ID};
-use oi_kit_acp::{AcpAgent, AgentCommand, ConfigOption, McpServer, Modes, Snapshot, TurnEvent};
+use oi_kit_acp::client::testing::{MockAgent, MockHandle, Step, SESSION_ID};
+use oi_kit_acp::client::{
+    AcpAgent, AgentCommand, ConfigOption, McpServer, Modes, Snapshot, TurnEvent,
+};
 use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::permission::Permission;
 use std::path::Path;
@@ -353,7 +355,7 @@ async fn a_failed_load_keeps_the_open_session() {
         .unwrap_err();
 
     assert!(error
-        .downcast_ref::<oi_kit_acp::Error>()
+        .downcast_ref::<oi_kit_acp::client::Error>()
         .unwrap()
         .is_invalid_params());
     assert_eq!(agent.snapshot(), open);

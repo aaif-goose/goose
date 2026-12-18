@@ -1,7 +1,7 @@
 use anyhow::{anyhow, bail, Result};
 use async_stream::try_stream;
 use futures::StreamExt;
-use oi_kit_acp::{AcpAgent, AgentProcess, ConfigOption, McpServer, Modes, TurnEvent};
+use oi_kit_acp::client::{AcpAgent, AgentProcess, ConfigOption, McpServer, Modes, TurnEvent};
 use oi_kit_providers::conversation::token_usage::ProviderUsage;
 use rmcp::model::{Role, Tool};
 use std::collections::HashMap;
@@ -55,7 +55,7 @@ pub struct AcpProviderConfig {
 /// and the memo is the only part we added — but a spent account or a missing credential
 /// says nothing about the prompt at all, so retrying would burn the single fallback the
 /// session gets and consume a memo the agent never actually refused.
-fn retry_without_memo_could_help(error: &oi_kit_acp::Error) -> bool {
+fn retry_without_memo_could_help(error: &oi_kit_acp::client::Error) -> bool {
     if error.is_auth_required() {
         return false;
     }
@@ -67,7 +67,7 @@ fn retry_without_memo_could_help(error: &oi_kit_acp::Error) -> bool {
         != Some(crate::acp::CREDITS_EXHAUSTED_REASON)
 }
 
-fn provider_error_from_acp(error: oi_kit_acp::Error) -> ProviderError {
+fn provider_error_from_acp(error: oi_kit_acp::client::Error) -> ProviderError {
     if error.is_auth_required() {
         ProviderError::Authentication(error.to_string())
     } else {
@@ -878,7 +878,7 @@ pub(super) fn resolve_effort_value(
 /// dead subprocess or dropped connection, and goose's own send failures carry no
 /// ACP error at all.
 fn effort_option_error(value: &str, error: anyhow::Error) -> ProviderError {
-    match error.downcast_ref::<oi_kit_acp::Error>() {
+    match error.downcast_ref::<oi_kit_acp::client::Error>() {
         Some(acp_error) if acp_error.is_invalid_params() => ProviderError::InvalidValue(format!(
             "Agent rejected thinking effort '{value}': {acp_error}"
         )),
@@ -930,7 +930,7 @@ mod tests {
         SessionConfigSelectOption, SessionMode, SessionModeId, SessionModeState, SessionUpdate,
         StopReason, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, UsageUpdate,
     };
-    use oi_kit_acp::testing::{MockAgent, MockHandle, Step, SESSION_ID};
+    use oi_kit_acp::client::testing::{MockAgent, MockHandle, Step, SESSION_ID};
     use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock as RmcpContent};
     use std::time::Duration;
     use test_case::test_case;
@@ -973,7 +973,7 @@ mod tests {
 
     #[test]
     fn prompt_auth_error_maps_to_provider_authentication() {
-        let error = provider_error_from_acp(oi_kit_acp::Error {
+        let error = provider_error_from_acp(oi_kit_acp::client::Error {
             code: -32000,
             message: "Authentication required".to_string(),
             data: None,
@@ -984,7 +984,7 @@ mod tests {
 
     #[test]
     fn prompt_internal_error_remains_request_failed() {
-        let error = provider_error_from_acp(oi_kit_acp::Error {
+        let error = provider_error_from_acp(oi_kit_acp::client::Error {
             code: -32603,
             message: "Internal error".to_string(),
             data: None,

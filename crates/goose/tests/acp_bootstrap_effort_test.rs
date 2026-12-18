@@ -10,7 +10,7 @@ use agent_client_protocol::{on_receive_request, Agent as SacpAgent, ByteStreams}
 use goose::acp::{AcpProvider, AcpProviderConfig};
 use goose::config::GooseMode;
 use goose::providers::base::Provider;
-use oi_kit_acp::AcpAgent;
+use oi_kit_acp::client::AcpAgent;
 use oi_kit_providers::thinking::ThinkingEffortSupport;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -283,7 +283,7 @@ async fn loaded_session_refreshes_the_effort_mirror() {
         mode_mapping: HashMap::new(),
     };
 
-    let client = oi_kit_acp::testing::connect_observed(
+    let client = oi_kit_acp::client::testing::connect_observed(
         client_write.compat_write(),
         client_read.compat(),
         move |notification| {

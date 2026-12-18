@@ -1,4 +1,4 @@
-use crate::AcpAgent;
+use crate::client::AcpAgent;
 use agent_client_protocol::schema::v1::{
     AgentCapabilities, CloseSessionRequest, CloseSessionResponse, InitializeRequest,
     InitializeResponse, LoadSessionRequest, LoadSessionResponse, NewSessionRequest,

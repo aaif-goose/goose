@@ -1,4 +1,4 @@
-use crate::{AgentCommand, ConfigOption, Error, McpServer, Modes};
+use crate::client::{AgentCommand, ConfigOption, Error, McpServer, Modes};
 use agent_client_protocol::schema::v1::{
     Annotations as AcpAnnotations, AvailableCommand, AvailableCommandInput, ContentBlock,
     EnvVariable, HttpHeader, ImageContent, McpCapabilities, McpServer as AcpMcpServer,
