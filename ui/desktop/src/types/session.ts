@@ -1,3 +1,4 @@
+import type { SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
 import type { Recipe } from '../recipe';
 import type { Message } from './message';
 
@@ -25,17 +26,12 @@ export type Usage = {
 };
 
 export type SessionType =
-  | 'user'
-  | 'scheduled'
-  | 'sub_agent'
-  | 'hidden'
-  | 'terminal'
-  | 'gateway'
-  | 'acp';
+  'user' | 'scheduled' | 'sub_agent' | 'hidden' | 'terminal' | 'gateway' | 'acp';
 
 export type Session = {
   accumulated_cost?: number | null;
   accumulated_usage?: Usage;
+  acp_config_options?: SessionConfigOption[];
   archived_at?: string | null;
   conversation?: Message[] | null;
   created_at: string;

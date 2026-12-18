@@ -56,6 +56,22 @@ describe('ACP sessions', () => {
     expect(session.session_type).toBe('scheduled');
   });
 
+  it('keeps the active session config options on the desktop session model', () => {
+    const configOptions = [
+      {
+        id: 'thinking_effort',
+        name: 'Thinking Effort',
+        type: 'select' as const,
+        currentValue: 'xhigh',
+        options: [{ value: 'xhigh', name: 'Extra high' }],
+      },
+    ];
+
+    expect(sessionInfoToSession(sessionInfo(), {}, configOptions).acp_config_options).toEqual(
+      configOptions
+    );
+  });
+
   it('does not synthesize a title when ACP omits one', () => {
     const session = sessionInfoToSession(sessionInfo({ title: undefined }));
 
@@ -151,6 +167,33 @@ describe('ACP sessions', () => {
       mcpServers: [],
       _meta: { client: 'goose-desktop' },
     });
+  });
+
+  it('returns config options advertised during session creation', async () => {
+    const configOptions = [
+      {
+        id: 'thinking_effort',
+        name: 'Thinking Effort',
+        type: 'select' as const,
+        currentValue: 'max',
+        options: [{ value: 'max', name: 'Max' }],
+      },
+    ];
+    const client = {
+      connection: {
+        agent: {
+          request: vi.fn().mockResolvedValue({ sessionId: 'session-1', configOptions }),
+        },
+      },
+      goose: {
+        sessionInfo_unstable: vi.fn().mockResolvedValue({ session: sessionInfo() }),
+      },
+    };
+    vi.mocked(getAcpClient).mockResolvedValue(
+      client as unknown as Awaited<ReturnType<typeof getAcpClient>>
+    );
+
+    await expect(acpNewSession('/tmp', undefined)).resolves.toMatchObject({ configOptions });
   });
 
   it('carries the recipe parameter scope id in new-session metadata', async () => {
