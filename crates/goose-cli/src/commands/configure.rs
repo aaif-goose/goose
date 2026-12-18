@@ -219,6 +219,31 @@ pub fn configure_telemetry_consent_dialog() -> anyhow::Result<bool> {
     Ok(enabled)
 }
 
+fn guided_setup_options() -> [(&'static str, &'static str, &'static str); 4] {
+    [
+        (
+            "openrouter",
+            "OpenRouter Login (Recommended)",
+            "Sign in with OpenRouter to automatically configure models",
+        ),
+        (
+            "tetrate",
+            "Tetrate Agent Router Service Login",
+            "Sign in with Tetrate Agent Router Service to automatically configure models",
+        ),
+        (
+            "manual",
+            "Manual Configuration",
+            "Choose a provider and enter credentials manually",
+        ),
+        (
+            "custom",
+            "Custom Provider",
+            "Add a custom OpenAI/Anthropic/Ollama compatible provider",
+        ),
+    ]
+}
+
 async fn handle_first_time_setup(config: &Config) -> anyhow::Result<()> {
     println!();
     println!("{}", style("Welcome to goose! Let's get you set up.").dim());
@@ -235,21 +260,7 @@ async fn handle_first_time_setup(config: &Config) -> anyhow::Result<()> {
     cliclack::intro(style(" goose-configure ").on_cyan().black())?;
 
     let setup_method = cliclack::select("How would you like to set up your provider?")
-        .item(
-            "openrouter",
-            "OpenRouter Login (Recommended)",
-            "Sign in with OpenRouter to automatically configure models",
-        )
-        .item(
-            "tetrate",
-            "Tetrate Agent Router Service Login",
-            "Sign in with Tetrate Agent Router Service to automatically configure models",
-        )
-        .item(
-            "manual",
-            "Manual Configuration",
-            "Choose a provider and enter credentials manually",
-        )
+        .items(&guided_setup_options())
         .interact()?;
 
     match setup_method {
@@ -272,6 +283,15 @@ async fn handle_first_time_setup(config: &Config) -> anyhow::Result<()> {
             }
         }
         "manual" => handle_manual_provider_setup().await,
+        "custom" => {
+            if let Err(e) = add_provider() {
+                println!(
+                    "\n  {} Custom provider setup failed: {} \n  Please try again or use manual configuration",
+                    style("Error").red().italic(),
+                    e,
+                );
+            }
+        }
         _ => unreachable!(),
     }
 
@@ -1953,6 +1973,19 @@ pub fn configure_max_turns_dialog() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn enable_developer_extension_by_default() -> bool {
+    set_extension_if_absent(ExtensionEntry {
+        enabled: true,
+        config: ExtensionConfig::Platform {
+            name: "developer".to_string(),
+            description: "Developer extension".to_string(),
+            display_name: Some(goose::config::DEFAULT_DISPLAY_NAME.to_string()),
+            bundled: Some(true),
+            available_tools: Vec::new(),
+        },
+    })
+}
+
 /// Handle OpenRouter authentication
 pub async fn handle_openrouter_auth() -> anyhow::Result<()> {
     use goose::config::{configure_openrouter, signup_openrouter::OpenRouterAuth};
@@ -2002,23 +2035,7 @@ pub async fn handle_openrouter_auth() -> anyhow::Result<()> {
                 Ok(_) => {
                     println!("✓ Configuration test passed!");
 
-                    // Enable the developer extension by default if not already enabled
-                    let entries = get_all_extensions();
-                    let has_developer = entries
-                        .iter()
-                        .any(|e| e.config.name() == "developer" && e.enabled);
-
-                    if !has_developer {
-                        set_extension(ExtensionEntry {
-                            enabled: true,
-                            config: ExtensionConfig::Platform {
-                                name: "developer".to_string(),
-                                description: "Developer extension".to_string(),
-                                display_name: Some(goose::config::DEFAULT_DISPLAY_NAME.to_string()),
-                                bundled: Some(true),
-                                available_tools: Vec::new(),
-                            },
-                        });
+                    if enable_developer_extension_by_default() {
                         println!("✓ Developer extension enabled");
                     }
 
@@ -2072,22 +2089,7 @@ pub async fn handle_tetrate_auth() -> anyhow::Result<()> {
                 Ok(_) => {
                     println!("✓ Configuration test passed!");
 
-                    let entries = get_all_extensions();
-                    let has_developer = entries
-                        .iter()
-                        .any(|e| e.config.name() == "developer" && e.enabled);
-
-                    if !has_developer {
-                        set_extension(ExtensionEntry {
-                            enabled: true,
-                            config: ExtensionConfig::Platform {
-                                name: "developer".to_string(),
-                                description: "Developer extension".to_string(),
-                                display_name: Some(goose::config::DEFAULT_DISPLAY_NAME.to_string()),
-                                bundled: Some(true),
-                                available_tools: Vec::new(),
-                            },
-                        });
+                    if enable_developer_extension_by_default() {
                         println!("✓ Developer extension enabled");
                     }
 
@@ -2501,6 +2503,17 @@ mod tests {
         config.set_goose_provider("openai").unwrap();
 
         assert!(!needs_guided_setup(&config));
+    }
+
+    #[test]
+    fn guided_setup_options_include_custom_provider() {
+        let options = guided_setup_options();
+        let values: Vec<_> = options.iter().map(|(value, _, _)| *value).collect();
+
+        assert_eq!(values, ["openrouter", "tetrate", "manual", "custom"]);
+        assert!(options
+            .iter()
+            .any(|(value, label, _)| *value == "custom" && *label == "Custom Provider"));
     }
 
     #[test]
