@@ -35,3 +35,11 @@ Edit only `docs/threat-model.md` (and tick boxes here). No web search. Verify ev
 - [x] 5.2 D-B gaps: add `path::symbol` or "(inferred)" to: conversation history kept in memory (§4 boundary 1), shell privileges over files (§4 boundary 4), every configuration claim in §3.1, and give skills/recipes an entry point `path::symbol` (find where goose loads skills and recipes).
 - [x] 5.3 §4 boundary 2 says "model-request hashes are audited": the audit inspector records tool requests only. Fix the wording.
 - [x] 5.4 Do the self-check of task 3.1 against every scenario of `specs/threat-model/spec.md`, then tick 3.1.
+
+## 6. Fix round 3 (Kimi round 3)
+
+Edit only `docs/threat-model.md`. Verify in code before writing.
+
+- [x] 6.1 Where `tool_call_labels.rs` is cited without a symbol (§2 boundary 4, §5), add the symbol that names `developer__shell`.
+- [x] 6.2 Mark as "(inferred)" or cite: §4 boundary 4-E (shell runs with the user's privileges), §4 boundary 6-S (malicious edit of `adversary.md`).
+- [x] 6.3 §5: rename "default session config" to "architect's current config (2026-12-18)" and list the enabled extensions as given in design.md Context (source: architect's goose config, read 2026-12-18). For `github` and web tools, cite the code that defines their capabilities or mark "(inferred)"; keep the verdict if `developer__shell` alone supports it.
