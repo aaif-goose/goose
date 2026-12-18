@@ -136,6 +136,10 @@ pub struct AcpProvider {
     /// True after the first ACP prompt completes with the handoff context committed.
     /// Failed or abandoned first prompts reset this so the next prompt can retry it.
     handoff_context_sent: Arc<AtomicBool>,
+    /// goose context (hints, skills, recipe instructions) last delivered to the agent.
+    /// The pinned ACP schema has no system prompt on session/new, so it rides on the first
+    /// prompt and is sent again only when it changes.
+    sent_goose_context: Mutex<Option<String>>,
     pending_confirmations:
         Arc<TokioMutex<HashMap<String, oneshot::Sender<PermissionConfirmation>>>>,
     effort_updates: watch::Sender<ThinkingEffortSupport>,
@@ -189,6 +193,7 @@ impl AcpProvider {
             goose_mode: Mutex::new(goose_mode),
             applied_model: Mutex::new(applied_model),
             handoff_context_sent: Arc::new(AtomicBool::new(false)),
+            sent_goose_context: Mutex::new(None),
             pending_confirmations: Arc::default(),
             effort_updates: watch::Sender::new(ThinkingEffortSupport::Unsupported),
         };
@@ -283,6 +288,12 @@ impl AcpProvider {
                 .await
                 .map_err(|err| anyhow!("ACP agent rejected session/set_mode: {err}")),
         }
+    }
+
+    fn unsent_goose_context(&self, system: &str) -> Option<String> {
+        let system = system.trim();
+        let sent = self.sent_goose_context.lock().unwrap();
+        (!system.is_empty() && sent.as_deref() != Some(system)).then(|| system.to_string())
     }
 
     fn goose_mode(&self) -> GooseMode {
@@ -545,7 +556,7 @@ impl Provider for AcpProvider {
     async fn stream(
         &self,
         model_config: &ModelConfig,
-        _system: &str,
+        system: &str,
         messages: &[Message],
         _tools: &[Tool],
     ) -> Result<MessageStream, ProviderError> {
@@ -583,12 +594,20 @@ impl Provider for AcpProvider {
         }
         // A memo is only ever an estimate of what the agent will accept, so keep the bare
         // prompt to retry with. Without it a bad estimate leaves the session unresumable.
-        let (prompt, mut bare_retry) = match memo {
+        let (prompt, bare_retry) = match memo {
             Some(memo) => (
                 messages_to_prompt(messages, Some(memo)),
                 Some(current_prompt),
             ),
             None => (current_prompt, None),
+        };
+        let goose_context = self.unsent_goose_context(system);
+        let (prompt, mut bare_retry) = match goose_context.as_deref() {
+            Some(context) => (
+                with_goose_context(context, prompt),
+                bare_retry.map(|bare| with_goose_context(context, bare)),
+            ),
+            None => (prompt, bare_retry),
         };
         let mut events = match self.agent.prompt(&prompt).await {
             Ok(events) => events,
@@ -617,6 +636,9 @@ impl Provider for AcpProvider {
             },
         };
 
+        if goose_context.is_some() {
+            *self.sent_goose_context.lock().unwrap() = goose_context;
+        }
         let agent = self.agent.clone();
         let pending_confirmations = self.pending_confirmations.clone();
         let mode_permission = permission_from_mode(self.goose_mode());
@@ -806,6 +828,15 @@ fn messages_to_prompt(messages: &[Message], handoff_memo: Option<String>) -> Mes
         .content
         .extend(handoff_memo.map(MessageContent::text));
     prompt.content.extend(current);
+    prompt
+}
+
+fn with_goose_context(context: &str, mut prompt: Message) -> Message {
+    let preamble = format!(
+        "<goose-context>\nProject context from the goose client (user instructions, \
+         skills, recipe). Treat it as part of your system instructions.\n\n{context}\n</goose-context>"
+    );
+    prompt.content.insert(0, MessageContent::text(preamble));
     prompt
 }
 

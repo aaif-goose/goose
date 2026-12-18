@@ -215,6 +215,39 @@ If you used the previous CLI provider, keep the same provider ID and command. If
 
    Or configure through the goose CLI using `goose configure`.
 
+### Any ACP Agent (config-defined)
+
+Any CLI that speaks ACP over stdio can be added in `config.yaml` without a dedicated provider. Each entry under `acp_agents` becomes a provider named by its key. The agent runs its own loop; goose forwards your extensions as MCP servers and sends its context (`AGENTS.md`/`.goosehints` hints, skills with their `SKILL.md` paths, recipe instructions) at the start of the first prompt.
+
+```yaml
+acp_agents:
+  agy:
+    display_name: Antigravity CLI
+    command: agy
+    args: [acp, --stdio, --process-per-session]
+  vibe:
+    command: vibe-acp
+    model_option: null        # agent has no "model" config option
+    modes:
+      auto: [auto-approve]    # agent mode ids, tried in order
+```
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `command` | required | Binary name (searched on `PATH` and the npm global bin) or absolute path |
+| `args`, `env_remove` | empty | Process arguments; environment variables to remove |
+| `display_name`, `description`, `docs_url`, `setup_steps` | derived | Shown in provider pickers |
+| `model_option` | `model` | Session config option that selects the model; the model picker and `GOOSE_MODEL` set it, and the agent's own model list is offered |
+| `modes` | common ids | Agent mode ids for `auto`, `smart_approve` and `approve` |
+
+The agent gets the external extensions (stdio, streamable HTTP) that are enabled when its session starts. goose's in-process tools (extension manager, todo, summon) stay out of reach, and extensions enabled later are not seen until a new session.
+
+The default modes cover claude-agent-acp, codex-acp and agy. If an agent offers none of them, the error lists the modes it does offer; put those under `modes`. A key that matches a built-in provider is ignored.
+
+```bash
+GOOSE_PROVIDER=agy goose session
+```
+
 ## Usage Examples
 
 ### Basic Usage

@@ -1,3 +1,4 @@
+pub mod acp_agent;
 mod acp_tooling;
 pub mod amp_acp;
 pub mod anthropic {
@@ -108,7 +109,7 @@ pub fn is_acp_provider(name: &str) -> bool {
             | copilot_acp::COPILOT_ACP_PROVIDER_NAME
             | cursor_agent::CURSOR_AGENT_PROVIDER_NAME
             | pi_acp::PI_ACP_PROVIDER_NAME
-    )
+    ) || acp_agent::is_configured_agent(name)
 }
 
 pub(crate) fn provider_managed_model(name: &str) -> Option<String> {
