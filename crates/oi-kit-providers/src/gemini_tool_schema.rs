@@ -325,8 +325,13 @@ fn split_type_list(object: &Map<String, Value>) -> Option<Value> {
 /// Keeps what a type list allows of the cleaned `anyOf` branches beside it,
 /// since both must hold: a branch of a listed type stays (`number` narrows to a
 /// listed `integer`), an untyped branch splits into one per listed type, and
-/// `null` stays only when listed.
-fn restrict_to_types(options: Vec<Value>, types: &[Value]) -> Result<Vec<Value>> {
+/// `null` stays only when listed. Each copy of a split branch counts toward
+/// `nodes`, the expansion budget.
+fn restrict_to_types(
+    options: Vec<Value>,
+    types: &[Value],
+    nodes: &mut usize,
+) -> Result<Vec<Value>> {
     let listed = |kind: &str| types.iter().any(|listed| listed.as_str() == Some(kind));
     let mut kept = Vec::new();
     for option in options {
@@ -349,10 +354,17 @@ fn restrict_to_types(options: Vec<Value>, types: &[Value]) -> Result<Vec<Value>>
             None => {
                 // Gemini enums hold strings only, so an enum keeps a branch to strings.
                 let enum_only = option.contains_key("enum");
+                let size = 1 + option.values().map(schema_nodes).sum::<usize>();
+                let mut copies = 0;
                 for kind in types.iter().filter_map(Value::as_str) {
                     if kind == "null" || (enum_only && kind != "string") {
                         continue;
                     }
+                    // The first copy stands in for the branch, already counted.
+                    if copies > 0 {
+                        charge(nodes, size)?;
+                    }
+                    copies += 1;
                     let mut branch = option.clone();
                     branch.insert("type".to_string(), Value::String(kind.to_string()));
                     if kind == "array" && !branch.contains_key("items") {
@@ -372,6 +384,26 @@ fn restrict_to_types(options: Vec<Value>, types: &[Value]) -> Result<Vec<Value>>
         bail!("\"type\" and \"anyOf\" share no type, which Gemini tool schemas can't express");
     }
     Ok(kept)
+}
+
+/// How many schema nodes (objects) a cleaned schema holds.
+fn schema_nodes(schema: &Value) -> usize {
+    match schema {
+        Value::Object(object) => 1 + object.values().map(schema_nodes).sum::<usize>(),
+        Value::Array(items) => items.iter().map(schema_nodes).sum(),
+        _ => 0,
+    }
+}
+
+/// Adds `count` nodes to the expansion budget, failing past the limit.
+fn charge(nodes: &mut usize, count: usize) -> Result<()> {
+    *nodes += count;
+    if *nodes > MAX_EXPANDED_NODES {
+        bail!(
+            "parameters expand to more than {MAX_EXPANDED_NODES} schema nodes after inlining $refs"
+        );
+    }
+    Ok(())
 }
 
 struct Cleaner<'a> {
@@ -437,10 +469,7 @@ impl<'a> Cleaner<'a> {
     }
 
     fn clean(&mut self, schema: &Value) -> Result<Value> {
-        self.nodes += 1;
-        if self.nodes > MAX_EXPANDED_NODES {
-            bail!("parameters expand to more than {MAX_EXPANDED_NODES} schema nodes after inlining $refs");
-        }
+        charge(&mut self.nodes, 1)?;
         let Some(object) = schema.as_object() else {
             // `true`/`false` schemas have no Gemini form; accept anything.
             return Ok(if schema.is_boolean() {
@@ -543,7 +572,7 @@ impl<'a> Cleaner<'a> {
             match (named.as_slice(), out.remove("anyOf")) {
                 // Several types next to an `anyOf`: keep the branches they allow.
                 ([_, _, ..], Some(Value::Array(options))) => {
-                    let options = restrict_to_types(options, &types)?;
+                    let options = restrict_to_types(options, &types, &mut self.nodes)?;
                     out.insert("anyOf".to_string(), Value::Array(options));
                 }
                 (named, options) => {
@@ -769,6 +798,25 @@ mod tests {
             "$defs": {"Wide": {"type": "object", "properties": leaves}}
         });
         let message = sanitize(&schema).unwrap_err().to_string();
+        assert!(
+            message.contains(&format!("more than {MAX_EXPANDED_NODES} schema nodes")),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn counts_split_type_list_branches_toward_the_size_limit() {
+        // Each level copies the expanded level below once per listed type.
+        let mut schema = json!({"type": "string"});
+        for _ in 0..14 {
+            schema = json!({
+                "type": ["object", "string"],
+                "anyOf": [{"properties": {"child": schema}}]
+            });
+        }
+        let message = sanitize(&json!({"type": "object", "properties": {"p": schema}}))
+            .unwrap_err()
+            .to_string();
         assert!(
             message.contains(&format!("more than {MAX_EXPANDED_NODES} schema nodes")),
             "{message}"
