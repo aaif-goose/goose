@@ -127,7 +127,7 @@ def trial_turns(trial: TrialResult, job_dir: Path) -> int | None:
         # that streamed 2000 tokens counts as 1, not 2000.
         seen_ids: set[str] = set()
         anon_chunks = 0
-        for line in goose_log.read_text(errors="replace").splitlines():
+        for line in goose_log.read_text(errors="replace").split("\n"):
             line = line.strip()
             if not line.startswith("{"):
                 continue
@@ -151,7 +151,7 @@ def trial_turns(trial: TrialResult, job_dir: Path) -> int | None:
     pi_log = trial_dir / "agent" / "pi.txt"
     if pi_log.is_file():
         count = 0
-        for line in pi_log.read_text(errors="replace").splitlines():
+        for line in pi_log.read_text(errors="replace").split("\n"):
             line = line.strip()
             if not line.startswith("{"):
                 continue
