@@ -505,7 +505,7 @@ async fn a_turn_nobody_listened_to_does_not_leave_the_agent_waiting() {
 }
 
 #[tokio::test]
-async fn a_finished_turn_that_is_still_held_leaves_the_next_turns_request_alone() {
+async fn a_stream_dropped_after_its_turn_leaves_the_next_turns_request_alone() {
     let (agent, mock) = connect(MockAgent {
         prompts: vec![
             vec![says("first")],
@@ -518,13 +518,12 @@ async fn a_finished_turn_that_is_still_held_leaves_the_next_turns_request_alone(
     })
     .await;
     agent.open_new(Path::new("/work"), &[]).await.unwrap();
-    let mut first = agent
+    let first = agent
         .prompt(&Message::user().with_text("one"))
         .await
         .unwrap();
-    while !matches!(within(first.next()).await, Some(TurnEvent::End { .. })) {}
-    let mut second = agent
-        .prompt(&Message::user().with_text("two"))
+    // The second prompt is not sent before the agent has answered the first.
+    let mut second = within(agent.prompt(&Message::user().with_text("two")))
         .await
         .unwrap();
     assert!(matches!(

@@ -12,6 +12,7 @@ use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, ConnectionTo,
 use anyhow::{Context, Result};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot, watch, OwnedMutexGuard};
 use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
@@ -103,6 +104,7 @@ pub(crate) struct Shared {
     // Held from the moment a prompt is queued until the agent has answered it, so the
     // updates of a prompt that was cancelled cannot land in the one that follows.
     pub(crate) prompt_lock: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) prompts_started: AtomicU64,
 }
 
 fn cancelled() -> RequestPermissionResponse {

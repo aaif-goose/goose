@@ -10,6 +10,7 @@ use oi_kit_provider_types::conversation::token_usage::Usage;
 use oi_kit_provider_types::permission::Permission;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock as RmcpContent, Role};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -143,6 +144,7 @@ fn fresh_text_run() -> (String, i64) {
 struct OpenPrompt {
     updates: mpsc::UnboundedReceiver<PromptUpdate>,
     shared: Arc<Shared>,
+    number: u64,
 }
 
 impl Drop for OpenPrompt {
@@ -150,7 +152,11 @@ impl Drop for OpenPrompt {
         // Closed first: a request that is stored after the others were withdrawn then
         // fails to reach this stream, and the client withdraws it.
         self.updates.close();
-        connection::cancel_permissions(&self.shared);
+        // A stream can outlive its turn, and the requests that are open by then belong
+        // to a later prompt.
+        if self.shared.prompts_started.load(Ordering::Acquire) == self.number {
+            connection::cancel_permissions(&self.shared);
+        }
     }
 }
 
@@ -312,8 +318,14 @@ impl AcpAgent {
         shared.pending_tool_updates.lock().unwrap().clear();
         shared.rejected.lock().unwrap().clear();
 
+        let number = shared.prompts_started.fetch_add(1, Ordering::AcqRel) + 1;
+
         let (response_tx, updates) = mpsc::unbounded_channel();
-        let mut open = OpenPrompt { updates, shared };
+        let mut open = OpenPrompt {
+            updates,
+            shared,
+            number,
+        };
         self.send(ClientRequest::Prompt {
             session_id: self.session_id()?,
             content: convert::prompt_content(input),
@@ -382,9 +394,6 @@ impl AcpAgent {
                         };
                     }
                     PromptUpdate::Complete(stop_reason, usage) => {
-                        // A stream that is kept after its turn must not withdraw the
-                        // requests of a later one when it is dropped.
-                        drop(open);
                         yield TurnEvent::End {
                             stop_reason: convert::stop_reason(stop_reason),
                             usage: usage.map(|usage| {
@@ -398,7 +407,6 @@ impl AcpAgent {
                         break;
                     }
                     PromptUpdate::Error(error) => {
-                        drop(open);
                         yield TurnEvent::Failed(convert::error(error));
                         break;
                     }
