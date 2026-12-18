@@ -293,12 +293,16 @@ async fn mid_reply_inband_compaction_and_manual_compact_refresh_system_prompt() 
     const WRITE_SUMMARY: &str = "write a structured summary of the conversation so far";
 
     let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline
+        .with_model_config(
+            oi_kit_providers::model::ModelConfig::new("gpt-4.1").with_context_limit(Some(200)),
+        )
+        .await;
     std::fs::write(
         pipeline.working_dir().join("AGENTS.md"),
         "PRE_AUTO_COMPACT_HINT",
     )?;
-    let large_response = "x".repeat((pipeline.context_limit() as f64 * 0.7) as usize);
-    let held_reply = api.on("trigger auto compact").hold_reply(large_response);
+    let held_reply = api.on("trigger auto compact").hold_reply("initial work");
     api.on(WRITE_SUMMARY).reply("inband-summary-notes");
     api.on("Your context was compacted")
         .reply("continued after auto compact");
