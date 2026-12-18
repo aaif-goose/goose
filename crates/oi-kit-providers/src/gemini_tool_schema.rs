@@ -48,12 +48,9 @@ const KEPT_KEYS: [&str; 22] = [
     "maximum",
 ];
 
-/// Keys that describe a value without constraining it.
-const ANNOTATION_KEYS: [&str; 5] = ["title", "description", "default", "example", "nullable"];
-
-/// Annotations a `$ref`'s siblings may still add under drafts 04 to 07, where
-/// other sibling keywords are ignored.
-const LEGACY_REF_ANNOTATIONS: [&str; 4] = ["title", "description", "default", "example"];
+/// Keys that describe a value without constraining it. Under drafts 04 to 07,
+/// these are the only sibling keywords a `$ref` keeps.
+const ANNOTATION_KEYS: [&str; 4] = ["title", "description", "default", "example"];
 
 /// Keys that only apply to arrays, moved onto the array branch of a type list.
 const ARRAY_KEYS: [&str; 3] = ["items", "minItems", "maxItems"];
@@ -233,17 +230,56 @@ fn is_open(schema: &Value) -> bool {
     schema.as_object().is_some_and(Map::is_empty)
 }
 
+/// Whether a cleaned schema accepts `null`: it is `nullable`, or of type
+/// `null`, or has an `anyOf` branch that accepts it, or names no type at all
+/// (an enum names strings, since cleaned enums hold strings only).
+fn allows_null(schema: &Map<String, Value>) -> bool {
+    if schema.get("nullable") == Some(&Value::Bool(true)) {
+        return true;
+    }
+    if let Some(kind) = schema.get("type") {
+        return kind.as_str() == Some("null");
+    }
+    if schema.contains_key("enum") {
+        return false;
+    }
+    match schema.get("anyOf").and_then(Value::as_array) {
+        Some(options) => options
+            .iter()
+            .any(|option| option.as_object().is_none_or(allows_null)),
+        None => true,
+    }
+}
+
+/// Drops `nullable` from a cleaned schema and the `anyOf` branches inside it.
+fn exclude_null(schema: &mut Map<String, Value>) {
+    schema.remove("nullable");
+    if let Some(Value::Array(options)) = schema.get_mut("anyOf") {
+        for option in options.iter_mut().filter_map(Value::as_object_mut) {
+            exclude_null(option);
+        }
+    }
+}
+
 /// Merges `entry` into `base` where both must hold: an `allOf` entry, or a
 /// `$ref`'s sibling keywords (`siblings`). `properties` merge recursively,
 /// `required` is unioned, enums intersect, bounds keep the stricter value and
-/// an open `{}` gives way. Annotations keep `base`'s value, or take the
-/// sibling's. Anything else that disagrees is an error.
+/// an open `{}` gives way. `null` stays allowed only when both sides allow it,
+/// so a type that leaves it out wins, while a side with no type (`{}`, or only
+/// a description) keeps the other's. Other annotations keep `base`'s value, or
+/// take the sibling's. Anything else that disagrees is an error.
 fn merge_schemas(
     base: &mut Map<String, Value>,
     entry: Map<String, Value>,
     siblings: bool,
 ) -> Result<()> {
+    let nullable = allows_null(base) && allows_null(&entry);
+    let marked = base.get("nullable") == Some(&Value::Bool(true))
+        || entry.get("nullable") == Some(&Value::Bool(true));
     for (key, value) in entry {
+        if key == "nullable" {
+            continue;
+        }
         let Some(existing) = base.get_mut(&key) else {
             base.insert(key, value);
             continue;
@@ -302,6 +338,11 @@ fn merge_schemas(
             }
             (key, _, _) => return Err(conflict(key, siblings)),
         }
+    }
+    if !nullable {
+        exclude_null(base);
+    } else if marked {
+        base.insert("nullable".to_string(), Value::Bool(true));
     }
     Ok(())
 }
@@ -522,7 +563,7 @@ impl<'a> Cleaner<'a> {
             let mut out = self.inline(reference)?;
             let mut siblings = without(object, &["$ref"]);
             if self.dialect.legacy_refs {
-                siblings.retain(|key, _| LEGACY_REF_ANNOTATIONS.contains(&key.as_str()));
+                siblings.retain(|key, _| ANNOTATION_KEYS.contains(&key.as_str()));
             }
             if let (Value::Object(base), Value::Object(siblings)) =
                 (&mut out, self.clean(&Value::Object(siblings))?)
@@ -1284,6 +1325,114 @@ mod tests {
         assert_eq!(
             sanitize(&schema).unwrap(),
             json!({"type": "string", "enum": ["a", "c"]})
+        );
+    }
+
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Id", "type": ["string", "integer"], "$defs": {"Id": {"type": ["string", "integer", "null"]}}}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}) ; "ref allows null, sibling type list does not"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Id", "type": ["string", "integer", "null"], "$defs": {"Id": {"type": ["string", "integer"]}}}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}) ; "sibling type list allows null, ref does not"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Name", "type": "string", "$defs": {"Name": {"type": ["string", "null"]}}}),
+        json!({"type": "string"}) ; "ref allows null, sibling type does not"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Name", "type": ["string", "null"], "$defs": {"Name": {"type": "string"}}}),
+        json!({"type": "string"}) ; "sibling allows null, ref type does not"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Name", "enum": ["a"], "$defs": {"Name": {"type": ["string", "null"]}}}),
+        json!({"type": "string", "enum": ["a"]}) ; "sibling string enum leaves null out"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Name", "description": "d", "$defs": {"Name": {"type": ["string", "null"]}}}),
+        json!({"type": "string", "nullable": true, "description": "d"}) ; "sibling description keeps the ref nullable"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Name", "description": "d", "$defs": {"Name": {"type": "string"}}}),
+        json!({"type": "string", "description": "d"}) ; "sibling description keeps the ref non-null"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Open", "type": ["string", "null"], "$defs": {"Open": {}}}),
+        json!({"type": "string", "nullable": true}) ; "open ref keeps the sibling nullable"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Id", "type": ["string", "integer", "null"], "$defs": {"Id": {"type": ["string", "integer", "null"]}}}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}], "nullable": true}) ; "ref and sibling both allow null"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [{"type": ["string", "integer", "null"]}, {"type": ["string", "integer"]}]}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}) ; "allOf nullable entry first"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [{"type": ["string", "integer"]}, {"type": ["string", "integer", "null"]}]}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}) ; "allOf nullable entry last"
+    )]
+    #[test_case::test_case(
+        json!({"type": ["string", "null"], "allOf": [{"type": "string"}]}),
+        json!({"type": "string"}) ; "allOf entry narrows a nullable outer type"
+    )]
+    #[test_case::test_case(
+        json!({"type": "string", "allOf": [{"type": ["string", "null"]}]}),
+        json!({"type": "string"}) ; "allOf nullable entry under a non-null outer type"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [{"type": ["string", "null"]}, {"description": "d"}]}),
+        json!({"type": "string", "nullable": true, "description": "d"}) ; "allOf description after a nullable entry"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [{"description": "d"}, {"type": ["string", "null"]}]}),
+        json!({"type": "string", "nullable": true, "description": "d"}) ; "allOf description before a nullable entry"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [{}, {"type": ["string", "null"]}]}),
+        json!({"type": "string", "nullable": true}) ; "allOf open entry before a nullable entry"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [{"type": ["string", "null"]}, {"type": ["string", "null"]}]}),
+        json!({"type": "string", "nullable": true}) ; "allOf entries both allow null"
+    )]
+    #[test_case::test_case(
+        json!({"type": "object", "allOf": [
+            {"properties": {"a": {"type": ["string", "null"]}}},
+            {"properties": {"a": {"type": "string"}}}
+        ]}),
+        json!({"type": "object", "properties": {"a": {"type": "string"}}}) ; "allOf property types"
+    )]
+    fn allows_null_only_where_both_sides_do(schema: Value, expected: Value) {
+        assert_eq!(sanitize(&schema).unwrap(), expected);
+    }
+
+    #[test]
+    fn ignores_ref_sibling_nullability_before_draft_2019_09() {
+        let schema = json!({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "properties": {
+                "id": {"$ref": "#/definitions/Id", "type": ["string", "integer"]},
+                "name": {"$ref": "#/definitions/Name", "type": ["string", "null"], "nullable": true},
+                "note": {"$ref": "#/definitions/Note", "type": "string", "description": "d"}
+            },
+            "definitions": {
+                "Id": {"type": ["string", "integer", "null"]},
+                "Name": {"type": "string"},
+                "Note": {"type": ["string", "null"]}
+            }
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": {"anyOf": [{"type": "string"}, {"type": "integer"}], "nullable": true},
+                    "name": {"type": "string"},
+                    "note": {"type": "string", "nullable": true, "description": "d"}
+                }
+            })
         );
     }
 

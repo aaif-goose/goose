@@ -1723,6 +1723,19 @@ mod tests {
                 "required": ["mode"]
             }) ; "draft-04 resource ignores const"
         )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {"id": {"$ref": "#/$defs/Id", "type": ["string", "integer"]}},
+                "required": ["id"],
+                "$defs": {"Id": {"type": ["string", "integer", "null"]}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {"id": {"anyOf": [{"type": "string"}, {"type": "integer"}]}},
+                "required": ["id"]
+            }) ; "ref sibling type list leaves null out"
+        )]
         #[tokio::test]
         async fn gemini_tool_schemas_keep_their_parameters(schema: Value, expected: Value) {
             let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
