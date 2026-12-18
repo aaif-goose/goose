@@ -85,6 +85,17 @@ impl UnreadableFile {
             .as_deref()
             .is_some_and(|content| content.contains(text))
     }
+
+    /// Whether this file could set `key`. One goose couldn't read at all might.
+    pub fn may_set(&self, key: &str) -> bool {
+        self.content
+            .as_deref()
+            .is_none_or(|content| content.contains(key))
+    }
+
+    pub fn was_read(&self) -> bool {
+        self.content.is_some()
+    }
 }
 
 /// Configuration management for goose.

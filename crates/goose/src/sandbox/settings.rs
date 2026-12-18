@@ -34,19 +34,21 @@ pub(crate) fn requested() -> bool {
 
 /// Read like any other setting. A confined command can't break the config files (they are
 /// protected paths), but a person can, and goose skips a file it can't parse for every
-/// setting. One that names this key was meant to set it: neither another file's value nor
-/// none at all is what it asked for.
+/// setting. One that names this key, or that couldn't be read at all, may set it: neither
+/// another file's value nor none at all is what it asked for.
 fn read_argv(config: &Config, key: &str) -> Result<Option<Vec<String>>, String> {
     // `get_param` treats a variable it can't decode as unset and falls back to the files.
     if std::env::var_os(key).is_some_and(|value| value.to_str().is_none()) {
         return Err(format!("{key} is not valid UTF-8"));
     }
     let (value, unreadable) = config.get_param_reporting_unreadable::<Vec<String>>(key);
-    if let Some(file) = unreadable.iter().find(|file| file.mentions(key)) {
-        return Err(format!(
-            "{} can't be parsed and names {key}; fix the file",
-            file.path.display()
-        ));
+    if let Some(file) = unreadable.iter().find(|file| file.may_set(key)) {
+        let path = file.path.display();
+        return Err(if file.was_read() {
+            format!("{path} can't be parsed and names {key}; fix the file")
+        } else {
+            format!("{path} can't be read, so it may set {key}; fix its permissions")
+        });
     }
     match value {
         Err(ConfigError::NotFound(_)) => Ok(None),
@@ -142,5 +144,28 @@ mod tests {
 
         std::fs::write(&broken, "OTHER: [unclosed").unwrap();
         assert!(read_argv(&config, key).unwrap().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cant_be_read_may_set_the_key() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let key = "GOOSE_SANDBOX_UNREADABLE_TEST";
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("locked.yaml");
+        std::fs::write(&locked, format!("{key}: [\"/bin/sh\"]\n")).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&locked).is_ok() {
+            // Running as root: the file stays readable.
+            return;
+        }
+        let config =
+            Config::new_with_config_paths(vec![locked.clone()], dir.path().join("secrets"))
+                .unwrap();
+
+        let error = read_argv(&config, key).unwrap_err();
+        assert!(error.contains("can't be read"), "{error}");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
 }
