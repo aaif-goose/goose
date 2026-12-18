@@ -31,7 +31,6 @@ const CWD_PLACEHOLDER: &str = "{cwd}";
 const READONLY_PLACEHOLDER: &str = "{readonly}";
 const READONLY_FLAG_PLACEHOLDER: (&str, &str) = ("{readonly:", "}");
 
-/// What the next confined process runs under.
 #[derive(Debug, Clone)]
 pub(crate) enum Plan {
     Unconfined,

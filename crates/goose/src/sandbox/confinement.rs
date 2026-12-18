@@ -14,7 +14,6 @@ pub enum SandboxMode {
     External,
 }
 
-/// Same shape for every caller (CLI, ACP), as proposed in #12805.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Confinement {
     pub mode: SandboxMode,
