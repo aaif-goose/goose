@@ -23,6 +23,7 @@ use sqlx::{Row, Sqlite, Transaction};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use tokio::sync::watch;
 use tracing::warn;
 
 const STALE_AFTER_HOURS: i64 = 24;
@@ -33,7 +34,7 @@ pub struct ProviderInventoryEntry {
     pub provider_id: String,
     pub provider_name: String,
     pub description: String,
-    pub default_model: String,
+    pub suggested_model: Option<String>,
     pub configured: bool,
     pub available: bool,
     pub provider_type: ProviderType,
@@ -134,6 +135,8 @@ impl InventoryIdentityInput {
             secret_inputs,
         } = self;
         let payload = serde_json::json!({
+            // Older snapshots could contain configured lists returned as discovery results.
+            "discovery_version": 2,
             "provider_family": provider_family,
             "public_inputs": public_inputs,
             "secret_inputs": secret_inputs,
@@ -177,6 +180,7 @@ pub struct RefreshPlan {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RefreshJobPlan {
     pub started: Vec<RefreshJob>,
+    pub in_flight: Vec<watch::Receiver<()>>,
     pub skipped: Vec<RefreshSkip>,
 }
 
@@ -193,15 +197,18 @@ impl RefreshJobPlan {
     }
 }
 
+// Removing a key drops its only sender, waking everyone who joined that refresh.
+type RefreshingKeys = Arc<RwLock<HashMap<String, watch::Sender<()>>>>;
+
 #[derive(Clone)]
 pub struct ProviderInventoryService {
     storage: Arc<SessionStorage>,
-    refreshing_keys: Arc<RwLock<HashSet<String>>>,
+    refreshing_keys: RefreshingKeys,
 }
 
 pub(crate) struct RefreshGuard {
     inventory_key: String,
-    refreshing_keys: Arc<RwLock<HashSet<String>>>,
+    refreshing_keys: RefreshingKeys,
     completed: bool,
 }
 
@@ -263,7 +270,6 @@ struct ProviderDescriptor {
     provider_id: String,
     provider_name: String,
     description: String,
-    default_model: String,
     identity: InventoryIdentity,
     configured: bool,
     available: bool,
@@ -277,14 +283,15 @@ struct ProviderDescriptor {
     setup_steps: Vec<String>,
     supports_refresh: bool,
     toolshim: bool,
-    static_models: Vec<ModelInfo>,
+    catalog_provider_id: String,
+    configured_models: Vec<ModelInfo>,
 }
 
 impl ProviderInventoryService {
     pub fn new(storage: Arc<SessionStorage>) -> ProviderInventoryService {
         ProviderInventoryService {
             storage,
-            refreshing_keys: Arc::new(RwLock::new(HashSet::new())),
+            refreshing_keys: RefreshingKeys::default(),
         }
     }
 
@@ -304,19 +311,33 @@ impl ProviderInventoryService {
             .refreshing_keys
             .read()
             .unwrap_or_else(|poisoned| recover_poisoned_read(poisoned, "refreshing_keys"))
-            .contains(&descriptor.identity.inventory_key);
+            .contains_key(&descriptor.identity.inventory_key);
         let models = inventory_models_from_snapshot(
             snapshot.as_ref(),
-            &descriptor.identity.provider_family,
-            &descriptor.static_models,
+            &descriptor.catalog_provider_id,
+            &descriptor.configured_models,
             descriptor.supports_refresh,
+            descriptor.toolshim,
         );
 
+        let suggested_model = if super::provider_managed_model(&descriptor.provider_id).is_none()
+            && !models.is_empty()
+        {
+            let available: HashSet<_> = models.iter().map(|model| model.id.as_str()).collect();
+            super::canonical::default_model_suggestion(
+                &descriptor.catalog_provider_id,
+                descriptor.toolshim,
+                |id| available.contains(id),
+            )
+        } else {
+            None
+        };
+
         Ok(Some(ProviderInventoryEntry {
+            suggested_model,
             provider_id: descriptor.provider_id,
             provider_name: descriptor.provider_name,
             description: descriptor.description,
-            default_model: descriptor.default_model,
             configured: descriptor.configured,
             available: descriptor.available,
             provider_type: descriptor.provider_type,
@@ -416,25 +437,21 @@ impl ProviderInventoryService {
                 continue;
             }
 
-            let already_refreshing = {
+            {
                 let mut refreshing_keys = self
                     .refreshing_keys
                     .write()
                     .unwrap_or_else(|poisoned| recover_poisoned_write(poisoned, "refreshing_keys"));
-                if refreshing_keys.contains(&descriptor.identity.inventory_key) {
-                    true
-                } else {
-                    refreshing_keys.insert(descriptor.identity.inventory_key.clone());
-                    false
+                let key = &descriptor.identity.inventory_key;
+                if let Some(refresh) = refreshing_keys.get(key) {
+                    plan.in_flight.push(refresh.subscribe());
+                    plan.skipped.push(RefreshSkip {
+                        provider_id: descriptor.provider_id,
+                        reason: RefreshSkipReason::AlreadyRefreshing,
+                    });
+                    continue;
                 }
-            };
-
-            if already_refreshing {
-                plan.skipped.push(RefreshSkip {
-                    provider_id: descriptor.provider_id,
-                    reason: RefreshSkipReason::AlreadyRefreshing,
-                });
-                continue;
+                refreshing_keys.insert(key.clone(), watch::channel(()).0);
             }
 
             inserted_refreshing.push(descriptor.identity.clone());
@@ -724,8 +741,7 @@ impl ProviderInventoryService {
         };
         let metadata = entry.metadata().clone();
         let available = entry.inventory_configured();
-        let configured = crate::config::provider_is_set_up(Config::global(), provider_id)
-            && (available || metadata.setup.as_ref().is_some_and(|setup| setup.acp));
+        let configured = entry.is_configured(available);
         let identity = if configured {
             entry
                 .inventory_identity()
@@ -739,13 +755,12 @@ impl ProviderInventoryService {
             provider_id: metadata.name.clone(),
             provider_name: metadata.display_name.clone(),
             description: metadata.description.clone(),
-            default_model: metadata.default_model.clone(),
             identity,
             configured,
             available,
             provider_type: entry.provider_type(),
             featured: metadata.featured,
-            acp: metadata.setup.as_ref().is_some_and(|setup| setup.acp),
+            acp: super::is_acp_provider(&metadata.name),
             visible_in_setup: metadata.deprecated.is_none(),
             deprecated: metadata.deprecated.is_some(),
             replacement: metadata
@@ -756,7 +771,8 @@ impl ProviderInventoryService {
             setup_steps: metadata.setup_steps.clone(),
             supports_refresh: entry.supports_inventory_refresh(),
             toolshim: entry.toolshim_enabled(crate::model_config::global_toolshim()),
-            static_models: metadata.known_models,
+            catalog_provider_id: entry.catalog_provider_id().to_string(),
+            configured_models: entry.configured_model_list().to_vec(),
         }))
     }
 
@@ -1016,6 +1032,17 @@ pub fn declarative_inventory_identity(
                 .secret_inputs
                 .insert("auth_cwd".to_string(), cwd.clone());
         }
+        if let Some(header_name) = &auth.header_name {
+            identity
+                .public_inputs
+                .insert("auth_header_name".to_string(), header_name.clone());
+        }
+        if let Some(header_value_prefix) = &auth.header_value_prefix {
+            identity.public_inputs.insert(
+                "auth_header_value_prefix".to_string(),
+                header_value_prefix.clone(),
+            );
+        }
     }
 
     Ok(identity)
@@ -1171,20 +1198,24 @@ fn configured_models_to_inventory(
 
 fn inventory_models_from_snapshot(
     snapshot: Option<&InventorySnapshot>,
-    provider_family: &str,
+    catalog_provider_id: &str,
     configured_models: &[ModelInfo],
     supports_refresh: bool,
+    toolshim: bool,
 ) -> Vec<InventoryModel> {
-    if !supports_refresh {
-        return configured_models_to_inventory(provider_family, configured_models);
-    }
-
-    match snapshot {
-        Some(snapshot) if !snapshot.models.is_empty() || snapshot.last_updated_at.is_some() => {
-            snapshot.models.clone()
-        }
-        _ => configured_models_to_inventory(provider_family, configured_models),
-    }
+    let cached = snapshot
+        .filter(|snapshot| supports_refresh && snapshot.last_updated_at.is_some())
+        .map(|snapshot| snapshot.models.clone());
+    super::base::resolve_model_inventory(
+        cached,
+        configured_models,
+        |models| configured_models_to_inventory(catalog_provider_id, models),
+        || {
+            let names =
+                super::canonical::recommended_models_from_catalog(catalog_provider_id, toolshim);
+            enrich_model_ids_with_canonical(catalog_provider_id, &names)
+        },
+    )
 }
 
 fn enriched_model(
@@ -1303,7 +1334,8 @@ mod tests {
 
     #[test]
     fn refresh_guard_complete_clears_refreshing_key() {
-        let refreshing_keys = Arc::new(RwLock::new(HashSet::from(["key-a".to_string()])));
+        let (tx, joined) = watch::channel(());
+        let refreshing_keys = Arc::new(RwLock::new(HashMap::from([("key-a".to_string(), tx)])));
         let mut guard = RefreshGuard {
             inventory_key: "key-a".to_string(),
             refreshing_keys: Arc::clone(&refreshing_keys),
@@ -1313,7 +1345,8 @@ mod tests {
         guard.complete();
         guard.complete();
 
-        assert!(!refreshing_keys.read().unwrap().contains("key-a"));
+        assert!(joined.has_changed().is_err());
+        assert!(!refreshing_keys.read().unwrap().contains_key("key-a"));
     }
 
     #[tokio::test]
@@ -1324,8 +1357,8 @@ mod tests {
         let right = test_identity("anthropic", "key-b");
         {
             let mut refreshing_keys = service.refreshing_keys.write().unwrap();
-            refreshing_keys.insert(left.inventory_key.clone());
-            refreshing_keys.insert(right.inventory_key.clone());
+            refreshing_keys.insert(left.inventory_key.clone(), watch::channel(()).0);
+            refreshing_keys.insert(right.inventory_key.clone(), watch::channel(()).0);
         }
 
         service.clear_refreshing_many(&[left, right]);
@@ -1458,20 +1491,36 @@ mod tests {
     }
 
     #[test]
-    fn inventory_uses_configured_models_before_first_successful_refresh() {
-        let configured_models = [ModelInfo::new("claude-sonnet-4-5").with_context_limit(0)];
+    fn inventory_preserves_last_success_then_user_models_when_refresh_fails() {
+        let configured_models = [ModelInfo::new("manual-model")];
         let snapshot = InventorySnapshot {
-            models: vec![],
-            last_updated_at: None,
+            models: vec![enriched_model("anthropic", "last-discovered-model", None)],
+            last_updated_at: Some(Utc::now()),
             last_refresh_attempt_at: Some(Utc::now()),
-            last_refresh_error: Some("auth failed".to_string()),
+            last_refresh_error: Some("model discovery failed".to_string()),
         };
 
-        let models =
-            inventory_models_from_snapshot(Some(&snapshot), "anthropic", &configured_models, true);
+        let models = inventory_models_from_snapshot(
+            Some(&snapshot),
+            "anthropic",
+            &configured_models,
+            true,
+            false,
+        );
 
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0].id, "claude-sonnet-4-5");
+        assert_eq!(models[0].id, "last-discovered-model");
+        let initial = InventorySnapshot {
+            last_updated_at: None,
+            ..snapshot
+        };
+        let models = inventory_models_from_snapshot(
+            Some(&initial),
+            "anthropic",
+            &configured_models,
+            true,
+            false,
+        );
+        assert_eq!(models[0].id, "manual-model");
     }
 
     #[test]
@@ -1484,10 +1533,22 @@ mod tests {
             last_refresh_error: None,
         };
 
-        let models =
-            inventory_models_from_snapshot(Some(&snapshot), "anthropic", &configured_models, true);
+        let models = inventory_models_from_snapshot(
+            Some(&snapshot),
+            "anthropic",
+            &configured_models,
+            true,
+            false,
+        );
 
         assert!(models.is_empty());
+    }
+
+    #[test]
+    fn inventory_without_catalog_identity_does_not_use_the_engines_models() {
+        assert!(
+            inventory_models_from_snapshot(None, "custom_no_catalog", &[], true, false).is_empty()
+        );
     }
 
     #[test]
@@ -1509,8 +1570,9 @@ mod tests {
 
         let models = inventory_models_from_snapshot(
             Some(&snapshot),
-            "chatgpt_codex",
+            "openai",
             &configured_models,
+            false,
             false,
         );
 

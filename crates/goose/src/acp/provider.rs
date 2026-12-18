@@ -292,7 +292,13 @@ impl AcpProvider {
             return Ok(());
         }
 
-        self.agent.set_config_option(config_id, model_name).await?;
+        let value = if self.name == crate::providers::cursor_agent::CURSOR_AGENT_PROVIDER_NAME {
+            let models = self.fetch_supported_models().await?;
+            crate::providers::cursor_agent::resolve_model(model_name, &models)
+        } else {
+            model_name.to_owned()
+        };
+        self.agent.set_config_option(config_id, &value).await?;
         *self.applied_model.lock().unwrap() = Some(model_name.to_string());
         Ok(())
     }

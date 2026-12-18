@@ -206,9 +206,9 @@ fn acp_catalog_and_custom_provider_methods_use_core_provider_store() {
             stored_key_status.pointer("/statuses/0"),
             Some(&serde_json::json!({
                 "providerId": "xai",
-                "isConfigured": false,
+                "isConfigured": true,
             })),
-            "a stored key alone should not make a provider configured"
+            "legacy credentials should be recognized without a setup record"
         );
 
         let saved = send_custom(

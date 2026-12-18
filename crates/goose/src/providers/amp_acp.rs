@@ -3,9 +3,7 @@ use futures::future::BoxFuture;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::acp::{
-    extension_configs_to_mcp_servers, AcpProvider, AcpProviderConfig, ACP_CURRENT_MODEL,
-};
+use crate::acp::{extension_configs_to_mcp_servers, AcpProvider, AcpProviderConfig};
 use crate::config::search_path::SearchPaths;
 use crate::config::{Config, GooseMode};
 use crate::providers::base::{
@@ -25,8 +23,6 @@ impl oi_kit_providers::base::ProviderDescriptor for AmpAcpProvider {
             AMP_ACP_PROVIDER_NAME,
             "Amp",
             "Use goose with your Amp subscription via the amp-acp adapter.",
-            ACP_CURRENT_MODEL,
-            vec![],
             AMP_ACP_DOC_URL,
             vec![],
         )
@@ -37,7 +33,6 @@ impl oi_kit_providers::base::ProviderDescriptor for AmpAcpProvider {
         ])
         .with_setup(
             ProviderSetupMetadata::cli_agent(AMP_ACP_BINARY, &["amp-acp", "amp"])
-                .with_acp()
                 .with_docs_url("https://ampcode.com")
                 .with_capabilities(true, true, true),
         )

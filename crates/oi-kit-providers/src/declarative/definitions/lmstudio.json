@@ -16,7 +16,6 @@
     }
   ],
   "dynamic_models": true,
-  "models": [],
   "supports_streaming": true,
   "requires_auth": false,
   "skip_canonical_filtering": true,
