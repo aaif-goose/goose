@@ -3475,7 +3475,7 @@ mod tests {
     #[tokio::test]
     async fn a_session_on_an_acp_agent_takes_messages_and_keeps_its_conversation() {
         let (services, session_id) = services_with_session().await;
-        let (mock, outgoing, incoming) = oi_kit_acp::testing::MockAgent {
+        let (mock, outgoing, incoming) = oi_kit_acp::client::testing::MockAgent {
             prompts: vec![vec![]],
             ..Default::default()
         }
@@ -3493,7 +3493,7 @@ mod tests {
                 model_config_option_id: None,
                 mode_mapping: HashMap::new(),
             },
-            oi_kit_acp::AcpAgent::connect_with_streams(outgoing, incoming)
+            oi_kit_acp::client::AcpAgent::connect_with_streams(outgoing, incoming)
                 .await
                 .unwrap(),
             None,

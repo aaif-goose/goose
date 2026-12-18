@@ -114,7 +114,7 @@ choose a model or load it for inference.
 
 ### [oi-kit-acp](https://docs.rs/oi-kit-acp/latest/oi_kit_acp/)
 
-An ACP client. `AcpAgent` starts an external agent such as Claude Code or Codex,
+ACP support, client side. `client::AcpAgent` starts an external agent such as Claude Code or Codex,
 opens or loads a session on it, and passes on the agent's replies, tool activity
 and permission requests as oi-kit messages. `AcpTurn` runs one prompt on that
 agent as an operation of the `oi-kit-agent` state machine. It runs on native

@@ -12,7 +12,7 @@ use goose::config::{GooseMode, PermissionManager};
 use goose::conversation::message::{Message, MessageContent};
 use goose::permission::Permission;
 use goose_test_support::{ExpectedSessionId, IgnoreSessionId, TEST_MODEL};
-use oi_kit_acp::TurnEvent;
+use oi_kit_acp::client::TurnEvent;
 use std::str::FromStr;
 use std::sync::Arc;
 use strum::VariantNames;
@@ -163,7 +163,7 @@ impl Connection for AcpAgentConnection {
             mcp_servers: mcp_servers
                 .into_iter()
                 .map(|server| match server {
-                    McpServer::Stdio(stdio) => oi_kit_acp::McpServer::Stdio {
+                    McpServer::Stdio(stdio) => oi_kit_acp::client::McpServer::Stdio {
                         name: stdio.name,
                         command: stdio.command.to_string_lossy().into_owned(),
                         args: stdio.args,
@@ -173,7 +173,7 @@ impl Connection for AcpAgentConnection {
                             .map(|variable| (variable.name, variable.value))
                             .collect(),
                     },
-                    McpServer::Http(http) => oi_kit_acp::McpServer::Http {
+                    McpServer::Http(http) => oi_kit_acp::client::McpServer::Http {
                         name: http.name,
                         url: http.url,
                         headers: http
@@ -198,7 +198,7 @@ impl Connection for AcpAgentConnection {
 
         let (outgoing, incoming) = transport.into_parts();
         let sink_clone = notification_sink.clone();
-        let agent = oi_kit_acp::testing::connect_observed(outgoing, incoming, move |n| {
+        let agent = oi_kit_acp::client::testing::connect_observed(outgoing, incoming, move |n| {
             sink_clone.lock().unwrap().push(n.update.clone());
         })
         .await

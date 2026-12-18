@@ -1,5 +1,5 @@
-use crate::client::{self, ClientRequest, Observer, PromptUpdate, Shared};
-use crate::convert;
+use crate::client::connection::{self, ClientRequest, Observer, PromptUpdate, Shared};
+use crate::client::convert;
 use agent_client_protocol::schema::v1::{ErrorCode, SessionId};
 use agent_client_protocol::ByteStreams;
 use anyhow::{Context, Result};
@@ -150,7 +150,7 @@ impl Drop for OpenPrompt {
         // Closed first: a request that is stored after the others were withdrawn then
         // fails to reach this stream, and the client withdraws it.
         self.updates.close();
-        client::cancel_permissions(&self.shared);
+        connection::cancel_permissions(&self.shared);
     }
 }
 
@@ -168,7 +168,7 @@ impl AcpAgent {
                 tokio::select! {
                     biased;
                     _ = &mut cancel_rx => {}
-                    _ = client::spawn(process, shared, rx, init_tx) => {}
+                    _ = connection::spawn(process, shared, rx, init_tx) => {}
                 }
             })
         }))
@@ -193,7 +193,7 @@ impl AcpAgent {
                 tokio::select! {
                     biased;
                     _ = &mut cancel_rx => {}
-                    result = client::run(transport, shared, observer, &mut rx, init_tx) => {
+                    result = connection::run(transport, shared, observer, &mut rx, init_tx) => {
                         if let Err(e) = result {
                             tracing::error!("ACP protocol error: {e}");
                         }

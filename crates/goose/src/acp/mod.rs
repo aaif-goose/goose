@@ -42,8 +42,8 @@ pub(crate) fn explained(what: impl std::fmt::Display, error: anyhow::Error) -> a
 pub(crate) fn is_auth_required(error: &anyhow::Error) -> bool {
     error.chain().any(|source| {
         source
-            .downcast_ref::<oi_kit_acp::Error>()
-            .is_some_and(oi_kit_acp::Error::is_auth_required)
+            .downcast_ref::<oi_kit_acp::client::Error>()
+            .is_some_and(oi_kit_acp::client::Error::is_auth_required)
     })
 }
 
@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn identifies_typed_auth_required_errors() {
-        let error = anyhow::Error::new(oi_kit_acp::Error {
+        let error = anyhow::Error::new(oi_kit_acp::client::Error {
             code: -32000,
             message: "Authentication required".to_string(),
             data: None,
@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn does_not_classify_other_acp_errors_as_authentication() {
-        let error = anyhow::Error::new(oi_kit_acp::Error {
+        let error = anyhow::Error::new(oi_kit_acp::client::Error {
             code: -32603,
             message: "Internal error".to_string(),
             data: None,

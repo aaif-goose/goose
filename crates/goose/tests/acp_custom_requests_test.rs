@@ -2331,7 +2331,7 @@ fn test_provider_requests_about_an_acp_agent_are_answered_by_a_session_opened_fo
         SessionConfigOption, SessionConfigOptionCategory, SessionConfigSelectOption,
     };
     use goose::acp::{AgentConfig, AgentSession};
-    use oi_kit_acp::testing::MockAgent;
+    use oi_kit_acp::client::testing::MockAgent;
 
     write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
     let data_root = tempfile::tempdir().unwrap();
@@ -2348,7 +2348,7 @@ fn test_provider_requests_about_an_acp_agent_are_answered_by_a_session_opened_fo
         let provider_factory: AcpProviderFactory = Arc::new(|provider_name| {
             Box::pin(async move {
                 if provider_name != "claude-acp" {
-                    return Err(anyhow::Error::new(oi_kit_acp::Error {
+                    return Err(anyhow::Error::new(oi_kit_acp::client::Error {
                         code: -32000,
                         message: "Authentication required".to_string(),
                         data: None,
@@ -2379,7 +2379,7 @@ fn test_provider_requests_about_an_acp_agent_are_answered_by_a_session_opened_fo
                         model_config_option_id: Some("model".to_string()),
                         mode_mapping: Default::default(),
                     },
-                    oi_kit_acp::AcpAgent::connect_with_streams(outgoing, incoming).await?,
+                    oi_kit_acp::client::AcpAgent::connect_with_streams(outgoing, incoming).await?,
                     None,
                 )
                 .await?;

@@ -2756,8 +2756,8 @@ mod tests {
         McpServerStdio, PermissionOptionId, ResourceLink, Role as AcpRole,
         SelectedPermissionOutcome, SessionConfigSelectOption, TextResourceContents,
     };
-    use oi_kit_acp::testing::{MockAgent, Step};
-    use oi_kit_acp::AcpAgent;
+    use oi_kit_acp::client::testing::{MockAgent, Step};
+    use oi_kit_acp::client::AcpAgent;
     use oi_kit_providers::conversation::token_usage::Usage as TokenUsage;
     use oi_kit_providers::thinking::{
         ThinkingEffortCapability, ThinkingEffortOption, ThinkingEffortSupport,

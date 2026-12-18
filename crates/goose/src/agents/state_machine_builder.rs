@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use futures::FutureExt;
-use oi_kit_acp::AcpTurn;
+use oi_kit_acp::client::AcpTurn;
 use oi_kit_agent::mcp::ExtensionOperation;
 use oi_kit_agent::{
     bang_command::BangCommandOperation,

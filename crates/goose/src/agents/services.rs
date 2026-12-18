@@ -1392,7 +1392,7 @@ impl StateMachineServices {
                 } else {
                     bounded_handoff_memo(
                         messages,
-                        oi_kit_acp::pending_input(messages),
+                        oi_kit_acp::client::pending_input(messages),
                         context_limit,
                     )
                     .await?
@@ -1831,7 +1831,7 @@ mod tests {
             .apply()
             .await?;
 
-        let (_mock, outgoing, incoming) = oi_kit_acp::testing::MockAgent::default().start();
+        let (_mock, outgoing, incoming) = oi_kit_acp::client::testing::MockAgent::default().start();
         let agent = Arc::new(
             crate::acp::AgentSession::open(
                 "acp-test".to_string(),
@@ -1846,7 +1846,7 @@ mod tests {
                     model_config_option_id: None,
                     mode_mapping: HashMap::new(),
                 },
-                oi_kit_acp::AcpAgent::connect_with_streams(outgoing, incoming).await?,
+                oi_kit_acp::client::AcpAgent::connect_with_streams(outgoing, incoming).await?,
                 None,
             )
             .await?,
@@ -2228,7 +2228,7 @@ mod tests {
 
     #[test]
     fn provider_creation_context_preserves_acp_error_code() {
-        let source = anyhow::Error::new(oi_kit_acp::Error {
+        let source = anyhow::Error::new(oi_kit_acp::client::Error {
             code: -32000,
             message: "Authentication required".to_string(),
             data: None,

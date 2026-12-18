@@ -1,4 +1,4 @@
-use crate::{convert, process, AgentProcess, ConfigOption, McpServer, Snapshot};
+use crate::client::{convert, process, AgentProcess, ConfigOption, McpServer, Snapshot};
 use agent_client_protocol::schema::v1::{
     CancelNotification, ClientCapabilities, CloseSessionRequest, ContentBlock, ContentChunk,
     InitializeRequest, LoadSessionRequest, NewSessionRequest, PermissionOption, PromptRequest,
@@ -584,7 +584,7 @@ mod tests {
             "ACP session/new failed: Authentication required"
         );
         assert!(error
-            .downcast_ref::<crate::Error>()
+            .downcast_ref::<crate::client::Error>()
             .unwrap()
             .is_auth_required());
     }
@@ -596,6 +596,9 @@ mod tests {
             agent_client_protocol::Error::internal_error(),
         );
 
-        assert_eq!(error.downcast_ref::<crate::Error>().unwrap().code, -32603);
+        assert_eq!(
+            error.downcast_ref::<crate::client::Error>().unwrap().code,
+            -32603
+        );
     }
 }

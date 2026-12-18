@@ -14,8 +14,8 @@ use agent_client_protocol::schema::v1::{
 use anyhow::Result;
 use futures::stream::BoxStream;
 use futures::StreamExt;
-use oi_kit_acp::testing::{MockAgent, MockHandle, Step, SESSION_ID};
-use oi_kit_acp::AcpAgent;
+use oi_kit_acp::client::testing::{MockAgent, MockHandle, Step, SESSION_ID};
+use oi_kit_acp::client::AcpAgent;
 use oi_kit_providers::model::ModelConfig;
 use rmcp::model::{CallToolRequestParams, Role};
 use serde_json::json;

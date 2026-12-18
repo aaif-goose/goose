@@ -1,5 +1,5 @@
 use anyhow::{anyhow, bail, Result};
-use oi_kit_acp::{AcpAgent, AgentProcess, ConfigOption, McpServer, Modes};
+use oi_kit_acp::client::{AcpAgent, AgentProcess, ConfigOption, McpServer, Modes};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -436,7 +436,7 @@ pub(super) fn resolve_effort_value(
 /// dead subprocess or dropped connection, and goose's own send failures carry no
 /// ACP error at all.
 fn effort_option_error(value: &str, error: anyhow::Error) -> ProviderError {
-    match error.downcast_ref::<oi_kit_acp::Error>() {
+    match error.downcast_ref::<oi_kit_acp::client::Error>() {
         Some(acp_error) if acp_error.is_invalid_params() => ProviderError::InvalidValue(format!(
             "Agent rejected thinking effort '{value}': {acp_error}"
         )),
@@ -480,7 +480,7 @@ mod tests {
         SessionModeState, SessionUpdate, UsageUpdate,
     };
     use futures::StreamExt;
-    use oi_kit_acp::testing::{MockAgent, MockHandle, Step, SESSION_ID};
+    use oi_kit_acp::client::testing::{MockAgent, MockHandle, Step, SESSION_ID};
     use std::time::Duration;
     use test_case::test_case;
 

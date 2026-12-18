@@ -2,8 +2,8 @@ use agent_client_protocol::schema::v1::{
     ContentChunk, PermissionOption, PermissionOptionKind, RequestPermissionRequest, SessionUpdate,
     ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
 };
-use oi_kit_acp::testing::{MockAgent, MockHandle, Step, SESSION_ID};
-use oi_kit_acp::AcpAgent;
+use oi_kit_acp::client::testing::{MockAgent, MockHandle, Step, SESSION_ID};
+use oi_kit_acp::client::AcpAgent;
 use std::future::Future;
 use std::time::Duration;
 
