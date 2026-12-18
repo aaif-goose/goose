@@ -31,12 +31,8 @@ fn readonly_paths(cwd: &Path) -> Vec<PathBuf> {
     unique(base_paths(cwd))
 }
 
-/// Every place goose later reads code or config from, outside any sandbox: the config
-/// files `Config` actually loads (including `GOOSE_ADDITIONAL_CONFIG_FILES`), the plugin and
-/// agent homes, the saved sessions and scheduled recipes, Summon's recipe and agent
-/// directories (taken from Summon itself), the workspace loaders, the git directories of the
-/// repository the session is in, and what goose loaded at startup. A new loader adds its path
-/// here.
+/// Every place goose later reads code or config from, outside any sandbox. A new loader adds
+/// its path here.
 fn base_paths(cwd: &Path) -> Vec<PathBuf> {
     let mut paths = vec![
         Paths::config_dir(),
@@ -121,11 +117,9 @@ pub(crate) fn note_loaded_dir(dir: &Path) {
     note(&mut loaded().dirs, dir);
 }
 
-/// The base list plus the launcher programs themselves: a launcher stored in a writable
-/// root could otherwise be rewritten by the command it confines. Any argument that names an
-/// existing file, as the launcher will see it (`["node", "/opt/box/adapter.mjs"]`,
-/// `{cwd}/adapter.mjs`, a path relative to the session, `--config=policy.json`), is launcher
-/// code or settings too.
+/// The base list plus the launcher's own files, which the command it confines could otherwise
+/// rewrite: its programs and any argument that names an existing file (an adapter script,
+/// `--config=policy.json`).
 pub(super) fn protected_paths(config: &SandboxConfig, cwd: &Path) -> Vec<PathBuf> {
     protected_entries(config, cwd)
         .into_iter()

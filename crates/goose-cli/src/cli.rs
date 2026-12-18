@@ -2215,15 +2215,6 @@ fn parse_run_input(
     }
 }
 
-async fn refuse_headless_start(dir: &std::path::Path, output_format: &str) {
-    let confinement =
-        goose::agents::platform_extensions::developer::shell::shell_confinement(Some(dir)).await;
-    if confinement.is_refused() {
-        crate::session::report_refusal(output_format, &confinement);
-        std::process::exit(1);
-    }
-}
-
 async fn handle_run_command(
     input_opts: InputOptions,
     identifier: Option<Identifier>,
@@ -2260,7 +2251,11 @@ async fn handle_run_command(
     // the run will use.
     let headless = !run_behavior.interactive;
     if headless && !run_behavior.resume {
-        refuse_headless_start(&std::env::current_dir()?, &output_opts.output_format).await;
+        crate::session::exit_if_shell_refused(
+            &std::env::current_dir()?,
+            &output_opts.output_format,
+        )
+        .await;
     }
 
     let goose_mode = Config::global().get_goose_mode().unwrap_or_default();
@@ -2275,7 +2270,11 @@ async fn handle_run_command(
     if headless && run_behavior.resume {
         if let Some(id) = &session_id {
             if let Ok(resumed) = SessionManager::instance().get_session(id, false).await {
-                refuse_headless_start(&resumed.working_dir, &output_opts.output_format).await;
+                crate::session::exit_if_shell_refused(
+                    &resumed.working_dir,
+                    &output_opts.output_format,
+                )
+                .await;
             }
         }
     }

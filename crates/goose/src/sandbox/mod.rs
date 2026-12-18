@@ -1,33 +1,7 @@
-//! External sandbox launcher (`GOOSE_SANDBOX_COMMAND`).
-//!
-//! goose ships no sandbox engine. It runs confined processes through a launcher the user
-//! names and owns the contract around it:
-//!
-//! - `GOOSE_SANDBOX_COMMAND` is an argv list (YAML list in config.yaml, JSON array in the
-//!   environment). goose runs `<argv...> <program> <args...>`, and `{cwd}` in any element
-//!   becomes the working directory.
-//! - The protected paths (every place goose later loads code or config from outside any
-//!   sandbox) reach the launcher in its own flags, so it needs no knowledge of goose: an
-//!   element `{readonly:--deny-write}` becomes `--deny-write <path>` for each path, and
-//!   `{readonly}` becomes the bare paths.
-//! - The launcher also gets `GOOSE_SANDBOX_CWD` and `GOOSE_SANDBOX_READONLY` (an OS path
-//!   list) in its environment, for adapters around sandboxes configured by file.
-//! - Before the first confined process in a directory, goose runs a probe under the
-//!   launcher. If it does not exit 0, nothing runs: goose never falls back to unconfined.
-//! - `GOOSE_SANDBOX_STATUS_COMMAND` (argv, same expansion) prints a JSON object with
-//!   `active`, `engine` and `readonly`, at the top level or under `confinement`. `readonly`
-//!   lists each protected path as `{"path", "held", "note"}`. It is required with a launcher:
-//!   only the launcher knows which paths it holds. Unset, `active: false`, or a protected path
-//!   missing or not `held: true` refuses like a failed probe; a `note` on a held path is shown
-//!   with the status.
-//! - A launcher that passed is not checked again in the same directory with the same
-//!   settings for the life of the process; changing either checks it anew. Every command
-//!   still goes through the launcher, so one that stops working fails the command instead of
-//!   running it unconfined. A refusal is never cached.
-//!
-//! A value that is set but unusable (a plain string, an empty list, a missing program) also
-//! refuses. Both programs resolve to an absolute path through goose's search paths, never
-//! relative to the workspace, so a repository cannot choose the launcher.
+//! External sandbox launcher (`GOOSE_SANDBOX_COMMAND`). goose ships no sandbox engine: it runs
+//! the shell through the launcher the user names, checks it first (probe and status command)
+//! and refuses instead of ever falling back to running unconfined. The contract is in
+//! documentation/docs/guides/environment-variables.md.
 
 mod confinement;
 mod launcher;

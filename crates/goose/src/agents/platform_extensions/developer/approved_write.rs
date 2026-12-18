@@ -9,7 +9,8 @@ use crate::skills::supporting_files::{
     open_or_create_child_directory,
 };
 
-use super::edit::{resolve_path, sandbox_write_refusal, FileWriteParams};
+use super::edit::{resolve_path, FileWriteParams};
+use super::shell::shell_working_dir;
 use super::{visible_text, DeveloperClient};
 
 #[cfg(target_os = "macos")]
@@ -203,6 +204,11 @@ impl ApprovedWrite {
         file.write_all(content)?;
         Ok(true)
     }
+}
+
+/// The shell and the file tools resolve the protected paths from the same directory.
+fn sandbox_write_refusal(path: &Path, working_dir: Option<&Path>) -> Option<String> {
+    crate::sandbox::file_write_refusal(path, &shell_working_dir(working_dir))
 }
 
 struct Destination {

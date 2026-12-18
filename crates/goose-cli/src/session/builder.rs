@@ -659,20 +659,17 @@ pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::
         handle_resumed_session_workdir(&services, &session_id, session_config.interactive).await;
     }
 
-    // A sandbox that is asked for but unavailable refuses every shell call. An interactive
-    // session still starts and its banner says why, since the person can fix it or work
-    // without the shell. A headless caller has nobody to read that, so it stops here, before
-    // the session is changed or the agent starts. `goose run` already checked before creating
-    // or resuming its session (`handle_run_command`); this covers `goose term run`.
-    let confinement = super::session_confinement(&services, &session_id)
-        .await
-        .unwrap_or_else(|e| {
-            output::render_error(&format!("Failed to read session metadata: {}", e));
-            process::exit(1);
-        });
-    if confinement.is_refused() && !session_config.interactive {
-        super::report_refusal(&session_config.output_format, &confinement);
-        process::exit(1);
+    // `goose run` checked before creating or resuming its session; this covers `goose term run`.
+    if !session_config.interactive {
+        let session = services
+            .session_manager
+            .get_session(&session_id, false)
+            .await
+            .unwrap_or_else(|e| {
+                output::render_error(&format!("Failed to read session metadata: {}", e));
+                process::exit(1);
+            });
+        super::exit_if_shell_refused(&session.working_dir, &session_config.output_format).await;
     }
 
     if session_config.container.is_some() {

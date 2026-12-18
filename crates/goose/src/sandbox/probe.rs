@@ -72,9 +72,8 @@ fn cache() -> &'static std::sync::Mutex<HashMap<CacheKey, CacheSlot>> {
     CACHE.get_or_init(Default::default)
 }
 
-/// Runs `check` once per key. Only a working sandbox is remembered, so a long-lived server
-/// picks up a launcher that is fixed later, and a failing one leaves no entry behind.
-/// Concurrent callers for the same key wait for one check; other keys are not blocked.
+/// Only a working sandbox is remembered, so a long-lived server picks up a launcher that is
+/// fixed later.
 async fn cached(key: CacheKey, check: impl Future<Output = Confinement>) -> Confinement {
     let slot = cache_lock().entry(key.clone()).or_default().clone();
     let mut known = slot.lock().await;
@@ -109,9 +108,6 @@ struct Status {
     notes: Vec<String>,
 }
 
-/// The probe has to exit 0, then the status command has to report active and every
-/// protected path as held. Without a status command nothing says which paths the launcher
-/// holds, so the launcher isn't used.
 async fn check(
     config: &SandboxConfig,
     probe: tokio::process::Command,
@@ -163,15 +159,8 @@ async fn status(
     parse_status(&json, readonly)
 }
 
-/// A configured status command has to say `"active": true` (a JSON boolean). Anything else,
-/// including a missing field or the string `"true"`, refuses.
-///
-/// It also has to list each protected path under `readonly` with `"held": true`. Landlock,
-/// for one, can't take a subpath back from a writable parent, so a launcher may run and
-/// still leave `.git/hooks` writable; only the launcher knows. A path it leaves out, or
-/// reports as not held, refuses like an inactive sandbox. A held path can carry a `note`
-/// on what holding it costs (for example, no new files in its parent), shown with the
-/// status.
+/// Each protected path has to be reported held: Landlock, for one, can't take a subpath back
+/// from a writable parent, so a launcher may run and still leave `.git/hooks` writable.
 fn parse_status(json: &Value, readonly: &[PathBuf]) -> Result<Status, String> {
     let object = json.get("confinement").unwrap_or(json);
     if object.get("active") != Some(&Value::Bool(true)) {

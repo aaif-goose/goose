@@ -182,14 +182,6 @@ fn pin_destination(
     })
 }
 
-/// Why the sandbox forbids writing `path`, if it does. Every file-tool write checks it.
-pub(super) fn sandbox_write_refusal(path: &Path, working_dir: Option<&Path>) -> Option<String> {
-    let cwd = working_dir
-        .map(Path::to_path_buf)
-        .or_else(|| std::env::current_dir().ok())?;
-    crate::sandbox::file_write_refusal(path, &cwd)
-}
-
 pub(super) fn resolve_path(path: &str, working_dir: Option<&Path>) -> PathBuf {
     let path = PathBuf::from(path);
     if path.is_absolute() {

@@ -130,10 +130,18 @@ pub(crate) fn derive_extension_name_from_command(cmd: &str, args: &[String]) -> 
     }
 }
 
-/// A headless run refused before it starts still answers in the format asked for, in the
-/// same shape as any other run that ends in an error, so a script reading
-/// `--output-format json` gets the reason instead of terminal text.
-pub fn report_refusal(output_format: &str, confinement: &Confinement) {
+/// A headless caller has nobody to read the banner, so a refused shell stops it before the
+/// session changes or the agent starts. It still answers in the format asked for, in the same
+/// shape as any other run that ends in an error.
+pub async fn exit_if_shell_refused(working_dir: &std::path::Path, output_format: &str) {
+    let confinement = shell_confinement(Some(working_dir)).await;
+    if confinement.is_refused() {
+        report_refusal(output_format, &confinement);
+        std::process::exit(1);
+    }
+}
+
+fn report_refusal(output_format: &str, confinement: &Confinement) {
     match refusal_output(output_format, confinement) {
         Some(line) => println!("{line}"),
         None => output::render_error(&confinement.refusal_message()),

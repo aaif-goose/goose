@@ -226,9 +226,7 @@ pub struct ShellOutput {
     #[serde(default)]
     #[serde(skip_serializing_if = "is_zero")]
     pub capture_dropped_bytes: usize,
-    /// True when the command was handed to the `GOOSE_SANDBOX_COMMAND` launcher, after its
-    /// probe and status command passed for this directory. What the launcher enforced is what
-    /// that status reported; goose doesn't observe it per command.
+    /// Handed to the launcher once its probe and status passed; not a per-command attestation.
     #[serde(default)]
     pub sandboxed: bool,
 }
@@ -544,7 +542,7 @@ fn resolve_shell_timeout(timeout_secs: Option<u64>) -> u64 {
     })
 }
 
-fn shell_working_dir(working_dir: Option<&std::path::Path>) -> PathBuf {
+pub(super) fn shell_working_dir(working_dir: Option<&std::path::Path>) -> PathBuf {
     working_dir
         .map(std::path::Path::to_path_buf)
         .or_else(|| std::env::current_dir().ok())
@@ -565,24 +563,19 @@ fn launcher_unsupported() -> Option<&'static str> {
 }
 
 async fn shell_plan(working_dir: Option<&std::path::Path>) -> Plan {
-    let unsupported = launcher_unsupported();
-    if let Some(reason) = unsupported.filter(|_| sandbox::requested()) {
-        return Plan::Refuse(Confinement::refused(reason));
+    if let Some(reason) = launcher_unsupported() {
+        return if sandbox::requested() {
+            Plan::Refuse(Confinement::refused(reason))
+        } else {
+            Plan::Unconfined
+        };
     }
     let cwd = shell_working_dir(working_dir);
     let probe_cwd = cwd.clone();
-    let plan = sandbox::plan(&cwd, &SHELL_COVERS, |launcher| async move {
+    sandbox::plan(&cwd, &SHELL_COVERS, |launcher| async move {
         build_shell_command("exit 0", Some(&probe_cwd), None, Some(&launcher)).await
     })
-    .await;
-    // `plan` reads the config again: a launcher that appears after the check above is refused
-    // too, never reported as active (inside Flatpak `build_shell_command` would ignore it).
-    match unsupported {
-        Some(reason) if !matches!(plan, Plan::Unconfined) => {
-            Plan::Refuse(Confinement::refused(reason))
-        }
-        _ => plan,
-    }
+    .await
 }
 
 /// Confinement for shell commands run from `working_dir`, for status output (CLI, ACP).

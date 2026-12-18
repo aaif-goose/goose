@@ -21,7 +21,7 @@ impl AcpConnection {
         // bad request cannot leave a stray "(copy)" session in the store.
         let cwd = effective_session_cwd(self.session_cwd.as_deref(), &args.cwd);
         validate_absolute_cwd(&cwd)?;
-        let confinement = session_confinement(&cwd).await;
+        let confinement = shell_confinement(Some(&cwd)).await;
 
         let fork_name = if source.name.trim().is_empty() {
             "(copy)".to_string()

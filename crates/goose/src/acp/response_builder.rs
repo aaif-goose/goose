@@ -79,15 +79,11 @@ pub(super) fn session_meta(session: &Session) -> serde_json::Map<String, serde_j
     }
 }
 
-/// The sandbox status checked before the session was stored, as `session/new`, `load` and
-/// `fork` report it.
 pub(super) fn insert_confinement(
     meta: &mut serde_json::Map<String, serde_json::Value>,
     confinement: &Confinement,
 ) {
-    if let Ok(v) = serde_json::to_value(confinement) {
-        meta.insert("confinement".to_string(), v);
-    }
+    meta.insert("confinement".to_string(), serde_json::json!(confinement));
 }
 
 pub(super) fn session_response_meta(

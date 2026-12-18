@@ -38,7 +38,6 @@ use crate::providers::inventory::{
     ProviderInventoryEntry, ProviderInventoryService, RefreshJobPlan, RefreshPlan,
     RefreshSkipReason,
 };
-use crate::sandbox::Confinement;
 use crate::session::session_manager::SessionUsageTotals;
 use crate::session::{
     EnabledExtensionsState, ExtensionData, ExtensionState, Session, SessionManager, SessionType,
@@ -870,13 +869,6 @@ pub(super) fn validate_absolute_cwd(cwd: &Path) -> Result<(), agent_client_proto
     }
 
     Ok(())
-}
-
-/// What the session's shell will get, for the session response. A sandbox that is asked
-/// for but unavailable doesn't stop the session: the client (Desktop, an editor) decides
-/// what to do with it, and every shell call is refused while it lasts.
-pub(super) async fn session_confinement(cwd: &Path) -> Confinement {
-    shell_confinement(Some(cwd)).await
 }
 
 impl AcpConnection {
