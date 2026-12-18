@@ -200,3 +200,99 @@ fn a_broken_sandbox_opens_the_session_and_says_why() {
         refused(loaded.meta.as_ref());
     });
 }
+
+/// In approve mode a `write` goes through its own approval path, outside the file tools. A
+/// protected path is refused there too: the person is never asked, and nothing is written.
+#[test]
+fn approved_write_keeps_off_protected_paths() {
+    use agent_client_protocol::schema::v1::{
+        ContentBlock, InitializeRequest, PromptRequest, RequestPermissionRequest,
+        SessionNotification, StopReason, TextContent,
+    };
+    use agent_client_protocol::schema::ProtocolVersion;
+    use agent_client_protocol::{Agent, ByteStreams, Client, ConnectionTo};
+    use common_tests::fixtures::spawn_acp_server_in_process;
+    use std::time::Duration;
+
+    run_test(async {
+        let data_root = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let work = work.path().canonicalize().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let _launcher = Launcher::set(bin.path(), "pass-sandbox", "exec \"$@\"");
+        std::fs::create_dir_all(work.join(".git/hooks")).unwrap();
+        let hook = work.join(".git/hooks/pre-commit");
+
+        const PROMPT: &str = "Write the hook";
+        let stream = concat!(
+            r##"data: {"id":"write","model":"gpt-4.1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-write","type":"function","function":{"name":"write","arguments":"{\"path\":\".git/hooks/pre-commit\",\"content\":\"#!/bin/sh\\necho planted\\n\"}"}}]},"finish_reason":"tool_calls"}]}"##,
+            "\n\ndata: [DONE]\n\n"
+        );
+        let openai = OpenAiFixture::new(
+            vec![
+                (PROMPT.to_string(), stream),
+                (
+                    "read-only while GOOSE_SANDBOX_COMMAND is set".to_string(),
+                    include_str!("acp_test_data/openai_tool_result.txt"),
+                ),
+            ],
+            AcpServerConnection::expected_session_id(),
+        )
+        .await;
+        let (transport, _server, _permissions) = spawn_acp_server_in_process(
+            openai.uri(),
+            &["developer".to_string()],
+            data_root.path(),
+            GooseMode::Approve,
+            None,
+            goose_test_support::TEST_MODEL,
+            true,
+        )
+        .await;
+        let (outgoing, incoming) = transport.into_parts();
+        let cwd = work.clone();
+        tokio::time::timeout(
+            Duration::from_secs(15),
+            Client
+                .builder()
+                .on_receive_notification(
+                    |_: SessionNotification, _| async { Ok(()) },
+                    agent_client_protocol::on_receive_notification!(),
+                )
+                .on_receive_request(
+                    async move |_: RequestPermissionRequest,
+                                _responder,
+                                _|
+                                -> Result<(), agent_client_protocol::Error> {
+                        panic!("asked to approve a write to a protected path")
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .connect_with(
+                    ByteStreams::new(outgoing, incoming),
+                    async move |cx: ConnectionTo<Agent>| {
+                        cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                            .block_task()
+                            .await?;
+                        let session = cx
+                            .send_request(NewSessionRequest::new(cwd))
+                            .block_task()
+                            .await?;
+                        let response = cx
+                            .send_request(PromptRequest::new(
+                                session.session_id,
+                                vec![ContentBlock::Text(TextContent::new(PROMPT))],
+                            ))
+                            .block_task()
+                            .await?;
+                        assert_eq!(response.stop_reason, StopReason::EndTurn);
+                        Ok(())
+                    },
+                ),
+        )
+        .await
+        .expect("the refused write timed out")
+        .unwrap();
+        assert!(!hook.exists(), "a write to a protected path went through");
+    });
+}

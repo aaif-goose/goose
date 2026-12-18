@@ -9,7 +9,7 @@ use crate::skills::supporting_files::{
     open_or_create_child_directory,
 };
 
-use super::edit::{resolve_path, FileWriteParams};
+use super::edit::{resolve_path, sandbox_write_refusal, FileWriteParams};
 use super::{visible_text, DeveloperClient};
 
 #[cfg(target_os = "macos")]
@@ -56,6 +56,10 @@ impl ApprovedFile {
 impl ApprovedWrite {
     pub(crate) fn capture(path: &str, working_dir: Option<&Path>) -> io::Result<Self> {
         let destination = resolve_destination(path, working_dir)?;
+        // Refused before anyone is asked to approve it.
+        if let Some(refusal) = sandbox_write_refusal(&destination.path, working_dir) {
+            return Err(io::Error::other(refusal));
+        }
         let directory = open_absolute_directory(&destination.ancestor)?;
         let existing_file = if destination.exists {
             let name = destination
@@ -107,6 +111,10 @@ impl ApprovedWrite {
         let destination = resolve_destination(path, working_dir).map_err(|_| changed())?;
         if destination.path != self.path || destination.exists != self.existing_file.is_some() {
             return Err(changed());
+        }
+        // The sandbox settings can change between the approval and the write.
+        if let Some(refusal) = sandbox_write_refusal(&self.path, working_dir) {
+            return Err(io::Error::other(refusal));
         }
 
         let current = open_absolute_directory(&self.ancestor).map_err(|_| changed())?;

@@ -182,11 +182,16 @@ fn string_replace(content: &str, before: &str, after: &str) -> Result<String, St
 }
 
 fn protected_write(path: &Path, working_dir: Option<&Path>) -> Option<CallToolResult> {
+    sandbox_write_refusal(path, working_dir)
+        .map(|refusal| CallToolResult::error(vec![visible_text(refusal)]))
+}
+
+/// Why the sandbox forbids writing `path`, if it does. Every file-tool write checks it.
+pub(super) fn sandbox_write_refusal(path: &Path, working_dir: Option<&Path>) -> Option<String> {
     let cwd = working_dir
         .map(Path::to_path_buf)
         .or_else(|| std::env::current_dir().ok())?;
     crate::sandbox::file_write_refusal(path, &cwd)
-        .map(|refusal| CallToolResult::error(vec![visible_text(refusal)]))
 }
 
 pub(super) fn resolve_path(path: &str, working_dir: Option<&Path>) -> PathBuf {
