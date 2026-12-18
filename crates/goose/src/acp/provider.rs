@@ -296,6 +296,45 @@ impl AcpProvider {
         (!system.is_empty() && sent.as_deref() != Some(system)).then(|| system.to_string())
     }
 
+    /// Extensions toggled outside the agent (a UI switch) change what the goose MCP bridge
+    /// serves between requests, when the agent cannot be notified. Agents keep a live
+    /// session's MCP connections, so the session is closed and loaded again: the agent
+    /// reconnects its MCP servers and keeps the conversation.
+    async fn refresh_goose_mcp(&self) {
+        let Some(url) = self
+            .config
+            .mcp_servers
+            .iter()
+            .find_map(|server| match server {
+                McpServer::Http { name, url, .. }
+                    if name == crate::acp::goose_mcp::GOOSE_MCP_SERVER_NAME =>
+                {
+                    Some(url)
+                }
+                _ => None,
+            })
+        else {
+            return;
+        };
+        if !crate::acp::goose_mcp::take_stale(url).await {
+            return;
+        }
+        let Some(session_id) = self.agent.snapshot().session_id else {
+            return;
+        };
+        self.agent.close_session(&session_id).await;
+        if let Err(error) = Self::open(
+            &self.agent,
+            &self.config,
+            self.goose_mode(),
+            Some(&session_id),
+        )
+        .await
+        {
+            tracing::warn!("Failed to refresh the agent's goose MCP tools: {error}");
+        }
+    }
+
     fn goose_mode(&self) -> GooseMode {
         let asked = *self.goose_mode.lock().unwrap();
         let snapshot = self.agent.snapshot();
@@ -576,6 +615,7 @@ impl Provider for AcpProvider {
         if current_prompt.content.is_empty() {
             return Ok(Box::pin(futures::stream::empty()));
         }
+        self.refresh_goose_mcp().await;
 
         let claim = self.claim_handoff_context(messages);
         let mut handoff_claim_guard =

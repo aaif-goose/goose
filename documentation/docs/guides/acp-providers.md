@@ -239,8 +239,11 @@ acp_agents:
 | `display_name`, `description`, `docs_url`, `setup_steps` | derived | Shown in provider pickers |
 | `model_option` | `model` | Session config option that selects the model; the model picker and `GOOSE_MODEL` set it, and the agent's own model list is offered |
 | `modes` | common ids | Agent mode ids for `auto`, `smart_approve` and `approve` |
+| `goose_mcp` | `false` | Serve goose's session tools to the agent (see below) |
 
-The agent gets the external extensions (stdio, streamable HTTP) that are enabled when its session starts. goose's in-process tools (extension manager, todo, summon) stay out of reach, and extensions enabled later are not seen until a new session.
+By default the agent gets the external extensions (stdio, streamable HTTP) that are enabled when its session starts. goose's in-process tools (extension manager, todo, summon) stay out of reach, and extensions enabled later are not seen until a new session.
+
+With `goose_mcp: true`, goose instead runs one loopback MCP server, `goose`, for each session (127.0.0.1, random port, bearer token). It exposes the session's full goose tool set, built-in and external extensions included. When a tool call changes that set (for example `manage_extensions` enabling an extension), goose sends `tools/list_changed` so the agent picks up the new tools. When extensions are toggled outside the agent (desktop switch, `/extension`), goose re-attaches the agent's session (`session/close` + `session/resume`) before the next prompt, so the agent reconnects with the new tools and keeps its conversation. The agent must support HTTP MCP servers and session resume.
 
 The default modes cover claude-agent-acp, codex-acp and agy. If an agent offers none of them, the error lists the modes it does offer; put those under `modes`. A key that matches a built-in provider is ignored.
 

@@ -56,6 +56,11 @@ pub struct AcpAgentConfig {
     /// Agent mode ids per goose mode, tried in order against the modes the agent offers.
     #[serde(default)]
     pub modes: HashMap<GooseMode, Vec<String>>,
+    /// Serve goose's own session tools (extension manager, built-ins, extensions enabled
+    /// mid-session) to the agent through one loopback MCP server instead of passing the
+    /// external extensions directly.
+    #[serde(default)]
+    pub goose_mcp: bool,
 }
 
 fn default_model_option() -> Option<String> {
@@ -186,21 +191,37 @@ pub fn register_acp_agents(registry: &mut ProviderRegistry) {
     }
 }
 
+/// Whether this agent reaches goose's session tools through the goose MCP bridge.
+pub fn serves_goose_mcp(provider_name: &str) -> bool {
+    configured_acp_agents(Config::global())
+        .get(provider_name)
+        .is_some_and(|agent| agent.goose_mcp)
+}
+
 /// The context an ACP agent gets in place of goose's system prompt, or `None` when the
 /// session's provider is not a configured ACP agent. goose's tool-loop prompt and extension
 /// blocks describe tools the agent does not have, so only hints, skills, recipe instructions
 /// and project context are kept; skills point at their SKILL.md because goose's load_skill
-/// tool is not available to the agent.
+/// tool is not available to the agent. With the goose MCP bridge the extension tools do reach
+/// the agent, so their parts stay.
 pub async fn agent_context(session: &Session, prompt_parts: &[(String, String)]) -> Option<String> {
     let name = provider_name_for(session).ok()?;
     let entry = crate::providers::get_from_registry(&name).await.ok()?;
     if !entry.is_acp_agent() {
         return None;
     }
-    Some(build_agent_context(session, prompt_parts))
+    Some(build_agent_context(
+        session,
+        prompt_parts,
+        serves_goose_mcp(&name),
+    ))
 }
 
-fn build_agent_context(session: &Session, prompt_parts: &[(String, String)]) -> String {
+fn build_agent_context(
+    session: &Session,
+    prompt_parts: &[(String, String)],
+    keep_tool_parts: bool,
+) -> String {
     let mut extras: IndexMap<String, String> = session.system_prompt_extras.clone();
     extras.extend(prompt_parts.iter().cloned());
     let hints = load_hint_files(
@@ -219,7 +240,7 @@ fn build_agent_context(session: &Session, prompt_parts: &[(String, String)]) -> 
     }
     extras
         .into_iter()
-        .filter(|(key, _)| !is_tool_loop_part(key))
+        .filter(|(key, _)| keep_tool_parts || !is_tool_loop_part(key))
         .map(|(_, part)| sanitize_unicode_tags(&part))
         .filter(|part| !part.trim().is_empty())
         .collect::<Vec<_>>()
@@ -348,12 +369,13 @@ mod tests {
             part("recipe", "Write a haiku."),
         ];
 
-        let context = build_agent_context(&session, &parts);
+        let context = build_agent_context(&session, &parts, false);
         assert!(context.contains("Use tabs."));
         assert!(context.contains("Write a haiku."));
         for goose_only in ["# Extensions", "## developer", "enable_tools"] {
             assert!(!context.contains(goose_only), "{goose_only}");
         }
+        assert!(build_agent_context(&session, &parts, true).contains("## developer"));
     }
 
     #[test]
