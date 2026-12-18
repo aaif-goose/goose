@@ -128,6 +128,42 @@
           "isAsync": false
         },
         {
+          "name": "exchange_github_copilot_token",
+          "docs": "GitHub device-code yields a GitHub OAuth token. Exchange it for the Copilot\ninference token before constructing an API client.",
+          "params": [
+            {
+              "name": "github_token",
+              "type": "String",
+              "default": null,
+              "docs": ""
+            }
+          ],
+          "returns": "CopilotApiToken",
+          "throws": "OiKitError",
+          "isAsync": true
+        },
+        {
+          "name": "github_copilot_provider",
+          "docs": "Build a Copilot inference provider from the exchanged API token\n(`exchange_github_copilot_token`).",
+          "params": [
+            {
+              "name": "api_endpoint",
+              "type": "String",
+              "default": null,
+              "docs": ""
+            },
+            {
+              "name": "token",
+              "type": "String",
+              "default": null,
+              "docs": ""
+            }
+          ],
+          "returns": "Provider",
+          "throws": "OiKitError",
+          "isAsync": false
+        },
+        {
           "name": "groq_default_model",
           "docs": "Setup suggestion only. Returns an empty string when the catalog has no match.",
           "params": [],
@@ -163,6 +199,37 @@
           ],
           "returns": null,
           "throws": "OiKitError",
+          "isAsync": false
+        },
+        {
+          "name": "kimi_code_provider",
+          "docs": "Build a Kimi Code provider from a device-code access token.\nAnthropic-compatible inference with Kimi platform headers. Does not persist\ntokens or the CLI device-id file.",
+          "params": [
+            {
+              "name": "access_token",
+              "type": "String",
+              "default": null,
+              "docs": ""
+            }
+          ],
+          "returns": "Provider",
+          "throws": "OiKitError",
+          "isAsync": false
+        },
+        {
+          "name": "list_oauth_grants",
+          "docs": "Grants oi-kit knows about, including `PkceLoopback` which is not implemented here.",
+          "params": [],
+          "returns": "Vec<OAuthGrant>",
+          "throws": null,
+          "isAsync": false
+        },
+        {
+          "name": "list_oauth_providers",
+          "docs": "",
+          "params": [],
+          "returns": "Vec<OAuthProviderInfo>",
+          "throws": null,
           "isAsync": false
         },
         {
@@ -237,6 +304,57 @@
           "returns": "DecisionProvider",
           "throws": "OiKitError",
           "isAsync": false
+        },
+        {
+          "name": "poll_device_flow",
+          "docs": "One token-endpoint round trip. Does not sleep. `Pending` / `SlowDown` are\nstates, not errors; wait `interval_secs` before calling again.",
+          "params": [
+            {
+              "name": "session",
+              "type": "DeviceAuthSession",
+              "default": null,
+              "docs": ""
+            }
+          ],
+          "returns": "DevicePollResult",
+          "throws": "OiKitError",
+          "isAsync": true
+        },
+        {
+          "name": "refresh_oauth_token",
+          "docs": "",
+          "params": [
+            {
+              "name": "provider_id",
+              "type": "String",
+              "default": null,
+              "docs": ""
+            },
+            {
+              "name": "refresh_token",
+              "type": "String",
+              "default": null,
+              "docs": ""
+            }
+          ],
+          "returns": "OAuthTokens",
+          "throws": "OiKitError",
+          "isAsync": true
+        },
+        {
+          "name": "start_device_flow",
+          "docs": "Start RFC 8628 device-code login. Does not open a browser. The host should\nshow `verification_uri` + `user_code`, wait `interval_secs`, then poll.",
+          "params": [
+            {
+              "name": "provider_id",
+              "type": "String",
+              "default": null,
+              "docs": ""
+            }
+          ],
+          "returns": "DeviceAuthSession",
+          "throws": "OiKitError",
+          "isAsync": true
         },
         {
           "name": "typesafe_decision_default_model",
@@ -1514,6 +1632,221 @@
           ],
           "variants": [],
           "methods": []
+        },
+        {
+          "name": "OAuthGrant",
+          "kind": "enum",
+          "docs": "OAuth grants oi-kit knows about. `PkceLoopback` is listed so hosts can branch;\nthis crate only implements device-code.",
+          "fields": [],
+          "variants": [
+            {
+              "name": "DeviceCode",
+              "fields": []
+            },
+            {
+              "name": "PkceLoopback",
+              "fields": []
+            }
+          ],
+          "methods": []
+        },
+        {
+          "name": "OAuthProviderInfo",
+          "kind": "record",
+          "docs": "",
+          "fields": [
+            {
+              "name": "id",
+              "type": "String",
+              "default": null,
+              "docs": ""
+            },
+            {
+              "name": "name",
+              "type": "String",
+              "default": null,
+              "docs": ""
+            },
+            {
+              "name": "grants",
+              "type": "Vec<OAuthGrant>",
+              "default": null,
+              "docs": ""
+            },
+            {
+              "name": "supports_refresh",
+              "type": "bool",
+              "default": null,
+              "docs": ""
+            }
+          ],
+          "variants": [],
+          "methods": []
+        },
+        {
+          "name": "DeviceAuthSession",
+          "kind": "object",
+          "docs": "Host-driven device-code session. `device_code` is not exported.",
+          "fields": [],
+          "variants": [],
+          "methods": [
+            {
+              "name": "provider_id",
+              "docs": "",
+              "params": [],
+              "returns": "String",
+              "throws": null,
+              "isAsync": false
+            },
+            {
+              "name": "user_code",
+              "docs": "",
+              "params": [],
+              "returns": "String",
+              "throws": null,
+              "isAsync": false
+            },
+            {
+              "name": "verification_uri",
+              "docs": "",
+              "params": [],
+              "returns": "String",
+              "throws": null,
+              "isAsync": false
+            },
+            {
+              "name": "interval_secs",
+              "docs": "",
+              "params": [],
+              "returns": "u64",
+              "throws": null,
+              "isAsync": false
+            },
+            {
+              "name": "expires_at_epoch_secs",
+              "docs": "",
+              "params": [],
+              "returns": "i64",
+              "throws": null,
+              "isAsync": false
+            }
+          ]
+        },
+        {
+          "name": "OAuthTokens",
+          "kind": "object",
+          "docs": "Opaque tokens so generated Kotlin/Python `toString` cannot dump secrets.",
+          "fields": [],
+          "variants": [],
+          "methods": [
+            {
+              "name": "access_token",
+              "docs": "",
+              "params": [],
+              "returns": "String",
+              "throws": null,
+              "isAsync": false
+            },
+            {
+              "name": "refresh_token",
+              "docs": "",
+              "params": [],
+              "returns": "Option<String>",
+              "throws": null,
+              "isAsync": false
+            },
+            {
+              "name": "expires_at_epoch_secs",
+              "docs": "",
+              "params": [],
+              "returns": "Option<i64>",
+              "throws": null,
+              "isAsync": false
+            }
+          ]
+        },
+        {
+          "name": "DevicePollResult",
+          "kind": "enum",
+          "docs": "One poll of the token endpoint. Pending/SlowDown are states, not errors.",
+          "fields": [],
+          "variants": [
+            {
+              "name": "Pending",
+              "fields": [
+                {
+                  "name": "interval_secs",
+                  "type": "u64",
+                  "default": null,
+                  "docs": ""
+                }
+              ]
+            },
+            {
+              "name": "SlowDown",
+              "fields": [
+                {
+                  "name": "interval_secs",
+                  "type": "u64",
+                  "default": null,
+                  "docs": ""
+                }
+              ]
+            },
+            {
+              "name": "Success",
+              "fields": [
+                {
+                  "name": "tokens",
+                  "type": "OAuthTokens",
+                  "default": null,
+                  "docs": ""
+                }
+              ]
+            },
+            {
+              "name": "Denied",
+              "fields": []
+            },
+            {
+              "name": "Expired",
+              "fields": []
+            }
+          ],
+          "methods": []
+        },
+        {
+          "name": "CopilotApiToken",
+          "kind": "object",
+          "docs": "",
+          "fields": [],
+          "variants": [],
+          "methods": [
+            {
+              "name": "token",
+              "docs": "",
+              "params": [],
+              "returns": "String",
+              "throws": null,
+              "isAsync": false
+            },
+            {
+              "name": "api_endpoint",
+              "docs": "",
+              "params": [],
+              "returns": "String",
+              "throws": null,
+              "isAsync": false
+            },
+            {
+              "name": "expires_at_epoch_secs",
+              "docs": "",
+              "params": [],
+              "returns": "i64",
+              "throws": null,
+              "isAsync": false
+            }
+          ]
         },
         {
           "name": "ProviderStream",
