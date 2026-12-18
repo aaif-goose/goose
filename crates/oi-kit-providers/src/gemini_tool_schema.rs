@@ -135,7 +135,8 @@ pub fn sanitize_chat_tools(payload: &mut Value) -> Result<()> {
 /// Fails on references the rewrite can't inline. A `$dynamicRef` or
 /// `$recursiveRef` resolves at evaluation time, so it has no fixed target. A
 /// `$ref` inside an embedded schema resource (a non-root `$id`, `id` before
-/// draft-06, or `$schema`) resolves against that resource, not the tool's root,
+/// draft-06, or `$schema`; an id that is only a fragment is an anchor, not a
+/// resource) resolves against that resource, not the tool's root,
 /// so inlining it from the root could pick the wrong schema.
 fn reject_embedded_refs(
     schema: &Value,
@@ -159,15 +160,20 @@ fn reject_embedded_refs(
         }
     }
     let id_keys: &[&str] = if dialect.legacy_ids {
-        &["$id", "id", "$schema"]
+        &["$id", "id"]
     } else {
-        &["$id", "$schema"]
+        &["$id"]
     };
-    let in_resource = in_resource
-        || (!is_root
-            && id_keys
-                .iter()
-                .any(|key| object.get(*key).is_some_and(Value::is_string)));
+    // An id that is empty or only a fragment (`#foo`, a plain-name anchor)
+    // keeps the current base, so it opens no resource.
+    let opens_resource = object.get("$schema").is_some_and(Value::is_string)
+        || id_keys.iter().any(|key| {
+            object
+                .get(*key)
+                .and_then(Value::as_str)
+                .is_some_and(|id| !id.is_empty() && !id.starts_with('#'))
+        });
+    let in_resource = in_resource || (!is_root && opens_resource);
     if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
         if in_resource {
             bail!("$ref \"{reference}\" is inside an embedded schema resource (a nested $id, draft-04 id or $schema), which Gemini tool schemas can't express");
@@ -821,6 +827,47 @@ mod tests {
     }
 
     #[test]
+    fn keeps_draft_04_ids_that_open_no_resource() {
+        let schema = json!({
+            "$schema": "http://json-schema.org/draft-04/schema#",
+            "type": "object",
+            "definitions": {"Mode": {"type": "string", "enum": ["fast"]}},
+            "properties": {
+                "anchored": {"id": "#anchor", "type": "object", "properties": {"mode": {"$ref": "#/definitions/Mode"}}},
+                "id": {"type": "object", "properties": {"mode": {"$ref": "#/definitions/Mode"}}},
+                "data": {
+                    "type": "object",
+                    "default": {"id": "https://example.com/data"},
+                    "enum": [{"id": "https://example.com/data"}],
+                    "properties": {"mode": {"$ref": "#/definitions/Mode"}}
+                }
+            }
+        });
+        let mode =
+            json!({"type": "object", "properties": {"mode": {"type": "string", "enum": ["fast"]}}});
+        let mut data = mode.clone();
+        data["default"] = json!({"id": "https://example.com/data"});
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({"type": "object", "properties": {"anchored": mode, "id": mode, "data": data}})
+        );
+    }
+
+    #[test]
+    fn drops_dynamic_anchors_without_refs() {
+        let schema = json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$dynamicAnchor": "node",
+            "type": "object",
+            "properties": {"a": {"$recursiveAnchor": true, "type": "string"}}
+        });
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({"type": "object", "properties": {"a": {"type": "string"}}})
+        );
+    }
+
+    #[test]
     fn reads_id_as_a_resource_only_before_draft_06() {
         let schema = json!({
             "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1073,7 +1120,8 @@ mod tests {
                 "enum": {"type": ["integer", "string"], "anyOf": [{"enum": ["a"]}, {"type": "integer"}]},
                 "null_dropped": {"type": ["string", "integer"], "anyOf": [{"type": ["string", "null"]}, {"type": "null"}]},
                 "null_kept": {"type": ["string", "integer", "null"], "anyOf": [{"type": ["string", "null"]}, {"minimum": 1}]},
-                "enum_excludes_null": {"type": ["string", "integer", "null"], "anyOf": [{"enum": ["a"]}, {"type": "integer"}]}
+                "enum_excludes_null": {"type": ["string", "integer", "null"], "anyOf": [{"enum": ["a"]}, {"type": "integer"}]},
+                "enum_lists_null": {"type": ["string", "integer", "null"], "anyOf": [{"enum": ["a", null]}, {"type": "boolean"}]}
             }
         });
         assert_eq!(
@@ -1094,7 +1142,13 @@ mod tests {
                         {"type": "string", "minimum": 1, "nullable": true},
                         {"type": "integer", "minimum": 1, "nullable": true}
                     ]},
-                    "enum_excludes_null": {"anyOf": [{"type": "string", "enum": ["a"]}, {"type": "integer"}]}
+                    "enum_excludes_null": {"anyOf": [{"type": "string", "enum": ["a"]}, {"type": "integer"}]},
+                    // An enum holding null is dropped (Gemini enums hold strings
+                    // only), so its branch splits as untyped and keeps null.
+                    "enum_lists_null": {"anyOf": [
+                        {"type": "string", "nullable": true},
+                        {"type": "integer", "nullable": true}
+                    ]}
                 }
             })
         );
@@ -1320,6 +1374,16 @@ mod tests {
         assert_eq!(
             sanitize_chat_tools(&mut payload).unwrap_err().to_string(),
             "tool \"tree\": $ref \"#\" is recursive, which Gemini tool schemas can't express"
+        );
+
+        let mut payload = json!({
+            "tools": [
+                {"type": "function", "function": {"name": "walk", "parameters": {"type": "object", "properties": {"next": {"$dynamicRef": "#node"}}}}}
+            ]
+        });
+        assert_eq!(
+            sanitize_chat_tools(&mut payload).unwrap_err().to_string(),
+            "tool \"walk\": $dynamicRef \"#node\" has no fixed target, which Gemini tool schemas can't express"
         );
     }
 }
