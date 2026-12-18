@@ -41,6 +41,7 @@ use crate::permission::{Permission, PermissionConfirmation};
 use crate::providers::base::{PermissionRouting, Provider};
 use crate::scheduler_trait::SchedulerTrait;
 use crate::security::adversary_inspector::AdversaryInspector;
+use crate::security::audit_inspector::AuditInspector;
 use crate::security::egress_inspector::EgressInspector;
 use crate::security::security_inspector::SecurityInspector;
 use crate::session::{Session, SessionManager};
@@ -762,6 +763,7 @@ impl StateMachineServices {
     ) -> ToolInspectionManager {
         let mut tool_inspection_manager = ToolInspectionManager::new();
 
+        tool_inspection_manager.add_inspector(Box::new(AuditInspector::new()));
         // Add security inspector (highest priority - runs first)
         tool_inspection_manager.add_inspector(Box::new(SecurityInspector::new()));
         tool_inspection_manager.add_inspector(Box::new(EgressInspector::new()));
@@ -3243,6 +3245,10 @@ echo start >> "$PLUGIN_ROOT/hook.log"
         // Verify that the tool inspection manager has all expected inspectors
         let inspector_names = services.tool_inspection_manager.inspector_names();
 
+        assert_eq!(
+            inspector_names[0], "audit",
+            "Tool inspection manager should register the audit inspector first"
+        );
         assert!(
             inspector_names.contains(&"repetition"),
             "Tool inspection manager should contain repetition inspector"
@@ -3258,6 +3264,10 @@ echo start >> "$PLUGIN_ROOT/hook.log"
         assert!(
             inspector_names.contains(&"adversary"),
             "Tool inspection manager should contain adversary inspector"
+        );
+        assert!(
+            inspector_names.contains(&"egress"),
+            "Tool inspection manager should contain egress inspector"
         );
 
         Ok(())

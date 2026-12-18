@@ -1,4 +1,5 @@
 pub mod adversary_inspector;
+pub mod audit_inspector;
 pub mod classification_client;
 pub mod egress_inspector;
 pub mod patterns;
