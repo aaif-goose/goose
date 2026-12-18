@@ -192,6 +192,7 @@ const validLanguageSettings = new Set<Settings['language']>([
   'it',
   'pt',
   'nl',
+  'ca',
   'id',
   'ms',
   'vi',
