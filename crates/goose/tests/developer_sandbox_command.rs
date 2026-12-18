@@ -361,6 +361,21 @@ async fn status_command_decides(work: &Path, held: &str) {
     assert!(out.stderr.contains("did not report"), "{out:?}");
     assert!(!marker.exists());
 
+    // A status command that fails gives its reason, not only its exit code.
+    let failing = script(
+        work,
+        "failing-status",
+        "echo 'policy file missing' >&2\nexit 3",
+    );
+    set("GOOSE_SANDBOX_STATUS_COMMAND", &[&failing]);
+    let out = run(work, &touch(&marker)).await;
+    assert!(
+        out.stderr
+            .contains("status command exited with code 3: policy file missing"),
+        "{out:?}"
+    );
+    assert!(!marker.exists());
+
     // Without a status command nothing says which paths the launcher holds.
     std::env::remove_var("GOOSE_SANDBOX_STATUS_COMMAND");
     let out = run(work, &touch(&marker)).await;

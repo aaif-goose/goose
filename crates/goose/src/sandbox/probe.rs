@@ -101,7 +101,6 @@ fn cache_lock() -> std::sync::MutexGuard<'static, HashMap<CacheKey, CacheSlot>> 
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// What a status command reported about a working sandbox.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Status {
     engine: Option<String>,
@@ -146,7 +145,11 @@ async fn status(
         .envs(env.iter().cloned());
     let output = run_quiet(command, &status_command[0]).await?;
     if output.code != Some(0) {
-        return Err(format!("status command {}", exit_description(output.code)));
+        return Err(format!(
+            "status command {}{}",
+            exit_description(output.code),
+            first_line(&output.stderr).map_or(String::new(), |line| format!(": {line}"))
+        ));
     }
     // Past the cap only a prefix was kept, and a prefix can still parse.
     if output.stdout.len() as u64 > PROBE_OUTPUT_LIMIT {
@@ -175,21 +178,27 @@ fn parse_status(json: &Value, readonly: &[PathBuf]) -> Result<Status, String> {
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let entry = |path: &Path| {
-        reported
-            .iter()
-            .find(|entry| entry.get("path").and_then(Value::as_str).map(Path::new) == Some(path))
-    };
     let mut notes = Vec::new();
     let mut unheld = Vec::new();
     for path in readonly {
-        match entry(path) {
-            Some(entry) if entry.get("held") == Some(&Value::Bool(true)) => {
-                if let Some(note) = entry.get("note").and_then(Value::as_str) {
-                    notes.push(format!("{}: {note}", path.display()));
-                }
-            }
-            _ => unheld.push(path.display().to_string()),
+        let entries: Vec<&Value> = reported
+            .iter()
+            .filter(|entry| entry.get("path").and_then(Value::as_str).map(Path::new) == Some(path))
+            .collect();
+        // A path reported twice is held only if every entry says so.
+        if entries.is_empty()
+            || entries
+                .iter()
+                .any(|entry| entry.get("held") != Some(&Value::Bool(true)))
+        {
+            unheld.push(path.display().to_string());
+            continue;
+        }
+        if let Some(note) = entries
+            .iter()
+            .find_map(|entry| entry.get("note").and_then(Value::as_str))
+        {
+            notes.push(format!("{}: {note}", path.display()));
         }
     }
     if !unheld.is_empty() {
@@ -342,6 +351,9 @@ mod tests {
             json!({"active": true, "readonly": [held(&hooks), {"path": config, "held": false}]}),
             json!({"active": true, "readonly": [held(&hooks), {"path": config, "held": "true"}]}),
             json!({"active": true, "readonly": [held(&hooks), {"path": config}]}),
+            json!({"active": true, "readonly": [
+                held(&hooks), held(&config), {"path": config, "held": false},
+            ]}),
         ];
         for status in refusals {
             let reason = parse_status(&status, &readonly).unwrap_err();
