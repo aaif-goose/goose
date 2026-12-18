@@ -132,7 +132,10 @@ pub fn get_extension_by_name(name: &str) -> Option<ExtensionConfig> {
     get_extension_by_name_with_config(Config::global(), name)
 }
 
-fn get_extension_by_name_with_config(config: &Config, name: &str) -> Option<ExtensionConfig> {
+pub(crate) fn get_extension_by_name_with_config(
+    config: &Config,
+    name: &str,
+) -> Option<ExtensionConfig> {
     let extensions = get_extensions_map_with_config(config);
     let key = name_to_key(name);
 
@@ -147,6 +150,28 @@ fn get_extension_by_name_with_config(config: &Config, name: &str) -> Option<Exte
     get_available_extensions()
         .into_iter()
         .find(|config| config.name() == name || config.key() == key)
+}
+
+pub(crate) fn configured_transport(
+    config: &Config,
+    selection: &ExtensionConfig,
+) -> Option<TransportConfig> {
+    let (name, envs) = match selection.external()? {
+        TransportConfig::Stdio { name, envs, .. }
+        | TransportConfig::StreamableHttp { name, envs, .. } => (name, envs),
+    };
+    if *envs != Envs::default() {
+        return None;
+    }
+    let configured = get_extension_by_name_with_config(config, name)?;
+    // Local values belong to the configured transport, including its command or endpoint.
+    if configured.clone().without_literal_envs() != *selection {
+        return None;
+    }
+    match configured {
+        ExtensionConfig::External(transport) => Some(transport),
+        _ => None,
+    }
 }
 
 pub fn set_extension(entry: ExtensionEntry) {

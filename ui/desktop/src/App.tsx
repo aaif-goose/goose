@@ -98,7 +98,6 @@ export const PairRouteWrapper = ({
     sessions: Array<{ sessionId: string; initialMessage?: UserInput; noAutoSubmit?: boolean }>
   ) => void;
 }) => {
-  const { extensionsList } = useConfig();
   const location = useLocation();
   const routeState =
     (location.state as PairRouteState) || (window.history.state as PairRouteState) || {};
@@ -128,7 +127,6 @@ export const PairRouteWrapper = ({
             recipeDeeplink: recipeDeeplinkFromConfig,
             recipeId: recipeIdFromConfig,
             scheduledJobId,
-            allExtensions: extensionsList,
           });
           const sessionInitialMessage = resolveSessionInitialMessage(newSession, initialMessage);
 
@@ -175,7 +173,6 @@ export const PairRouteWrapper = ({
     scheduledJobId,
     resumeSessionId,
     setSearchParams,
-    extensionsList,
   ]);
 
   // Add resumed session to active sessions if not already there
@@ -426,7 +423,7 @@ export function AppInner() {
     };
   }, []);
 
-  const { addExtension, extensionsList } = useConfig();
+  const { addExtension } = useConfig();
 
   useEffect(() => {
     const handleSystemResume = () => reconnectAcpAfterSystemResume();
@@ -579,10 +576,7 @@ export function AppInner() {
           ? (acpChatSessionStore.getSnapshot(sessionId)?.session?.working_dir ??
             (await acpGetSessionListItem(sessionId)).workingDir)
           : await getEffectiveWorkingDir();
-        const newSession = await createSession(workingDir, {
-          ...payload,
-          allExtensions: extensionsList,
-        });
+        const newSession = await createSession(workingDir, payload);
         window.dispatchEvent(
           new CustomEvent(AppEvents.ADD_ACTIVE_SESSION, {
             detail: {
@@ -605,7 +599,7 @@ export function AppInner() {
         console.error('Failed to start recipe from deep link:', error);
       }
     });
-  }, [extensionsList, location.pathname, location.search, navigate]);
+  }, [location.pathname, location.search, navigate]);
 
   useEffect(() => {
     try {
