@@ -260,6 +260,29 @@ fn set_extension_with_config(config: &Config, entry: ExtensionEntry) {
     with_raw_extensions_mapping(config, |_| ExtensionMutation::Upsert(key, Box::new(entry)));
 }
 
+pub fn set_extension_if_absent(entry: ExtensionEntry) -> bool {
+    set_extension_if_absent_with_config(Config::global(), entry)
+}
+
+fn set_extension_if_absent_with_config(config: &Config, entry: ExtensionEntry) -> bool {
+    let key = entry.config.key();
+    let name = entry.config.name();
+    let inserted = std::cell::Cell::new(false);
+    with_raw_extensions_mapping(config, |extensions| {
+        if extensions.contains_key(&key)
+            || extensions
+                .values()
+                .any(|existing| existing.config.name() == name)
+        {
+            ExtensionMutation::Noop
+        } else {
+            inserted.set(true);
+            ExtensionMutation::Upsert(key, Box::new(entry))
+        }
+    });
+    inserted.get()
+}
+
 pub(crate) fn add_extensions(config: &Config, entries: &[ExtensionEntry]) -> anyhow::Result<()> {
     anyhow::ensure!(
         std::env::var_os("EXTENSIONS").is_none(),
@@ -689,6 +712,81 @@ extensions:
         let extensions = read_extensions(&config);
         assert_eq!(extensions.get("broken").unwrap(), &broken_before);
         assert!(extensions.contains_key("newextension"));
+    }
+
+    #[test]
+    fn test_set_extension_if_absent_adds_missing_entry() {
+        let (config, _config_file, _secrets_file) = test_config("");
+        let entry = builtin_entry("memory", true);
+
+        assert!(set_extension_if_absent_with_config(&config, entry.clone()));
+
+        let extensions = get_extensions_map_with_config(&config);
+        let memory = extensions.get("memory").unwrap();
+        assert_eq!(memory.enabled, entry.enabled);
+        assert_eq!(memory.config, entry.config);
+    }
+
+    #[test]
+    fn test_set_extension_if_absent_preserves_existing_entry() {
+        let (config, _config_file, _secrets_file) = test_config(
+            r#"
+extensions:
+  developer:
+    enabled: false
+    type: platform
+    name: developer
+    description: Write and edit files, and execute shell commands
+    display_name: Developer
+    bundled: true
+    available_tools: [shell]
+"#,
+        );
+        let before = read_extensions(&config).get("developer").unwrap().clone();
+
+        assert!(!set_extension_if_absent_with_config(
+            &config,
+            ExtensionEntry {
+                enabled: true,
+                config: ExtensionConfig::default(),
+            },
+        ));
+
+        assert_eq!(read_extensions(&config).get("developer").unwrap(), &before);
+    }
+
+    #[test]
+    fn test_set_extension_if_absent_preserves_disabled_developer_for_login_default() {
+        let (config, _config_file, _secrets_file) = test_config(
+            r#"
+extensions:
+  developer:
+    enabled: false
+    type: platform
+    name: developer
+    description: Write and edit files, and execute shell commands
+    display_name: Developer
+    bundled: true
+    available_tools: [shell]
+"#,
+        );
+        let before = read_extensions(&config).get("developer").unwrap().clone();
+
+        assert!(!set_extension_if_absent_with_config(
+            &config,
+            ExtensionEntry {
+                enabled: true,
+                config: ExtensionConfig::Platform {
+                    name: "developer".to_string(),
+                    description: "Developer extension".to_string(),
+                    display_name: Some(DEFAULT_DISPLAY_NAME.to_string()),
+                    bundled: Some(true),
+                    available_tools: Vec::new(),
+                },
+            },
+        ));
+
+        assert_eq!(read_extensions(&config).get("developer").unwrap(), &before);
     }
 
     #[test]

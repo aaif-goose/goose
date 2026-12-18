@@ -10,7 +10,7 @@ use goose::config::declarative_providers::{
 };
 use goose::config::extensions::{
     get_all_extension_names, get_all_extensions, get_enabled_extensions, get_extension_by_name,
-    name_to_key, remove_extension, set_extension, set_extension_enabled,
+    name_to_key, remove_extension, set_extension, set_extension_enabled, set_extension_if_absent,
 };
 use goose::config::paths::Paths;
 use goose::config::permission::PermissionLevel;
@@ -146,11 +146,15 @@ pub async fn handle_configure() -> anyhow::Result<()> {
     let _cursor_restore = CursorRestoreGuard;
     let config = Config::global();
 
-    if !config.exists() {
+    if needs_guided_setup(config) {
         handle_first_time_setup(config).await
     } else {
         handle_existing_config().await
     }
+}
+
+fn needs_guided_setup(config: &Config) -> bool {
+    !config.exists() || config.get_goose_provider().is_err()
 }
 
 #[cfg(feature = "telemetry")]
@@ -215,6 +219,31 @@ pub fn configure_telemetry_consent_dialog() -> anyhow::Result<bool> {
     Ok(enabled)
 }
 
+fn guided_setup_options() -> [(&'static str, &'static str, &'static str); 4] {
+    [
+        (
+            "openrouter",
+            "OpenRouter Login (Recommended)",
+            "Sign in with OpenRouter to automatically configure models",
+        ),
+        (
+            "tetrate",
+            "Tetrate Agent Router Service Login",
+            "Sign in with Tetrate Agent Router Service to automatically configure models",
+        ),
+        (
+            "manual",
+            "Manual Configuration",
+            "Choose a provider and enter credentials manually",
+        ),
+        (
+            "custom",
+            "Custom Provider",
+            "Add a custom OpenAI/Anthropic/Ollama compatible provider",
+        ),
+    ]
+}
+
 async fn handle_first_time_setup(config: &Config) -> anyhow::Result<()> {
     println!();
     println!("{}", style("Welcome to goose! Let's get you set up.").dim());
@@ -231,27 +260,12 @@ async fn handle_first_time_setup(config: &Config) -> anyhow::Result<()> {
     cliclack::intro(style(" goose-configure ").on_cyan().black())?;
 
     let setup_method = cliclack::select("How would you like to set up your provider?")
-        .item(
-            "openrouter",
-            "OpenRouter Login (Recommended)",
-            "Sign in with OpenRouter to automatically configure models",
-        )
-        .item(
-            "tetrate",
-            "Tetrate Agent Router Service Login",
-            "Sign in with Tetrate Agent Router Service to automatically configure models",
-        )
-        .item(
-            "manual",
-            "Manual Configuration",
-            "Choose a provider and enter credentials manually",
-        )
+        .items(&guided_setup_options())
         .interact()?;
 
     match setup_method {
         "openrouter" => {
             if let Err(e) = handle_openrouter_auth().await {
-                let _ = config.clear();
                 println!(
                     "\n  {} OpenRouter authentication failed: {} \n  Please try again or use manual configuration",
                     style("Error").red().italic(),
@@ -261,7 +275,6 @@ async fn handle_first_time_setup(config: &Config) -> anyhow::Result<()> {
         }
         "tetrate" => {
             if let Err(e) = handle_tetrate_auth().await {
-                let _ = config.clear();
                 println!(
                     "\n  {} Tetrate Agent Router Service authentication failed: {} \n  Please try again or use manual configuration",
                     style("Error").red().italic(),
@@ -269,7 +282,16 @@ async fn handle_first_time_setup(config: &Config) -> anyhow::Result<()> {
                 );
             }
         }
-        "manual" => handle_manual_provider_setup(config).await,
+        "manual" => handle_manual_provider_setup().await,
+        "custom" => {
+            if let Err(e) = add_provider() {
+                println!(
+                    "\n  {} Custom provider setup failed: {} \n  Please try again or use manual configuration",
+                    style("Error").red().italic(),
+                    e,
+                );
+            }
+        }
         _ => unreachable!(),
     }
 
@@ -299,7 +321,7 @@ fn configure_first_time_goose_mode(
     Ok(())
 }
 
-async fn handle_manual_provider_setup(config: &Config) {
+async fn handle_manual_provider_setup() {
     match configure_provider_dialog().await {
         Ok(true) => {
             println!(
@@ -307,21 +329,19 @@ async fn handle_manual_provider_setup(config: &Config) {
                 style("Tip").green().italic(),
                 style("goose configure").cyan()
             );
-            set_extension(ExtensionEntry {
+            set_extension_if_absent(ExtensionEntry {
                 enabled: true,
                 config: ExtensionConfig::default(),
             });
         }
         Ok(false) => {
-            let _ = config.clear();
             println!(
-                "\n  {}: We did not save your config, inspect your credentials\n   and run '{}' again to ensure goose can connect",
+                "\n  {}: Provider setup did not complete; your existing settings were kept.\n   Inspect your credentials and run '{}' again to ensure goose can connect",
                 style("Warning").yellow().italic(),
                 style("goose configure").cyan()
             );
         }
         Err(e) => {
-            let _ = config.clear();
             print_manual_config_error(&e);
         }
     }
@@ -2004,6 +2024,19 @@ pub fn configure_max_turns_dialog() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn enable_developer_extension_by_default() -> bool {
+    set_extension_if_absent(ExtensionEntry {
+        enabled: true,
+        config: ExtensionConfig::Platform {
+            name: "developer".to_string(),
+            description: "Developer extension".to_string(),
+            display_name: Some(goose::config::DEFAULT_DISPLAY_NAME.to_string()),
+            bundled: Some(true),
+            available_tools: Vec::new(),
+        },
+    })
+}
+
 /// Handle OpenRouter authentication
 pub async fn handle_openrouter_auth() -> anyhow::Result<()> {
     use goose::config::{configure_openrouter, signup_openrouter::OpenRouterAuth};
@@ -2053,23 +2086,7 @@ pub async fn handle_openrouter_auth() -> anyhow::Result<()> {
                 Ok(_) => {
                     println!("✓ Configuration test passed!");
 
-                    // Enable the developer extension by default if not already enabled
-                    let entries = get_all_extensions();
-                    let has_developer = entries
-                        .iter()
-                        .any(|e| e.config.name() == "developer" && e.enabled);
-
-                    if !has_developer {
-                        set_extension(ExtensionEntry {
-                            enabled: true,
-                            config: ExtensionConfig::Platform {
-                                name: "developer".to_string(),
-                                description: "Developer extension".to_string(),
-                                display_name: Some(goose::config::DEFAULT_DISPLAY_NAME.to_string()),
-                                bundled: Some(true),
-                                available_tools: Vec::new(),
-                            },
-                        });
+                    if enable_developer_extension_by_default() {
                         println!("✓ Developer extension enabled");
                     }
 
@@ -2124,22 +2141,7 @@ pub async fn handle_tetrate_auth() -> anyhow::Result<()> {
                 Ok(_) => {
                     println!("✓ Configuration test passed!");
 
-                    let entries = get_all_extensions();
-                    let has_developer = entries
-                        .iter()
-                        .any(|e| e.config.name() == "developer" && e.enabled);
-
-                    if !has_developer {
-                        set_extension(ExtensionEntry {
-                            enabled: true,
-                            config: ExtensionConfig::Platform {
-                                name: "developer".to_string(),
-                                description: "Developer extension".to_string(),
-                                display_name: Some(goose::config::DEFAULT_DISPLAY_NAME.to_string()),
-                                bundled: Some(true),
-                                available_tools: Vec::new(),
-                            },
-                        });
+                    if enable_developer_extension_by_default() {
                         println!("✓ Developer extension enabled");
                     }
 
@@ -2525,6 +2527,47 @@ mod tests {
         configure_first_time_goose_mode(&config, no_prompt).unwrap();
 
         assert_eq!(config.get_goose_mode().unwrap(), GooseMode::SmartApprove);
+    }
+
+    #[test]
+    fn guided_setup_needed_without_config_file() {
+        let _guard = env_lock::lock_env([("GOOSE_PROVIDER", None::<&str>)]);
+        let temp_dir = TempDir::new().unwrap();
+        let config = test_config(&temp_dir);
+
+        assert!(needs_guided_setup(&config));
+    }
+
+    #[test]
+    fn guided_setup_needed_for_telemetry_only_config() {
+        let _guard = env_lock::lock_env([("GOOSE_PROVIDER", None::<&str>)]);
+        let temp_dir = TempDir::new().unwrap();
+        let config = test_config(&temp_dir);
+        config.set_param("GOOSE_TELEMETRY_ENABLED", true).unwrap();
+
+        assert!(config.exists());
+        assert!(needs_guided_setup(&config));
+    }
+
+    #[test]
+    fn guided_setup_not_needed_with_configured_provider() {
+        let _guard = env_lock::lock_env([("GOOSE_PROVIDER", None::<&str>)]);
+        let temp_dir = TempDir::new().unwrap();
+        let config = test_config(&temp_dir);
+        config.set_goose_provider("openai").unwrap();
+
+        assert!(!needs_guided_setup(&config));
+    }
+
+    #[test]
+    fn guided_setup_options_include_custom_provider() {
+        let options = guided_setup_options();
+        let values: Vec<_> = options.iter().map(|(value, _, _)| *value).collect();
+
+        assert_eq!(values, ["openrouter", "tetrate", "manual", "custom"]);
+        assert!(options
+            .iter()
+            .any(|(value, label, _)| *value == "custom" && *label == "Custom Provider"));
     }
 
     #[test]
