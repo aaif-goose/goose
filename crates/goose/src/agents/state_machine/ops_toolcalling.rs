@@ -548,7 +548,7 @@ fn request_was_generated_by_operation(messages: &[Message], request: &ToolReques
     })
 }
 
-fn request_has_approval_history(messages: &[Message], request: &ToolRequest) -> bool {
+pub(super) fn request_has_approval_history(messages: &[Message], request: &ToolRequest) -> bool {
     messages.iter().any(|message| {
         message.content.iter().any(|content| match content {
             MessageContent::ActionRequired(action) => matches!(

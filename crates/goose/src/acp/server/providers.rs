@@ -43,10 +43,14 @@ fn provider_secret_to_dto(secret: provider_secrets::ProviderSecret) -> ProviderS
 fn inventory_entry_to_dto(entry: ProviderInventoryEntry) -> ProviderInventoryEntryDto {
     let stale = ProviderInventoryService::is_stale(&entry);
     ProviderInventoryEntryDto {
+        configured_model: crate::config::configured_model_for_provider(
+            Config::global(),
+            &entry.provider_id,
+        ),
         provider_id: entry.provider_id,
         provider_name: entry.provider_name,
         description: entry.description,
-        default_model: entry.default_model,
+        suggested_model: entry.suggested_model,
         configured: entry.configured,
         available: entry.available,
         provider_type: format!("{:?}", entry.provider_type),
@@ -214,10 +218,10 @@ fn provider_setup_entry_to_dto(
     entry: crate::providers::catalog::ProviderSetupCatalogEntry,
 ) -> ProviderSetupCatalogEntryDto {
     ProviderSetupCatalogEntryDto {
+        acp: crate::providers::is_acp_provider(&entry.provider_id),
         provider_id: entry.provider_id,
         name: entry.display_name,
         category: provider_setup_category_to_dto(entry.category),
-        acp: entry.acp,
         description: entry.description,
         setup_method: provider_setup_method_to_dto(entry.setup_method),
         native_connect_query: entry.native_connect_query,
@@ -534,7 +538,11 @@ impl AcpConnection {
             .create_provider(&req.provider_id)
             .await
             .internal_err_ctx("Failed to initialize provider")?;
-        let models = match provider.fetch_supported_models().await {
+        let discovered = oi_kit_providers::base::with_catalog_fallback(
+            provider.fetch_supported_models().await,
+            || provider.fallback_model_names(),
+        );
+        let models = match discovered {
             Ok(models) => models,
             Err(oi_kit_providers::errors::ProviderError::Authentication(error)) => {
                 return Err(agent_client_protocol::Error::auth_required().data(error));
@@ -811,19 +819,11 @@ impl AcpConnection {
     pub(super) async fn provider_config_status(provider_id: String) -> ProviderConfigStatusDto {
         let is_configured = match crate::providers::get_from_registry(&provider_id).await {
             Ok(entry) => {
-                let set_up = crate::config::provider_is_set_up(Config::global(), &provider_id);
-                let acp = entry
-                    .metadata()
-                    .setup
-                    .as_ref()
-                    .is_some_and(|setup| setup.acp);
-                if !set_up || acp {
-                    return ProviderConfigStatusDto {
-                        provider_id,
-                        is_configured: set_up,
-                    };
-                }
-                match tokio::task::spawn_blocking(move || entry.inventory_configured()).await {
+                match tokio::task::spawn_blocking(move || {
+                    entry.is_configured(entry.inventory_configured())
+                })
+                .await
+                {
                     Ok(is_configured) => is_configured,
                     Err(error) => {
                         warn!(
@@ -866,6 +866,33 @@ impl AcpConnection {
             .await;
         statuses.sort_by(|a, b| a.provider_id.cmp(&b.provider_id));
         statuses
+    }
+
+    pub(super) async fn refresh_session_models(
+        &self,
+        cx: &ConnectionTo<Client>,
+        session_id: &SessionId,
+        provider: &str,
+    ) {
+        let Ok(plan) = self
+            .provider_inventory
+            .plan_refresh_jobs(&[provider.to_owned()])
+            .await
+        else {
+            return;
+        };
+        if !plan.started.is_empty() {
+            join_all(self.spawn_provider_inventory_refresh_jobs(&plan)).await;
+        } else if let Some(mut refresh) = plan.in_flight.into_iter().next() {
+            let _ = refresh.changed().await;
+        } else {
+            return;
+        }
+
+        let _config = self.lock_config(&session_id.0).await;
+        if let Ok((update, _)) = self.build_config_update(session_id).await {
+            let _ = cx.send_notification(update);
+        }
     }
 
     pub(super) fn spawn_provider_inventory_refresh_jobs(

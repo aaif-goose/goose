@@ -2434,7 +2434,7 @@ async function appMain() {
   await configureProxy(session.defaultSession, rendererSession);
 
   // Ensure Windows shims are available before any MCP processes are spawned
-  await ensureWinShims();
+  await ensureWinShims({ isPackaged: app.isPackaged });
 
   registerUpdateIpcHandlers();
 

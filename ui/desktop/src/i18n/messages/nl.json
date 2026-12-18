@@ -188,6 +188,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose is klaar met de taak."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "Maximaal {limit} afbeeldingen per bericht"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "Het lokale pad van deze bestanden kon niet worden opgehaald"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Fout bij dicteren"
   },
@@ -1058,6 +1064,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "Een endpoint-URL is verplicht"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Verbinding geslaagd (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Foutmelding kopiëren"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Verbinding mislukt"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose kon de verbindingstest niet voltooien."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Aanmelden vereist"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Verbinding testen"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Verbinding wordt getest…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Omschrijving"
   },
@@ -1189,6 +1216,9 @@
   },
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Niet opgeslagen wijzigingen"
+  },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Standaardtime-out gebruiken"
   },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Time-out"
@@ -1499,14 +1529,14 @@
   "imagePreview.altText": {
     "defaultMessage": "goose-afbeelding"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "Klik om in te klappen"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "Klik om uit te klappen"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "Afbeelding kan niet worden geladen"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "Afbeeldingsviewer"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "Annuleren"

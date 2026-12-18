@@ -141,16 +141,21 @@ impl AcpConnection {
 
         let recipe_settings = rendered.as_ref().and_then(|r| r.settings.as_ref());
         let requested_provider = meta_string(args.meta.as_ref(), "provider")?;
+        let requested_model = meta_string(args.meta.as_ref(), "model")?;
         if let Some(provider) = recipe_settings
             .and_then(|s| s.goose_provider.as_deref())
             .or(requested_provider.as_deref())
         {
             get_from_registry(provider).await.invalid_params_err()?;
         }
-        let (provider, model_config) =
-            resolve_provider_and_model_config(config, requested_provider, recipe_settings)
-                .await
-                .internal_err_ctx("Failed to resolve provider and model")?;
+        let (provider, model_config) = resolve_provider_and_model_config(
+            config,
+            requested_provider,
+            requested_model,
+            recipe_settings,
+        )
+        .await
+        .internal_err_ctx("Failed to resolve provider and model")?;
 
         let goose_extensions = meta_goose_extensions(args.meta.as_ref())?;
         let recipe_extensions = rendered.as_ref().and_then(|r| r.extensions.as_deref());
