@@ -630,9 +630,19 @@ export class GitHubUpdater {
       }
 
       if (!downloadUrl) {
-        throw new Error(
-          `Update Available but no download URL found for platform: ${platform}, arch: ${arch}`
-        );
+        // Linux installs are owned by the package manager, so a missing ZIP is normal there: report
+        // the newer version and let the UI hand the update off. macOS and Windows always publish a
+        // ZIP, so a missing one is a real failure and the renderer has no hand-off to offer.
+        if (platform !== 'linux') {
+          throw new Error(
+            `Update Available but no download URL found for platform: ${platform}, arch: ${arch}`
+          );
+        }
+        return {
+          updateAvailable: true,
+          latestVersion,
+          releaseUrl: release.html_url,
+        };
       }
 
       return {
