@@ -1736,6 +1736,40 @@ mod tests {
                 "required": ["id"]
             }) ; "ref sibling type list leaves null out"
         )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {
+                    "count": {"allOf": [{"type": "number"}, {"type": "integer"}]},
+                    "limit": {"$ref": "#/$defs/Limit", "type": "integer"}
+                },
+                "required": ["count"],
+                "$defs": {"Limit": {"type": "number"}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {"count": {"type": "integer"}, "limit": {"type": "integer"}},
+                "required": ["count"]
+            }) ; "number beside integer narrows to integer"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {
+                    "v": {"type": ["string", "integer", "null"], "enum": ["a"]},
+                    "w": {"type": ["string", "null"], "const": "b"}
+                },
+                "required": ["v"]
+            }),
+            json!({
+                "type": "object",
+                "properties": {
+                    "v": {"anyOf": [{"type": "string"}, {"type": "integer"}], "enum": ["a"]},
+                    "w": {"type": "string", "enum": ["b"]}
+                },
+                "required": ["v"]
+            }) ; "string enum beside a type list leaves null out"
+        )]
         #[tokio::test]
         async fn gemini_tool_schemas_keep_their_parameters(schema: Value, expected: Value) {
             let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";

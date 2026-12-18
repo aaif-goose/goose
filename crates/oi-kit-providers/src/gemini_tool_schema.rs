@@ -263,11 +263,12 @@ fn exclude_null(schema: &mut Map<String, Value>) {
 
 /// Merges `entry` into `base` where both must hold: an `allOf` entry, or a
 /// `$ref`'s sibling keywords (`siblings`). `properties` merge recursively,
-/// `required` is unioned, enums intersect, bounds keep the stricter value and
-/// an open `{}` gives way. `null` stays allowed only when both sides allow it,
-/// so a type that leaves it out wins, while a side with no type (`{}`, or only
-/// a description) keeps the other's. Other annotations keep `base`'s value, or
-/// take the sibling's. Anything else that disagrees is an error.
+/// `required` is unioned, enums intersect, bounds keep the stricter value,
+/// `number` beside `integer` narrows to `integer` and an open `{}` gives way.
+/// `null` stays allowed only when both sides allow it, so a type that leaves
+/// it out wins, while a side with no type (`{}`, or only a description) keeps
+/// the other's. Other annotations keep `base`'s value, or take the sibling's.
+/// Anything else that disagrees is an error.
 fn merge_schemas(
     base: &mut Map<String, Value>,
     entry: Map<String, Value>,
@@ -313,6 +314,15 @@ fn merge_schemas(
                         Some(_) => return Err(conflict(&format!("properties.{name}"), siblings)),
                     }
                 }
+            }
+            // Every integer is a number, so both hold for an integer.
+            ("type", existing, Value::String(kind))
+                if matches!(
+                    (existing.as_str(), kind.as_str()),
+                    (Some("number"), "integer") | (Some("integer"), "number")
+                ) =>
+            {
+                *existing = Value::String("integer".to_string());
             }
             ("required", Value::Array(required), Value::Array(more)) => {
                 add_required(required, more);
@@ -670,7 +680,11 @@ impl<'a> Cleaner<'a> {
             .get("enum")
             .and_then(Value::as_array)
             .is_some_and(|values| values.iter().all(Value::is_string));
-        if out.contains_key("enum") && !string_enum {
+        if string_enum {
+            // A kept enum lists strings only, so it leaves `null` out, whatever
+            // a type list or `nullable` beside it says.
+            exclude_null(&mut out);
+        } else {
             out.remove("enum");
         }
 
@@ -1404,6 +1418,74 @@ mod tests {
         json!({"type": "object", "properties": {"a": {"type": "string"}}}) ; "allOf property types"
     )]
     fn allows_null_only_where_both_sides_do(schema: Value, expected: Value) {
+        assert_eq!(sanitize(&schema).unwrap(), expected);
+    }
+
+    #[test_case::test_case(
+        json!({"allOf": [{"type": "number"}, {"type": "integer"}]}),
+        json!({"type": "integer"}) ; "allOf number then integer"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [{"type": "integer"}, {"type": "number"}]}),
+        json!({"type": "integer"}) ; "allOf integer then number"
+    )]
+    #[test_case::test_case(
+        json!({"type": "number", "minimum": 0, "allOf": [{"type": "integer", "maximum": 9}]}),
+        json!({"type": "integer", "minimum": 0, "maximum": 9}) ; "allOf integer entry under an outer number"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Count", "type": "integer", "$defs": {"Count": {"type": "number"}}}),
+        json!({"type": "integer"}) ; "ref to a number with a sibling integer"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Count", "type": "number", "$defs": {"Count": {"type": "integer"}}}),
+        json!({"type": "integer"}) ; "ref to an integer with a sibling number"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Count", "type": ["integer", "null"], "$defs": {"Count": {"type": ["number", "null"]}}}),
+        json!({"type": "integer", "nullable": true}) ; "nullable ref to a number with a nullable sibling integer"
+    )]
+    fn narrows_number_beside_integer(schema: Value, expected: Value) {
+        assert_eq!(sanitize(&schema).unwrap(), expected);
+    }
+
+    #[test_case::test_case(
+        json!({"type": ["string", "null"], "enum": ["a"]}),
+        json!({"type": "string", "enum": ["a"]}) ; "single type"
+    )]
+    #[test_case::test_case(
+        json!({"type": ["string", "integer", "null"], "enum": ["a"]}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}], "enum": ["a"]}) ; "split type list"
+    )]
+    #[test_case::test_case(
+        json!({"type": ["string", "null"], "const": "a"}),
+        json!({"type": "string", "enum": ["a"]}) ; "single type with a string const"
+    )]
+    #[test_case::test_case(
+        json!({"type": ["string", "integer", "null"], "const": "a"}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}], "enum": ["a"]}) ; "split type list with a string const"
+    )]
+    #[test_case::test_case(
+        json!({"type": "string", "nullable": true, "enum": ["a"]}),
+        json!({"type": "string", "enum": ["a"]}) ; "nullable beside a string enum"
+    )]
+    #[test_case::test_case(
+        json!({"type": ["string", "null"], "enum": ["a", null]}),
+        json!({"type": "string", "nullable": true}) ; "single type with an enum listing null"
+    )]
+    #[test_case::test_case(
+        json!({"type": ["string", "integer", "null"], "enum": ["a", null]}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}], "nullable": true}) ; "split type list with an enum listing null"
+    )]
+    #[test_case::test_case(
+        json!({"$schema": "http://json-schema.org/draft-04/schema#", "type": ["string", "null"], "const": "a"}),
+        json!({"type": "string", "nullable": true}) ; "draft-04 ignores const"
+    )]
+    #[test_case::test_case(
+        json!({"$schema": "http://json-schema.org/draft-04/schema#", "type": ["string", "integer", "null"], "const": "a"}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}], "nullable": true}) ; "draft-04 split type list ignores const"
+    )]
+    fn string_enums_leave_null_out(schema: Value, expected: Value) {
         assert_eq!(sanitize(&schema).unwrap(), expected);
     }
 
