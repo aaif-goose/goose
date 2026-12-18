@@ -161,7 +161,11 @@ async fn fresh_headless_run_exits_before_starting_in_every_format() {
 #[tokio::test]
 async fn plugin_directories_are_checked_before_a_session_is_stored() {
     let mut fx = Fixture::new();
-    std::fs::create_dir_all(fx.ready.join(".agents/plugins/unheld-plugin")).unwrap();
+    // `.agents` is protected as a whole; a plugin linked from elsewhere is a path of its own.
+    let outside = fx.root.join("elsewhere/unheld-plugin");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(fx.ready.join(".agents/plugins")).unwrap();
+    std::os::unix::fs::symlink(&outside, fx.ready.join(".agents/plugins/unheld-plugin")).unwrap();
     let status = fx.root.join("status-without-plugin");
     std::fs::write(
         &status,
