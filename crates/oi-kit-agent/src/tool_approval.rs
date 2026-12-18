@@ -200,15 +200,15 @@ fn confirmation_request_id(message: &Message) -> Option<&str> {
     })
 }
 
-/// Sends the confirmation requests that `saved` has and `before` does not.
+/// Sends the confirmation requests that the turn has in `saved` and not in `before`.
 pub(crate) fn send_new_confirmation_requests(
     before: &Conversation,
     saved: &Conversation,
     emit: &Emitter,
 ) {
-    let known: HashSet<_> = before.iter().filter_map(confirmation_request_id).collect();
-    saved
-        .iter()
+    let turn = |conversation| messages_since_kickoff(conversation).into_iter().flatten();
+    let known: HashSet<_> = turn(before).filter_map(confirmation_request_id).collect();
+    turn(saved)
         .filter(|message| confirmation_request_id(message).is_some_and(|id| !known.contains(id)))
         .for_each(|message| emit.emit(AgentEvent::Message(message.clone())));
 }

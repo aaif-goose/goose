@@ -554,7 +554,8 @@ struct Host {
     saved: Mutex<Vec<Message>>,
     tx: mpsc::UnboundedSender<AgentEvent>,
     rx: Mutex<mpsc::UnboundedReceiver<AgentEvent>>,
-    sent_before_saving: Mutex<Vec<Message>>,
+    /// Sent while the run still had something to save.
+    sent_before_a_save: Mutex<Vec<Message>>,
 }
 
 impl Host {
@@ -564,7 +565,7 @@ impl Host {
             saved: Mutex::new(messages),
             tx,
             rx: Mutex::new(rx),
-            sent_before_saving: Mutex::default(),
+            sent_before_a_save: Mutex::default(),
         }
     }
 
@@ -632,8 +633,8 @@ impl Host {
             Step::Operation(Arc::new(InertTools)),
         ])
         .await?;
-        let sent_before_saving = std::mem::take(&mut *self.sent_before_saving.lock().unwrap());
-        assert!(sent_before_saving
+        let sent_before_a_save = std::mem::take(&mut *self.sent_before_a_save.lock().unwrap());
+        assert!(sent_before_a_save
             .iter()
             .all(|message| confirmation_request_of(message).is_none()));
         let sent = self.sent();
@@ -641,7 +642,8 @@ impl Host {
         assert!(sent.iter().all(|message| saved.contains(message)));
         Ok(sent
             .iter()
-            .map(|message| confirmation_request_of(message).unwrap().0)
+            .map(|message| confirmation_request_of(message).expect("only requests are sent"))
+            .map(|(id, _, _)| id)
             .collect())
     }
 }
@@ -662,7 +664,7 @@ impl EffectHandler<Session, ConversationEffect> for Host {
         effects: &mut [ConversationEffect],
         _emit: &Emitter,
     ) -> Result<()> {
-        self.sent_before_saving.lock().unwrap().extend(self.sent());
+        self.sent_before_a_save.lock().unwrap().extend(self.sent());
         for effect in effects {
             let ConversationEffect::AppendMessage(message) = effect else {
                 panic!("unexpected effect");
@@ -706,7 +708,6 @@ async fn answers_two_requests_across_reloads(first: &str, second: &str) -> Resul
     let host = Host::new(vec![kickoff(), calls(&["a", "b"])]);
 
     assert_eq!(host.run(approval.clone()).await?, ["a", "b"]);
-    assert_eq!(host.unanswered(), ["a", "b"]);
 
     assert!(host.run(approval.clone()).await?.is_empty());
     assert_eq!(host.unanswered(), ["a", "b"]);
@@ -775,7 +776,22 @@ async fn run_does_not_resend_a_confirmation_request_another_step_sent() -> Resul
     host.run_steps(vec![Step::Operation(Arc::new(ProviderCard))])
         .await?;
 
-    assert_eq!(host.sent_before_saving.lock().unwrap().len(), 1);
+    assert_eq!(host.sent_before_a_save.lock().unwrap().len(), 1);
     assert!(host.sent().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn run_sends_a_request_whose_id_an_earlier_turn_used() -> Result<()> {
+    let approval = FakeApproval::new(&[("a", Reply::Ask(None))]);
+    let host = Host::new(vec![kickoff(), calls(&["a"])]);
+    assert_eq!(host.run(approval.clone()).await?, ["a"]);
+    host.save(click("a", Permission::AllowOnce));
+    assert!(host.run(approval.clone()).await?.is_empty());
+
+    host.save(kickoff());
+    host.save(calls(&["a"]));
+
+    assert_eq!(host.run(approval).await?, ["a"]);
     Ok(())
 }
