@@ -357,7 +357,7 @@ function ToolCallExpandable({
         <ChevronRight
           className={cn(
             'group-hover:opacity-100 transition-transform opacity-70',
-            isExpanded && 'rotate-90'
+            isExpanded ? 'rotate-90' : 'rtl:rotate-180'
           )}
         />
       </Button>

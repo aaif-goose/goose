@@ -3,7 +3,7 @@ import { IpcRendererEvent } from 'electron';
 import { Outlet, useLocation } from 'react-router';
 import { motion } from 'framer-motion';
 import { PanelLeft } from 'lucide-react';
-import { defineMessages, useIntl } from '../../i18n';
+import { currentDirection, defineMessages, useIntl } from '../../i18n';
 import { Button } from '../ui/button';
 import ChatSessionsContainer from '../ChatSessionsContainer';
 import { useChatContext } from '../../contexts/ChatContext';
@@ -76,7 +76,8 @@ const AppLayoutContent: React.FC<AppLayoutContentProps> = ({ activeSessions, liv
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       if (!isResizing.current) return;
-      setNavWidth(startWidth.current + (e.clientX - startX.current));
+      const delta = e.clientX - startX.current;
+      setNavWidth(startWidth.current + (currentDirection === 'rtl' ? -delta : delta));
     };
     const handleMouseUp = () => {
       if (isResizing.current) {
@@ -114,7 +115,9 @@ const AppLayoutContent: React.FC<AppLayoutContentProps> = ({ activeSessions, liv
   }
 
   const needsTrafficLightInset = safeIsMacOS && !isFullScreen;
-  const headerPadding = needsTrafficLightInset ? 'pl-[96px]' : 'pl-4';
+  // The macOS window controls stay on the physical left in both directions; in RTL the
+  // navigation toggle sits on the right, so only left-to-right layouts reserve the inset.
+  const headerPadding = needsTrafficLightInset && currentDirection === 'ltr' ? 'pl-[96px]' : 'ps-4';
   const headerTop = needsTrafficLightInset ? 'top-[14px]' : 'top-[11px]';
   const navToggleTitle = intl.formatMessage(
     isNavExpanded ? i18n.collapseNavigation : i18n.openNavigation
@@ -124,7 +127,7 @@ const AppLayoutContent: React.FC<AppLayoutContentProps> = ({ activeSessions, liv
     <div className="flex flex-1 w-full h-full relative animate-fade-in bg-background-primary flex-row">
       <div
         style={{ zIndex: Z_INDEX.HEADER }}
-        className={cn('absolute flex items-center gap-1', headerPadding, headerTop, 'ml-1.5')}
+        className={cn('absolute flex items-center gap-1', headerPadding, headerTop, 'ms-1.5')}
       >
         <Button
           onClick={() => setIsNavExpanded(!isNavExpanded)}
@@ -134,7 +137,7 @@ const AppLayoutContent: React.FC<AppLayoutContentProps> = ({ activeSessions, liv
           title={navToggleTitle}
           aria-label={navToggleTitle}
         >
-          <PanelLeft className="w-5 h-5" />
+          <PanelLeft className="w-5 h-5 rtl:-scale-x-100" />
         </Button>
       </div>
 
@@ -156,7 +159,7 @@ const AppLayoutContent: React.FC<AppLayoutContentProps> = ({ activeSessions, liv
           </div>
           {isNavExpanded && (
             <div
-              className="absolute right-0 top-0 h-full w-2 cursor-col-resize hover:bg-border-primary/30 transition-colors"
+              className="absolute end-0 top-0 h-full w-2 cursor-col-resize hover:bg-border-primary/30 transition-colors"
               onMouseDown={handleResizeMouseDown}
             />
           )}
