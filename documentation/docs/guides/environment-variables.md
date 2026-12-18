@@ -362,6 +362,7 @@ GOOSE_SANDBOX_STATUS_COMMAND: ["my-sandbox", "status", "--json"]
 ```bash
 # environment: a JSON array
 export GOOSE_SANDBOX_COMMAND='["my-sandbox", "--write", "{cwd}", "{readonly:--deny-write}", "--"]'
+export GOOSE_SANDBOX_STATUS_COMMAND='["my-sandbox", "status", "--json"]'
 ```
 
 A sandbox that reads its policy from a settings file instead of flags needs a small adapter that turns `GOOSE_SANDBOX_CWD` and `GOOSE_SANDBOX_READONLY` into that file.
