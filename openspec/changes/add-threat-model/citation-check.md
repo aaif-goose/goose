@@ -16,6 +16,7 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | `crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager` | OK |
 | `crates/goose/src/agents/services.rs::StateMachineServices::start_reply` | OK |
 | `crates/goose/src/agents/state_machine/ops_llm.rs::GooseInferenceProvider::stream` | OK |
+| `crates/goose/src/agents/state_machine/ops_mcp_prompts.rs::McpPromptOperation::run_prompt` | OK |
 | `crates/goose/src/agents/state_machine/ops_recipe.rs::RecipeOperation::prompt_parts` | OK |
 | `crates/goose/src/agents/state_machine/ops_recipe.rs::RecipeOperation::run_recipe` | OK |
 | `crates/goose/src/agents/state_machine/ops_toolcalling.rs::GooseExtensions::prompt_parts` | OK |
@@ -30,6 +31,7 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | `crates/goose/src/config/extensions.rs::tests::test_default_on_extension_enabled_when_config_empty` | OK |
 | `crates/goose/src/config/migrations.rs::migrate_platform_extensions` | OK |
 | `crates/goose/src/config/migrations.rs::run_read_migrations` | OK |
+| `crates/goose/src/config/paths.rs::Paths::config_dir` | OK |
 | `crates/goose/src/config/paths.rs::Paths::data_dir` | OK |
 | `crates/goose/src/permission/permission_inspector.rs::PermissionInspector::inspect` | OK |
 | `crates/goose/src/permission/permission_inspector.rs::PermissionInspector::process_inspection_results` | OK |
@@ -37,6 +39,7 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | `crates/goose/src/security/adversary_inspector.rs::AdversaryInspector::extract_original_task` | OK |
 | `crates/goose/src/security/adversary_inspector.rs::AdversaryInspector::get_config` | OK |
 | `crates/goose/src/security/adversary_inspector.rs::AdversaryInspector::inspect` | OK |
+| `crates/goose/src/security/adversary_inspector.rs::DEFAULT_TOOLS` | OK |
 | `crates/goose/src/security/audit_inspector.rs::AuditInspector::inspect` | OK |
 | `crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect` | OK |
 | `crates/goose/src/security/egress_inspector.rs::is_web_tool` | OK |
@@ -77,4 +80,4 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | `crates/oi-kit-provider-types/src/conversation/message.rs::Message::add_tool_response_with_metadata` | OK |
 | `crates/oi-kit-provider-types/src/conversation/message.rs::Message::with_tool_response` | OK |
 
-Total: 72, failing: 0
+Total: 75, failing: 0

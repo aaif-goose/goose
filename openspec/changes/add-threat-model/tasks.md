@@ -110,3 +110,13 @@ Edit only `docs/threat-model.md`. Verify each fix in the code and fix every othe
 - [x] 13.1 Prompt-injection activation: `crates/goose/src/security/mod.rs::SecurityManager::is_prompt_injection_detection_enabled` first checks `SECURITY_PROMPT_ENABLED_OVERRIDE`, which can enable detection without `SECURITY_PROMPT_ENABLED` or disable it despite it. Describe the exact precedence with the citation.
 - [x] 13.2 Built-in extension enablement: `BUILTIN_EXTENSIONS` (the name → spawn map) does not prove how builtins are enabled. Cite `crates/goose/src/config/extensions.rs::get_extensions_map_with_config` and `get_enabled_extensions` for "builtins run only when enabled in config" (verify first).
 - [x] 13.3 Self-check 3.1 per task 12.4 rules.
+
+## 14. Fix round 11 (Kimi round 14: 22/24 citations OK)
+
+Edit only `docs/threat-model.md`. Verify each fix in the code and fix every other place in the doc with the same claim.
+
+- [x] 14.1 New untrusted channel: MCP prompts. `crates/goose/src/agents/state_machine/ops_mcp_prompts.rs::McpPromptOperation::run_prompt` gets server content via `get_prompt`, converts each `PromptMessage` with `Message::from` and adds it as agent-visible conversation (alternating User/Assistant roles); it is neither a `ToolResponse` nor `server_info.instructions`. Add a row in §3, threats in §4 boundary 3, and an open risk ("proposed DT") in §7. User-role text can be read by `adversary` and, under the documented conditions, by `security`.
+- [x] 14.2 `adversary` scope: `DEFAULT_TOOLS = &["shell"]`; `should_review` filters by the configured list; only selected requests reach `consult_llm`. State: when enabled it reviews `shell` by default, other tools only via `tools:` in `adversary.md`. Fix §3/§3.1 and every mention.
+- [x] 14.3 `adversary.md` path: `AdversaryInspector::get_config` uses `Paths::config_dir().join("adversary.md")`; write `<config_dir>/adversary.md` (e.g. `~/.config/goose/` on macOS/Linux, inferred) instead of a literal universal path.
+- [x] 14.4 Self-check 3.1 per task 12.4 rules; additionally list in one line every untrusted-content channel you found in `crates/goose/src/agents/state_machine/ops_*.rs` and confirm each is in §3.
+  - Channels found in `ops_*.rs`: tool results + MCP server instructions (`ops_toolcalling.rs`), subagent output → tool result (`ops_subagent.rs`), recipes (`ops_recipe.rs`), skills source (`ops_skills.rs`), MCP prompts (`ops_mcp_prompts.rs`), extension prompt parts (`ops_platform_extensions.rs`); model output (`ops_llm.rs`) is the provider trust boundary (§4 boundary 2), not a §3 input row — all external untrusted inputs are in §3.
