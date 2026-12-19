@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo, useRef, type MouseEvent } from 'react';
 import { AlertTriangle, ExternalLink, FileSpreadsheet, FileText } from 'lucide-react';
 import ImagePreview from './ImagePreview';
 import type { WorkspaceDocumentSummary } from '../utils/workspaceDocuments';
+import type { AgentViewDescriptor } from '../workbench/views/agentViewExtractor';
 import {
   extractMentionedWorkspaceDocuments,
   extractSourceChips,
@@ -73,6 +74,7 @@ interface GooseMessageProps {
   workingDir?: string;
   onOpenDocument?: (filePath: string) => void;
   onOpenSourceChip?: (chip: SourceChip, options: { beside: boolean }) => void;
+  onOpenView?: (view: AgentViewDescriptor) => void;
 }
 
 function GooseMessage({
@@ -89,6 +91,7 @@ function GooseMessage({
   workingDir,
   onOpenDocument,
   onOpenSourceChip,
+  onOpenView,
 }: GooseMessageProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
 
@@ -279,6 +282,7 @@ function GooseMessage({
                           append={append}
                           confirmationContent={toolState.confirmation}
                           isApprovalClicked={isApprovalClicked}
+                          onOpenView={onOpenView}
                         />
                       )}
                     </div>
