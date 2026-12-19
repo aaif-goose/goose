@@ -20,6 +20,7 @@ fn test_pkce_flow_creation() {
     assert!(auth_url.contains("callback_url=http%3A%2F%2Flocalhost%3A3000"));
     assert!(auth_url.contains(&format!("code_challenge={}", flow.code_challenge)));
     assert!(auth_url.contains("code_challenge_method=S256"));
+    assert!(auth_url.contains("key_label=goose"));
 }
 
 #[test]
