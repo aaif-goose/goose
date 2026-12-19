@@ -75,9 +75,9 @@ fn repair_truncated_json(s: &str) -> String {
 }
 
 /// Helper to escape control characters in a string that is supposed to be a JSON document.
-/// This function iterates through the input string `s` and replaces any literal
-/// control characters (U+0000 to U+001F) with their JSON-escaped equivalents
-/// (e.g., '\n' becomes "\\n", '\u0001' becomes "\\u0001").
+/// This function iterates through the input string `s` and replaces literal
+/// control characters (U+0000 to U+001F) inside JSON string values with their
+/// JSON-escaped equivalents (e.g., '\n' becomes "\\n", '\u0001' becomes "\\u0001").
 ///
 /// It does NOT escape quotes (") or backslashes (\) because it assumes `s` is a
 /// full JSON document, and these characters might be structural (e.g., object delimiters,
@@ -85,36 +85,53 @@ fn repair_truncated_json(s: &str) -> String {
 /// control characters are emitted raw into what should be JSON string values,
 /// making the overall JSON structure unparsable.
 ///
+/// Control characters outside string values are left alone: whitespace between
+/// tokens (newlines, tabs, carriage returns in a pretty-printed document) is
+/// legal JSON, and escaping it would make an otherwise repairable document
+/// unparsable. String boundaries are tracked with escape awareness so a quote
+/// preceded by a backslash does not end the string.
+///
 /// If the input string `s` has other JSON syntax errors (e.g., an unescaped quote
 /// *within* a string value like `{"key": "string with " quote"}`), this function
 /// will not fix them. It specifically targets unescaped control characters.
 pub fn json_escape_control_chars_in_string(s: &str) -> String {
     let mut r = String::with_capacity(s.len()); // Pre-allocate for efficiency
+    let mut in_string = false;
+    let mut escape_next = false;
     for c in s.chars() {
-        match c {
-            // ASCII Control characters (U+0000 to U+001F)
-            '\u{0000}'..='\u{001F}' => {
-                match c {
-                    '\u{0008}' => r.push_str("\\b"), // Backspace
-                    '\u{000C}' => r.push_str("\\f"), // Form feed
-                    '\n' => r.push_str("\\n"),       // Line feed
-                    '\r' => r.push_str("\\r"),       // Carriage return
-                    '\t' => r.push_str("\\t"),       // Tab
-                    // Other control characters (e.g., NUL, SOH, VT, etc.)
-                    // that don't have a specific short escape sequence.
-                    _ => {
-                        r.push_str(&format!("\\u{:04x}", c as u32));
-                    }
+        if in_string && matches!(c, '\u{0000}'..='\u{001F}') {
+            if escape_next {
+                // The preceding backslash escapes nothing valid; drop it and
+                // emit the control character's own escape instead.
+                r.pop();
+            }
+            match c {
+                '\u{0008}' => r.push_str("\\b"), // Backspace
+                '\u{000C}' => r.push_str("\\f"), // Form feed
+                '\n' => r.push_str("\\n"),       // Line feed
+                '\r' => r.push_str("\\r"),       // Carriage return
+                '\t' => r.push_str("\\t"),       // Tab
+                // Other control characters (e.g., NUL, SOH, VT, etc.)
+                // that don't have a specific short escape sequence.
+                _ => {
+                    r.push_str(&format!("\\u{:04x}", c as u32));
                 }
             }
-            // Other characters are passed through.
-            // This includes quotes (") and backslashes (\). If these are part of the
-            // JSON structure (e.g. {"key": "value"}) or part of an already correctly
-            // escaped sequence within a string value (e.g. "string with \\\" quote"),
-            // they are preserved as is. This function does not attempt to fix
-            // malformed quote or backslash usage *within* string values if the LLM
-            // generates them incorrectly (e.g. {"key": "unescaped " quote in string"}).
-            _ => r.push(c),
+            escape_next = false;
+            continue;
+        }
+
+        r.push(c);
+        if in_string {
+            if escape_next {
+                escape_next = false;
+            } else if c == '\\' {
+                escape_next = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
         }
     }
     r
@@ -344,24 +361,24 @@ mod tests {
 
     #[test]
     fn test_json_escape_control_chars_in_string() {
-        // Test basic control character escaping
+        // Control characters inside a JSON string value are escaped.
         assert_eq!(
-            json_escape_control_chars_in_string("Hello\nWorld"),
-            "Hello\\nWorld"
+            json_escape_control_chars_in_string("\"Hello\nWorld\""),
+            "\"Hello\\nWorld\""
         );
         assert_eq!(
-            json_escape_control_chars_in_string("Hello\tWorld"),
-            "Hello\\tWorld"
+            json_escape_control_chars_in_string("\"Hello\tWorld\""),
+            "\"Hello\\tWorld\""
         );
         assert_eq!(
-            json_escape_control_chars_in_string("Hello\rWorld"),
-            "Hello\\rWorld"
+            json_escape_control_chars_in_string("\"Hello\rWorld\""),
+            "\"Hello\\rWorld\""
         );
 
         // Test multiple control characters
         assert_eq!(
-            json_escape_control_chars_in_string("Hello\n\tWorld\r"),
-            "Hello\\n\\tWorld\\r"
+            json_escape_control_chars_in_string("\"Hello\n\tWorld\r\""),
+            "\"Hello\\n\\tWorld\\r\""
         );
 
         // Test that quotes and backslashes are preserved (not escaped)
@@ -388,9 +405,31 @@ mod tests {
 
         // Test other control characters get unicode escapes
         assert_eq!(
-            json_escape_control_chars_in_string("Hello\u{0001}World"),
-            "Hello\\u0001World"
+            json_escape_control_chars_in_string("\"Hello\u{0001}World\""),
+            "\"Hello\\u0001World\""
         );
+
+        // Whitespace between tokens is legal JSON and is left untouched.
+        assert_eq!(
+            json_escape_control_chars_in_string("{\n\t\"key\": 1\r\n}"),
+            "{\n\t\"key\": 1\r\n}"
+        );
+
+        // A backslash-escaped quote does not end the string.
+        assert_eq!(
+            json_escape_control_chars_in_string("\"a\\\"b\nc\""),
+            "\"a\\\"b\\nc\""
+        );
+    }
+
+    #[test]
+    fn test_safely_parse_json_preserves_structural_whitespace() {
+        // The raw newline inside the string is repairable; the newlines between
+        // tokens must not be escaped into invalid JSON on the way.
+        let pretty = "{\n  \"message\": \"Hello\nWorld\",\n  \"count\": 2\n}";
+        let result = safely_parse_json(pretty).expect("pretty JSON with a raw in-string newline");
+        assert_eq!(result["message"], "Hello\nWorld");
+        assert_eq!(result["count"], json!(2));
     }
 
     #[test]
