@@ -21,6 +21,7 @@
 ## Technical & UX Decisions
 
 1. **Calm, Goose-Simple Layout + On-Demand Slide-Over Document Sheet (NOT a stiff 3-column IDE).**
+   - **Superseded on 2026-12-19 by [ADR 0002 — The PatBeam Craft Workbench](0002-patbeam-craft-workbench.md):** the agent is home, up to three panes with tabs, Matter › Job › chats. The rest of this ADR stays in force.
    - **At rest**: keep Goose's calm 2-column simplicity (**Ultra-calm Left Sidebar + Generous Study Canvas**). No permanent VS Code file tree, no cramped right-hand chat sidebar, no tab-bar soup.
    - **Left Sidebar**: Matters / Study Threads + just **Playbooks** (Recipes), **Extensions**, and **Settings** (tucking Skills, Apps, Scheduler into Settings / `⌘K`).
    - **Matter Files**: live behind a clean **`Files (N)`** button in the chat header + inline clickable file cards when the agent creates files or you drop PDFs/Word docs.
