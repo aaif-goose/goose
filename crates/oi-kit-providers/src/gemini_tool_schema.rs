@@ -611,7 +611,10 @@ fn restrict_to_types(
                 let enum_only = option.contains_key("enum");
                 let size = 1 + option.values().map(schema_nodes).sum::<usize>();
                 let mut copies = 0;
-                for kind in types.iter().filter_map(Value::as_str) {
+                for listed_type in types {
+                    let Some(kind) = listed_type.as_str() else {
+                        continue;
+                    };
                     if kind == "null" || (enum_only && kind != "string") {
                         continue;
                     }
@@ -622,7 +625,7 @@ fn restrict_to_types(
                     }
                     copies += 1;
                     let mut branch = budget.copy_without(&option, &[])?;
-                    branch.insert("type".to_string(), Value::String(kind.to_string()));
+                    branch.insert("type".to_string(), budget.copy(listed_type)?);
                     if kind == "array" && !branch.contains_key("items") {
                         branch.insert("items".to_string(), Value::Object(Map::new()));
                     }
@@ -1916,6 +1919,31 @@ mod tests {
         );
         // Two copies fit where three don't.
         assert!(sanitize_within(&build(2), thrice - 1).is_ok());
+    }
+
+    #[test]
+    fn charges_each_type_a_split_branch_takes() {
+        // Each empty branch splits into one per listed type, copying the type
+        // into each: 2 × ((8 + "string") + (8 + "integer")) = 58 bytes.
+        let options = || vec![json!({}), json!({})];
+        let types = [json!("string"), json!("integer")];
+        assert_eq!(
+            restrict_to_types(options(), &types, &mut Budget::new(57))
+                .unwrap_err()
+                .to_string(),
+            byte_error(57)
+        );
+        let mut budget = Budget::new(58);
+        assert_eq!(
+            restrict_to_types(options(), &types, &mut budget).unwrap(),
+            vec![
+                json!({"type": "string"}),
+                json!({"type": "integer"}),
+                json!({"type": "string"}),
+                json!({"type": "integer"}),
+            ]
+        );
+        assert_eq!(budget.bytes, 58);
     }
 
     #[test]
