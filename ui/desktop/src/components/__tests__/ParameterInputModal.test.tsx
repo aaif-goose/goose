@@ -611,4 +611,77 @@ describe('ParameterInputModal', () => {
       });
     });
   });
+
+  describe('Autofocus', () => {
+    it('focuses the first editable text input and selects its prefilled text', () => {
+      renderWithIntl(
+        <ParameterInputModal {...defaultProps} initialValues={{ param1: 'initial value' }} />
+      );
+
+      const input = screen.getByLabelText(/test parameter 1/i) as HTMLInputElement;
+      expect(input).toHaveFocus();
+      expect(input.selectionStart).toBe(0);
+      expect(input.selectionEnd).toBe('initial value'.length);
+    });
+
+    it('skips file inputs when selecting the first field to focus', () => {
+      renderWithIntl(
+        <ParameterInputModal
+          {...defaultProps}
+          parameters={[
+            {
+              key: 'document',
+              description: 'Document',
+              input_type: 'file',
+              requirement: 'required',
+            },
+            {
+              key: 'topic',
+              description: 'Topic',
+              input_type: 'string',
+              requirement: 'required',
+            },
+          ]}
+        />
+      );
+
+      expect(screen.getByLabelText(/^Document/)).not.toHaveFocus();
+      expect(screen.getByLabelText(/^Topic/)).toHaveFocus();
+    });
+
+    it('focuses the first select dropdown when it is the first editable parameter', () => {
+      renderWithIntl(
+        <ParameterInputModal
+          {...defaultProps}
+          parameters={[
+            {
+              key: 'mode',
+              description: 'Mode',
+              input_type: 'select',
+              requirement: 'required',
+              options: ['fast', 'safe'],
+            },
+            {
+              key: 'topic',
+              description: 'Topic',
+              input_type: 'string',
+              requirement: 'required',
+            },
+          ]}
+        />
+      );
+
+      expect(screen.getByLabelText(/^Mode/)).toHaveFocus();
+    });
+
+    it('restores focus when returning from the cancel confirmation', async () => {
+      const user = userEvent.setup();
+      renderWithIntl(<ParameterInputModal {...defaultProps} />);
+
+      await user.click(screen.getByText('Cancel'));
+      await user.click(screen.getByText('Back to Parameter Form'));
+
+      expect(screen.getByLabelText(/test parameter 1/i)).toHaveFocus();
+    });
+  });
 });
