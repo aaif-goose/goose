@@ -298,11 +298,17 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
 
       dispatchPanes(options?.beside ? paneActions.openBeside(tab) : paneActions.openTab(tab));
 
-      updateArrangement((prev) =>
-        prev.layout === 'agent' && !prev.agentHidden
+      const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+      updateArrangement((prev) => {
+        if (isNarrowViewport) {
+          return prev.layout !== 'documents' || !prev.agentHidden
+            ? { ...prev, layout: 'documents', agentHidden: true }
+            : prev;
+        }
+        return prev.layout === 'agent' && !prev.agentHidden
           ? { ...prev, layout: 'both', agentHidden: false }
-          : prev
-      );
+          : prev;
+      });
     },
     [workbench.folderPath, workbench.matterFiles, updateArrangement]
   );
