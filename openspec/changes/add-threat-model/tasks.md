@@ -84,3 +84,12 @@ Edit only `docs/threat-model.md`. Verify each fix in the code; every changed sta
 - [x] 10.3 §4.7: add the general fail-open path: `tool_inspection.rs::ToolInspectionManager::inspect_tools` logs an inspector's `Err` and continues with the others.
 - [x] 10.4 §4 boundary 4-E: `build_shell_command` only builds the `Command`; the spawn happens in `run_command` via `ShellProcess::spawn`. Fix the citation.
 - [x] 10.5 Re-run the self-check of 3.1; tick it only if every scenario holds.
+
+## 11. Fix round 8 (Kimi round 10: 22/24 citations OK)
+
+Edit only `docs/threat-model.md`. Verify each fix in the code.
+
+- [x] 11.1 §3 (both places where `security` is listed with `RequireApproval`/`Allow`): `security` emits `RequireApproval` on a malicious finding and no `InspectionResult` on a safe call. Remove `Allow` for `security`; keep `Deny`/`Allow` only for `adversary` if the code supports it.
+- [x] 11.2 §4 boundary 4-I: `build_shell_command` does not spawn; `run_command` calls `ShellProcess::spawn`. Use the same wording as boundary 4-E.
+- [x] 11.3 §4 boundary 1: "injection only detected insofar as it is reflected in tool-call arguments" is too absolute. When the prompt classifier (`security/scanner.rs::scan_conversation`) or `adversary` (`adversary_inspector.rs::inspect`) is enabled, they read user-role text directly. Qualify by configuration (both off by default, as §3 already states).
+- [x] 11.4 Self-check 3.1 again; search the whole doc for other occurrences of the three errors above and fix them too.

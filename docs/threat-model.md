@@ -132,13 +132,13 @@ inspector that records/detects without changing the decision.
 
 | Source of untrusted content | Entry point (`file::symbol`) | Inspectors that see it | Action they can take |
 |---|---|---|---|
-| User prompt (text) | `crates/goose/src/agents/services.rs::StateMachineServices::start_reply` (`session_manager.add_message`) | `security` (as context), `adversary` (extracts original task + recent user text messages) | `security`: `RequireApproval`/`Allow` on the *tool call*, never on the prompt itself; `adversary`: `Deny`/`Allow` on the *tool call* |
+| User prompt (text) | `crates/goose/src/agents/services.rs::StateMachineServices::start_reply` (`session_manager.add_message`) | `security` (as context), `adversary` (extracts original task + recent user text messages) | `security`: `RequireApproval` on a malicious finding, no `InspectionResult` on a safe call, never on the prompt itself; `adversary`: `Deny`/`Allow` on the *tool call* |
 | Tool results (shell / web / MCP output) | `crates/oi-kit-provider-types/src/conversation/message.rs::Message::with_tool_response` / `Message::add_tool_response_with_metadata` | passed in `messages`, not analyzed — no inspector reads `ToolResponse` content (see §3.1) | none (results re-enter the conversation uninspected) |
 | Web / fetched content | same as tool results (arrives as a tool result) | passed in `messages`, not analyzed (see §3.1) | none |
 | MCP tool results | same as tool results (arrives as a tool result) | passed in `messages`, not analyzed (see §3.1) | none |
 | MCP server instructions | `crates/oi-kit-agent/src/mcp/lease.rs::ExtensionLease::instructions` extracts `server_info.instructions`; `crates/goose/src/agents/state_machine/ops_toolcalling.rs::GooseExtensions::prompt_parts` → `extension_prompt_parts` inserts them into the prompt as `### Instructions` | none — enters the system prompt, which no inspector reads | none |
 | Local files (read via `developer` shell / read tools) | same as tool results (file bytes arrive as a tool result) | passed in `messages`, not analyzed (see §3.1) | none |
-| Skills and recipes (instruction text) | Skills discovered by `crates/goose/src/skills/mod.rs::discover_skills` (reads `SKILL.md`) and listed as name+description prompt parts by `crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::prompt_parts`; full skill content is also loaded on demand by the `load_skill` tool — `crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::run` → `SkillOperation::load_skill` → `crates/oi-kit-agent/src/skills/mod.rs::loaded_skill_context` — and returned as a `ToolResponse` via `Message::add_tool_response_with_metadata` (`crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::run`). A skill invoked as a slash command is injected as user-role text by `crates/oi-kit-agent/src/skills/operation.rs::run_skill_command` → `Message::user().with_text(loaded_skill_context(...))`. Recipes rendered as prompt parts by `crates/goose/src/agents/state_machine/ops_recipe.rs::RecipeOperation::prompt_parts` (returns `session.recipe.instructions`), built from the template by `crates/goose/src/recipe/build_recipe/mod.rs::build_recipe_from_template` (attached at `crates/goose/src/session/session_manager.rs::Session.recipe`); a recipe invoked as a slash command is injected as user-role text by `crates/goose/src/agents/state_machine/ops_recipe.rs::RecipeOperation::run_recipe` → `Message::user().with_text(prompt)` (prompt assembled by `crates/goose/src/slash_commands/recipe_slash_command.rs::build_recipe`) | skill name/description and recipe instructions enter as prompt/instruction parts (**no** tool inspector reads them — they are in the system prompt); full skill content via `load_skill` enters as a `ToolResponse`, passed in `messages` and not analyzed (see §3.1); skill/recipe content injected as user-role `MessageContent::Text` is read by `security` and `adversary` (both extract user-role text, see §3.1) | `security`/`adversary`: act on the *tool call* (`RequireApproval`/`Deny`/`Allow`), never on the injected text; otherwise none |
+| Skills and recipes (instruction text) | Skills discovered by `crates/goose/src/skills/mod.rs::discover_skills` (reads `SKILL.md`) and listed as name+description prompt parts by `crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::prompt_parts`; full skill content is also loaded on demand by the `load_skill` tool — `crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::run` → `SkillOperation::load_skill` → `crates/oi-kit-agent/src/skills/mod.rs::loaded_skill_context` — and returned as a `ToolResponse` via `Message::add_tool_response_with_metadata` (`crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::run`). A skill invoked as a slash command is injected as user-role text by `crates/oi-kit-agent/src/skills/operation.rs::run_skill_command` → `Message::user().with_text(loaded_skill_context(...))`. Recipes rendered as prompt parts by `crates/goose/src/agents/state_machine/ops_recipe.rs::RecipeOperation::prompt_parts` (returns `session.recipe.instructions`), built from the template by `crates/goose/src/recipe/build_recipe/mod.rs::build_recipe_from_template` (attached at `crates/goose/src/session/session_manager.rs::Session.recipe`); a recipe invoked as a slash command is injected as user-role text by `crates/goose/src/agents/state_machine/ops_recipe.rs::RecipeOperation::run_recipe` → `Message::user().with_text(prompt)` (prompt assembled by `crates/goose/src/slash_commands/recipe_slash_command.rs::build_recipe`) | skill name/description and recipe instructions enter as prompt/instruction parts (**no** tool inspector reads them — they are in the system prompt); full skill content via `load_skill` enters as a `ToolResponse`, passed in `messages` and not analyzed (see §3.1); skill/recipe content injected as user-role `MessageContent::Text` is read by `security` and `adversary` (both extract user-role text, see §3.1) | `security`: `RequireApproval` on a malicious finding (no `InspectionResult` on a safe call); `adversary`: `Deny`/`Allow`; both act on the *tool call*, never on the injected text; otherwise none |
 | Email (planned) | planned email MCP tool result | passed in `messages`, not analyzed (planned) | none (planned) |
 
 ### 3.1 Who sees what, per inspector
@@ -176,8 +176,16 @@ choice of which ASI id a given threat maps to is the author's mapping **(inferre
 
 The model treats the user prompt and prior tool results as instruction-bearing text. A prompt
 that orders the model to run a shell command or fetch a URL reaches the tool-inspection chain
-as a **tool request**; the injection itself is only detected insofar as it is reflected in the
-tool-call arguments.
+as a **tool request**; by default the injection is detected only insofar as it is reflected in
+the tool-call arguments, because `security` and `adversary` — the two inspectors that read
+user-role text — are both disabled by default (§3.1). When the prompt classifier is enabled
+(`SECURITY_PROMPT_CLASSIFIER_ENABLED`), `PromptInjectionScanner::scan_conversation` reads
+user-role text directly
+(`crates/goose/src/security/scanner.rs::PromptInjectionScanner::scan_conversation` →
+`extract_user_messages`); when `adversary.md` is present, `AdversaryInspector::inspect` reads the
+original task and recent user-role text directly
+(`crates/goose/src/security/adversary_inspector.rs::AdversaryInspector::inspect` →
+`extract_original_task` / `extract_recent_user_messages`).
 
 - **S (Spoofing)** — none: the user is the authentic principal; no separate identity is
   asserted at this boundary.
@@ -285,11 +293,16 @@ the model outside the inspection chain. Maps to **ASI06 Memory and Context Poiso
   Unexpected Code Execution** **(inferred)**.
 - **R (Repudiation)** — shell edits are not attributed beyond the request hash (see DT-11).
 - **I (Information disclosure)** — the `shell` tool can read local secrets (`.ssh`, env vars,
-  credentials): `build_shell_command` spawns the shell as a plain subprocess with no sandbox or
-  privilege drop, so it runs as the process user and inherits the process environment
-  (`crates/goose/src/agents/platform_extensions/developer/shell.rs::build_shell_command` →
-  `crates/goose/src/agents/platform_extensions/developer/shell.rs::unix_shell`, spawned in
-  `crates/goose/src/agents/platform_extensions/developer/shell.rs::run_command`). Maps to **ASI03
+  credentials): `build_shell_command` only builds the `Command` (`unix_shell()` returns the
+  `GOOSE_SHELL` value, else `bash`, falling back to `sh`, invoked as `<shell> -c <line>` via
+  `unix_shell_command_args`); the process is actually spawned in `run_command` via
+  `ShellProcess::spawn(&mut command)`, with no sandbox or privilege drop, so it runs as the
+  process user and inherits the process environment
+  (`crates/goose/src/agents/platform_extensions/developer/shell.rs::run_command` →
+  `crates/goose/src/agents/platform_extensions/developer/shell_process.rs::ShellProcess::spawn`;
+  `crates/goose/src/agents/platform_extensions/developer/shell.rs::build_shell_command` →
+  `crates/goose/src/agents/platform_extensions/developer/shell.rs::unix_shell` →
+  `crates/goose/src/agents/platform_extensions/developer/shell.rs::unix_shell_command_args`). Maps to **ASI03
   Identity and Privilege Abuse** **(inferred)**.
 - **D (Denial of service)** — destructive commands (`rm -rf`, edits outside the working
   directory, etc.). `permission` is the baseline gate

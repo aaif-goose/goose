@@ -40,6 +40,7 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | `crates/goose/src/security/mod.rs::SecurityManager::analyze_tool_requests` | OK |
 | `crates/goose/src/security/mod.rs::SecurityManager::is_prompt_injection_detection_enabled` | OK |
 | `crates/goose/src/security/scanner.rs::PromptInjectionScanner::extract_user_messages` | OK |
+| `crates/goose/src/security/scanner.rs::PromptInjectionScanner::scan_conversation` | OK |
 | `crates/goose/src/security/security_inspector.rs::SecurityInspector::inspect` | OK |
 | `crates/goose/src/session/session_manager.rs::DB_NAME` | OK |
 | `crates/goose/src/session/session_manager.rs::SESSIONS_FOLDER` | OK |
@@ -71,4 +72,4 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | `crates/oi-kit-provider-types/src/conversation/message.rs::Message::add_tool_response_with_metadata` | OK |
 | `crates/oi-kit-provider-types/src/conversation/message.rs::Message::with_tool_response` | OK |
 
-Total: 66, failing: 0
+Total: 67, failing: 0
