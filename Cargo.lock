@@ -6674,12 +6674,14 @@ dependencies = [
  "futures",
  "oi-kit-agent",
  "oi-kit-provider-types",
+ "process-wrap 10.0.0",
  "rmcp",
  "serde_json",
  "tokio",
  "tokio-util",
  "tracing",
  "uuid",
+ "windows 0.62.2",
 ]
 
 [[package]]
