@@ -93,3 +93,12 @@ Edit only `docs/threat-model.md`. Verify each fix in the code.
 - [x] 11.2 §4 boundary 4-I: `build_shell_command` does not spawn; `run_command` calls `ShellProcess::spawn`. Use the same wording as boundary 4-E.
 - [x] 11.3 §4 boundary 1: "injection only detected insofar as it is reflected in tool-call arguments" is too absolute. When the prompt classifier (`security/scanner.rs::scan_conversation`) or `adversary` (`adversary_inspector.rs::inspect`) is enabled, they read user-role text directly. Qualify by configuration (both off by default, as §3 already states).
 - [x] 11.4 Self-check 3.1 again; search the whole doc for other occurrences of the three errors above and fix them too.
+
+## 12. Fix round 9 (Kimi round 11: 21/23 citations OK)
+
+Edit only `docs/threat-model.md`. Verify each fix in the code, then grep the WHOLE doc for every other place that repeats the same wrong claim and fix it there too.
+
+- [x] 12.1 Prompt analysis activation: `security/...::SecurityManager::is_prompt_injection_detection_enabled` requires `SECURITY_PROMPT_ENABLED`; without it `analyze_tool_requests` returns empty. `SECURITY_PROMPT_CLASSIFIER_ENABLED` alone is not sufficient. Fix §4 boundary 1 and every other mention.
+- [x] 12.2 `security` scope: `scanner.rs::analyze_tool_call_with_context` returns early for any tool that is not `shell`, before `scan_conversation`. So `security` analyzes only `shell` calls (and the conversation context only for them); for non-shell tools it analyzes nothing, including skill/recipe text. Fix §3 (all rows), §3.1, §4 and §5 where `security` coverage is stated, and add this limit as an open risk ("proposed DT") if not already there.
+- [x] 12.3 Shell invocation: `sh -c`/`bash -c` on Unix; Windows uses `cmd /C` or PowerShell `-Command` (`shell.rs`). Add "on Unix" where the doc states `-c`.
+- [x] 12.4 Self-check 3.1: tick it only if every scenario holds, including that each code citation supports its statement. If you are not sure, leave it unticked and say why in a one-line note under the task.
