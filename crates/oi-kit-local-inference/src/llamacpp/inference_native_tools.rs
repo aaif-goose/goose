@@ -294,6 +294,8 @@ fn extract_oai_tool_call_contents(deltas: &[Value]) -> Vec<MessageContent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::llamacpp::should_extract_reasoning;
+    use llama_cpp_2::model::LlamaChatTemplate;
     use llama_cpp_sys_2 as sys;
     use serde_json::json;
     use std::ffi::CStr;
@@ -302,17 +304,20 @@ mod tests {
     fn gpt_oss_template(enable_thinking: bool, tools: Option<&CStr>) -> ChatTemplateResult {
         // A literal <|channel|> selects llama.cpp's GPT-OSS parser. Render the
         // assistant prefix conditionally so llama.cpp detects it as the generation prompt.
-        let template = c"{% for m in messages %}<|start|>{{ m.role }}\
+        let template = LlamaChatTemplate::new(
+            "{% for m in messages %}<|start|>{{ m.role }}\
             {% if m.role == 'assistant' %}<|channel|>final{% endif %}\
             <|message|>{{ m.content }}<|end|>{% endfor %}\
-            {% if add_generation_prompt %}<|start|>assistant{% endif %}";
+            {% if add_generation_prompt %}<|start|>assistant{% endif %}",
+        )
+        .unwrap();
         let params = sys::llama_rs_chat_template_oaicompat_params {
             messages: cr#"[{"role":"user","content":"What is 1+1?"}]"#.as_ptr(),
             tools: tools.map_or(null(), CStr::as_ptr),
             tool_choice: null(),
             json_schema: null(),
             grammar: null(),
-            reasoning_format: if enable_thinking {
+            reasoning_format: if should_extract_reasoning(&template, enable_thinking) {
                 c"auto".as_ptr()
             } else {
                 null()
@@ -332,7 +337,7 @@ mod tests {
             let mut raw = std::mem::MaybeUninit::uninit();
             let status = sys::llama_rs_apply_chat_template_oaicompat(
                 null(),
-                template.as_ptr(),
+                template.as_c_str().as_ptr(),
                 &params,
                 raw.as_mut_ptr(),
             );
@@ -392,17 +397,16 @@ mod tests {
                 .iter()
                 .filter_map(|d| d["content"].as_str())
                 .collect();
-            // With reasoning extraction off, llama.cpp can include the analysis
-            // block as text. The final channel must still yield exactly one answer.
-            assert_eq!(content.rsplit("<|end|>").next(), Some("2"));
-            if enable_thinking {
-                let reasoning: String = deltas
-                    .iter()
-                    .filter_map(|d| d["reasoning_content"].as_str())
-                    .collect();
-                assert_eq!(reasoning, "adding");
-                assert_eq!(content, "2");
-            }
+            assert_eq!(content, "2", "enable_thinking={enable_thinking}");
+            let mut filter = ThinkingOutputFilter::new(enable_thinking, "<|start|>assistant");
+            let thinking: String = deltas
+                .iter()
+                .filter_map(|d| d["reasoning_content"].as_str())
+                .filter_map(|text| filter.push_structured_reasoning(text))
+                .collect();
+            let expected = if enable_thinking { "adding" } else { "" };
+            assert_eq!(thinking, expected);
+            assert_eq!(filter.accumulated_thinking(), expected);
         }
     }
 
@@ -420,29 +424,33 @@ mod tests {
         let tools = cr#"[{"type":"function","function":{"name":"double","parameters":{
             "type":"object","properties":{"x":{"type":"integer"}},"required":["x"]
         }}}]"#;
-        let deltas = stream_gpt_oss(
-            true,
-            Some(tools),
-            &[
-                " to=functions.",
-                "double",
-                "<|channel|>commentary",
-                " json<|message|>",
-                r#"{"x":"#,
-                "2",
-                "}",
-            ],
-        );
-        let calls: Vec<_> = deltas
-            .iter()
-            .filter_map(|d| d["tool_calls"].as_array())
-            .flatten()
-            .cloned()
-            .collect();
-        let contents = extract_oai_tool_call_contents(&calls);
-        assert_eq!(contents.len(), 1);
-        assert_eq!(get_content_tool_call_name(&contents[0]), "double");
-        assert_eq!(get_content_tool_call_args(&contents[0]).unwrap()["x"], 2);
+        let pieces = [
+            "<|channel|>analysis<|message|>call a tool<|end|>",
+            "<|start|>assistant",
+            " to=functions.",
+            "double",
+            "<|channel|>commentary",
+            " json<|message|>",
+            r#"{"x":"#,
+            "2",
+            "}",
+        ];
+        for enable_thinking in [true, false] {
+            let deltas = stream_gpt_oss(enable_thinking, Some(tools), &pieces);
+            assert!(deltas
+                .iter()
+                .all(|d| d["content"].as_str().unwrap_or_default().is_empty()));
+            let calls: Vec<_> = deltas
+                .iter()
+                .filter_map(|d| d["tool_calls"].as_array())
+                .flatten()
+                .cloned()
+                .collect();
+            let contents = extract_oai_tool_call_contents(&calls);
+            assert_eq!(contents.len(), 1);
+            assert_eq!(get_content_tool_call_name(&contents[0]), "double");
+            assert_eq!(get_content_tool_call_args(&contents[0]).unwrap()["x"], 2);
+        }
     }
 
     fn get_content_tool_call_name(content: &MessageContent) -> &str {
