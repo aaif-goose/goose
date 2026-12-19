@@ -74,3 +74,13 @@ Edit only `docs/threat-model.md`. Verify each fix in the code before writing; ev
 - [x] 9.5 Shell tool: its public name is `shell` (the `developer__shell` alias is accepted). Use the production definition as citation, not a test.
 - [x] 9.6 Egress: not "always returns Allow"; when there is no inspectable tool/destination it emits no result. Keep "log only / non-blocking".
 - [x] 9.7 Re-run the self-check of 3.1 including that each code citation supports its statement.
+
+## 10. Fix round 7 (Kimi round 8 findings)
+
+Edit only `docs/threat-model.md`. Verify each fix in the code; every changed statement must be supported by its citation, and avoid universal claims ("all", "none", "always") unless the code proves them.
+
+- [x] 10.1 MCP server instructions are a separate channel: `crates/oi-kit-agent/src/mcp/lease.rs::ExtensionLease::instructions` extracts `server_info.instructions`; `ops_toolcalling.rs::GooseExtensions::prompt_parts` and `extension_prompt_parts` insert them into the prompt as `### Instructions`. Split the MCP row in §3 into "tool results" and "server instructions (system prompt, no inspector analyzes them)". Add it to the threats (§4 boundary 3) and open risks ("proposed DT").
+- [x] 10.2 Skills and recipes also enter as user-role text: `crates/oi-kit-agent/src/skills/operation.rs::run_skill_command` (`loaded_skill_context` via `Message::user()`), `ops_recipe.rs::RecipeOperation::run_recipe`, `slash_commands/recipe_slash_command.rs::build_recipe`. `security` and `adversary` analyze user-role text, so they can see this content. Fix the "none" in §3 and the who-sees-what map.
+- [x] 10.3 §4.7: add the general fail-open path: `tool_inspection.rs::ToolInspectionManager::inspect_tools` logs an inspector's `Err` and continues with the others.
+- [x] 10.4 §4 boundary 4-E: `build_shell_command` only builds the `Command`; the spawn happens in `run_command` via `ShellProcess::spawn`. Fix the citation.
+- [x] 10.5 Re-run the self-check of 3.1; tick it only if every scenario holds.

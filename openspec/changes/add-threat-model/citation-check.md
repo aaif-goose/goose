@@ -10,13 +10,17 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | `crates/goose/src/agents/platform_extensions/developer/shell.rs::run_command` | OK |
 | `crates/goose/src/agents/platform_extensions/developer/shell.rs::unix_shell` | OK |
 | `crates/goose/src/agents/platform_extensions/developer/shell.rs::unix_shell_command_args` | OK |
+| `crates/goose/src/agents/platform_extensions/developer/shell_process.rs::ShellProcess::spawn` | OK |
 | `crates/goose/src/agents/platform_extensions/mod.rs::PLATFORM_EXTENSIONS` | OK |
 | `crates/goose/src/agents/reply_parts.rs::stream_response_from_provider` | OK |
 | `crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager` | OK |
 | `crates/goose/src/agents/services.rs::StateMachineServices::start_reply` | OK |
 | `crates/goose/src/agents/state_machine/ops_llm.rs::GooseInferenceProvider::stream` | OK |
 | `crates/goose/src/agents/state_machine/ops_recipe.rs::RecipeOperation::prompt_parts` | OK |
+| `crates/goose/src/agents/state_machine/ops_recipe.rs::RecipeOperation::run_recipe` | OK |
+| `crates/goose/src/agents/state_machine/ops_toolcalling.rs::GooseExtensions::prompt_parts` | OK |
 | `crates/goose/src/agents/state_machine/ops_toolcalling.rs::ToolDeferralOperation::run` | OK |
+| `crates/goose/src/agents/state_machine/ops_toolcalling.rs::extension_prompt_parts` | OK |
 | `crates/goose/src/agents/state_machine/tool_approval.rs::GooseToolApproval::check` | OK |
 | `crates/goose/src/config/base.rs::Config::load` | OK |
 | `crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION` | OK |
@@ -46,6 +50,7 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | `crates/goose/src/session/session_manager.rs::SessionStorage::new` | OK |
 | `crates/goose/src/session/session_manager.rs::SessionStorage::pool` | OK |
 | `crates/goose/src/skills/mod.rs::discover_skills` | OK |
+| `crates/goose/src/slash_commands/recipe_slash_command.rs::build_recipe` | OK |
 | `crates/goose/src/tool_inspection.rs::InspectionAction` | OK |
 | `crates/goose/src/tool_inspection.rs::ToolInspectionManager::inspect_tools` | OK |
 | `crates/goose/src/tool_inspection.rs::ToolInspector` | OK |
@@ -53,10 +58,12 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | `crates/goose/src/tool_inspection.rs::apply_inspection_results_to_permissions` | OK |
 | `crates/goose/src/tool_monitor.rs::RepetitionInspector::check_tool_call` | OK |
 | `crates/goose/src/tool_monitor.rs::RepetitionInspector::inspect` | OK |
+| `crates/oi-kit-agent/src/mcp/lease.rs::ExtensionLease::instructions` | OK |
 | `crates/oi-kit-agent/src/mcp/mod.rs::recover_mangled_tool_name` | OK |
 | `crates/oi-kit-agent/src/skills/mod.rs::loaded_skill_context` | OK |
 | `crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::prompt_parts` | OK |
 | `crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::run` | OK |
+| `crates/oi-kit-agent/src/skills/operation.rs::run_skill_command` | OK |
 | `crates/oi-kit-provider-types/src/conversation.rs::Conversation` | OK |
 | `crates/oi-kit-provider-types/src/conversation.rs::Conversation::agent_visible_messages` | OK |
 | `crates/oi-kit-provider-types/src/conversation.rs::fix_conversation` | OK |
@@ -64,4 +71,4 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | `crates/oi-kit-provider-types/src/conversation/message.rs::Message::add_tool_response_with_metadata` | OK |
 | `crates/oi-kit-provider-types/src/conversation/message.rs::Message::with_tool_response` | OK |
 
-Total: 59, failing: 0
+Total: 66, failing: 0
