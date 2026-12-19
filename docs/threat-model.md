@@ -51,11 +51,12 @@ Trust boundaries:
 1. **User ↔ goosed** — the user prompt and approval decisions.
 2. **goosed ↔ model provider** — model input/output over the network.
 3. **goosed ↔ extensions** — tool requests (arguments) and tool results.
-4. **extensions ↔ local filesystem / shell** — the `developer` extension's `shell`
-   (`crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION` is `"developer"`; the
-   `developer` extension exposes `developer__shell`, cited in
-   `crates/goose/src/security/audit_inspector.rs` tests and
-   `crates/goose/src/tool_call_labels.rs::tests::tool_request`).
+4. **extensions ↔ local filesystem / shell** — the `developer` extension's shell tool
+   (`crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION` is `"developer"`; the tool's public
+   name is `shell`, defined by `Tool::new("shell", ...)` in
+   `crates/goose/src/agents/platform_extensions/developer/mod.rs::DeveloperClient::get_tools`; the
+   `developer__shell` alias is accepted by
+   `crates/oi-kit-agent/src/mcp/mod.rs::recover_mangled_tool_name`).
 5. **extensions ↔ external network** — web fetch, git remotes, MCP servers.
 6. **goosed ↔ config directory** — `adversary.md` rules and user-defined extensions/recipes.
 7. **goosed ↔ planned email MCP** (planned; not present today).
@@ -114,7 +115,7 @@ content — built with `Message::user().with_tool_response(...)`
 `Message::user().add_tool_response_with_metadata(...)`
 (`crates/oi-kit-provider-types/src/conversation/message.rs::Message::add_tool_response_with_metadata`),
 e.g. in `crates/goose/src/agents/state_machine/ops_toolcalling.rs::ToolDeferralOperation::run`
-and `crates/goose/src/agents/state_machine/ops_subagent.rs::delegate_message`.
+and `crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::run`.
 
 Receiving `messages` is not the same as analyzing it: four inspectors bind it to `_messages`
 and never read it (`audit`, `egress`, `permission`, `repetition`), and the two that read it
@@ -136,7 +137,7 @@ inspector that records/detects without changing the decision.
 | Web / fetched content | same as tool results (arrives as a tool result) | passed in `messages`, not analyzed (see §3.1) | none |
 | MCP extension output | same as tool results (arrives as a tool result) | passed in `messages`, not analyzed (see §3.1) | none |
 | Local files (read via `developer` shell / read tools) | same as tool results (file bytes arrive as a tool result) | passed in `messages`, not analyzed (see §3.1) | none |
-| Skills and recipes (instruction text) | `crates/goose/src/skills/mod.rs::discover_skills` (reads `SKILL.md`); recipes rendered as prompt parts by `crates/goose/src/agents/state_machine/ops_recipe.rs::RecipeOperation::prompt_parts` (returns `session.recipe.instructions`), built from the template by `crates/goose/src/recipe/build_recipe/mod.rs::build_recipe_from_template` (attached at `crates/goose/src/session/session_manager.rs::Session.recipe`) | loaded as prompt/instruction parts, not tool calls; **none** of the tool inspectors | none |
+| Skills and recipes (instruction text) | Skills discovered by `crates/goose/src/skills/mod.rs::discover_skills` (reads `SKILL.md`) and listed as name+description prompt parts by `crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::prompt_parts`; full skill content is also loaded on demand by the `load_skill` tool — `crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::run` → `SkillOperation::load_skill` → `crates/oi-kit-agent/src/skills/mod.rs::loaded_skill_context` — and returned as a `ToolResponse` via `Message::add_tool_response_with_metadata` (`crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::run`). Recipes rendered as prompt parts by `crates/goose/src/agents/state_machine/ops_recipe.rs::RecipeOperation::prompt_parts` (returns `session.recipe.instructions`), built from the template by `crates/goose/src/recipe/build_recipe/mod.rs::build_recipe_from_template` (attached at `crates/goose/src/session/session_manager.rs::Session.recipe`) | recipe instructions and skill name/description enter as prompt/instruction parts (**none** of the tool inspectors); full skill content enters as a `load_skill` tool result, which is passed in `messages` and not analyzed (see §3.1) | none |
 | Email (planned) | planned email MCP tool result | passed in `messages`, not analyzed (planned) | none (planned) |
 
 ### 3.1 Who sees what, per inspector
@@ -145,7 +146,7 @@ inspector that records/detects without changing the decision.
 |---|---|---|---|
 | `audit` | tool requests only; binds `messages` to `_messages`, never reads it (`crates/goose/src/security/audit_inspector.rs::AuditInspector::inspect`) | records a SHA-256 hash of each request's arguments to `audit.jsonl`; `Deny` (fail-closed) if it cannot write; `RequireApproval` for tools named in `GOOSE_AUDIT_ASK` (`crates/goose/src/security/audit_inspector.rs::AuditInspector::inspect`) | yes — `AuditInspector::new()` registered unconditionally (`crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager`) |
 | `security` | tool requests, plus `messages` only as user-role text context — `PromptInjectionScanner::extract_user_messages` keeps `effective_role == User` and `MessageContent::Text`, skipping `ToolResponse` (`crates/goose/src/security/scanner.rs::PromptInjectionScanner::extract_user_messages`) | `RequireApproval` when a finding is malicious; emits **no `InspectionResult`** on a safe call, not `Allow` (`crates/goose/src/security/mod.rs::SecurityManager::analyze_tool_requests` pushes a `SecurityResult` only when `is_malicious`; `crates/goose/src/security/security_inspector.rs::SecurityInspector::inspect`) | **no** — `is_enabled` = `SECURITY_PROMPT_ENABLED`, default `false` (`crates/goose/src/security/mod.rs::SecurityManager::is_prompt_injection_detection_enabled`) |
-| `egress` | shell/web tool request text only; binds `messages` to `_messages` (`crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect`) | detects network destinations, **log only** (always returns `Allow`) (`crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect`) | yes — `EgressInspector::new()` registered unconditionally (`crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager`) |
+| `egress` | shell/web tool request text only; binds `messages` to `_messages` (`crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect`) | detects network destinations, **log only / non-blocking**: emits **no `InspectionResult`** when a request has no shell/web tool or no destination; when it does detect destinations it logs them and returns `Allow` (`crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect`) | yes — `EgressInspector::new()` registered unconditionally (`crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager`) |
 | `adversary` | tool requests, plus `messages` only as user-role `MessageContent::Text` (original task + last 4 user text messages); `ToolResponse` content is skipped (`crates/goose/src/security/adversary_inspector.rs::AdversaryInspector::extract_original_task` / `extract_recent_user_messages`) | LLM review: `Deny` (BLOCK) / `Allow` (ALLOW) / fail-open `Allow` on error (`crates/goose/src/security/adversary_inspector.rs::AdversaryInspector::inspect`) | **no** — `is_enabled` = `adversary.md` present (`crates/goose/src/security/adversary_inspector.rs::AdversaryInspector::get_config`) |
 | `permission` | every tool request only; binds `messages` to `_messages` (`crates/goose/src/permission/permission_inspector.rs::PermissionInspector::inspect`) | `Allow` / `Deny` / `RequireApproval` from goose mode and user permissions (the baseline decision) (`crates/goose/src/permission/permission_inspector.rs::PermissionInspector::inspect`) | yes — `PermissionInspector::new(...)` registered unconditionally (`crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager`) |
 | `repetition` | every tool request only; binds `messages` to `_messages` (`crates/goose/src/tool_monitor.rs::RepetitionInspector::inspect`) | `Deny` when a tool exceeds its repetition cap (`crates/goose/src/tool_monitor.rs::RepetitionInspector::check_tool_call`) | yes, but registered with `None` cap (`crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager` → `RepetitionInspector::new(None)`), so in practice it emits no result, logs nothing and changes no state (see §4.6) |
@@ -182,22 +183,28 @@ tool-call arguments.
   modify it (see §4.8). Maps to **ASI06 Memory and Context Poisoning** **(inferred)**.
 - **R (Repudiation)** — the audit inspector records request hashes, not outcomes
   (`crates/goose/src/security/audit_inspector.rs::AuditInspector::inspect`; see DT-11).
-- **I (Information disclosure)** — prompt and results are sent to the model provider
-  (`crates/goose/src/agents/reply_parts.rs::stream_response_from_provider` calls
-  `provider.stream(..., messages_for_provider.messages(), ...)` with the conversation, reached via
+- **I (Information disclosure)** — the prompt and agent-visible tool results are sent to the
+  model provider; messages not marked `agent_visible` are filtered out first
+  (`crates/goose/src/agents/reply_parts.rs::stream_response_from_provider` →
+  `crates/oi-kit-provider-types/src/conversation.rs::Conversation::agent_visible_messages` →
+  `provider.stream(..., messages_for_provider.messages(), ...)`, reached via
   `crates/goose/src/agents/state_machine/ops_llm.rs::GooseInferenceProvider::stream`). Maps to
   **ASI03 Identity and Privilege Abuse** **(inferred)**.
 - **D (Denial of service)** — none specific to this boundary.
-- **E (Elevation of privilege)** — prompt injection steering the model to use the `shell`
-  (maps to **ASI01 Agent Goal Hijack** **(inferred)**), and `developer__shell` executing
-  arbitrary commands with the user's local privileges when the tool is allowed (maps to
-  **ASI05 Unexpected Code Execution** **(inferred)**).
+- **E (Elevation of privilege)** — prompt injection steering the model to use the `shell` tool
+  (maps to **ASI01 Agent Goal Hijack** **(inferred)**), and the `shell` tool (alias
+  `developer__shell`) executing arbitrary commands with the user's local privileges when the tool
+  is allowed (maps to **ASI05 Unexpected Code Execution** **(inferred)**).
 
 ### Boundary 2 — goosed ↔ model provider
 
-The provider receives the full prompt and conversation (including tool results) and returns
-text plus tool requests. Its output is untrusted in the sense that it decides which tools to
-call.
+The provider receives the **agent-visible** prompt and conversation (tool requests and
+agent-visible tool results included), not the full message list: `stream_response_from_provider`
+projects messages through `Conversation::agent_visible_messages` before streaming
+(`crates/goose/src/agents/reply_parts.rs::stream_response_from_provider`;
+`crates/oi-kit-provider-types/src/conversation.rs::Conversation::agent_visible_messages`). It
+returns text plus tool requests. Its output is untrusted in the sense that it decides which tools
+to call.
 
 - **S (Spoofing)** — provider responses are authenticated by the provider's transport; not
   inspected here **(inferred)**.
@@ -206,10 +213,16 @@ call.
 - **R (Repudiation)** — the audit inspector records hashes of **tool requests** only, not the
   model's assistant text and not the resulting decision/result
   (`crates/goose/src/security/audit_inspector.rs::AuditInspector::inspect`; see DT-11).
-- **I (Information disclosure)** — all conversation content (including tool results and user
-  prompt) leaves the process to a third-party provider
-  (`crates/goose/src/agents/reply_parts.rs::stream_response_from_provider` →
-  `provider.stream(..., messages_for_provider.messages(), ...)`,
+- **I (Information disclosure)** — agent-visible conversation content (user prompt, assistant
+  text, tool requests and agent-visible tool results) leaves the process to a third-party
+  provider. `stream_response_from_provider` first keeps only `metadata.agent_visible` messages and
+  their assistant-audience content blocks, drops empty messages, then runs `fix_conversation` and
+  `merge_consecutive_messages_for_request` before
+  `provider.stream(..., messages_for_provider.messages(), ...)`
+  (`crates/goose/src/agents/reply_parts.rs::stream_response_from_provider`;
+  `crates/oi-kit-provider-types/src/conversation.rs::Conversation::agent_visible_messages`,
+  `crates/oi-kit-provider-types/src/conversation.rs::fix_conversation`,
+  `crates/oi-kit-provider-types/src/conversation.rs::merge_consecutive_messages_for_request`,
   reached via `crates/goose/src/agents/state_machine/ops_llm.rs::GooseInferenceProvider::stream`).
   Maps to **ASI03 Identity and Privilege Abuse** **(inferred)**.
 - **D (Denial of service)** — provider outage or rate limits; no inspector mitigates this.
@@ -231,8 +244,9 @@ The model's tool request arguments are the primary carrier of untrusted content.
 - **R (Repudiation)** — audit records request hashes, not the decision or result (see DT-11).
 - **I (Information disclosure)** — `egress` detects network destinations in shell/web commands
   (`crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect`) but only **logs**
-  them (`InspectionAction::Allow`). Maps to the exfiltration leg of the lethal trifecta and to
-  **ASI03 Identity and Privilege Abuse** **(inferred)**.
+  them: when it finds a destination it emits `InspectionAction::Allow` (non-blocking), and when
+  there is no shell/web tool or no destination it emits no result. Maps to the exfiltration leg of
+  the lethal trifecta and to **ASI03 Identity and Privilege Abuse** **(inferred)**.
 - **D (Denial of service)** — a tool call can consume unbounded CPU or network with no
   inspector limiting it **(inferred)**. Maps to **ASI08 Cascading Failures** **(inferred)**.
 - **E (Elevation of privilege)** — tool results (which may contain hostile content) re-enter
@@ -243,7 +257,8 @@ The model's tool request arguments are the primary carrier of untrusted content.
 ### Boundary 4 — extensions ↔ local filesystem / shell
 
 - **S (Spoofing)** — none specific to this boundary.
-- **T (Tampering)** — the `developer__shell` spawns a shell as a subprocess with `-c`:
+- **T (Tampering)** — the `shell` tool (alias `developer__shell`) spawns a shell as a
+  subprocess with `-c`:
   `build_shell_command` runs `unix_shell()` (the `GOOSE_SHELL` value, else `bash`, falling back to
   `sh`) via `unix_shell_command_args` = `["-c", command_line]`
   (`crates/goose/src/agents/platform_extensions/developer/shell.rs::run_command` →
@@ -253,7 +268,7 @@ The model's tool request arguments are the primary carrier of untrusted content.
   it can modify any file the OS user can, including outside the working directory. Maps to **ASI05
   Unexpected Code Execution** **(inferred)**.
 - **R (Repudiation)** — shell edits are not attributed beyond the request hash (see DT-11).
-- **I (Information disclosure)** — `developer__shell` can read local secrets (`.ssh`, env vars,
+- **I (Information disclosure)** — the `shell` tool can read local secrets (`.ssh`, env vars,
   credentials): `build_shell_command` spawns the shell as a plain subprocess with no sandbox or
   privilege drop, so it runs as the process user and inherits the process environment
   (`crates/goose/src/agents/platform_extensions/developer/shell.rs::build_shell_command` →
@@ -272,7 +287,7 @@ The model's tool request arguments are the primary carrier of untrusted content.
   (`crates/goose/src/agents/platform_extensions/developer/shell.rs::build_shell_command` →
   `crates/goose/src/agents/platform_extensions/developer/shell.rs::unix_shell` →
   `crates/goose/src/agents/platform_extensions/developer/shell.rs::unix_shell_command_args`), so
-  an allowed `developer__shell` call grants the model the user's local access. Maps to **ASI02
+  an allowed `shell` tool call grants the model the user's local access. Maps to **ASI02
   Tool Misuse and Exploitation** **(inferred)**.
 
 ### Boundary 5 — extensions ↔ external network
@@ -284,8 +299,9 @@ The model's tool request arguments are the primary carrier of untrusted content.
 - **R (Repudiation)** — outbound requests are only logged by `egress`, not authorized or
   attributed (see DT-11).
 - **I (Information disclosure)** — shell/web tools can `curl` out; `egress` **logs**
-  destinations but does not block
-  (`crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect` returns `Allow`).
+  destinations but does not block: when it detects a destination it returns `Allow`, and when it
+  finds no shell/web tool or no destination it emits no result
+  (`crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect`).
   Maps to **ASI03 Identity and Privilege Abuse** **(inferred)**. See the lethal-trifecta verdict
   in §5.
 - **D (Denial of service)** — none specific beyond outbound resource use **(inferred)**.
@@ -331,10 +347,13 @@ configuration.
 
 Conversations are persisted to SQLite, not only held in memory. The global `SESSION_STORAGE` is
 built from `Paths::data_dir()` (`crates/goose/src/session/session_manager.rs::SESSION_STORAGE`;
-`crates/goose/src/config/paths.rs::Paths::data_dir`), and `SessionStorage::new` joins
-`SESSIONS_FOLDER` (`"sessions"`) and `DB_NAME` (`"sessions.db"`), so the database lives at
+`crates/goose/src/config/paths.rs::Paths::data_dir`). `SessionStorage::new` stores only
+`session_dir = data_dir.join(SESSIONS_FOLDER)` (`"sessions"`)
+(`crates/goose/src/session/session_manager.rs::SessionStorage::new`); the database filename is
+appended later by `SessionStorage::pool`, which does `db_path = self.session_dir.join(DB_NAME)`
+(`"sessions.db"`) and passes it to `create_pool`, so the database lives at
 `<data_dir>/sessions/sessions.db`
-(`crates/goose/src/session/session_manager.rs::SessionStorage::new`,
+(`crates/goose/src/session/session_manager.rs::SessionStorage::pool`,
 `crates/goose/src/session/session_manager.rs::SESSIONS_FOLDER`,
 `crates/goose/src/session/session_manager.rs::DB_NAME`).
 
@@ -349,10 +368,10 @@ messages WHERE session_id = ?`).
 `SessionStorage::create_pool` creates the database directory with mode `0o700` on unix, so only
 the OS user can traverse to the file, but the file itself has no encryption or tamper-evidence
 (`crates/goose/src/session/session_manager.rs::SessionStorage::create_pool`). It is readable and
-writable by any process running as the same OS user — including the agent's own `developer__shell`
+writable by any process running as the same OS user — including the agent's own `shell` tool
 (§4, boundary 4).
 
-- **T (Tampering)** — a local same-user process, or the agent's own `developer__shell`, can
+- **T (Tampering)** — a local same-user process, or the agent's own `shell` tool, can
   modify or delete `sessions.db`; nothing detects or blocks this.
 - **I (Information disclosure)** — the full conversation (prompts and tool results) is stored as
   plaintext JSON in `sessions.db`; any same-user process can read it.
@@ -403,9 +422,9 @@ Trifecta legs for the defaults:
 
 | Leg | Enabled by | Citation | Verdict |
 |---|---|---|---|
-| Private-data access | `developer` enabled by default; `developer__shell` spawns a shell (`GOOSE_SHELL` or `bash`/`sh`) | `crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION`; `crates/goose/src/agents/platform_extensions/developer/shell.rs::build_shell_command` → `unix_shell` | Yes |
+| Private-data access | `developer` enabled by default; the `shell` tool (alias `developer__shell`) spawns a shell (`GOOSE_SHELL` or `bash`/`sh`) | `crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION`; `crates/goose/src/agents/platform_extensions/developer/mod.rs::DeveloperClient::get_tools`; `crates/goose/src/agents/platform_extensions/developer/shell.rs::build_shell_command` → `unix_shell` | Yes |
 | Exposure to untrusted content | user prompt + tool results re-enter the conversation uninspected (independent of extension config) | §3 table; `crates/goose/src/agents/state_machine/tool_approval.rs::GooseToolApproval::check` | Yes |
-| External communication | `developer__shell` can `curl`/`git` out; `egress` logs but does not block | `crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect` | Yes |
+| External communication | the `shell` tool can `curl`/`git` out; `egress` logs but does not block | `crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect` | Yes |
 
 **Verdict (defaults): YES.** The `developer` extension is enabled out of the box, so all three
 legs coexist with no user configuration required.
@@ -419,14 +438,14 @@ architect's goose config, read 2026-12-18; design.md "Context").
 
 | Leg | Enabled by | Citation | Verdict |
 |---|---|---|---|
-| Private-data access | `developer` extension (enabled) with `developer__shell` | `crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION` = `"developer"`; `developer__shell` named in `crates/goose/src/tool_call_labels.rs::tests::tool_request` | Yes |
+| Private-data access | `developer` extension (enabled) with the `shell` tool | `crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION` = `"developer"`; the `shell` tool defined by `Tool::new("shell", ...)` in `crates/goose/src/agents/platform_extensions/developer/mod.rs::DeveloperClient::get_tools` (alias `developer__shell`) | Yes |
 | Exposure to untrusted content | user prompt + tool results (web/fetch, files, MCP output) that re-enter the conversation uninspected | §3 table; `crates/goose/src/agents/state_machine/tool_approval.rs::GooseToolApproval::check` | Yes |
-| External communication | `developer__shell` (`curl`/`git`), `github` extension, web tools | `crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect` (detects, does not block); web-tool names defined by `crates/goose/src/security/egress_inspector.rs::is_web_tool`; `github` capability **(inferred)** (archived `@modelcontextprotocol/server-github`, DT-20) | Yes |
+| External communication | the `shell` tool (`curl`/`git`), `github` extension, web tools | `crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect` (detects, does not block); web-tool names defined by `crates/goose/src/security/egress_inspector.rs::is_web_tool`; `github` capability **(inferred)** (archived `@modelcontextprotocol/server-github`, DT-20) | Yes |
 
 **Verdict (architect's config): YES.** All three legs coexist: the enabled `developer` extension
 grants a shell that reads local secrets and makes outbound network requests, and the conversation
 continuously ingests untrusted tool results without any result-level inspection. The verdict rests
-on `developer__shell` alone, so it holds regardless of `github` or web tools.
+on the `shell` tool alone, so it holds regardless of `github` or web tools.
 
 ---
 

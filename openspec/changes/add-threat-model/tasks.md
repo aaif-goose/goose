@@ -62,3 +62,15 @@ Edit only `docs/threat-model.md`. Verify in code before writing.
 - [x] 8.4 Repetition with cap `None` is a no-op (no log, no state change from `inspect`). Fix the wording.
 - [x] 8.5 Recipes as prompt parts: cite `ops_recipe.rs::prompt_parts` (verify); replace the `ops_subagent.rs` citation without symbol.
 - [x] 8.6 Re-run the self-check of 3.1 against every scenario, including that each code citation supports its statement.
+
+## 9. Fix round 6 (Kimi round 7 findings)
+
+Edit only `docs/threat-model.md`. Verify each fix in the code before writing; every changed statement must be supported by its citation.
+
+- [x] 9.1 Provider boundary: "full/all conversation is sent to the provider" is wrong; `stream_response_from_provider` filters messages. Describe what is filtered and what is sent, with citations.
+- [x] 9.2 Skills: full skill content can also be loaded through the `load_skill` tool and return as a `ToolResponse`, not only as prompt parts. Update §3 and the who-sees-what map, with citations.
+- [x] 9.3 SQLite path: `SessionStorage::new` does not append `DB_NAME`; the pool setup does. Cite the right symbol.
+- [x] 9.4 Replace the `ops_subagent.rs::delegate_message` citation (a test helper) with production code, or mark "(inferred)".
+- [x] 9.5 Shell tool: its public name is `shell` (the `developer__shell` alias is accepted). Use the production definition as citation, not a test.
+- [x] 9.6 Egress: not "always returns Allow"; when there is no inspectable tool/destination it emits no result. Keep "log only / non-blocking".
+- [x] 9.7 Re-run the self-check of 3.1 including that each code citation supports its statement.
