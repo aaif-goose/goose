@@ -12,6 +12,7 @@ import { SubagentSessionNotice } from './SubagentSessionNotice';
 import { Button } from './ui/button';
 import { ScrollArea, ScrollAreaHandle } from './ui/scroll-area';
 import { useFileDrop } from '../hooks/useFileDrop';
+import { useTranscriptKeyboardScroll } from '../hooks/useTranscriptKeyboardScroll';
 import { ChatState } from '../types/chatState';
 import { ChatType } from '../types/chat';
 import { useIsMobile } from '../hooks/use-mobile';
@@ -356,6 +357,9 @@ export default function BaseChat({
     return () =>
       window.removeEventListener(AppEvents.SCROLL_CHAT_TO_BOTTOM, handleGlobalScrollRequest);
   }, []);
+
+  // PageUp/PageDown (and Home/End) scroll the transcript while the composer is focused.
+  useTranscriptKeyboardScroll(scrollRef, chatInputRef, isActiveSession);
 
   useEffect(() => {
     if (

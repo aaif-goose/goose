@@ -295,3 +295,35 @@ describe('ScrollArea auto-follow', () => {
     expect(ref.current!.viewportRef.current!.scrollTop).toBe(600);
   });
 });
+
+describe('ScrollArea page scrolling', () => {
+  it('scrollByPage moves by about one viewport and pins on final page down', () => {
+    const { ref, viewport } = renderScrollArea();
+    scrollTo(viewport, 100);
+    settle();
+    vi.mocked(viewport.scrollTo).mockClear();
+
+    act(() => ref.current!.scrollByPage(1));
+    expect(viewport.scrollTop).toBe(460); // 100 + floor(400 * 0.9)
+
+    act(() => ref.current!.scrollByPage(1));
+    // Second page reaches the bottom and uses scrollToBottom follow path.
+    expect(viewport.scrollTop).toBe(600);
+    expect(ref.current!.isFollowing).toBe(true);
+
+    scrollTo(viewport, 460);
+    settle();
+    vi.mocked(viewport.scrollTo).mockClear();
+    act(() => ref.current!.scrollByPage(-1));
+    expect(viewport.scrollTop).toBe(100);
+  });
+
+  it('scrollByPage is a no-op when content fits the viewport', () => {
+    const { ref, viewport } = renderScrollArea();
+    setHeight(viewport, 400);
+    act(() => ref.current!.scrollToBottom());
+    vi.mocked(viewport.scrollTo).mockClear();
+    act(() => ref.current!.scrollByPage(1));
+    expect(viewport.scrollTo).not.toHaveBeenCalled();
+  });
+});
