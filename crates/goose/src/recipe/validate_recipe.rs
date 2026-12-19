@@ -515,7 +515,14 @@ pub(crate) fn validate_recipe_template(
 ) -> Result<ValidatedRecipeTemplate> {
     let parsed = parse_recipe_template(recipe_content, recipe_dir)?;
     validate_recipe_parameters(parsed.recipe(), parsed.template_variables())?;
-    validate_recipe_non_parameter_invariants(parsed.recipe())?;
+    if parsed.uses_template_inheritance() {
+        validate_retry_config(parsed.recipe())?;
+        if let Some(response) = &parsed.recipe().response {
+            validate_json_schema(&response.json_schema)?;
+        }
+    } else {
+        validate_recipe_non_parameter_invariants(parsed.recipe())?;
+    }
     Ok(ValidatedRecipeTemplate { parsed })
 }
 
