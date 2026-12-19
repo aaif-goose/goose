@@ -107,6 +107,6 @@ Edit only `docs/threat-model.md`. Verify each fix in the code, then grep the WHO
 
 Edit only `docs/threat-model.md`. Verify each fix in the code and fix every other place in the doc with the same claim.
 
-- [ ] 13.1 Prompt-injection activation: `crates/goose/src/security/mod.rs::SecurityManager::is_prompt_injection_detection_enabled` first checks `SECURITY_PROMPT_ENABLED_OVERRIDE`, which can enable detection without `SECURITY_PROMPT_ENABLED` or disable it despite it. Describe the exact precedence with the citation.
-- [ ] 13.2 Built-in extension enablement: `BUILTIN_EXTENSIONS` (the name → spawn map) does not prove how builtins are enabled. Cite `crates/goose/src/config/extensions.rs::get_extensions_map_with_config` and `get_enabled_extensions` for "builtins run only when enabled in config" (verify first).
-- [ ] 13.3 Self-check 3.1 per task 12.4 rules.
+- [x] 13.1 Prompt-injection activation: `crates/goose/src/security/mod.rs::SecurityManager::is_prompt_injection_detection_enabled` first checks `SECURITY_PROMPT_ENABLED_OVERRIDE`, which can enable detection without `SECURITY_PROMPT_ENABLED` or disable it despite it. Describe the exact precedence with the citation.
+- [x] 13.2 Built-in extension enablement: `BUILTIN_EXTENSIONS` (the name → spawn map) does not prove how builtins are enabled. Cite `crates/goose/src/config/extensions.rs::get_extensions_map_with_config` and `get_enabled_extensions` for "builtins run only when enabled in config" (verify first).
+- [x] 13.3 Self-check 3.1 per task 12.4 rules.

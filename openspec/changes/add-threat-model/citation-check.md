@@ -24,6 +24,9 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | `crates/goose/src/agents/state_machine/tool_approval.rs::GooseToolApproval::check` | OK |
 | `crates/goose/src/config/base.rs::Config::load` | OK |
 | `crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION` | OK |
+| `crates/goose/src/config/extensions.rs::get_enabled_extensions` | OK |
+| `crates/goose/src/config/extensions.rs::get_enabled_extensions_with_config` | OK |
+| `crates/goose/src/config/extensions.rs::get_extensions_map_with_config` | OK |
 | `crates/goose/src/config/extensions.rs::tests::test_default_on_extension_enabled_when_config_empty` | OK |
 | `crates/goose/src/config/migrations.rs::migrate_platform_extensions` | OK |
 | `crates/goose/src/config/migrations.rs::run_read_migrations` | OK |
@@ -39,6 +42,7 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | `crates/goose/src/security/egress_inspector.rs::is_web_tool` | OK |
 | `crates/goose/src/security/mod.rs::SecurityManager::analyze_tool_requests` | OK |
 | `crates/goose/src/security/mod.rs::SecurityManager::is_prompt_injection_detection_enabled` | OK |
+| `crates/goose/src/security/mod.rs::get_override` | OK |
 | `crates/goose/src/security/scanner.rs::PromptInjectionScanner::analyze_tool_call_with_context` | OK |
 | `crates/goose/src/security/scanner.rs::PromptInjectionScanner::extract_user_messages` | OK |
 | `crates/goose/src/security/scanner.rs::PromptInjectionScanner::scan_conversation` | OK |
@@ -73,4 +77,4 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | `crates/oi-kit-provider-types/src/conversation/message.rs::Message::add_tool_response_with_metadata` | OK |
 | `crates/oi-kit-provider-types/src/conversation/message.rs::Message::with_tool_response` | OK |
 
-Total: 68, failing: 0
+Total: 72, failing: 0

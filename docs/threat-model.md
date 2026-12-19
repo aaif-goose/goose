@@ -120,8 +120,7 @@ and `crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::run`.
 Receiving `messages` is not the same as analyzing it: four inspectors bind it to `_messages`
 and never read it (`audit`, `egress`, `permission`, `repetition`). `adversary` reads user-role
 `MessageContent::Text` (original task + recent user messages, skipping `ToolResponse`). `security`
-reads user-role `MessageContent::Text` only as context for a `shell` tool call, and only when
-`SECURITY_PROMPT_ENABLED` is on; for any non-`shell` tool it analyzes nothing (see §3.1). No
+reads user-role `MessageContent::Text` only as context for a `shell` tool call, and only when prompt-injection detection is enabled (see §3.1); for any non-`shell` tool it analyzes nothing (see §3.1). No
 inspector reads tool-result content as a scan target — see §3 and §3.1.
 
 ---
@@ -148,7 +147,7 @@ inspector that records/detects without changing the decision.
 | Inspector | Sees (analyzes) | Action capability | Default-enabled? |
 |---|---|---|---|
 | `audit` | tool requests only; binds `messages` to `_messages`, never reads it (`crates/goose/src/security/audit_inspector.rs::AuditInspector::inspect`) | records a SHA-256 hash of each request's arguments to `audit.jsonl`; `Deny` (fail-closed) if it cannot write; `RequireApproval` for tools named in `GOOSE_AUDIT_ASK` (`crates/goose/src/security/audit_inspector.rs::AuditInspector::inspect`) | yes — `AuditInspector::new()` registered unconditionally (`crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager`) |
-| `security` | **`shell` tool requests only** — `PromptInjectionScanner::analyze_tool_call_with_context` returns early (`scanned: false`) for any tool that is not `shell` (`crates/goose/src/security/scanner.rs::PromptInjectionScanner::analyze_tool_call_with_context` → `is_shell_tool_name`), so it analyzes nothing for non-`shell` tools, including skill/recipe text. For a `shell` call it scans the command and reads `messages` only as user-role text context — `extract_user_messages` keeps `effective_role == User` and `MessageContent::Text`, skipping `ToolResponse` (`crates/goose/src/security/scanner.rs::PromptInjectionScanner::extract_user_messages`) | `RequireApproval` when a finding is malicious; emits **no `InspectionResult`** on a safe call, not `Allow` (`crates/goose/src/security/mod.rs::SecurityManager::analyze_tool_requests` pushes a `SecurityResult` only when `is_malicious`; `crates/goose/src/security/security_inspector.rs::SecurityInspector::inspect`) | **no** — `is_enabled` = `SECURITY_PROMPT_ENABLED`, default `false`; `SECURITY_PROMPT_CLASSIFIER_ENABLED` alone does not enable it (`crates/goose/src/security/mod.rs::SecurityManager::is_prompt_injection_detection_enabled` returns `false` unless `SECURITY_PROMPT_ENABLED`; `analyze_tool_requests` returns empty when disabled) |
+| `security` | **`shell` tool requests only** — `PromptInjectionScanner::analyze_tool_call_with_context` returns early (`scanned: false`) for any tool that is not `shell` (`crates/goose/src/security/scanner.rs::PromptInjectionScanner::analyze_tool_call_with_context` → `is_shell_tool_name`), so it analyzes nothing for non-`shell` tools, including skill/recipe text. For a `shell` call it scans the command and reads `messages` only as user-role text context — `extract_user_messages` keeps `effective_role == User` and `MessageContent::Text`, skipping `ToolResponse` (`crates/goose/src/security/scanner.rs::PromptInjectionScanner::extract_user_messages`) | `RequireApproval` when a finding is malicious; emits **no `InspectionResult`** on a safe call, not `Allow` (`crates/goose/src/security/mod.rs::SecurityManager::analyze_tool_requests` pushes a `SecurityResult` only when `is_malicious`; `crates/goose/src/security/security_inspector.rs::SecurityInspector::inspect`) | **no** — `is_prompt_injection_detection_enabled` first checks the `SECURITY_PROMPT_ENABLED_OVERRIDE` env var: if it is literally `true`/`false`, that value wins, so the override can enable detection without `SECURITY_PROMPT_ENABLED` or disable it despite `SECURITY_PROMPT_ENABLED=true`; only when the override is unset does it fall back to `SECURITY_PROMPT_ENABLED` (default `false`). `SECURITY_PROMPT_CLASSIFIER_ENABLED` alone does not enable it (`crates/goose/src/security/mod.rs::SecurityManager::is_prompt_injection_detection_enabled`, `crates/goose/src/security/mod.rs::get_override`; `analyze_tool_requests` returns empty when disabled) |
 | `egress` | shell/web tool request text only; binds `messages` to `_messages` (`crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect`) | detects network destinations, **log only / non-blocking**: emits **no `InspectionResult`** when a request has no shell/web tool or no destination; when it does detect destinations it logs them and returns `Allow` (`crates/goose/src/security/egress_inspector.rs::EgressInspector::inspect`) | yes — `EgressInspector::new()` registered unconditionally (`crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager`) |
 | `adversary` | tool requests, plus `messages` only as user-role `MessageContent::Text` (original task + last 4 user text messages); `ToolResponse` content is skipped (`crates/goose/src/security/adversary_inspector.rs::AdversaryInspector::extract_original_task` / `extract_recent_user_messages`) | LLM review: `Deny` (BLOCK) / `Allow` (ALLOW) / fail-open `Allow` on error (`crates/goose/src/security/adversary_inspector.rs::AdversaryInspector::inspect`) | **no** — `is_enabled` = `adversary.md` present (`crates/goose/src/security/adversary_inspector.rs::AdversaryInspector::get_config`) |
 | `permission` | every tool request only; binds `messages` to `_messages` (`crates/goose/src/permission/permission_inspector.rs::PermissionInspector::inspect`) | `Allow` / `Deny` / `RequireApproval` from goose mode and user permissions (the baseline decision) (`crates/goose/src/permission/permission_inspector.rs::PermissionInspector::inspect`) | yes — `PermissionInspector::new(...)` registered unconditionally (`crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager`) |
@@ -184,12 +183,16 @@ as a **tool request**; by default the injection is detected only insofar as it i
 the tool-call arguments, because `security` and `adversary` — the two inspectors that read
 user-role text — are both disabled by default (§3.1). Prompt analysis (including
 `PromptInjectionScanner::scan_conversation`, which reads user-role text via `extract_user_messages`)
-is enabled only when `SECURITY_PROMPT_ENABLED` is set: `SecurityManager::analyze_tool_requests`
-returns an empty list unless `is_prompt_injection_detection_enabled()` is true
-(`crates/goose/src/security/mod.rs::SecurityManager::analyze_tool_requests`,
-`crates/goose/src/security/mod.rs::SecurityManager::is_prompt_injection_detection_enabled`);
-`SECURITY_PROMPT_CLASSIFIER_ENABLED` alone is not sufficient — it only initializes the ML prompt
-classifier inside the scanner. Even when enabled, `security` reads user-role text only as context
+is enabled only when `SecurityManager::is_prompt_injection_detection_enabled()` is true:
+`SecurityManager::analyze_tool_requests` returns an empty list unless it is true
+(`crates/goose/src/security/mod.rs::SecurityManager::analyze_tool_requests`).
+`is_prompt_injection_detection_enabled` first checks the `SECURITY_PROMPT_ENABLED_OVERRIDE` env
+var: if it is literally `true`/`false`, that value wins, so the override can enable detection
+without `SECURITY_PROMPT_ENABLED` or disable it despite `SECURITY_PROMPT_ENABLED=true`; only when
+the override is unset does it fall back to `SECURITY_PROMPT_ENABLED` (default `false`)
+(`crates/goose/src/security/mod.rs::SecurityManager::is_prompt_injection_detection_enabled`,
+`crates/goose/src/security/mod.rs::get_override`). `SECURITY_PROMPT_CLASSIFIER_ENABLED` alone is
+not sufficient — it only initializes the ML prompt classifier inside the scanner. Even when enabled, `security` reads user-role text only as context
 for a `shell` tool call, because `analyze_tool_call_with_context` returns early for any tool that
 is not `shell`
 (`crates/goose/src/security/scanner.rs::PromptInjectionScanner::analyze_tool_call_with_context` →
@@ -463,10 +466,17 @@ asserts `developer` is enabled when the config is empty.
 | `chatrecall` | false (feature `chat-recall`) | `PLATFORM_EXTENSIONS` (`chatrecall::EXTENSION_NAME` entry, `#[cfg(feature = "chat-recall")]`) |
 | `code_execution` | false (feature `code-mode`) | `PLATFORM_EXTENSIONS` (`code_execution::EXTENSION_NAME` entry, `#[cfg(feature = "code-mode")]`) |
 
-Separate from the above, the builtin MCP servers
-(`crates/goose-mcp/src/lib.rs::BUILTIN_EXTENSIONS` — `autovisualiser`, `computercontroller`,
-`memory`, `tutorial`, each behind its own cargo feature) register only spawn functions and have no
-`default_enabled`; they are not enabled unless a config entry enables them.
+Separate from the above, the builtin MCP servers (`autovisualiser`, `computercontroller`,
+`memory`, `tutorial`, each behind its own cargo feature) are listed in
+`crates/goose-mcp/src/lib.rs::BUILTIN_EXTENSIONS`, which is only a name → spawn-function map and
+says nothing about whether they are enabled. Builtins (like every other extension) run only when
+enabled in config: `get_extensions_map_with_config` reads the `extensions` config key into
+`ExtensionEntry` values that carry an `enabled` flag, and `get_enabled_extensions` /
+`get_enabled_extensions_with_config` keep only the entries whose `enabled` is `true`
+(`crates/goose/src/config/extensions.rs::get_extensions_map_with_config`,
+`crates/goose/src/config/extensions.rs::get_enabled_extensions`,
+`crates/goose/src/config/extensions.rs::get_enabled_extensions_with_config`). They have no
+`default_enabled`, so they are not enabled unless a config entry enables them.
 
 Trifecta legs for the defaults:
 
