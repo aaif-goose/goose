@@ -16,6 +16,7 @@
 //! tool, so the request fails before it is sent.
 
 use std::collections::HashSet;
+use std::fmt::{self, Write as _};
 
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Map, Value};
@@ -24,6 +25,13 @@ use serde_json::{json, Map, Value};
 const MAX_REF_DEPTH: usize = 32;
 /// How many schema nodes one tool's parameters may expand to.
 const MAX_EXPANDED_NODES: usize = 10_000;
+/// How many bytes of data one tool's rewrite may copy, as `Budget` counts
+/// them: a local guardrail far above any real tool's parameters, so a small
+/// schema whose `$ref`s copy large values many times fails before it uses up
+/// memory.
+const MAX_COPIED_BYTES: usize = 8 * 1024 * 1024;
+/// What each copied value counts toward the byte budget besides its text.
+const VALUE_BYTES: usize = 8;
 
 /// Fields of Gemini's `Schema`.
 const KEPT_KEYS: [&str; 22] = [
@@ -250,6 +258,11 @@ impl Dialect {
 
 /// Rewrites one tool's parameter schema for Gemini.
 pub fn sanitize(schema: &Value) -> Result<Value> {
+    sanitize_within(schema, MAX_COPIED_BYTES)
+}
+
+/// `sanitize` with a byte budget of `max_bytes`.
+fn sanitize_within(schema: &Value, max_bytes: usize) -> Result<Value> {
     let dialect = Dialect::of(schema).unwrap_or_default();
     reject_embedded_refs(schema, dialect, false, true)?;
     Cleaner {
@@ -258,7 +271,7 @@ pub fn sanitize(schema: &Value) -> Result<Value> {
         dialect,
         stack: Vec::new(),
         checked: Vec::new(),
-        nodes: 0,
+        budget: Budget::new(max_bytes),
     }
     .clean(schema)
 }
@@ -361,14 +374,6 @@ fn percent_decode(text: &str) -> Option<String> {
         rest = tail;
     }
     String::from_utf8(bytes).ok()
-}
-
-fn without(object: &Map<String, Value>, dropped: &[&str]) -> Map<String, Value> {
-    object
-        .iter()
-        .filter(|(key, _)| !dropped.contains(&key.as_str()))
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect()
 }
 
 fn add_required(required: &mut Vec<Value>, more: Vec<Value>) {
@@ -535,50 +540,52 @@ fn conflict(key: &str, siblings: bool) -> anyhow::Error {
     anyhow!("{what} conflict on \"{key}\", which Gemini tool schemas can't express")
 }
 
-/// Splits `"type": [A, B, ...]` into `anyOf` branches, each still to be cleaned.
-fn split_type_list(object: &Map<String, Value>) -> Option<Value> {
-    let types = object.get("type")?.as_array()?;
+/// Splits `"type": [A, B, ...]` into `anyOf` branches, each still to be
+/// cleaned; `None` when there is nothing to split. The copies it makes count
+/// toward `budget`.
+fn split_type_list(budget: &mut Budget, object: &Map<String, Value>) -> Result<Option<Value>> {
+    let Some(types) = object.get("type").and_then(Value::as_array) else {
+        return Ok(None);
+    };
     let named: Vec<&Value> = types
         .iter()
         .filter(|kind| kind.as_str() != Some("null"))
         .collect();
     if named.len() < 2 || object.contains_key("anyOf") || object.contains_key("oneOf") {
-        return None;
+        return Ok(None);
     }
     let mut dropped = vec!["type"];
     dropped.extend(ARRAY_KEYS);
-    let mut parent = without(object, &dropped);
-    let options = named
-        .iter()
-        .map(|kind| {
-            let mut option = Map::new();
-            option.insert("type".to_string(), (*kind).clone());
-            if kind.as_str() == Some("array") {
-                for key in ARRAY_KEYS {
-                    if let Some(value) = object.get(key) {
-                        option.insert(key.to_string(), value.clone());
-                    }
+    let mut parent = budget.copy_without(object, &dropped)?;
+    let mut options = Vec::new();
+    for kind in &named {
+        let mut option = Map::new();
+        option.insert("type".to_string(), budget.copy(kind)?);
+        if kind.as_str() == Some("array") {
+            for key in ARRAY_KEYS {
+                if let Some(value) = object.get(key) {
+                    option.insert(key.to_string(), budget.copy(value)?);
                 }
             }
-            Value::Object(option)
-        })
-        .collect();
+        }
+        options.push(Value::Object(option));
+    }
     if named.len() < types.len() {
         parent.insert("nullable".to_string(), Value::Bool(true));
     }
     parent.insert("anyOf".to_string(), Value::Array(options));
-    Some(Value::Object(parent))
+    Ok(Some(Value::Object(parent)))
 }
 
 /// Keeps what a type list allows of the cleaned `anyOf` branches beside it,
 /// since both must hold: a branch of a listed type stays (`number` narrows to a
 /// listed `integer`), an untyped branch splits into one per listed type, and
 /// `null` stays only when listed and the branch allows it. Each copy of a split branch counts toward
-/// `nodes`, the expansion budget.
+/// `budget`'s nodes and bytes.
 fn restrict_to_types(
     options: Vec<Value>,
     types: &[Value],
-    nodes: &mut usize,
+    budget: &mut Budget,
 ) -> Result<Vec<Value>> {
     let listed = |kind: &str| types.iter().any(|listed| listed.as_str() == Some(kind));
     let mut kept = Vec::new();
@@ -608,12 +615,13 @@ fn restrict_to_types(
                     if kind == "null" || (enum_only && kind != "string") {
                         continue;
                     }
-                    // The first copy stands in for the branch, already counted.
+                    // The first copy stands in for the branch, whose nodes are
+                    // already counted; every copy's bytes count, since each is made.
                     if copies > 0 {
-                        charge(nodes, size)?;
+                        budget.nodes(size)?;
                     }
                     copies += 1;
-                    let mut branch = option.clone();
+                    let mut branch = budget.copy_without(&option, &[])?;
                     branch.insert("type".to_string(), Value::String(kind.to_string()));
                     if kind == "array" && !branch.contains_key("items") {
                         branch.insert("items".to_string(), Value::Object(Map::new()));
@@ -644,15 +652,127 @@ fn schema_nodes(schema: &Value) -> usize {
     }
 }
 
-/// Adds `count` nodes to the expansion budget, failing past the limit.
-fn charge(nodes: &mut usize, count: usize) -> Result<()> {
-    *nodes += count;
-    if *nodes > MAX_EXPANDED_NODES {
-        bail!(
-            "parameters expand to more than {MAX_EXPANDED_NODES} schema nodes after inlining $refs"
-        );
+/// What one tool's rewrite may spend, so a small schema can't expand into a
+/// huge one. `nodes` counts the schema objects it cleans, up to
+/// `MAX_EXPANDED_NODES`. `bytes` counts the data it copies, up to `max_bytes`,
+/// and is charged before each copy is made: kept keywords' values (a
+/// `description`, an `enum`, a `default` and everything nested in it), a
+/// `$ref`'s siblings and an `allOf`'s other keys, type-list branches and the
+/// copies a type list makes of the `anyOf` branches beside it, property names,
+/// and a `$ref`'s text each time it is inlined. Every copy counts, temporary
+/// ones too, so a target `$ref`'d from many places pays for each copy. A value
+/// counts `VALUE_BYTES`, plus the UTF-8 length of its text (a string, or a
+/// number as written), plus what its items or its keys and their values count.
+struct Budget {
+    nodes: usize,
+    bytes: usize,
+    max_bytes: usize,
+}
+
+impl Budget {
+    fn new(max_bytes: usize) -> Self {
+        Self {
+            nodes: 0,
+            bytes: 0,
+            max_bytes,
+        }
     }
-    Ok(())
+
+    /// Adds `count` schema nodes, failing past the limit.
+    fn nodes(&mut self, count: usize) -> Result<()> {
+        self.nodes = self.nodes.saturating_add(count);
+        if self.nodes > MAX_EXPANDED_NODES {
+            bail!(
+                "parameters expand to more than {MAX_EXPANDED_NODES} schema nodes after inlining $refs"
+            );
+        }
+        Ok(())
+    }
+
+    /// Adds `count` copied bytes, failing past the limit.
+    fn bytes(&mut self, count: usize) -> Result<()> {
+        match self.bytes.checked_add(count) {
+            Some(total) if total <= self.max_bytes => {
+                self.bytes = total;
+                Ok(())
+            }
+            _ => Err(self.over_bytes()),
+        }
+    }
+
+    fn over_bytes(&self) -> anyhow::Error {
+        anyhow!(
+            "parameters copy more than {} bytes of schema data after inlining $refs",
+            self.max_bytes
+        )
+    }
+
+    /// Charges for a copy of `value`, then makes it.
+    fn copy(&mut self, value: &Value) -> Result<Value> {
+        let size =
+            copy_size(value, self.max_bytes - self.bytes).ok_or_else(|| self.over_bytes())?;
+        self.bytes += size;
+        Ok(value.clone())
+    }
+
+    /// Charges for a copy of `object`'s entries other than `dropped`, then makes it.
+    fn copy_without(
+        &mut self,
+        object: &Map<String, Value>,
+        dropped: &[&str],
+    ) -> Result<Map<String, Value>> {
+        object
+            .iter()
+            .filter(|(key, _)| !dropped.contains(&key.as_str()))
+            .map(|(key, value)| {
+                self.bytes(key.len())?;
+                Ok((key.clone(), self.copy(value)?))
+            })
+            .collect()
+    }
+}
+
+/// What a copy of `value` counts toward the byte budget (see `Budget`), or
+/// `None` once that passes `limit`. It stops there, so measuring a huge value
+/// walks no more of it than the budget left allows.
+fn copy_size(value: &Value, limit: usize) -> Option<usize> {
+    let text = match value {
+        Value::String(text) => text.len(),
+        Value::Number(number) => written_len(number),
+        _ => 0,
+    };
+    let mut size = VALUE_BYTES
+        .checked_add(text)
+        .filter(|size| *size <= limit)?;
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                size += copy_size(item, limit - size)?;
+            }
+        }
+        Value::Object(object) => {
+            for (key, item) in object {
+                size = size.checked_add(key.len()).filter(|size| *size <= limit)?;
+                size += copy_size(item, limit - size)?;
+            }
+        }
+        _ => {}
+    }
+    Some(size)
+}
+
+/// How long `number` is as written, without building the text.
+fn written_len(number: &serde_json::Number) -> usize {
+    struct Count(usize);
+    impl fmt::Write for Count {
+        fn write_str(&mut self, text: &str) -> fmt::Result {
+            self.0 += text.len();
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    let _ = write!(count, "{number}");
+    count.0
 }
 
 struct Cleaner<'a> {
@@ -663,7 +783,7 @@ struct Cleaner<'a> {
     stack: Vec<String>,
     /// Targets below ignored `$ref` siblings already checked for embedded refs.
     checked: Vec<String>,
-    nodes: usize,
+    budget: Budget,
 }
 
 impl<'a> Cleaner<'a> {
@@ -731,6 +851,8 @@ impl<'a> Cleaner<'a> {
     }
 
     fn inline(&mut self, reference: &str) -> Result<Value> {
+        // Resolving copies the reference's pointer.
+        self.budget.bytes(reference.len())?;
         let (pointer, target) = self.resolve(reference)?;
         if self.stack.contains(&pointer) {
             bail!("$ref \"{reference}\" is recursive, which Gemini tool schemas can't express");
@@ -754,14 +876,14 @@ impl<'a> Cleaner<'a> {
     }
 
     fn clean(&mut self, schema: &Value) -> Result<Value> {
-        charge(&mut self.nodes, 1)?;
+        self.budget.nodes(1)?;
         let Some(object) = schema.as_object() else {
             // `true`/`false` schemas have no Gemini form; accept anything.
-            return Ok(if schema.is_boolean() {
-                Value::Object(Map::new())
+            return if schema.is_boolean() {
+                Ok(Value::Object(Map::new()))
             } else {
-                schema.clone()
-            });
+                self.budget.copy(schema)
+            };
         };
         // An embedded schema resource may declare its own dialect.
         let Some(dialect) = Dialect::of(schema) else {
@@ -786,7 +908,7 @@ impl<'a> Cleaner<'a> {
     fn clean_object(&mut self, object: &Map<String, Value>) -> Result<Value> {
         if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
             let mut out = self.inline(reference)?;
-            let mut siblings = without(object, &["$ref"]);
+            let mut siblings = self.budget.copy_without(object, &["$ref"])?;
             if self.dialect.legacy_refs {
                 siblings.retain(|key, _| ANNOTATION_KEYS.contains(&key.as_str()));
             }
@@ -799,7 +921,8 @@ impl<'a> Cleaner<'a> {
         }
 
         if let Some(entries) = object.get("allOf").and_then(Value::as_array) {
-            let mut out = self.clean(&Value::Object(without(object, &["allOf"])))?;
+            let rest = self.budget.copy_without(object, &["allOf"])?;
+            let mut out = self.clean(&Value::Object(rest))?;
             for entry in entries {
                 if let (Value::Object(base), Value::Object(entry)) = (&mut out, self.clean(entry)?)
                 {
@@ -809,7 +932,7 @@ impl<'a> Cleaner<'a> {
             return Ok(out);
         }
 
-        if let Some(split) = split_type_list(object) {
+        if let Some(split) = split_type_list(&mut self.budget, object)? {
             return self.clean(&split);
         }
 
@@ -827,7 +950,10 @@ impl<'a> Cleaner<'a> {
                     Some(properties) => Value::Object(
                         properties
                             .iter()
-                            .map(|(name, property)| Ok((name.clone(), self.clean(property)?)))
+                            .map(|(name, property)| {
+                                self.budget.bytes(name.len())?;
+                                Ok((name.clone(), self.clean(property)?))
+                            })
                             .collect::<Result<_>>()?,
                     ),
                     None => continue,
@@ -847,7 +973,7 @@ impl<'a> Cleaner<'a> {
                     ),
                     None => continue,
                 },
-                _ => value.clone(),
+                _ => self.budget.copy(value)?,
             };
             out.insert(key.to_string(), cleaned);
         }
@@ -857,20 +983,26 @@ impl<'a> Cleaner<'a> {
             .and_then(Value::as_str)
             .filter(|_| !self.dialect.no_const)
         {
+            // A one-string list, as `copy_size` counts it.
+            self.budget.bytes(2 * VALUE_BYTES + constant.len())?;
             out.insert("enum".to_string(), json!([constant]));
         }
 
-        if let Some(Value::Array(types)) = out.get("type").cloned() {
+        let types = match out.get("type") {
+            Some(types @ Value::Array(_)) => Some(self.budget.copy(types)?),
+            _ => None,
+        };
+        if let Some(Value::Array(types)) = types {
             let named: Vec<Value> = types
                 .iter()
                 .filter(|kind| kind.as_str() != Some("null"))
-                .cloned()
-                .collect();
+                .map(|kind| self.budget.copy(kind))
+                .collect::<Result<_>>()?;
             out.remove("type");
             match (named.as_slice(), out.remove("anyOf")) {
                 // Several types next to an `anyOf`: keep the branches they allow.
                 ([_, _, ..], Some(Value::Array(options))) => {
-                    let options = restrict_to_types(options, &types, &mut self.nodes)?;
+                    let options = restrict_to_types(options, &types, &mut self.budget)?;
                     out.insert("anyOf".to_string(), Value::Array(options));
                 }
                 (named, options) => {
@@ -885,7 +1017,7 @@ impl<'a> Cleaner<'a> {
                             out.insert("type".to_string(), Value::String("null".to_string()));
                         }
                         [only] => {
-                            out.insert("type".to_string(), only.clone());
+                            out.insert("type".to_string(), self.budget.copy(only)?);
                         }
                         _ => {}
                     }
@@ -1622,6 +1754,224 @@ mod tests {
             message.contains(&format!("more than {MAX_EXPANDED_NODES} schema nodes")),
             "{message}"
         );
+    }
+
+    /// The bytes `sanitize` charges for `schema`, with no byte limit.
+    fn spent(schema: &Value) -> usize {
+        let dialect = Dialect::of(schema).unwrap_or_default();
+        let mut cleaner = Cleaner {
+            root: schema,
+            root_dialect: dialect,
+            dialect,
+            stack: Vec::new(),
+            checked: Vec::new(),
+            budget: Budget::new(usize::MAX),
+        };
+        cleaner.clean(schema).unwrap();
+        cleaner.budget.bytes
+    }
+
+    fn byte_error(max_bytes: usize) -> String {
+        format!("parameters copy more than {max_bytes} bytes of schema data after inlining $refs")
+    }
+
+    const BIG: usize = 4096;
+
+    fn big() -> String {
+        "x".repeat(BIG)
+    }
+
+    /// `copies` properties, each `$ref`ing `Def`.
+    fn refs_to(def: Value, copies: usize) -> Value {
+        let properties: Map<String, Value> = (0..copies)
+            .map(|index| (format!("p{index}"), json!({"$ref": "#/$defs/Def"})))
+            .collect();
+        json!({"type": "object", "properties": properties, "$defs": {"Def": def}})
+    }
+
+    fn kept_description(copies: usize) -> Value {
+        let properties: Map<String, Value> = (0..copies)
+            .map(|index| {
+                (
+                    format!("p{index}"),
+                    json!({"type": "string", "description": big()}),
+                )
+            })
+            .collect();
+        json!({"type": "object", "properties": properties})
+    }
+
+    fn repeated_ref(copies: usize) -> Value {
+        refs_to(json!({"type": "string", "description": big()}), copies)
+    }
+
+    fn nested_default(copies: usize) -> Value {
+        refs_to(
+            json!({"type": "object", "default": {"a": {"b": [big(), 1, null]}}}),
+            copies,
+        )
+    }
+
+    fn big_enum(copies: usize) -> Value {
+        let values: Vec<Value> = (0..BIG / 8)
+            .map(|index| json!(format!("v{index:06}")))
+            .collect();
+        refs_to(json!({"type": "string", "enum": values}), copies)
+    }
+
+    fn all_of_rest(copies: usize) -> Value {
+        refs_to(
+            json!({"description": big(), "allOf": [{"type": "string"}]}),
+            copies,
+        )
+    }
+
+    fn ref_siblings(copies: usize) -> Value {
+        let properties: Map<String, Value> = (0..copies)
+            .map(|index| {
+                (
+                    format!("p{index}"),
+                    json!({"$ref": "#/$defs/Def", "description": big()}),
+                )
+            })
+            .collect();
+        json!({"type": "object", "properties": properties, "$defs": {"Def": {"type": "string"}}})
+    }
+
+    fn split_array_branch(copies: usize) -> Value {
+        refs_to(
+            json!({"type": ["string", "array"], "items": {"type": "string", "description": big()}}),
+            copies,
+        )
+    }
+
+    fn split_any_of_branch(copies: usize) -> Value {
+        refs_to(
+            json!({"type": ["string", "integer"], "anyOf": [{"description": big()}]}),
+            copies,
+        )
+    }
+
+    fn string_const(copies: usize) -> Value {
+        refs_to(json!({"type": "string", "const": big()}), copies)
+    }
+
+    fn property_name(copies: usize) -> Value {
+        refs_to(
+            json!({"type": "object", "properties": {(big()): {"type": "string"}}}),
+            copies,
+        )
+    }
+
+    fn ref_text(copies: usize) -> Value {
+        let name = big();
+        let properties: Map<String, Value> = (0..copies)
+            .map(|index| {
+                (
+                    format!("p{index}"),
+                    json!({"$ref": format!("#/$defs/{name}")}),
+                )
+            })
+            .collect();
+        json!({"type": "object", "properties": properties, "$defs": {(name): {"type": "string"}}})
+    }
+
+    // `copies`: how many times the rewrite copies the big value for each `$ref`
+    // or property, temporary copies included.
+    #[test_case::test_case(kept_description, 1 ; "kept description")]
+    #[test_case::test_case(repeated_ref, 1 ; "repeated ref")]
+    #[test_case::test_case(nested_default, 1 ; "nested default data")]
+    #[test_case::test_case(big_enum, 1 ; "enum")]
+    #[test_case::test_case(all_of_rest, 2 ; "allOf rest and its clean copy")]
+    #[test_case::test_case(ref_siblings, 2 ; "ref siblings and their clean copy")]
+    #[test_case::test_case(split_array_branch, 2 ; "split array branch and its clean copy")]
+    #[test_case::test_case(split_any_of_branch, 3 ; "anyOf branch and its copy per listed type")]
+    #[test_case::test_case(string_const, 1 ; "string const")]
+    #[test_case::test_case(property_name, 1 ; "property name")]
+    #[test_case::test_case(ref_text, 1 ; "ref text")]
+    fn charges_every_copy_toward_the_byte_budget(build: fn(usize) -> Value, copies: usize) {
+        // Each extra `$ref` or property pays for every copy of the big value,
+        // plus a little for the small values around it.
+        let once = spent(&build(1));
+        let twice = spent(&build(2));
+        let thrice = spent(&build(3));
+        let each = twice - once;
+        assert!(once >= copies * BIG, "{once}");
+        assert!(
+            (copies * BIG..(copies + 1) * BIG).contains(&each),
+            "{once} then {twice}"
+        );
+        assert_eq!(thrice - twice, each);
+
+        // The limit holds exactly at what the rewrite copies.
+        let schema = build(3);
+        let expected = sanitize(&schema).unwrap();
+        assert_eq!(sanitize_within(&schema, thrice).unwrap(), expected);
+        assert_eq!(sanitize_within(&schema, thrice + 1).unwrap(), expected);
+        assert_eq!(
+            sanitize_within(&schema, thrice - 1)
+                .unwrap_err()
+                .to_string(),
+            byte_error(thrice - 1)
+        );
+        // Two copies fit where three don't.
+        assert!(sanitize_within(&build(2), thrice - 1).is_ok());
+    }
+
+    #[test]
+    fn rejects_refs_that_copy_past_the_byte_budget() {
+        // Codex's case, scaled down: a few nodes, each copying one large description.
+        let budget = 64 * 1024;
+        let description = "d".repeat(30 * 1024);
+        let schema = |copies| {
+            refs_to(
+                json!({"type": "string", "description": description}),
+                copies,
+            )
+        };
+        assert!(sanitize_within(&schema(1), budget).is_ok());
+        assert!(sanitize_within(&schema(2), budget).is_ok());
+        assert_eq!(
+            sanitize_within(&schema(3), budget).unwrap_err().to_string(),
+            byte_error(budget)
+        );
+    }
+
+    #[test]
+    fn measures_values_as_the_budget_counts_them() {
+        assert_eq!(copy_size(&json!(null), usize::MAX), Some(VALUE_BYTES));
+        assert_eq!(copy_size(&json!("abc"), usize::MAX), Some(VALUE_BYTES + 3));
+        assert_eq!(copy_size(&json!(-12.5), usize::MAX), Some(VALUE_BYTES + 5));
+        assert_eq!(
+            copy_size(&json!({"ab": [1, null]}), usize::MAX),
+            Some(VALUE_BYTES + 2 + VALUE_BYTES + (VALUE_BYTES + 1) + VALUE_BYTES)
+        );
+        // It stops once the value passes the limit.
+        let value = json!(["abc", "de"]);
+        let size = 3 * VALUE_BYTES + 5;
+        assert_eq!(copy_size(&value, size), Some(size));
+        assert_eq!(copy_size(&value, size - 1), None);
+        assert_eq!(copy_size(&json!("abc"), 0), None);
+    }
+
+    #[test]
+    fn adds_bytes_without_overflowing() {
+        let mut budget = Budget::new(usize::MAX);
+        budget.bytes(usize::MAX - 1).unwrap();
+        assert_eq!(
+            budget.bytes(2).unwrap_err().to_string(),
+            byte_error(usize::MAX)
+        );
+        budget.bytes(1).unwrap();
+        assert!(budget.copy(&json!(null)).is_err());
+
+        let mut budget = Budget::new(10);
+        assert!(budget.copy(&json!("ab")).is_ok());
+        assert_eq!(
+            budget.copy(&json!(null)).unwrap_err().to_string(),
+            byte_error(10)
+        );
+        assert_eq!(budget.bytes, 10);
     }
 
     #[test]

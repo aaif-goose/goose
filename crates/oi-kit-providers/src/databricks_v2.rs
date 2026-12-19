@@ -1989,6 +1989,42 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn gemini_tool_schema_that_copies_too_much_fails_before_sending() {
+            // A few nodes whose `$ref`s copy a 1 MiB description past the 8 MiB budget.
+            let properties: serde_json::Map<String, Value> = (0..8)
+                .map(|index| (format!("p{index}"), json!({"$ref": "#/$defs/Note"})))
+                .collect();
+            let schema = json!({
+                "type": "object",
+                "properties": properties,
+                "$defs": {"Note": {"type": "string", "description": "n".repeat(1 << 20)}}
+            });
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(200))
+                .expect(0)
+                .mount(&server)
+                .await;
+
+            let failure = provider(server.uri())
+                .complete(
+                    &ModelConfig::new("system.ai.gemini-4-neon"),
+                    "system",
+                    &[],
+                    &[schema_test_tool(&schema)],
+                )
+                .await
+                .expect_err("request should fail");
+
+            assert_eq!(
+                failure,
+                ProviderError::RequestFailed(
+                    "tool \"channel_list\": parameters copy more than 8388608 bytes of schema data after inlining $refs".to_string()
+                )
+            );
+        }
+
+        #[tokio::test]
         async fn responses_api_streams_text_tool_calls_and_usage_over_the_configured_path() {
             let created = r#"data: {"type":"response.created","sequence_number":1,"response":{"id":"resp_1","object":"response","created_at":0,"status":"in_progress","model":"databricks-gpt-5-5","output":[]}}"#;
             let delta = r#"data: {"type":"response.output_text.delta","sequence_number":2,"item_id":"m1","output_index":0,"content_index":0,"delta":"Hello"}"#;
