@@ -105,6 +105,7 @@ Fixtures: put real public files under `packages/patbeam-craft/fixtures/`. Use an
 **Acceptance.**
 - Save the claims in Word three times. History shows three "Saved in Word" rows. Restore the first one: the file has the first content, and History shows five rows (three saves, "Before restore", "Restored …").
 - The matter folder contains no new file or folder.
+- Settings and the History list say "Kept on this computer". Settings shows the size of the matter's history.
 
 **Tests.**
 1. Round trip with a real `.docx` and `.pdf`: for any generated sequence of saves and restores, each version that was ever saved can be read back byte-identical, and restore never shortens the list. Calibration: an engine that restores by `checkout` of an old commit (moving HEAD back) must fail.
@@ -119,7 +120,7 @@ Fixtures: put real public files under `packages/patbeam-craft/fixtures/`. Use an
 
 **Scope.**
 - **New:** `packages/patbeam-craft/anchors/`: the anchor shape (`02-architecture.md`, section 4.1) and quote matching (exact, then near in the same page area) over a page text plus its item boxes.
-- **New:** `workbench/pdf/Overlay.tsx` (selection from pdf.js text content, a drawn box, the marks, the "not found in this version" state) and `workbench/annotations/` (the one menu "Comment" / "Ask the agent", the thread, resolve; files in `.patbeam/annotations/`).
+- **New:** `workbench/pdf/Overlay.tsx` (selection from pdf.js text content, a drawn box, the marks, the "not found in this version" state) and `workbench/annotations/` (the one menu "Comment" / "Ask the agent", the thread, resolve and reopen, the list "Resolved"; files in `.patbeam/annotations/`).
 - **"Ask the agent" fills `ChatInput` through `appendQuote`:** the quote, the line `[annotation <id> in <file>, p. <n>]`, and for a box a PNG crop as an image block. Make the smallest change that lets `appendQuote` carry an image, and only if `ChatInput` needs it.
 - **New tools in `packages/patbeam-mcp/src/craft-tools.ts`:**
   - `find_passage(file, quote, page?)` returns a `patbeam://open?...` link. It uses pdf.js text, the same source as the renderer.
@@ -132,16 +133,19 @@ Fixtures: put real public files under `packages/patbeam-craft/fixtures/`. Use an
 - The PDF file is never changed by an annotation.
 - An anchor never moves to a different passage silently: if the quote is not found in the current version, it says so.
 - An annotation of the agent shows that it is the agent's.
+- Resolve never deletes an annotation. A resolved annotation stays at its place as a quiet mark and in "Resolved", with its whole thread.
 
 **Acceptance.**
 - Select a sentence in D1, choose "Ask the agent", and ask a question. The answer cites `[0042]` as a chip. The chip opens D1 at that passage, beside the claims.
 - A box on Fig. 3 sends the crop.
 - Close and reopen the app: the annotations are at the same places.
+- Resolve an annotation: it shows as a quiet mark and in "Resolved". "Reopen" brings it back with its thread.
 
 **Tests.**
 1. Anchor round trip on the fixture EP A1, for generated selections over many pages: make an anchor, then find it in the same file. It must return the same page and quads. Calibration: matching by quote alone with no page or context must fail on the fixture's repeated phrases.
 2. Changed file: an anchor whose quote was deleted in the new version reports "not found". An anchor whose paragraph moved down the page is found at its new place.
 3. e2e: select, ask the agent (with a recorded agent fixture, as `tests/e2e/basic-mcp.ts` does), then click the source chip. The right document opens at the right page.
+4. For any generated sequence of comments, replies, resolves and reopens, the set of annotation ids never gets smaller, and each thread keeps every message in order. Calibration: a store that deletes the file on resolve must fail.
 
 ---
 
@@ -288,5 +292,5 @@ Fixtures: put real public files under `packages/patbeam-craft/fixtures/`. Use an
 
 ## After the eight tickets
 
-- Not in these tickets: the USPTO mode (37 CFR 1.121 markup), auxiliary requests that inherit from the main request, the Rule 71(3) text compare, the verbatim basis check of Art. 123(2) (`01-craft-research.md`, section 4), a sync with PatLeap, and Word automation for the PDFs. Each one needs its own decision.
+- Not in these tickets: the USPTO mode (37 CFR 1.121 markup), auxiliary requests that inherit from the main request, the Rule 71(3) text compare, the verbatim basis check of Art. 123(2) (`01-craft-research.md`, section 4), a sync with PatLeap, Word automation for the PDFs (later, decided on 2026-12-19), a shared or exported history (later, decided on 2026-12-19), the bundled `darkline` binary (later, decided on 2026-12-19), and a mobile app (an open point of ADR 0002). Each one needs its own decision.
 - One founder check after ticket 2 and one after ticket 5: a feel test of the real page against the v3 mockup.

@@ -131,7 +131,7 @@ No sync engine is part of this ADR. It only keeps the shapes the same, so that a
   - A matter folder that is already a Git repository of the attorney stays untouched.
   - Finder and Explorer show no hidden folder of ours.
 
-  The trade-off: the history stays on the device. A colleague who opens the same shared folder has their own history. This is stated in Settings.
+  The trade-off: the history stays on the device. A colleague who opens the same shared folder has their own history. This is accepted for v1 (decided on 2026-12-19). Settings and the History list both say "Kept on this computer". A shared or exported history waits until a firm asks for it.
 - **What is tracked:** `.docx`, `.pdf`, `.md`, `.txt`, `.html` and images, up to 200 MB each. Ignored: `.patbeam/`, Word lock files (`~$*`), `.DS_Store`, temporary files.
 - **Binary files are stored whole, once per distinct content.** Git keeps each version of a `.docx` or `.pdf` as one compressed object, named by its content. A PDF that never changes (D1) is stored once. A claims `.docx` of 2 MB, saved 20 times, costs about 40 MB. Settings shows the size of each matter's history. Pruning is not in v1.
 
@@ -171,6 +171,7 @@ Each snapshot is one commit with the label as its first line and two trailers: `
   - The anchor points to one exact version (the SHA-256).
   - After a file changes, PatBeam finds the quote again (exact, then near, on the same page area).
   - If it cannot find the quote, the annotation shows "not found in this version" with a link to the old version in History. It never moves silently.
+- **Resolve (decided for v1 on 2026-12-19):** a resolved annotation is never deleted. It stays at its place as a quiet mark, and its thread moves to the list "Resolved" of the document. "Reopen" brings it back with its thread. The file in `.patbeam/annotations/` keeps `state: "resolved"`, who resolved it, and when. Thus the discussion of a matter stays complete.
 - **Scanned pages:** a box annotation works with no text. Text selection on a scan needs OCR words: Darkline `ocr --json` when it is installed, else the `ocr` tool of `patbeam-mcp` (Mistral OCR, with the user's own key and only after a question, because it leaves the machine).
 
 ### DOCX review pane
@@ -198,6 +199,7 @@ Each snapshot is one commit with the label as its first line and two trailers: `
   - Marked-up = the change from the baseline to clean, written as explicit underline and strike-through in a derived `.docx`.
   - The builder checks that accepting all marks of the marked-up copy gives the clean text, character for character (the *T 0353/18* rule of `01-craft-research.md`). If not, nothing is made.
   - The PDFs: v1 asks the person to save both files as PDF in Word, then checks the two PDFs against the two texts (`02-architecture.md`, section 7.4, verify mode).
+  - Word automation (PatBeam tells Word to save the two PDFs) is not in v1 (decided on 2026-12-19). It needs the macOS Automation consent and Windows COM, and it breaks across Word versions. Verify mode does not depend on Word: it checks what the person files.
   - The four files get the pointers of the job and one history snapshot.
 - **Signing:** PatBeam does not sign with a certificate. Darkline does not do this either: its owner deferred PAdES signing on 2026-11-30. Signing belongs to PatLeap F56, which is specified and not built.
   - When PatBeam is connected to a PatLeap that has F56, "Sign" makes a Signature request through the PatLeap MCP door: a proposal that a person confirms in PatLeap. The sealed PDF comes back as a new file with a "Signed" snapshot.
@@ -239,7 +241,7 @@ Darkline (`anomalyco/darkline`, Apache-2.0 or MIT) is a local PDF reader, editor
 ### How it gets onto the machine
 
 - **v1:** the curated patent catalog of ADR 0001, decision 3 (`ui/desktop/src/components/extensions/patentExtensionsCatalog.ts`), gets one entry in the category `documents`: "Darkline — PDF tools: OCR, compare, redaction, forms", with an `install-template` for a `stdio` extension (command `darkline`, arguments `mcp`). If `darkline` is on the machine, one click adds the extension. If not, the entry links to Darkline's own signed, checksum-verified installer. PatBeam downloads no binary by itself.
-- **Later, if attorneys use it:** bundle the `darkline` binary in the PatBeam installer. The OCR models (about 31 MB) download on first use, from Darkline's own release host, with their SHA-256 checked. This needs the founder's word (open point 4).
+- **Later, if attorneys use it:** bundle the `darkline` binary in the PatBeam installer. The OCR models (about 31 MB) download on first use, from Darkline's own release host, with their SHA-256 checked. In v1, Darkline is installed on demand from the catalog only (decided on 2026-12-19). Bundling waits for real use and needs the founder's word.
 
 ## Agent integration
 
@@ -275,11 +277,13 @@ Darkline (`anomalyco/darkline`, Apache-2.0 or MIT) is a local PDF reader, editor
 - `patbeam-mcp` gets `propose_docx_changes`, `find_passage` and `read_annotation`, and `write_docx` refuses to overwrite an existing file.
 - New dependency: `isomorphic-git` (MIT). Already present: `pdfjs-dist`, `mammoth`, `docx`. `mammoth` stays only for plain previews of files with no tracked changes.
 - No new Rust dependency. Darkline is an optional extension and an optional command, never a crate of this workspace. The extension catalog gets one entry.
-- Open points for the founder:
-  1. Shared matter folders: is a per-device history acceptable for v1?
-  2. Annotations: should a resolved annotation stay as a quiet mark? (Recommended in `03-ui-ux-craft-v2.md`, not confirmed.)
-  3. Word automation for the PDFs of the filing pair (macOS and Windows): later, or in v1?
-  4. Darkline: install on demand from the catalog (v1, recommended), or bundle the binary in the PatBeam installer later?
+- Decided for v1 on 2026-12-19. The founder said "do the recommendations" for the four open points:
+  1. **Shared matter folders: the history is per device.** The history store stays outside the matter folder. Settings and the History list say "Kept on this computer". A shared or exported history comes later, if a firm asks for it.
+  2. **A resolved annotation stays as a quiet mark.** It is never deleted. It shows at its place and in the list "Resolved", and "Reopen" brings it back (`03-ui-ux-craft-v2.md` recommended this).
+  3. **Word automation for the PDFs of the filing pair: later, not in v1.** v1 uses verify mode: the person saves the two PDFs in Word, and PatBeam checks them. Word automation stays in "After the eight tickets" of the tickets file.
+  4. **Darkline: install on demand from the catalog in v1.** PatBeam downloads no binary by itself. Bundling the binary in the installer waits for real use.
+- Open point for the founder (2026-12-19):
+  1. **A mobile app.** Goose gives no mobile base today. goose Mobile (Android) is archived (`documentation/docs/experimental/goose-mobile.md`). Goose Desktop removed the tunnel that the goose-ios client used (`documentation/docs/experimental/remote-access/mobile-access.md`), and this fork has no tunnel code. If PatBeam gets a phone app, the recommended shape is the one of the Goose blog of 2026-01-20 (`documentation/blog/2026-01-20-goose-mobile-apps/index.md`): the phone is only a client of the agent on the attorney's computer. It speaks ACP over a secure connection, and the matter files never leave the computer. Jobs for the phone: check a long agent run, answer a question of the agent, read a document, accept or reject a staged change. Drafting stays on the desktop. Not in v1. It needs its own ADR: the secure connection (a firm VPN, or a relay), pairing a phone, and the walls of the matter on a lost phone.
 
 ## Superseded
 
