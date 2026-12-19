@@ -45,8 +45,11 @@ async fn steering_is_fifo_during_inference_and_survives_compaction() -> Result<(
     assert!(calls[1].input_contains("first use blue"));
     assert!(calls[1].input_contains("then make it matte"));
 
-    let large_response = "x"
-        .repeat((pipeline.context_limit() as f64 * pipeline::COMPACTION_THRESHOLD * 1.01) as usize);
+    // Break the filler up so the streamed reply isn't stopped as a repetition loop.
+    let large_response: String =
+        (1..=(pipeline.context_limit() as f64 * pipeline::COMPACTION_THRESHOLD * 1.01) as usize)
+            .map(|i| if i % 900 == 0 { '-' } else { 'x' })
+            .collect();
     let held_response = api.on("continue near the limit").hold_reply(large_response);
     api.on(SUMMARIZE_HISTORY).reply("steered work summarized");
     api.on(WRITE_SUMMARY).reply("steered work summarized");
