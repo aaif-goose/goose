@@ -85,7 +85,8 @@ const SCHEMA_MAPS: [&str; 5] = [
 ];
 
 /// What a keyword's value holds, in the one rule for schema positions that
-/// `reject_embedded_refs` and `Cleaner::context_at` share.
+/// `reject_embedded_refs` and `Cleaner::context_at` share. It depends on the
+/// node's dialect, since some keywords exist only in some dialects.
 #[derive(Clone, Copy, PartialEq)]
 enum Holds {
     /// A schema.
@@ -101,7 +102,12 @@ enum Holds {
 }
 
 impl Holds {
-    fn of(key: &str, value: &Value) -> Self {
+    fn of(key: &str, value: &Value, dialect: Dialect) -> Self {
+        if (key == "prefixItems" && dialect.ignores_prefix_items)
+            || (key == "additionalItems" && dialect.ignores_additional_items)
+        {
+            return Self::Nothing;
+        }
         match value {
             Value::Object(_) | Value::Bool(_) if SCHEMA_KEYS.contains(&key) => Self::Schema,
             Value::Array(_) if SCHEMA_LISTS.contains(&key) => Self::Schemas,
@@ -154,6 +160,12 @@ struct Dialect {
     /// `$recursiveRef` is a keyword only in 2019-09; 2020-12 keeps it only as
     /// deprecated, so there and before 2019-09 the rewrite drops it.
     ignores_recursive_ref: bool,
+    /// `prefixItems` is a keyword only from 2020-12 on; before it, it is an
+    /// unknown keyword the rewrite drops, so it holds no schema.
+    ignores_prefix_items: bool,
+    /// 2020-12 replaced `additionalItems` with `items`, so there it is an
+    /// unknown keyword that holds no schema.
+    ignores_additional_items: bool,
 }
 
 /// The published JSON Schema meta-schemas that `$schema` can name exactly.
@@ -189,7 +201,8 @@ impl Dialect {
         let before_draft_06 = ["draft-00", "draft-01", "draft-02", "draft-03", "draft-04"]
             .iter()
             .any(|old| uri.contains(old));
-        // An unrecognized dialect keeps both dynamic keywords, so they fail.
+        // An unrecognized dialect keeps both dynamic keywords, so they fail,
+        // and walks both `prefixItems` and `additionalItems`.
         let meta_schema = MetaSchema::of(uri);
         Some(Self {
             legacy_refs: uri.contains("draft-0"),
@@ -204,6 +217,11 @@ impl Dialect {
                 meta_schema,
                 Some(MetaSchema::Draft04To07 | MetaSchema::Draft2020_12)
             ),
+            ignores_prefix_items: matches!(
+                meta_schema,
+                Some(MetaSchema::Draft04To07 | MetaSchema::Draft2019_09)
+            ),
+            ignores_additional_items: meta_schema == Some(MetaSchema::Draft2020_12),
         })
     }
 
@@ -316,7 +334,7 @@ fn reject_embedded_refs(
         return Ok(());
     }
     for (key, value) in object {
-        for schema in Holds::of(key, value).schemas(value) {
+        for schema in Holds::of(key, value, dialect).schemas(value) {
             reject_embedded_refs(schema, dialect, in_resource, false)?;
         }
     }
@@ -676,7 +694,7 @@ impl<'a> Cleaner<'a> {
                         dialect = Dialect::of(node).unwrap_or(dialect);
                         in_resource |= dialect.opens_resource(object);
                     }
-                    let holds = Holds::of(token, next);
+                    let holds = Holds::of(token, next, dialect);
                     unwalked |= dialect.ignores_ref_siblings(object) || holds == Holds::Nothing;
                     match holds {
                         Holds::Schemas | Holds::Dependencies => Some(holds),
@@ -1341,6 +1359,124 @@ mod tests {
             sanitize(&schema("http://json-schema.org/draft-07/schema#")).unwrap(),
             json!({"type": "object", "properties": {"mode": {"type": "string", "enum": ["fast", "slow"]}}})
         );
+    }
+
+    #[test_case::test_case(Some("https://json-schema.org/draft/2019-09/schema"), "prefixItems", json!([{"$recursiveRef": "#"}]), None ; "2019-09 ignores prefix items")]
+    #[test_case::test_case(Some("http://json-schema.org/draft-07/schema#"), "prefixItems", json!([{"$id": "inner.json", "properties": {"a": {"$ref": "#/definitions/Mode"}}}]), None ; "draft-07 ignores prefix items")]
+    #[test_case::test_case(Some("https://json-schema.org/draft/2020-12/schema"), "prefixItems", json!([{"$dynamicRef": "#x"}]), Some("$dynamicRef \"#x\"") ; "2020-12 walks prefix items")]
+    #[test_case::test_case(Some("https://json-schema.org/draft/2020-12/schema"), "additionalItems", json!({"$dynamicRef": "#x"}), None ; "2020-12 ignores additional items")]
+    #[test_case::test_case(Some("https://json-schema.org/draft/2019-09/schema"), "additionalItems", json!({"$recursiveRef": "#"}), Some("$recursiveRef \"#\"") ; "2019-09 walks additional items")]
+    #[test_case::test_case(None, "prefixItems", json!([{"$dynamicRef": "#x"}]), Some("$dynamicRef \"#x\"") ; "no dialect walks prefix items")]
+    #[test_case::test_case(None, "additionalItems", json!({"$dynamicRef": "#x"}), Some("$dynamicRef \"#x\"") ; "no dialect walks additional items")]
+    #[test_case::test_case(Some("https://example.org/draft/2019-09/schema"), "prefixItems", json!([{"$recursiveRef": "#"}]), Some("$recursiveRef \"#\"") ; "custom dialect walks prefix items")]
+    #[test_case::test_case(Some("https://example.org/draft/2020-12/schema"), "additionalItems", json!({"$dynamicRef": "#x"}), Some("$dynamicRef \"#x\"") ; "custom dialect walks additional items")]
+    fn walks_array_keywords_only_in_their_dialect(
+        dialect: Option<&str>,
+        key: &str,
+        value: Value,
+        rejects: Option<&str>,
+    ) {
+        let mut schema = json!({
+            "type": "array",
+            "items": {"type": "string"},
+            "definitions": {"Mode": {"type": "string"}}
+        });
+        schema[key] = value;
+        if let Some(dialect) = dialect {
+            schema["$schema"] = json!(dialect);
+        }
+        match (sanitize(&schema), rejects) {
+            (Ok(cleaned), None) => {
+                assert_eq!(
+                    cleaned,
+                    json!({"type": "array", "items": {"type": "string"}})
+                );
+            }
+            (Err(error), Some(prefix)) => {
+                let message = error.to_string();
+                assert!(message.starts_with(prefix), "{message}");
+            }
+            (result, _) => panic!("{schema}: unexpected {result:?}"),
+        }
+    }
+
+    #[test]
+    fn reads_array_keywords_in_each_nodes_dialect() {
+        let draft_2019 = "https://json-schema.org/draft/2019-09/schema";
+        let draft_2020 = "https://json-schema.org/draft/2020-12/schema";
+        let nested = |root: &str, inner: &str, key: &str, value: Value| {
+            let mut tags = json!({"$schema": inner, "type": "array", "items": {"type": "string"}});
+            tags[key] = value;
+            sanitize(&json!({"$schema": root, "type": "object", "properties": {"tags": tags}}))
+        };
+        let tags = json!({"type": "object", "properties": {"tags": {"type": "array", "items": {"type": "string"}}}});
+        assert_eq!(
+            nested(
+                draft_2020,
+                draft_2019,
+                "prefixItems",
+                json!([{"$recursiveRef": "#"}])
+            )
+            .unwrap(),
+            tags
+        );
+        assert_eq!(
+            nested(
+                draft_2019,
+                draft_2020,
+                "additionalItems",
+                json!({"$dynamicRef": "#x"})
+            )
+            .unwrap(),
+            tags
+        );
+        for (root, inner, key, value, prefix) in [
+            (
+                draft_2019,
+                draft_2020,
+                "prefixItems",
+                json!([{"$dynamicRef": "#x"}]),
+                "$dynamicRef \"#x\"",
+            ),
+            (
+                draft_2020,
+                draft_2019,
+                "additionalItems",
+                json!({"$recursiveRef": "#"}),
+                "$recursiveRef \"#\"",
+            ),
+        ] {
+            let message = nested(root, inner, key, value).unwrap_err().to_string();
+            assert!(message.starts_with(prefix), "{message}");
+        }
+
+        // A `$ref` into a keyword the dialect ignores still checks what it reaches.
+        for (dialect, key, value, pointer, prefix) in [
+            (
+                draft_2019,
+                "prefixItems",
+                json!([{"$recursiveRef": "#"}]),
+                "#/properties/tags/prefixItems/0",
+                "$recursiveRef \"#\"",
+            ),
+            (
+                draft_2020,
+                "additionalItems",
+                json!({"$dynamicRef": "#x"}),
+                "#/properties/tags/additionalItems",
+                "$dynamicRef \"#x\"",
+            ),
+        ] {
+            let mut tags = json!({"type": "array", "items": {"type": "string"}});
+            tags[key] = value;
+            let schema = json!({
+                "$schema": dialect,
+                "type": "object",
+                "properties": {"tags": tags, "first": {"$ref": pointer}}
+            });
+            let message = sanitize(&schema).unwrap_err().to_string();
+            assert!(message.starts_with(prefix), "{message}");
+        }
     }
 
     #[test_case::test_case("http://json-schema.org/draft-04/schema#", "id", true ; "draft-04 id")]
