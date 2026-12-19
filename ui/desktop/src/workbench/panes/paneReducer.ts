@@ -55,7 +55,7 @@ export type PaneAction =
   | { type: 'moveTabToOtherPane'; tabId: string }
   | { type: 'swapPanes' }
   | { type: 'pruneMissingFiles'; existingPaths: readonly string[] }
-  | { type: 'updateTab'; tabId: string; patch: { title?: string; page?: number } }
+  | { type: 'updateTab'; tabId: string; patch: { title?: string; page?: number; url?: string } }
   | { type: 'jumpToPage'; tabId: string; page: number }
   | { type: 'setSplit'; split: number }
   | { type: 'setSinglePaneView'; single: boolean }
@@ -90,7 +90,10 @@ export const paneActions = {
     type: 'pruneMissingFiles',
     existingPaths,
   }),
-  updateTab: (tabId: string, patch: { title?: string; page?: number }): PaneAction => ({
+  updateTab: (
+    tabId: string,
+    patch: { title?: string; page?: number; url?: string }
+  ): PaneAction => ({
     type: 'updateTab',
     tabId,
     patch,
@@ -359,7 +362,7 @@ function swapPanes(state: PanesState): PanesState {
 function updateTab(
   state: PanesState,
   tabId: string,
-  patch: { title?: string; page?: number }
+  patch: { title?: string; page?: number; url?: string }
 ): PanesState {
   const location = findTab(state, tabId);
   if (!location) return state;
@@ -367,9 +370,11 @@ function updateTab(
   const tab = pane.tabs[location.tabIndex];
   const title = patch.title?.trim() || tab.title;
   const page = isValidPage(patch.page) ? patch.page : tab.page;
-  if (title === tab.title && page === tab.page) return state;
+  const url = patch.url?.trim() || tab.url;
+  if (title === tab.title && page === tab.page && url === tab.url) return state;
   const nextTab: PaneTab = { ...tab, title };
   if (page !== undefined) nextTab.page = page;
+  if (url !== undefined) nextTab.url = url;
   return {
     ...state,
     panes: replacePane(state.panes, location.paneIndex, {

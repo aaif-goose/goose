@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FolderOpen, KeyRound, MessageSquare, Moon, Settings, Sun } from 'lucide-react';
+import { FolderOpen, Globe, KeyRound, MessageSquare, Moon, Settings, Sun } from 'lucide-react';
 import type { RecentMatterEntry } from '@patbeam/craft';
 import type { ProjectGroup } from '../../utils/projectSessions';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -7,10 +7,12 @@ import { cn } from '../../utils';
 
 interface WorkbenchRailProps {
   isAgentVisible: boolean;
+  hasActiveWebTab?: boolean;
   activeFolderPath: string | null;
   recentMatters: RecentMatterEntry[];
   discoveredFolders: ProjectGroup[];
   onFocusAgent: () => void;
+  onOpenWebTab: () => void;
   onChooseFolder: () => void;
   onOpenFolderPath: (folderPath: string) => void;
   onOpenSettings: (section?: string) => void;
@@ -18,14 +20,16 @@ interface WorkbenchRailProps {
 
 /**
  * Compact 44px left rail matching the calm v3 craft workbench proportions.
- * No developer routes — only Agent, Matters switcher, Theme, Patent Data Keys, and Settings.
+ * No developer routes — only Agent, Matters switcher, Web / PatLeap, Theme, Patent Data Keys, and Settings.
  */
 export const WorkbenchRail: React.FC<WorkbenchRailProps> = ({
   isAgentVisible,
+  hasActiveWebTab = false,
   activeFolderPath,
   recentMatters,
   discoveredFolders,
   onFocusAgent,
+  onOpenWebTab,
   onChooseFolder,
   onOpenFolderPath,
   onOpenSettings,
@@ -98,6 +102,24 @@ export const WorkbenchRail: React.FC<WorkbenchRailProps> = ({
           )}
         >
           <FolderOpen className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenWebTab}
+          disabled={!activeFolderPath}
+          aria-pressed={hasActiveWebTab}
+          aria-label="Open PatLeap / Web tab"
+          title="Open PatLeap / Web tab"
+          data-testid="rail-open-web-button"
+          className={cn(
+            'flex h-7 w-7 items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-40',
+            hasActiveWebTab
+              ? 'bg-background-tertiary text-text-primary'
+              : 'text-text-tertiary hover:bg-background-tertiary/70 hover:text-text-primary'
+          )}
+        >
+          <Globe className="h-3.5 w-3.5" />
         </button>
       </div>
 
