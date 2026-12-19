@@ -506,7 +506,10 @@ pub fn validate_recipe_template_from_content(
     recipe_content: &str,
     recipe_dir: Option<String>,
 ) -> Result<Recipe> {
-    Ok(validate_recipe_template(recipe_content, recipe_dir)?.into_recipe())
+    let validated = validate_recipe_template(recipe_content, recipe_dir)?;
+    let recipe = validated.into_recipe();
+    validate_prompt_or_instructions(&recipe)?;
+    Ok(recipe)
 }
 
 pub(crate) fn validate_recipe_template(
@@ -515,7 +518,14 @@ pub(crate) fn validate_recipe_template(
 ) -> Result<ValidatedRecipeTemplate> {
     let parsed = parse_recipe_template(recipe_content, recipe_dir)?;
     validate_recipe_parameters(parsed.recipe(), parsed.template_variables())?;
-    validate_recipe_non_parameter_invariants(parsed.recipe())?;
+    if parsed.uses_template_inheritance() {
+        validate_retry_config(parsed.recipe())?;
+        if let Some(response) = &parsed.recipe().response {
+            validate_json_schema(&response.json_schema)?;
+        }
+    } else {
+        validate_recipe_non_parameter_invariants(parsed.recipe())?;
+    }
     Ok(ValidatedRecipeTemplate { parsed })
 }
 
