@@ -1866,6 +1866,20 @@ mod tests {
                 "required": ["tags"]
             }) ; "2019-09 drops prefix items it doesn't know"
         )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {"id": {"$ref": "#/$defs/Id", "type": ["integer", "string"]}},
+                "required": ["id"],
+                "$defs": {"Id": {"type": ["string", "integer"]}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {"id": {"anyOf": [{"type": "string"}, {"type": "integer"}]}},
+                "required": ["id"]
+            }) ; "ref sibling type list in another order"
+        )]
         #[tokio::test]
         async fn gemini_tool_schemas_keep_their_parameters(schema: Value, expected: Value) {
             let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";

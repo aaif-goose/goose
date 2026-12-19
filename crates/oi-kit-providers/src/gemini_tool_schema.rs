@@ -415,8 +415,9 @@ fn exclude_null(schema: &mut Map<String, Value>) {
 /// Merges `entry` into `base` where both must hold: an `allOf` entry, or a
 /// `$ref`'s sibling keywords (`siblings`). `properties` merge recursively,
 /// `required` is unioned, enums intersect, bounds keep the stricter value,
-/// `number` beside `integer` narrows to `integer` and an open `{}` gives way.
-/// `null` stays allowed only when both sides allow it, so a type that leaves
+/// `number` beside `integer` narrows to `integer`, `anyOf` lists that hold the
+/// same branches in another order agree (keeping `base`'s order) and an open
+/// `{}` gives way. `null` stays allowed only when both sides allow it, so a type that leaves
 /// it out wins, while a side with no type (`{}`, or only a description) keeps
 /// the other's. Other annotations keep `base`'s value, or take the sibling's.
 /// Anything else that disagrees is an error.
@@ -475,6 +476,9 @@ fn merge_schemas(
             {
                 *existing = Value::String("integer".to_string());
             }
+            // Branch order doesn't change what an `anyOf` allows.
+            ("anyOf", Value::Array(options), Value::Array(more))
+                if same_branches(options, &more) => {}
             ("required", Value::Array(required), Value::Array(more)) => {
                 add_required(required, more);
             }
@@ -506,6 +510,19 @@ fn merge_schemas(
         base.insert("nullable".to_string(), Value::Bool(true));
     }
     Ok(())
+}
+
+/// Whether two `anyOf` lists hold the same branches in any order: every branch
+/// of either list appears as often in one as in the other, so `[A, A]` and
+/// `[A, B]` differ. Branches compare as whole cleaned schemas, so ones of the
+/// same type with different `items`, `enum` or `nullable` differ too.
+fn same_branches(options: &[Value], more: &[Value]) -> bool {
+    let count = |list: &[Value], branch: &Value| list.iter().filter(|b| *b == branch).count();
+    options.len() == more.len()
+        && options
+            .iter()
+            .chain(more)
+            .all(|branch| count(options, branch) == count(more, branch))
 }
 
 fn conflict(key: &str, siblings: bool) -> anyhow::Error {
@@ -1838,6 +1855,15 @@ mod tests {
         json!({"$ref": "#/$defs/Mode", "type": "integer", "$defs": {"Mode": {"type": "string"}}}),
         "a $ref and its sibling keywords conflict on \"type\"" ; "types"
     )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Id", "type": ["boolean", "string"], "$defs": {"Id": {"type": ["string", "integer"]}}}),
+        "a $ref and its sibling keywords conflict on \"anyOf\"" ; "type lists that share only some types"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Ids", "type": ["integer", "array"], "items": {"type": "integer"},
+            "$defs": {"Ids": {"type": ["array", "integer"], "items": {"type": "string"}}}}),
+        "a $ref and its sibling keywords conflict on \"anyOf\"" ; "reordered type lists with different items"
+    )]
     fn rejects_ref_siblings_that_conflict(schema: Value, error: &str) {
         let message = sanitize(&schema).unwrap_err().to_string();
         assert!(message.starts_with(error), "{message}");
@@ -2058,6 +2084,60 @@ mod tests {
     }
 
     #[test_case::test_case(
+        json!({"$ref": "#/$defs/Id", "type": ["integer", "string"], "$defs": {"Id": {"type": ["string", "integer"]}}}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}) ; "ref sibling type list in another order"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Id", "type": ["string", "integer"], "$defs": {"Id": {"type": ["integer", "string"]}}}),
+        json!({"anyOf": [{"type": "integer"}, {"type": "string"}]}) ; "ref target type list in another order"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [{"type": ["string", "integer"]}, {"type": ["integer", "string"]}]}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}) ; "allOf string first"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [{"type": ["integer", "string"]}, {"type": ["string", "integer"]}]}),
+        json!({"anyOf": [{"type": "integer"}, {"type": "string"}]}) ; "allOf integer first"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [
+            {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "integer"}}]},
+            {"anyOf": [{"type": "array", "items": {"type": "integer"}}, {"type": "string"}]}
+        ]}),
+        json!({"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "integer"}}]}) ; "explicit anyOf in another order"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [
+            {"anyOf": [{"type": "string"}, {"type": "string"}, {"type": "integer"}]},
+            {"anyOf": [{"type": "integer"}, {"type": "string"}, {"type": "string"}]}
+        ]}),
+        json!({"anyOf": [{"type": "string"}, {"type": "string"}, {"type": "integer"}]}) ; "same duplicates in another order"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Id", "type": ["integer", "string"], "$defs": {"Id": {"type": ["string", "integer", "null"]}}}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}) ; "nullable ref target beside a reordered sibling"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Id", "type": ["integer", "null", "string"], "$defs": {"Id": {"type": ["string", "integer"]}}}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}) ; "nullable reordered sibling beside a ref target"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [{"type": ["string", "integer", "null"]}, {"type": ["integer", "string"]}]}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}) ; "allOf nullable entry before a reordered one"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [{"type": ["integer", "string"]}, {"type": ["string", "null", "integer"]}]}),
+        json!({"anyOf": [{"type": "integer"}, {"type": "string"}]}) ; "allOf reordered nullable entry last"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [{"type": ["string", "integer", "null"]}, {"type": ["integer", "null", "string"]}]}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}], "nullable": true}) ; "allOf reordered entries both allow null"
+    )]
+    fn matches_any_of_branches_in_any_order(schema: Value, expected: Value) {
+        assert_eq!(sanitize(&schema).unwrap(), expected);
+    }
+
+    #[test_case::test_case(
         json!({"type": ["string", "null"], "enum": ["a"]}),
         json!({"type": "string", "enum": ["a"]}) ; "single type"
     )]
@@ -2140,6 +2220,45 @@ mod tests {
     #[test_case::test_case(
         json!({"allOf": [{"anyOf": [{"type": "string"}]}, {"anyOf": [{"type": "integer"}]}]}),
         "allOf entries conflict on \"anyOf\"" ; "two anyOf"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [{"type": ["string", "integer"]}, {"type": ["boolean", "string"]}]}),
+        "allOf entries conflict on \"anyOf\"" ; "type lists that share only some types"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [
+            {"anyOf": [{"type": "string"}, {"type": "string"}]},
+            {"anyOf": [{"type": "string"}, {"type": "integer"}]}
+        ]}),
+        "allOf entries conflict on \"anyOf\"" ; "duplicate branches before distinct ones"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [
+            {"anyOf": [{"type": "string"}, {"type": "integer"}]},
+            {"anyOf": [{"type": "string"}, {"type": "string"}]}
+        ]}),
+        "allOf entries conflict on \"anyOf\"" ; "distinct branches before duplicate ones"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [
+            {"anyOf": [{"type": "string"}, {"type": "string"}, {"type": "integer"}]},
+            {"anyOf": [{"type": "integer"}, {"type": "integer"}, {"type": "string"}]}
+        ]}),
+        "allOf entries conflict on \"anyOf\"" ; "same branches with different counts"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [
+            {"type": ["array", "integer"], "items": {"type": "string"}},
+            {"type": ["integer", "array"], "items": {"type": "integer"}}
+        ]}),
+        "allOf entries conflict on \"anyOf\"" ; "reordered type lists with different items"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [
+            {"anyOf": [{"type": "string", "enum": ["a"]}, {"type": "integer"}]},
+            {"anyOf": [{"type": "integer"}, {"type": "string", "enum": ["b"]}]}
+        ]}),
+        "allOf entries conflict on \"anyOf\"" ; "reordered branches with different enums"
     )]
     fn rejects_all_of_entries_that_conflict(schema: Value, error: &str) {
         let message = sanitize(&schema).unwrap_err().to_string();
