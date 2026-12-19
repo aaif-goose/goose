@@ -15,6 +15,16 @@ const MAX_RECENT_MATTERS = 25;
 const MATTERS_INDEX_FILENAME = 'matters.json';
 const PERSON_JOBS_DIR_NAME = 'jobs';
 
+const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+function assertSafeId(label: string, value: string): string {
+  const trimmed = value.trim();
+  if (!SAFE_ID_RE.test(trimmed)) {
+    throw new Error(`Invalid ${label}: ${value}`);
+  }
+  return trimmed;
+}
+
 function emptyPersonJobState(): PersonJobState {
   return { chats: [] };
 }
@@ -37,7 +47,12 @@ export class PersonStore {
   }
 
   getJobStatePath(matterId: string, jobId: string): string {
-    return path.join(this.userDataDir, PERSON_JOBS_DIR_NAME, matterId, `${jobId}.json`);
+    return path.join(
+      this.userDataDir,
+      PERSON_JOBS_DIR_NAME,
+      assertSafeId('matterId', matterId),
+      `${assertSafeId('jobId', jobId)}.json`
+    );
   }
 
   getRecentMattersPath(): string {

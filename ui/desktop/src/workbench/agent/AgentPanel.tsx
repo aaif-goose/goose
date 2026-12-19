@@ -70,6 +70,7 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
   const [jobTitleDraft, setJobTitleDraft] = useState(job.title);
   const newChatInputRef = useRef<HTMLTextAreaElement>(null);
   const chatsMenuRef = useRef<HTMLDivElement>(null);
+  const attemptedTitleIdsRef = useRef<Set<string>>(new Set());
 
   const activeChatId = jobState.activeChatId;
 
@@ -78,15 +79,18 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
     setIsEditingJobTitle(false);
   }, [job.id, job.title]);
 
-  // Fetch human-readable names for this job's private chats
+  // Fetch human-readable names once per chat ID without looping when a session is untitled
   useEffect(() => {
     if (jobState.chats.length === 0) {
       return;
     }
     let mounted = true;
-    const missingIds = jobState.chats.filter((id) => !sessionTitles[id]);
+    const missingIds = jobState.chats.filter((id) => !attemptedTitleIdsRef.current.has(id));
     if (missingIds.length === 0) {
       return;
+    }
+    for (const id of missingIds) {
+      attemptedTitleIdsRef.current.add(id);
     }
 
     const loadTitles = async () => {
@@ -115,7 +119,10 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
           setSessionTitles((prev) => ({ ...prev, ...nextTitles }));
         }
       } catch {
-        // Ignore when ACP is not ready yet
+        // Allow retry on next chat list change if ACP wasn't ready yet
+        for (const id of missingIds) {
+          attemptedTitleIdsRef.current.delete(id);
+        }
       }
     };
 
@@ -123,7 +130,7 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
     return () => {
       mounted = false;
     };
-  }, [jobState.chats, sessionTitles]);
+  }, [jobState.chats]);
 
   useEffect(() => {
     if (!chatsMenuOpen) {

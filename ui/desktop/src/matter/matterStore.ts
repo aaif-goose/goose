@@ -49,8 +49,18 @@ export function getJobsDir(folderPath: string): string {
   return path.join(folderPath, PATBEAM_DIR_NAME, JOBS_DIR_NAME);
 }
 
+const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+function assertSafeJobId(jobId: string): string {
+  const trimmed = jobId.trim();
+  if (!SAFE_ID_RE.test(trimmed)) {
+    throw new Error(`Invalid job ID: ${jobId}`);
+  }
+  return trimmed;
+}
+
 export function getJobFilePath(folderPath: string, jobId: string): string {
-  return path.join(getJobsDir(folderPath), `${jobId}.json`);
+  return path.join(getJobsDir(folderPath), `${assertSafeJobId(jobId)}.json`);
 }
 
 export async function readMatterFile(folderPath: string): Promise<Matter | null> {
