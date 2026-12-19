@@ -64,10 +64,11 @@ impl PkceAuthFlow {
 
     pub fn get_auth_url(&self) -> String {
         format!(
-            "{}?callback_url={}&code_challenge={}&code_challenge_method=S256",
+            "{}?callback_url={}&code_challenge={}&code_challenge_method=S256&key_label={}",
             OPENROUTER_AUTH_URL,
             urlencoding::encode(CALLBACK_URL),
-            urlencoding::encode(&self.code_challenge)
+            urlencoding::encode(&self.code_challenge),
+            urlencoding::encode("goose")
         )
     }
 
