@@ -148,6 +148,38 @@ struct Dialect {
     legacy_ids: bool,
     /// `prefixItems` arrived in 2020-12; before it, `items` covers every element.
     no_prefix_items: bool,
+    /// `$dynamicRef` is a keyword only from 2020-12 on; before it, it is an
+    /// unknown keyword the rewrite drops.
+    ignores_dynamic_ref: bool,
+    /// `$recursiveRef` is a keyword only in 2019-09; 2020-12 keeps it only as
+    /// deprecated, so there and before 2019-09 the rewrite drops it.
+    ignores_recursive_ref: bool,
+}
+
+/// The published JSON Schema meta-schemas that `$schema` can name exactly.
+#[derive(Clone, Copy, PartialEq)]
+enum MetaSchema {
+    /// draft-04, draft-06 or draft-07.
+    Draft04To07,
+    Draft2019_09,
+    Draft2020_12,
+}
+
+impl MetaSchema {
+    /// The meta-schema `uri` names, matched exactly (`http` or `https`, with or
+    /// without an empty fragment), so a custom URI that only contains a draft's
+    /// name is unrecognized.
+    fn of(uri: &str) -> Option<Self> {
+        let path = uri
+            .strip_prefix("https://json-schema.org/")
+            .or_else(|| uri.strip_prefix("http://json-schema.org/"))?;
+        match path.strip_suffix('#').unwrap_or(path) {
+            "draft-04/schema" | "draft-06/schema" | "draft-07/schema" => Some(Self::Draft04To07),
+            "draft/2019-09/schema" => Some(Self::Draft2019_09),
+            "draft/2020-12/schema" => Some(Self::Draft2020_12),
+            _ => None,
+        }
+    }
 }
 
 impl Dialect {
@@ -157,11 +189,21 @@ impl Dialect {
         let before_draft_06 = ["draft-00", "draft-01", "draft-02", "draft-03", "draft-04"]
             .iter()
             .any(|old| uri.contains(old));
+        // An unrecognized dialect keeps both dynamic keywords, so they fail.
+        let meta_schema = MetaSchema::of(uri);
         Some(Self {
             legacy_refs: uri.contains("draft-0"),
             no_const: before_draft_06,
             legacy_ids: before_draft_06,
             no_prefix_items: uri.contains("draft-0") || uri.contains("2019-09"),
+            ignores_dynamic_ref: matches!(
+                meta_schema,
+                Some(MetaSchema::Draft04To07 | MetaSchema::Draft2019_09)
+            ),
+            ignores_recursive_ref: matches!(
+                meta_schema,
+                Some(MetaSchema::Draft04To07 | MetaSchema::Draft2020_12)
+            ),
         })
     }
 
@@ -224,7 +266,10 @@ pub fn sanitize_chat_tools(payload: &mut Value) -> Result<()> {
 }
 
 /// Fails on references the rewrite can't inline. A `$dynamicRef` or
-/// `$recursiveRef` resolves at evaluation time, so it has no fixed target. A
+/// `$recursiveRef` resolves at evaluation time, so it has no fixed target; each
+/// fails only where the node's dialect knows it (`$recursiveRef` in 2019-09,
+/// `$dynamicRef` in 2020-12, both when the dialect is absent or unrecognized),
+/// and is otherwise an unknown keyword the `Cleaner` drops. A
 /// `$ref` inside an embedded schema resource (a non-root `$id`, `id` before
 /// draft-06, or `$schema`; an id that is only a fragment is an anchor, not a
 /// resource) resolves against that resource, not the tool's root,
@@ -251,15 +296,24 @@ fn reject_embedded_refs(
             bail!("$ref \"{reference}\" is inside an embedded schema resource (a nested $id, draft-04 id or $schema), which Gemini tool schemas can't express");
         }
     }
+    // This runs before the legacy return below: a recognized legacy dialect
+    // ignores both keywords anyway, and an unrecognized `$schema` that only
+    // looks legacy must still fail on one beside a `$ref`.
+    for (key, ignored) in [
+        ("$dynamicRef", dialect.ignores_dynamic_ref),
+        ("$recursiveRef", dialect.ignores_recursive_ref),
+    ] {
+        if ignored {
+            continue;
+        }
+        if let Some(reference) = object.get(key).and_then(Value::as_str) {
+            bail!("{key} \"{reference}\" has no fixed target, which Gemini tool schemas can't express");
+        }
+    }
     // Before 2019-09 a `$ref`'s siblings are ignored, so none of them is
     // walked; the `Cleaner` checks a target found below them when it inlines it.
     if dialect.ignores_ref_siblings(object) {
         return Ok(());
-    }
-    for key in ["$dynamicRef", "$recursiveRef"] {
-        if let Some(reference) = object.get(key).and_then(Value::as_str) {
-            bail!("{key} \"{reference}\" has no fixed target, which Gemini tool schemas can't express");
-        }
     }
     for (key, value) in object {
         for schema in Holds::of(key, value).schemas(value) {
@@ -1149,9 +1203,150 @@ mod tests {
         );
     }
 
+    #[test_case::test_case(Some("http://json-schema.org/draft-04/schema#"), "$dynamicRef", false ; "draft-04 dynamic ref")]
+    #[test_case::test_case(Some("http://json-schema.org/draft-04/schema#"), "$recursiveRef", false ; "draft-04 recursive ref")]
+    #[test_case::test_case(Some("http://json-schema.org/draft-06/schema#"), "$dynamicRef", false ; "draft-06 dynamic ref")]
+    #[test_case::test_case(Some("http://json-schema.org/draft-06/schema#"), "$recursiveRef", false ; "draft-06 recursive ref")]
+    #[test_case::test_case(Some("http://json-schema.org/draft-07/schema#"), "$dynamicRef", false ; "draft-07 dynamic ref")]
+    #[test_case::test_case(Some("http://json-schema.org/draft-07/schema#"), "$recursiveRef", false ; "draft-07 recursive ref")]
+    #[test_case::test_case(Some("https://json-schema.org/draft-07/schema"), "$dynamicRef", false ; "draft-07 https without fragment")]
+    #[test_case::test_case(Some("https://json-schema.org/draft-07/schema#"), "$dynamicRef", false ; "draft-07 https with fragment")]
+    #[test_case::test_case(Some("http://json-schema.org/draft-07/schema"), "$dynamicRef", false ; "draft-07 http without fragment")]
+    #[test_case::test_case(Some("https://json-schema.org/draft/2019-09/schema"), "$dynamicRef", false ; "2019-09 dynamic ref")]
+    #[test_case::test_case(Some("https://json-schema.org/draft/2019-09/schema"), "$recursiveRef", true ; "2019-09 recursive ref")]
+    #[test_case::test_case(Some("https://json-schema.org/draft/2020-12/schema"), "$dynamicRef", true ; "2020-12 dynamic ref")]
+    #[test_case::test_case(Some("https://json-schema.org/draft/2020-12/schema"), "$recursiveRef", false ; "2020-12 recursive ref")]
+    #[test_case::test_case(Some("http://json-schema.org/draft/2020-12/schema#"), "$recursiveRef", false ; "2020-12 http with fragment")]
+    #[test_case::test_case(None, "$dynamicRef", true ; "no dialect dynamic ref")]
+    #[test_case::test_case(None, "$recursiveRef", true ; "no dialect recursive ref")]
+    #[test_case::test_case(Some("https://example.org/draft-07/schema"), "$dynamicRef", true ; "custom dialect dynamic ref")]
+    #[test_case::test_case(Some("https://example.org/draft-07/schema"), "$recursiveRef", true ; "custom dialect recursive ref")]
+    #[test_case::test_case(Some("https://json-schema.org/draft-07/schema/"), "$dynamicRef", true ; "near miss dialect dynamic ref")]
+    fn rejects_dynamic_keywords_only_in_their_dialect(
+        dialect: Option<&str>,
+        key: &str,
+        rejects: bool,
+    ) {
+        let mut schema = json!({
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"]
+        });
+        schema["properties"]["name"][key] = json!("#unused");
+        if let Some(dialect) = dialect {
+            schema["$schema"] = json!(dialect);
+        }
+        match sanitize(&schema) {
+            Ok(cleaned) => {
+                assert!(!rejects, "{schema} should be refused");
+                assert_eq!(
+                    cleaned,
+                    json!({"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]})
+                );
+            }
+            Err(error) => {
+                assert!(rejects, "{schema} failed: {error}");
+                let message = error.to_string();
+                assert!(
+                    message.starts_with(&format!("{key} \"#unused\" has no fixed target")),
+                    "{message}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reads_dynamic_keywords_in_each_nodes_dialect() {
+        let draft_07 = "http://json-schema.org/draft-07/schema#";
+        let draft_2019 = "https://json-schema.org/draft/2019-09/schema";
+        let draft_2020 = "https://json-schema.org/draft/2020-12/schema";
+        let dropped = |root: &str, inner: &str, key: &str| {
+            sanitize(&json!({
+                "$schema": root,
+                "type": "object",
+                "properties": {"inner": {"$schema": inner, "type": "string", (key): "#x"}}
+            }))
+        };
+        assert_eq!(
+            dropped(draft_2020, draft_07, "$dynamicRef").unwrap(),
+            json!({"type": "object", "properties": {"inner": {"type": "string"}}})
+        );
+        assert_eq!(
+            dropped(draft_2019, draft_2020, "$recursiveRef").unwrap(),
+            json!({"type": "object", "properties": {"inner": {"type": "string"}}})
+        );
+        for (root, inner, key) in [
+            (draft_07, draft_2020, "$dynamicRef"),
+            (draft_2020, draft_2019, "$recursiveRef"),
+            (
+                draft_07,
+                "https://example.org/draft-07/schema",
+                "$dynamicRef",
+            ),
+        ] {
+            let message = dropped(root, inner, key).unwrap_err().to_string();
+            assert!(
+                message.starts_with(&format!("{key} \"#x\" has no fixed target")),
+                "{message}"
+            );
+        }
+
+        // A target below an ignored root `$ref`, which only `inline` checks,
+        // in its own dialect.
+        let pointed = |root: &str, target: Value| {
+            sanitize(
+                &json!({"$schema": root, "$ref": "#/definitions/Name", "definitions": {"Name": target}}),
+            )
+        };
+        assert_eq!(
+            pointed(draft_07, json!({"type": "string", "$dynamicRef": "#x"})).unwrap(),
+            json!({"type": "string"})
+        );
+        for (root, target) in [
+            (
+                draft_07,
+                json!({"$schema": draft_2020, "type": "string", "$dynamicRef": "#x"}),
+            ),
+            (
+                "https://example.org/draft-07/schema",
+                json!({"type": "string", "$dynamicRef": "#x"}),
+            ),
+        ] {
+            let message = pointed(root, target).unwrap_err().to_string();
+            assert!(
+                message.starts_with("$dynamicRef \"#x\" has no fixed target"),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_dynamic_keywords_beside_refs_in_unrecognized_dialects() {
+        let schema = |dialect: &str| {
+            json!({
+                "$schema": dialect,
+                "type": "object",
+                "definitions": {"Mode": {"type": "string", "enum": ["fast", "slow"]}},
+                "properties": {"mode": {"$ref": "#/definitions/Mode", "$dynamicRef": "#unused"}}
+            })
+        };
+        let message = sanitize(&schema("https://example.org/draft-07/schema"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.starts_with("$dynamicRef \"#unused\" has no fixed target"),
+            "{message}"
+        );
+        assert_eq!(
+            sanitize(&schema("http://json-schema.org/draft-07/schema#")).unwrap(),
+            json!({"type": "object", "properties": {"mode": {"type": "string", "enum": ["fast", "slow"]}}})
+        );
+    }
+
     #[test_case::test_case("http://json-schema.org/draft-04/schema#", "id", true ; "draft-04 id")]
     #[test_case::test_case("http://json-schema.org/draft-04/schema#", "$id", false ; "draft-04 dollar id")]
     #[test_case::test_case("http://json-schema.org/draft-06/schema#", "$id", true ; "draft-06 dollar id")]
+    #[test_case::test_case("http://json-schema.org/draft-06/schema#", "id", false ; "draft-06 id")]
     #[test_case::test_case("http://json-schema.org/draft-07/schema#", "$id", true ; "draft-07 dollar id")]
     #[test_case::test_case("http://json-schema.org/draft-07/schema#", "id", false ; "draft-07 id")]
     #[test_case::test_case("https://json-schema.org/draft/2020-12/schema", "$id", true ; "2020-12 dollar id")]
@@ -1168,7 +1363,8 @@ mod tests {
             "properties": {"inner": holder},
             "definitions": {"Mode": mode}
         });
-        // A root pointer below the id, which only `context_at` sees.
+        // A root pointer below the id, which only `context_at` sees for legacy
+        // `$ref` dialects.
         let pointed = json!({
             "$schema": dialect,
             "$ref": "#/definitions/Outer/properties/mode",

@@ -1838,6 +1838,19 @@ mod tests {
                 "required": ["inner"]
             }) ; "draft-04 ignores a nested dollar id"
         )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "type": "object",
+                "properties": {"name": {"type": "string", "$dynamicRef": "#unused"}},
+                "required": ["name"]
+            }),
+            json!({
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"]
+            }) ; "draft-07 drops an unknown dynamic ref"
+        )]
         #[tokio::test]
         async fn gemini_tool_schemas_keep_their_parameters(schema: Value, expected: Value) {
             let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
@@ -1898,6 +1911,15 @@ mod tests {
                 "properties": {"x-ui": {"$dynamicRef": "#widget"}}
             }),
             "$dynamicRef \"#widget\" has no fixed target, which Gemini tool schemas can't express" ; "property named like metadata"
+        )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "https://example.org/draft-07/schema",
+                "type": "object",
+                "definitions": {"Mode": {"type": "string", "enum": ["fast", "slow"]}},
+                "properties": {"mode": {"$ref": "#/definitions/Mode", "$dynamicRef": "#unused"}}
+            }),
+            "$dynamicRef \"#unused\" has no fixed target, which Gemini tool schemas can't express" ; "dynamic ref in an unrecognized dialect"
         )]
         #[tokio::test]
         async fn gemini_tool_schema_that_cannot_be_inlined_fails_before_sending(
