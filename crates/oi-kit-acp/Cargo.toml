@@ -22,6 +22,7 @@ chrono = { workspace = true, features = ["now"] }
 futures.workspace = true
 oi-kit-agent = { version = "0.1.0-alpha.17", path = "../oi-kit-agent", default-features = false }
 oi-kit-provider-types = { version = "0.1.0-alpha.17", path = "../oi-kit-provider-types", default-features = false }
+process-wrap = { version = "10", default-features = false, features = ["kill-on-drop", "tokio1"] }
 rmcp.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "sync", "rt", "io-util", "time", "process"] }
@@ -33,3 +34,7 @@ uuid.workspace = true
 [[test]]
 name = "agent"
 required-features = ["test-support"]
+
+[target."cfg(windows)".dependencies]
+process-wrap = { version = "10", default-features = false, features = ["creation-flags", "job-object"] }
+windows = { version = "0.62", default-features = false, features = ["Win32_System_Threading"] }
