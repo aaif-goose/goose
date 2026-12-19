@@ -142,7 +142,16 @@ inspector that records/detects without changing the decision.
 | MCP prompts (`prompt` slash command) | `crates/goose/src/agents/state_machine/ops_mcp_prompts.rs::McpPromptOperation::run_prompt` (fetches server content via `get_prompt`, converts each `PromptMessage` with `Message::from`, adds it agent-visible in alternating User/Assistant roles) | User-role prompt text read by `adversary` (when enabled) and by `security` only as context when a `shell` tool call is pending and enabled; Assistant-role text read by none; not a `ToolResponse` and not `server_info.instructions` | `security`: `RequireApproval` on a malicious finding (no `InspectionResult` on a safe call); `adversary`: `Deny`/`Allow` (only for tools in its configured list, default `shell`); both act on the *tool call*; otherwise none |
 | Local files (read via `developer` shell / read tools) | same as tool results (file bytes arrive as a tool result) | passed in `messages`, not analyzed (see §3.1) | none |
 | Skills and recipes (instruction text) | Skills discovered by `crates/goose/src/skills/mod.rs::discover_skills` (reads `SKILL.md`) and listed as name+description prompt parts by `crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::prompt_parts`; full skill content is also loaded on demand by the `load_skill` tool — `crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::run` → `SkillOperation::load_skill` → `crates/oi-kit-agent/src/skills/mod.rs::loaded_skill_context` — and returned as a `ToolResponse` via `Message::add_tool_response_with_metadata` (`crates/oi-kit-agent/src/skills/operation.rs::SkillOperation::run`). A skill invoked as a slash command is injected as user-role text by `crates/oi-kit-agent/src/skills/operation.rs::run_skill_command` → `Message::user().with_text(loaded_skill_context(...))`. Recipes rendered as prompt parts by `crates/goose/src/agents/state_machine/ops_recipe.rs::RecipeOperation::prompt_parts` (returns `session.recipe.instructions`), built from the template by `crates/goose/src/recipe/build_recipe/mod.rs::build_recipe_from_template` (attached at `crates/goose/src/session/session_manager.rs::Session.recipe`); a recipe invoked as a slash command is injected as user-role text by `crates/goose/src/agents/state_machine/ops_recipe.rs::RecipeOperation::run_recipe` → `Message::user().with_text(prompt)` (prompt assembled by `crates/goose/src/slash_commands/recipe_slash_command.rs::build_recipe`) | skill name/description and recipe instructions enter as prompt/instruction parts (**no** tool inspector reads them — they are in the system prompt); full skill content via `load_skill` enters as a `ToolResponse`, passed in `messages` and not analyzed (see §3.1); skill/recipe content injected as user-role `MessageContent::Text` is read by `adversary` (extracts user-role text, see §3.1) and by `security` only as context when a `shell` tool call is pending (and `security` is enabled) | `security`: `RequireApproval` on a malicious finding (no `InspectionResult` on a safe call); `adversary`: `Deny`/`Allow` (only for tools in its configured list, default `shell`); both act on the *tool call*, never on the injected text; otherwise none |
+| Turn context (MOIM/TOM) | `crates/goose/src/agents/platform_extensions/tom.rs::TomClient::get_moim` reads `GOOSE_MOIM_MESSAGE_TEXT` / `GOOSE_MOIM_MESSAGE_FILE` (env var or file); `crates/goose/src/agents/state_machine/ops_platform_extensions.rs::PlatformExtensionOperation::moim_parts` gathers the parts; `crates/goose/src/agents/state_machine/inference_preparation.rs::GooseInferenceRequestPreparer::prepare` builds an agent-visible User message via `crates/goose/src/agents/moim.rs::turn_context_event` (marked `with_turn_context()`) and adds it to `additional_messages` | none — `security` and `adversary` skip turn-context messages (`extract_user_messages` filters `!m.is_turn_context()`; `extract_original_task` / `extract_recent_user_messages` filter `!m.is_turn_context()`), and `audit`/`egress`/`permission`/`repetition` bind `messages` to `_messages`; `tom` is `default_enabled: true` | none |
+| Project instructions | `crates/goose/src/agents/state_machine/ops_project.rs::ProjectOperation::prompt_parts` reads `crate::sources::read_project(project_id)` and emits `entry.description` / `entry.content`; `crates/goose/src/agents/state_machine/inference_preparation.rs::GooseInferenceRequestPreparer::prepare` passes `input.prompt_parts` to `PromptManager::build_system_prompt` | none — enters the system prompt, which no inspector reads | none |
+| Stop-hook output | `crates/goose/src/agents/state_machine/ops_stop_hook.rs::StopHookOperation::run` turns `HookDecision::Deny { reason, plugin }` into a hidden agent-visible User message (`Message::user().with_text(denial_reason(&plugin, &reason)).with_visibility(false, true)`); the `reason` text comes from the plugin process output, classified by `crates/goose/src/hooks/mod.rs::classify_output` | User-role text: read by `adversary` (when enabled) and by `security` only as context when a `shell` tool call is pending and enabled — the message is not turn-context, so neither skips it | `adversary`: `Deny`/`Allow` (only for tools in its configured list, default `shell`); `security`: `RequireApproval` on a malicious finding (no `InspectionResult` on a safe call); both act on the *tool call*; otherwise none |
 | Email (planned) | planned email MCP tool result | passed in `messages`, not analyzed (planned) | none (planned) |
+
+Channels found in this review: user prompt, tool results (shell/web/MCP), MCP server
+instructions, MCP prompts, local files, skills and recipes (prompt parts, `load_skill`
+`ToolResponse`, and slash-command user text), turn context (MOIM/TOM), project instructions,
+stop-hook output, and the planned email flow. This is the set of channels found in this review,
+not a claim that no others exist.
 
 ### 3.1 Who sees what, per inspector
 
@@ -263,8 +272,13 @@ to call.
 - **D (Denial of service)** — provider outage or rate limits; no inspector mitigates this.
   Maps to **ASI08 Cascading Failures** **(inferred)**.
 - **E (Elevation of privilege)** — a compromised or malicious model produces dangerous tool
-  requests; the only gate is the request-level inspection chain (§4.7). Maps to **ASI10 Rogue
-  Agents** **(inferred)**.
+  requests; the gate is the request-level inspection chain (§4.7) plus policy hooks:
+  `check_pre_tool_hooks` runs `PreToolUse` hooks and can deny a request before execution
+  (`crates/goose/src/agents/state_machine/tool_hooks.rs::check_pre_tool_hooks` →
+  `crates/goose/src/hooks/mod.rs::HookManager::emit_blocking_with_outcome`, which can return
+  `HookDecision::Deny`), and `fire_pre_tool_hooks` turns the denial into a `ToolResponse`
+  (`crates/goose/src/agents/state_machine/tool_hooks.rs::fire_pre_tool_hooks`). Maps to **ASI10
+  Rogue Agents** **(inferred)**.
 
 ### Boundary 3 — goosed ↔ extensions (tool requests and results)
 
@@ -283,8 +297,10 @@ The model's tool request arguments are the primary carrier of untrusted content.
   them: when it finds a destination it emits `InspectionAction::Allow` (non-blocking), and when
   there is no shell/web tool or no destination it emits no result. Maps to the exfiltration leg of
   the lethal trifecta and to **ASI03 Identity and Privilege Abuse** **(inferred)**.
-- **D (Denial of service)** — a tool call can consume unbounded CPU or network with no
-  inspector limiting it **(inferred)**. Maps to **ASI08 Cascading Failures** **(inferred)**.
+- **D (Denial of service)** — no inspector-specific CPU/network budget; tool timeouts apply
+  instead (`crates/goose/src/agents/platform_extensions/developer/shell.rs::resolve_shell_timeout`,
+  `crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION_TIMEOUT`). Maps to **ASI08 Cascading
+  Failures** **(inferred)**.
 - **E (Elevation of privilege)** — tool results (which may contain hostile content) re-enter
   the conversation and the next model call with **no inspector in the loop**
   (`crates/goose/src/agents/state_machine/tool_approval.rs::GooseToolApproval::check` inspects
@@ -312,6 +328,41 @@ these prompts is read by `adversary` (when enabled) and by `security` only when 
 is pending and enabled (see §3.1); Assistant-role text is read by no inspector. A malicious or
 compromised MCP server can therefore inject instructions that steer the model outside the
 inspection chain. Maps to **ASI06 Memory and Context Poisoning** **(inferred)**.
+
+**Turn context (MOIM/TOM, a channel separate from tool results, server instructions and MCP
+prompts):** the `tom` extension (default-enabled) reads `GOOSE_MOIM_MESSAGE_TEXT` and
+`GOOSE_MOIM_MESSAGE_FILE` in `TomClient::get_moim`
+(`crates/goose/src/agents/platform_extensions/tom.rs::TomClient::get_moim`), collected by
+`PlatformExtensionOperation::moim_parts`
+(`crates/goose/src/agents/state_machine/ops_platform_extensions.rs::PlatformExtensionOperation::moim_parts`).
+`GooseInferenceRequestPreparer::prepare` builds an agent-visible User message from these parts via
+`turn_context_event` (marked `with_turn_context()`) and adds it to `additional_messages`
+(`crates/goose/src/agents/state_machine/inference_preparation.rs::GooseInferenceRequestPreparer::prepare`;
+`crates/goose/src/agents/moim.rs::turn_context_event`). No inspector analyzes it: `security` and
+`adversary` skip turn-context messages (`extract_user_messages`,
+`extract_original_task`, `extract_recent_user_messages` filter `!m.is_turn_context()`), and the
+other four inspectors bind `messages` to `_messages`. Hostile env-var or file content therefore
+reaches the model with no default control. Maps to **ASI06 Memory and Context Poisoning**
+**(inferred)**.
+
+**Project instructions (a system-prompt channel):** `ProjectOperation::prompt_parts` reads the
+selected project (`crate::sources::read_project(project_id)`) and emits `entry.description` /
+`entry.content` (`crates/goose/src/agents/state_machine/ops_project.rs::ProjectOperation::prompt_parts`),
+which `GooseInferenceRequestPreparer::prepare` passes to `PromptManager::build_system_prompt`
+(`crates/goose/src/agents/state_machine/inference_preparation.rs::GooseInferenceRequestPreparer::prepare`).
+Like MCP server instructions, this text reaches the model through the system prompt, so no
+inspector reads it. A malicious project file can steer the model outside the inspection chain.
+Maps to **ASI06 Memory and Context Poisoning** **(inferred)**.
+
+**Stop-hook output (a hidden User-message channel):** when a policy hook denies ending the turn,
+`StopHookOperation::run` turns `HookDecision::Deny { reason, plugin }` into a hidden, agent-visible
+User message carrying the plugin's reason
+(`crates/goose/src/agents/state_machine/ops_stop_hook.rs::StopHookOperation::run`; the reason is
+classified from the plugin process output by `crates/goose/src/hooks/mod.rs::classify_output`). The
+message is not turn-context, so its User-role text is read by `adversary` (when enabled) and by
+`security` only when a `shell` tool call is pending and enabled (§3.1); no inspector otherwise. A
+compromised plugin can inject text that steers the model. Maps to **ASI06 Memory and Context
+Poisoning** **(inferred)**.
 
 ### Boundary 4 — extensions ↔ local filesystem / shell
 
@@ -568,8 +619,11 @@ existing DT id are labelled "proposed DT".
 | 11 | Skills/recipes and MCP extension content are trusted; their prompt/instruction parts and `load_skill` tool results are not analyzed by any inspector (slash-command skill/recipe injection is read as user-role text by `adversary`, and by `security` only when a `shell` tool call is pending — both disabled by default) | Medium | proposed DT |
 | 12 | The full conversation (prompts and tool results) is persisted unencrypted to `sessions.db` at rest; any same-user process or the agent's own shell can read or modify it (§4.8) | High | proposed DT |
 | 13 | MCP server instructions (`server_info.instructions`) are injected into the system prompt by `GooseExtensions::prompt_parts` → `extension_prompt_parts` with no inspector analysis; a malicious or compromised extension can steer the model outside the inspection chain (§4 boundary 3) | Medium | proposed DT |
-| 14 | Even when enabled, `security` analyzes only `shell` tool calls; non-`shell` tools and skill/recipe text are never analyzed by `security` (`crates/goose/src/security/scanner.rs::PromptInjectionScanner::analyze_tool_call_with_context` returns early for non-`shell` tools) | Medium | proposed DT |
+| 14 | Even when enabled, `security` analyzes only `shell` tool calls. Prompt/instruction parts (skill names/descriptions, recipe instructions, MCP server instructions) and `ToolResponse`s are never analyzed by `security`; User-role text — including slash skill/recipe text — is analyzed only as context of a pending `shell` call when detection and the classifier are enabled (`crates/goose/src/security/scanner.rs::PromptInjectionScanner::analyze_tool_call_with_context` → `scan_conversation` → `extract_user_messages`) | Medium | proposed DT |
 | 15 | MCP prompts (`prompt` slash command) inject MCP-server content into the conversation as agent-visible User/Assistant text, neither a `ToolResponse` nor server instructions (`crates/goose/src/agents/state_machine/ops_mcp_prompts.rs::McpPromptOperation::run_prompt`); the User-role text is read only by `adversary` (when enabled) and `security` (when enabled and a `shell` call is pending), so a malicious MCP server can steer the model with no default control | Medium | proposed DT |
+| 16 | MOIM/TOM turn context is injected agent-visible with no inspector analysis: `security` and `adversary` skip turn-context messages and the other inspectors ignore `messages`; `tom` is `default_enabled: true`, so env-var/file content reaches the model by default (`crates/goose/src/agents/platform_extensions/tom.rs::TomClient::get_moim`; `crates/goose/src/agents/moim.rs::turn_context_event`) | Medium | proposed DT |
+| 17 | Project instructions (`entry.description`/`entry.content`) are inserted into the system prompt by `ProjectOperation::prompt_parts` with no inspector analysis; a malicious project file can steer the model outside the inspection chain | Medium | proposed DT |
+| 18 | A stop-hook plugin's denial reason is injected as a hidden User message (`StopHookOperation::run`); it is read only by `adversary` (when enabled) and `security` (when enabled and a `shell` call is pending), so a compromised plugin can steer the model with no default control | Medium | proposed DT |
 
 ---
 

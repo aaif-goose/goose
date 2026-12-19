@@ -120,3 +120,16 @@ Edit only `docs/threat-model.md`. Verify each fix in the code and fix every othe
 - [x] 14.3 `adversary.md` path: `AdversaryInspector::get_config` uses `Paths::config_dir().join("adversary.md")`; write `<config_dir>/adversary.md` (e.g. `~/.config/goose/` on macOS/Linux, inferred) instead of a literal universal path.
 - [x] 14.4 Self-check 3.1 per task 12.4 rules; additionally list in one line every untrusted-content channel you found in `crates/goose/src/agents/state_machine/ops_*.rs` and confirm each is in §3.
   - Channels found in `ops_*.rs`: tool results + MCP server instructions (`ops_toolcalling.rs`), subagent output → tool result (`ops_subagent.rs`), recipes (`ops_recipe.rs`), skills source (`ops_skills.rs`), MCP prompts (`ops_mcp_prompts.rs`), extension prompt parts (`ops_platform_extensions.rs`); model output (`ops_llm.rs`) is the provider trust boundary (§4 boundary 2), not a §3 input row — all external untrusted inputs are in §3.
+
+## 15. Fix round 12 (Kimi round 15)
+
+Edit only `docs/threat-model.md`. Verify each fact in the code and fix every other place in the doc with the same claim.
+
+- [x] 15.1 Add three missing untrusted channels to §3, §4 and §7 ("proposed DT" where unprotected):
+  (a) MOIM/TOM: `agents/platform_extensions/tom.rs::TomClient::get_moim` reads `GOOSE_MOIM_MESSAGE_TEXT`/`GOOSE_MOIM_MESSAGE_FILE`; `ops_platform_extensions.rs::PlatformExtensionOperation::moim_parts`; `agents/moim.rs::turn_context_event` makes an agent-visible User message `with_turn_context()`; `inference_preparation.rs::prepare` adds it to `additional_messages`. `security` and `adversary` exclude turn-context; other inspectors ignore `messages`. `tom` is `default_enabled: true`.
+  (b) Project instructions: `ops_project.rs::ProjectOperation::prompt_parts` inserts `entry.description`/`entry.content` into the system prompt via `inference_preparation.rs::prepare`; no inspector receives it.
+  (c) Stop-hook output: `ops_stop_hook.rs::StopHookOperation::run` turns `HookDecision::Deny { reason, plugin }` into a hidden User message; the reason comes from the plugin process (`hooks/mod.rs::classify_output`). Map it as User text (adversary when enabled; security under its documented conditions).
+- [x] 15.2 Risk 14 is false as written ("skill/recipe text never analyzed by security"). Correct: prompt/instruction parts and ToolResponses are never analyzed; User-role text (including slash skill/recipe text) is analyzed only as context of a pending `shell` call when detection and the classifier are enabled (`analyze_tool_call_with_context` → `scan_conversation` → `extract_user_messages`).
+- [x] 15.3 §4 boundary 2-E: the inspector chain is not the only gate. Add policy hooks: `state_machine/tool_hooks.rs::check_pre_tool_hooks` runs `PreToolUse`; `hooks/mod.rs::HookManager::emit_blocking_with_outcome` can return `HookDecision::Deny`; `fire_pre_tool_hooks` turns it into a ToolResponse.
+- [x] 15.4 §4 boundary 3-D: replace "unbounded CPU or network" with "no inspector-specific CPU/network budget; tool timeouts apply" (`shell.rs::resolve_shell_timeout`, `config/extensions.rs::DEFAULT_EXTENSION_TIMEOUT`).
+- [x] 15.5 Self-check per 12.4; for 14.4-style claims, never write "all channels are covered"; write "channels found in this review" instead.

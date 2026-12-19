@@ -5,26 +5,36 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | Citation | Result |
 |---|---|
 | `crates/goose-mcp/src/lib.rs::BUILTIN_EXTENSIONS` | OK |
+| `crates/goose/src/agents/moim.rs::turn_context_event` | OK |
 | `crates/goose/src/agents/platform_extensions/developer/mod.rs::DeveloperClient::get_tools` | OK |
 | `crates/goose/src/agents/platform_extensions/developer/shell.rs::build_shell_command` | OK |
+| `crates/goose/src/agents/platform_extensions/developer/shell.rs::resolve_shell_timeout` | OK |
 | `crates/goose/src/agents/platform_extensions/developer/shell.rs::run_command` | OK |
 | `crates/goose/src/agents/platform_extensions/developer/shell.rs::unix_shell` | OK |
 | `crates/goose/src/agents/platform_extensions/developer/shell.rs::unix_shell_command_args` | OK |
 | `crates/goose/src/agents/platform_extensions/developer/shell_process.rs::ShellProcess::spawn` | OK |
 | `crates/goose/src/agents/platform_extensions/mod.rs::PLATFORM_EXTENSIONS` | OK |
+| `crates/goose/src/agents/platform_extensions/tom.rs::TomClient::get_moim` | OK |
 | `crates/goose/src/agents/reply_parts.rs::stream_response_from_provider` | OK |
 | `crates/goose/src/agents/services.rs::StateMachineServices::create_tool_inspection_manager` | OK |
 | `crates/goose/src/agents/services.rs::StateMachineServices::start_reply` | OK |
+| `crates/goose/src/agents/state_machine/inference_preparation.rs::GooseInferenceRequestPreparer::prepare` | OK |
 | `crates/goose/src/agents/state_machine/ops_llm.rs::GooseInferenceProvider::stream` | OK |
 | `crates/goose/src/agents/state_machine/ops_mcp_prompts.rs::McpPromptOperation::run_prompt` | OK |
+| `crates/goose/src/agents/state_machine/ops_platform_extensions.rs::PlatformExtensionOperation::moim_parts` | OK |
+| `crates/goose/src/agents/state_machine/ops_project.rs::ProjectOperation::prompt_parts` | OK |
 | `crates/goose/src/agents/state_machine/ops_recipe.rs::RecipeOperation::prompt_parts` | OK |
 | `crates/goose/src/agents/state_machine/ops_recipe.rs::RecipeOperation::run_recipe` | OK |
+| `crates/goose/src/agents/state_machine/ops_stop_hook.rs::StopHookOperation::run` | OK |
 | `crates/goose/src/agents/state_machine/ops_toolcalling.rs::GooseExtensions::prompt_parts` | OK |
 | `crates/goose/src/agents/state_machine/ops_toolcalling.rs::ToolDeferralOperation::run` | OK |
 | `crates/goose/src/agents/state_machine/ops_toolcalling.rs::extension_prompt_parts` | OK |
 | `crates/goose/src/agents/state_machine/tool_approval.rs::GooseToolApproval::check` | OK |
+| `crates/goose/src/agents/state_machine/tool_hooks.rs::check_pre_tool_hooks` | OK |
+| `crates/goose/src/agents/state_machine/tool_hooks.rs::fire_pre_tool_hooks` | OK |
 | `crates/goose/src/config/base.rs::Config::load` | OK |
 | `crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION` | OK |
+| `crates/goose/src/config/extensions.rs::DEFAULT_EXTENSION_TIMEOUT` | OK |
 | `crates/goose/src/config/extensions.rs::get_enabled_extensions` | OK |
 | `crates/goose/src/config/extensions.rs::get_enabled_extensions_with_config` | OK |
 | `crates/goose/src/config/extensions.rs::get_extensions_map_with_config` | OK |
@@ -33,6 +43,8 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | `crates/goose/src/config/migrations.rs::run_read_migrations` | OK |
 | `crates/goose/src/config/paths.rs::Paths::config_dir` | OK |
 | `crates/goose/src/config/paths.rs::Paths::data_dir` | OK |
+| `crates/goose/src/hooks/mod.rs::HookManager::emit_blocking_with_outcome` | OK |
+| `crates/goose/src/hooks/mod.rs::classify_output` | OK |
 | `crates/goose/src/permission/permission_inspector.rs::PermissionInspector::inspect` | OK |
 | `crates/goose/src/permission/permission_inspector.rs::PermissionInspector::process_inspection_results` | OK |
 | `crates/goose/src/recipe/build_recipe/mod.rs::build_recipe_from_template` | OK |
@@ -80,4 +92,4 @@ Commit base: e2a433cf6. Each `file::symbol` cited in docs/threat-model.md: file 
 | `crates/oi-kit-provider-types/src/conversation/message.rs::Message::add_tool_response_with_metadata` | OK |
 | `crates/oi-kit-provider-types/src/conversation/message.rs::Message::with_tool_response` | OK |
 
-Total: 75, failing: 0
+Total: 87, failing: 0
