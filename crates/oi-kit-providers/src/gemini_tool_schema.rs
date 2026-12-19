@@ -15,6 +15,8 @@
 //! siblings or a type list and an `anyOf` that conflict) is an error naming the
 //! tool, so the request fails before it is sent.
 
+use std::collections::HashSet;
+
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Map, Value};
 
@@ -416,7 +418,7 @@ fn exclude_null(schema: &mut Map<String, Value>) {
 /// `$ref`'s sibling keywords (`siblings`). `properties` merge recursively,
 /// `required` is unioned, enums intersect, bounds keep the stricter value,
 /// `number` beside `integer` narrows to `integer`, `anyOf` lists that hold the
-/// same branches in another order agree (keeping `base`'s order) and an open
+/// same distinct branches in any order agree (keeping `base`'s list) and an open
 /// `{}` gives way. `null` stays allowed only when both sides allow it, so a type that leaves
 /// it out wins, while a side with no type (`{}`, or only a description) keeps
 /// the other's. Other annotations keep `base`'s value, or take the sibling's.
@@ -512,17 +514,16 @@ fn merge_schemas(
     Ok(())
 }
 
-/// Whether two `anyOf` lists hold the same branches in any order: every branch
-/// of either list appears as often in one as in the other, so `[A, A]` and
-/// `[A, B]` differ. Branches compare as whole cleaned schemas, so ones of the
-/// same type with different `items`, `enum` or `nullable` differ too.
+/// Whether two `anyOf` lists allow the same values: an `anyOf` needs only one
+/// branch to match, so order and repeats don't matter and the lists agree when
+/// they hold the same set of distinct branches. `[A, A, B]` and `[B, A]` agree,
+/// while `[A, A]` and `[A, B]` don't. Branches compare as whole cleaned
+/// schemas, so ones of the same type with different `items`, `enum` or
+/// `nullable` differ.
 fn same_branches(options: &[Value], more: &[Value]) -> bool {
-    let count = |list: &[Value], branch: &Value| list.iter().filter(|b| *b == branch).count();
-    options.len() == more.len()
-        && options
-            .iter()
-            .chain(more)
-            .all(|branch| count(options, branch) == count(more, branch))
+    let left: HashSet<&Value> = options.iter().collect();
+    let right: HashSet<&Value> = more.iter().collect();
+    left == right
 }
 
 fn conflict(key: &str, siblings: bool) -> anyhow::Error {
@@ -2114,6 +2115,31 @@ mod tests {
         json!({"anyOf": [{"type": "string"}, {"type": "string"}, {"type": "integer"}]}) ; "same duplicates in another order"
     )]
     #[test_case::test_case(
+        json!({"allOf": [
+            {"anyOf": [{"type": "string"}, {"type": "string"}, {"type": "integer"}]},
+            {"anyOf": [{"type": "integer"}, {"type": "integer"}, {"type": "string"}]}
+        ]}),
+        json!({"anyOf": [{"type": "string"}, {"type": "string"}, {"type": "integer"}]}) ; "same branches with different counts"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [
+            {"anyOf": [{"type": "string"}, {"type": "string"}, {"type": "integer"}]},
+            {"anyOf": [{"type": "integer"}, {"type": "string"}]}
+        ]}),
+        json!({"anyOf": [{"type": "string"}, {"type": "string"}, {"type": "integer"}]}) ; "longer list first"
+    )]
+    #[test_case::test_case(
+        json!({"allOf": [
+            {"anyOf": [{"type": "integer"}, {"type": "string"}]},
+            {"anyOf": [{"type": "string"}, {"type": "string"}, {"type": "integer"}]}
+        ]}),
+        json!({"anyOf": [{"type": "integer"}, {"type": "string"}]}) ; "shorter list first"
+    )]
+    #[test_case::test_case(
+        json!({"$ref": "#/$defs/Id", "anyOf": [{"type": "integer"}, {"type": "string"}], "$defs": {"Id": {"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "string"}]}}}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "string"}]}) ; "ref target with a repeated branch beside a shorter sibling"
+    )]
+    #[test_case::test_case(
         json!({"$ref": "#/$defs/Id", "type": ["integer", "string"], "$defs": {"Id": {"type": ["string", "integer", "null"]}}}),
         json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}) ; "nullable ref target beside a reordered sibling"
     )]
@@ -2238,13 +2264,6 @@ mod tests {
             {"anyOf": [{"type": "string"}, {"type": "string"}]}
         ]}),
         "allOf entries conflict on \"anyOf\"" ; "distinct branches before duplicate ones"
-    )]
-    #[test_case::test_case(
-        json!({"allOf": [
-            {"anyOf": [{"type": "string"}, {"type": "string"}, {"type": "integer"}]},
-            {"anyOf": [{"type": "integer"}, {"type": "integer"}, {"type": "string"}]}
-        ]}),
-        "allOf entries conflict on \"anyOf\"" ; "same branches with different counts"
     )]
     #[test_case::test_case(
         json!({"allOf": [
