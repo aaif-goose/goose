@@ -377,11 +377,15 @@ fn percent_decode(text: &str) -> Option<String> {
 }
 
 fn add_required(required: &mut Vec<Value>, more: Vec<Value>) {
-    for name in more {
-        if !required.contains(&name) {
-            required.push(name);
-        }
-    }
+    let keep: Vec<bool> = {
+        let mut seen: HashSet<&Value> = required.iter().collect();
+        more.iter().map(|name| seen.insert(name)).collect()
+    };
+    required.extend(
+        more.into_iter()
+            .zip(keep)
+            .filter_map(|(name, keep)| keep.then_some(name)),
+    );
 }
 
 fn is_open(schema: &Value) -> bool {
@@ -493,7 +497,8 @@ fn merge_schemas(
                 merge_schemas(current, more, siblings)?;
             }
             ("enum", Value::Array(values), Value::Array(more)) => {
-                values.retain(|value| more.contains(value));
+                let allowed: HashSet<&Value> = more.iter().collect();
+                values.retain(|value| allowed.contains(value));
                 if values.is_empty() {
                     return Err(conflict("enum", siblings));
                 }
@@ -2352,6 +2357,30 @@ mod tests {
         assert_eq!(
             sanitize(&schema).unwrap(),
             json!({"type": "string", "enum": ["a", "c"]})
+        );
+    }
+
+    #[test]
+    fn merges_all_of_required_in_first_seen_order() {
+        let schema = json!({"allOf": [
+            {"type": "object", "required": ["b", "a"]},
+            {"required": ["a", "c", "c", "b", "d"]}
+        ]});
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({"type": "object", "required": ["b", "a", "c", "d"]})
+        );
+    }
+
+    #[test]
+    fn intersects_reordered_enums_keeping_order_and_repeats() {
+        let schema = json!({"allOf": [
+            {"type": "string", "enum": ["b", "a", "b", "d", "c", "a"]},
+            {"enum": ["e", "a", "c", "b", "c"]}
+        ]});
+        assert_eq!(
+            sanitize(&schema).unwrap(),
+            json!({"type": "string", "enum": ["b", "a", "b", "c", "a"]})
         );
     }
 
