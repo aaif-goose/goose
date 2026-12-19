@@ -506,7 +506,10 @@ pub fn validate_recipe_template_from_content(
     recipe_content: &str,
     recipe_dir: Option<String>,
 ) -> Result<Recipe> {
-    Ok(validate_recipe_template(recipe_content, recipe_dir)?.into_recipe())
+    let validated = validate_recipe_template(recipe_content, recipe_dir)?;
+    let recipe = validated.into_recipe();
+    validate_prompt_or_instructions(&recipe)?;
+    Ok(recipe)
 }
 
 pub(crate) fn validate_recipe_template(
