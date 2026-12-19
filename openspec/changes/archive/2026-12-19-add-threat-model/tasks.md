@@ -15,8 +15,8 @@ Doc-only change: touch only `docs/threat-model.md`. Do not edit any code, config
 ## 3. Verification
 
 - [x] 3.1 Self-check against every scenario in `specs/threat-model/spec.md`; `git diff --stat platform` shows only `docs/threat-model.md` and `openspec/changes/add-threat-model/`.
-- [ ] 3.2 Evaluator (different model) checks ≥10 citations against the code and every spec scenario; result in `evaluation.md`.
-- [ ] 3.3 Architect approves v1 (changelog entry).
+- [x] 3.2 Evaluator (different model) checks ≥10 citations against the code and every spec scenario; result in `evaluation.md`.
+- [x] 3.3 Architect approves v1 (changelog entry).
 
 ## 4. Fix round 1 (orchestrator review)
 

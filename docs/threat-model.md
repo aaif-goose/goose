@@ -3,7 +3,7 @@
 - **Version:** 1
 - **Date:** 2026-12-19
 - **Describes branch:** `platform` at commit `e2a433cf6fefc250d94aacbe3fd94569f99bc6e7`
-- **Status:** drafted (group 2); awaiting evaluator check (task 3.2) and architect approval (task 3.3)
+- **Status:** approved by the architect on 2026-12-19 (evaluator PASS: 26/26 sampled citations, no high or medium defects)
 
 This document is the source-backed threat model of the fork. It lists where untrusted
 content enters goose, which inspector in `StateMachineServices::create_tool_inspection_manager`
@@ -637,4 +637,8 @@ extension) changes, the affected section must be updated and cited against the n
 
 | Version | Date | Change | Status |
 |---|---|---|---|
-| 1 | 2026-12-19 | Initial threat model for `platform` `e2a433cf6fefc250d94aacbe3fd94569f99bc6e7` | drafted — pending evaluator (3.2) and architect approval (3.3) |
+| 1 | 2026-12-19 | Initial threat model for `platform` `e2a433cf6fefc250d94aacbe3fd94569f99bc6e7` | approved 2026-12-19 |
+
+### Errata for v2
+
+- §4 boundary 5-E: "with no blocking control" is too broad. `egress` does not block, but `permission`, `adversary` and pre-tool hooks can block the call. Should read "no egress-specific blocking control". (Evaluator, 2026-12-19, low severity.)
