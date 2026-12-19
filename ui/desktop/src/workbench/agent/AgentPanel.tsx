@@ -22,7 +22,8 @@ import { useNavigation } from '../../hooks/useNavigation';
 import { ChatState } from '../../types/chatState';
 import type { UserInput } from '../../types/message';
 import type { LiveVoiceController } from '../../liveVoice/useLiveVoice';
-import ChatInput from '../../components/ChatInput';
+import ChatInput, { type ChatInputAttachment } from '../../components/ChatInput';
+import type { SourceChip } from '../../components/workspace/extractMentionedFiles';
 import { ChatInputCard } from '../../components/ChatInputCard';
 import LoadingGoose from '../../components/LoadingGoose';
 import { cn } from '../../utils';
@@ -50,7 +51,10 @@ interface AgentPanelProps {
   onSwapSide: () => void;
   onHidePanel: () => void;
   onOpenDocument?: (filePath: string, options?: { beside?: boolean }) => void;
+  onOpenSourceChip?: (chip: SourceChip, options: { beside: boolean }) => void;
   onOpenFilesMenu?: () => void;
+  appendAttachment?: ChatInputAttachment | null;
+  onAppendAttachmentConsumed?: () => void;
 }
 
 const MAX_FRESH_CHAT_CARDS = 8;
@@ -104,7 +108,10 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
   onSwapSide,
   onHidePanel,
   onOpenDocument,
+  onOpenSourceChip,
   onOpenFilesMenu,
+  appendAttachment,
+  onAppendAttachmentConsumed,
 }) => {
   const { extensionsList } = useConfig();
   const setView = useNavigation();
@@ -455,6 +462,9 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
                 liveVoice={liveVoice}
                 onSessionTitleChange={handleSessionTitleChange}
                 onOpenDocument={onOpenDocument}
+                onOpenSourceChip={onOpenSourceChip}
+                appendAttachment={isVisible ? appendAttachment : null}
+                onAppendAttachmentConsumed={onAppendAttachmentConsumed}
               />
             </div>
           );
@@ -523,6 +533,8 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
                 workingDir={matterFolder}
                 onWorkingDirChange={noopWorkingDirChange}
                 hideDirectoryAndBranch={true}
+                appendAttachment={appendAttachment}
+                onAppendAttachmentConsumed={onAppendAttachmentConsumed}
               />
             </ChatInputCard>
 

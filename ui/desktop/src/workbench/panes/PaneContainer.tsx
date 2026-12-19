@@ -74,6 +74,10 @@ export interface PaneContainerProps {
   renderCustomTab?: (tab: PaneTab, context: CustomTabContext) => ReactNode;
   /** Content on top of each drawn PDF page: the annotation layer (M1-T3). Keep its identity stable. */
   renderPdfPageOverlay?: (tab: PaneTab, page: PdfPageOverlayContext) => ReactNode;
+  /** Called when a PDF page's selectable text layer is ready (M1-T3). Keep its identity stable. */
+  onPdfPageTextReady?: (tab: PaneTab, pageNumber: number, textLayer: HTMLElement) => void;
+  /** Optional controls at the end of a PDF pane toolbar (e.g. Box mode & Annotations toggle). */
+  renderPdfToolbarEnd?: (tab: PaneTab) => ReactNode;
   /** Content on the divider between two panes: the place-link arrows (Milestone 2). */
   dividerSlot?: ReactNode;
   /** The "+" of a tab strip, and the button of the empty state: opens the Files menu (⌘P). */
@@ -109,6 +113,8 @@ interface TabBodyProps {
   revisionKey: string | number | undefined;
   dispatch: Dispatch<PaneAction>;
   renderPdfPageOverlay?: (tab: PaneTab, page: PdfPageOverlayContext) => ReactNode;
+  onPdfPageTextReady?: (tab: PaneTab, pageNumber: number, textLayer: HTMLElement) => void;
+  renderPdfToolbarEnd?: (tab: PaneTab) => ReactNode;
 }
 
 function PdfTabBody({
@@ -121,6 +127,8 @@ function PdfTabBody({
   revisionKey,
   dispatch,
   renderPdfPageOverlay,
+  onPdfPageTextReady,
+  renderPdfToolbarEnd,
 }: TabBodyProps & { path: string }) {
   const tabRef = useRef(tab);
   tabRef.current = tab;
@@ -172,6 +180,15 @@ function PdfTabBody({
     [renderPdfPageOverlay]
   );
 
+  const handlePageTextReady = useMemo(
+    () =>
+      onPdfPageTextReady
+        ? (pageNumber: number, textLayer: HTMLElement) =>
+            onPdfPageTextReady(tabRef.current, pageNumber, textLayer)
+        : undefined,
+    [onPdfPageTextReady]
+  );
+
   if (!fileUrl && !loadBytes) return <CannotShow text="This PDF cannot show here." />;
 
   return (
@@ -186,6 +203,8 @@ function PdfTabBody({
       onPageChange={handlePageChange}
       onOpenFiguresBeside={handleFigures}
       renderPageOverlay={renderPageOverlay}
+      onPageTextReady={handlePageTextReady}
+      toolbarEnd={renderPdfToolbarEnd?.(tab)}
     />
   );
 }
@@ -258,6 +277,8 @@ interface PaneViewProps {
   dispatch: Dispatch<PaneAction>;
   renderCustomTab: PaneContainerProps['renderCustomTab'];
   renderPdfPageOverlay: PaneContainerProps['renderPdfPageOverlay'];
+  onPdfPageTextReady: PaneContainerProps['onPdfPageTextReady'];
+  renderPdfToolbarEnd: PaneContainerProps['renderPdfToolbarEnd'];
   onOpenFilesMenu: (() => void) | undefined;
 }
 
@@ -276,6 +297,8 @@ const PaneView = memo(function PaneView({
   dispatch,
   renderCustomTab,
   renderPdfPageOverlay,
+  onPdfPageTextReady,
+  renderPdfToolbarEnd,
   onOpenFilesMenu,
 }: PaneViewProps) {
   // A tab is mounted when it first comes in front, and then stays mounted while it is open:
@@ -370,6 +393,8 @@ const PaneView = memo(function PaneView({
                   revisionKey={tab.path !== undefined ? revisions?.[tab.path] : undefined}
                   dispatch={dispatch}
                   renderPdfPageOverlay={renderPdfPageOverlay}
+                  onPdfPageTextReady={onPdfPageTextReady}
+                  renderPdfToolbarEnd={renderPdfToolbarEnd}
                 />
               ) : (
                 (renderCustomTab?.(tab, { paneIndex, isActivePane, hidden }) ?? (
@@ -395,6 +420,8 @@ export function PaneContainer({
   revisions,
   renderCustomTab,
   renderPdfPageOverlay,
+  onPdfPageTextReady,
+  renderPdfToolbarEnd,
   dividerSlot,
   onOpenFilesMenu,
   emptyState,
@@ -513,6 +540,8 @@ export function PaneContainer({
             dispatch={dispatch}
             renderCustomTab={renderCustomTab}
             renderPdfPageOverlay={renderPdfPageOverlay}
+            onPdfPageTextReady={onPdfPageTextReady}
+            renderPdfToolbarEnd={renderPdfToolbarEnd}
             onOpenFilesMenu={onOpenFilesMenu}
           />
         );

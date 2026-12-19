@@ -12,7 +12,7 @@ export const PATBEAM_MCP_NAME = 'patbeam-mcp';
 export const PATBEAM_MCP_VERSION = '0.1.0';
 
 export const PATBEAM_MCP_INSTRUCTIONS =
-  'PatBeam local zero-login patent tools: direct-to-office EPO OPS, USPTO ODP, optional DPMAconnectPlus, keyless OpenAlex NPL and arXiv/Semantic Scholar, patent figures, examiner baseline, and local Word (.docx) / PDF reading and generation. Call patent_office_status if unsure which free office API keys are set.';
+  'PatBeam local zero-login patent tools: direct-to-office EPO OPS, USPTO ODP, optional DPMAconnectPlus, keyless OpenAlex NPL and arXiv/Semantic Scholar, patent figures, examiner baseline, local Word (.docx) / PDF reading and generation, verified PDF passage citation links (find_passage), and workbench annotation reading (read_annotation). Call patent_office_status if unsure which free office API keys are set.';
 
 export interface PatBeamMcpInstance {
   readonly server: Server;
@@ -72,3 +72,27 @@ export function createPatBeamMcpServer(options: PatBeamHostOptions = {}): PatBea
 
   return { server, tools };
 }
+
+export {
+  buildPatbeamOpenLink,
+  parsePatbeamOpenLink,
+  normalizeSafeRelativePath,
+  isSafeRelativePath,
+  validateAnnotationId,
+  isSafeAnnotationId,
+  resolveConfinedPath,
+  resolveConfinedExistingFile,
+  type PatbeamOpenLinkParams,
+} from './passage-links.js';
+export {
+  findPassageInPdf,
+  readAnnotationWithContext,
+  AnnotationFileSchema,
+  AnnotationAnchorSchema,
+  AnnotationThreadEntrySchema,
+  AnnotationReadError,
+  PdfTextLruCache,
+  type FindPassageResult,
+  type ReadAnnotationResult,
+  type AnnotationFile,
+} from './pdf-passages.js';

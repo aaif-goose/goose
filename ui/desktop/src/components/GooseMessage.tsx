@@ -1,8 +1,12 @@
-import { memo, useMemo, useRef } from 'react';
+import { memo, useCallback, useMemo, useRef, type MouseEvent } from 'react';
 import { AlertTriangle, ExternalLink, FileSpreadsheet, FileText } from 'lucide-react';
 import ImagePreview from './ImagePreview';
 import type { WorkspaceDocumentSummary } from '../utils/workspaceDocuments';
-import { extractMentionedWorkspaceDocuments } from './workspace/extractMentionedFiles';
+import {
+  extractMentionedWorkspaceDocuments,
+  extractSourceChips,
+  type SourceChip,
+} from './workspace/extractMentionedFiles';
 import { formatMessageTimestamp } from '../utils/timeUtils';
 import MarkdownContent from './MarkdownContent';
 import ThinkingContent from './ThinkingContent';
@@ -40,6 +44,18 @@ const OUTPUT_TOKEN_LIMIT_NOTICES: Record<OutputTokenLimitKind, string> = {
 const MAX_STREAMING_MARKDOWN_LENGTH = 16_000;
 const LARGE_STREAMING_RENDER_COOLDOWN_MS = 250;
 
+function formatSourceChipTooltip(chip: SourceChip): string {
+  const location = [chip.doc, chip.page !== undefined ? `p. ${chip.page}` : undefined]
+    .filter(Boolean)
+    .join(', ');
+  const excerpt = chip.quote
+    ? chip.quote.length > 140
+      ? `“${chip.quote.slice(0, 139).trimEnd()}…”`
+      : `“${chip.quote}”`
+    : undefined;
+  return [location, excerpt, 'Option-click to open beside'].filter(Boolean).join('\n');
+}
+
 interface GooseMessageProps {
   sessionId: string;
   message: Message;
@@ -56,6 +72,7 @@ interface GooseMessageProps {
   workspaceFiles?: readonly WorkspaceDocumentSummary[];
   workingDir?: string;
   onOpenDocument?: (filePath: string) => void;
+  onOpenSourceChip?: (chip: SourceChip, options: { beside: boolean }) => void;
 }
 
 function GooseMessage({
@@ -71,6 +88,7 @@ function GooseMessage({
   workspaceFiles,
   workingDir,
   onOpenDocument,
+  onOpenSourceChip,
 }: GooseMessageProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
 
@@ -121,6 +139,41 @@ function GooseMessage({
     return extractMentionedWorkspaceDocuments(message, workspaceFiles, workingDir);
   }, [isStreaming, message, onOpenDocument, workingDir, workspaceFiles]);
 
+  const sourceChips = useMemo(() => {
+    if (!displayText || !onOpenSourceChip) {
+      return [];
+    }
+    return extractSourceChips(displayText);
+  }, [displayText, onOpenSourceChip]);
+
+  const handleMarkdownClickCapture = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      if (!onOpenSourceChip) {
+        return;
+      }
+      const target = event.target instanceof Element ? event.target : null;
+      const anchor = target?.closest('a[href]');
+      const href = anchor?.getAttribute('href');
+      if (!href || !/^patbeam:\/\/open(?:[/?#]|$)/i.test(href)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+
+      const existing = sourceChips.find((chip) => chip.rawUrl === href);
+      const parsed = existing ?? extractSourceChips(href)[0];
+      if (!parsed) {
+        return;
+      }
+      const anchorText = anchor?.textContent?.trim();
+      onOpenSourceChip(
+        !existing && anchorText ? { ...parsed, label: anchorText } : parsed,
+        { beside: event.altKey }
+      );
+    },
+    [onOpenSourceChip, sourceChips]
+  );
+
   return (
     <div className="goose-message flex w-[90%] justify-start min-w-0">
       <div className="flex flex-col w-full min-w-0">
@@ -154,7 +207,12 @@ function GooseMessage({
         {(displayText.trim() || imagePaths.length > 0) && (
           <div className="flex flex-col group">
             {displayText.trim() && (
-              <div ref={contentRef} className="agent-message-bubble w-full" dir={messageDir}>
+              <div
+                ref={contentRef}
+                className="agent-message-bubble w-full"
+                dir={messageDir}
+                onClickCapture={handleMarkdownClickCapture}
+              >
                 <MarkdownContent content={markdownText} />
               </div>
             )}
@@ -247,6 +305,23 @@ function GooseMessage({
                 )}
               </div>
             </div>
+          </div>
+        )}
+
+        {sourceChips.length > 0 && onOpenSourceChip && (
+          <div className="mt-2.5 flex flex-wrap gap-1.5" data-testid="source-chips">
+            {sourceChips.map((chip, index) => (
+              <button
+                key={`${chip.rawUrl}-${index}`}
+                type="button"
+                onClick={(event) => onOpenSourceChip(chip, { beside: event.altKey })}
+                title={formatSourceChipTooltip(chip)}
+                className="inline-flex max-w-[260px] items-center gap-1.5 rounded-full border border-border-secondary bg-background-secondary/70 px-2.5 py-1 text-xs font-medium text-text-primary transition-colors hover:border-border-primary hover:bg-background-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring-primary"
+              >
+                <FileText className="size-3 flex-none text-text-tertiary" aria-hidden="true" />
+                <span className="truncate">{chip.label}</span>
+              </button>
+            ))}
           </div>
         )}
 

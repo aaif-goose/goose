@@ -82,6 +82,8 @@ export interface PdfPaneProps {
   renderPageOverlay?: (page: PdfPageOverlayContext) => ReactNode;
   /** The selectable text of a page is in the DOM. Keep its identity stable. */
   onPageTextReady?: (pageNumber: number, textLayer: HTMLElement) => void;
+  /** Optional controls placed at the end of the PDF toolbar. */
+  toolbarEnd?: ReactNode;
   onDocumentReady?: (pdfDoc: PDFDocumentProxy) => void;
   ref?: Ref<PdfPaneHandle>;
 }
@@ -117,6 +119,7 @@ export function PdfPane({
   onOpenFiguresBeside,
   renderPageOverlay,
   onPageTextReady,
+  toolbarEnd,
   onDocumentReady,
   ref,
 }: PdfPaneProps) {
@@ -467,6 +470,7 @@ export function PdfPane({
           }
           onFigures={wantsFigures ? handleFigures : undefined}
           figuresBusy={figuresBusy}
+          endSlot={toolbarEnd}
         />
       )}
       <div

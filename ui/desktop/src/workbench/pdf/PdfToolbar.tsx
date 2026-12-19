@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { type ReactNode, memo, useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, Images, LoaderCircle, Minus, Plus } from 'lucide-react';
 import { cn } from '../../utils';
 import { pillButtonClass, smallIconButtonClass, toolRowClass } from '../panes/paneStyles';
@@ -15,6 +15,8 @@ interface PdfToolbarProps {
   /** Absent when the pane has no "Figures" action. */
   onFigures?: () => void;
   figuresBusy: boolean;
+  /** Optional controls at the end of the toolbar (for example figure-box mode and annotations). */
+  endSlot?: ReactNode;
 }
 
 function PageField({
@@ -69,6 +71,7 @@ function PdfToolbarInner({
   onZoomOut,
   onFigures,
   figuresBusy,
+  endSlot,
 }: PdfToolbarProps) {
   return (
     <div className={toolRowClass} role="toolbar" aria-label="PDF controls">
@@ -139,25 +142,28 @@ function PdfToolbarInner({
         <Plus className="size-3.5" />
       </button>
 
-      {onFigures && (
-        <>
-          <span className="mx-1 h-4 w-px flex-none bg-border-secondary" aria-hidden="true" />
-          <button
-            type="button"
-            className={cn(pillButtonClass, 'h-6 px-2')}
-            onClick={onFigures}
-            disabled={figuresBusy}
-            title="Open the drawings of this PDF beside it"
-          >
-            {figuresBusy ? (
-              <LoaderCircle className="size-3.5 animate-spin" />
-            ) : (
-              <Images className="size-3.5 text-text-tertiary" />
-            )}
-            <span className="@max-[340px]:hidden">Figures</span>
-          </button>
-        </>
+      {(onFigures || endSlot) && (
+        <span className="mx-1 h-4 w-px flex-none bg-border-secondary" aria-hidden="true" />
       )}
+
+      {onFigures && (
+        <button
+          type="button"
+          className={cn(pillButtonClass, 'h-6 px-2')}
+          onClick={onFigures}
+          disabled={figuresBusy}
+          title="Open the drawings of this PDF beside it"
+        >
+          {figuresBusy ? (
+            <LoaderCircle className="size-3.5 animate-spin" />
+          ) : (
+            <Images className="size-3.5 text-text-tertiary" />
+          )}
+          <span className="@max-[340px]:hidden">Figures</span>
+        </button>
+      )}
+
+      {endSlot}
     </div>
   );
 }

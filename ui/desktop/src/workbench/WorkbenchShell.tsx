@@ -1,13 +1,25 @@
-import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { IpcRendererEvent } from 'electron';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
-import { Files, FolderOpen, PanelLeft, PanelRight } from 'lucide-react';
+import { Files, FolderOpen, MessageSquare, PanelLeft, PanelRight, SquareDashed } from 'lucide-react';
 import type { WorkbenchLayout } from '@patbeam/craft';
 import type { UserInput } from '../types/message';
 import type { LiveVoiceController } from '../liveVoice/useLiveVoice';
+import type { ChatInputAttachment } from '../components/ChatInput';
+import type { SourceChip } from '../components/workspace/extractMentionedFiles';
 import { AppEvents } from '../constants/events';
 import { cn } from '../utils';
 import { useWorkbenchMatter } from './state/useWorkbenchMatter';
+import { useMatterAnnotations } from './state/useMatterAnnotations';
 import { MatterJobSelector } from './top-bar/MatterJobSelector';
 import { ConfirmMatterDialog } from './top-bar/ConfirmMatterDialog';
 import { WorkbenchRail } from './rail/WorkbenchRail';
@@ -16,6 +28,9 @@ import {
   DEFAULT_SPLIT,
   PaneContainer,
   type PaneFileAccess,
+  type PaneTab,
+  activePaneOf,
+  activeTabOf,
   initialPanesState,
   paneActions,
   paneReducer,
@@ -23,6 +38,18 @@ import {
   serializeArrangement,
   tabForFile,
 } from './panes';
+import { pillButtonClass } from './panes/paneStyles';
+import type { PdfPageOverlayContext } from './pdf/PdfPage';
+import {
+  AnnotationDrawer,
+  type AnnotationDraft,
+  type AnnotationRecord,
+  type PdfAnnotationOverlayApi,
+  type PdfFlashRequest,
+  formatAskAgentPrompt,
+  useMissingAnnotationIds,
+  usePdfAnnotationOverlay,
+} from './annotations';
 import { FilesMenu, type FilesMenuFile, useFilesMenuShortcut } from './files';
 
 export interface WorkbenchShellProps {
@@ -86,6 +113,80 @@ function formatFileSize(sizeBytes: number): string {
   if (sizeBytes < 1024 * 1024) return `${Math.round(sizeBytes / 1024)} KB`;
   return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+interface PdfFlashTarget {
+  document: string;
+  tabId?: string;
+  request: PdfFlashRequest;
+}
+
+interface PdfTabAnnotationBridgeProps {
+  tabId: string;
+  document: string;
+  sha256?: string;
+  annotations: readonly AnnotationRecord[];
+  activeAnnotationId: string | null;
+  flash: PdfFlashRequest | null;
+  boxMode: boolean;
+  onBoxModeChange: (on: boolean) => void;
+  onOpenAnnotation: (tabId: string, annotation: AnnotationRecord) => void;
+  onComment: (draft: AnnotationDraft, body: string) => void;
+  onAskAgent: (draft: AnnotationDraft) => void;
+  onRegister: (tabId: string, api: PdfAnnotationOverlayApi | null) => void;
+  onMissingIdsChange: (tabId: string, missingIds: ReadonlySet<string>) => void;
+}
+
+/**
+ * Headless per-PDF-tab bridge owning one `AnnotationOverlayStore` so multiple open PDFs
+ * (including split views of the same PDF) keep independent page/text-layer registries while
+ * giving `PaneContainer` 100%-stable overlay & text-ready callbacks.
+ */
+const PdfTabAnnotationBridge = memo(function PdfTabAnnotationBridge({
+  tabId,
+  document,
+  sha256,
+  annotations,
+  activeAnnotationId,
+  flash,
+  boxMode,
+  onBoxModeChange,
+  onOpenAnnotation,
+  onComment,
+  onAskAgent,
+  onRegister,
+  onMissingIdsChange,
+}: PdfTabAnnotationBridgeProps) {
+  const handleOpenAnnotation = useCallback(
+    (annotation: AnnotationRecord) => onOpenAnnotation(tabId, annotation),
+    [onOpenAnnotation, tabId]
+  );
+
+  const api = usePdfAnnotationOverlay({
+    document,
+    sha256,
+    annotations,
+    activeAnnotationId,
+    flash,
+    boxMode,
+    onBoxModeChange,
+    onOpenAnnotation: handleOpenAnnotation,
+    onComment,
+    onAskAgent,
+  });
+
+  const missingIds = useMissingAnnotationIds(api.store);
+
+  useLayoutEffect(() => {
+    onRegister(tabId, api);
+    return () => onRegister(tabId, null);
+  }, [tabId, api, onRegister]);
+
+  useEffect(() => {
+    onMissingIdsChange(tabId, missingIds);
+  }, [tabId, missingIds, onMissingIdsChange]);
+
+  return null;
+});
 
 /**
  * The calm craft PatBeam Workbench shell (M1-T1).
@@ -151,6 +252,67 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
   const { arrangement, updateArrangement } = workbench;
   const [panesState, dispatchPanes] = useReducer(paneReducer, initialPanesState);
   const [filesMenuOpen, setFilesMenuOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [boxMode, setBoxMode] = useState(false);
+  const [activeAnnotationId, setActiveAnnotationId] = useState<string | null>(null);
+  const [pdfFlash, setPdfFlash] = useState<PdfFlashTarget | null>(null);
+  const [missingIdsByTab, setMissingIdsByTab] = useState<Record<string, ReadonlySet<string>>>({});
+  const [pendingComposerAttachment, setPendingComposerAttachment] =
+    useState<ChatInputAttachment | null>(null);
+
+  const flashSeqRef = useRef(0);
+  const composerAttachmentSeqRef = useRef(0);
+  const pdfOverlayApisRef = useRef(new Map<string, PdfAnnotationOverlayApi>());
+
+  // Reset transient annotation UI state when switching matters
+  useEffect(() => {
+    setDrawerOpen(false);
+    setBoxMode(false);
+    setActiveAnnotationId(null);
+    setPdfFlash(null);
+    setMissingIdsByTab({});
+  }, [workbench.folderPath]);
+
+  const openPdfTabs = useMemo(
+    () =>
+      panesState.panes
+        .flatMap((pane) => pane.tabs)
+        .filter((tab): tab is PaneTab & { path: string } => tab.kind === 'pdf' && Boolean(tab.path)),
+    [panesState.panes]
+  );
+
+  const openPdfPaths = useMemo(() => openPdfTabs.map((tab) => tab.path), [openPdfTabs]);
+
+  const activePdfTab = useMemo(() => {
+    const activePane = activePaneOf(panesState);
+    if (activePane) {
+      const front = activeTabOf(activePane);
+      if (front.kind === 'pdf' && front.path) {
+        return front as PaneTab & { path: string };
+      }
+    }
+    for (const pane of panesState.panes) {
+      const front = activeTabOf(pane);
+      if (front.kind === 'pdf' && front.path) {
+        return front as PaneTab & { path: string };
+      }
+    }
+    return null;
+  }, [panesState]);
+
+  const matterAnnotations = useMatterAnnotations({
+    folderPath: workbench.folderPath,
+    openPdfPaths,
+    fileRevisions: workbench.fileRevisions,
+  });
+  const {
+    annotations,
+    sha256ByPath,
+    createAnnotation: createMatterAnnotation,
+    replyAnnotation: replyMatterAnnotation,
+    resolveAnnotation: resolveMatterAnnotation,
+    reopenAnnotation: reopenMatterAnnotation,
+  } = matterAnnotations;
 
   const currentJobKey =
     workbench.folderPath && workbench.activeJobId
@@ -319,6 +481,297 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
     }
     setFilesMenuOpen((prev) => !prev);
   }, [workbench.matter, workbench.activeJob]);
+
+  const registerPdfOverlayApi = useCallback(
+    (tabId: string, api: PdfAnnotationOverlayApi | null) => {
+      if (api) {
+        pdfOverlayApisRef.current.set(tabId, api);
+      } else {
+        pdfOverlayApisRef.current.delete(tabId);
+        setMissingIdsByTab((prev) => {
+          if (!(tabId in prev)) return prev;
+          const next = { ...prev };
+          delete next[tabId];
+          return next;
+        });
+      }
+    },
+    []
+  );
+
+  const handleMissingIdsChange = useCallback(
+    (tabId: string, missingIds: ReadonlySet<string>) => {
+      setMissingIdsByTab((prev) =>
+        prev[tabId] === missingIds ? prev : { ...prev, [tabId]: missingIds }
+      );
+    },
+    []
+  );
+
+  const renderPdfPageOverlay = useCallback(
+    (tab: PaneTab, page: PdfPageOverlayContext) =>
+      pdfOverlayApisRef.current.get(tab.id)?.renderPageOverlay(page) ?? null,
+    []
+  );
+
+  const handlePdfPageTextReady = useCallback(
+    (tab: PaneTab, pageNumber: number, textLayer: HTMLElement) => {
+      pdfOverlayApisRef.current.get(tab.id)?.onPageTextReady(pageNumber, textLayer);
+    },
+    []
+  );
+
+  const revealAgentPanel = useCallback(() => {
+    const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+    updateArrangement((prev) => {
+      if (isNarrowViewport) {
+        return prev.layout !== 'agent' || prev.agentHidden
+          ? { ...prev, layout: 'agent', agentHidden: false }
+          : prev;
+      }
+      if (prev.agentHidden || prev.layout === 'documents') {
+        return { ...prev, layout: 'both', agentHidden: false };
+      }
+      return prev;
+    });
+  }, [updateArrangement]);
+
+  const sendAnnotationToAgent = useCallback(
+    (annotation: AnnotationRecord, options?: { cropDataUrl?: string; question?: string }) => {
+      const prompt = formatAskAgentPrompt({
+        annotationId: annotation.id,
+        document: annotation.document,
+        page: annotation.anchor.page,
+        kind: annotation.anchor.kind,
+        quote: annotation.anchor.quote,
+        cropDataUrl: options?.cropDataUrl,
+      });
+      revealAgentPanel();
+      setPendingComposerAttachment({
+        id: ++composerAttachmentSeqRef.current,
+        quote: prompt.appendQuote,
+        ...(options?.question ? { text: options.question } : {}),
+        ...(prompt.image ? { imageDataUrl: prompt.image.dataUrl } : {}),
+      });
+    },
+    [revealAgentPanel]
+  );
+
+  const handleOpenAnnotationFromPage = useCallback(
+    (tabId: string, annotation: AnnotationRecord) => {
+      dispatchPanes(paneActions.setActiveTab(tabId));
+      setActiveAnnotationId(annotation.id);
+      setDrawerOpen(true);
+    },
+    []
+  );
+
+  const handleDraftComment = useCallback(
+    (draft: AnnotationDraft, body: string) => {
+      const documentPath = draft.anchor.document;
+      if (!documentPath) return;
+      void createMatterAnnotation({
+        document: documentPath,
+        anchor: draft.anchor,
+        body,
+        jobId: workbench.activeJobId ?? undefined,
+      }).then((created) => {
+        if (created) {
+          setActiveAnnotationId(created.id);
+        }
+      });
+    },
+    [createMatterAnnotation, workbench.activeJobId]
+  );
+
+  const handleDraftAskAgent = useCallback(
+    (draft: AnnotationDraft) => {
+      const documentPath = draft.anchor.document;
+      if (!documentPath) return;
+      void createMatterAnnotation({
+        document: documentPath,
+        anchor: draft.anchor,
+        jobId: workbench.activeJobId ?? undefined,
+      }).then((created) => {
+        if (!created) return;
+        setActiveAnnotationId(created.id);
+        sendAnnotationToAgent(created, { cropDataUrl: draft.cropDataUrl });
+      });
+    },
+    [createMatterAnnotation, workbench.activeJobId, sendAnnotationToAgent]
+  );
+
+  const handleJumpToAnnotation = useCallback(
+    (annotation: AnnotationRecord) => {
+      const requestId = ++flashSeqRef.current;
+      if (activePdfTab && activePdfTab.path === annotation.document) {
+        dispatchPanes(paneActions.jumpToPage(activePdfTab.id, annotation.anchor.page));
+        setPdfFlash({
+          document: annotation.document,
+          tabId: activePdfTab.id,
+          request: { requestId, annotationId: annotation.id },
+        });
+        return;
+      }
+      openMatterFile(annotation.document, { page: annotation.anchor.page });
+      setPdfFlash({
+        document: annotation.document,
+        request: { requestId, annotationId: annotation.id },
+      });
+    },
+    [activePdfTab, openMatterFile]
+  );
+
+  const handleDrawerReply = useCallback(
+    (annotation: AnnotationRecord, body: string) => {
+      void replyMatterAnnotation(annotation.id, body);
+    },
+    [replyMatterAnnotation]
+  );
+
+  const handleDrawerResolve = useCallback(
+    (annotation: AnnotationRecord) => {
+      void resolveMatterAnnotation(annotation.id);
+    },
+    [resolveMatterAnnotation]
+  );
+
+  const handleDrawerReopen = useCallback(
+    (annotation: AnnotationRecord) => {
+      void reopenMatterAnnotation(annotation.id);
+    },
+    [reopenMatterAnnotation]
+  );
+
+  const handleDrawerAskAgent = useCallback(
+    (annotation: AnnotationRecord, question?: string) => {
+      let cropDataUrl: string | undefined;
+      if (annotation.anchor.kind === 'figure') {
+        const activeCrop = activePdfTab
+          ? pdfOverlayApisRef.current.get(activePdfTab.id)?.cropFigure(annotation)
+          : null;
+        if (activeCrop) {
+          cropDataUrl = activeCrop;
+        } else {
+          for (const tab of openPdfTabs) {
+            if (tab.path !== annotation.document) continue;
+            const cropped = pdfOverlayApisRef.current.get(tab.id)?.cropFigure(annotation);
+            if (cropped) {
+              cropDataUrl = cropped;
+              break;
+            }
+          }
+        }
+      }
+      sendAnnotationToAgent(annotation, { cropDataUrl, question });
+    },
+    [activePdfTab, openPdfTabs, sendAnnotationToAgent]
+  );
+
+  const handleOpenSourceChip = useCallback(
+    (chip: SourceChip, options: { beside: boolean }) => {
+      const folder = workbench.folderPath;
+      if (!folder) return;
+      const relativePath = toMatterRelativePath(chip.doc, folder);
+      if (!relativePath) return;
+
+      const linkedAnnotation = chip.anchor
+        ? annotations.find((item) => item.id === chip.anchor)
+        : undefined;
+      const targetPage = chip.page ?? linkedAnnotation?.anchor.page;
+
+      openMatterFile(relativePath, { beside: options.beside, page: targetPage });
+
+      const requestId = ++flashSeqRef.current;
+      if (linkedAnnotation) {
+        setActiveAnnotationId(linkedAnnotation.id);
+        setPdfFlash({
+          document: relativePath,
+          request: { requestId, annotationId: linkedAnnotation.id },
+        });
+      } else if (targetPage !== undefined || chip.quote) {
+        setPdfFlash({
+          document: relativePath,
+          request: {
+            requestId,
+            ...(targetPage !== undefined ? { page: targetPage } : {}),
+            ...(chip.quote ? { quote: chip.quote } : {}),
+          },
+        });
+      }
+    },
+    [workbench.folderPath, annotations, openMatterFile]
+  );
+
+  const openAnnotationCountByDoc = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const annotation of annotations) {
+      if (annotation.state === 'open') {
+        counts[annotation.document] = (counts[annotation.document] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [annotations]);
+
+  const renderPdfToolbarEnd = useCallback(
+    (tab: PaneTab) => {
+      if (!tab.path) return null;
+      const openCount = openAnnotationCountByDoc[tab.path] ?? 0;
+      const isDrawerTarget = drawerOpen && activePdfTab?.id === tab.id;
+      return (
+        <>
+          <button
+            type="button"
+            className={cn(
+              pillButtonClass,
+              'h-6 px-2',
+              boxMode && 'bg-background-tertiary text-text-primary'
+            )}
+            aria-pressed={boxMode}
+            onClick={() => setBoxMode((prev) => !prev)}
+            title="Draw a figure box on the page (or hold Shift and drag)"
+            data-testid="pdf-box-mode-button"
+          >
+            <SquareDashed className="size-3.5 text-text-tertiary" aria-hidden="true" />
+            <span className="@max-[400px]:hidden">Box</span>
+          </button>
+          <button
+            type="button"
+            className={cn(
+              pillButtonClass,
+              'h-6 px-2',
+              isDrawerTarget && 'bg-background-tertiary text-text-primary'
+            )}
+            aria-pressed={isDrawerTarget}
+            aria-label={openCount > 0 ? `Annotations (${openCount} open)` : 'Annotations'}
+            onClick={() => {
+              if (isDrawerTarget) {
+                setDrawerOpen(false);
+                return;
+              }
+              dispatchPanes(paneActions.setActiveTab(tab.id));
+              setDrawerOpen(true);
+            }}
+            title="Toggle annotations drawer"
+            data-testid="pdf-annotations-button"
+          >
+            <MessageSquare className="size-3.5 text-text-tertiary" aria-hidden="true" />
+            <span className="@max-[480px]:hidden">Annotations</span>
+            {openCount > 0 && (
+              <span className="inline-flex min-w-[16px] items-center justify-center rounded-full bg-background-secondary px-1 text-[11px] font-medium tabular-nums text-text-secondary">
+                {openCount}
+              </span>
+            )}
+          </button>
+        </>
+      );
+    },
+    [openAnnotationCountByDoc, drawerOpen, activePdfTab?.id, boxMode]
+  );
+
+  const handleComposerAttachmentConsumed = useCallback(() => {
+    setPendingComposerAttachment(null);
+  }, []);
 
   useFilesMenuShortcut(toggleFilesMenu);
 
@@ -649,24 +1102,75 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
                   onSwapSide={swapAgentSide}
                   onHidePanel={toggleAgentHidden}
                   onOpenDocument={openMatterFile}
+                  onOpenSourceChip={handleOpenSourceChip}
                   onOpenFilesMenu={handleOpenFilesMenu}
+                  appendAttachment={pendingComposerAttachment}
+                  onAppendAttachmentConsumed={handleComposerAttachmentConsumed}
                 />
               )}
 
               {showDocumentsArea && (
                 <div
                   className={cn(
-                    'min-h-0 min-w-0 flex-1 flex-col',
+                    'relative min-h-0 min-w-0 flex-1 flex-row overflow-hidden',
                     isSidePanel ? 'hidden md:flex' : 'flex'
                   )}
                 >
-                  <PaneContainer
-                    state={panesState}
-                    dispatch={dispatchPanes}
-                    files={paneFileAccess}
-                    revisions={workbench.fileRevisions}
-                    onOpenFilesMenu={handleOpenFilesMenu}
-                  />
+                  {openPdfTabs.map((tab) => (
+                    <PdfTabAnnotationBridge
+                      key={tab.id}
+                      tabId={tab.id}
+                      document={tab.path}
+                      sha256={sha256ByPath[tab.path]}
+                      annotations={annotations}
+                      activeAnnotationId={activeAnnotationId}
+                      flash={
+                        pdfFlash &&
+                        pdfFlash.document === tab.path &&
+                        (!pdfFlash.tabId || pdfFlash.tabId === tab.id)
+                          ? pdfFlash.request
+                          : null
+                      }
+                      boxMode={boxMode}
+                      onBoxModeChange={setBoxMode}
+                      onOpenAnnotation={handleOpenAnnotationFromPage}
+                      onComment={handleDraftComment}
+                      onAskAgent={handleDraftAskAgent}
+                      onRegister={registerPdfOverlayApi}
+                      onMissingIdsChange={handleMissingIdsChange}
+                    />
+                  ))}
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    <PaneContainer
+                      state={panesState}
+                      dispatch={dispatchPanes}
+                      files={paneFileAccess}
+                      revisions={workbench.fileRevisions}
+                      renderPdfPageOverlay={renderPdfPageOverlay}
+                      onPdfPageTextReady={handlePdfPageTextReady}
+                      renderPdfToolbarEnd={renderPdfToolbarEnd}
+                      onOpenFilesMenu={handleOpenFilesMenu}
+                    />
+                  </div>
+                  {drawerOpen && activePdfTab && (
+                    <div className="absolute inset-y-0 right-0 z-30 flex w-[300px] max-w-[88%] flex-none border-l border-border-secondary bg-background-primary shadow-lg lg:static lg:z-auto lg:shadow-none">
+                      <AnnotationDrawer
+                        document={activePdfTab.path}
+                        documentLabel={activePdfTab.title}
+                        annotations={annotations}
+                        activeAnnotationId={activeAnnotationId}
+                        onActiveAnnotationChange={setActiveAnnotationId}
+                        onJumpToAnnotation={handleJumpToAnnotation}
+                        onReply={handleDrawerReply}
+                        onAskAgent={handleDrawerAskAgent}
+                        onResolve={handleDrawerResolve}
+                        onReopen={handleDrawerReopen}
+                        currentSha256={sha256ByPath[activePdfTab.path]}
+                        missingAnnotationIds={missingIdsByTab[activePdfTab.id]}
+                        onClose={() => setDrawerOpen(false)}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </>

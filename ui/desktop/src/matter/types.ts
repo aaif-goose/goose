@@ -67,6 +67,71 @@ export interface MatterChangedEvent {
   jobs: Job[];
 }
 
+export type AnnotationState = 'open' | 'resolved';
+
+export type AnnotationAnchorKind = 'passage' | 'region' | 'figure' | 'paragraph';
+
+export type AnnotationThreadRole = 'attorney' | 'user' | 'person' | 'agent' | 'assistant';
+
+export interface MatterAnnotationAnchor {
+  kind?: AnnotationAnchorKind;
+  document?: string;
+  sha256?: string;
+  page?: number | null;
+  paraId?: string | null;
+  quads?: number[][];
+  charStart?: number;
+  charEnd?: number;
+  quote?: string;
+  prefix?: string;
+  suffix?: string;
+  [key: string]: unknown;
+}
+
+export interface MatterAnnotationThreadEntry {
+  id?: string;
+  author: string;
+  role?: AnnotationThreadRole;
+  body?: string;
+  text?: string;
+  createdAt: string;
+  [key: string]: unknown;
+}
+
+export interface MatterAnnotation {
+  id: string;
+  document: string;
+  sha256?: string;
+  anchor: MatterAnnotationAnchor;
+  thread: MatterAnnotationThreadEntry[];
+  state: AnnotationState;
+  jobId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  resolvedAt?: string;
+  resolvedBy?: string;
+  [key: string]: unknown;
+}
+
+export interface AddAnnotationReplyPayload {
+  author: string;
+  role?: AnnotationThreadRole;
+  body: string;
+}
+
+export interface CreateAnnotationPayload {
+  document: string;
+  sha256?: string;
+  anchor: MatterAnnotationAnchor;
+  initialReply?: AddAnnotationReplyPayload;
+  jobId?: string;
+}
+
+export interface MatterAnnotationsChangedEvent {
+  folderPath: string;
+  annotations: MatterAnnotation[];
+}
+
 export interface MatterElectronAPI {
   checkFolder: (folderPath: string) => Promise<MatterFolderCheckResult>;
   initMatter: (folderPath: string, options?: InitMatterPayload) => Promise<OpenedMatterPayload>;
@@ -109,6 +174,27 @@ export interface MatterElectronAPI {
     relativePath: string
   ) => Promise<MatterOpenExternalResult>;
   onMatterFilesChanged: (callback: (event: MatterFilesChangedEvent) => void) => () => void;
+  listAnnotations: (folderPath: string, documentFilter?: string) => Promise<MatterAnnotation[]>;
+  getAnnotation: (folderPath: string, id: string) => Promise<MatterAnnotation | null>;
+  createAnnotation: (
+    folderPath: string,
+    input: CreateAnnotationPayload
+  ) => Promise<MatterAnnotation>;
+  replyAnnotation: (
+    folderPath: string,
+    id: string,
+    reply: AddAnnotationReplyPayload
+  ) => Promise<MatterAnnotation>;
+  resolveAnnotation: (
+    folderPath: string,
+    id: string,
+    resolvedBy: string
+  ) => Promise<MatterAnnotation>;
+  reopenAnnotation: (folderPath: string, id: string) => Promise<MatterAnnotation>;
+  getFileSha256: (folderPath: string, relativePath: string) => Promise<string>;
+  onMatterAnnotationsChanged: (
+    callback: (event: MatterAnnotationsChangedEvent) => void
+  ) => () => void;
 }
 
 export type { RecentMatterEntry };

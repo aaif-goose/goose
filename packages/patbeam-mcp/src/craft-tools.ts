@@ -19,6 +19,11 @@ import { PDFParse } from 'pdf-parse';
 import { z } from 'zod';
 import { hasProviderKeys, type Env } from './host.js';
 import type { McpToolEntry } from './office-bridge.js';
+import {
+  AnnotationReadError,
+  findPassageInPdf,
+  readAnnotationWithContext,
+} from './pdf-passages.js';
 
 function textResult(data: unknown, isError = false) {
   return {
@@ -255,6 +260,45 @@ const initMatterInput = z.object({
 
 const statusInput = z.object({});
 
+const findPassageInput = z.object({
+  file: z
+    .string()
+    .min(1)
+    .describe('Relative path to a PDF inside the matter folder (e.g. "D1.pdf" or "prior-art/D1.pdf"). Path traversal outside the matter root is rejected.'),
+  quote: z
+    .string()
+    .min(1)
+    .describe('Exact passage or sentence to verify in the PDF text (whitespace/line-break normalized if needed; never guessed).'),
+  page: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe('Optional 1-based page number to check first before scanning other pages.'),
+  root: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Optional matter folder root directory. Defaults to PATBEAM_MATTER_ROOT or current working directory.'),
+});
+
+const readAnnotationInput = z.object({
+  id: z
+    .string()
+    .min(1)
+    .describe('Annotation ID from `<matterRoot>/.patbeam/annotations/<id>.json` (for example from `[annotation <id> in <file>, p. <n>]`).'),
+  root: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Optional matter folder root directory. Defaults to PATBEAM_MATTER_ROOT or current working directory.'),
+});
+
+function resolveMatterRoot(explicitRoot: string | undefined, env: Env): string {
+  const candidate = explicitRoot?.trim() || env.PATBEAM_MATTER_ROOT?.trim() || process.cwd();
+  return path.resolve(candidate);
+}
+
 function toSchema(schema: z.ZodType): Record<string, unknown> {
   const { $schema: _unused, ...rest } = z.toJSONSchema(schema) as Record<string, unknown>;
   return rest;
@@ -486,6 +530,59 @@ export function createCraftMcpTools(env: Env = process.env): McpToolEntry[] {
             created_notes: createdNotes,
           });
         } catch (err) {
+          return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
+        }
+      },
+    },
+    {
+      name: 'find_passage',
+      description:
+        'Find an exact passage in a matter PDF using pdf.js text (matching the renderer) and return its verified page, SHA-256, surrounding prefix/suffix context, and a clickable `patbeam://open?...` source-chip link. Returns `{ found: false, reason }` without guessing if not present. Read-only and strictly confined to the matter folder.',
+      inputSchema: toSchema(findPassageInput),
+      annotations: {
+        title: 'Find Verified PDF Passage',
+        readOnlyHint: true,
+        destructiveHint: false,
+      },
+      async call(args) {
+        try {
+          const parsed = findPassageInput.parse(args ?? {});
+          const root = resolveMatterRoot(parsed.root, env);
+          const result = await findPassageInPdf({
+            root,
+            file: parsed.file,
+            quote: parsed.quote,
+            page: parsed.page,
+          });
+          return textResult(result);
+        } catch (err) {
+          return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
+        }
+      },
+    },
+    {
+      name: 'read_annotation',
+      description:
+        'Read a persisted workbench annotation from `<matterRoot>/.patbeam/annotations/<id>.json`, returning its validated anchor, discussion thread, `patbeam://open?...` link, and surrounding text from the referenced PDF page. Read-only and strictly confined to the matter folder.',
+      inputSchema: toSchema(readAnnotationInput),
+      annotations: {
+        title: 'Read Document Annotation',
+        readOnlyHint: true,
+        destructiveHint: false,
+      },
+      async call(args) {
+        try {
+          const parsed = readAnnotationInput.parse(args ?? {});
+          const root = resolveMatterRoot(parsed.root, env);
+          const result = await readAnnotationWithContext({
+            root,
+            id: parsed.id,
+          });
+          return textResult(result);
+        } catch (err) {
+          if (err instanceof AnnotationReadError) {
+            return textResult({ error: err.message, code: err.code }, true);
+          }
           return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
         }
       },

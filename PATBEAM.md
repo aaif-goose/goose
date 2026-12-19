@@ -43,7 +43,8 @@ Fork changes stay isolated to a minimal surface:
 - `crates/goose-cli/Cargo.toml` + `crates/goose-cli/src/bin/patbeam.rs`
 - `ui/desktop/` packaging metadata & primary UI strings
 - `ui/desktop/src/App.tsx` (routes `/` and `/pair` to PatBeam's `WorkbenchShell`)
-- `ui/desktop/src/components/ChatInput.tsx` (optional `hideDirectoryAndBranch` prop, default `false`)
+- `ui/desktop/src/components/ChatInput.tsx` (optional `hideDirectoryAndBranch` prop, default `false`; optional `appendAttachment` / `onAppendAttachmentConsumed` props for annotation quote & figure-crop injection)
+- `ui/desktop/src/components/GooseMessage.tsx` & `ui/desktop/src/components/MessageList.tsx` (optional `onOpenSourceChip` prop to render clickable `patbeam://open?...` source chips and intercept in-prose `patbeam://open` links)
 - `ui/desktop/src/main.ts` & `ui/desktop/src/preload.ts` (additive PatBeam matter/job IPC registration)
 - `ui/desktop/src/workbench/`, `ui/desktop/src/matter/`, `packages/patbeam-craft/`, `packages/patbeam-mcp/` (PatBeam-owned modules)
 - `.agents/skills/`, `docs/adr/`, `PATBEAM.md`

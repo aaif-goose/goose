@@ -18,6 +18,7 @@ import type {
   SystemNotificationContent,
 } from '../types/message';
 import type { WorkspaceDocumentSummary } from '../utils/workspaceDocuments';
+import type { SourceChip } from './workspace/extractMentionedFiles';
 import { getModelDisplayName } from './settings/models/predefinedModelsUtils';
 import {
   deriveMessageRowContexts,
@@ -90,6 +91,7 @@ interface MessageRowProps {
   workspaceFiles?: readonly WorkspaceDocumentSummary[];
   workingDir?: string;
   onOpenDocument?: (filePath: string) => void;
+  onOpenSourceChip?: (chip: SourceChip, options: { beside: boolean }) => void;
 }
 
 function MessageRowComponent({
@@ -107,6 +109,7 @@ function MessageRowComponent({
   workspaceFiles,
   workingDir,
   onOpenDocument,
+  onOpenSourceChip,
 }: MessageRowProps) {
   const notification = getSystemNotification(message);
 
@@ -155,6 +158,7 @@ function MessageRowComponent({
             workspaceFiles={workspaceFiles}
             workingDir={workingDir}
             onOpenDocument={onOpenDocument}
+            onOpenSourceChip={onOpenSourceChip}
           />
         )}
       </div>
@@ -185,6 +189,7 @@ interface MessageListProps {
   workspaceFiles?: readonly WorkspaceDocumentSummary[];
   workingDir?: string;
   onOpenDocument?: (filePath: string) => void;
+  onOpenSourceChip?: (chip: SourceChip, options: { beside: boolean }) => void;
 }
 
 export default function MessageList({
@@ -200,6 +205,7 @@ export default function MessageList({
   workspaceFiles,
   workingDir,
   onOpenDocument,
+  onOpenSourceChip,
 }: MessageListProps) {
   const intl = useIntl();
   const [showAllMessages, setShowAllMessages] = useState(false);
@@ -316,6 +322,7 @@ export default function MessageList({
         workspaceFiles={workspaceFiles}
         workingDir={workingDir}
         onOpenDocument={onOpenDocument}
+        onOpenSourceChip={onOpenSourceChip}
       />
     );
   });
