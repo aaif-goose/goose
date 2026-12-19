@@ -12,7 +12,7 @@ use crate::documents::{
 };
 use crate::formats::openai::{
     extract_reasoning_effort, is_valid_function_name, openai_reasoning_effort_for_thinking,
-    sanitize_function_name, validate_tool_schemas,
+    output_token_limit_tool_error, sanitize_function_name, validate_tool_schemas,
 };
 use crate::images::{convert_image, detect_image_path, load_image_file, ImageFormat};
 use crate::mcp_utils::{extract_text_from_resource, format_tool_result_error};
@@ -396,7 +396,9 @@ pub fn format_tools(tools: &[Tool], _model_name: &str) -> anyhow::Result<Vec<Val
 /// Convert Databricks' API response to internal Message format
 #[allow(clippy::too_many_lines)]
 pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
-    let original = &response["choices"][0]["message"];
+    let choice = &response["choices"][0];
+    let original = &choice["message"];
+    let output_token_limit_reached = choice["finish_reason"].as_str() == Some("length");
     let mut content = Vec::new();
 
     // Handle array-based content
@@ -498,6 +500,13 @@ pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
                                 )),
                                 data: None,
                             };
+                            content.push(MessageContentBlock::tool_request(id, Err(error)));
+                        }
+                        None if output_token_limit_reached => {
+                            let mut error = output_token_limit_tool_error(&function_name, &id);
+                            error.message.to_mut().push_str(
+                                ". Try increasing max_tokens for this provider or breaking the task into smaller steps.",
+                            );
                             content.push(MessageContentBlock::tool_request(id, Err(error)));
                         }
                         None => {
@@ -1283,26 +1292,25 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_message_json_decode_error() -> anyhow::Result<()> {
+    fn test_response_to_message_tool_argument_error_uses_finish_reason() -> anyhow::Result<()> {
         let mut response: Value = serde_json::from_str(OPENAI_TOOL_USE_RESPONSE)?;
         response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] =
-            json!("invalid json {");
+            json!(r#"{"param":"value""#);
 
-        let message = response_to_message(&response)?;
-
-        if let MessageContentBlock::ToolRequest(request) = &message.content[0] {
-            match &request.tool_call {
-                Err(ErrorData {
-                    code: ErrorCode::INVALID_PARAMS,
-                    message: msg,
-                    data: None,
-                }) => {
-                    assert!(msg.contains("tool arguments") || msg.contains("truncated"));
-                }
-                _ => panic!("Expected InvalidParameters error"),
-            }
-        } else {
-            panic!("Expected ToolRequest content");
+        for (finish_reason, reached_limit) in [("tool_calls", false), ("length", true)] {
+            response["choices"][0]["finish_reason"] = json!(finish_reason);
+            let message = response_to_message(&response)?;
+            let [MessageContentBlock::ToolRequest(request)] = message.content.as_slice() else {
+                panic!("expected a single tool request");
+            };
+            let error = request.tool_call.as_ref().expect_err("invalid arguments");
+            assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+            assert_eq!(error.message.contains("output token limit"), reached_limit);
+            assert_eq!(error.message.contains("max_tokens"), reached_limit);
+            assert_eq!(
+                error.message.contains("malformed tool arguments"),
+                !reached_limit
+            );
         }
 
         Ok(())
