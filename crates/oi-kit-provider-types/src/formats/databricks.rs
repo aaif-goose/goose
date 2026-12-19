@@ -127,6 +127,18 @@ fn format_tool_response(
     result
 }
 
+/// Anthropic rejects a replayed thinking block that has no valid signature, and the
+/// Databricks gateway forwards the empty signature as is. Claude models can only
+/// replay reasoning that came back signed, so an unsigned block (for example text
+/// that a literal think tag split off a reply) is dropped, as `formats::anthropic` does.
+fn is_unsigned_claude_thinking(
+    content: &crate::conversation::message::ThinkingContentBlock,
+    current_model: Option<&str>,
+) -> bool {
+    content.signature.is_empty()
+        && current_model.is_some_and(|model| model.to_ascii_lowercase().contains("claude"))
+}
+
 fn format_messages(
     messages: &[Message],
     image_format: &ImageFormat,
@@ -177,7 +189,7 @@ fn format_messages(
                     }
                 }
                 MessageContentBlock::Thinking(content) => {
-                    if !thinking_is_stale {
+                    if !thinking_is_stale && !is_unsigned_claude_thinking(content, current_model) {
                         has_multiple_content = true;
                         content_array.push(json!({
                             "type": "reasoning",
@@ -740,6 +752,45 @@ mod tests {
         assert_eq!(spec[0].role, "user");
         assert_eq!(spec[0].content, "Hello");
         Ok(())
+    }
+
+    #[test]
+    fn drops_unsigned_reasoning_for_claude_but_keeps_signed() {
+        let message = Message::assistant()
+            .with_text("text before a literal think tag")
+            .with_content(MessageContent::thinking("split off by the tag", ""))
+            .with_content(MessageContent::thinking("real reasoning", "sig-xyz"));
+
+        let spec = format_messages(
+            std::slice::from_ref(&message),
+            &ImageFormat::OpenAi,
+            Some("databricks-claude-sonnet-5"),
+            false,
+        );
+        let reasoning: Vec<_> = spec[0]
+            .content
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["type"] == "reasoning")
+            .collect();
+        assert_eq!(reasoning.len(), 1, "only the signed block is replayed");
+        assert_eq!(reasoning[0]["summary"][0]["signature"], "sig-xyz");
+
+        let spec = format_messages(
+            &[message],
+            &ImageFormat::OpenAi,
+            Some("databricks-gpt-5"),
+            false,
+        );
+        let count = spec[0]
+            .content
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["type"] == "reasoning")
+            .count();
+        assert_eq!(count, 2, "non-Claude models keep the unsigned block");
     }
 
     #[test]
