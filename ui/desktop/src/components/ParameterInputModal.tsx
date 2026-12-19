@@ -1,4 +1,4 @@
-import React, { useId, useState, useEffect } from 'react';
+import React, { useId, useState, useEffect, useRef } from 'react';
 import { Parameter } from '../recipe';
 import { Button } from './ui/button';
 import { defineMessages, useIntl } from '../i18n';
@@ -97,6 +97,41 @@ const ParameterInputModal: React.FC<ParameterInputModalProps> = ({
   const [validationErrors, setValidationErrors] =
     useState<Record<string, string>>(createParameterValueMap);
   const [showCancelOptions, setShowCancelOptions] = useState(false);
+  const firstFieldRef = useRef<HTMLInputElement | HTMLSelectElement | null>(null);
+  const selectOnSeedRef = useRef(true);
+  const firstFocusableKey = parameters.find((param) => param.input_type !== 'file')?.key;
+
+  useEffect(() => {
+    if (showCancelOptions) {
+      selectOnSeedRef.current = true;
+      return;
+    }
+    const field = firstFieldRef.current;
+    if (!field || field.disabled) {
+      return;
+    }
+    field.focus();
+    if (field instanceof HTMLInputElement && field.type === 'text' && field.value) {
+      field.select();
+      selectOnSeedRef.current = false;
+    }
+  }, [showCancelOptions, firstFocusableKey]);
+
+  useEffect(() => {
+    if (showCancelOptions || !selectOnSeedRef.current || !firstFocusableKey) {
+      return;
+    }
+    const field = firstFieldRef.current;
+    if (
+      field instanceof HTMLInputElement &&
+      field.type === 'text' &&
+      field.value &&
+      document.activeElement === field
+    ) {
+      field.select();
+      selectOnSeedRef.current = false;
+    }
+  }, [inputValues, showCancelOptions, firstFocusableKey]);
 
   useEffect(() => {
     const values = createParameterValueMap();
@@ -225,6 +260,7 @@ const ParameterInputModal: React.FC<ParameterInputModalProps> = ({
 
                   {param.input_type === 'select' && param.options ? (
                     <select
+                      ref={param.key === firstFocusableKey ? firstFieldRef : undefined}
                       id={fieldId(param.key)}
                       value={inputValues[param.key] || ''}
                       onChange={(e) => handleChange(param.key, e.target.value)}
@@ -243,6 +279,7 @@ const ParameterInputModal: React.FC<ParameterInputModalProps> = ({
                     </select>
                   ) : param.input_type === 'boolean' ? (
                     <select
+                      ref={param.key === firstFocusableKey ? firstFieldRef : undefined}
                       id={fieldId(param.key)}
                       value={inputValues[param.key] || ''}
                       onChange={(e) => handleChange(param.key, e.target.value)}
@@ -258,6 +295,7 @@ const ParameterInputModal: React.FC<ParameterInputModalProps> = ({
                     </select>
                   ) : (
                     <input
+                      ref={param.key === firstFocusableKey ? firstFieldRef : undefined}
                       id={fieldId(param.key)}
                       type={param.input_type === 'number' ? 'number' : 'text'}
                       value={inputValues[param.key] || ''}
