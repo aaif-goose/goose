@@ -52,8 +52,24 @@ impl InferenceRequestPreparer<Session> for GooseInferenceRequestPreparer<'_> {
 
         let goose_mode = session.goose_mode;
         if goose_mode == GooseMode::SmartApprove {
+            let platform_tool_names: std::collections::HashSet<String> = {
+                let snapshot = self
+                    .tool_snapshot
+                    .lock()
+                    .expect("tool snapshot unavailable")
+                    .clone();
+                match snapshot {
+                    Some(snapshot) => snapshot
+                        .platform_tools()
+                        .await
+                        .into_iter()
+                        .map(|tool| tool.name.to_string())
+                        .collect(),
+                    None => Default::default(),
+                }
+            };
             self.tool_inspection_manager
-                .apply_tool_annotations(&input.tools);
+                .apply_tool_annotations(&input.tools, &platform_tool_names);
         }
         let tools =
             crate::agents::reply_parts::prepare_inference_tools(input.tools, code_execution_mode);

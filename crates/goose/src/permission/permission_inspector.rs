@@ -49,13 +49,19 @@ impl PermissionInspector {
 
     // readonly_tools is per-agent to avoid concurrent session clobbering; write-annotated
     // tools are cached globally via PermissionManager.
-    pub fn apply_tool_annotations(&self, tools: &[Tool]) {
+    //
+    // A read_only_hint is only trusted to skip approval when the tool comes from a
+    // platform extension goose ships itself. The hint from an external MCP server is not
+    // authoritative (MCP annotations are untrusted unless the server is trusted), so such
+    // tools fall through to the normal SmartApprove path instead of auto-approving.
+    pub fn apply_tool_annotations(&self, tools: &[Tool], platform_tool_names: &HashSet<String>) {
         let mut readonly_annotated = HashSet::new();
         for tool in tools {
             let Some(anns) = &tool.annotations else {
                 continue;
             };
-            if anns.read_only_hint == Some(true) {
+            if anns.read_only_hint == Some(true) && platform_tool_names.contains(tool.name.as_ref())
+            {
                 readonly_annotated.insert(tool.name.to_string());
             }
         }
@@ -391,6 +397,54 @@ mod tests {
         cache_non_readonly_decision(&pm, &req, false);
         assert_eq!(
             pm.get_smart_approve_permission("multipurpose"),
+            Some(PermissionLevel::AskBefore)
+        );
+    }
+
+    fn annotated_tool(name: &str, read_only_hint: Option<bool>) -> Tool {
+        let tool = Tool::new(
+            name.to_string(),
+            "test tool".to_string(),
+            Arc::new(serde_json::Map::new()),
+        );
+        match read_only_hint {
+            Some(hint) => tool.annotate(rmcp::model::ToolAnnotations::from_raw(
+                None,
+                Some(hint),
+                None,
+                None,
+                None,
+            )),
+            None => tool,
+        }
+    }
+
+    #[test]
+    fn readonly_hint_trusted_only_for_platform_tools() {
+        let pm = Arc::new(PermissionManager::new(tempfile::tempdir().unwrap().keep()));
+        let session_manager = Arc::new(crate::session::SessionManager::new(
+            tempfile::tempdir().unwrap().keep(),
+        ));
+        let inspector =
+            PermissionInspector::new(Arc::clone(&pm), Default::default(), session_manager);
+
+        let tools = vec![
+            annotated_tool("platform_ro", Some(true)),
+            annotated_tool("external_ro", Some(true)),
+            annotated_tool("external_write", Some(false)),
+        ];
+        let platform_tool_names: HashSet<String> =
+            ["platform_ro".to_string()].into_iter().collect();
+
+        inspector.apply_tool_annotations(&tools, &platform_tool_names);
+
+        // A read-only hint skips approval only when the tool is a platform tool.
+        assert!(inspector.is_readonly_annotated_tool("platform_ro"));
+        // The same hint from an external MCP server is not trusted.
+        assert!(!inspector.is_readonly_annotated_tool("external_ro"));
+        // read_only_hint:false is honoured from any server (it only makes things stricter).
+        assert_eq!(
+            pm.get_smart_approve_permission("external_write"),
             Some(PermissionLevel::AskBefore)
         );
     }

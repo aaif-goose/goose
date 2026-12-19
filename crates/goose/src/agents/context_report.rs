@@ -121,6 +121,24 @@ impl StateMachineServices {
             }
         };
         let tool_snapshot = Arc::new(std::sync::Mutex::new(Some(Arc::new(lease))));
+        let platform_tool_names: std::collections::HashSet<String> =
+            if session.goose_mode == crate::config::GooseMode::SmartApprove {
+                let snapshot = tool_snapshot
+                    .lock()
+                    .expect("tool snapshot unavailable")
+                    .clone();
+                match snapshot {
+                    Some(snapshot) => snapshot
+                        .platform_tools()
+                        .await
+                        .into_iter()
+                        .map(|tool| tool.name.to_string())
+                        .collect(),
+                    None => Default::default(),
+                }
+            } else {
+                Default::default()
+            };
 
         let mut next_messages = session
             .conversation
@@ -150,7 +168,7 @@ impl StateMachineServices {
             .await?;
         if session.goose_mode == crate::config::GooseMode::SmartApprove {
             self.tool_inspection_manager
-                .apply_tool_annotations(&input.tools);
+                .apply_tool_annotations(&input.tools, &platform_tool_names);
         }
         let tools =
             crate::agents::reply_parts::prepare_inference_tools(input.tools, code_execution_active);

@@ -130,9 +130,13 @@ impl ToolInspectionManager {
             .and_then(|i| i.as_any().downcast_ref::<PermissionInspector>())
     }
 
-    pub fn apply_tool_annotations(&self, tools: &[rmcp::model::Tool]) {
+    pub fn apply_tool_annotations(
+        &self,
+        tools: &[rmcp::model::Tool],
+        platform_tool_names: &std::collections::HashSet<String>,
+    ) {
         if let Some(inspector) = self.get_permission_inspector() {
-            inspector.apply_tool_annotations(tools);
+            inspector.apply_tool_annotations(tools, platform_tool_names);
         }
     }
 
