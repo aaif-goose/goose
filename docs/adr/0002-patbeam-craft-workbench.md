@@ -1,9 +1,27 @@
 # ADR 0002 — The PatBeam Craft Workbench
 
-- **Status:** Proposed (2026-12-19). It becomes Accepted on the founder's word.
+- **Status:** Accepted (2026-12-19, phased into Milestone 1 and Milestone 2).
 - **Supersedes:** ADR 0001, "Technical & UX Decisions", decision 1 (the 50/50 slide-over Document Sheet, "no tab-bar soup", no chat side panel). The other decisions and the four seams of ADR 0001 stay in force.
 - **Branch:** `feat/patbeam-workbench` (from `feat/patbeam`, which has Slice 1 `PatentOperation` and Slice 2 `packages/patbeam-mcp`).
 - **Base:** the approved v3 mockup and its notes in `flowleap-firm/docs/experiments/patent-craft-workbench/` (`03-workbench-mockup-v3.html`, `03-ui-ux-craft-v2.md`), the field research `01-craft-research.md`, the architecture study `02-architecture.md`, `flowleap-firm/docs/features/f19-jobs-and-triage/specification.md` (section "Changed on 2026-12-19"), and the code of this repository on 2026-12-19.
+
+## Phasing (Locked 2026-12-19)
+
+To keep delivery fast, reviewable, and pure TypeScript on the first usable build, ADR 0002 ships in two milestones:
+
+- **Milestone 1 (Daily-Driver Craft Workbench — 5 pure-TypeScript tickets, zero Rust rebuilds):**
+  1. **M1-T1 — Shell, Matters & Zero-Friction Jobs:** Fresh workbench shell under `ui/desktop/src/workbench/`, Matter › Job top-bar selector (opening a folder auto-creates a default Job so the attorney can chat or drop a PDF immediately, and create/rename Jobs anytime), hide upstream developer UI untouched (only 3 tiny upstream hooks in M1: `App.tsx`, `ChatInput.tsx`, `McpAppRenderer.tsx`).
+  2. **M1-T2 — 2-Pane Tabs, PDF & DOCX Preview:** Up to **2 side-by-side document panes beside the agent** (3 columns total: Agent + Left Doc + Right Doc), button/keyboard moves (`Open beside`, `Figures`, swap panes, resize divider — no tab drag-and-drop in M1), `pdfjs-dist` PDF pane + `Figures`, `mammoth` DOCX read-only preview + `"Open in Word"` with auto-reload on save, `FilesMenu` (`⌘P`), per-job saved arrangement. **→ Founder feel-test checkpoint #1.**
+  3. **M1-T3 — PDF Annotations, Figure-Box Crops & Agent Source Chips:** PDF text selection + figure-box PNG crop (`Comment` / `Ask the agent`), persistent annotations with `Resolve` / `Reopen`, `patbeam://open` source chips + `find_passage` / `read_annotation` in `patbeam-mcp`. Simple exact page+quote matching in M1 (warn if file SHA changed; fuzzy cross-version re-anchoring deferred to M2).
+  4. **M1-T4 — Goose Agent Views in Workbench Tabs (UI-only):** Agent-created Goose/MCP Apps open as workbench tabs via `McpAppRenderer`, with `patbeam://open` rows jumping directly to the cited passage in the adjacent pane. Uses Goose's existing apps store as-is (zero Rust edits in M1).
+  5. **M1-T5 — Lightweight Embedded Web / PatLeap Tab:** Sandboxed Electron browser pane kind (`WebTab` in `workbench/panes/kinds/` with persistent login partition `persist:patbeam-web`, URL bar, back/forward/reload, and a pinned `"Open PatLeap"` action) so the attorney can keep PatLeap (or Espacenet / EPO Register) live beside their PDFs and chat while the agent makes structured changes through PatLeap MCP. **→ Founder feel-test checkpoint #2.**
+
+- **Milestone 2 (Safety Net & Deep Craft — after M1 feel-test):**
+  - Hidden-Git File History (`isomorphic-git`, external `gitdir`, auto-snapshots, compare & non-destructive restore) + fuzzy PDF re-anchoring across versions.
+  - Surgical OOXML `.docx` tracked changes (`propose_docx_changes`, inline Accept/Reject, `write_docx` overwrite guard).
+  - Deterministic Place-Link parsers (EN/DE/FR claim tree, citations, numerals ↔ figures) & optional 3rd document pane / tab drag-and-drop if missed in real use.
+  - Rust `apps.rs` per-matter `AppStore` (`.patbeam/views/` vs global `"Keep"` library).
+  - Staged-change gate, EPO filing pair (`selfCheck` + verify mode), optional Darkline MCP/CLI integration, and PatLeap F56 signing hook.
 
 ## Context
 

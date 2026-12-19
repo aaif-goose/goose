@@ -1,8 +1,24 @@
 # ADR 0002 — Workbench tickets
 
 - **For:** [ADR 0002 — The PatBeam Craft Workbench](0002-patbeam-craft-workbench.md)
-- **Branch:** each ticket is one branch from `feat/patbeam-workbench` and one PR back into it.
-- **Date:** 2026-12-19. The order below is the build order. Each ticket can run in a fresh coding session that reads ADR 0002, this file, the v3 mockup (`flowleap-firm/docs/experiments/patent-craft-workbench/03-workbench-mockup-v3.html`) and the files named in its scope.
+- **Branch:** each ticket is one branch from `feat/patbeam-workbench` and one PR back into it (built in a fresh coding session, reviewed before opening the PR).
+- **Date:** 2026-12-19.
+
+## Locked Milestone Cut (2026-12-19)
+
+Build **Milestone 1** first (5 pure-TypeScript tickets, zero Rust rebuilds, only 3 tiny upstream hooks: `App.tsx`, `ChatInput.tsx`, `McpAppRenderer.tsx`), pausing for a **founder feel-test** after **M1-T2** and after **M1-T5**:
+
+| Milestone 1 Ticket | Maps to Below | Locked M1 Adjustments |
+|---|---|---|
+| **M1-T1** | Ticket 1 (Shell, matters & jobs) | Zero-friction default Job: opening a matter folder auto-creates a default Job so the attorney can chat or drop a PDF immediately, and create/rename Jobs anytime from `Matter › Job`. Keep upstream Goose UI files untouched/unmounted. |
+| **M1-T2** | Ticket 2 (Panes, tabs, PDF & DOCX) | Up to **2 side-by-side document panes beside the agent** (3 columns total), moved via buttons/shortcuts (`Open beside`, `Figures`, swap panes, resize divider — no tab drag-and-drop in M1). DOCX is `mammoth` read-only preview + `"Open in Word"` with auto-reload on save. **→ Pause for Founder Feel-Test #1.** |
+| **M1-T3** | Ticket 4 (Annotations, chips & Ask agent) | Full interactive PDF loop (text selection + figure-box PNG crop, `Comment` / `Ask the agent`, `Resolve`/`Reopen`, `patbeam://open` source chips, `find_passage` & `read_annotation`). Simple exact page+quote match in M1 (warn if file SHA changed; defer fuzzy cross-version re-anchoring to M2). |
+| **M1-T4** | Ticket 7 — UI only (Agent views in tabs) | Pure TypeScript: agent-created Goose Apps open in `ViewTab` (`McpAppRenderer`) and `patbeam://open` links jump to the cited passage in the adjacent pane. Defer Rust `apps.rs` per-matter `AppStore` + `"Keep"` button to M2. |
+| **M1-T5** | New (Embedded Web / PatLeap tab) | Lightweight sandboxed Electron browser pane kind (`WebTab` in `workbench/panes/kinds/` with persistent login partition `persist:patbeam-web`, URL bar, back/forward/reload, and `"Open PatLeap"` button) so PatLeap (or Espacenet / EPO Register) runs side-by-side with PDFs and chat while the agent makes changes via PatLeap MCP. **→ Pause for Founder Feel-Test #2.** |
+
+**Milestone 2 (after M1 Feel-Test #2):** Ticket 3 (Hidden-Git file history + fuzzy PDF re-anchoring), Ticket 5 (Surgical OOXML `.docx` tracked changes + inline Accept/Reject), Ticket 6 (Deterministic claim/numeral/citation place-links), Ticket 7b (Rust `apps.rs` per-matter `AppStore` + `"Keep"`), and Ticket 8 (Staged-change gate, EPO filing pair, optional Darkline MCP/CLI, PatLeap F56 signing hook).
+
+---
 
 ## Rules for every ticket
 
