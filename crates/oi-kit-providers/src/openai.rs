@@ -21,7 +21,8 @@ use crate::formats::openai_responses::{
 use crate::http_status::{extract_request_id, read_json_response};
 use crate::images::ImageFormat;
 use crate::openai_compatible::{
-    annotate_request_id, handle_status, stream_openai_compat, stream_responses_compat,
+    annotate_request_id, handle_status, stream_openai_compat_with_idle_timeout,
+    stream_responses_compat,
 };
 use crate::request_log::{start_log, LoggerHandleExt};
 use crate::thinking::ThinkingEffort;
@@ -1056,7 +1057,7 @@ impl Provider for OpenAiProvider {
                 })?;
 
             if self.supports_streaming {
-                stream_openai_compat(response, log)
+                stream_openai_compat_with_idle_timeout(response, log, self.api_client.timeout())
             } else {
                 let request_id = extract_request_id(response.headers());
                 let annotate = |e| annotate_request_id(e, request_id.as_deref());
