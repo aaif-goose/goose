@@ -71,6 +71,7 @@ import {
   readSelectedRecipe,
 } from './desktopFileAccess';
 import { getWindowIconFilename } from './utils/windowIcon';
+import { registerMatterIpcHandlers } from './matter/matterIpc';
 
 const windowIconPath = path.join(__dirname, '../images', getWindowIconFilename(process.platform));
 
@@ -2969,6 +2970,8 @@ async function appMain() {
   ipcMain.handle('list-workspace-documents', async (_event, dirPath: string) => {
     return listWorkspaceDocuments(dirPath);
   });
+
+  registerMatterIpcHandlers();
 
   ipcMain.handle('read-workspace-document', async (_event, dirPath: string, filePath: string) => {
     return readWorkspaceDocument(dirPath, filePath);

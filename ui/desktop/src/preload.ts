@@ -10,6 +10,7 @@ import type {
   WorkspaceDocumentContent,
   WorkspaceDocumentSummary,
 } from './utils/workspaceDocuments';
+import type { MatterChangedEvent, MatterElectronAPI } from './matter/types';
 
 // Mapping from settings keys to their old localStorage keys for lazy migration
 const localStorageKeyMap: Partial<Record<SettingKey, string>> = {
@@ -195,6 +196,7 @@ type ElectronAPI = {
   getGitBranchInfo: (dir: string) => Promise<{ branch: string } | null>;
   listGitBranches: (dir: string) => Promise<string[]>;
   switchGitBranch: (dir: string, branch: string) => Promise<{ success: boolean; error?: string }>;
+  matter: MatterElectronAPI;
 };
 
 type AppConfigAPI = {
@@ -364,6 +366,42 @@ const electronAPI: ElectronAPI = {
   listGitBranches: (dir: string) => ipcRenderer.invoke('list-git-branches', dir),
   switchGitBranch: (dir: string, branch: string) =>
     ipcRenderer.invoke('switch-git-branch', dir, branch),
+  matter: {
+    checkFolder: (folderPath) => ipcRenderer.invoke('matter:check-folder', folderPath),
+    initMatter: (folderPath, options) => ipcRenderer.invoke('matter:init', folderPath, options),
+    openMatter: (folderPath) => ipcRenderer.invoke('matter:open', folderPath),
+    listRecent: () => ipcRenderer.invoke('matter:list-recent'),
+    listJobs: (folderPath) => ipcRenderer.invoke('matter:list-jobs', folderPath),
+    createJob: (folderPath, input) => ipcRenderer.invoke('matter:create-job', folderPath, input),
+    renameJob: (folderPath, jobId, newTitle) =>
+      ipcRenderer.invoke('matter:rename-job', folderPath, jobId, newTitle),
+    updateJobState: (folderPath, jobId, state) =>
+      ipcRenderer.invoke('matter:update-job-state', folderPath, jobId, state),
+    addJobDocument: (folderPath, jobId, relativePath) =>
+      ipcRenderer.invoke('matter:add-job-document', folderPath, jobId, relativePath),
+    removeJobDocument: (folderPath, jobId, relativePath) =>
+      ipcRenderer.invoke('matter:remove-job-document', folderPath, jobId, relativePath),
+    getPersonJobState: (matterId, jobId) =>
+      ipcRenderer.invoke('matter:get-person-job-state', matterId, jobId),
+    addJobChat: (matterId, jobId, chatId, setActive = true) =>
+      ipcRenderer.invoke('matter:add-job-chat', matterId, jobId, chatId, setActive),
+    setActiveJobChat: (matterId, jobId, chatId) =>
+      ipcRenderer.invoke('matter:set-active-job-chat', matterId, jobId, chatId),
+    saveArrangement: (matterId, jobId, arrangement) =>
+      ipcRenderer.invoke('matter:save-arrangement', matterId, jobId, arrangement),
+    setLastJob: (folderPath, jobId) => ipcRenderer.invoke('matter:set-last-job', folderPath, jobId),
+    removeRecent: (folderPath) => ipcRenderer.invoke('matter:remove-recent', folderPath),
+    unwatch: () => ipcRenderer.invoke('matter:unwatch'),
+    onMatterChanged: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: MatterChangedEvent) => {
+        callback(payload);
+      };
+      ipcRenderer.on('matter:changed', listener);
+      return () => {
+        ipcRenderer.removeListener('matter:changed', listener);
+      };
+    },
+  },
 };
 
 function getAppLocale(): unknown {

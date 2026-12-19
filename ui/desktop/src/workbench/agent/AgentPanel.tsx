@@ -1,0 +1,463 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { History, PanelLeft, PanelRight, Plus, X } from 'lucide-react';
+import type { AgentSide, Job, Matter, PersonJobState } from '@patbeam/craft';
+import { AppEvents } from '../../constants/events';
+import { createSession } from '../../sessions';
+import { acpGetSessionListItem, acpListRecentSessions, type SessionListItem } from '../../acp/sessions';
+import { formatAcpError } from '../../acp/errors';
+import { toastError } from '../../toasts';
+import { useConfig } from '../../components/ConfigContext';
+import { useNavigation } from '../../hooks/useNavigation';
+import { ChatState } from '../../types/chatState';
+import type { UserInput } from '../../types/message';
+import type { LiveVoiceController } from '../../liveVoice/useLiveVoice';
+import ChatInput from '../../components/ChatInput';
+import { ChatInputCard } from '../../components/ChatInputCard';
+import LoadingGoose from '../../components/LoadingGoose';
+import { cn } from '../../utils';
+import { AgentChatSession } from './AgentChatSession';
+
+export interface ActiveWorkbenchSession {
+  sessionId: string;
+  initialMessage?: UserInput;
+  noAutoSubmit?: boolean;
+}
+
+interface AgentPanelProps {
+  matter: Matter;
+  matterFolder: string;
+  job: Job;
+  jobState: PersonJobState;
+  isSidePanel: boolean;
+  agentSide: AgentSide;
+  activeSessions: ActiveWorkbenchSession[];
+  liveVoice: LiveVoiceController;
+  onRecordJobChat: (sessionId: string) => Promise<void>;
+  onSelectJobChat: (chatId: string | undefined) => Promise<void>;
+  onRenameJob: (jobId: string, newTitle: string) => Promise<Job | null>;
+  onSwapSide: () => void;
+  onHidePanel: () => void;
+  onOpenDocument?: (filePath: string) => void;
+}
+
+/**
+ * The Workbench Agent home/panel.
+ * Manages per-job private chats, creates ACP sessions scoped to the matter folder,
+ * and keeps mounted chats alive when switching between jobs or chats.
+ */
+export const AgentPanel: React.FC<AgentPanelProps> = ({
+  matter,
+  matterFolder,
+  job,
+  jobState,
+  isSidePanel,
+  agentSide,
+  activeSessions,
+  liveVoice,
+  onRecordJobChat,
+  onSelectJobChat,
+  onRenameJob,
+  onSwapSide,
+  onHidePanel,
+  onOpenDocument,
+}) => {
+  const { extensionsList } = useConfig();
+  const setView = useNavigation();
+  const [isCreatingChat, setIsCreatingChat] = useState(false);
+  const [chatsMenuOpen, setChatsMenuOpen] = useState(false);
+  const [sessionTitles, setSessionTitles] = useState<Record<string, string>>({});
+  const [isEditingJobTitle, setIsEditingJobTitle] = useState(false);
+  const [jobTitleDraft, setJobTitleDraft] = useState(job.title);
+  const newChatInputRef = useRef<HTMLTextAreaElement>(null);
+  const chatsMenuRef = useRef<HTMLDivElement>(null);
+
+  const activeChatId = jobState.activeChatId;
+
+  useEffect(() => {
+    setJobTitleDraft(job.title);
+    setIsEditingJobTitle(false);
+  }, [job.id, job.title]);
+
+  // Fetch human-readable names for this job's private chats
+  useEffect(() => {
+    if (jobState.chats.length === 0) {
+      return;
+    }
+    let mounted = true;
+    const missingIds = jobState.chats.filter((id) => !sessionTitles[id]);
+    if (missingIds.length === 0) {
+      return;
+    }
+
+    const loadTitles = async () => {
+      try {
+        const recent = await acpListRecentSessions(50);
+        const byId = new Map<string, SessionListItem>(recent.map((item) => [item.id, item]));
+        const nextTitles: Record<string, string> = {};
+
+        for (const id of missingIds) {
+          const matched = byId.get(id);
+          if (matched?.name) {
+            nextTitles[id] = matched.name;
+          } else {
+            try {
+              const info = await acpGetSessionListItem(id);
+              if (info.name) {
+                nextTitles[id] = info.name;
+              }
+            } catch {
+              // Session may not be loaded yet
+            }
+          }
+        }
+
+        if (mounted && Object.keys(nextTitles).length > 0) {
+          setSessionTitles((prev) => ({ ...prev, ...nextTitles }));
+        }
+      } catch {
+        // Ignore when ACP is not ready yet
+      }
+    };
+
+    void loadTitles();
+    return () => {
+      mounted = false;
+    };
+  }, [jobState.chats, sessionTitles]);
+
+  useEffect(() => {
+    if (!chatsMenuOpen) {
+      return undefined;
+    }
+    const handlePointerDown = (event: MouseEvent) => {
+      if (chatsMenuRef.current && !chatsMenuRef.current.contains(event.target as Node)) {
+        setChatsMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setChatsMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [chatsMenuOpen]);
+
+  // Ensure the active chat is mounted in App's activeSessions list
+  useEffect(() => {
+    if (!activeChatId) {
+      return;
+    }
+    if (!activeSessions.some((s) => s.sessionId === activeChatId)) {
+      window.dispatchEvent(
+        new CustomEvent(AppEvents.ADD_ACTIVE_SESSION, {
+          detail: { sessionId: activeChatId },
+        })
+      );
+    }
+  }, [activeChatId, activeSessions]);
+
+  const handleSessionTitleChange = useCallback((sessionId: string, title: string) => {
+    setSessionTitles((prev) => (prev[sessionId] === title ? prev : { ...prev, [sessionId]: title }));
+  }, []);
+
+  const handleStartNewChatSubmit = useCallback(
+    async (input: UserInput) => {
+      const hasContent = input.msg.trim().length > 0 || input.images.length > 0;
+      if (!hasContent || isCreatingChat) {
+        return;
+      }
+      setIsCreatingChat(true);
+      try {
+        const session = await createSession(matterFolder, {
+          allExtensions: extensionsList,
+        });
+        await onRecordJobChat(session.id);
+        window.dispatchEvent(new CustomEvent(AppEvents.SESSION_CREATED, { detail: { session } }));
+        window.dispatchEvent(
+          new CustomEvent(AppEvents.ADD_ACTIVE_SESSION, {
+            detail: {
+              sessionId: session.id,
+              initialMessage: input,
+            },
+          })
+        );
+      } catch (error) {
+        console.error('Failed to start job chat:', error);
+        toastError({ title: "Couldn't start chat", msg: formatAcpError(error) });
+      } finally {
+        setIsCreatingChat(false);
+      }
+    },
+    [extensionsList, isCreatingChat, matterFolder, onRecordJobChat]
+  );
+
+  const commitJobTitle = async () => {
+    setIsEditingJobTitle(false);
+    const trimmed = jobTitleDraft.trim();
+    if (!trimmed || trimmed === job.title) {
+      setJobTitleDraft(job.title);
+      return;
+    }
+    await onRenameJob(job.id, trimmed);
+  };
+
+  const sessionsToRender = useMemo(() => {
+    if (!activeChatId || activeSessions.some((s) => s.sessionId === activeChatId)) {
+      return activeSessions;
+    }
+    return [...activeSessions, { sessionId: activeChatId }];
+  }, [activeSessions, activeChatId]);
+
+  const noopWorkingDirChange = useCallback(() => {}, []);
+
+  const headerTitle = activeChatId ? sessionTitles[activeChatId] || job.title : job.title;
+
+  return (
+    <section
+      aria-label="Agent"
+      className={cn(
+        'flex min-h-0 min-w-0 flex-col bg-background-primary',
+        isSidePanel
+          ? cn(
+              'w-full md:w-[372px] md:flex-none',
+              agentSide === 'right'
+                ? 'md:order-3 md:border-l md:border-border-secondary'
+                : 'md:border-r md:border-border-secondary'
+            )
+          : 'flex-1'
+      )}
+    >
+      {/* 40px Agent panel header */}
+      <div className="flex h-10 flex-none items-center gap-1 border-b border-border-secondary px-3 min-w-0">
+        <span className="truncate text-[13px] font-medium text-text-primary">{headerTitle}</span>
+        <span className="flex-1" />
+
+        <div ref={chatsMenuRef} className="relative flex flex-none items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => setChatsMenuOpen((prev) => !prev)}
+            aria-haspopup="menu"
+            aria-expanded={chatsMenuOpen}
+            aria-label="Chats of this job"
+            title="Chats of this job"
+            className={cn(
+              'flex h-7 w-7 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-background-tertiary hover:text-text-primary',
+              chatsMenuOpen && 'bg-background-tertiary text-text-primary'
+            )}
+            data-testid="job-chats-button"
+          >
+            <History className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setChatsMenuOpen(false);
+              void onSelectJobChat(undefined);
+              requestAnimationFrame(() => newChatInputRef.current?.focus());
+            }}
+            aria-label="New chat"
+            title="New chat in this job"
+            className="flex h-7 w-7 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-background-tertiary hover:text-text-primary"
+            data-testid="job-new-chat-button"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+
+          {isSidePanel && (
+            <>
+              <button
+                type="button"
+                onClick={onSwapSide}
+                aria-label={
+                  agentSide === 'left' ? 'Move agent panel to right' : 'Move agent panel to left'
+                }
+                title={agentSide === 'left' ? 'Move panel right' : 'Move panel left'}
+                className="hidden h-7 w-7 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-background-tertiary hover:text-text-primary md:flex"
+              >
+                {agentSide === 'left' ? (
+                  <PanelRight className="h-3.5 w-3.5" />
+                ) : (
+                  <PanelLeft className="h-3.5 w-3.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onHidePanel}
+                aria-label="Hide agent panel"
+                title="Hide panel (⌘\)"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-background-tertiary hover:text-text-primary"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
+
+          {chatsMenuOpen && (
+            <div
+              role="menu"
+              className="absolute right-0 top-9 z-50 w-72 max-w-[calc(100vw-24px)] rounded-xl border border-border-primary bg-background-primary p-1.5 shadow-lg"
+            >
+              <div className="px-2.5 py-1.5 text-[11px] font-medium text-text-tertiary">
+                Chats of this job
+              </div>
+              <div className="max-h-60 overflow-y-auto space-y-0.5">
+                {jobState.chats.length === 0 ? (
+                  <div className="px-2.5 py-2 text-xs text-text-tertiary">
+                    No chats in this job yet.
+                  </div>
+                ) : (
+                  jobState.chats.map((chatId, idx) => {
+                    const isCurrent = chatId === activeChatId;
+                    const label =
+                      sessionTitles[chatId] || `Chat ${jobState.chats.length - idx}`;
+                    return (
+                      <button
+                        key={chatId}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setChatsMenuOpen(false);
+                          void onSelectJobChat(chatId);
+                        }}
+                        className={cn(
+                          'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors hover:bg-background-secondary',
+                          isCurrent
+                            ? 'bg-background-secondary font-medium text-text-primary'
+                            : 'text-text-secondary'
+                        )}
+                      >
+                        <span className="truncate">{label}</span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+              <div className="mt-1 border-t border-border-secondary pt-1">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setChatsMenuOpen(false);
+                    void onSelectJobChat(undefined);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-medium text-text-primary hover:bg-background-secondary transition-colors"
+                >
+                  <Plus className="h-3.5 w-3.5 text-text-secondary" />
+                  <span>New chat</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Main chat body */}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {/* Keep active sessions mounted to preserve streaming state */}
+        {sessionsToRender.map((session) => {
+          const isVisible = activeChatId === session.sessionId;
+          return (
+            <div
+              key={session.sessionId}
+              className={cn('min-h-0 min-w-0 flex-1 flex-col', isVisible ? 'flex' : 'hidden')}
+              data-session-id={session.sessionId}
+            >
+              <AgentChatSession
+                sessionId={session.sessionId}
+                matterFolder={matterFolder}
+                isActive={isVisible}
+                isCentered={!isSidePanel}
+                initialMessage={session.initialMessage}
+                noAutoSubmit={session.noAutoSubmit}
+                liveVoice={liveVoice}
+                onSessionTitleChange={handleSessionTitleChange}
+                onOpenDocument={onOpenDocument}
+              />
+            </div>
+          );
+        })}
+
+        {/* Fresh chat composer when no active chat is selected for this job */}
+        {!activeChatId && (
+          <div
+            className={cn(
+              'flex min-h-0 min-w-0 flex-1 flex-col justify-center overflow-y-auto px-3 py-6',
+              !isSidePanel && 'mx-auto w-full max-w-[760px]'
+            )}
+          >
+            <div className="px-2 pb-4">
+              {isEditingJobTitle ? (
+                <input
+                  type="text"
+                  value={jobTitleDraft}
+                  autoFocus
+                  onChange={(event) => setJobTitleDraft(event.target.value)}
+                  onBlur={() => void commitJobTitle()}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      void commitJobTitle();
+                    } else if (event.key === 'Escape') {
+                      event.preventDefault();
+                      setJobTitleDraft(job.title);
+                      setIsEditingJobTitle(false);
+                    }
+                  }}
+                  className="w-full rounded-md border border-border-inverse bg-background-primary px-2 py-0.5 text-lg font-semibold text-text-primary outline-none"
+                />
+              ) : (
+                <h1
+                  onClick={() => setIsEditingJobTitle(true)}
+                  title="Click to rename this job"
+                  className="cursor-text truncate text-lg font-semibold tracking-tight text-text-primary"
+                >
+                  {job.title}
+                </h1>
+              )}
+              <p className="mt-0.5 truncate text-xs text-text-tertiary">
+                {matter.name} · {job.documents.length}{' '}
+                {job.documents.length === 1 ? 'document' : 'documents'}
+              </p>
+            </div>
+
+            <ChatInputCard>
+              <ChatInput
+                inputRef={newChatInputRef}
+                sessionId={null}
+                handleSubmit={handleStartNewChatSubmit}
+                chatState={isCreatingChat ? ChatState.LoadingConversation : ChatState.Idle}
+                hasActiveRun={false}
+                onStop={() => {}}
+                initialValue=""
+                setView={setView}
+                totalTokens={0}
+                accumulatedInputTokens={0}
+                accumulatedOutputTokens={0}
+                droppedFiles={[]}
+                onFilesProcessed={() => {}}
+                messages={[]}
+                disableAnimation={true}
+                workingDir={matterFolder}
+                onWorkingDirChange={noopWorkingDirChange}
+                hideDirectoryAndBranch={true}
+              />
+            </ChatInputCard>
+
+            {isCreatingChat && (
+              <div className="mt-3 px-2">
+                <LoadingGoose chatState={ChatState.LoadingConversation} />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+};

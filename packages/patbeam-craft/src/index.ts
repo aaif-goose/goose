@@ -1,0 +1,48 @@
+export {
+  ULID_REGEX,
+  generateUlid,
+  isUlid,
+  normalizeRelativePath,
+  isSafeRelativePath,
+} from './matter/ulid.js';
+
+export {
+  JOB_STATES,
+  JobStateSchema,
+  UlidSchema,
+  IsoTimestampSchema,
+  RelativePathSchema,
+  MatterPatLeapLinkSchema,
+  MatterSchema,
+  JobPatLeapLinkSchema,
+  JobSchema,
+  WORKBENCH_LAYOUTS,
+  WorkbenchLayoutSchema,
+  AGENT_SIDES,
+  AgentSideSchema,
+  PANE_TAB_KINDS,
+  PaneTabKindSchema,
+  PaneTabSchema,
+  DocumentPaneSchema,
+  MAX_DOCUMENT_PANES_M1,
+  ArrangementSchema,
+  DEFAULT_ARRANGEMENT,
+  PersonJobStateSchema,
+  RecentMatterEntrySchema,
+  RecentMattersFileSchema,
+} from './matter/schema.js';
+
+export type {
+  JobState,
+  Matter,
+  Job,
+  WorkbenchLayout,
+  AgentSide,
+  PaneTabKind,
+  PaneTab,
+  DocumentPane,
+  Arrangement,
+  PersonJobState,
+  RecentMatterEntry,
+  RecentMattersFile,
+} from './matter/schema.js';
