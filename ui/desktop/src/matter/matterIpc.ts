@@ -3,6 +3,16 @@ import path from 'node:path';
 import type { Arrangement, JobState, PersonJobState } from '@patbeam/craft';
 import { DEFAULT_JOB_TITLE, MatterStore, isMatterFolder, readMatterFile } from './matterStore';
 import { PersonStore } from './personStore';
+import {
+  authorizeMatterFolder,
+  getMatterFileUrl,
+  listMatterFiles,
+  openMatterFileExternal,
+  readMatterDocxHtml,
+  readMatterFileBytes,
+  readMatterTextFile,
+  watchMatterFiles,
+} from './matterFiles';
 import type {
   CreateJobPayload,
   InitMatterPayload,
@@ -16,7 +26,8 @@ let registered = false;
 interface ActiveWatcher {
   folderPath: string;
   store: MatterStore;
-  dispose: () => void;
+  disposeMetadata: () => void;
+  disposeFiles: () => void;
 }
 
 export function registerMatterIpcHandlers(): void {
@@ -33,7 +44,8 @@ export function registerMatterIpcHandlers(): void {
     if (!existing) {
       return;
     }
-    existing.dispose();
+    existing.disposeMetadata();
+    existing.disposeFiles();
     existing.store.dispose();
     watchersBySender.delete(senderId);
   };
@@ -43,7 +55,7 @@ export function registerMatterIpcHandlers(): void {
     const senderId = sender.id;
     stopWatcherForSender(senderId);
 
-    const dispose = store.watch((snapshot) => {
+    const disposeMetadata = store.watch((snapshot) => {
       if (sender.isDestroyed()) {
         stopWatcherForSender(senderId);
         return;
@@ -56,10 +68,23 @@ export function registerMatterIpcHandlers(): void {
       sender.send('matter:changed', payload);
     });
 
+    const disposeFiles = watchMatterFiles(
+      store.folderPath,
+      (filesEvent) => {
+        if (sender.isDestroyed()) {
+          stopWatcherForSender(senderId);
+          return;
+        }
+        sender.send('matter:files-changed', filesEvent);
+      },
+      150
+    );
+
     watchersBySender.set(senderId, {
       folderPath: store.folderPath,
       store,
-      dispose,
+      disposeMetadata,
+      disposeFiles,
     });
 
     sender.once('destroyed', () => {
@@ -110,6 +135,11 @@ export function registerMatterIpcHandlers(): void {
       lastJobId: activeJobId,
     });
 
+    const [{ baseUrl: fileBaseUrl }, files] = await Promise.all([
+      authorizeMatterFolder(store.folderPath),
+      listMatterFiles(store.folderPath),
+    ]);
+
     watchForSender(event, store);
 
     return {
@@ -118,6 +148,8 @@ export function registerMatterIpcHandlers(): void {
       jobs,
       activeJobId,
       jobStates: Object.fromEntries(jobStatesEntries),
+      fileBaseUrl,
+      files,
     };
   };
 
@@ -241,4 +273,43 @@ export function registerMatterIpcHandlers(): void {
   ipcMain.handle('matter:unwatch', async (event) => {
     stopWatcherForSender(event.sender.id);
   });
+
+  ipcMain.handle('matter:list-files', async (_event, folderPath: string) => {
+    return listMatterFiles(folderPath);
+  });
+
+  ipcMain.handle(
+    'matter:get-file-url',
+    async (_event, folderPath: string, relativePath: string) => {
+      return getMatterFileUrl(folderPath, relativePath);
+    }
+  );
+
+  ipcMain.handle(
+    'matter:read-file-bytes',
+    async (_event, folderPath: string, relativePath: string) => {
+      return readMatterFileBytes(folderPath, relativePath);
+    }
+  );
+
+  ipcMain.handle(
+    'matter:read-docx-html',
+    async (_event, folderPath: string, relativePath: string) => {
+      return readMatterDocxHtml(folderPath, relativePath);
+    }
+  );
+
+  ipcMain.handle(
+    'matter:read-text-file',
+    async (_event, folderPath: string, relativePath: string) => {
+      return readMatterTextFile(folderPath, relativePath);
+    }
+  );
+
+  ipcMain.handle(
+    'matter:open-in-external-app',
+    async (_event, folderPath: string, relativePath: string) => {
+      return openMatterFileExternal(folderPath, relativePath);
+    }
+  );
 }

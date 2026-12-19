@@ -19,12 +19,40 @@ export interface InitMatterPayload {
   defaultJobTitle?: string;
 }
 
+export type MatterFileKind = 'pdf' | 'docx' | 'markdown' | 'image' | 'other';
+
+export interface MatterFileEntry {
+  path: string;
+  name: string;
+  kind: MatterFileKind;
+  sizeBytes: number;
+  mtimeMs: number;
+}
+
+export interface MatterFilesChangedEvent {
+  folderPath: string;
+  files: MatterFileEntry[];
+  mtimeByPath: Record<string, number>;
+}
+
+export interface MatterDocxHtmlResult {
+  html: string;
+  warnings: string[];
+}
+
+export interface MatterOpenExternalResult {
+  ok: boolean;
+  error?: string;
+}
+
 export interface OpenedMatterPayload {
   folderPath: string;
   matter: Matter;
   jobs: Job[];
   activeJobId: string;
   jobStates: Record<string, PersonJobState>;
+  fileBaseUrl?: string;
+  files?: MatterFileEntry[];
 }
 
 export interface CreateJobPayload {
@@ -71,6 +99,16 @@ export interface MatterElectronAPI {
   removeRecent: (folderPath: string) => Promise<void>;
   unwatch: () => Promise<void>;
   onMatterChanged: (callback: (event: MatterChangedEvent) => void) => () => void;
+  listFiles: (folderPath: string) => Promise<MatterFileEntry[]>;
+  getFileUrl: (folderPath: string, relativePath: string) => Promise<string>;
+  readFileBytes: (folderPath: string, relativePath: string) => Promise<Uint8Array>;
+  readDocxHtml: (folderPath: string, relativePath: string) => Promise<MatterDocxHtmlResult>;
+  readTextFile: (folderPath: string, relativePath: string) => Promise<string>;
+  openInExternalApp: (
+    folderPath: string,
+    relativePath: string
+  ) => Promise<MatterOpenExternalResult>;
+  onMatterFilesChanged: (callback: (event: MatterFilesChangedEvent) => void) => () => void;
 }
 
 export type { RecentMatterEntry };

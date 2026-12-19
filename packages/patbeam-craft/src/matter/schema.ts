@@ -118,6 +118,7 @@ export const ArrangementSchema = z
     agentSide: AgentSideSchema,
     agentHidden: z.boolean(),
     panes: z.array(DocumentPaneSchema).max(MAX_DOCUMENT_PANES_M1),
+    split: z.number().min(0.2).max(0.8).optional(),
   })
   .strict();
 

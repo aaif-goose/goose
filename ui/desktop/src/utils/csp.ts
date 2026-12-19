@@ -2,6 +2,7 @@ import type { ExternalBackendConfig } from './settings';
 
 const DEFAULT_CONNECT_SOURCES = [
   "'self'",
+  'patbeam-file:',
   'http://127.0.0.1:*',
   'https://127.0.0.1:*',
   'ws://127.0.0.1:*',
@@ -101,7 +102,7 @@ export function buildCSP(externalBackend?: ExternalBackendConfig): string {
     "default-src 'self';" +
     "style-src 'self' 'unsafe-inline';" +
     "script-src 'self' 'unsafe-inline';" +
-    "img-src 'self' data: https:;" +
+    "img-src 'self' data: https: patbeam-file:;" +
     `connect-src ${connectSrc};` +
     "object-src 'none';" +
     "frame-src 'self' https: http:;" +

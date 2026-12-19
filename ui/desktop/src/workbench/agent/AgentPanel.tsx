@@ -1,6 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { History, PanelLeft, PanelRight, Plus, X } from 'lucide-react';
+import {
+  File,
+  FileImage,
+  FileText,
+  FileType,
+  History,
+  PanelLeft,
+  PanelRight,
+  Plus,
+  X,
+} from 'lucide-react';
 import type { AgentSide, Job, Matter, PersonJobState } from '@patbeam/craft';
+import type { MatterFileEntry, MatterFileKind } from '../../matter/types';
 import { AppEvents } from '../../constants/events';
 import { createSession } from '../../sessions';
 import { acpGetSessionListItem, acpListRecentSessions, type SessionListItem } from '../../acp/sessions';
@@ -28,6 +39,7 @@ interface AgentPanelProps {
   matterFolder: string;
   job: Job;
   jobState: PersonJobState;
+  matterFiles?: readonly MatterFileEntry[];
   isSidePanel: boolean;
   agentSide: AgentSide;
   activeSessions: ActiveWorkbenchSession[];
@@ -37,7 +49,38 @@ interface AgentPanelProps {
   onRenameJob: (jobId: string, newTitle: string) => Promise<Job | null>;
   onSwapSide: () => void;
   onHidePanel: () => void;
-  onOpenDocument?: (filePath: string) => void;
+  onOpenDocument?: (filePath: string, options?: { beside?: boolean }) => void;
+  onOpenFilesMenu?: () => void;
+}
+
+const MAX_FRESH_CHAT_CARDS = 8;
+
+function formatCardSize(sizeBytes: number): string {
+  if (sizeBytes < 1024) return `${sizeBytes} B`;
+  if (sizeBytes < 1024 * 1024) return `${Math.round(sizeBytes / 1024)} KB`;
+  return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function CardFileIcon({ kind }: { kind: MatterFileKind }) {
+  const className = 'mt-0.5 h-3.5 w-3.5 flex-none text-text-tertiary';
+  switch (kind) {
+    case 'pdf':
+    case 'markdown':
+      return <FileText className={className} />;
+    case 'docx':
+      return <FileType className={className} />;
+    case 'image':
+      return <FileImage className={className} />;
+    default:
+      return <File className={className} />;
+  }
+}
+
+function fileCardDetail(entry: MatterFileEntry): string {
+  const lastSlash = entry.path.lastIndexOf('/');
+  const folder = lastSlash > 0 ? entry.path.slice(0, lastSlash) : '';
+  const size = formatCardSize(entry.sizeBytes);
+  return folder ? `${folder} · ${size}` : size;
 }
 
 /**
@@ -50,6 +93,7 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
   matterFolder,
   job,
   jobState,
+  matterFiles = [],
   isSidePanel,
   agentSide,
   activeSessions,
@@ -60,6 +104,7 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
   onSwapSide,
   onHidePanel,
   onOpenDocument,
+  onOpenFilesMenu,
 }) => {
   const { extensionsList } = useConfig();
   const setView = useNavigation();
@@ -222,6 +267,30 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
 
   const noopWorkingDirChange = useCallback(() => {}, []);
 
+  const { freshChatCards, freshChatHeading, totalAvailableFiles } = useMemo(() => {
+    const byPath = new Map<string, MatterFileEntry>(matterFiles.map((file) => [file.path, file]));
+    const jobCards: MatterFileEntry[] = [];
+    for (const relPath of job.documents) {
+      const matched = byPath.get(relPath);
+      if (matched) {
+        jobCards.push(matched);
+      }
+    }
+    if (jobCards.length > 0) {
+      return {
+        freshChatCards: jobCards.slice(0, MAX_FRESH_CHAT_CARDS),
+        freshChatHeading: 'Files of this job',
+        totalAvailableFiles: matterFiles.length,
+      };
+    }
+    return {
+      freshChatCards: matterFiles.slice(0, MAX_FRESH_CHAT_CARDS),
+      freshChatHeading: 'Files of this matter',
+      totalAvailableFiles: matterFiles.length,
+    };
+  }, [job.documents, matterFiles]);
+
+  const isMac = (window?.electron?.platform || 'darwin') === 'darwin';
   const headerTitle = activeChatId ? sessionTitles[activeChatId] || job.title : job.title;
 
   return (
@@ -460,6 +529,56 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
             {isCreatingChat && (
               <div className="mt-3 px-2">
                 <LoadingGoose chatState={ChatState.LoadingConversation} />
+              </div>
+            )}
+
+            {freshChatCards.length > 0 && onOpenDocument && (
+              <div className="mt-5 px-1" data-testid="fresh-chat-file-cards">
+                <div className="mb-2 flex items-center justify-between px-1">
+                  <span className="text-[11px] font-medium text-text-tertiary">
+                    {freshChatHeading}
+                  </span>
+                  {onOpenFilesMenu && (
+                    <button
+                      type="button"
+                      onClick={onOpenFilesMenu}
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-text-tertiary transition-colors hover:bg-background-secondary hover:text-text-primary"
+                    >
+                      <span>
+                        {totalAvailableFiles > freshChatCards.length
+                          ? `All ${totalAvailableFiles} files`
+                          : 'All files'}
+                      </span>
+                      <kbd className="font-sans">{isMac ? '⌘P' : 'Ctrl+P'}</kbd>
+                    </button>
+                  )}
+                </div>
+                <div
+                  className={cn(
+                    'grid gap-1.5',
+                    isSidePanel ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'
+                  )}
+                >
+                  {freshChatCards.map((file) => (
+                    <button
+                      key={file.path}
+                      type="button"
+                      onClick={(event) => onOpenDocument(file.path, { beside: event.altKey })}
+                      title={`Open ${file.name} beside the agent`}
+                      className="flex min-w-0 items-start gap-2.5 rounded-lg border border-border-secondary bg-background-primary px-3 py-2 text-left transition-colors hover:border-border-primary hover:bg-background-secondary"
+                    >
+                      <CardFileIcon kind={file.kind} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium text-text-primary">
+                          {file.name}
+                        </span>
+                        <span className="block truncate text-[11px] text-text-tertiary">
+                          {fileCardDetail(file)}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>

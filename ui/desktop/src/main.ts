@@ -72,6 +72,9 @@ import {
 } from './desktopFileAccess';
 import { getWindowIconFilename } from './utils/windowIcon';
 import { registerMatterIpcHandlers } from './matter/matterIpc';
+import { registerMatterFileProtocol, registerMatterFileScheme } from './matter/matterFiles';
+
+registerMatterFileScheme();
 
 const windowIconPath = path.join(__dirname, '../images', getWindowIconFilename(process.platform));
 
@@ -2437,6 +2440,7 @@ async function appMain() {
   });
 
   const rendererSession = session.fromPartition('persist:goose');
+  registerMatterFileProtocol([session.defaultSession, rendererSession]);
   await configureProxy(session.defaultSession, rendererSession);
 
   // Ensure Windows shims are available before any MCP processes are spawned

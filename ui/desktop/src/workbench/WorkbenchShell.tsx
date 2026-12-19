@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { IpcRendererEvent } from 'electron';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
-import { FolderOpen, PanelLeft, PanelRight } from 'lucide-react';
+import { Files, FolderOpen, PanelLeft, PanelRight } from 'lucide-react';
 import type { WorkbenchLayout } from '@patbeam/craft';
 import type { UserInput } from '../types/message';
 import type { LiveVoiceController } from '../liveVoice/useLiveVoice';
@@ -12,7 +12,18 @@ import { MatterJobSelector } from './top-bar/MatterJobSelector';
 import { ConfirmMatterDialog } from './top-bar/ConfirmMatterDialog';
 import { WorkbenchRail } from './rail/WorkbenchRail';
 import { AgentPanel, type ActiveWorkbenchSession } from './agent/AgentPanel';
-import { EmptyDocumentArea } from './EmptyDocumentArea';
+import {
+  DEFAULT_SPLIT,
+  PaneContainer,
+  type PaneFileAccess,
+  initialPanesState,
+  paneActions,
+  paneReducer,
+  restoreArrangement,
+  serializeArrangement,
+  tabForFile,
+} from './panes';
+import { FilesMenu, type FilesMenuFile, useFilesMenuShortcut } from './files';
 
 export interface WorkbenchShellProps {
   activeSessions: ActiveWorkbenchSession[];
@@ -25,6 +36,56 @@ const LAYOUT_OPTIONS: Array<{ id: WorkbenchLayout; label: string; hideOnNarrow?:
   { id: 'both', label: 'Both', hideOnNarrow: true },
   { id: 'documents', label: 'Documents' },
 ];
+
+function buildClientMatterFileUrl(baseUrl: string, relativePath: string): string {
+  const encoded = relativePath
+    .split('/')
+    .filter(Boolean)
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+  return `${baseUrl.replace(/\/+$/, '')}/${encoded}`;
+}
+
+function toMatterRelativePath(filePath: string, matterFolder: string): string | null {
+  const cleanedPath = filePath.replace(/\\/g, '/').trim();
+  if (!cleanedPath) {
+    return null;
+  }
+
+  const cleanedFolder = matterFolder.replace(/\\/g, '/').replace(/\/+$/, '');
+  let relative = cleanedPath;
+
+  if (cleanedFolder && cleanedPath.startsWith(`${cleanedFolder}/`)) {
+    relative = cleanedPath.slice(cleanedFolder.length + 1);
+  } else if (/^([a-zA-Z]:\/|\/)/.test(cleanedPath)) {
+    return null;
+  }
+
+  relative = relative
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/\/+/g, '/')
+    .replace(/\/+$/, '');
+
+  if (!relative) {
+    return null;
+  }
+
+  const segments = relative.split('/');
+  if (segments.some((segment) => !segment || segment === '.' || segment === '..')) {
+    return null;
+  }
+  if (segments[0].toLowerCase() === '.patbeam') {
+    return null;
+  }
+
+  return relative;
+}
+
+function formatFileSize(sizeBytes: number): string {
+  if (sizeBytes < 1024) return `${sizeBytes} B`;
+  if (sizeBytes < 1024 * 1024) return `${Math.round(sizeBytes / 1024)} KB`;
+  return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 /**
  * The calm craft PatBeam Workbench shell (M1-T1).
@@ -88,6 +149,228 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
   ]);
 
   const { arrangement, updateArrangement } = workbench;
+  const [panesState, dispatchPanes] = useReducer(paneReducer, initialPanesState);
+  const [filesMenuOpen, setFilesMenuOpen] = useState(false);
+
+  const currentJobKey =
+    workbench.folderPath && workbench.activeJobId
+      ? `${workbench.folderPath}::${workbench.activeJobId}`
+      : null;
+
+  const arrangementRef = useRef(arrangement);
+  arrangementRef.current = arrangement;
+  const matterFilesRef = useRef(workbench.matterFiles);
+  matterFilesRef.current = workbench.matterFiles;
+  const filesLoadedRef = useRef(workbench.filesLoaded);
+  filesLoadedRef.current = workbench.filesLoaded;
+  const fileRevisionsRef = useRef(workbench.fileRevisions);
+  fileRevisionsRef.current = workbench.fileRevisions;
+  const currentJobKeyRef = useRef(currentJobKey);
+  currentJobKeyRef.current = currentJobKey;
+  const hydratedJobKeyRef = useRef<string | null>(null);
+
+  // Restore saved panes and divider split when switching matters or jobs
+  useEffect(() => {
+    if (!currentJobKey) {
+      hydratedJobKeyRef.current = null;
+      dispatchPanes(paneActions.restore([]));
+      dispatchPanes(paneActions.setSplit(DEFAULT_SPLIT));
+      return;
+    }
+    if (hydratedJobKeyRef.current === currentJobKey) {
+      return;
+    }
+    hydratedJobKeyRef.current = currentJobKey;
+
+    const saved = arrangementRef.current;
+    const restored = restoreArrangement(saved.panes, {
+      existingPaths: filesLoadedRef.current
+        ? matterFilesRef.current.map((file) => file.path)
+        : undefined,
+    });
+    dispatchPanes(paneActions.restore(serializeArrangement(restored)));
+    dispatchPanes(paneActions.setSplit(saved.split ?? DEFAULT_SPLIT));
+  }, [currentJobKey]);
+
+  // Silently prune tabs whose underlying files were deleted from disk
+  useEffect(() => {
+    if (!workbench.filesLoaded || !currentJobKey) {
+      return;
+    }
+    dispatchPanes(paneActions.pruneMissingFiles(workbench.matterFiles.map((file) => file.path)));
+  }, [workbench.filesLoaded, workbench.matterFiles, currentJobKey]);
+
+  const serializedPanes = useMemo(() => serializeArrangement(panesState), [panesState]);
+
+  // Persist panes and divider split per job whenever the user changes them
+  useEffect(() => {
+    const activeKey = currentJobKeyRef.current;
+    if (!activeKey || hydratedJobKeyRef.current !== activeKey) {
+      return;
+    }
+    const saved = arrangementRef.current;
+    const savedSplit = saved.split ?? DEFAULT_SPLIT;
+    const panesUnchanged = JSON.stringify(serializedPanes) === JSON.stringify(saved.panes);
+    const splitUnchanged = Math.abs(panesState.split - savedSplit) < 1e-6;
+
+    if (panesUnchanged && splitUnchanged) {
+      return;
+    }
+
+    updateArrangement((prev) => ({
+      ...prev,
+      panes: serializedPanes,
+      split: panesState.split,
+    }));
+  }, [serializedPanes, panesState.split, updateArrangement]);
+
+  const paneFileAccess = useMemo<PaneFileAccess>(() => {
+    const folderPath = workbench.folderPath;
+    const fileBaseUrl = workbench.fileBaseUrl;
+    const matterApi = window.electron?.matter;
+
+    return {
+      pdfUrl: (relativePath) => {
+        if (!fileBaseUrl) {
+          return undefined;
+        }
+        return buildClientMatterFileUrl(fileBaseUrl, relativePath);
+      },
+      loadBytes: async (relativePath) => {
+        if (!folderPath || !matterApi) {
+          throw new Error('Matter file access is unavailable');
+        }
+        const bytes = await matterApi.readFileBytes(folderPath, relativePath);
+        return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      },
+      loadDocxHtml: async (relativePath) => {
+        if (!folderPath || !matterApi) {
+          throw new Error('Matter file access is unavailable');
+        }
+        return matterApi.readDocxHtml(folderPath, relativePath);
+      },
+      loadText: async (relativePath) => {
+        if (!folderPath || !matterApi) {
+          throw new Error('Matter file access is unavailable');
+        }
+        return matterApi.readTextFile(folderPath, relativePath);
+      },
+      loadImageSrc: async (relativePath) => {
+        if (!folderPath || !matterApi) {
+          throw new Error('Matter file access is unavailable');
+        }
+        const url = await matterApi.getFileUrl(folderPath, relativePath);
+        const rev = fileRevisionsRef.current[relativePath];
+        return rev !== undefined ? `${url}?v=${encodeURIComponent(String(rev))}` : url;
+      },
+      openInWord:
+        folderPath && matterApi
+          ? (relativePath) => {
+              void matterApi.openInExternalApp(folderPath, relativePath);
+            }
+          : undefined,
+    };
+  }, [workbench.folderPath, workbench.fileBaseUrl]);
+
+  const openMatterFile = useCallback(
+    (filePath: string, options?: { beside?: boolean; page?: number }) => {
+      const folder = workbench.folderPath;
+      if (!folder) {
+        return;
+      }
+      const relativePath = toMatterRelativePath(filePath, folder);
+      if (!relativePath) {
+        return;
+      }
+      const matched = workbench.matterFiles.find((entry) => entry.path === relativePath);
+      const tab = tabForFile({
+        path: relativePath,
+        name: matched?.name,
+        page: options?.page,
+      });
+
+      if (!tab) {
+        if (window.electron?.matter?.openInExternalApp) {
+          void window.electron.matter.openInExternalApp(folder, relativePath);
+        }
+        return;
+      }
+
+      dispatchPanes(options?.beside ? paneActions.openBeside(tab) : paneActions.openTab(tab));
+
+      updateArrangement((prev) =>
+        prev.layout === 'agent' && !prev.agentHidden
+          ? { ...prev, layout: 'both', agentHidden: false }
+          : prev
+      );
+    },
+    [workbench.folderPath, workbench.matterFiles, updateArrangement]
+  );
+
+  const toggleFilesMenu = useCallback(() => {
+    if (!workbench.matter || !workbench.activeJob) {
+      return;
+    }
+    setFilesMenuOpen((prev) => !prev);
+  }, [workbench.matter, workbench.activeJob]);
+
+  useFilesMenuShortcut(toggleFilesMenu);
+
+  const filesMenuItems = useMemo<FilesMenuFile[]>(() => {
+    const jobDocSet = new Set(workbench.activeJob?.documents ?? []);
+    return workbench.matterFiles.map((entry) => {
+      const lastSlash = entry.path.lastIndexOf('/');
+      const folder = lastSlash > 0 ? entry.path.slice(0, lastSlash) : '';
+      const sizeLabel = formatFileSize(entry.sizeBytes);
+      return {
+        path: entry.path,
+        name: entry.name,
+        kind: entry.kind,
+        inJob: jobDocSet.has(entry.path),
+        detail: folder ? `${folder} · ${sizeLabel}` : sizeLabel,
+      };
+    });
+  }, [workbench.matterFiles, workbench.activeJob?.documents]);
+
+  const handleOpenFilesMenu = useCallback(() => {
+    if (workbench.matter && workbench.activeJob) {
+      setFilesMenuOpen(true);
+    }
+  }, [workbench.matter, workbench.activeJob]);
+
+  const handleFilesMenuOpen = useCallback(
+    (file: FilesMenuFile) => {
+      openMatterFile(file.path, { beside: false });
+    },
+    [openMatterFile]
+  );
+
+  const handleFilesMenuOpenBeside = useCallback(
+    (file: FilesMenuFile) => {
+      openMatterFile(file.path, { beside: true });
+    },
+    [openMatterFile]
+  );
+
+  const { activeJobId, addJobDocument, removeJobDocument } = workbench;
+
+  const handleAddFileToJob = useCallback(
+    (file: FilesMenuFile) => {
+      if (activeJobId) {
+        void addJobDocument(activeJobId, file.path);
+      }
+    },
+    [activeJobId, addJobDocument]
+  );
+
+  const handleRemoveFileFromJob = useCallback(
+    (file: FilesMenuFile) => {
+      if (activeJobId) {
+        void removeJobDocument(activeJobId, file.path);
+      }
+    },
+    [activeJobId, removeJobDocument]
+  );
 
   const setLayout = useCallback(
     (nextLayout: WorkbenchLayout) => {
@@ -194,9 +477,24 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
 
         <div className="min-w-0 flex-1" />
 
-        {/* Layout segmented control + agent side controls */}
+        {/* Files button + Layout segmented control + agent side controls */}
         {workbench.matter && workbench.activeJob && (
           <div className="no-drag flex flex-none items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleOpenFilesMenu}
+              title={`Files (${isMac ? '⌘P' : 'Ctrl+P'})`}
+              aria-label="Files"
+              data-testid="files-menu-button"
+              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border-secondary bg-background-primary px-2.5 text-xs font-medium text-text-secondary transition-colors hover:bg-background-secondary hover:text-text-primary"
+            >
+              <Files className="h-3.5 w-3.5 text-text-tertiary" />
+              <span>Files</span>
+              <kbd className="font-sans text-[11px] text-text-tertiary">
+                {isMac ? '⌘P' : 'Ctrl+P'}
+              </kbd>
+            </button>
+
             <div
               role="group"
               aria-label="Layout"
@@ -334,6 +632,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
                   matterFolder={workbench.folderPath}
                   job={workbench.activeJob}
                   jobState={workbench.activeJobState}
+                  matterFiles={workbench.matterFiles}
                   isSidePanel={isSidePanel}
                   agentSide={arrangement.agentSide}
                   activeSessions={activeSessions}
@@ -343,6 +642,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
                   onRenameJob={workbench.renameJob}
                   onSwapSide={swapAgentSide}
                   onHidePanel={toggleAgentHidden}
+                  onOpenDocument={openMatterFile}
+                  onOpenFilesMenu={handleOpenFilesMenu}
                 />
               )}
 
@@ -353,10 +654,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
                     isSidePanel ? 'hidden md:flex' : 'flex'
                   )}
                 >
-                  <EmptyDocumentArea
-                    job={workbench.activeJob}
-                    agentHidden={arrangement.agentHidden || arrangement.layout === 'documents'}
-                    onShowAgent={focusAgent}
+                  <PaneContainer
+                    state={panesState}
+                    dispatch={dispatchPanes}
+                    files={paneFileAccess}
+                    revisions={workbench.fileRevisions}
+                    onOpenFilesMenu={handleOpenFilesMenu}
                   />
                 </div>
               )}
@@ -364,6 +667,18 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
           )}
         </main>
       </div>
+
+      {workbench.matter && workbench.activeJob && (
+        <FilesMenu
+          open={filesMenuOpen}
+          onOpenChange={setFilesMenuOpen}
+          files={filesMenuItems}
+          onOpen={handleFilesMenuOpen}
+          onOpenBeside={handleFilesMenuOpenBeside}
+          onAddToJob={handleAddFileToJob}
+          onRemoveFromJob={handleRemoveFileFromJob}
+        />
+      )}
 
       <ConfirmMatterDialog
         pending={workbench.pendingFolder}

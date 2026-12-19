@@ -10,7 +10,11 @@ import type {
   WorkspaceDocumentContent,
   WorkspaceDocumentSummary,
 } from './utils/workspaceDocuments';
-import type { MatterChangedEvent, MatterElectronAPI } from './matter/types';
+import type {
+  MatterChangedEvent,
+  MatterElectronAPI,
+  MatterFilesChangedEvent,
+} from './matter/types';
 
 // Mapping from settings keys to their old localStorage keys for lazy migration
 const localStorageKeyMap: Partial<Record<SettingKey, string>> = {
@@ -399,6 +403,26 @@ const electronAPI: ElectronAPI = {
       ipcRenderer.on('matter:changed', listener);
       return () => {
         ipcRenderer.removeListener('matter:changed', listener);
+      };
+    },
+    listFiles: (folderPath) => ipcRenderer.invoke('matter:list-files', folderPath),
+    getFileUrl: (folderPath, relativePath) =>
+      ipcRenderer.invoke('matter:get-file-url', folderPath, relativePath),
+    readFileBytes: (folderPath, relativePath) =>
+      ipcRenderer.invoke('matter:read-file-bytes', folderPath, relativePath),
+    readDocxHtml: (folderPath, relativePath) =>
+      ipcRenderer.invoke('matter:read-docx-html', folderPath, relativePath),
+    readTextFile: (folderPath, relativePath) =>
+      ipcRenderer.invoke('matter:read-text-file', folderPath, relativePath),
+    openInExternalApp: (folderPath, relativePath) =>
+      ipcRenderer.invoke('matter:open-in-external-app', folderPath, relativePath),
+    onMatterFilesChanged: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: MatterFilesChangedEvent) => {
+        callback(payload);
+      };
+      ipcRenderer.on('matter:files-changed', listener);
+      return () => {
+        ipcRenderer.removeListener('matter:files-changed', listener);
       };
     },
   },
