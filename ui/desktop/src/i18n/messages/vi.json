@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose đã hoàn thành tác vụ."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "Tối đa {limit} hình ảnh mỗi tin nhắn"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "Không thể lấy đường dẫn cục bộ của các tệp này"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Lỗi đọc chính tả"
   },
@@ -1004,6 +1010,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "Bắt buộc nhập URL điểm cuối"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Kết nối thành công (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Sao chép lỗi"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Kết nối thất bại"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose không thể hoàn tất việc kiểm tra kết nối."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Cần đăng nhập"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Kiểm tra kết nối"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Đang kiểm tra kết nối…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Mô tả"
   },
@@ -1135,6 +1162,9 @@
   },
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Thay đổi chưa lưu"
+  },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Dùng thời gian chờ mặc định"
   },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Thời gian chờ"
@@ -1421,14 +1451,14 @@
   "imagePreview.altText": {
     "defaultMessage": "hình ảnh goose"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "Nhấp để thu gọn"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "Nhấp để mở rộng"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "Không thể tải hình ảnh"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "Trình xem ảnh"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "Hủy"

@@ -27,6 +27,7 @@ pub const THOUGHT_SIGNATURE_KEY: &str = "thoughtSignature";
 const SYNTHETIC_THOUGHT_SIGNATURE: &str = "skip_thought_signature_validator";
 const DEFAULT_THINKING_BUDGET: i32 = 8192;
 const MAX_TOKENS: &str = "MAX_TOKENS";
+const UNPARSEABLE_TOOL_CALL_NAME: &str = "unparseable_tool_call";
 
 pub fn metadata_with_signature(signature: &str) -> ProviderMetadata {
     let mut map = ProviderMetadata::new();
@@ -120,42 +121,39 @@ pub fn format_messages(messages: &[Message], nested_function_response_media: boo
                             parts.push(json!({"text": text.text}));
                         }
                     }
-                    MessageContentBlock::ToolRequest(request) => match &request.tool_call {
-                        Ok(tool_call) => {
-                            let name = sanitize_function_name(&tool_call.name);
-                            tool_names.insert(request.id.as_str(), name.clone());
-                            let mut function_call_part = Map::new();
-                            function_call_part.insert("id".to_string(), json!(request.id));
-                            function_call_part.insert("name".to_string(), json!(name));
+                    MessageContentBlock::ToolRequest(request) => {
+                        let (name, arguments) = match &request.tool_call {
+                            Ok(tool_call) => (
+                                sanitize_function_name(&tool_call.name),
+                                tool_call.arguments.as_ref(),
+                            ),
+                            // Emit a placeholder functionCall so the paired functionResponse
+                            // carrying the parse error is not orphaned.
+                            Err(_) => (UNPARSEABLE_TOOL_CALL_NAME.to_string(), None),
+                        };
+                        tool_names.insert(request.id.as_str(), name.clone());
+                        let mut function_call_part = Map::new();
+                        function_call_part.insert("id".to_string(), json!(request.id));
+                        function_call_part.insert("name".to_string(), json!(name));
 
-                            if let Some(args) = &tool_call.arguments {
-                                if !args.is_empty() {
-                                    function_call_part
-                                        .insert("args".to_string(), args.clone().into());
-                                }
-                            }
-
-                            let mut part = Map::new();
-                            part.insert("functionCall".to_string(), json!(function_call_part));
-
-                            if include_signature {
-                                if let Some(signature) = get_thought_signature(&request.metadata) {
-                                    insert_thought_signature(&mut part, signature);
-                                } else if needs_synthetic_for_first_model_tool_call {
-                                    insert_thought_signature(
-                                        &mut part,
-                                        SYNTHETIC_THOUGHT_SIGNATURE,
-                                    );
-                                }
-                            }
-                            needs_synthetic_for_first_model_tool_call = false;
-
-                            parts.push(json!(part));
+                        if let Some(args) = arguments.filter(|args| !args.is_empty()) {
+                            function_call_part.insert("args".to_string(), args.clone().into());
                         }
-                        Err(e) => {
-                            parts.push(json!({"text":format!("Error: {}", e)}));
+
+                        let mut part = Map::new();
+                        part.insert("functionCall".to_string(), json!(function_call_part));
+
+                        if include_signature {
+                            if let Some(signature) = get_thought_signature(&request.metadata) {
+                                insert_thought_signature(&mut part, signature);
+                            } else if needs_synthetic_for_first_model_tool_call {
+                                insert_thought_signature(&mut part, SYNTHETIC_THOUGHT_SIGNATURE);
+                            }
                         }
-                    },
+                        needs_synthetic_for_first_model_tool_call = false;
+
+                        parts.push(json!(part));
+                    }
                     MessageContentBlock::ToolResponse(response) => match &response.tool_result {
                         Ok(result) => {
                             let mut tool_content = Vec::new();
@@ -1323,6 +1321,31 @@ mod tests {
         let error = request.tool_call.as_ref().unwrap_err();
         assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
         assert!(error.message.contains("output token limit"));
+
+        let response_msg = Message::user().with_tool_response(
+            request.id.clone(),
+            Ok(CallToolResult::error(vec![ContentBlock::text(
+                "The tool call could not be parsed",
+            )])),
+        );
+        let formatted = format_messages(&[message, response_msg], false);
+        assert_eq!(
+            formatted[0]["parts"][1],
+            json!({
+                "functionCall": {
+                    "id": "call_123",
+                    "name": UNPARSEABLE_TOOL_CALL_NAME,
+                },
+                "thoughtSignature": SYNTHETIC_THOUGHT_SIGNATURE,
+            })
+        );
+        let function_response = &formatted[1]["parts"][0]["functionResponse"];
+        assert_eq!(function_response["id"], "call_123");
+        assert_eq!(function_response["name"], UNPARSEABLE_TOOL_CALL_NAME);
+        assert_eq!(
+            function_response["response"]["content"]["text"],
+            "The tool call could not be parsed"
+        );
     }
 
     #[test]
@@ -1607,6 +1630,35 @@ mod tests {
             formatted[1]["parts"][0][THOUGHT_SIGNATURE_KEY],
             SYNTHETIC_THOUGHT_SIGNATURE
         );
+    }
+
+    #[test]
+    fn test_invalid_first_parallel_call_uses_synthetic_signature() {
+        let message = response_to_message(google_response(vec![
+            json!({
+                "functionCall": {"id": "call_a", "name": "invalid name!"},
+                "thoughtSignature": "thought_sig_abc",
+            }),
+            json!({
+                "functionCall": {"id": "call_b", "name": "echo"},
+            }),
+        ]))
+        .unwrap();
+
+        let formatted = format_messages(&[message], false);
+        let parts = &formatted[0]["parts"];
+        assert_eq!(
+            parts[0],
+            json!({
+                "functionCall": {
+                    "id": "call_a",
+                    "name": UNPARSEABLE_TOOL_CALL_NAME,
+                },
+                "thoughtSignature": SYNTHETIC_THOUGHT_SIGNATURE,
+            })
+        );
+        assert_eq!(parts[1]["functionCall"]["name"], "echo");
+        assert!(parts[1].get(THOUGHT_SIGNATURE_KEY).is_none());
     }
 
     const GOOGLE_TEXT_STREAM: &str = concat!(

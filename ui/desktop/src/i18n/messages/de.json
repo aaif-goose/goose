@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose hat die Aufgabe abgeschlossen."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "Höchstens {limit} Bilder pro Nachricht"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "Der lokale Pfad dieser Dateien konnte nicht ermittelt werden"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Diktierfehler"
   },
@@ -1004,6 +1010,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "Endpunkt-URL ist erforderlich"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Verbindung erfolgreich (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Fehler kopieren"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Verbindung fehlgeschlagen"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose konnte den Verbindungstest nicht abschließen."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Anmeldung erforderlich"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Verbindung testen"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Verbindung wird getestet…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Beschreibung"
   },
@@ -1135,6 +1162,9 @@
   },
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Nicht gespeicherte Änderungen"
+  },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Standardzeitlimit verwenden"
   },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Zeitlimit"
@@ -1421,14 +1451,14 @@
   "imagePreview.altText": {
     "defaultMessage": "goose-Bild"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "Zum Einklappen klicken"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "Zum Ausklappen klicken"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "Bild kann nicht geladen werden"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "Bildbetrachter"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "Abbrechen"

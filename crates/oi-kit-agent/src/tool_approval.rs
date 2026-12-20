@@ -9,7 +9,7 @@ use oi_kit_provider_types::conversation::message::{
 use oi_kit_provider_types::conversation::Conversation;
 use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
 use oi_kit_provider_types::permission::Permission;
-use rmcp::model::CallToolRequestParams;
+use rmcp::model::{CallToolRequestParams, JsonObject};
 
 use crate::operation::{
     applied, messages_since_kickoff, not_applicable, yielded, Emitter, Operation, OperationResult,
@@ -18,14 +18,21 @@ use crate::tool_call_state::{add_error_response, pending_tool_requests, request_
 
 pub const APPROVAL_OPERATION: &str = "tool_approval";
 const SEEN: &str = "seen";
+const CONFIRMATION_METADATA: &str = "confirmation_metadata";
 
 pub const DEFAULT_DECLINED_MESSAGE: &str = "The user declined to run this tool.";
 
 #[derive(Debug)]
 pub enum ApprovalDecision {
     Allow,
-    Deny { reason: String },
-    Ask { prompt: Option<String> },
+    Deny {
+        reason: String,
+    },
+    Ask {
+        prompt: Option<String>,
+        /// Saved with the confirmation request and returned to `on_confirmation`.
+        metadata: Option<serde_json::Value>,
+    },
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -38,11 +45,22 @@ pub trait ToolApproval<S>: MaybeSend + MaybeSync {
         requests: &[&ToolRequest],
     ) -> Result<Vec<ApprovalDecision>>;
 
+    /// The arguments shown to the user. Execution uses the original tool call.
+    fn confirmation_arguments(
+        &self,
+        _session: &S,
+        _request_id: &str,
+        call: &CallToolRequestParams,
+    ) -> JsonObject {
+        call.arguments.clone().unwrap_or_default()
+    }
+
     async fn on_confirmation(
         &self,
         _session: &S,
         _request: &ToolRequest,
         _permission: &Permission,
+        _metadata: Option<&serde_json::Value>,
     ) -> Result<()> {
         Ok(())
     }
@@ -91,10 +109,11 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
         session: &S,
         request: &ToolRequest,
         permission: &Permission,
+        metadata: Option<&serde_json::Value>,
         emit: &Emitter,
     ) -> Result<OperationResult<E>> {
         self.approval
-            .on_confirmation(session, request, permission)
+            .on_confirmation(session, request, permission, metadata)
             .await?;
         if matches!(permission, Permission::AllowOnce | Permission::AlwaysAllow) {
             return applied([E::from(seen_message(&[&request.id]))]);
@@ -132,8 +151,19 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
                 ApprovalDecision::Deny { reason } => {
                     add_error_response(&mut tool_responses, request, &reason)
                 }
-                ApprovalDecision::Ask { prompt } => {
-                    effects.push(confirmation_request(request, call, prompt));
+                ApprovalDecision::Ask { prompt, metadata } => {
+                    let arguments =
+                        self.approval
+                            .confirmation_arguments(session, &request.id, call);
+                    let mut confirmation = confirmation_request(request, call, arguments, prompt);
+                    if let Some(metadata) = metadata {
+                        confirmation.metadata.set_operation_note(
+                            APPROVAL_OPERATION,
+                            CONFIRMATION_METADATA,
+                            metadata,
+                        );
+                    }
+                    effects.push(confirmation);
                 }
             }
         }
@@ -150,15 +180,11 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
 fn confirmation_request(
     request: &ToolRequest,
     call: &CallToolRequestParams,
+    arguments: JsonObject,
     prompt: Option<String>,
 ) -> Message {
     Message::assistant()
-        .with_action_required(
-            request.id.clone(),
-            call.name.to_string(),
-            call.arguments.clone().unwrap_or_default(),
-            prompt,
-        )
+        .with_action_required(request.id.clone(), call.name.to_string(), arguments, prompt)
         .user_only()
         .with_generated_id_if_missing()
 }
@@ -189,24 +215,25 @@ where
             .flatten()
             .filter_map(serde_json::Value::as_str)
             .collect();
-        let mut confirmations = HashSet::new();
+        let mut confirmations = HashMap::new();
         let mut answers = HashMap::new();
-        for action in messages
-            .iter()
-            .flat_map(|message| &message.content)
-            .filter_map(|content| match content {
-                MessageContent::ActionRequired(action) => Some(&action.data),
-                _ => None,
-            })
-        {
-            match action {
-                ActionRequiredData::ToolConfirmation { id, .. } => {
-                    confirmations.insert(id.as_str());
+        for message in messages {
+            for content in &message.content {
+                let MessageContent::ActionRequired(action) = content else {
+                    continue;
+                };
+                match &action.data {
+                    ActionRequiredData::ToolConfirmation { id, .. } => {
+                        let metadata = message
+                            .metadata
+                            .operation_note(APPROVAL_OPERATION, CONFIRMATION_METADATA);
+                        confirmations.insert(id.as_str(), metadata);
+                    }
+                    ActionRequiredData::ToolConfirmationResponse { id, permission } => {
+                        answers.insert(id.as_str(), permission);
+                    }
+                    _ => {}
                 }
-                ActionRequiredData::ToolConfirmationResponse { id, permission } => {
-                    answers.insert(id.as_str(), permission);
-                }
-                _ => {}
             }
         }
 
@@ -222,7 +249,7 @@ where
             if seen.contains(id) {
                 continue;
             }
-            if confirmations.contains(id) {
+            if let Some(&metadata) = confirmations.get(id) {
                 if let Some(&permission) = answers.get(id) {
                     if legacy == Some(true)
                         && matches!(permission, Permission::AllowOnce | Permission::AlwaysAllow)
@@ -230,7 +257,7 @@ where
                         continue;
                     }
                     return self
-                        .apply_user_answer(session, request, permission, emit)
+                        .apply_user_answer(session, request, permission, metadata, emit)
                         .await;
                 }
                 waiting = true;

@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useMemo, useCall
 import { acpReadAllConfig, acpReadConfig, acpRemoveConfig, acpUpsertConfig } from '../acp/config';
 import { acpListProviderDetails } from '../acp/providers';
 import {
+  type AddConfigExtensionOptions,
   getConfiguredExtensions,
   addConfigExtension,
   removeConfigExtension,
@@ -31,7 +32,12 @@ interface ConfigContextType {
   upsert: (key: string, value: unknown, is_secret: boolean) => Promise<void>;
   read: (key: string, is_secret: boolean, options?: { throwOnError?: boolean }) => Promise<unknown>;
   remove: (key: string, is_secret: boolean) => Promise<void>;
-  addExtension: (name: string, config: ExtensionConfig, enabled: boolean) => Promise<void>;
+  addExtension: (
+    name: string,
+    config: ExtensionConfig,
+    enabled: boolean,
+    options?: AddConfigExtensionOptions
+  ) => Promise<void>;
   setExtensionEnabled: (configKey: string, enabled: boolean) => Promise<void>;
   removeExtension: (name: string) => Promise<void>;
   getProviders: (b: boolean) => Promise<ProviderDetails[]>;
@@ -97,8 +103,13 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
   }, []);
 
   const addExtension = useCallback(
-    async (_name: string, config: ExtensionConfig, enabled: boolean) => {
-      await addConfigExtension(config, enabled);
+    async (
+      _name: string,
+      config: ExtensionConfig,
+      enabled: boolean,
+      options?: AddConfigExtensionOptions
+    ) => {
+      await addConfigExtension(config, enabled, options);
       await reloadConfig();
       // Refresh extensions list after successful addition
       await refreshExtensions();

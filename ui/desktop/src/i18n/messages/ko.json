@@ -167,6 +167,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "goose가 작업을 완료했습니다."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "메시지당 최대 {limit}개의 이미지를 첨부할 수 있습니다"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "이 파일들의 로컬 경로를 가져올 수 없습니다"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "받아쓰기 오류"
   },
@@ -1004,6 +1010,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "엔드포인트 URL이 필요합니다"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "연결 성공 (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "오류 복사"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "연결 실패"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose가 연결 테스트를 완료할 수 없습니다."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "로그인이 필요합니다"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "연결 테스트"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "연결 테스트 중…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "설명"
   },
@@ -1135,6 +1162,9 @@
   },
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "저장되지 않은 변경 사항"
+  },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "기본 제한 시간 사용"
   },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "시간 초과"
@@ -1421,14 +1451,14 @@
   "imagePreview.altText": {
     "defaultMessage": "goose 이미지"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "접으려면 클릭하세요."
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "펼치려면 클릭하세요."
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "이미지를 로드할 수 없습니다."
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "이미지 뷰어"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "취소"

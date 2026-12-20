@@ -1,7 +1,6 @@
 use crate::config::{Config, ConfigError};
 use crate::conversation::message::Message;
 use crate::providers::base::Provider;
-use crate::providers::get_from_registry;
 use crate::recipe::Settings;
 use anyhow::{anyhow, Result};
 use oi_kit_providers::conversation::token_usage::ProviderUsage;
@@ -23,35 +22,30 @@ pub fn model_config_from_user_config(
 pub async fn resolve_provider_and_model_config(
     config: &Config,
     requested_provider: Option<String>,
+    requested_model: Option<String>,
     recipe_settings: Option<&Settings>,
 ) -> Result<(String, ModelConfig)> {
-    let recipe_model = recipe_settings.and_then(|s| s.goose_model.clone());
-    let explicit_provider = recipe_settings
+    let requested_provider =
+        requested_provider.or_else(|| crate::config::get_active_provider(config));
+    let provider = recipe_settings
         .and_then(|s| s.goose_provider.clone())
-        .or(requested_provider);
-
-    let (provider, model) = match explicit_provider {
-        Some(provider) => {
-            let model = match recipe_model {
-                Some(model) => model,
-                None => get_from_registry(&provider)
-                    .await?
-                    .metadata()
-                    .default_model
-                    .clone(),
-            };
-            (provider, model)
-        }
-        None => {
-            let provider = config.get_goose_provider()?;
-            let model = match recipe_model {
-                Some(model) => model,
-                None => config.get_goose_model()?,
-            };
-            (provider, model)
-        }
-    };
-
+        .or_else(|| requested_provider.clone())
+        .ok_or_else(|| ConfigError::NotFound("GOOSE_PROVIDER".to_string()))?;
+    let recipe_model = recipe_settings.and_then(|s| s.goose_model.clone());
+    let requested_model =
+        requested_model.filter(|_| requested_provider.as_ref() == Some(&provider));
+    let model = [recipe_model, requested_model]
+        .into_iter()
+        .flatten()
+        .find(|model| crate::config::model_is_selectable(&provider, model))
+        .or_else(|| crate::config::configured_model_for_provider(config, &provider))
+        .ok_or_else(|| {
+            if recipe_settings.is_some() {
+                anyhow!("No model configured for {provider}; specify goose_model in the recipe")
+            } else {
+                anyhow!("No model selected for {provider}. Select a model to start chatting.")
+            }
+        })?;
     let mut model_config = model_config_from_user_config(&provider, &model)?;
     if let Some(temperature) = recipe_settings.and_then(|s| s.temperature) {
         model_config = model_config.with_temperature(Some(temperature));
