@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { Bookmark, BookmarkCheck, LayoutGrid, MessageSquare, RotateCw } from 'lucide-react';
+import {
+  Bookmark,
+  BookmarkCheck,
+  ExternalLink,
+  LayoutGrid,
+  MessageSquare,
+  RotateCw,
+} from 'lucide-react';
 import McpAppRenderer from '../../components/McpApps/McpAppRenderer';
 import type { McpAppToolInput } from '../../components/McpApps/types';
 import { cn } from '../../utils';
@@ -38,6 +45,8 @@ export interface ViewTabProps {
   isKept?: boolean;
   /** Optional callback to save this matter view for use in other matters. */
   onKeep?: () => Promise<void> | void;
+  /** Optional callback to detach this view into its own standalone OS window (e.g. for a second screen). */
+  onPopOut?: () => Promise<void> | void;
   className?: string;
 }
 
@@ -61,6 +70,7 @@ export const ViewTab: React.FC<ViewTabProps> = ({
   append,
   isKept,
   onKeep,
+  onPopOut,
   className,
 }) => {
   const paneRef = useRef<HTMLDivElement>(null);
@@ -212,6 +222,18 @@ export const ViewTab: React.FC<ViewTabProps> = ({
           >
             <MessageSquare className="h-3 w-3 text-text-tertiary" aria-hidden="true" />
             <span>Ask agent</span>
+          </button>
+        )}
+
+        {onPopOut && (
+          <button
+            type="button"
+            onClick={() => void onPopOut()}
+            title="Open in separate window"
+            aria-label="Open in separate window"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-background-tertiary hover:text-text-primary"
+          >
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         )}
 

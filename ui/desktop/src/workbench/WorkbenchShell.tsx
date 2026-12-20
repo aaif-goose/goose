@@ -59,15 +59,17 @@ import {
   type PlaceLinkTarget,
   activePaneOf,
   activeTabOf,
-  initialPanesState,
+  initialWorkbenchPanesState,
   paneActions,
-  paneReducer,
   restoreArrangement,
   serializeArrangement,
   showQuoteInPaneTab,
   tabForFile,
   usePanelWidths,
   usePlaceLinkDocuments,
+  useWorkbenchZoom,
+  workbenchPanesReducer,
+  zoomActions,
 } from './panes';
 import { deskClass, iconButtonClass, pillButtonClass } from './panes/paneStyles';
 import { HistoryCompareView, HistoryPanel, type HistoryCompareKind } from './history';
@@ -389,7 +391,29 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   ]);
 
   const { arrangement, updateArrangement } = workbench;
-  const [panesState, dispatchPanes] = useReducer(paneReducer, initialPanesState);
+  const [{ panes: panesState, zoom: zoomState }, dispatchPanes] = useReducer(
+    workbenchPanesReducer,
+    initialWorkbenchPanesState
+  );
+  const isControlView = controlSection !== null;
+  const isAgentVisible = !arrangement.agentHidden && arrangement.layout !== 'documents';
+  const showDocumentsArea =
+    arrangement.layout === 'both' || arrangement.layout === 'documents' || arrangement.agentHidden;
+  const isSidePanel = arrangement.layout === 'both' && !arrangement.agentHidden;
+
+  // The zoom (⌘ ⇧ Enter) hides the other surfaces with CSS. It never changes what is mounted, and
+  // it is not part of the saved arrangement.
+  const zoom = useWorkbenchZoom({
+    zoom: zoomState,
+    panes: panesState,
+    dispatch: dispatchPanes,
+    agentShown: isAgentVisible,
+    documentsShown: showDocumentsArea,
+    shortcutEnabled: !isControlView,
+  });
+  const isDocumentZoomed = zoom.zoomedPaneIndex !== null;
+  // A zoomed document pane covers an Agent panel that the layout shows.
+  const zoomCoversAgent = isDocumentZoomed && isAgentVisible;
   const [filesMenuOpen, setFilesMenuOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null);
@@ -741,8 +765,6 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     [workbench.folderPath, workbench.matterFiles, updateArrangement]
   );
 
-  const isControlView = controlSection !== null;
-
   const toggleFilesMenu = useCallback(() => {
     if (!workbench.matter || !workbench.activeJob || isControlView) {
       return;
@@ -790,6 +812,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   );
 
   const revealAgentPanel = useCallback(() => {
+    dispatchPanes(zoomActions.clear());
     const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth < 768;
     updateArrangement((prev) => {
       if (isNarrowViewport) {
@@ -1096,6 +1119,35 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     });
   }, []);
 
+  const handlePopOutView = useCallback(
+    async (uri: string, fallback: { name: string; extensionName: string; cachedHtml?: string; sessionId?: string | null }) => {
+      if (typeof window.electron?.launchApp !== 'function') return;
+      const existing = viewMetaByUri[uri]?.gooseApp ?? availableViewsByUri.get(uri)?.gooseApp;
+      if (existing) {
+        await window.electron.launchApp(existing);
+        return;
+      }
+      try {
+        const apps = await listMcpApps(fallback.sessionId ?? undefined);
+        const found = apps.find((candidate) => candidate.uri === uri);
+        if (found) {
+          await window.electron.launchApp(found);
+          return;
+        }
+      } catch {
+        // Fall through to descriptor fallback below.
+      }
+      await window.electron.launchApp({
+        uri,
+        name: fallback.name,
+        mimeType: 'text/html;profile=mcp-app',
+        text: fallback.cachedHtml ?? null,
+        mcpServers: [fallback.extensionName],
+      });
+    },
+    [viewMetaByUri, availableViewsByUri]
+  );
+
   const renderCustomTab = useCallback(
     (tab: PaneTab, context: CustomTabContext) => {
       if (tab.kind === 'web') {
@@ -1144,6 +1196,17 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               ? () => handleKeepView(appName)
               : undefined
           }
+          onPopOut={
+            appName && typeof window.electron?.launchApp === 'function'
+              ? () =>
+                  handlePopOutView(tab.url!, {
+                    name: appName,
+                    extensionName,
+                    cachedHtml: meta?.cachedHtml,
+                    sessionId,
+                  })
+              : undefined
+          }
           onOpenPassage={(target) =>
             handleOpenPassageTarget(target, { beside: true, fromPaneIndex: context.paneIndex })
           }
@@ -1158,6 +1221,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       keptViewNames,
       workbench.folderPath,
       handleKeepView,
+      handlePopOutView,
       handleOpenPassageTarget,
       handleViewAskAgent,
     ]
@@ -1710,6 +1774,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
   const setLayout = useCallback(
     (nextLayout: WorkbenchLayout) => {
+      dispatchPanes(zoomActions.clear());
       updateArrangement((prev) => ({
         ...prev,
         layout: nextLayout,
@@ -1720,6 +1785,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   );
 
   const toggleAgentHidden = useCallback(() => {
+    dispatchPanes(zoomActions.clear());
+    // The panel is in the layout, below a zoomed document pane: the end of the zoom shows it.
+    if (zoomCoversAgent) return;
     updateArrangement((prev) => {
       const nextHidden = !prev.agentHidden;
       if (nextHidden) {
@@ -1735,7 +1803,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         layout: prev.layout === 'documents' ? 'both' : prev.layout,
       };
     });
-  }, [updateArrangement]);
+  }, [updateArrangement, zoomCoversAgent]);
 
   const swapAgentSide = useCallback(() => {
     updateArrangement((prev) => ({
@@ -1745,6 +1813,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   }, [updateArrangement]);
 
   const focusAgent = useCallback(() => {
+    dispatchPanes(zoomActions.clear());
     updateArrangement((prev) => ({
       ...prev,
       agentHidden: false,
@@ -1869,11 +1938,10 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     [matterFileCount, handleOpenFilesMenu, handleAddFiles, addingFiles, isMac]
   );
 
-  const isAgentVisible = !arrangement.agentHidden && arrangement.layout !== 'documents';
-  const showDocumentsArea = arrangement.layout === 'both' || arrangement.layout === 'documents' || arrangement.agentHidden;
-  const isSidePanel = arrangement.layout === 'both' && !arrangement.agentHidden;
   const hasActiveWebTab =
-    showDocumentsArea && panesState.panes.some((pane) => activeTabOf(pane).kind === 'web');
+    showDocumentsArea &&
+    !zoom.agentZoomed &&
+    panesState.panes.some((pane) => activeTabOf(pane).kind === 'web');
 
   const isDrawerShown = Boolean(
     (filingTarget && historyApi) || (historyTarget && historyApi) || (drawerOpen && activePdfTab)
@@ -2033,7 +2101,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       {/* Main row: 44px left rail + workspace */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-row">
         <WorkbenchRail
-          isAgentVisible={isAgentVisible}
+          isAgentVisible={isAgentVisible && !zoomCoversAgent}
           hasActiveWebTab={hasActiveWebTab}
           activeFolderPath={workbench.folderPath}
           recentMatters={workbench.recentMatters}
@@ -2147,6 +2215,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                     addingFiles={addingFiles}
                     appendAttachment={pendingComposerAttachment}
                     onAppendAttachmentConsumed={handleComposerAttachmentConsumed}
+                    zoomed={zoom.agentZoomed}
+                    hidden={zoomCoversAgent}
+                    onToggleZoom={zoom.canZoomAgent ? zoom.toggleAgentZoom : undefined}
                   />
                 )}
 
@@ -2161,7 +2232,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                     getAvailableWidth={() => mainRef.current?.clientWidth}
                     onWidthChange={(width) => setPanelWidth('agent', width)}
                     className={cn(
-                      'hidden md:block',
+                      zoom.zoom === null ? 'hidden md:block' : 'hidden',
                       arrangement.agentSide === 'right' && 'order-2'
                     )}
                   />
@@ -2170,9 +2241,14 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                 {showDocumentsArea && (
                   <div
                     ref={documentsAreaRef}
+                    data-testid="workbench-documents"
                     className={cn(
                       'relative min-h-0 min-w-0 flex-1 flex-row overflow-hidden',
-                      isSidePanel ? 'hidden md:flex' : 'flex'
+                      zoom.agentZoomed
+                        ? 'hidden'
+                        : isSidePanel && !isDocumentZoomed
+                          ? 'hidden md:flex'
+                          : 'flex'
                     )}
                   >
                     {openPdfTabs.map((tab) => (
@@ -2224,6 +2300,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                         renderTabStripTrailing={renderTabStripTrailing}
                         onOpenFilesMenu={handleOpenFilesMenu}
                         emptyState={documentsEmptyState}
+                        hidden={zoom.agentZoomed}
+                        zoomedPaneIndex={zoom.zoomedPaneIndex}
+                        onToggleZoomPane={
+                          zoom.canZoomDocuments ? zoom.toggleDocumentZoom : undefined
+                        }
                       />
                       {historyTarget?.compareKind && historyCompare && historyCompareLoaders && (
                         <HistoryCompareView

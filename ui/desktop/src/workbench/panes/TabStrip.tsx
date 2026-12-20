@@ -22,6 +22,7 @@ import {
 import { cn } from '../../utils';
 import type { PaneTab, PaneTabKind } from './paneReducer';
 import { iconButtonClass } from './paneStyles';
+import { ZoomButton } from './ZoomButton';
 
 export interface TabStripProps {
   tabs: readonly PaneTab[];
@@ -42,6 +43,10 @@ export interface TabStripProps {
   otherPane?: { label: string; onShow: () => void };
   /** A place at the right of the tabs, for example for a page number. */
   trailing?: ReactNode;
+  /** True when this pane fills the workspace now. */
+  isZoomed?: boolean;
+  /** The zoom button, at the far right. Absent: no button. */
+  onToggleZoom?: () => void;
 }
 
 function TabIcon({ kind }: { kind: PaneTabKind }) {
@@ -72,6 +77,8 @@ function TabStripInner({
   onOpenFilesMenu,
   otherPane,
   trailing,
+  isZoomed = false,
+  onToggleZoom,
 }: TabStripProps) {
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -245,6 +252,8 @@ function TabStripInner({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+
+      {onToggleZoom && <ZoomButton zoomed={isZoomed} onToggle={onToggleZoom} />}
     </div>
   );
 }

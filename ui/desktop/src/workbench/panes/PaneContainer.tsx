@@ -102,6 +102,18 @@ export interface PaneContainerProps {
   emptyState?: ReactNode;
   /** Below this width (in pixels) one pane shows and the other is one tab away. */
   singlePaneBelow?: number;
+  /**
+   * The pane that fills the documents area for now (the zoom), or null. The other pane and the
+   * divider stay mounted and hide: a PDF keeps its place, a view and a web page do not load again.
+   */
+  zoomedPaneIndex?: number | null;
+  /** The zoom button of each pane. Absent: no button (a zoom would give a pane no more room). */
+  onToggleZoomPane?: (paneIndex: number) => void;
+  /**
+   * True while the shell hides the documents area (the Agent panel is zoomed). Each tab gets
+   * `hidden`, as a tab that is not in front: a PDF releases its canvases and keeps its place.
+   */
+  hidden?: boolean;
   className?: string;
 }
 
@@ -334,8 +346,14 @@ interface PaneViewProps {
   paneIndex: number;
   paneCount: number;
   isActivePane: boolean;
-  /** False for the pane that a narrow window does not show. */
+  /** False for the pane that a narrow window does not show, and for the pane that a zoom hides. */
   isShown: boolean;
+  /** True when this pane fills the documents area. */
+  isZoomed: boolean;
+  /** True when the zoom of the other pane hides this pane. */
+  isHiddenByZoom: boolean;
+  /** True while the shell hides the documents area. */
+  isAreaHidden: boolean;
   otherPaneTitle: string | null;
   jump: PaneJump | null;
   singlePaneView: boolean;
@@ -351,6 +369,7 @@ interface PaneViewProps {
   renderPdfToolbarEnd: PaneContainerProps['renderPdfToolbarEnd'];
   renderTabStripTrailing: PaneContainerProps['renderTabStripTrailing'];
   onOpenFilesMenu: (() => void) | undefined;
+  onToggleZoomPane: PaneContainerProps['onToggleZoomPane'];
 }
 
 const PaneView = memo(function PaneView({
@@ -359,6 +378,9 @@ const PaneView = memo(function PaneView({
   paneCount,
   isActivePane,
   isShown,
+  isZoomed,
+  isHiddenByZoom,
+  isAreaHidden,
   otherPaneTitle,
   jump,
   singlePaneView,
@@ -373,6 +395,7 @@ const PaneView = memo(function PaneView({
   renderPdfToolbarEnd,
   renderTabStripTrailing,
   onOpenFilesMenu,
+  onToggleZoomPane,
 }: PaneViewProps) {
   // A tab is mounted when it first comes in front, and then stays mounted while it is open:
   // a coming back to it finds its scroll place, its zoom and its loaded file.
@@ -411,6 +434,10 @@ const PaneView = memo(function PaneView({
         : undefined,
     [singlePaneView, otherPaneTitle, paneIndex, dispatch]
   );
+  const toggleZoom = useMemo(
+    () => (onToggleZoomPane ? () => onToggleZoomPane(paneIndex) : undefined),
+    [onToggleZoomPane, paneIndex]
+  );
 
   const canMove = paneCount === 2 || pane.tabs.length > 1;
 
@@ -418,11 +445,16 @@ const PaneView = memo(function PaneView({
     <section
       aria-label={`Pane ${paneIndex + 1}`}
       inert={!isShown}
+      data-zoom-surface="document"
+      data-pane-id={pane.id}
       style={{
         order: paneIndex * 2,
         flex: takesSplitWidth ? `0 0 calc(var(${SPLIT_VARIABLE}) * 100%)` : '1 1 0%',
       }}
-      className={cn('flex min-h-0 min-w-0 flex-col', !isShown && 'invisible absolute inset-0')}
+      className={cn(
+        'flex min-h-0 min-w-0 flex-col',
+        isHiddenByZoom ? 'hidden' : !isShown && 'invisible absolute inset-0'
+      )}
       onPointerDownCapture={
         isActivePane ? undefined : () => dispatch(paneActions.setActivePane(paneIndex))
       }
@@ -438,16 +470,18 @@ const PaneView = memo(function PaneView({
         onCloseTab={closeTab}
         onOpenBeside={openBeside}
         onMoveToOtherPane={canMove ? moveTab : undefined}
-        onSwapPanes={paneCount === 2 && !singlePaneView ? swapPanes : undefined}
+        onSwapPanes={paneCount === 2 && !singlePaneView && !isZoomed ? swapPanes : undefined}
         onOpenFilesMenu={onOpenFilesMenu}
         otherPane={otherPane}
         trailing={renderTabStripTrailing?.(activeTabOf(pane))}
+        isZoomed={isZoomed}
+        onToggleZoom={toggleZoom}
       />
       <div className="relative min-h-0 flex-1">
         {pane.tabs.map((tab) => {
           if (!mounted.has(tab.id)) return null;
           const inFront = tab.id === pane.activeTabId;
-          const hidden = !inFront || !isShown;
+          const hidden = !inFront || !isShown || isAreaHidden;
           const isFile = tab.kind !== 'view' && tab.kind !== 'web';
           return (
             <div
@@ -504,6 +538,9 @@ export function PaneContainer({
   onOpenFilesMenu,
   emptyState,
   singlePaneBelow = 640,
+  zoomedPaneIndex = null,
+  onToggleZoomPane,
+  hidden = false,
   className,
 }: PaneContainerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -591,7 +628,10 @@ export function PaneContainer({
   }
 
   const paneCount = state.panes.length;
-  const showsTwo = paneCount === 2 && !state.singlePaneView;
+  const zoomedPane = zoomedPaneIndex === null ? null : (state.panes[zoomedPaneIndex] ?? null);
+  // The divider stays mounted during a zoom, with the place link in it. It only hides.
+  const hasDivider = paneCount === 2 && !state.singlePaneView;
+  const showsTwo = hasDivider && zoomedPane === null;
 
   return (
     <div
@@ -607,7 +647,9 @@ export function PaneContainer({
       {panesInDomOrder.map((pane) => {
         const paneIndex = state.panes.indexOf(pane);
         const isActivePane = paneIndex === state.activePaneIndex;
-        const isShown = showsTwo || paneCount === 1 || isActivePane;
+        const isZoomed = pane === zoomedPane;
+        const isHiddenByZoom = zoomedPane !== null && !isZoomed;
+        const isShown = zoomedPane ? isZoomed : showsTwo || paneCount === 1 || isActivePane;
         const other = paneCount === 2 ? state.panes[paneIndex === 0 ? 1 : 0] : null;
         return (
           <PaneView
@@ -617,6 +659,9 @@ export function PaneContainer({
             paneCount={paneCount}
             isActivePane={isActivePane}
             isShown={isShown}
+            isZoomed={isZoomed}
+            isHiddenByZoom={isHiddenByZoom}
+            isAreaHidden={hidden}
             otherPaneTitle={other ? activeTabOf(other).title : null}
             jump={state.jump}
             singlePaneView={state.singlePaneView}
@@ -631,11 +676,12 @@ export function PaneContainer({
             renderPdfToolbarEnd={renderPdfToolbarEnd}
             renderTabStripTrailing={renderTabStripTrailing}
             onOpenFilesMenu={onOpenFilesMenu}
+            onToggleZoomPane={onToggleZoomPane}
           />
         );
       })}
-      {showsTwo && (
-        <div className="flex flex-none" style={{ order: 1 }}>
+      {hasDivider && (
+        <div className={cn('flex flex-none', zoomedPane && 'hidden')} style={{ order: 1 }}>
           <PaneDivider split={state.split} containerRef={containerRef} onSplitChange={saveSplit}>
             {dividerSlot}
           </PaneDivider>
