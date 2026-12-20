@@ -2065,11 +2065,14 @@ impl SessionStorage {
 
     async fn get_conversation(&self, session_id: &str) -> Result<Conversation> {
         let pool = self.pool().await?;
+        let normalized_timestamp = normalized_message_timestamp_sql("created_timestamp");
+        // Order chronologically, normalizing legacy millisecond-scale rows so
+        // they stay in append order alongside seconds-scale rows, then by id to
+        // break ties within the same second.
         let rows = sqlx::query_as::<_, (String, String, i64, Option<String>, Option<String>)>(
-            // Order by created_timestamp, then by id to break ties. created_timestamp is in seconds,
-            // so messages created in the same second (e.g., tool request and response) need to
-            // maintain their insertion order via the auto-increment id.
-            "SELECT role, content_json, created_timestamp, metadata_json, message_id FROM messages WHERE session_id = ? ORDER BY created_timestamp, id",
+            AssertSqlSafe(format!(
+                "SELECT role, content_json, created_timestamp, metadata_json, message_id FROM messages WHERE session_id = ? ORDER BY {normalized_timestamp}, id"
+            )),
         )
             .bind(session_id)
             .fetch_all(pool)
@@ -2106,28 +2109,21 @@ impl SessionStorage {
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
 
         let metadata_json = serde_json::to_string(&message.metadata)?;
-        // Messages are read back ordered by (created_timestamp, id), so one built
-        // before the messages it is appended after would sort ahead of them —
-        // operations do that whenever they prepare a reply and fill it in while a
-        // tool runs. Never move a message ahead of what is already stored.
-        let latest: Option<i64> =
-            sqlx::query_scalar("SELECT MAX(created_timestamp) FROM messages WHERE session_id = ?")
-                .bind(session_id)
-                .fetch_one(&mut *tx)
-                .await?;
-        // Normalize the latest timestamp to seconds before comparing so a
-        // millisecond-scale value from an older Goose version cannot win the
-        // max() and re-stamp every new message with a stale constant.
-        let latest_normalized = latest
-            .map(|t| {
-                if t > MILLISECOND_TIMESTAMP_THRESHOLD {
-                    t / 1000
-                } else {
-                    t
-                }
-            })
-            .unwrap_or(message.created);
-        let created = message.created.max(latest_normalized);
+        // Messages are read back ordered by (normalized created_timestamp, id),
+        // so one built before the messages it is appended after would sort ahead
+        // of them — operations do that whenever they prepare a reply and fill it
+        // in while a tool runs. Never move a message ahead of what is already
+        // stored. Normalize each row before MAX so a millisecond-scale value from
+        // an older Goose version cannot win and re-stamp every new message with a
+        // stale constant.
+        let normalized_timestamp = normalized_message_timestamp_sql("created_timestamp");
+        let latest: Option<i64> = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT MAX({normalized_timestamp}) FROM messages WHERE session_id = ?"
+        )))
+        .bind(session_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let created = message.created.max(latest.unwrap_or(message.created));
 
         let message_id = message
             .id
@@ -2838,24 +2834,26 @@ impl SessionStorage {
         let pool = self.pool().await?;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
 
-        let boundary = sqlx::query_as::<_, (i64, i64)>(
-            "SELECT id, created_timestamp FROM messages WHERE session_id = ? AND message_id = ? ORDER BY created_timestamp, id LIMIT 1",
-        )
+        let normalized_timestamp = normalized_message_timestamp_sql("created_timestamp");
+        let boundary = sqlx::query_as::<_, (i64, i64)>(AssertSqlSafe(format!(
+            "SELECT id, {normalized_timestamp} FROM messages WHERE session_id = ? AND message_id = ? ORDER BY {normalized_timestamp}, id LIMIT 1"
+        )))
         .bind(session_id)
         .bind(message_id)
         .fetch_optional(&mut *tx)
         .await?;
 
         if let Some((boundary_id, boundary_timestamp)) = boundary {
-            sqlx::query(
-                "DELETE FROM messages WHERE session_id = ? AND (created_timestamp > ? OR (created_timestamp = ? AND id >= ?))",
-            )
-            .bind(session_id)
-            .bind(boundary_timestamp)
-            .bind(boundary_timestamp)
-            .bind(boundary_id)
-            .execute(&mut *tx)
-            .await?;
+            let delete_sql = format!(
+                "DELETE FROM messages WHERE session_id = ? AND ({normalized_timestamp} > ? OR ({normalized_timestamp} = ? AND id >= ?))"
+            );
+            sqlx::query(AssertSqlSafe(delete_sql))
+                .bind(session_id)
+                .bind(boundary_timestamp)
+                .bind(boundary_timestamp)
+                .bind(boundary_id)
+                .execute(&mut *tx)
+                .await?;
         }
 
         tx.commit().await?;
@@ -5369,5 +5367,105 @@ mod tests {
             "clamp uses the stored latest, not the held value: {}",
             timestamps[1]
         );
+    }
+
+    #[tokio::test]
+    async fn test_mixed_timestamp_scales_clamp_and_reload_in_append_order() {
+        let temp_dir = TempDir::new().unwrap();
+        let sm = SessionManager::new(temp_dir.path().to_path_buf());
+
+        let session = sm
+            .create_session(
+                PathBuf::from("/tmp/test-mixed-scale-reload"),
+                "Mixed scale clamp and reload".to_string(),
+                SessionType::User,
+                GooseMode::default(),
+            )
+            .await
+            .unwrap();
+
+        let legacy_seconds = chrono::DateTime::parse_from_rfc3339("2023-11-14T22:13:20Z")
+            .unwrap()
+            .timestamp();
+        let newer_seconds = chrono::DateTime::parse_from_rfc3339("2023-11-14T22:14:20Z")
+            .unwrap()
+            .timestamp();
+
+        add_message_at_millis(&sm, &session.id, "legacy ms", "2023-11-14T22:13:20Z").await;
+        add_message_at(&sm, &session.id, "newer seconds", "2023-11-14T22:14:20Z").await;
+
+        let mut between = Message::user().with_text("between seconds rows");
+        between.created = legacy_seconds + 30;
+        sm.add_message(&session.id, &between).await.unwrap();
+
+        let pool = sm.storage().pool().await.unwrap();
+        let timestamps: Vec<i64> = sqlx::query_scalar(
+            "SELECT created_timestamp FROM messages WHERE session_id = ? ORDER BY id",
+        )
+        .bind(&session.id)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+
+        assert_eq!(
+            timestamps,
+            vec![legacy_seconds * 1000, newer_seconds, newer_seconds]
+        );
+
+        let reloaded = sm.get_session(&session.id, true).await.unwrap();
+        let texts: Vec<String> = reloaded
+            .conversation
+            .unwrap()
+            .messages()
+            .iter()
+            .map(|message| message.as_concat_text())
+            .collect();
+        assert_eq!(
+            texts,
+            vec!["legacy ms", "newer seconds", "between seconds rows"]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_truncate_from_message_keeps_older_millisecond_rows() {
+        let temp_dir = TempDir::new().unwrap();
+        let sm = SessionManager::new(temp_dir.path().to_path_buf());
+
+        let session = sm
+            .create_session(
+                PathBuf::from("/tmp/test-rewind-mixed-scale"),
+                "Rewind mixed scale".to_string(),
+                SessionType::User,
+                GooseMode::default(),
+            )
+            .await
+            .unwrap();
+
+        add_message_at_millis(&sm, &session.id, "legacy ms", "2023-11-14T22:13:20Z").await;
+        add_message_at(&sm, &session.id, "rewind boundary", "2023-11-14T22:14:20Z").await;
+        add_message_at(&sm, &session.id, "after boundary", "2023-11-14T22:15:20Z").await;
+
+        let pool = sm.storage().pool().await.unwrap();
+        let message_ids: Vec<String> =
+            sqlx::query_scalar("SELECT message_id FROM messages WHERE session_id = ? ORDER BY id")
+                .bind(&session.id)
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        assert_eq!(message_ids.len(), 3);
+
+        sm.truncate_conversation_from_message(&session.id, &message_ids[1])
+            .await
+            .unwrap();
+
+        let reloaded = sm.get_session(&session.id, true).await.unwrap();
+        let texts: Vec<String> = reloaded
+            .conversation
+            .unwrap()
+            .messages()
+            .iter()
+            .map(|message| message.as_concat_text())
+            .collect();
+        assert_eq!(texts, vec!["legacy ms"]);
     }
 }
