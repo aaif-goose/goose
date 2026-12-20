@@ -2218,7 +2218,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cerebras_replays_native_reasoning_without_rewriting_the_answer() {
+    async fn cerebras_omits_reasoning_fields_when_replaying_messages() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -2250,7 +2250,7 @@ mod tests {
             .body_json()
             .unwrap();
         let assistant = &payload["messages"][2];
-        assert_eq!(assistant["reasoning"], "plan");
+        assert!(assistant.get("reasoning").is_none());
         assert_eq!(assistant["content"], "answer");
         assert!(assistant.get("reasoning_content").is_none());
     }
