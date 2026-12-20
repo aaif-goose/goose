@@ -317,7 +317,8 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
         'flex min-h-0 min-w-0 flex-col bg-background-primary',
         isSidePanel
           ? cn(
-              'w-full md:w-[372px] md:flex-none',
+              // The shell holds the width in a variable; the documents keep at least half.
+              'w-full md:w-[var(--workbench-agent-width,372px)] md:max-w-[max(280px,50%)] md:flex-none',
               agentSide === 'right'
                 ? 'md:order-3 md:border-l md:border-border-secondary'
                 : 'md:border-r md:border-border-secondary'

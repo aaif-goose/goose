@@ -30,6 +30,18 @@ export {
   type PaneFileAccess,
 } from './PaneContainer';
 export { PaneDivider, type PaneDividerProps } from './PaneDivider';
+export { PanelResizeHandle, type PanelResizeHandleProps } from './PanelResizeHandle';
+export {
+  PANEL_BOUNDS,
+  PANEL_WIDTHS_STORAGE_KEY,
+  PANEL_WIDTH_VARIABLES,
+  type PanelBounds,
+  type PanelWidths,
+  type ResizablePanel,
+  clampPanelWidth,
+  readPanelWidths,
+  usePanelWidths,
+} from './panelWidths';
 export { PlaceLink, type PlaceLinkProps, type PlaceLinkSide } from './PlaceLink';
 export {
   NO_PLACE_LINK,

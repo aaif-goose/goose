@@ -152,7 +152,11 @@ export const MatterJobSelector: React.FC<MatterJobSelectorProps> = ({
             : 'text-text-primary hover:bg-background-tertiary',
           matter && activeJob && 'hidden sm:inline-flex'
         )}
-        title={folderPath ?? 'Choose a matter folder'}
+        title={
+          matter
+            ? [matter.name, folderPath].filter(Boolean).join('\n')
+            : (folderPath ?? 'Choose a matter folder')
+        }
         data-testid="matter-selector-button"
       >
         <span className="truncate">{matter ? matter.name : 'Open matter'}</span>
@@ -162,7 +166,10 @@ export const MatterJobSelector: React.FC<MatterJobSelectorProps> = ({
       {/* Separator + Job trigger */}
       {matter && activeJob && (
         <>
-          <span className="hidden select-none text-text-tertiary sm:inline" aria-hidden="true">
+          <span
+            className="hidden flex-none select-none text-text-tertiary sm:inline"
+            aria-hidden="true"
+          >
             ›
           </span>
           <button
@@ -171,7 +178,7 @@ export const MatterJobSelector: React.FC<MatterJobSelectorProps> = ({
             aria-haspopup="menu"
             aria-expanded={openMenu === 'job'}
             className="inline-flex h-7 min-w-0 max-w-[220px] items-center gap-1 rounded-full px-2 font-medium text-text-primary hover:bg-background-tertiary transition-colors"
-            title="Jobs of this matter"
+            title={`${activeJob.title}\nJobs of this matter`}
             data-testid="job-selector-button"
           >
             <span className="truncate">{activeJob.title}</span>

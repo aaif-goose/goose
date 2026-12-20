@@ -19,10 +19,8 @@ import {
   Files,
   FolderOpen,
   History,
-  MessageSquare,
   PanelLeft,
   PanelRight,
-  SquareDashed,
 } from 'lucide-react';
 import { shouldTrackInHistory, type WorkbenchLayout } from '@patbeam/craft';
 import type { HistoryVersion } from '../history/historyTypes';
@@ -50,7 +48,10 @@ import {
 import { AgentPanel, type ActiveWorkbenchSession } from './agent/AgentPanel';
 import {
   DEFAULT_SPLIT,
+  PANEL_BOUNDS,
+  PANEL_WIDTH_VARIABLES,
   PaneContainer,
+  PanelResizeHandle,
   PlaceLink,
   type CustomTabContext,
   type PaneFileAccess,
@@ -65,6 +66,7 @@ import {
   serializeArrangement,
   showQuoteInPaneTab,
   tabForFile,
+  usePanelWidths,
   usePlaceLinkDocuments,
 } from './panes';
 import { deskClass, iconButtonClass, pillButtonClass } from './panes/paneStyles';
@@ -80,6 +82,7 @@ import {
 } from './filing';
 import { SignButton, isPatLeapSigningAvailable } from './signing';
 import type { PdfPageOverlayContext } from './pdf/PdfPage';
+import { PdfAnnotationTools } from './pdf/PdfAnnotationTools';
 import {
   AnnotationDrawer,
   type AnnotationDraft,
@@ -141,6 +144,13 @@ function historyCompareKindOf(tab: PaneTab): HistoryCompareKind | null {
   if (tab.kind === 'docx') return 'docx';
   return null;
 }
+
+/**
+ * A drawer beside the documents (History, Annotations, Filing pair). Below `lg` it lies over the
+ * documents; from `lg` it takes its own column, at most half of the documents area.
+ */
+const drawerClass =
+  'absolute inset-y-0 right-0 z-30 flex w-[var(--workbench-drawer-width,300px)] max-w-[88%] flex-none border-l border-border-secondary bg-background-primary shadow-lg lg:static lg:z-auto lg:max-w-[max(260px,50%)] lg:shadow-none';
 
 const LAYOUT_OPTIONS: Array<{ id: WorkbenchLayout; label: string; hideOnNarrow?: boolean }> = [
   { id: 'agent', label: 'Agent' },
@@ -399,6 +409,17 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const [keptViewNames, setKeptViewNames] = useState<ReadonlySet<string>>(() => new Set());
 
   const shellRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const documentsAreaRef = useRef<HTMLDivElement>(null);
+  const [panelWidths, setPanelWidth] = usePanelWidths();
+  const panelWidthStyle = useMemo(
+    () =>
+      ({
+        [PANEL_WIDTH_VARIABLES.agent]: `${panelWidths.agent}px`,
+        [PANEL_WIDTH_VARIABLES.drawer]: `${panelWidths.drawer}px`,
+      }) as React.CSSProperties,
+    [panelWidths]
+  );
   const flashSeqRef = useRef(0);
   const composerAttachmentSeqRef = useRef(0);
   const pdfOverlayApisRef = useRef(new Map<string, PdfAnnotationOverlayApi>());
@@ -1180,51 +1201,20 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       const openCount = openAnnotationCountByDoc[tab.path] ?? 0;
       const isDrawerTarget = drawerOpen && activePdfTab?.id === tab.id;
       return (
-        <>
-          <button
-            type="button"
-            className={cn(
-              pillButtonClass,
-              'h-6 px-2',
-              boxMode && 'bg-background-tertiary text-text-primary'
-            )}
-            aria-pressed={boxMode}
-            onClick={() => setBoxMode((prev) => !prev)}
-            title="Draw a figure box on the page (or hold Shift and drag)"
-            data-testid="pdf-box-mode-button"
-          >
-            <SquareDashed className="size-3.5 text-text-tertiary" aria-hidden="true" />
-            <span className="@max-[400px]:hidden">Box</span>
-          </button>
-          <button
-            type="button"
-            className={cn(
-              pillButtonClass,
-              'h-6 px-2',
-              isDrawerTarget && 'bg-background-tertiary text-text-primary'
-            )}
-            aria-pressed={isDrawerTarget}
-            aria-label={openCount > 0 ? `Annotations (${openCount} open)` : 'Annotations'}
-            onClick={() => {
-              if (isDrawerTarget) {
-                setDrawerOpen(false);
-                return;
-              }
-              dispatchPanes(paneActions.setActiveTab(tab.id));
-              setDrawerOpen(true);
-            }}
-            title="Toggle annotations drawer"
-            data-testid="pdf-annotations-button"
-          >
-            <MessageSquare className="size-3.5 text-text-tertiary" aria-hidden="true" />
-            <span className="@max-[480px]:hidden">Annotations</span>
-            {openCount > 0 && (
-              <span className="inline-flex min-w-[16px] items-center justify-center rounded-full bg-background-secondary px-1 text-[11px] font-medium tabular-nums text-text-secondary">
-                {openCount}
-              </span>
-            )}
-          </button>
-        </>
+        <PdfAnnotationTools
+          boxMode={boxMode}
+          onToggleBoxMode={() => setBoxMode((prev) => !prev)}
+          annotationsOpen={isDrawerTarget}
+          openCount={openCount}
+          onToggleAnnotations={() => {
+            if (isDrawerTarget) {
+              setDrawerOpen(false);
+              return;
+            }
+            dispatchPanes(paneActions.setActiveTab(tab.id));
+            setDrawerOpen(true);
+          }}
+        />
       );
     },
     [openAnnotationCountByDoc, drawerOpen, activePdfTab?.id, boxMode]
@@ -1885,7 +1875,13 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const hasActiveWebTab =
     showDocumentsArea && panesState.panes.some((pane) => activeTabOf(pane).kind === 'web');
 
-  const topBarLeftPadding = isMac && !isFullScreen ? 'pl-[78px]' : 'pl-3';
+  const isDrawerShown = Boolean(
+    (filingTarget && historyApi) || (historyTarget && historyApi) || (drawerOpen && activePdfTab)
+  );
+
+  // The macOS window buttons start 20px from the left (`trafficLightPosition` in `main.ts`) and end
+  // near 72px. 92px gives them the same clear space on the right as on the left.
+  const topBarLeftPadding = isMac && !isFullScreen ? 'pl-[92px]' : 'pl-3';
 
   return (
     <div
@@ -2055,8 +2051,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           {/* The workspace stays mounted under a control view: `invisible` (not `hidden`) keeps its
               layout, so PDF pages, scroll places, web views and streaming chats stay as they are. */}
           <main
+            ref={mainRef}
+            style={panelWidthStyle}
             className={cn(
               'flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden',
+              'data-[resizing=true]:select-none data-[resizing=true]:[&_iframe]:pointer-events-none data-[resizing=true]:[&_webview]:pointer-events-none',
               isControlView && 'invisible'
             )}
             aria-hidden={isControlView || undefined}
@@ -2151,8 +2150,26 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                   />
                 )}
 
+                {isSidePanel && (
+                  <PanelResizeHandle
+                    label="Width of the Agent panel"
+                    edge={arrangement.agentSide === 'right' ? 'left' : 'right'}
+                    width={panelWidths.agent}
+                    bounds={PANEL_BOUNDS.agent}
+                    variable={PANEL_WIDTH_VARIABLES.agent}
+                    containerRef={mainRef}
+                    getAvailableWidth={() => mainRef.current?.clientWidth}
+                    onWidthChange={(width) => setPanelWidth('agent', width)}
+                    className={cn(
+                      'hidden md:block',
+                      arrangement.agentSide === 'right' && 'order-2'
+                    )}
+                  />
+                )}
+
                 {showDocumentsArea && (
                   <div
+                    ref={documentsAreaRef}
                     className={cn(
                       'relative min-h-0 min-w-0 flex-1 flex-row overflow-hidden',
                       isSidePanel ? 'hidden md:flex' : 'flex'
@@ -2220,8 +2237,21 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                         />
                       )}
                     </div>
+                    {isDrawerShown && (
+                      <PanelResizeHandle
+                        label="Width of the side drawer"
+                        edge="left"
+                        width={panelWidths.drawer}
+                        bounds={PANEL_BOUNDS.drawer}
+                        variable={PANEL_WIDTH_VARIABLES.drawer}
+                        containerRef={mainRef}
+                        getAvailableWidth={() => documentsAreaRef.current?.clientWidth}
+                        onWidthChange={(width) => setPanelWidth('drawer', width)}
+                        className="hidden lg:block"
+                      />
+                    )}
                     {filingTarget && historyApi && (
-                      <div className="absolute inset-y-0 right-0 z-30 flex w-[320px] max-w-[88%] flex-none border-l border-border-secondary bg-background-primary shadow-lg lg:static lg:z-auto lg:shadow-none">
+                      <div className={drawerClass}>
                         <MakeFilingPair
                           documentPath={filingTarget.path}
                           documentLabel={filingTarget.title}
@@ -2245,7 +2275,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                       </div>
                     )}
                     {historyTarget && historyApi && (
-                      <div className="absolute inset-y-0 right-0 z-30 flex w-[300px] max-w-[88%] flex-none border-l border-border-secondary bg-background-primary shadow-lg lg:static lg:z-auto lg:shadow-none">
+                      <div className={drawerClass}>
                         <HistoryPanel
                           document={historyTarget.path}
                           documentLabel={historyTarget.title}
@@ -2258,7 +2288,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                       </div>
                     )}
                     {drawerOpen && activePdfTab && (
-                      <div className="absolute inset-y-0 right-0 z-30 flex w-[300px] max-w-[88%] flex-none border-l border-border-secondary bg-background-primary shadow-lg lg:static lg:z-auto lg:shadow-none">
+                      <div className={drawerClass}>
                         <AnnotationDrawer
                           document={activePdfTab.path}
                           documentLabel={activePdfTab.title}
