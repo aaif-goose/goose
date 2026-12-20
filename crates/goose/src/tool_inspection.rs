@@ -1,6 +1,9 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use crate::permission::shell_policy::ShellPolicy;
 
 use crate::config::GooseMode;
 use crate::conversation::message::{Message, ToolRequest};
@@ -56,12 +59,14 @@ pub trait ToolInspector: Send + Sync {
 /// Manages all tool inspectors and coordinates their results
 pub struct ToolInspectionManager {
     inspectors: Vec<Box<dyn ToolInspector>>,
+    shell_policies: Mutex<HashMap<String, Arc<ShellPolicy>>>,
 }
 
 impl ToolInspectionManager {
     pub fn new() -> Self {
         Self {
             inspectors: Vec::new(),
+            shell_policies: Mutex::new(HashMap::new()),
         }
     }
 
@@ -71,7 +76,23 @@ impl ToolInspectionManager {
         self.inspectors.push(inspector);
     }
 
-    /// Run all inspectors on the tool requests
+    pub(crate) fn shell_policy(&self, session_id: &str) -> Arc<ShellPolicy> {
+        self.shell_policies
+            .lock()
+            .expect("shell policy snapshots unavailable")
+            .entry(session_id.to_owned())
+            .or_insert_with(|| Arc::new(ShellPolicy::snapshot()))
+            .clone()
+    }
+
+    pub(crate) fn release_shell_policy(&self, session_id: &str) {
+        self.shell_policies
+            .lock()
+            .expect("shell policy snapshots unavailable")
+            .remove(session_id);
+    }
+
+    /// Run all inspectors on the tool requests.
     pub async fn inspect_tools(
         &self,
         session_id: &str,
@@ -79,7 +100,19 @@ impl ToolInspectionManager {
         messages: &[Message],
         goose_mode: GooseMode,
     ) -> Result<Vec<InspectionResult>> {
-        let mut all_results = Vec::new();
+        self.inspect_tools_with_shell_policy(session_id, tool_requests, messages, goose_mode, &[])
+            .await
+    }
+
+    pub(crate) async fn inspect_tools_with_shell_policy(
+        &self,
+        session_id: &str,
+        tool_requests: &[ToolRequest],
+        messages: &[Message],
+        goose_mode: GooseMode,
+        policy_results: &[InspectionResult],
+    ) -> Result<Vec<InspectionResult>> {
+        let mut all_results = policy_results.to_vec();
 
         for inspector in &self.inspectors {
             if !inspector.is_enabled() {
@@ -92,8 +125,23 @@ impl ToolInspectionManager {
                 "Running tool inspector"
             );
 
+            let remaining;
+            let requests = if inspector.name() == "permission" && !policy_results.is_empty() {
+                remaining = tool_requests
+                    .iter()
+                    .filter(|request| {
+                        !policy_results
+                            .iter()
+                            .any(|result| result.tool_request_id == request.id)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                &remaining
+            } else {
+                tool_requests
+            };
             match inspector
-                .inspect(session_id, tool_requests, messages, goose_mode)
+                .inspect(session_id, requests, messages, goose_mode)
                 .await
             {
                 Ok(results) => {

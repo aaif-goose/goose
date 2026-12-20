@@ -31,7 +31,7 @@ use crate::conversation::message::{
 use crate::conversation::Conversation;
 use crate::output_token_limit::OutputTokenLimitTracker;
 use crate::permission::permission_confirmation::PrincipalType;
-use crate::permission::{Permission, PermissionConfirmation};
+use crate::permission::{is_shell_policy_confirmation, Permission, PermissionConfirmation};
 use crate::providers::base::Provider;
 use crate::providers::inventory::{
     ProviderInventoryEntry, ProviderInventoryService, RefreshJobPlan, RefreshPlan,
@@ -1563,6 +1563,7 @@ impl AcpConnection {
         let cx = cx.clone();
         let session_id = session_id.clone();
 
+        let one_shot = is_shell_policy_confirmation(request.prompt.as_deref());
         let tool_call_update = build_permission_tool_call_update(
             &request.request_id,
             &request.tool_name,
@@ -1578,12 +1579,19 @@ impl AcpConnection {
                 .to_string();
             PermissionOption::new(id.clone(), id, kind)
         }
-        let options = vec![
-            option(PermissionOptionKind::AllowAlways),
-            option(PermissionOptionKind::AllowOnce),
-            option(PermissionOptionKind::RejectOnce),
-            option(PermissionOptionKind::RejectAlways),
-        ];
+        let options = if one_shot {
+            vec![
+                option(PermissionOptionKind::AllowOnce),
+                option(PermissionOptionKind::RejectOnce),
+            ]
+        } else {
+            vec![
+                option(PermissionOptionKind::AllowAlways),
+                option(PermissionOptionKind::AllowOnce),
+                option(PermissionOptionKind::RejectOnce),
+                option(PermissionOptionKind::RejectAlways),
+            ]
+        };
 
         let permission_request =
             RequestPermissionRequest::new(session_id, tool_call_update, options);

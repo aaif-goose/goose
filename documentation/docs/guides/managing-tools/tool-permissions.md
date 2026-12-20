@@ -38,6 +38,23 @@ Each tool can be set to one of three permission levels:
 | **Ask Before** | Requires confirmation | State-changing operations | • File writing/editing<br></br>• System commands<br></br>• Resource creation |
 | **Never Allow** | Tool cannot be used | Sensitive operations | • Credential access<br></br>• System-critical files<br></br>• Resource deletion |
 
+## Shell command rules
+
+Set `GOOSE_SHELL_POLICY` in the environment that starts goose to the absolute path to a YAML file. The policy applies to the Developer extension's shell tool. It is loaded once when a session starts executing and is separate from the permissions goose writes for Smart approval. Start a new session to pick up edits. If the configured file is missing, unreadable, or invalid, goose blocks shell calls.
+
+```yaml
+rules:
+  - pattern: 'git status'
+    action: allow
+  - pattern: 'git diff.*'
+    action: ask
+  - pattern: 'git push.*'
+    action: deny
+```
+
+Patterns use Rust regular expressions and match the entire command. If several patterns match, `deny` wins over `ask`, which wins over `allow`. An allow match can skip the Smart approval classifier for a simple command. It does not override Manual approval, explicit tool restrictions, or other security checks. Simple unmatched commands use the existing permission behavior. Compound commands, syntax goose does not recognize, and commands under an explicitly selected shell require approval unless denied. Non-interactive CLI runs do not automatically answer these approval prompts. A shell policy is an additional guardrail, not a sandbox.
+
+
 ## Configuring Tool Permissions
 
 <Tabs groupId="interface">

@@ -921,3 +921,105 @@ async fn platform_call_keeps_its_advertised_instance_across_approval() -> Result
     result.assert_message(-1, Agent, "remembered");
     Ok(())
 }
+
+#[tokio::test]
+async fn configured_shell_policy_stays_fixed_across_turns() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("shell-policy.yaml");
+    let _env = env_lock::lock_env([("GOOSE_SHELL_POLICY", Some(path.to_str().unwrap()))]);
+    std::fs::write(
+        &path,
+        "rules:\n  - {pattern: 'echo policy-ok', action: ask}",
+    )?;
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_goose_mode(GooseMode::Auto).await;
+    pipeline.add_extension("developer").await?;
+    api.on("first call")
+        .calls([("first", "shell", json!({ "command": "echo policy-ok" }))]);
+    let result = pipeline.run(["first call"]).await?;
+    result.assert_message(
+        -1,
+        Confirmation,
+        crate::permission::shell_policy::APPROVAL_PROMPT,
+    );
+
+    std::fs::write(
+        &path,
+        "rules:\n  - {pattern: 'echo policy-ok', action: deny}",
+    )?;
+    api.on("policy-ok").reply("done");
+    pipeline.confirm("first", Permission::AlwaysAllow).await?;
+    let result = pipeline.resume().await?;
+    result.assert_message(-2, ToolResponse, "policy-ok");
+    assert_eq!(
+        pipeline
+            .services()
+            .await
+            .permission_manager
+            .get_user_permission("shell"),
+        None
+    );
+
+    api.on("second call")
+        .calls([("second", "shell", json!({ "command": "echo policy-ok" }))]);
+    let result = pipeline.run(["second call"]).await?;
+    result.assert_message(
+        -1,
+        Confirmation,
+        crate::permission::shell_policy::APPROVAL_PROMPT,
+    );
+
+    let (fresh, fresh_api) = test_pipeline().await?;
+    let fresh = fresh.with_goose_mode(GooseMode::Auto).await;
+    fresh.add_extension("developer").await?;
+    fresh_api.on("policy check").calls([(
+        "fresh",
+        "shell",
+        json!({ "command": "echo policy-ok" }),
+    )]);
+    fresh_api.on("Shell policy denies this call.").reply("done");
+    let result = fresh.run(["policy check"]).await?;
+    result.assert_message(-2, ToolResponse, "Shell policy denies this call.");
+    Ok(())
+}
+
+#[test_case(GooseMode::Approve, None, false; "manual_approval")]
+#[test_case(GooseMode::SmartApprove, None, true; "configured_smart_approval")]
+#[test_case(GooseMode::SmartApprove, Some(PermissionLevel::AskBefore), false; "explicit_human_approval")]
+#[tokio::test]
+async fn shell_policy_allow_keeps_normal_mode_approval(
+    mode: GooseMode,
+    explicit_permission: Option<PermissionLevel>,
+    runs_without_approval: bool,
+) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("shell-policy.yaml");
+    let _env = env_lock::lock_env([
+        ("GOOSE_SHELL_POLICY", Some(path.to_str().unwrap())),
+        ("GOOSE_SHELL", None),
+    ]);
+    std::fs::write(
+        &path,
+        "rules:\n  - {pattern: 'echo policy-ok', action: allow}",
+    )?;
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_goose_mode(mode).await;
+    pipeline.add_extension("developer").await?;
+    if let Some(level) = explicit_permission {
+        pipeline.set_permission("shell", level);
+    }
+    api.on("check stock approval").calls([(
+        "approval",
+        "shell",
+        json!({ "command": "echo policy-ok" }),
+    )]);
+    api.on("policy-ok").reply("done");
+    let result = pipeline.run(["check stock approval"]).await?;
+    if runs_without_approval {
+        result.assert_message(-2, ToolResponse, "policy-ok");
+        result.assert_message(-1, Agent, "done");
+    } else {
+        result.assert_message(-1, Confirmation, "");
+    }
+    Ok(())
+}

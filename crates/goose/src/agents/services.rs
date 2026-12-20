@@ -747,6 +747,8 @@ impl StateMachineServices {
 
     async fn release(&self, session_id: &str) {
         self.runtime.forget(session_id);
+        self.tool_inspection_manager
+            .release_shell_policy(session_id);
         self.session_manager
             .action_required()
             .forget_forwarded_from(session_id);
@@ -1272,6 +1274,7 @@ impl StateMachineServices {
     ) -> Result<BoxStream<'_, Result<AgentEvent>>> {
         let session_manager = self.session_manager.clone();
         let session_id = session_config.id.clone();
+        self.tool_inspection_manager.shell_policy(&session_id);
         let provider = self.provider(&session_id).await?;
         let model_config = self.effective_model_config_for_session(&session_id).await?;
 

@@ -188,6 +188,14 @@ impl ToolSnapshot {
         )
     }
 
+    pub(crate) async fn is_builtin_shell(&self, call: &CallToolRequestParams) -> bool {
+        self.platform_catalog().await.iter().any(|item| {
+            item.tool.name == call.name
+                && self.platform.entries[item.entry].key == developer::EXTENSION_NAME
+                && item.server_name == "shell"
+        })
+    }
+
     pub(crate) async fn is_builtin_write(&self, call: &CallToolRequestParams) -> bool {
         self.platform_catalog()
             .await

@@ -10,12 +10,16 @@ use crate::agents::tool_execution::DECLINED_RESPONSE;
 use crate::agents::tool_snapshot::ToolSnapshot;
 use crate::agents::StateMachineServices;
 use crate::config::permission::PermissionLevel;
+use crate::config::GooseMode;
 use crate::conversation::message::ToolRequest;
 use crate::conversation::Conversation;
-use crate::permission::Permission;
+use crate::permission::{
+    shell_policy::{RuleAction, ShellPolicy, APPROVAL_PROMPT},
+    Permission,
+};
 use crate::session::Session;
 use crate::tool_inspection::{
-    get_security_finding_id_from_results, InspectionAction, ToolInspectionManager,
+    get_security_finding_id_from_results, InspectionAction, InspectionResult, ToolInspectionManager,
 };
 
 const SECURITY_FINDING_ID_KEY: &str = "goose.security_finding_id";
@@ -38,6 +42,65 @@ impl<'a> GooseToolApproval<'a> {
             services,
         }
     }
+    async fn shell_decision(
+        &self,
+        session: &Session,
+        request: &ToolRequest,
+    ) -> Result<Option<InspectionResult>> {
+        let Ok(call) = &request.tool_call else {
+            return Ok(None);
+        };
+        if call.name != "shell" && call.name != "developer__shell" {
+            return Ok(None);
+        }
+        let policy = self.tool_inspection_manager.shell_policy(&session.id);
+        if matches!(*policy, ShellPolicy::Unconfigured) {
+            return Ok(None);
+        }
+        let tools = ToolSnapshot::for_session(&self.tools, &self.services, &session.id).await?;
+        if !tools.is_builtin_shell(call).await {
+            return Ok(None);
+        }
+        let command = call
+            .arguments
+            .as_ref()
+            .and_then(|arguments| arguments.get("command"))
+            .and_then(serde_json::Value::as_str);
+        // An explicitly selected shell is treated as unknown; the built-in
+        // defaults are sh/bash on Unix and cmd on Windows.
+        let recognized_shell = std::env::var_os("GOOSE_SHELL").is_none();
+        let Some((action, reason)) = policy.decision(command, recognized_shell) else {
+            return Ok(None);
+        };
+        let user_permission = self
+            .services
+            .permission_manager
+            .get_user_permission(&call.name);
+        let (action, reason) = match (action, user_permission) {
+            (RuleAction::Deny, _) => (InspectionAction::Deny, reason),
+            (_, Some(PermissionLevel::NeverAllow)) => (
+                InspectionAction::Deny,
+                "User permission denies this tool.".into(),
+            ),
+            (RuleAction::Ask, _) | (_, Some(PermissionLevel::AskBefore)) => (
+                InspectionAction::RequireApproval(Some(APPROVAL_PROMPT.into())),
+                APPROVAL_PROMPT.into(),
+            ),
+            (RuleAction::Allow, _) if session.goose_mode == GooseMode::SmartApprove => {
+                (InspectionAction::Allow, reason)
+            }
+            // Manual approval mode retains its existing permission checks.
+            (RuleAction::Allow, _) => return Ok(None),
+        };
+        Ok(Some(InspectionResult {
+            tool_request_id: request.id.clone(),
+            action,
+            reason,
+            confidence: 1.0,
+            inspector_name: "permission".to_owned(),
+            finding_id: None,
+        }))
+    }
 }
 
 #[async_trait]
@@ -54,13 +117,20 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
             return Ok(Vec::new());
         }
 
+        let mut policy_results = Vec::new();
+        for request in &to_inspect {
+            if let Some(result) = self.shell_decision(session, request).await? {
+                policy_results.push(result);
+            }
+        }
         let inspection_results = self
             .tool_inspection_manager
-            .inspect_tools(
+            .inspect_tools_with_shell_policy(
                 &session.id,
                 &to_inspect,
                 conversation.messages(),
                 session.goose_mode,
+                &policy_results,
             )
             .await?;
         let Some(check) = self
@@ -84,7 +154,16 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
         for request in requests {
             if denied.contains(request.id.as_str()) {
                 decisions.push(ApprovalDecision::Deny {
-                    reason: DECLINED_RESPONSE.to_string(),
+                    reason: policy_results
+                        .iter()
+                        .find(|result| {
+                            result.tool_request_id == request.id
+                                && result.action == InspectionAction::Deny
+                        })
+                        .map_or_else(
+                            || DECLINED_RESPONSE.to_string(),
+                            |result| result.reason.clone(),
+                        ),
                 });
                 continue;
             }
@@ -172,6 +251,17 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
                 user.decision = ?permission,
                 "security finding: user decision"
             );
+        }
+        if let Some(result) = self.shell_decision(session, request).await? {
+            match result.action {
+                InspectionAction::Deny
+                    if matches!(permission, Permission::AllowOnce | Permission::AlwaysAllow) =>
+                {
+                    anyhow::bail!("{}", result.reason);
+                }
+                InspectionAction::RequireApproval(_) => return Ok(()),
+                _ => {}
+            }
         }
         let level = match permission {
             Permission::AlwaysAllow => PermissionLevel::AlwaysAllow,
