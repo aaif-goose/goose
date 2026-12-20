@@ -1797,6 +1797,84 @@
         "enabled"
       ]
     },
+    "TestConfigExtensionRequest_unstable": {
+      "type": "object",
+      "properties": {
+        "extension": {
+          "$ref": "#/$defs/GooseExtension"
+        },
+        "configKey": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Original saved configuration when testing edits to an existing extension."
+        },
+        "envOverrides": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Unsaved environment values, used only for this handshake."
+        }
+      },
+      "required": [
+        "extension"
+      ],
+      "description": "Test an MCP connection without saving the configuration or starting OAuth.",
+      "x-side": "agent",
+      "x-method": "_goose/unstable/config/extensions/test"
+    },
+    "TestConfigExtensionResponse_unstable": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "connected"
+            },
+            "protocolVersion": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "protocolVersion"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "signInRequired"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "failed"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "message"
+          ]
+        }
+      ],
+      "x-side": "agent",
+      "x-method": "_goose/unstable/config/extensions/test"
+    },
     "AddConfigExtensionRequest_unstable": {
       "type": "object",
       "properties": {
@@ -1806,12 +1884,26 @@
         "enabled": {
           "type": "boolean",
           "default": false
+        },
+        "configKey": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Original saved configuration when updating an existing extension."
+        },
+        "updatedEnvKeys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Environment secret keys updated separately for this edit."
         }
       },
       "required": [
         "extension"
       ],
-      "description": "Persist a new extension to the user's global goose config.",
+      "description": "Persist an extension to the user's global goose config.",
       "x-side": "agent",
       "x-method": "_goose/unstable/config/extensions/add"
     },
@@ -1940,9 +2032,19 @@
           "type": "string",
           "description": "Description of the provider's capabilities."
         },
-        "defaultModel": {
-          "type": "string",
-          "description": "The default/recommended model for this provider."
+        "configuredModel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Model resolved from configuration or a provider-native token, never a catalog suggestion."
+        },
+        "suggestedModel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Setup suggestion only; not a configured model."
         },
         "configured": {
           "type": "boolean",
@@ -1954,7 +2056,11 @@
         },
         "providerType": {
           "type": "string",
-          "description": "Provider classification such as `Preferred`, `Builtin`, `Declarative`, or `Custom`."
+          "description": "Where the provider comes from: `Builtin`, `Declarative`, `Custom`, or `Catalog`."
+        },
+        "featured": {
+          "type": "boolean",
+          "description": "Whether setup UIs list this provider before the user searches."
         },
         "acp": {
           "type": "boolean",
@@ -2035,10 +2141,10 @@
         "providerId",
         "providerName",
         "description",
-        "defaultModel",
         "configured",
         "available",
         "providerType",
+        "featured",
         "visibleInSetup",
         "deprecated",
         "configKeys",
@@ -7429,6 +7535,15 @@
                 {
                   "allOf": [
                     {
+                      "$ref": "#/$defs/TestConfigExtensionRequest_unstable"
+                    }
+                  ],
+                  "description": "Params for _goose/unstable/config/extensions/test",
+                  "title": "TestConfigExtensionRequest_unstable"
+                },
+                {
+                  "allOf": [
+                    {
                       "$ref": "#/$defs/AddConfigExtensionRequest_unstable"
                     }
                   ],
@@ -8391,6 +8506,14 @@
                         }
                       ],
                       "title": "GetConfigExtensionsResponse_unstable"
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/$defs/TestConfigExtensionResponse_unstable"
+                        }
+                      ],
+                      "title": "TestConfigExtensionResponse_unstable"
                     },
                     {
                       "allOf": [

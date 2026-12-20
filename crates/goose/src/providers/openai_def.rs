@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::config::declarative_providers::DeclarativeProviderConfig;
 use crate::config::Config;
 use crate::providers::base::{ProviderDef, DEFAULT_PROVIDER_TIMEOUT_SECS};
-use crate::providers::command_auth::CommandAuthProvider;
+use crate::providers::command_auth::{restrict_redirects_if_custom_header, CommandAuthProvider};
 use crate::providers::custom_provider_config::ConfigKeyResolver;
 use crate::session_context::{
     session_id_request_builder, session_id_request_builder_with_header_override,
@@ -219,19 +219,21 @@ pub fn from_custom_config(
         tls_config,
         ConfigKeyResolver::new(Config::global()),
     )
-    .map(|builder| {
+    .and_then(|builder| {
         builder
-            .map_api_client(|api_client| {
+            .try_map_api_client(|api_client| {
                 let api_client = api_client.with_request_builder(request_builder);
                 match auth_override {
-                    Some(auth_config) => api_client.with_auth(AuthMethod::Custom(Box::new(
-                        CommandAuthProvider::new(&auth_config, "Authorization", "Bearer "),
-                    ))),
-                    None => api_client,
+                    Some(auth_config) => restrict_redirects_if_custom_header(
+                        api_client.with_auth(AuthMethod::Custom(Box::new(
+                            CommandAuthProvider::new(&auth_config, "Authorization", "Bearer "),
+                        ))),
+                        &auth_config,
+                    ),
+                    None => Ok(api_client),
                 }
             })
-            .session_id_provider(session_id_provider())
-            .build()
+            .map(|builder| builder.session_id_provider(session_id_provider()).build())
     })
 }
 

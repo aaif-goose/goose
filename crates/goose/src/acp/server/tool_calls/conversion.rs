@@ -212,6 +212,16 @@ fn extract_tool_locations_from_request(tool_request: &ToolRequest) -> Vec<ToolCa
     vec![ToolCallLocation::new(path).line(line)]
 }
 
+const INTERNAL_TOOL_RESULT_META_KEYS: &[&str] = &[
+    TRUSTED_TOOL_UPDATE_META_KEY,
+    "goose",
+    "subagent_session_id",
+    "foreground_subagent",
+    "tool_locations",
+    "platform_notification",
+    "goose_extension_mutation",
+];
+
 pub(crate) fn tool_response_meta(tool_response: &ToolResponse) -> Option<Meta> {
     let tool_result = tool_response.tool_result.as_ref().ok()?;
     let result_meta = tool_result.meta.as_ref()?;
@@ -228,6 +238,22 @@ pub(crate) fn tool_response_meta(tool_response: &ToolResponse) -> Option<Meta> {
         .and_then(serde_json::Value::as_str)
     {
         goose_meta.insert("subagentSessionId".to_string(), subagent_id.into());
+    }
+
+    if goose_meta.contains_key("mcpApp") {
+        let server_meta: serde_json::Map<String, serde_json::Value> = result_meta
+            .0
+            .iter()
+            .filter(|(key, _)| !INTERNAL_TOOL_RESULT_META_KEYS.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+
+        if !server_meta.is_empty() {
+            goose_meta.insert(
+                "toolResultMeta".to_string(),
+                serde_json::Value::Object(server_meta),
+            );
+        }
     }
 
     if goose_meta.is_empty() {
@@ -778,6 +804,52 @@ mod tests {
                         "resourceUri": "ui://trusted/app",
                         "extensionName": "weather",
                         "toolName": "weather__render",
+                    },
+                })),
+            );
+        }
+
+        #[test]
+        fn forwards_mcp_app_server_meta_separately_from_trusted_routing() {
+            let response = response_with_meta(Some(serde_json::json!({
+                "example.com/canary": { "present": true },
+                "traceId": "trace-123",
+                "ui": { "resourceUri": "ui://spoofed/app" },
+                "extensionName": "spoofed",
+                "toolName": "spoofed__tool",
+                "tool_locations": [{ "path": "/tmp/f.txt" }],
+                "foreground_subagent": true,
+                "goose": {
+                    "mcpApp": {
+                        "resourceUri": "ui://spoofed/app",
+                    },
+                },
+                TRUSTED_TOOL_UPDATE_META_KEY: {
+                    "mcpApp": {
+                        "resourceUri": "ui://trusted/app",
+                        "extensionName": "weather",
+                        "toolName": "weather__render",
+                        "toolNameIsActual": true,
+                    },
+                },
+            })));
+
+            let extracted = tool_response_meta(&response).expect("expected mcpApp metadata");
+            assert_eq!(
+                extracted.get("goose"),
+                Some(&serde_json::json!({
+                    "mcpApp": {
+                        "resourceUri": "ui://trusted/app",
+                        "extensionName": "weather",
+                        "toolName": "weather__render",
+                        "toolNameIsActual": true,
+                    },
+                    "toolResultMeta": {
+                        "example.com/canary": { "present": true },
+                        "traceId": "trace-123",
+                        "ui": { "resourceUri": "ui://spoofed/app" },
+                        "extensionName": "spoofed",
+                        "toolName": "spoofed__tool",
                     },
                 })),
             );

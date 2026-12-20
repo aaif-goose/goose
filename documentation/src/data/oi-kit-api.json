@@ -1,13 +1,13 @@
 {
   "versions": [
     {
-      "version": "0.1.0-alpha.16",
+      "version": "0.1.0-alpha.17",
       "docVersion": "0.1",
       "source": "crates/oi-kit-bindings/src/bindings.rs",
       "functions": [
         {
           "name": "anthropic_default_model",
-          "docs": "",
+          "docs": "Setup suggestion only. Returns an empty string when the catalog has no match.",
           "params": [],
           "returns": "String",
           "throws": null,
@@ -42,7 +42,7 @@
         },
         {
           "name": "databricks_default_model",
-          "docs": "",
+          "docs": "Setup suggestion only. Returns an empty string when the catalog has no match.",
           "params": [],
           "returns": "String",
           "throws": null,
@@ -71,7 +71,7 @@
         },
         {
           "name": "databricks_v2_default_model",
-          "docs": "",
+          "docs": "Setup suggestion only. Returns an empty string when the catalog has no match.",
           "params": [],
           "returns": "String",
           "throws": null,
@@ -129,7 +129,7 @@
         },
         {
           "name": "groq_default_model",
-          "docs": "",
+          "docs": "Setup suggestion only. Returns an empty string when the catalog has no match.",
           "params": [],
           "returns": "String",
           "throws": null,
@@ -167,7 +167,7 @@
         },
         {
           "name": "openai_default_model",
-          "docs": "",
+          "docs": "Setup suggestion only. Returns an empty string when the catalog has no match.",
           "params": [],
           "returns": "String",
           "throws": null,

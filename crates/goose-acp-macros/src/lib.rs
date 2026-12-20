@@ -84,6 +84,12 @@ pub fn custom_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
                 let ok_type = extract_result_ok_type(&method.sig);
 
                 routes.push(Route {
+                    cfg_attrs: method
+                        .attrs
+                        .iter()
+                        .filter(|attr| attr.path().is_ident("cfg"))
+                        .cloned()
+                        .collect(),
                     request_type: req_type,
                     fn_ident,
                     param_type,
@@ -99,6 +105,7 @@ pub fn custom_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let arms: Vec<_> = routes
         .iter()
         .map(|route| {
+            let cfg_attrs = &route.cfg_attrs;
             let req_type = &route.request_type;
             let fn_ident = &route.fn_ident;
             let call = if route.uses_connection {
@@ -110,6 +117,7 @@ pub fn custom_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
             match &route.param_type {
                 Some(_) => {
                     quote! {
+                        #(#cfg_attrs)*
                         if <#req_type as agent_client_protocol::JsonRpcMessage>::matches_method(method) {
                             let req = serde_json::from_value(params)
                                 .map_err(|e| agent_client_protocol::Error::invalid_params().data(e.to_string()))?;
@@ -121,6 +129,7 @@ pub fn custom_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
                 }
                 None => {
                     quote! {
+                        #(#cfg_attrs)*
                         if <#req_type as agent_client_protocol::JsonRpcMessage>::matches_method(method) {
                             let result = self.#fn_ident().await?;
                             return serde_json::to_value(&result)
@@ -136,6 +145,7 @@ pub fn custom_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let schema_entries: Vec<_> = routes
         .iter()
         .map(|route| {
+            let cfg_attrs = &route.cfg_attrs;
             let req_type = &route.request_type;
 
             let params_expr = if let Some(pt) = &route.param_type {
@@ -187,6 +197,7 @@ pub fn custom_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
             };
 
             quote! {
+                #(#cfg_attrs)*
                 {
                     let dummy = <#req_type as Default>::default();
                     crate::custom_requests::CustomMethodSchema {
@@ -235,6 +246,7 @@ pub fn custom_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
 }
 
 struct Route {
+    cfg_attrs: Vec<syn::Attribute>,
     request_type: Type,
     fn_ident: syn::Ident,
     param_type: Option<Type>,

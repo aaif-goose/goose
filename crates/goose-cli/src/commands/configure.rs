@@ -21,9 +21,13 @@ use goose::config::{
 };
 #[cfg(feature = "telemetry")]
 use goose::posthog::{get_telemetry_choice, TELEMETRY_ENABLED_KEY};
-use goose::providers::base::ConfigKey;
+use goose::providers::base::{ConfigKey, ProviderType};
+use goose::providers::catalog::{
+    catalog_directory, catalog_provider_definition, remove_catalog_provider,
+    CATALOG_PROVIDER_PREFIX,
+};
 use goose::providers::provider_test::test_provider_configuration;
-use goose::providers::{create, providers, retry_operation, RetryConfig};
+use goose::providers::{create, get_from_registry, providers, retry_operation, RetryConfig};
 use goose::session::SessionType;
 use oi_kit_providers::thinking::ThinkingEffort;
 use serde_json::Value;
@@ -33,7 +37,7 @@ use std::io::{IsTerminal, Write};
 // useful for light themes where there is no discernible colour contrast between
 // cursor-selected and cursor-unselected items.
 const MULTISELECT_VISIBILITY_HINT: &str = "<";
-const MAX_PROVIDER_ROWS: usize = 10;
+const MAX_SEARCH_RESULT_ROWS: usize = 10;
 const SHOW_CURSOR: &[u8] = b"\x1b[?25h";
 
 type ProviderItem = (String, String, String);
@@ -56,17 +60,6 @@ fn provider_choice_items(items: &[ProviderItem]) -> Vec<(ProviderChoice, String,
             )
         })
         .collect()
-}
-
-fn move_selected_item_into_view<T>(
-    items: &mut Vec<T>,
-    selected_index: Option<usize>,
-    visible_rows: usize,
-) {
-    if let Some(index) = selected_index.filter(|&index| index >= visible_rows) {
-        let selected = items.remove(index);
-        items.insert(0, selected);
-    }
 }
 
 fn fuzzy_filter_provider_items(items: &[ProviderItem], query: &str) -> Vec<ProviderItem> {
@@ -120,7 +113,7 @@ fn search_provider_dialog(provider_items: &[ProviderItem]) -> anyhow::Result<Str
 
         match cliclack::select("Which model provider should we use?")
             .items(&items)
-            .max_rows(MAX_PROVIDER_ROWS)
+            .max_rows(MAX_SEARCH_RESULT_ROWS)
             .interact()?
         {
             ProviderChoice::SearchAgain => continue,
@@ -499,10 +492,7 @@ async fn handle_oauth_configuration(provider_name: &str, key_name: &str) -> anyh
 
 const UNLISTED_MODEL_KEY: &str = "__unlisted__";
 
-fn interactive_model_search(
-    models: &[String],
-    provider_meta: &goose::providers::base::ProviderMetadata,
-) -> anyhow::Result<String> {
+fn interactive_model_search(models: &[String], suggestion: Option<&str>) -> anyhow::Result<String> {
     const MAX_VISIBLE: usize = 30;
     let mut query = String::new();
 
@@ -542,7 +532,7 @@ fn interactive_model_search(
                 .interact()?;
 
             if selection == UNLISTED_MODEL_KEY {
-                return prompt_unlisted_model(provider_meta);
+                return prompt_unlisted_model(suggestion);
             }
 
             query.clear();
@@ -595,7 +585,7 @@ fn interactive_model_search(
             query.clear();
             continue;
         } else if selection == UNLISTED_MODEL_KEY {
-            return prompt_unlisted_model(provider_meta);
+            return prompt_unlisted_model(suggestion);
         } else {
             return Ok(selection);
         }
@@ -604,22 +594,17 @@ fn interactive_model_search(
 
 fn select_model_from_list(
     models: &[String],
-    provider_meta: &goose::providers::base::ProviderMetadata,
+    catalog_id: &str,
+    toolshim: bool,
 ) -> anyhow::Result<String> {
     const MAX_MODELS: usize = 10;
-
-    // Smart model selection:
-    // If we have more than MAX_MODELS models, show the recommended models with additional search option.
-    // Otherwise, show all models without search.
+    let available: std::collections::HashSet<_> = models.iter().map(String::as_str).collect();
+    let suggestions = goose::providers::canonical::setup_suggestions(catalog_id, toolshim, |id| {
+        available.contains(id)
+    });
     if models.len() > MAX_MODELS {
-        let recommended_models: Vec<String> = provider_meta
-            .known_models
-            .iter()
-            .map(|m| m.name.clone())
-            .filter(|name| models.contains(name))
-            .collect();
-
-        if !recommended_models.is_empty() {
+        let recommended_models = &suggestions[..suggestions.len().min(MAX_MODELS)];
+        if let Some(suggestion) = recommended_models.first() {
             let mut model_items: Vec<(String, String, &str)> = recommended_models
                 .iter()
                 .map(|m| (m.clone(), m.clone(), "Recommended"))
@@ -642,19 +627,22 @@ fn select_model_from_list(
 
             let selection = cliclack::select("Select a model:")
                 .items(&model_items)
+                .initial_value(suggestion.clone())
                 .interact()?;
+            let suggestion = Some(suggestion.as_str());
 
             if selection == "search_all" {
-                interactive_model_search(models, provider_meta)
+                interactive_model_search(models, suggestion)
             } else if selection == UNLISTED_MODEL_KEY {
-                prompt_unlisted_model(provider_meta)
+                prompt_unlisted_model(suggestion)
             } else {
                 Ok(selection)
             }
         } else {
-            interactive_model_search(models, provider_meta)
+            interactive_model_search(models, None)
         }
     } else {
+        let suggestion = suggestions.first().map(String::as_str);
         let mut model_items: Vec<(String, String, &str)> =
             models.iter().map(|m| (m.clone(), m.clone(), "")).collect();
 
@@ -664,23 +652,99 @@ fn select_model_from_list(
             "",
         ));
 
-        let selection = cliclack::select("Select a model:")
-            .items(&model_items)
-            .interact()?;
+        let mut prompt = cliclack::select("Select a model:").items(&model_items);
+        if let Some(id) = suggestion {
+            prompt = prompt.initial_value(id.to_string());
+        }
+        let selection = prompt.interact()?;
 
         if selection == UNLISTED_MODEL_KEY {
-            prompt_unlisted_model(provider_meta)
+            prompt_unlisted_model(suggestion)
         } else {
             Ok(selection)
         }
     }
 }
 
-fn prompt_unlisted_model(
-    provider_meta: &goose::providers::base::ProviderMetadata,
-) -> anyhow::Result<String> {
+async fn prompt_provider_model(
+    config: &Config,
+    provider_name: &str,
+    temp_provider: &dyn goose::providers::base::Provider,
+    toolshim: bool,
+) -> anyhow::Result<Option<String>> {
+    let spin = spinner();
+    spin.start("Attempting to fetch supported models...");
+    let models_res = retry_operation(&RetryConfig::default(), || async {
+        temp_provider.fetch_recommended_models(toolshim).await
+    })
+    .await;
+    let discovery_failed = models_res.is_err();
+    let models_res = oi_kit_providers::base::with_catalog_fallback(models_res, || {
+        temp_provider.fallback_chat_models(toolshim)
+    });
+
+    spin.stop(style("Model fetch complete").green());
+    let model: String = match models_res {
+        Err(
+            e @ (oi_kit_providers::errors::ProviderError::Authentication(_)
+            | oi_kit_providers::errors::ProviderError::NotConfigured),
+        ) => {
+            cliclack::outro(style(e.to_string()).on_red().white())?;
+            return Ok(None);
+        }
+        Ok(models) if !models.is_empty() => {
+            select_model_from_list(&models, temp_provider.catalog_provider_id(), toolshim)?
+        }
+        result => {
+            if let Err(error) = result {
+                cliclack::log::warning(format!("Could not fetch models: {error}"))?;
+            }
+            let saved_model = goose::config::configured_model_for_provider(config, provider_name);
+            let placeholder = if discovery_failed {
+                goose::providers::canonical::default_model_suggestion(
+                    temp_provider.catalog_provider_id(),
+                    toolshim,
+                    |_| true,
+                )
+            } else {
+                None
+            };
+            let mut prompt = cliclack::input("Enter a model from that provider:")
+                .placeholder(placeholder.as_deref().unwrap_or_default())
+                .validate(|model: &String| {
+                    if model.trim().is_empty() {
+                        Err("Please enter a model name")
+                    } else {
+                        Ok(())
+                    }
+                });
+            if let Some(model) = &saved_model {
+                prompt = prompt.default_input(model);
+            }
+            prompt.interact()?
+        }
+    };
+
+    Ok(Some(model))
+}
+
+async fn choose_signup_model(config: &Config, provider_name: &str) -> anyhow::Result<()> {
+    let provider = create(provider_name, Vec::new()).await?;
+    let model = prompt_provider_model(
+        config,
+        provider_name,
+        provider.as_ref(),
+        goose::model_config::global_toolshim(),
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("No model selected for {provider_name}"))?;
+    goose::config::set_active_provider(config, provider_name, &model)?;
+    Ok(())
+}
+
+fn prompt_unlisted_model(suggestion: Option<&str>) -> anyhow::Result<String> {
     let model: String = cliclack::input("Enter the model name:")
-        .placeholder(&provider_meta.default_model)
+        .placeholder(suggestion.unwrap_or_default())
         .validate(|input: &String| {
             if input.trim().is_empty() {
                 Err("Please enter a model name")
@@ -839,27 +903,8 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
         provider.deprecated.is_none() || current_provider.as_deref() == Some(&provider.name)
     });
 
-    // Sort providers alphabetically by display name
     available_providers.sort_by(|a, b| a.0.display_name.cmp(&b.0.display_name));
 
-    // Get current default provider if it exists
-    let current_provider_index = current_provider.as_ref().and_then(|current_provider| {
-        available_providers
-            .iter()
-            .position(|(provider, _)| &provider.name == current_provider)
-    });
-    let visible_provider_rows = if available_providers.len() > MAX_PROVIDER_ROWS {
-        MAX_PROVIDER_ROWS - 1
-    } else {
-        MAX_PROVIDER_ROWS
-    };
-    move_selected_item_into_view(
-        &mut available_providers,
-        current_provider_index,
-        visible_provider_rows,
-    );
-
-    // Create selection items from provider metadata
     let provider_items: Vec<ProviderItem> = available_providers
         .iter()
         .map(|(p, _)| {
@@ -885,44 +930,49 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
         })
         .unwrap_or_default();
 
-    // cliclack 0.5.5 does not reset its private list offset when filtering a
-    // paginated select, so use a separate fuzzy-search step for long lists.
-    let provider_name = if provider_items.len() > MAX_PROVIDER_ROWS {
-        let mut paginated_items = provider_choice_items(&provider_items);
-        paginated_items.insert(
-            MAX_PROVIDER_ROWS - 1,
-            (
-                ProviderChoice::Search,
-                "Search all providers...".to_string(),
-                "Filter the complete provider list".to_string(),
-            ),
-        );
+    let mut listed_items: Vec<_> = available_providers
+        .iter()
+        .zip(provider_choice_items(&provider_items))
+        .filter(|((provider, _), _)| provider.featured || provider.name == default_provider)
+        .map(|(_, item)| item)
+        .collect();
+    listed_items.push((
+        ProviderChoice::Search,
+        "Search all providers...".to_string(),
+        "Filter the complete provider list".to_string(),
+    ));
 
-        match cliclack::select("Which model provider should we use?")
-            .initial_value(ProviderChoice::Provider(default_provider.clone()))
-            .items(&paginated_items)
-            .max_rows(MAX_PROVIDER_ROWS)
-            .interact()?
-        {
-            ProviderChoice::Search => search_provider_dialog(&provider_items)?,
-            ProviderChoice::Provider(name) => name,
-            ProviderChoice::SearchAgain => {
-                unreachable!("SearchAgain entry is not added to the paginated list")
+    // cliclack 0.5.5 does not reset its private list offset when filtering a
+    // paginated select, so searching is a separate step.
+    let provider_name = match cliclack::select("Which model provider should we use?")
+        .initial_value(ProviderChoice::Provider(default_provider.clone()))
+        .items(&listed_items)
+        .interact()?
+    {
+        ProviderChoice::Search => {
+            let mut search_items = provider_items.clone();
+            for entry in catalog_directory().await {
+                let name = format!("{CATALOG_PROVIDER_PREFIX}{}", entry.id);
+                if !search_items
+                    .iter()
+                    .any(|(existing, _, _)| *existing == name)
+                {
+                    search_items.push((name, entry.name, entry.api_url));
+                }
             }
+            search_provider_dialog(&search_items)?
         }
-    } else {
-        cliclack::select("Which model provider should we use?")
-            .initial_value(default_provider.clone())
-            .items(&provider_items)
-            .filter_mode()
-            .interact()?
+        ProviderChoice::Provider(name) => name,
+        ProviderChoice::SearchAgain => {
+            unreachable!("SearchAgain entry is not added to the featured list")
+        }
     };
 
-    // Get the selected provider's metadata
-    let (provider_meta, _) = available_providers
-        .iter()
-        .find(|(p, _)| p.name == provider_name.as_str())
-        .expect("Selected provider must exist in metadata");
+    let provider_entry = get_from_registry(&provider_name).await?;
+    let provider_meta = provider_entry.metadata();
+    if provider_entry.provider_type() == ProviderType::Catalog {
+        cliclack::log::info(&provider_meta.description)?;
+    }
 
     for key in provider_meta
         .config_keys
@@ -953,32 +1003,12 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
         }
     }
 
-    let spin = spinner();
-    spin.start("Attempting to fetch supported models...");
     let temp_provider = create(&provider_name, Vec::new()).await?;
-    let models_res = retry_operation(&RetryConfig::default(), || async {
-        temp_provider
-            .fetch_recommended_models(goose::model_config::global_toolshim())
-            .await
-    })
-    .await;
-    spin.stop(style("Model fetch complete").green());
-
-    // Select a model: on fetch error show styled error and abort; if models available, show list; otherwise free-text input
-    let model: String = match models_res {
-        Err(e) => {
-            // Provider hook error
-            cliclack::outro(style(e.to_string()).on_red().white())?;
-            return Ok(false);
-        }
-        Ok(models) if !models.is_empty() => select_model_from_list(&models, provider_meta)?,
-        Ok(_) => {
-            let default_model =
-                std::env::var("GOOSE_MODEL").unwrap_or(provider_meta.default_model.clone());
-            cliclack::input("Enter a model from that provider:")
-                .default_input(&default_model)
-                .interact()?
-        }
+    let toolshim = provider_entry.toolshim_enabled(goose::model_config::global_toolshim());
+    let Some(model) =
+        prompt_provider_model(config, &provider_name, temp_provider.as_ref(), toolshim).await?
+    else {
+        return Ok(false);
     };
 
     {
@@ -1988,9 +2018,9 @@ pub async fn handle_openrouter_auth() -> anyhow::Result<()> {
     // Get config instance
     let config = Config::global();
 
-    // Use the existing configure_openrouter function to set everything up
     println!("\nConfiguring OpenRouter...");
     configure_openrouter(config, api_key)?;
+    choose_signup_model(config, "openrouter").await?;
 
     println!("✓ OpenRouter configuration complete");
     println!("✓ Models configured successfully");
@@ -2071,6 +2101,7 @@ pub async fn handle_tetrate_auth() -> anyhow::Result<()> {
 
     println!("\nConfiguring Tetrate Agent Router Service...");
     configure_tetrate(config, api_key)?;
+    choose_signup_model(config, "tetrate").await?;
 
     println!("✓ Tetrate Agent Router Service configuration complete");
     println!("✓ Models configured successfully");
@@ -2280,6 +2311,8 @@ fn add_provider() -> anyhow::Result<()> {
                 refresh_interval,
                 timeout_seconds: None,
                 cwd: None,
+                header_name: None,
+                header_value_prefix: None,
             });
         } else {
             api_key = cliclack::password("API key:").mask('▪').interact()?;
@@ -2357,24 +2390,37 @@ fn add_provider() -> anyhow::Result<()> {
 }
 
 async fn remove_provider() -> anyhow::Result<()> {
+    let config = Config::global();
     let custom_providers_dir = goose::config::declarative_providers::custom_providers_dir();
-    let custom_providers = if custom_providers_dir.exists() {
+    let mut removable = if custom_providers_dir.exists() {
         goose::config::declarative_providers::load_custom_providers(&custom_providers_dir)?
     } else {
         Vec::new()
     };
+    removable.extend(
+        goose::config::provider_entry_ids(config)
+            .iter()
+            .filter_map(|id| catalog_provider_definition(id)),
+    );
 
-    if custom_providers.is_empty() {
+    if removable.is_empty() {
         cliclack::outro("No custom providers added just yet.")?;
         return Ok(());
     }
 
-    let provider_items: Vec<_> = custom_providers
+    let provider_items: Vec<_> = removable
         .iter()
-        .map(|p| (p.name.as_str(), p.display_name.as_str(), "Custom provider"))
+        .map(|p| {
+            let kind = if p.name.starts_with(CATALOG_PROVIDER_PREFIX) {
+                "Catalog provider"
+            } else {
+                "Custom provider"
+            };
+            (p.name.as_str(), p.display_name.as_str(), kind)
+        })
         .collect();
 
-    let selected_id = cliclack::select("Which custom provider would you like to remove?")
+    let selected_id = cliclack::select("Which provider would you like to remove?")
         .items(&provider_items)
         .filter_mode()
         .interact()?;
@@ -2384,8 +2430,12 @@ async fn remove_provider() -> anyhow::Result<()> {
         tracing::warn!("Failed to clean up provider cache: {}", e);
     }
 
-    remove_custom_provider(selected_id)?;
-    cliclack::outro(format!("Removed custom provider: {}", selected_id))?;
+    if selected_id.starts_with(CATALOG_PROVIDER_PREFIX) {
+        remove_catalog_provider(config, selected_id)?;
+    } else {
+        remove_custom_provider(selected_id)?;
+    }
+    cliclack::outro(format!("Removed provider: {}", selected_id))?;
     Ok(())
 }
 
@@ -2399,7 +2449,7 @@ pub async fn configure_custom_provider_dialog() -> anyhow::Result<()> {
         .item(
             "remove",
             "Remove Custom Provider",
-            "Remove an existing custom provider",
+            "Remove a custom provider or one added from the catalog",
         )
         .interact()?;
 
@@ -2475,37 +2525,6 @@ mod tests {
         configure_first_time_goose_mode(&config, no_prompt).unwrap();
 
         assert_eq!(config.get_goose_mode().unwrap(), GooseMode::SmartApprove);
-    }
-
-    #[test]
-    fn selected_item_inside_visible_window_keeps_order() {
-        let mut items: Vec<_> = (0..MAX_PROVIDER_ROWS + 1).collect();
-        let expected = items.clone();
-
-        move_selected_item_into_view(
-            &mut items,
-            Some(MAX_PROVIDER_ROWS - 2),
-            MAX_PROVIDER_ROWS - 1,
-        );
-
-        assert_eq!(items, expected);
-    }
-
-    #[test]
-    fn selected_item_outside_visible_window_moves_to_front() {
-        let mut items: Vec<_> = (0..MAX_PROVIDER_ROWS + 2).collect();
-
-        move_selected_item_into_view(
-            &mut items,
-            Some(MAX_PROVIDER_ROWS - 1),
-            MAX_PROVIDER_ROWS - 1,
-        );
-
-        assert_eq!(items[0], MAX_PROVIDER_ROWS - 1);
-        assert_eq!(
-            items[1..MAX_PROVIDER_ROWS],
-            (0..MAX_PROVIDER_ROWS - 1).collect::<Vec<_>>()
-        );
     }
 
     #[test]

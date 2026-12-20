@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.17](https://github.com/aaif-goose/goose/compare/oi-kit-v0.1.0-alpha.16...oi-kit-v0.1.0-alpha.17) - 2026-12-09
+
+### Changed
+
+- Update rustls and prefer post-quantum key exchange ([#14115](https://github.com/aaif-goose/goose/pull/14115))
+
+### Fixed
+
+- Enable Chrono’s `now` feature explicitly so the crate builds standalone ([#14124](https://github.com/aaif-goose/goose/pull/14124))
+- Preserve tool errors across session reloads ([#13946](https://github.com/aaif-goose/goose/pull/13946))
+
 ## [0.1.0-alpha.16](https://github.com/aaif-goose/goose/compare/oi-kit-v0.1.0-alpha.15...oi-kit-v0.1.0-alpha.16) - 2026-11-25
 
 ### Fixed

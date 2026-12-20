@@ -141,10 +141,33 @@ pub enum ThinkingMode {
     AlwaysOnAdaptive,
 }
 
+impl CanonicalModel {
+    pub fn wire_id(&self) -> &str {
+        self.wire_id
+            .as_deref()
+            .unwrap_or_else(|| self.id.split_once('/').map_or(&self.id, |(_, id)| id))
+    }
+
+    /// A model that takes an effort but offers no switch reasons on every request.
+    pub fn thinking_mode(&self) -> Option<ThinkingMode> {
+        self.thinking_mode.or_else(|| {
+            let takes_effort = self
+                .reasoning_efforts
+                .as_ref()
+                .is_some_and(|efforts| !efforts.is_empty());
+            (takes_effort && !self.reasoning_toggle).then_some(ThinkingMode::AlwaysOnAdaptive)
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CanonicalModel {
     /// Model identifier (e.g., "anthropic/claude-3-5-sonnet")
     pub id: String,
+
+    /// Original provider model ID, when canonicalization changed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wire_id: Option<String>,
 
     /// Human-readable name (e.g., "Claude Sonnet 3.5 v2")
     pub name: String,

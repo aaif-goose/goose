@@ -40,6 +40,10 @@ describe('GooseServeLeaseRegistry', () => {
     store.attachWindow(1, lease);
 
     expect(store.getAcpUrl(1)).toBe('ws://127.0.0.1:1234/acp?token=test');
+    expect(store.getAcpConnectionInfo(1)).toEqual({
+      acpUrl: 'ws://127.0.0.1:1234/acp?token=test',
+      isManagedBackend: true,
+    });
     expect(store.getSecretKey(1)).toBe('local-secret');
   });
 
@@ -53,6 +57,7 @@ describe('GooseServeLeaseRegistry', () => {
     result.process.emit('exit', 1, null);
 
     expect(() => store.getAcpUrl(1)).toThrow(GOOSE_SERVE_EXITED_USER_MESSAGE);
+    expect(() => store.getAcpConnectionInfo(1)).toThrow(GOOSE_SERVE_EXITED_USER_MESSAGE);
     expect(() => store.getSecretKey(1)).toThrow(GOOSE_SERVE_EXITED_USER_MESSAGE);
     expect(logger.error).toHaveBeenCalledWith(
       'Goose ACP server exited unexpectedly',
@@ -120,8 +125,13 @@ describe('GooseServeLeaseRegistry', () => {
 
     await store.releaseWindow(1);
     expect(cleanup).not.toHaveBeenCalled();
+    expect(store.getAcpConnectionInfo(2)).toEqual({
+      acpUrl: 'wss://example.com/goose/acp?token=test',
+      isManagedBackend: false,
+    });
 
     await store.releaseWindow(2);
     expect(cleanup).toHaveBeenCalledTimes(1);
+    expect(store.getAcpConnectionInfo(2)).toBeNull();
   });
 });

@@ -167,10 +167,10 @@ check-acp-artifacts: generate-acp-types generate-acp-docs
 
 # Build the lean ACP binary
 build-lean:
-    cargo build -p goose --bin goose-acp \
+    cargo build -p goose -p oi-kit-provider-types --bin goose-acp \
       --profile lean \
       --no-default-features \
-      --features native-tls,online-model-meta
+      --features native-tls,online-model-meta,zstd/thin
 
 # Budgets are per-platform. ELF carries several MiB that Mach-O does not for the
 # same code: DWARF .eh_frame instead of compact unwind info, and a .rela.dyn
@@ -341,7 +341,7 @@ check-npm-versions:
 
 # rebuild canonical model registry and mapping report from models.dev
 build-canonical-models:
-    @cargo run --bin build_canonical_models
+    @cargo run -p goose --features build-canonical-models --bin build_canonical_models
 
 # bump version, rebuild canonical models, and commit
 prepare-release version:

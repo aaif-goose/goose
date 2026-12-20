@@ -16,7 +16,6 @@ vi.mock('electron', () => ({
     invoke: vi.fn(),
     send: vi.fn(),
     on: vi.fn(),
-    off: vi.fn(),
   },
 }));
 
@@ -89,7 +88,6 @@ Object.defineProperty(window, 'electron', {
     getIsFullScreen: vi.fn(() => Promise.resolve(false)),
     logInfo: vi.fn(),
     logError: vi.fn(),
-    on: vi.fn(),
-    off: vi.fn(),
+    on: vi.fn(() => () => {}),
   },
 });
