@@ -399,4 +399,4 @@ files changed on both sides (1):
   crates/goose/src/agents/services.rs
 
 platform is 41 commit(s) behind upstream upstream/main
-exit code: 10 (behind) — run 2026-12-20 on add-upstream-sync @ 21efcf4c9; no sync/* branch created
+exit code: 10 (behind) — run 2026-12-20 on add-upstream-sync @ 05d866615 (after fix round 1); no sync/* branch created
