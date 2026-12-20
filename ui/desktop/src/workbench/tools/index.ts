@@ -1,0 +1,30 @@
+export {
+  DARKLINE_SCHEMAS,
+  DEFAULT_DARKLINE_MAX_BUFFER_BYTES,
+  DEFAULT_DARKLINE_OCR_TIMEOUT_MS,
+  DEFAULT_DARKLINE_TIMEOUT_MS,
+  DarklineConfinementError,
+  checkFilingPairPdf,
+  detectDarkline,
+  diffPdfsWithDarkline,
+  ocrPdfPageWithDarkline,
+} from './darkline';
+
+export type {
+  DarklineDetectionResult,
+  DarklineDiffData,
+  DarklineDiffPage,
+  DarklineDiffResult,
+  DarklineFallbackReason,
+  DarklineFallbackResult,
+  DarklineFilingPairCheckData,
+  DarklineFilingPairCheckResult,
+  DarklineFontEntry,
+  DarklineJobName,
+  DarklineOcrPageData,
+  DarklineOcrPageResult,
+  DarklineOcrWord,
+  DarklineOptions,
+  DarklinePageSize,
+  DarklineSchemaName,
+} from './darkline';

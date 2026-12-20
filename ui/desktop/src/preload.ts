@@ -488,6 +488,10 @@ const electronAPI: ElectronAPI = {
       ipcRenderer.invoke('docx:accept-changes', relativePath, revisionIds, options),
     rejectDocxChanges: (relativePath, revisionIds, options) =>
       ipcRenderer.invoke('docx:reject-changes', relativePath, revisionIds, options),
+    checkFilingGate: (relativePaths) => ipcRenderer.invoke('filing:check-gate', relativePaths),
+    makeFilingPair: (relativePath, baselineVersionId) =>
+      ipcRenderer.invoke('filing:make-pair', relativePath, baselineVersionId),
+    verifyFilingPdfs: (input) => ipcRenderer.invoke('filing:verify-pdfs', input),
     keepView: (name) => ipcRenderer.invoke('views:keep', name),
     listKeptViews: () => ipcRenderer.invoke('views:list-kept'),
   },

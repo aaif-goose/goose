@@ -147,4 +147,32 @@ export type {
   RedlineModel,
 } from './ooxml/review.js';
 
+export {
+  DEFAULT_AGENT_AUTHORS,
+  checkStagedChangeGate,
+  PATBEAM_FILING_NAMESPACE,
+  buildFilingPair,
+  selfCheckMarkedUpPair,
+  extractAcceptedTextFromMarkedUp,
+  extractRejectedTextFromMarkedUp,
+  verifyPdfAgainstDocx,
+  verifyPdfText,
+} from './filing/index.js';
+
+export type {
+  FilingGateFileInput,
+  FilingGateOptions,
+  FilingGateBlocker,
+  FilingGateResult,
+  BuildFilingPairOptions,
+  SelfCheckMismatch,
+  SelfCheckResult,
+  FilingPairStats,
+  BuildFilingPairResult,
+  PdfExpectedParagraph,
+  PdfParagraphMismatch,
+  PdfVerificationResult,
+} from './filing/index.js';
+
+
 

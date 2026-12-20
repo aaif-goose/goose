@@ -41,8 +41,13 @@ const MAX_SCAN_DEPTH = 8;
 const MAX_SCANNED_FILES = 10_000;
 const SKIPPED_DIRECTORY_NAMES = new Set(['node_modules']);
 
-/** Kinds that always add a row, also when the bytes did not change (Restore makes two rows). */
-const ALWAYS_RECORDED_KINDS = new Set<HistorySnapshotKind>(['first', 'before-restore', 'restored']);
+/** Kinds that always add a row, also when the bytes did not change (Restore makes two rows; Filing pair marks the source file). */
+const ALWAYS_RECORDED_KINDS = new Set<HistorySnapshotKind>([
+  'first',
+  'before-restore',
+  'restored',
+  'filing-pair',
+]);
 
 /** The kinds that the page may ask for. The engine owns "first" and the two restore kinds. */
 export const PAGE_SNAPSHOT_KINDS: readonly HistorySnapshotKind[] = [
