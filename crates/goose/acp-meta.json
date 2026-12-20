@@ -116,6 +116,11 @@
       "responseType": "GetConfigExtensionsResponse_unstable"
     },
     {
+      "method": "_goose/unstable/config/extensions/test",
+      "requestType": "TestConfigExtensionRequest_unstable",
+      "responseType": "TestConfigExtensionResponse_unstable"
+    },
+    {
       "method": "_goose/unstable/config/extensions/add",
       "requestType": "AddConfigExtensionRequest_unstable",
       "responseType": "EmptyResponse"

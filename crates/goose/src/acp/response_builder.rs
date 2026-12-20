@@ -1,6 +1,7 @@
 use crate::agents::{ExtensionLoadResult, StateMachineServices};
 use crate::config::{Config, GooseMode};
 use crate::providers::inventory::{ProviderInventoryEntry, ProviderInventoryService};
+use crate::providers::maps_all_responses_efforts;
 use crate::session::session_manager::SessionUsageTotals;
 use crate::session::Session;
 use crate::slash_commands::types::{SlashCommandEntry, SlashCommandSource};
@@ -11,13 +12,14 @@ use agent_client_protocol::schema::v1::{
 };
 use agent_client_protocol::{Client, ConnectionTo};
 use oi_kit_providers::model::ModelConfig;
-use oi_kit_providers::openai::OpenAiProvider;
 use oi_kit_providers::thinking::{ThinkingEffort, ThinkingEffortCapability, ThinkingEffortSupport};
 use serde::Serialize;
 use strum::{EnumMessage, VariantNames};
 
 use super::provider::resolve_effort_value;
-use super::server::{build_usage_updates, DEFAULT_PROVIDER_ID, DEFAULT_PROVIDER_LABEL};
+use super::server::{
+    build_usage_updates, DEFAULT_PROVIDER_ID, DEFAULT_PROVIDER_LABEL, UNSET_MODEL_ID,
+};
 
 pub(super) fn session_provider_selection(session: &Session) -> &str {
     session
@@ -170,6 +172,7 @@ pub(super) fn build_model_state(
     let mut available_models = inventory
         .models
         .iter()
+        .filter(|model| model.id != UNSET_MODEL_ID)
         .map(|model| ModelOption {
             id: model.id.clone(),
             name: model.name.clone(),
@@ -183,7 +186,11 @@ pub(super) fn build_model_state(
             0,
             ModelOption {
                 id: current_model.to_string(),
-                name: current_model.to_string(),
+                name: if current_model == UNSET_MODEL_ID {
+                    "Select a model".to_string()
+                } else {
+                    current_model.to_string()
+                },
             },
         );
     }
@@ -334,9 +341,7 @@ pub(super) fn build_config_options(
         .iter()
         .map(|m| SessionConfigSelectOption::new(m.id.clone(), m.name.clone()))
         .collect();
-    let (thinking_effort_options, current_thinking_effort) =
-        build_thinking_effort_choices(provider_selection, model_config, effort_support);
-    vec![
+    let mut options = vec![
         SessionConfigOption::select(
             "provider",
             "Provider",
@@ -357,6 +362,13 @@ pub(super) fn build_config_options(
             model_options,
         )
         .category(SessionConfigOptionCategory::Model),
+    ];
+    if model_state.current_model_id == UNSET_MODEL_ID {
+        return options;
+    }
+    let (thinking_effort_options, current_thinking_effort) =
+        build_thinking_effort_choices(provider_selection, model_config, effort_support);
+    options.push(
         SessionConfigOption::select(
             "thinking_effort",
             "Thinking effort",
@@ -365,7 +377,8 @@ pub(super) fn build_config_options(
         )
         .description("Controls reasoning effort for models that support extended thinking.")
         .category(SessionConfigOptionCategory::ThoughtLevel),
-    ]
+    );
+    options
 }
 
 /// A provider that manages its own reasoning decides the menu: it mirrors the
@@ -396,16 +409,17 @@ fn build_thinking_effort_choices(
                 off,
             )
         }
-        ThinkingEffortSupport::Unspecified => (
-            thinking_effort_values(provider_name, model_config)
-                .iter()
+        ThinkingEffortSupport::Unspecified => {
+            let (levels, current) = model_effort_choices(provider_name, model_config);
+            let options = levels
+                .into_iter()
                 .map(|effort| {
                     let effort = effort.to_string();
                     SessionConfigSelectOption::new(effort.clone(), effort)
                 })
-                .collect(),
-            current_thinking_effort_value(provider_name, model_config),
-        ),
+                .collect();
+            (options, current.to_string())
+        }
     }
 }
 
@@ -424,11 +438,15 @@ fn capability_thinking_effort_value(
 
 // Only providers that send every effort consult the catalog row, so the menu
 // never offers an effort the request would drop.
-fn is_reasoning_model_for_provider(model_config: &ModelConfig, provider_name: &str) -> bool {
-    model_config
+fn model_effort_choices(
+    provider_name: &str,
+    model_config: &ModelConfig,
+) -> (Vec<ThinkingEffort>, ThinkingEffort) {
+    let maps_all = maps_all_responses_efforts(provider_name);
+    let reasoning = model_config
         .reasoning
         .or_else(|| {
-            if !OpenAiProvider::maps_all_responses_thinking_efforts(provider_name) {
+            if !maps_all {
                 return None;
             }
             oi_kit_providers::canonical::maybe_get_canonical_model(
@@ -437,46 +455,32 @@ fn is_reasoning_model_for_provider(model_config: &ModelConfig, provider_name: &s
             )?
             .reasoning
         })
-        .unwrap_or_else(|| model_config.is_reasoning_model())
-}
-
-fn offers_native_effort_levels(provider_name: &str) -> bool {
-    !OpenAiProvider::maps_all_responses_thinking_efforts(provider_name)
-}
-
-fn thinking_effort_values(provider_name: &str, model_config: &ModelConfig) -> Vec<ThinkingEffort> {
-    if !is_reasoning_model_for_provider(model_config, provider_name) {
-        vec![ThinkingEffort::Off]
-    } else if let Some(levels) = offers_native_effort_levels(provider_name)
-        .then(|| model_config.thinking_effort_levels(provider_name))
-        .flatten()
-    {
-        levels
-    } else {
+        .unwrap_or_else(|| model_config.is_reasoning_model());
+    if !reasoning {
+        return (vec![ThinkingEffort::Off], ThinkingEffort::Off);
+    }
+    let configured = model_config
+        .thinking_effort()
+        .or_else(|| Config::global().get_goose_thinking_effort());
+    if !maps_all {
+        if let Some(levels) = model_config.thinking_effort_levels(provider_name) {
+            let current = model_config
+                .closest_thinking_effort(provider_name, configured)
+                .or(configured)
+                .unwrap_or(ThinkingEffort::Off);
+            return (levels, current);
+        }
+    }
+    (
         vec![
             ThinkingEffort::Off,
             ThinkingEffort::Low,
             ThinkingEffort::Medium,
             ThinkingEffort::High,
             ThinkingEffort::Max,
-        ]
-    }
-}
-
-fn current_thinking_effort_value(provider_name: &str, model_config: &ModelConfig) -> String {
-    if !is_reasoning_model_for_provider(model_config, provider_name) {
-        return "off".to_string();
-    }
-
-    let configured = model_config
-        .thinking_effort()
-        .or_else(|| Config::global().get_goose_thinking_effort());
-    offers_native_effort_levels(provider_name)
-        .then(|| model_config.closest_thinking_effort(provider_name, configured))
-        .flatten()
-        .or(configured)
-        .map(|effort| effort.to_string())
-        .unwrap_or_else(|| "off".to_string())
+        ],
+        configured.unwrap_or(ThinkingEffort::Off),
+    )
 }
 
 fn slash_command_meta(entry: &SlashCommandEntry) -> serde_json::Map<String, serde_json::Value> {
@@ -591,7 +595,7 @@ mod tests {
             provider_id: "mock".to_string(),
             provider_name: "Mock".to_string(),
             description: "Mock".to_string(),
-            default_model: "unused".to_string(),
+            suggested_model: None,
             configured: true,
             available: true,
             provider_type: crate::providers::base::ProviderType::Builtin,

@@ -7,7 +7,6 @@ use goose::config::{GooseMode, DEFAULT_EXTENSION_DESCRIPTION, DEFAULT_EXTENSION_
 use goose::conversation::message::Message;
 use goose::providers::create;
 use goose::session::session_manager::SessionType;
-use oi_kit_providers::databricks::DATABRICKS_DEFAULT_MODEL;
 use std::path::PathBuf;
 
 #[tokio::main]
@@ -15,8 +14,10 @@ async fn main() -> anyhow::Result<()> {
     let _ = dotenv();
 
     let provider = create("databricks", Vec::new()).await?;
-    let model_config =
-        goose::model_config::model_config_from_user_config("databricks", DATABRICKS_DEFAULT_MODEL)?;
+    let model_config = goose::model_config::model_config_from_user_config(
+        "databricks",
+        std::env::var("DATABRICKS_MODEL")?,
+    )?;
 
     let services = StateMachineServices::with_config(StateMachineServicesConfig::cli());
 

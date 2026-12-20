@@ -234,16 +234,30 @@ async fn try_other_providers(
             Ok(e) => e,
             Err(_) => continue,
         };
-        let model_name = entry.metadata().default_model.clone();
+        let provider = match entry.create_with_default_model(vec![]).await {
+            Ok(p) => p,
+            Err(_) => continue,
+        };
+        let model_name = crate::config::configured_model_for_provider(Config::global(), &meta.name);
+        let model_name = match model_name {
+            Some(model) => model,
+            None => {
+                let toolshim = crate::model_config::global_toolshim();
+                let models = oi_kit_providers::base::with_catalog_fallback(
+                    provider.fetch_recommended_models(toolshim).await,
+                    || provider.fallback_chat_models(toolshim),
+                );
+                let Some(model) = models.ok().and_then(|models| models.into_iter().next()) else {
+                    continue;
+                };
+                model
+            }
+        };
         let model_config =
             match crate::model_config::model_config_from_user_config(&meta.name, &model_name) {
                 Ok(config) => config,
                 Err(_) => continue,
             };
-        let provider = match entry.create_with_default_model(vec![]).await {
-            Ok(p) => p,
-            Err(_) => continue,
-        };
         log.push(format!("  Trying {} / {} ...", meta.name, model_name));
         match test_provider(provider.as_ref(), &model_config).await {
             Ok(()) => {

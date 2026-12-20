@@ -214,6 +214,15 @@ impl AcpConnection {
         self.on_get_config_extensions().await
     }
 
+    #[cfg(feature = "mcp-connection-test")]
+    #[custom_method(TestConfigExtensionRequest)]
+    async fn dispatch_test_config_extension(
+        &self,
+        req: TestConfigExtensionRequest,
+    ) -> Result<TestConfigExtensionResponse, agent_client_protocol::Error> {
+        self.on_test_config_extension(req).await
+    }
+
     #[custom_method(AddConfigExtensionRequest)]
     async fn dispatch_add_config_extension(
         &self,

@@ -26,6 +26,20 @@ pub struct Summary {
     pub usage: ProviderUsage,
 }
 
+#[derive(Debug)]
+pub struct UnusableSummaryError {
+    pub usage: ProviderUsage,
+    reason: &'static str,
+}
+
+impl std::fmt::Display for UnusableSummaryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Failed to compact: {}", self.reason)
+    }
+}
+
+impl std::error::Error for UnusableSummaryError {}
+
 fn has_tool_response(msg: &Message) -> bool {
     msg.content
         .iter()
@@ -73,9 +87,6 @@ fn filter_tool_responses(messages: &[Message], remove_percent: u32) -> Vec<&Mess
         .collect()
 }
 
-/// When the model didn't follow the structured output format (schema-ignoring
-/// models, user-customized prompts), the raw response text is kept unchanged
-/// as the summary.
 pub fn summary_message(response_text: &str, summary_template: &str) -> Message {
     let text = match StructuredSummary::parse(response_text)
         .map(|summary| summary.render_with(summary_template))
@@ -122,8 +133,6 @@ async fn ensure_usage_tokens(
     }
 }
 
-/// Retries with progressively more tool responses removed when the summarizer
-/// itself overflows its context window.
 pub async fn summarize(
     model: &dyn CompactionModel,
     estimator: Option<&dyn TokenEstimator>,
@@ -146,17 +155,23 @@ pub async fn summarize(
 
         match model.complete(&system_prompt, &request).await {
             Ok((response, mut usage)) => {
-                // Usage must reflect the raw model output (billable tokens),
-                // not the smaller rendered summary.
                 if let Some(estimator) = estimator {
                     ensure_usage_tokens(&mut usage, estimator, &system_prompt, &request, &response)
                         .await;
                 }
 
-                return Ok(Summary {
-                    message: summary_message(&response.as_concat_text(), &templates.summary),
-                    usage,
-                });
+                let summary_text = response.as_concat_text();
+                let reason = if response.metadata.output_token_limit_reached {
+                    "the model reached its output token limit while summarizing"
+                } else if summary_text.trim().is_empty() {
+                    "the model returned an empty summary"
+                } else {
+                    return Ok(Summary {
+                        message: summary_message(&summary_text, &templates.summary),
+                        usage,
+                    });
+                };
+                return Err(UnusableSummaryError { usage, reason }.into());
             }
             Err(ProviderError::ContextLengthExceeded(_)) if !has_tool_responses => {
                 return Err(anyhow::anyhow!(
@@ -259,6 +274,65 @@ mod tests {
             error.to_string(),
             "Failed to compact: context limit exceeded even after removing all tool responses"
         );
+    }
+
+    struct FixedReplyModel(Message);
+
+    #[async_trait]
+    impl CompactionModel for FixedReplyModel {
+        async fn complete(
+            &self,
+            _system: &str,
+            _messages: &[Message],
+        ) -> Result<(Message, ProviderUsage), ProviderError> {
+            Ok((
+                self.0.clone(),
+                ProviderUsage::new(
+                    "fake-model".to_string(),
+                    Usage {
+                        output_tokens: Some(5),
+                        ..Usage::default()
+                    },
+                ),
+            ))
+        }
+    }
+
+    async fn assert_rejects_summary(reply: Message, expected_error: &str) {
+        let messages = vec![Message::user().with_text("please read the file")];
+        let error = summarize(
+            &FixedReplyModel(reply),
+            None,
+            &Templates::default(),
+            &messages,
+        )
+        .await
+        .expect_err("unusable model reply was accepted as a summary");
+        assert!(
+            error.to_string().contains(expected_error),
+            "unexpected error: {error}"
+        );
+        let unusable = error
+            .downcast_ref::<UnusableSummaryError>()
+            .expect("unusable summary should keep the provider usage");
+        assert_eq!(unusable.usage.usage.output_tokens, Some(5));
+    }
+
+    #[tokio::test]
+    async fn summarize_rejects_empty_reply() {
+        assert_rejects_summary(Message::assistant().with_text(""), "empty summary").await;
+    }
+
+    #[tokio::test]
+    async fn summarize_rejects_whitespace_reply() {
+        assert_rejects_summary(Message::assistant().with_text(" \n\t"), "empty summary").await;
+    }
+
+    #[tokio::test]
+    async fn summarize_rejects_output_limited_reply_with_text() {
+        let mut reply = Message::assistant().with_text("Partial summary");
+        reply.metadata.output_token_limit_reached = true;
+        assert_rejects_summary(reply, "output token limit").await;
     }
 
     struct RejectSubstringModel {

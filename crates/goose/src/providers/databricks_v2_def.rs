@@ -61,7 +61,7 @@ pub async fn from_env(tls_config: Option<TlsConfig>) -> Result<DatabricksV2Provi
         DatabricksAuth::oauth(host.clone())
     };
 
-    DatabricksV2Provider::new(
+    Ok(DatabricksV2Provider::new(
         host,
         auth,
         retry_config,
@@ -70,7 +70,8 @@ pub async fn from_env(tls_config: Option<TlsConfig>) -> Result<DatabricksV2Provi
         Some(token_resolver()),
         Some(crate::session_context::session_id_request_builder()),
         Some(refresh_hook()),
-    )
+    )?
+    .with_prompt_cache_key_provider(Arc::new(crate::session_context::session_cache_key)))
 }
 
 pub async fn cleanup() -> Result<()> {
