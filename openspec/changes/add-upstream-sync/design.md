@@ -16,7 +16,7 @@ Non-Goals: scheduled/automatic syncs (see Q3); GitHub Actions; changing the ship
 
 ## Decisions
 
-### D-A Merge, not rebase (pending Q1)
+### D-A Merge, not rebase (Q1 a)
 Merge `upstream/main` into `sync/upstream-YYYYMMDD` (created from `platform`), PR into `platform`, merged with a merge commit. Rebasing `platform` onto upstream rewrites published history and needs a force-push, which branch protection forbids; Pro Git: "Do not rebase commits that exist outside your repository and that people may have based work on." A squash or rebase merge of the sync PR would drop the link to upstream history and make the next sync re-conflict, so the runbook requires "Create a merge commit" (`ship.sh --auto-merge` already uses `gh pr merge --merge`).
 
 ### D-B Script modes and exit codes
@@ -43,7 +43,9 @@ Default report path: `.handoff/upstream-sync/sync-YYYYMMDD.md` (untracked, alrea
 
 ## Decisions taken
 
-<!-- filled when the architect answers -->
+- Q1: (a) merge upstream `main` into `sync/upstream-YYYYMMDD`, PR merged with a merge commit. Architect, 2026-12-20.
+- Q2: (a) `scripts/platform/upstream-sync.sh`; shipped by the architect with `scripts/platform/ship.sh` from his terminal. Architect, 2026-12-20.
+- Q3: (a) weekly, run on the architect's request; `--check` exit codes keep it schedulable later. Architect, 2026-12-20.
 
 ## Risks / Trade-offs
 
