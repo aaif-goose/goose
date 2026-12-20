@@ -5,34 +5,16 @@ use async_trait::async_trait;
 use std::future::Future;
 use std::time::Duration;
 
+mod recovery;
+pub use recovery::{
+    default_recovery_budget, record_stream_output, stream_recovery_active, stream_with_recovery,
+};
+
 // wasm32 hosts run without a tokio runtime, so back off on the host's timer.
 #[cfg(target_arch = "wasm32")]
 use gloo_timers::future::sleep;
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::time::sleep;
-
-#[cfg(not(target_arch = "wasm32"))]
-type RetryProgress = Box<dyn Fn(usize, usize, Duration) + Send + Sync>;
-
-#[cfg(not(target_arch = "wasm32"))]
-tokio::task_local! {
-    static RETRY_PROGRESS: RetryProgress;
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub async fn with_retry_progress<F: Future>(
-    progress: impl Fn(usize, usize, Duration) + Send + Sync + 'static,
-    operation: F,
-) -> F::Output {
-    RETRY_PROGRESS.scope(Box::new(progress), operation).await
-}
-
-pub fn report_retry(attempt: usize, max_retries: usize, delay: Duration) {
-    #[cfg(not(target_arch = "wasm32"))]
-    let _ = RETRY_PROGRESS.try_with(|progress| progress(attempt, max_retries, delay));
-    #[cfg(target_arch = "wasm32")]
-    let _ = (attempt, max_retries, delay);
-}
 
 pub const DEFAULT_MAX_RETRIES: usize = 3;
 pub const DEFAULT_INITIAL_RETRY_INTERVAL_MS: u64 = 1000;
@@ -155,7 +137,10 @@ where
         match operation().await {
             Ok(result) => return Ok(result),
             Err(error) => {
-                if should_retry(&error, config) && attempts < config.max_retries {
+                if !stream_recovery_active()
+                    && should_retry(&error, config)
+                    && attempts < config.max_retries
+                {
                     attempts += 1;
                     tracing::warn!(
                         "Request failed, retrying ({}/{}): {:?}",
@@ -172,7 +157,6 @@ where
                         _ => config.delay_for_attempt(attempts),
                     };
 
-                    report_retry(attempts, config.max_retries, delay);
                     sleep(delay).await;
                     continue;
                 }
@@ -257,7 +241,10 @@ impl<P: Provider> ProviderRetry for P {
                         }
                     }
 
-                    if should_retry(&error, &config) && attempts < config.max_retries {
+                    if !stream_recovery_active()
+                        && should_retry(&error, &config)
+                        && attempts < config.max_retries
+                    {
                         attempts += 1;
                         tracing::warn!(
                             "Request failed, retrying ({}/{}): {:?}",
@@ -282,7 +269,6 @@ impl<P: Provider> ProviderRetry for P {
                         if skip_backoff {
                             tracing::info!("Skipping backoff due to GOOSE_PROVIDER_SKIP_BACKOFF");
                         } else {
-                            report_retry(attempts, config.max_retries, delay);
                             tracing::info!("Backing off for {:?} before retry", delay);
                             sleep(delay).await;
                         }

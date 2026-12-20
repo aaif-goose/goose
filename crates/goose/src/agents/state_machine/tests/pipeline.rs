@@ -931,6 +931,7 @@ async fn build_test_pipeline(
         hook_manager: HookManager::default(),
         turn_settings: TurnSettings {
             max_turns: MAX_TURNS,
+            provider_retry_timeout: std::time::Duration::from_millis(250),
             retry_timeout: std::time::Duration::from_secs(1),
             on_failure_timeout: std::time::Duration::from_secs(1),
             stop_hook_block_cap: 3,

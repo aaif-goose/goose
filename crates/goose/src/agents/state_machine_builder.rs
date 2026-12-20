@@ -55,6 +55,7 @@ pub(crate) struct StateMachineConfig<'a> {
     pub(crate) hook_manager: HookManager,
     pub(crate) steer_queue: SteerQueue,
     pub(crate) subagent_runner: ForegroundSubagentRunner,
+    pub(crate) provider_retry_timeout: Duration,
     pub(crate) retry_timeout: Duration,
     pub(crate) on_failure_timeout: Duration,
     pub(crate) stop_hook_block_cap: u32,
@@ -121,6 +122,7 @@ pub(crate) fn build_state_machine(
         hook_manager,
         steer_queue,
         subagent_runner,
+        provider_retry_timeout,
         retry_timeout,
         on_failure_timeout,
         stop_hook_block_cap,
@@ -241,6 +243,7 @@ pub(crate) fn build_state_machine(
     let inference_provider = Arc::new(GooseInferenceProvider::new(provider));
     let inference = Arc::new(
         InferenceRunner::new(inference_provider, model_config)
+            .with_recovery_budget(provider_retry_timeout)
             .with_request_preparer(Arc::new(request_preparer)),
     );
     let mut steps = Vec::new();

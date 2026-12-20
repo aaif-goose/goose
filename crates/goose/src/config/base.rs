@@ -1475,6 +1475,12 @@ config_value!(GOOSE_MAX_ACTIVE_AGENTS, usize);
 config_value!(GOOSE_DISABLE_SESSION_NAMING, bool);
 
 impl Config {
+    pub(crate) fn provider_retry_timeout(&self) -> std::time::Duration {
+        self.get_param::<u64>("GOOSE_PROVIDER_RETRY_TIMEOUT")
+            .map(std::time::Duration::from_secs)
+            .unwrap_or_else(|_| oi_kit_providers::retry::default_recovery_budget())
+    }
+
     pub(crate) fn default_max_turns(&self) -> u32 {
         self.get_param::<u32>("GOOSE_MAX_TURNS").unwrap_or(1000)
     }
