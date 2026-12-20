@@ -39,6 +39,7 @@ Fork changes stay isolated to a minimal surface:
 
 - `crates/goose/src/prompts/{system.md,patent_doctrine.md,subagent_system.md}` (+ prompt snapshots & registry)
 - `crates/goose/src/agents/state_machine/ops_patent.rs` (+ 1-line registration in `mod.rs`, `state_machine_builder.rs`, `context_report.rs`)
+- `crates/goose/src/agents/platform_extensions/apps.rs` & `apps_store.rs` (two-folder `AppStore` scoping matter-created views to `<matter>/.patbeam/views/` vs global kept library; zero tool-name or schema changes)
 - `crates/goose/src/skills/builtins/patent_search_method.md`
 - `crates/goose-cli/Cargo.toml` + `crates/goose-cli/src/bin/patbeam.rs`
 - `ui/desktop/` packaging metadata & primary UI strings

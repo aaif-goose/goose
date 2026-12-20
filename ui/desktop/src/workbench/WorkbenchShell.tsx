@@ -375,6 +375,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     useState<ChatInputAttachment | null>(null);
   const [viewMetaByUri, setViewMetaByUri] = useState<Record<string, AgentViewDescriptor>>({});
   const [availableViews, setAvailableViews] = useState<AgentViewDescriptor[]>([]);
+  const [keptViewNames, setKeptViewNames] = useState<ReadonlySet<string>>(() => new Set());
 
   const shellRef = useRef<HTMLDivElement>(null);
   const flashSeqRef = useRef(0);
@@ -1022,6 +1023,33 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     });
   }, [workbench.matter, workbench.activeJob, updateArrangement]);
 
+  useEffect(() => {
+    const api = window.electron?.matter;
+    if (!api?.listKeptViews) return;
+    let active = true;
+    void api
+      .listKeptViews()
+      .then((names) => {
+        if (active) setKeptViewNames(new Set(names));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [workbench.folderPath]);
+
+  const handleKeepView = useCallback(async (appName: string) => {
+    const api = window.electron?.matter;
+    if (!api?.keepView) return;
+    await api.keepView(appName);
+    setKeptViewNames((prev) => {
+      if (prev.has(appName)) return prev;
+      const next = new Set(prev);
+      next.add(appName);
+      return next;
+    });
+  }, []);
+
   const renderCustomTab = useCallback(
     (tab: PaneTab, context: CustomTabContext) => {
       if (tab.kind === 'web') {
@@ -1044,6 +1072,16 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       const meta = viewMetaByUri[tab.url] ?? availableViewsByUri.get(tab.url);
       const extensionName = meta?.extensionName ?? inferExtensionFromResourceUri(tab.url);
       const sessionId = meta?.sessionId ?? activeChatId ?? null;
+      const appName = tab.url.startsWith('ui://apps/')
+        ? tab.url.slice('ui://apps/'.length)
+        : null;
+      const isKeepableApp =
+        appName !== null &&
+        appName.length > 0 &&
+        appName !== 'clock' &&
+        !appName.includes('/') &&
+        !appName.includes('\\');
+      const isKept = isKeepableApp ? keptViewNames.has(appName) : false;
       return (
         <ViewTab
           resourceUri={tab.url}
@@ -1054,6 +1092,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           toolOutput={meta?.toolOutput}
           cachedHtml={meta?.cachedHtml}
           title={meta?.title ?? tab.title}
+          isKept={isKeepableApp ? isKept : undefined}
+          onKeep={
+            isKeepableApp && !isKept && workbench.folderPath
+              ? () => handleKeepView(appName)
+              : undefined
+          }
           onOpenPassage={(target) =>
             handleOpenPassageTarget(target, { beside: true, fromPaneIndex: context.paneIndex })
           }
@@ -1061,7 +1105,16 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         />
       );
     },
-    [viewMetaByUri, availableViewsByUri, activeChatId, handleOpenPassageTarget, handleViewAskAgent]
+    [
+      viewMetaByUri,
+      availableViewsByUri,
+      activeChatId,
+      keptViewNames,
+      workbench.folderPath,
+      handleKeepView,
+      handleOpenPassageTarget,
+      handleViewAskAgent,
+    ]
   );
 
   // Fallback listener for `patbeam://open?...` clicks from inline MCP Apps inside chat

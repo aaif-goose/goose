@@ -488,6 +488,8 @@ const electronAPI: ElectronAPI = {
       ipcRenderer.invoke('docx:accept-changes', relativePath, revisionIds, options),
     rejectDocxChanges: (relativePath, revisionIds, options) =>
       ipcRenderer.invoke('docx:reject-changes', relativePath, revisionIds, options),
+    keepView: (name) => ipcRenderer.invoke('views:keep', name),
+    listKeptViews: () => ipcRenderer.invoke('views:list-kept'),
   },
 };
 

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { LayoutGrid, MessageSquare, RotateCw } from 'lucide-react';
+import { Bookmark, BookmarkCheck, LayoutGrid, MessageSquare, RotateCw } from 'lucide-react';
 import McpAppRenderer from '../../components/McpApps/McpAppRenderer';
 import type { McpAppToolInput } from '../../components/McpApps/types';
 import { cn } from '../../utils';
@@ -34,6 +34,10 @@ export interface ViewTabProps {
   onAskAgent?: (prompt: string) => void;
   /** Optional message append hook passed directly to `McpAppRenderer`. */
   append?: (text: string) => void;
+  /** When `true`, shows a calm static "Kept" badge indicating the view is saved for other matters. */
+  isKept?: boolean;
+  /** Optional callback to save this matter view for use in other matters. */
+  onKeep?: () => Promise<void> | void;
   className?: string;
 }
 
@@ -55,10 +59,37 @@ export const ViewTab: React.FC<ViewTabProps> = ({
   onOpenPassage,
   onAskAgent,
   append,
+  isKept,
+  onKeep,
   className,
 }) => {
   const paneRef = useRef<HTMLDivElement>(null);
+  const keepRequestRef = useRef(0);
   const [reloadKey, setReloadKey] = useState(0);
+  const [isKeeping, setIsKeeping] = useState(false);
+  const [localKept, setLocalKept] = useState(false);
+  const [keepError, setKeepError] = useState<string | null>(null);
+
+  const effectiveIsKept = Boolean(isKept) || localKept;
+
+  useEffect(() => {
+    keepRequestRef.current += 1;
+    setIsKeeping(false);
+    setLocalKept(false);
+    setKeepError(null);
+  }, [resourceUri]);
+
+  useEffect(() => {
+    if (isKept) {
+      setKeepError(null);
+    }
+  }, [isKept]);
+
+  useEffect(() => {
+    return () => {
+      keepRequestRef.current += 1;
+    };
+  }, []);
 
   const handleReload = useCallback(() => {
     setReloadKey((prev) => prev + 1);
@@ -68,6 +99,31 @@ export const ViewTab: React.FC<ViewTabProps> = ({
     if (!onAskAgent) return;
     onAskAgent(`Regarding the "${title}" view (${resourceUri}): `);
   }, [onAskAgent, resourceUri, title]);
+
+  const handleKeepClick = useCallback(async () => {
+    if (!onKeep || isKeeping || effectiveIsKept) return;
+    const requestId = ++keepRequestRef.current;
+    setIsKeeping(true);
+    setKeepError(null);
+    try {
+      await onKeep();
+      if (keepRequestRef.current === requestId) {
+        setLocalKept(true);
+      }
+    } catch (error) {
+      if (keepRequestRef.current === requestId) {
+        const message =
+          error instanceof Error && error.message.trim()
+            ? error.message.trim()
+            : 'Could not save this view.';
+        setKeepError(message);
+      }
+    } finally {
+      if (keepRequestRef.current === requestId) {
+        setIsKeeping(false);
+      }
+    }
+  }, [effectiveIsKept, isKeeping, onKeep]);
 
   // Forward `McpAppRenderer`'s message channel to `append`, falling back to `onAskAgent`.
   const resolvedAppend = append ?? onAskAgent;
@@ -115,6 +171,38 @@ export const ViewTab: React.FC<ViewTabProps> = ({
         </span>
 
         <div className="flex-1" />
+
+        {keepError && !effectiveIsKept && (
+          <span
+            role="alert"
+            title={keepError}
+            className="max-w-[240px] truncate text-xs text-text-danger"
+          >
+            {keepError}
+          </span>
+        )}
+
+        {effectiveIsKept ? (
+          <span
+            title="Saved for use in other matters"
+            aria-label="Kept"
+            className="inline-flex h-6 shrink-0 select-none items-center gap-1.5 rounded-full border border-border-primary bg-background-secondary/70 px-2.5 text-xs font-medium text-text-secondary"
+          >
+            <BookmarkCheck className="h-3 w-3 text-text-tertiary" aria-hidden="true" />
+            <span>Kept</span>
+          </span>
+        ) : onKeep ? (
+          <button
+            type="button"
+            onClick={handleKeepClick}
+            disabled={isKeeping}
+            title="Save this view so you can use it in other matters"
+            className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-border-primary bg-background-secondary px-2.5 text-xs font-medium text-text-secondary transition-colors hover:bg-background-tertiary hover:text-text-primary disabled:cursor-default disabled:opacity-60"
+          >
+            <Bookmark className="h-3 w-3 text-text-tertiary" aria-hidden="true" />
+            <span>{isKeeping ? 'Keeping…' : 'Keep'}</span>
+          </button>
+        ) : null}
 
         {onAskAgent && (
           <button

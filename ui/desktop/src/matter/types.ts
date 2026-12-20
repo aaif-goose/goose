@@ -296,6 +296,10 @@ export interface MatterElectronAPI {
     revisionIds: string[] | 'all',
     options?: DocxReviewOptions
   ) => Promise<DocxReviewOutcome>;
+  /** Copies a matter-local Goose App view (`<matter>/.patbeam/views/<name>.html`) to the global kept library. */
+  keepView: (name: string) => Promise<{ ok: true; name: string }>;
+  /** Lists the app names currently saved in the global kept library. */
+  listKeptViews: () => Promise<string[]>;
 }
 
 /** A version that the page asks for (for example after a tool of the agent wrote a file). */
