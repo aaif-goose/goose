@@ -17,6 +17,19 @@ export interface PdfPageOverlayContext {
   height: number;
 }
 
+/**
+ * Pages with at least this many non-whitespace embedded PDF characters are treated as native-text
+ * pages and never trigger OCR. Pages with fewer characters (e.g. a scanned page carrying only a
+ * Bates stamp or date stamp) render their native text immediately and opportunistically check
+ * Darkline for a scanned body.
+ */
+export const SPARSE_EMBEDDED_TEXT_THRESHOLD = 60;
+
+/** Minimum OCR words required before replacing a sparse native text layer with OCR spans. */
+const SPARSE_OCR_MIN_WORDS = 10;
+
+export type PdfPageOcrStatus = 'idle' | 'loading' | 'ready';
+
 interface PdfPageProps {
   pdfDoc: PDFDocumentProxy;
   pageNumber: number;
@@ -32,26 +45,28 @@ interface PdfPageProps {
   onPageSize: (pageNumber: number, width: number, height: number) => void;
   onPageDrawn: (pageNumber: number) => void;
   onTextReady?: (pageNumber: number, textLayer: HTMLElement) => void;
-  /** Optional lazy OCR loader, called ONLY when pdf.js confirms zero embedded page text. */
+  /** Optional lazy OCR loader, called for image-only or sparsely stamped pages (< 60 embedded chars). */
   loadOcrPage?: (pageNumber: number) => Promise<DarklineOcrPageResult | null>;
+  /** Called as local OCR transitions between `'loading'`, `'ready'`, and `'idle'` on this page. */
+  onOcrStatusChange?: (pageNumber: number, status: PdfPageOcrStatus) => void;
   /** Called when an OCR word overlay has been rendered onto this page. */
   onOcrReady?: (pageNumber: number) => void;
   renderOverlay?: (page: PdfPageOverlayContext) => ReactNode;
 }
 
-function hasEmbeddedText(items: readonly unknown[]): boolean {
+function countEmbeddedChars(items: readonly unknown[]): number {
+  let count = 0;
   for (const item of items) {
     if (
       item &&
       typeof item === 'object' &&
       'str' in item &&
-      typeof (item as { str?: unknown }).str === 'string' &&
-      (item as { str: string }).str.trim().length > 0
+      typeof (item as { str?: unknown }).str === 'string'
     ) {
-      return true;
+      count += (item as { str: string }).str.replace(/\s+/g, '').length;
     }
   }
-  return false;
+  return count;
 }
 
 function isSameOcrLine(
@@ -68,7 +83,8 @@ function populateOcrTextLayer(
   container: HTMLElement,
   ocr: DarklineOcrPageData,
   viewportWidth: number,
-  viewportHeight: number
+  viewportHeight: number,
+  minValidWords = 1
 ): number {
   const ocrWidth = ocr.width && ocr.width > 0 ? ocr.width : viewportWidth;
   const ocrHeight = ocr.height && ocr.height > 0 ? ocr.height : viewportHeight;
@@ -89,7 +105,7 @@ function populateOcrTextLayer(
     );
   });
 
-  if (validWords.length === 0) {
+  if (validWords.length < minValidWords) {
     return 0;
   }
 
@@ -152,6 +168,7 @@ function PdfPageInner({
   onPageDrawn,
   onTextReady,
   loadOcrPage,
+  onOcrStatusChange,
   onOcrReady,
   renderOverlay,
 }: PdfPageProps) {
@@ -229,14 +246,22 @@ function PdfPageInner({
   }, [pdfDoc, pageNumber, draw]);
 
   // The text layer. Its size follows --pdf-scale in CSS, so a zoom does not build it again.
-  // Never overrides native pdf.js text: lazy Darkline OCR runs only when getTextContent()
-  // confirms zero non-whitespace embedded text on this page.
+  // Never overrides real native pdf.js text (>= 60 non-whitespace chars). For image-only pages
+  // (0 chars) and sparsely stamped pages (< 60 chars, e.g. a Bates or date stamp on a scanned
+  // exhibit), lazily queries Darkline and upgrades to OCR spans only when a real scanned body is
+  // recognized.
   useEffect(() => {
     const container = textLayerRef.current;
     if (!draw || !container) return undefined;
 
     let cancelled = false;
     let textLayer: TextLayer | null = null;
+    let reportedLoading = false;
+
+    const reportOcrStatus = (status: PdfPageOcrStatus) => {
+      reportedLoading = status === 'loading';
+      onOcrStatusChange?.(pageNumber, status);
+    };
 
     const finalizeTextLayer = () => {
       const endOfContent = document.createElement('div');
@@ -252,7 +277,9 @@ function PdfPageInner({
       const textContent = await page.getTextContent();
       if (cancelled) return;
 
-      if (hasEmbeddedText(textContent.items)) {
+      const embeddedChars = countEmbeddedChars(textContent.items);
+
+      if (embeddedChars >= SPARSE_EMBEDDED_TEXT_THRESHOLD) {
         textLayer = new TextLayer({
           textContentSource: textContent,
           container,
@@ -264,7 +291,57 @@ function PdfPageInner({
         return;
       }
 
+      if (embeddedChars > 0) {
+        textLayer = new TextLayer({
+          textContentSource: textContent,
+          container,
+          viewport,
+        });
+        await textLayer.render();
+        if (cancelled) return;
+        finalizeTextLayer();
+
+        if (!loadOcrPage) return;
+
+        reportOcrStatus('loading');
+        let ocr: DarklineOcrPageResult | null = null;
+        try {
+          ocr = await loadOcrPage(pageNumber);
+        } catch {
+          // Darkline OCR is strictly optional; keep the native text layer untouched.
+        }
+        if (cancelled) return;
+
+        const ocrChars = ocr && ocr.available ? ocr.text.replace(/\s+/g, '').length : 0;
+        if (
+          ocr &&
+          ocr.available &&
+          ocr.words.length >= SPARSE_OCR_MIN_WORDS &&
+          ocrChars > embeddedChars * 2
+        ) {
+          const wordCount = populateOcrTextLayer(
+            container,
+            ocr,
+            viewport.width,
+            viewport.height,
+            SPARSE_OCR_MIN_WORDS
+          );
+          if (wordCount >= SPARSE_OCR_MIN_WORDS) {
+            textLayer.cancel();
+            container.dataset.ocrLayer = 'true';
+            finalizeTextLayer();
+            reportOcrStatus('ready');
+            onOcrReady?.(pageNumber);
+            return;
+          }
+        }
+
+        reportOcrStatus('idle');
+        return;
+      }
+
       if (loadOcrPage) {
+        reportOcrStatus('loading');
         let ocr: DarklineOcrPageResult | null = null;
         try {
           ocr = await loadOcrPage(pageNumber);
@@ -276,8 +353,13 @@ function PdfPageInner({
           const wordCount = populateOcrTextLayer(container, ocr, viewport.width, viewport.height);
           if (wordCount > 0) {
             container.dataset.ocrLayer = 'true';
+            reportOcrStatus('ready');
             onOcrReady?.(pageNumber);
+          } else {
+            reportOcrStatus('idle');
           }
+        } else {
+          reportOcrStatus('idle');
         }
       }
 
@@ -294,10 +376,14 @@ function PdfPageInner({
     return () => {
       cancelled = true;
       textLayer?.cancel();
+      if (reportedLoading) {
+        reportedLoading = false;
+        onOcrStatusChange?.(pageNumber, 'idle');
+      }
       delete container.dataset.ocrLayer;
       container.replaceChildren();
     };
-  }, [pdfDoc, pageNumber, draw, onTextReady, loadOcrPage, onOcrReady]);
+  }, [pdfDoc, pageNumber, draw, onTextReady, loadOcrPage, onOcrStatusChange, onOcrReady]);
 
   return (
     <div

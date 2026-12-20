@@ -8,6 +8,8 @@ import {
   toolRowClass,
 } from '../panes/paneStyles';
 
+import type { PdfPageOcrStatus } from './PdfPage';
+
 interface PdfToolbarProps {
   pageCount: number;
   currentPage: number;
@@ -20,7 +22,9 @@ interface PdfToolbarProps {
   /** Absent when the pane has no "Figures" action. */
   onFigures?: () => void;
   figuresBusy: boolean;
-  /** True when the current visible page is backed by local Darkline OCR text. */
+  /** Local Darkline OCR state for the current visible page. */
+  ocrState?: PdfPageOcrStatus;
+  /** Deprecated alias for `ocrState="ready"`. */
   isOcrPage?: boolean;
   /** Optional controls at the end of the toolbar (for example figure-box mode and annotations). */
   endSlot?: ReactNode;
@@ -86,9 +90,12 @@ function PdfToolbarInner({
   onZoomOut,
   onFigures,
   figuresBusy,
+  ocrState,
   isOcrPage = false,
   endSlot,
 }: PdfToolbarProps) {
+  const resolvedOcrState: PdfPageOcrStatus = ocrState ?? (isOcrPage ? 'ready' : 'idle');
+
   return (
     <div className={toolRowClass} role="toolbar" aria-label="PDF controls">
       <PageField pageCount={pageCount} currentPage={currentPage} onGoToPage={onGoToPage} />
@@ -115,10 +122,21 @@ function PdfToolbarInner({
         </button>
       </div>
 
-      {isOcrPage && (
+      {resolvedOcrState === 'loading' && (
         <span
-          className="ml-1 inline-flex h-[18px] flex-none select-none items-center rounded-full border border-border-secondary bg-background-secondary px-1.5 text-[10px] font-medium tracking-wide text-text-secondary @max-[366px]:hidden"
-          title="Text recognized locally via Darkline"
+          role="status"
+          aria-live="polite"
+          className="ml-1 inline-flex h-[18px] flex-none select-none items-center gap-1 rounded-full border border-border-secondary bg-background-secondary px-1.5 text-[10px] font-medium tracking-wide text-text-secondary @max-[340px]:hidden"
+          title="Recognizing scanned text locally via Darkline…"
+        >
+          <LoaderCircle className="size-2.5 animate-spin" aria-hidden="true" />
+          OCR…
+        </span>
+      )}
+      {resolvedOcrState === 'ready' && (
+        <span
+          className="ml-1 inline-flex h-[18px] flex-none select-none items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 text-[10px] font-medium tracking-wide text-emerald-700 dark:text-emerald-300 @max-[340px]:hidden"
+          title="Text recognized locally via Darkline — select, copy, annotate, or ask agent"
         >
           OCR
         </span>

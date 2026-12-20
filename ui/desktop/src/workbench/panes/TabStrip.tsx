@@ -109,6 +109,7 @@ function TabStripInner({
   };
 
   const hasMenu = Boolean(onOpenBeside || onMoveToOtherPane || onSwapPanes);
+  const isSingleTab = tabs.length === 1;
 
   return (
     <div className="@container flex h-10 min-w-0 flex-none items-center gap-0.5 border-b border-border-secondary bg-background-primary pl-2 pr-1.5">
@@ -129,19 +130,21 @@ function TabStripInner({
         role="tablist"
         aria-label="Open documents"
         onKeyDown={handleKeyDown}
-        className="flex min-w-0 flex-initial gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="pb-no-scrollbar flex min-w-0 flex-initial gap-0.5 overflow-x-auto"
       >
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;
           return (
             <div
               key={tab.id}
-              // The tab in front keeps its name (up to 62% of the strip); the other tabs get shorter.
+              // Cap long filenames so every open tab stays readable and right-side controls stay clear.
               className={cn(
-                'group relative flex h-7 items-center rounded-full pl-2.5 text-xs font-medium transition-colors duration-150',
+                'group relative flex h-7 items-center overflow-hidden rounded-full pl-2.5 text-xs font-medium transition-colors duration-150',
                 isActive
-                  ? 'max-w-[62cqw] flex-none pr-1 text-text-primary'
-                  : 'min-w-[72px] flex-initial pr-2.5 text-text-secondary hover:text-text-primary',
+                  ? isSingleTab
+                    ? 'max-w-[min(280px,70cqw)] flex-initial pr-1 text-text-primary'
+                    : 'max-w-[min(200px,46cqw)] min-w-[96px] flex-initial pr-1 text-text-primary'
+                  : 'max-w-[160px] min-w-[84px] flex-initial pr-2.5 text-text-secondary hover:text-text-primary',
                 isActive && isActivePane && 'bg-background-tertiary',
                 isActive &&
                   !isActivePane &&
@@ -159,12 +162,12 @@ function TabStripInner({
                 tabIndex={isActive ? 0 : -1}
                 title={tab.path ?? tab.url ?? tab.title}
                 onClick={() => onSelectTab(tab.id)}
-                className="flex h-full min-w-0 items-center gap-1.5 rounded-full outline-none"
+                className="flex h-full min-w-0 flex-1 items-center gap-1.5 overflow-hidden rounded-full outline-none"
               >
-                <span className="text-text-tertiary">
+                <span className="flex-none text-text-tertiary">
                   <TabIcon kind={tab.kind} />
                 </span>
-                <span className="truncate">{tab.title}</span>
+                <span className="min-w-0 truncate">{tab.title}</span>
               </button>
               <button
                 type="button"

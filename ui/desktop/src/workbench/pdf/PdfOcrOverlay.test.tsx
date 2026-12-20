@@ -140,9 +140,14 @@ afterEach(() => {
 });
 
 describe('Lazy Darkline OCR overlay', () => {
-  it('renders native pdf.js text and NEVER calls loadOcrPage on native-text pages', async () => {
+  it('renders native pdf.js text and NEVER calls loadOcrPage on native-text pages (>= 60 chars)', async () => {
     const pdfDoc = createFakePdfDoc([
-      { textItems: [{ str: 'Claim 1.' }, { str: 'A valve assembly.' }] },
+      {
+        textItems: [
+          { str: 'Claim 1. A pressure-regulating valve assembly comprising a housing ' },
+          { str: 'with an inlet port, an outlet port, and a spring-biased diaphragm.' },
+        ],
+      },
     ]);
     pdfMocks.openPdfMock.mockReturnValue({
       promise: Promise.resolve(pdfDoc),
@@ -178,10 +183,11 @@ describe('Lazy Darkline OCR overlay', () => {
 
     const textLayer = container.querySelector('.pb-pdf-page[data-page-number="1"] .textLayer')!;
     expect(textLayer.textContent).toContain('Claim 1.');
-    expect(textLayer.textContent).toContain('A valve assembly.');
+    expect(textLayer.textContent).toContain('spring-biased diaphragm.');
     expect(textLayer.querySelectorAll('[data-ocr-word="true"]')).toHaveLength(0);
     expect(loadOcrPage).not.toHaveBeenCalled();
     expect(screen.queryByText('OCR')).not.toBeInTheDocument();
+    expect(screen.queryByText('OCR…')).not.toBeInTheDocument();
   });
 
   it('calls loadOcrPage once on a scanned page, positions selectable word spans in %, and shows the subtle OCR badge', async () => {
@@ -257,7 +263,203 @@ describe('Lazy Darkline OCR overlay', () => {
 
     // Subtle OCR pill badge appears in toolbar with calm tooltip.
     const badge = await screen.findByText('OCR');
-    expect(badge).toHaveAttribute('title', 'Text recognized locally via Darkline');
+    expect(badge).toHaveAttribute(
+      'title',
+      'Text recognized locally via Darkline — select, copy, annotate, or ask agent'
+    );
+  });
+
+  it('upgrades a Bates/date-stamped sparse scanned page to selectable OCR spans and transitions OCR… to OCR', async () => {
+    // 9 non-whitespace chars ("FEB-92016"), mimicking a date-stamped scanned letter.
+    const pdfDoc = createFakePdfDoc([
+      { width: 612, height: 792, textItems: [{ str: 'FEB - 9 2016' }] },
+    ]);
+    pdfMocks.openPdfMock.mockReturnValue({
+      promise: Promise.resolve(pdfDoc),
+      cancel: vi.fn(),
+    });
+
+    let resolveOcr!: (result: DarklineOcrPageResult) => void;
+    const loadOcrPage = vi.fn(
+      () =>
+        new Promise<DarklineOcrPageResult>((resolve) => {
+          resolveOcr = resolve;
+        })
+    );
+    const onPageTextReady = vi.fn();
+
+    const { container } = render(
+      <PdfPane
+        title="epa_sample_letter_sent_to_commissioners_dated_february_29_2015.pdf"
+        loadBytes={async () => new Uint8Array([37, 80, 68, 70])}
+        loadOcrPage={loadOcrPage}
+        onPageTextReady={onPageTextReady}
+      />
+    );
+
+    await waitFor(() => expect(ControlledIntersectionObserver.instances.length).toBe(1));
+    act(() => {
+      ControlledIntersectionObserver.instances[0].emitPages([1]);
+    });
+
+    // Native stamp text renders immediately with zero delay while Darkline OCR is in flight.
+    await waitFor(() => expect(onPageTextReady).toHaveBeenCalledTimes(1));
+    const textLayer = container.querySelector<HTMLElement>(
+      '.pb-pdf-page[data-page-number="1"] .textLayer'
+    )!;
+    expect(textLayer.textContent).toContain('FEB - 9 2016');
+    expect(textLayer.dataset.ocrLayer).toBeUndefined();
+
+    // Calm OCR… loading indicator appears while Darkline Vision runs.
+    const loadingBadge = await screen.findByText('OCR…');
+    expect(loadingBadge).toHaveAttribute(
+      'title',
+      'Recognizing scanned text locally via Darkline…'
+    );
+
+    const ocrWords = [
+      'UNITED',
+      'STATES',
+      'ENVIRONMENTAL',
+      'PROTECTION',
+      'AGENCY',
+      'Dear',
+      'Commissioner,',
+      'we',
+      'are',
+      'writing',
+      'regarding',
+      'water',
+      'quality',
+      'monitoring',
+      'standards',
+    ];
+    act(() => {
+      resolveOcr({
+        available: true,
+        schema: 'reader.ocr/1',
+        page: 1,
+        width: 612,
+        height: 792,
+        engine: 'vision:VNRecognizeTextRequest-r3',
+        text: ocrWords.join(' '),
+        words: ocrWords.map((word, index) => ({
+          text: word,
+          bbox: [40 + (index % 5) * 90, 100 + Math.floor(index / 5) * 24, 120 + (index % 5) * 90, 118 + Math.floor(index / 5) * 24],
+        })),
+      });
+    });
+
+    // Upgrades cleanly to OCR spans, re-notifies onPageTextReady, and flips OCR… -> OCR.
+    await waitFor(() => expect(onPageTextReady).toHaveBeenCalledTimes(2));
+    expect(textLayer.dataset.ocrLayer).toBe('true');
+    expect(textLayer.querySelectorAll('[data-ocr-word="true"]')).toHaveLength(ocrWords.length);
+    expect(textLayer.querySelectorAll('.endOfContent')).toHaveLength(1);
+    expect(textLayer.textContent).toContain('ENVIRONMENTAL');
+    expect(screen.queryByText('OCR…')).not.toBeInTheDocument();
+    const readyBadge = await screen.findByText('OCR');
+    expect(readyBadge).toHaveAttribute(
+      'title',
+      'Text recognized locally via Darkline — select, copy, annotate, or ask agent'
+    );
+  });
+
+  it('keeps native text untouched and shows no OCR badge on a sparse native drawing page when Darkline returns no words', async () => {
+    // 5 non-whitespace chars ("FIG.1"), mimicking a vector patent drawing sheet.
+    const pdfDoc = createFakePdfDoc([
+      { width: 595, height: 842, textItems: [{ str: 'FIG. 1' }] },
+    ]);
+    pdfMocks.openPdfMock.mockReturnValue({
+      promise: Promise.resolve(pdfDoc),
+      cancel: vi.fn(),
+    });
+
+    const loadOcrPage = vi.fn(async (): Promise<DarklineOcrPageResult> => ({
+      available: true,
+      schema: 'reader.ocr/1',
+      page: 1,
+      width: 595,
+      height: 842,
+      text: '',
+      words: [],
+    }));
+    const onPageTextReady = vi.fn();
+
+    const { container } = render(
+      <PdfPane
+        title="DrawingSheet.pdf"
+        loadBytes={async () => new Uint8Array([37, 80, 68, 70])}
+        loadOcrPage={loadOcrPage}
+        onPageTextReady={onPageTextReady}
+      />
+    );
+
+    await waitFor(() => expect(ControlledIntersectionObserver.instances.length).toBe(1));
+    act(() => {
+      ControlledIntersectionObserver.instances[0].emitPages([1]);
+    });
+
+    await waitFor(() => expect(loadOcrPage).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByText('OCR…')).not.toBeInTheDocument());
+
+    const textLayer = container.querySelector<HTMLElement>(
+      '.pb-pdf-page[data-page-number="1"] .textLayer'
+    )!;
+    expect(textLayer.dataset.ocrLayer).toBeUndefined();
+    expect(textLayer.textContent).toContain('FIG. 1');
+    expect(textLayer.querySelectorAll('[data-ocr-word="true"]')).toHaveLength(0);
+    expect(onPageTextReady).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('OCR')).not.toBeInTheDocument();
+  });
+
+  it('shows the OCR… loading pill while a pure scanned page is recognizing and switches to OCR when done', async () => {
+    const pdfDoc = createFakePdfDoc([{ width: 500, height: 1000, textItems: [] }]);
+    pdfMocks.openPdfMock.mockReturnValue({
+      promise: Promise.resolve(pdfDoc),
+      cancel: vi.fn(),
+    });
+
+    let resolveOcr!: (result: DarklineOcrPageResult) => void;
+    const loadOcrPage = vi.fn(
+      () =>
+        new Promise<DarklineOcrPageResult>((resolve) => {
+          resolveOcr = resolve;
+        })
+    );
+
+    render(
+      <PdfPane
+        title="ScanOnly.pdf"
+        loadBytes={async () => new Uint8Array([37, 80, 68, 70])}
+        loadOcrPage={loadOcrPage}
+      />
+    );
+
+    await waitFor(() => expect(ControlledIntersectionObserver.instances.length).toBe(1));
+    act(() => {
+      ControlledIntersectionObserver.instances[0].emitPages([1]);
+    });
+
+    expect(await screen.findByText('OCR…')).toBeInTheDocument();
+    expect(screen.queryByText('OCR')).not.toBeInTheDocument();
+
+    act(() => {
+      resolveOcr({
+        available: true,
+        schema: 'reader.ocr/1',
+        page: 1,
+        width: 500,
+        height: 1000,
+        text: 'valve housing',
+        words: [
+          { text: 'valve', bbox: [50, 100, 150, 120] },
+          { text: 'housing', bbox: [160, 100, 260, 120] },
+        ],
+      });
+    });
+
+    expect(await screen.findByText('OCR')).toBeInTheDocument();
+    expect(screen.queryByText('OCR…')).not.toBeInTheDocument();
   });
 
   it('falls back to unscaled PDF viewport dimensions when OCR width/height are omitted', async () => {

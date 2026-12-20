@@ -21,7 +21,7 @@ import {
   openPdf,
   whenIdle,
 } from './pdfDocument';
-import { PdfPage, type PdfPageOverlayContext } from './PdfPage';
+import { PdfPage, type PdfPageOcrStatus, type PdfPageOverlayContext } from './PdfPage';
 import { PdfToolbar } from './PdfToolbar';
 import {
   type DrawingPage,
@@ -85,8 +85,8 @@ export interface PdfPaneProps {
   /** The selectable text of a page is in the DOM. Keep its identity stable. */
   onPageTextReady?: (pageNumber: number, textLayer: HTMLElement) => void;
   /**
-   * Optional lazy local OCR loader for scanned (image-only) pages. Called ONLY after pdf.js
-   * confirms zero embedded text on a visible page. Keep its identity stable.
+   * Optional lazy local OCR loader for image-only or sparsely stamped scanned pages. Keep its
+   * identity stable.
    */
   loadOcrPage?: (pageNumber: number) => Promise<DarklineOcrPageResult>;
   /** Optional controls placed at the end of the PDF toolbar. */
@@ -158,7 +158,8 @@ export function PdfPane({
   const [renderScale, setRenderScale] = useState(0);
   const [devicePixelRatio, setDevicePixelRatio] = useState(() => window.devicePixelRatio || 1);
   const [figuresBusy, setFiguresBusy] = useState(false);
-  const [ocrPageNumbers, setOcrPageNumbers] = useState<ReadonlySet<number>>(() => new Set());
+  const [ocrLoadingPages, setOcrLoadingPages] = useState<ReadonlySet<number>>(() => new Set());
+  const [ocrReadyPages, setOcrReadyPages] = useState<ReadonlySet<number>>(() => new Set());
   const ocrCacheRef = useRef(new Map<number, DarklineOcrPageData>());
 
   const scaleRef = useRef(0);
@@ -223,7 +224,8 @@ export function PdfPane({
 
   useEffect(() => {
     ocrCacheRef.current.clear();
-    setOcrPageNumbers((previous) => (previous.size === 0 ? previous : new Set()));
+    setOcrLoadingPages((previous) => (previous.size === 0 ? previous : new Set()));
+    setOcrReadyPages((previous) => (previous.size === 0 ? previous : new Set()));
     if (!loaded) return undefined;
     const search = new AbortController();
     drawingSearchRef.current = null;
@@ -507,14 +509,30 @@ export function PdfPane({
     };
   }, [loadOcrPage]);
 
-  const handleOcrReady = useCallback((pageNumber: number) => {
-    setOcrPageNumbers((previous) => {
-      if (previous.has(pageNumber)) return previous;
+  const handleOcrStatusChange = useCallback((pageNumber: number, status: PdfPageOcrStatus) => {
+    setOcrLoadingPages((previous) => {
+      const want = status === 'loading';
+      if (previous.has(pageNumber) === want) return previous;
       const next = new Set(previous);
-      next.add(pageNumber);
+      if (want) next.add(pageNumber);
+      else next.delete(pageNumber);
+      return next;
+    });
+    setOcrReadyPages((previous) => {
+      const want = status === 'ready';
+      if (previous.has(pageNumber) === want) return previous;
+      const next = new Set(previous);
+      if (want) next.add(pageNumber);
+      else next.delete(pageNumber);
       return next;
     });
   }, []);
+
+  const currentPageOcrState: PdfPageOcrStatus = ocrReadyPages.has(currentPage)
+    ? 'ready'
+    : ocrLoadingPages.has(currentPage)
+      ? 'loading'
+      : 'idle';
 
   const pageCount = loaded?.pdfDoc.numPages ?? 0;
   const drawn = hidden ? null : computePageWindow({ visible, pageCount });
@@ -540,7 +558,7 @@ export function PdfPane({
           }
           onFigures={wantsFigures ? handleFigures : undefined}
           figuresBusy={figuresBusy}
-          isOcrPage={ocrPageNumbers.has(currentPage)}
+          ocrState={currentPageOcrState}
           endSlot={toolbarEnd}
         />
       )}
@@ -581,7 +599,7 @@ export function PdfPane({
                   onPageDrawn={handlePageDrawn}
                   onTextReady={onPageTextReady}
                   loadOcrPage={requestOcrPage}
-                  onOcrReady={handleOcrReady}
+                  onOcrStatusChange={handleOcrStatusChange}
                   renderOverlay={renderPageOverlay}
                 />
               );
