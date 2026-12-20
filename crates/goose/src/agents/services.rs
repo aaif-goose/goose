@@ -1325,17 +1325,27 @@ impl StateMachineServices {
         Ok(Box::pin(
             async_stream::try_stream! {
                 let (tx, mut rx) = mpsc::unbounded_channel::<AgentEvent>();
-                let emit = Emitter::new(tx, cancel.clone());
+                let emit = Emitter::new(tx.clone(), cancel.clone());
                 let result = {
                     let run = crate::session_context::with_session_id(
                         Some(session_id.clone()),
-                        run_goose(
-                            &machine,
-                            session_manager.as_ref(),
-                            &hook_manager,
-                            &tool_snapshot,
-                            &session_id,
-                            &emit,
+                        oi_kit_providers::retry::with_retry_progress(
+                            move |attempt, max_retries, delay| {
+                                let seconds = delay.as_secs() + u64::from(delay.subsec_nanos() > 0);
+                                let message = Message::assistant().with_system_notification(
+                                    crate::conversation::message::SystemNotificationType::ProgressMessage,
+                                    format!("Retrying provider request in {seconds}s ({attempt}/{max_retries})"),
+                                );
+                                let _ = tx.send(AgentEvent::Message(message));
+                            },
+                            run_goose(
+                                &machine,
+                                session_manager.as_ref(),
+                                &hook_manager,
+                                &tool_snapshot,
+                                &session_id,
+                                &emit,
+                            ),
                         ),
                     );
                     tokio::pin!(run);
