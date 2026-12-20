@@ -11,7 +11,9 @@ use crate::formats::ollama::{create_request, response_to_streaming_message_ollam
 use crate::images::ImageFormat;
 use crate::model::ModelConfig;
 use crate::request_log::{start_log, LoggerHandleExt, RequestLogHandle};
-use crate::thinking::ThinkingEffort;
+use crate::thinking::{
+    ThinkingEffort, ThinkingEffortCapability, ThinkingEffortOption, ThinkingEffortSupport,
+};
 use anyhow::{Error, Result};
 use async_stream::try_stream;
 use async_trait::async_trait;
@@ -43,10 +45,29 @@ const OLLAMA_BACKOFF_MULTIPLIER: f64 = 1.5;
 const OLLAMA_MAX_RETRY_INTERVAL_MS: u64 = 15_000;
 const SHOW_INFO_TIMEOUT: Duration = Duration::from_secs(5);
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct OllamaCapabilities {
     thinking: bool,
     vision: bool,
+    levels: Vec<&'static str>,
+    boolean_thinking: bool,
+    default_level: Option<&'static str>,
+}
+
+fn effort_level(value: &Value) -> Option<&'static str> {
+    match value {
+        Value::Bool(false) => Some("off"),
+        // Chat Completions uses a non-none effort to enable boolean thinking.
+        Value::Bool(true) => Some("high"),
+        _ => match value.as_str()? {
+            "off" | "none" => Some("off"),
+            "low" => Some("low"),
+            "medium" => Some("medium"),
+            "high" => Some("high"),
+            "xhigh" => Some("xhigh"),
+            _ => None,
+        },
+    }
 }
 
 /// Provider settings resolved from `config::Config` at construction time.
@@ -208,17 +229,26 @@ impl OllamaProvider {
     }
 
     async fn reasoning_effort(&self, model_config: &ModelConfig) -> Option<&'static str> {
-        let level = match model_config.thinking_effort()? {
+        let effort = model_config.thinking_effort()?;
+        let level = match effort {
             ThinkingEffort::Off => return Some("none"),
             ThinkingEffort::Low => "low",
             ThinkingEffort::Medium => "medium",
             ThinkingEffort::High | ThinkingEffort::Max => "high",
         };
-        let supports_thinking = match self.model_capabilities(&model_config.model_name).await {
-            Some(capabilities) => capabilities.thinking,
-            None => model_config.is_reasoning_model(),
+        let Some(caps) = self.model_capabilities(&model_config.model_name).await else {
+            return model_config.is_reasoning_model().then_some(level);
         };
-        supports_thinking.then_some(level)
+        if !caps.thinking {
+            return None;
+        }
+        if effort == ThinkingEffort::Max && caps.levels.contains(&"xhigh") {
+            return Some("xhigh");
+        }
+        if caps.boolean_thinking {
+            return Some("high");
+        }
+        (caps.levels.is_empty() || caps.levels.contains(&level)).then_some(level)
     }
 
     async fn model_capabilities(&self, model: &str) -> Option<OllamaCapabilities> {
@@ -277,7 +307,21 @@ impl OllamaProvider {
                 .iter()
                 .any(|capability| capability.as_str() == Some(name))
         };
+        let mut levels = Vec::new();
+        let values = json.pointer("/thinking/values").and_then(Value::as_array);
+        for level in values.into_iter().flatten().filter_map(effort_level) {
+            if !levels.contains(&level) {
+                levels.push(level);
+            }
+        }
         Some(OllamaCapabilities {
+            default_level: json
+                .pointer("/thinking/default")
+                .and_then(effort_level)
+                .filter(|v| levels.contains(v)),
+            boolean_thinking: values
+                .is_some_and(|v| v.contains(&Value::Bool(true)) && v.iter().all(Value::is_boolean)),
+            levels,
             thinking: has("thinking"),
             vision: has("vision"),
         })
@@ -294,8 +338,8 @@ impl OllamaProvider {
     }
 }
 
-fn cached<T: Copy>(cache: &Mutex<HashMap<String, T>>, model: &str) -> Option<T> {
-    cache.lock().ok()?.get(model).copied()
+fn cached<T: Clone>(cache: &Mutex<HashMap<String, T>>, model: &str) -> Option<T> {
+    cache.lock().ok()?.get(model).cloned()
 }
 
 pub async fn fetch_ollama_model_names(
@@ -491,6 +535,36 @@ impl ProviderDescriptor for OllamaProvider {
 
 #[async_trait]
 impl Provider for OllamaProvider {
+    async fn thinking_effort_support_for_model(&self, model: &str) -> ThinkingEffortSupport {
+        let Some(caps) = self.model_capabilities(model).await else {
+            return ThinkingEffortSupport::Unspecified;
+        };
+        if !caps.thinking {
+            return ThinkingEffortSupport::Unsupported;
+        }
+        if caps.levels.is_empty() {
+            return ThinkingEffortSupport::Unspecified;
+        }
+        let values = caps
+            .levels
+            .into_iter()
+            .map(|level| ThinkingEffortOption {
+                value: level.to_owned(),
+                label: if caps.boolean_thinking && level == "high" {
+                    "on"
+                } else {
+                    level
+                }
+                .to_owned(),
+            })
+            .collect();
+        ThinkingEffortSupport::Options(ThinkingEffortCapability {
+            option_id: "thinking_effort".into(),
+            values,
+            current: caps.default_level.map(str::to_owned),
+        })
+    }
+
     fn get_name(&self) -> &str {
         &self.name
     }
@@ -883,6 +957,75 @@ mod tests {
 
         assert_eq!(provider.reasoning_effort(&model_config).await, Some("high"));
         assert_eq!(provider.reasoning_effort(&model_config).await, Some("high"));
+    }
+
+    #[tokio::test]
+    async fn model_effort_menu_and_request_share_ollama_levels() {
+        let response = ResponseTemplate::new(200).set_body_json(json!({
+            "capabilities": ["completion", "thinking"],
+            "thinking": {"values": [false, "off", "low", "high", "xhigh"], "default": "high"}
+        }));
+        let server = mock_show_server(response, 1).await;
+        let provider = provider_for(&server);
+        let model = "qwen4:128k";
+        let ThinkingEffortSupport::Options(menu) =
+            provider.thinking_effort_support_for_model(model).await
+        else {
+            panic!("expected Ollama effort options");
+        };
+        assert_eq!(menu.current.as_deref(), Some("high"));
+        assert_eq!(
+            menu.values
+                .iter()
+                .map(|v| v.value.as_str())
+                .collect::<Vec<_>>(),
+            ["off", "low", "high", "xhigh"]
+        );
+        for (choice, expected) in [
+            ("xhigh", "xhigh"),
+            ("max", "xhigh"),
+            ("high", "high"),
+            ("low", "low"),
+            ("off", "none"),
+        ] {
+            let config = ModelConfig::new(model).with_thinking_effort(choice.parse().unwrap());
+            let mut payload = json!({});
+            apply_ollama_options(
+                &mut payload,
+                &provider.options,
+                provider.reasoning_effort(&config).await,
+            );
+            assert_eq!(payload["reasoning_effort"], expected);
+        }
+        assert_eq!(
+            provider.reasoning_effort(&ModelConfig::new(model)).await,
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn boolean_thinking_does_not_advertise_or_send_xhigh() {
+        let response = ResponseTemplate::new(200).set_body_json(json!({
+            "capabilities": ["thinking"],
+            "thinking": {"values": [false, true], "default": true}
+        }));
+        let server = mock_show_server(response, 1).await;
+        let provider = provider_for(&server);
+        let model = "qwen3.6:128k";
+        let ThinkingEffortSupport::Options(menu) =
+            provider.thinking_effort_support_for_model(model).await
+        else {
+            panic!("expected on/off options");
+        };
+        assert_eq!(
+            menu.values
+                .iter()
+                .map(|v| v.label.as_str())
+                .collect::<Vec<_>>(),
+            ["off", "on"]
+        );
+        let config = ModelConfig::new(model).with_thinking_effort(ThinkingEffort::Max);
+        assert_eq!(provider.reasoning_effort(&config).await, Some("high"));
     }
 
     #[tokio::test]

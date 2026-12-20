@@ -429,7 +429,7 @@ impl AcpConnection {
         let (mode_state, config_options) = build_session_setup_config(
             &self.provider_inventory,
             &session,
-            &agent_thinking_effort_support(&self.services, &session.id).await,
+            &agent_thinking_effort_support(&self.services, &session).await,
         )
         .await?;
 

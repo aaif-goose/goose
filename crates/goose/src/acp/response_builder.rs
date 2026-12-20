@@ -279,10 +279,17 @@ pub(super) fn build_mode_state(
 /// live provider keeps the model-name based path.
 pub(super) async fn agent_thinking_effort_support(
     services: &StateMachineServices,
-    session_id: &str,
+    session: &Session,
 ) -> ThinkingEffortSupport {
-    match services.provider(session_id).await {
-        Ok(provider) => provider.thinking_effort_support(),
+    let Some(model) = &session.model_config else {
+        return ThinkingEffortSupport::Unspecified;
+    };
+    match services.provider(&session.id).await {
+        Ok(provider) => {
+            provider
+                .thinking_effort_support_for_model(&model.model_name)
+                .await
+        }
         Err(_) => ThinkingEffortSupport::Unspecified,
     }
 }
