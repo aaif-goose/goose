@@ -156,36 +156,68 @@ changed_files_nul() {
   git -c core.quotePath=false diff --name-only -z "$1" "$2"
 }
 
+in_list_nul() {
+  # $1 = file of NUL-terminated entries, $2 = entry. Returns 0 if present.
+  local file="$1" needle="$2" e
+  while IFS= read -r -d '' e; do
+    [[ "$e" == "$needle" ]] && return 0
+  done < "$file"
+  return 1
+}
+
 shared_files_nul() {
   # $1 merge base, $2 upstream, $3 platform. Prints NUL-delimited shared paths.
-  local -A in_platform=()
-  local f
-  while IFS= read -r -d '' f; do
-    [[ -n "$f" ]] && in_platform["$f"]=1
-  done < <(changed_files_nul "$1" "$3")
+  # Pure-bash intersection (no associative arrays or `sort -z`/`comm -z`) so it
+  # runs on the macOS system bash 3.2.
+  local mb="$1" up="$2" pl="$3" pl_tmp up_tmp f
+  pl_tmp="$(mktemp "${TMPDIR:-/tmp}/upstream-sync.pl.XXXXXX")" || return 1
+  up_tmp="$(mktemp "${TMPDIR:-/tmp}/upstream-sync.up.XXXXXX")" || {
+    rm -f "$pl_tmp"; return 1
+  }
+  if ! changed_files_nul "$mb" "$pl" > "$pl_tmp"; then
+    rm -f "$pl_tmp" "$up_tmp"; return 1
+  fi
+  if ! changed_files_nul "$mb" "$up" > "$up_tmp"; then
+    rm -f "$pl_tmp" "$up_tmp"; return 1
+  fi
   while IFS= read -r -d '' f; do
     [[ -n "$f" ]] || continue
-    if [[ -n "${in_platform["$f"]:-}" ]]; then
+    if in_list_nul "$pl_tmp" "$f"; then
       printf '%s\0' "$f"
     fi
-  done < <(changed_files_nul "$1" "$2")
+  done < "$up_tmp"
+  rm -f "$pl_tmp" "$up_tmp"
+  return 0
 }
 
 changed_vs_base() {
   # NUL-delimited files changed between $BASE and HEAD, plus the index/worktree.
-  git -c core.quotePath=false diff --name-only -z "$BASE" HEAD 2>/dev/null
-  git -c core.quotePath=false diff --name-only -z "$BASE" 2>/dev/null
+  # Returns non-zero if either diff fails so callers can fail closed.
+  local r1 r2
+  git -c core.quotePath=false diff --name-only -z "$BASE" HEAD
+  r1=$?
+  git -c core.quotePath=false diff --name-only -z "$BASE"
+  r2=$?
+  if [[ "$r1" -ne 0 || "$r2" -ne 0 ]]; then
+    return 1
+  fi
+  return 0
 }
 
 dedupe_nul() {
-  local -A seen=()
-  local p
+  # Deduplicate a NUL-delimited list read on stdin, preserving order.
+  local tmp p
+  tmp="$(mktemp "${TMPDIR:-/tmp}/upstream-sync.dedup.XXXXXX")" || return 1
   while IFS= read -r -d '' p; do
     [[ -n "$p" ]] || continue
-    [[ -n "${seen[$p]:-}" ]] && continue
-    seen[$p]=1
+    if in_list_nul "$tmp" "$p"; then
+      continue
+    fi
+    printf '%s\0' "$p" >> "$tmp"
     printf '%s\0' "$p"
   done
+  rm -f "$tmp"
+  return 0
 }
 
 is_protected_path() {
@@ -324,16 +356,36 @@ merge_message() {
 write_report() {
   local state="$1" mb="$2" up="$3" pl="$4" rpt="$5"
   local date_str branch f cls hunks lines line
+  local shared_tmp protected_tmp protected_failed
   local -a shared_list protected_list
 
   date_str="$(date +%Y-%m-%d)"
   branch="$(state_get branch || sync_branch_name)"
 
   shared_list=()
-  while IFS= read -r -d '' f; do shared_list+=("$f"); done < <(shared_files_nul "$mb" "$up" "$pl")
-
   protected_list=()
-  while IFS= read -r -d '' f; do protected_list+=("$f"); done < <(protected_paths)
+  protected_failed=0
+
+  shared_tmp="$(mktemp "${TMPDIR:-/tmp}/upstream-sync.shared.XXXXXX")" || fail "mktemp failed"
+  protected_tmp="$(mktemp "${TMPDIR:-/tmp}/upstream-sync.prot.XXXXXX")" || {
+    rm -f "$shared_tmp"; fail "mktemp failed"
+  }
+
+  if ! shared_files_nul "$mb" "$up" "$pl" > "$shared_tmp"; then
+    rm -f "$shared_tmp" "$protected_tmp"
+    fail "failed to compute files changed on both sides"
+  fi
+
+  # Protected-path detection must fail closed: if any helper in the pipeline
+  # fails, treat the branch as protected and say so instead of missing a path.
+  if ! protected_paths > "$protected_tmp"; then
+    protected_failed=1
+    echo "ERROR: protected-path detection failed; treating the sync branch as protected" >&2
+  fi
+
+  while IFS= read -r -d '' f; do shared_list+=("$f"); done < "$shared_tmp"
+  while IFS= read -r -d '' f; do protected_list+=("$f"); done < "$protected_tmp"
+  rm -f "$shared_tmp" "$protected_tmp"
 
   mkdir -p "$(dirname "$rpt")"
 
@@ -362,7 +414,7 @@ write_report() {
     if [[ ${#shared_list[@]} -eq 0 ]]; then
       echo "none"
     else
-      print_dash "${shared_list[@]}"
+      print_dash ${shared_list[@]+"${shared_list[@]}"}
     fi
     echo
     echo "## Conflicts"
@@ -395,14 +447,14 @@ write_report() {
     if [[ ${#protected_list[@]} -eq 0 ]]; then
       echo "none"
     else
-      print_dash "${protected_list[@]}"
+      print_dash ${protected_list[@]+"${protected_list[@]}"}
     fi
     echo
     echo "## Shipping route"
-    if [[ ${#protected_list[@]} -eq 0 ]]; then
-      echo "No protected paths changed; the ship-agent can ship this branch."
-    else
+    if [[ "$protected_failed" -eq 1 || ${#protected_list[@]} -gt 0 ]]; then
       echo "Protected paths changed; ship with \`scripts/platform/ship.sh --watch\` from the architect's terminal."
+    else
+      echo "No protected paths changed; the ship-agent can ship this branch."
     fi
   } > "$rpt"
 }
@@ -449,13 +501,13 @@ run_check() {
   echo "ahead: $ahead"
   echo
   echo "files upstream changed since merge base (${#up_files[@]}):"
-  print_indented "${up_files[@]}"
+  print_indented ${up_files[@]+"${up_files[@]}"}
   echo
   echo "files platform changed since merge base (${#pl_files[@]}):"
-  print_indented "${pl_files[@]}"
+  print_indented ${pl_files[@]+"${pl_files[@]}"}
   echo
   echo "files changed on both sides (${#sh_files[@]}):"
-  print_indented "${sh_files[@]}"
+  print_indented ${sh_files[@]+"${sh_files[@]}"}
 
   if [[ "$behind" -eq 0 ]]; then
     echo

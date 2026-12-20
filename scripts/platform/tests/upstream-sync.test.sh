@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # shellcheck shell=bash
 # Tests for scripts/platform/upstream-sync.sh. Builds throwaway fixture repos
 # (fake upstream, fork and clone) under mktemp -d with local-path remotes, so
@@ -99,7 +99,7 @@ assert_no_push() {
 run_hooked() {
   set +e
   OUTPUT="$(cd "$CLONE" && UPSTREAM_SYNC_ALLOW_ANY_UPSTREAM=1 UPSTREAM_SYNC_ALLOW_ANY_ORIGIN=1 \
-    bash "$SCRIPT" "$@" 2>&1)"
+    /bin/bash "$SCRIPT" "$@" 2>&1)"
   STATUS=$?
   set -e
 }
@@ -108,7 +108,7 @@ run_hooked() {
 run_guarded() {
   set +e
   OUTPUT="$(cd "$CLONE" && env -u UPSTREAM_SYNC_ALLOW_ANY_UPSTREAM -u UPSTREAM_SYNC_ALLOW_ANY_ORIGIN \
-    bash "$SCRIPT" "$@" 2>&1)"
+    /bin/bash "$SCRIPT" "$@" 2>&1)"
   STATUS=$?
   set -e
 }
@@ -120,7 +120,7 @@ run_hooked_date() {
   shift
   set +e
   OUTPUT="$(cd "$CLONE" && UPSTREAM_SYNC_ALLOW_ANY_UPSTREAM=1 UPSTREAM_SYNC_ALLOW_ANY_ORIGIN=1 \
-    UPSTREAM_SYNC_DATE="$date" bash "$SCRIPT" "$@" 2>&1)"
+    UPSTREAM_SYNC_DATE="$date" /bin/bash "$SCRIPT" "$@" 2>&1)"
   STATUS=$?
   set -e
 }
@@ -328,6 +328,31 @@ test_check_uptodate() {
   assert_contains "$OUTPUT" "up to date" "up to date message"
   assert_eq "$(platform_head)" "$before" "platform unchanged"
   assert_no_sync_branch "$CLONE"
+  assert_no_push
+}
+
+# 7.3 upstream and platform change disjoint files: check reports an empty
+# shared list and exits 10 without tripping `set -u` on the empty array.
+test_check_no_shared_files() {
+  setup_clean_merge
+
+  run_hooked --check
+
+  assert_eq "$STATUS" 10 "no shared files: check behind"
+  assert_contains "$OUTPUT" "files changed on both sides (0):" "no shared files reported"
+  assert_not_contains "$OUTPUT" "unbound variable" "no unbound variable error"
+  assert_no_push
+}
+
+# 7.3 the shared-file list is non-empty when both sides changed the same file.
+test_check_shared_files() {
+  setup_behind
+
+  run_hooked --check
+
+  assert_eq "$STATUS" 10 "shared files: check behind"
+  assert_contains "$OUTPUT" "files changed on both sides (1):" "one shared file reported"
+  assert_contains "$OUTPUT" "  shared.txt" "shared file listed"
   assert_no_push
 }
 
@@ -631,6 +656,8 @@ test_options_require_value() {
 
 test_check_behind
 test_check_uptodate
+test_check_no_shared_files
+test_check_shared_files
 test_guard_dirty_tree
 test_guard_wrong_upstream
 test_guard_existing_sync_branch
