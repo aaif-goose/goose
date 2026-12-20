@@ -7,6 +7,13 @@ import type {
   RecentMatterEntry,
   RecentMattersFile,
 } from '@patbeam/craft';
+import type {
+  HistoryChangedEvent,
+  HistoryRestoreResult,
+  HistorySnapshotResult,
+  HistoryStats,
+  HistoryVersion,
+} from '../history/historyTypes';
 
 export interface MatterFolderCheckResult {
   folderPath: string;
@@ -245,6 +252,31 @@ export interface MatterElectronAPI {
   onMatterAnnotationsChanged: (
     callback: (event: MatterAnnotationsChangedEvent) => void
   ) => () => void;
+  /**
+   * The hidden file history of the matter that this window has open. No call takes a folder:
+   * the main process uses the open matter of the window.
+   */
+  listFileHistory: (relativePath: string) => Promise<HistoryVersion[]>;
+  readFileVersion: (versionId: string, relativePath: string) => Promise<Uint8Array>;
+  restoreFileVersion: (versionId: string, relativePath: string) => Promise<HistoryRestoreResult>;
+  getHistoryStats: () => Promise<HistoryStats>;
+  takeHistorySnapshot: (input: HistorySnapshotRequest) => Promise<HistorySnapshotResult>;
+  onHistoryChanged: (callback: (event: HistoryChangedEvent) => void) => () => void;
+}
+
+/** A version that the page asks for (for example after a tool of the agent wrote a file). */
+export interface HistorySnapshotRequest {
+  kind:
+    | 'saved'
+    | 'saved-in-word'
+    | 'agent-created'
+    | 'agent-staged'
+    | 'accepted'
+    | 'rejected'
+    | 'filing-pair'
+    | 'signed';
+  files?: string[];
+  count?: number;
 }
 
 export type { RecentMatterEntry };

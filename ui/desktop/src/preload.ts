@@ -10,6 +10,7 @@ import type {
   WorkspaceDocumentContent,
   WorkspaceDocumentSummary,
 } from './utils/workspaceDocuments';
+import type { HistoryChangedEvent } from './history/historyTypes';
 import type {
   MatterAnnotationsChangedEvent,
   MatterChangedEvent,
@@ -464,6 +465,22 @@ const electronAPI: ElectronAPI = {
       ipcRenderer.on('matter:annotations-changed', listener);
       return () => {
         ipcRenderer.removeListener('matter:annotations-changed', listener);
+      };
+    },
+    listFileHistory: (relativePath) => ipcRenderer.invoke('history:list', relativePath),
+    readFileVersion: (versionId, relativePath) =>
+      ipcRenderer.invoke('history:read-version', versionId, relativePath),
+    restoreFileVersion: (versionId, relativePath) =>
+      ipcRenderer.invoke('history:restore', versionId, relativePath),
+    getHistoryStats: () => ipcRenderer.invoke('history:stats'),
+    takeHistorySnapshot: (input) => ipcRenderer.invoke('history:snapshot', input),
+    onHistoryChanged: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: HistoryChangedEvent) => {
+        callback(payload);
+      };
+      ipcRenderer.on('history:changed', listener);
+      return () => {
+        ipcRenderer.removeListener('history:changed', listener);
       };
     },
   },

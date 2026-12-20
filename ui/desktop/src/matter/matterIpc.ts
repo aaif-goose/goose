@@ -23,6 +23,16 @@ import {
   watchMatterFiles,
 } from './matterFiles';
 import { importFilesIntoMatter } from './matterImport';
+import { acquireMatterHistory, type MatterHistoryHandle } from '../history/historySession';
+import { HistoryError, PAGE_SNAPSHOT_KINDS } from '../history/historyEngine';
+import type {
+  HistoryChangedEvent,
+  HistoryRestoreResult,
+  HistorySnapshotResult,
+  HistoryStats,
+  HistoryVersion,
+} from '../history/historyTypes';
+import log from '../utils/logger';
 import type {
   AddAnnotationReplyPayload,
   CreateAnnotationPayload,
@@ -69,6 +79,21 @@ interface ActiveWatcher {
   disposeMetadata: () => void;
   disposeFiles: () => void;
   disposeAnnotations: () => void;
+  history: MatterHistoryHandle;
+  disposeHistory: () => void;
+}
+
+/** What the History list shows when the history engine fails: never a message of the engine. */
+const HISTORY_UNAVAILABLE = 'History is not available right now. Your files are not changed.';
+
+async function plainHistoryErrors<T>(task: () => Promise<T>): Promise<T> {
+  try {
+    return await task();
+  } catch (error) {
+    if (error instanceof HistoryError) throw error;
+    log.error('[history]', error);
+    throw new Error(HISTORY_UNAVAILABLE, { cause: error });
+  }
 }
 
 export function registerMatterIpcHandlers(): void {
@@ -88,12 +113,14 @@ export function registerMatterIpcHandlers(): void {
     existing.disposeMetadata();
     existing.disposeFiles();
     existing.disposeAnnotations();
+    existing.disposeHistory();
+    existing.history.release();
     existing.annotationStore.dispose();
     existing.store.dispose();
     watchersBySender.delete(senderId);
   };
 
-  const watchForSender = (event: IpcMainInvokeEvent, store: MatterStore): void => {
+  const watchForSender = (event: IpcMainInvokeEvent, store: MatterStore, matterId: string): void => {
     const sender = event.sender;
     const senderId = sender.id;
     stopWatcherForSender(senderId);
@@ -136,6 +163,20 @@ export function registerMatterIpcHandlers(): void {
       sender.send('matter:annotations-changed', payload);
     });
 
+    const history = acquireMatterHistory({
+      matterId,
+      matterFolder: store.folderPath,
+      userDataDir: app.getPath('userData'),
+      onError: (error) => log.error('[history]', error),
+    });
+    const disposeHistory = history.engine.onChange(() => {
+      if (sender.isDestroyed()) {
+        return;
+      }
+      const payload: HistoryChangedEvent = { folderPath: store.folderPath };
+      sender.send('history:changed', payload);
+    });
+
     watchersBySender.set(senderId, {
       folderPath: store.folderPath,
       store,
@@ -143,6 +184,8 @@ export function registerMatterIpcHandlers(): void {
       disposeMetadata,
       disposeFiles,
       disposeAnnotations,
+      history,
+      disposeHistory,
     });
 
     sender.once('destroyed', () => {
@@ -198,7 +241,7 @@ export function registerMatterIpcHandlers(): void {
       listMatterFiles(store.folderPath),
     ]);
 
-    watchForSender(event, store);
+    watchForSender(event, store, matter.id);
 
     return {
       folderPath: store.folderPath,
@@ -525,6 +568,84 @@ export function registerMatterIpcHandlers(): void {
     'matter:get-file-sha256',
     async (_event, folderPath: string, relativePath: string) => {
       return computeMatterFileSha256(folderPath, relativePath);
+    }
+  );
+
+  /**
+   * The history calls take no folder from the page: each one works on the matter that this
+   * window has open, so a page cannot read or restore the files of another folder.
+   */
+  const requireOpenHistory = (event: IpcMainInvokeEvent): MatterHistoryHandle => {
+    const watcher = watchersBySender.get(event.sender.id);
+    if (!watcher) {
+      throw new HistoryError('Open a matter to see the history of its files.');
+    }
+    return watcher.history;
+  };
+
+  ipcMain.handle(
+    'history:list',
+    async (event, relativePath: unknown): Promise<HistoryVersion[]> => {
+      const history = requireOpenHistory(event);
+      return plainHistoryErrors(async () => {
+        await history.ready;
+        return history.engine.listFileHistory(relativePath as string);
+      });
+    }
+  );
+
+  ipcMain.handle(
+    'history:read-version',
+    async (event, versionId: unknown, relativePath: unknown): Promise<Uint8Array> => {
+      const history = requireOpenHistory(event);
+      return plainHistoryErrors(() =>
+        history.engine.readFileVersion(versionId as string, relativePath as string)
+      );
+    }
+  );
+
+  ipcMain.handle(
+    'history:restore',
+    async (event, versionId: unknown, relativePath: unknown): Promise<HistoryRestoreResult> => {
+      const history = requireOpenHistory(event);
+      return plainHistoryErrors(async () => {
+        await history.ready;
+        return history.engine.restoreFileVersion(versionId as string, relativePath as string);
+      });
+    }
+  );
+
+  ipcMain.handle('history:stats', async (event): Promise<HistoryStats> => {
+    const history = requireOpenHistory(event);
+    return plainHistoryErrors(() => history.engine.getHistoryStats());
+  });
+
+  ipcMain.handle(
+    'history:snapshot',
+    async (event, input: unknown): Promise<HistorySnapshotResult> => {
+      const history = requireOpenHistory(event);
+      const request = (input ?? {}) as { kind?: unknown; files?: unknown; count?: unknown };
+      const kind = PAGE_SNAPSHOT_KINDS.find((candidate) => candidate === request.kind);
+      if (!kind) {
+        throw new HistoryError('This kind of version cannot be kept from here.');
+      }
+      if (
+        request.files !== undefined &&
+        (!Array.isArray(request.files) || request.files.some((file) => typeof file !== 'string'))
+      ) {
+        throw new HistoryError('Invalid file list');
+      }
+      if (request.count !== undefined && typeof request.count !== 'number') {
+        throw new HistoryError('Invalid count');
+      }
+      return plainHistoryErrors(async () => {
+        await history.ready;
+        return history.engine.takeSnapshot({
+          kind,
+          files: request.files as string[] | undefined,
+          count: request.count as number | undefined,
+        });
+      });
     }
   );
 }

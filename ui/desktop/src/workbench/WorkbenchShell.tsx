@@ -17,12 +17,14 @@ import {
   FileText,
   Files,
   FolderOpen,
+  History,
   MessageSquare,
   PanelLeft,
   PanelRight,
   SquareDashed,
 } from 'lucide-react';
-import type { WorkbenchLayout } from '@patbeam/craft';
+import { shouldTrackInHistory, type WorkbenchLayout } from '@patbeam/craft';
+import type { HistoryVersion } from '../history/historyTypes';
 import type { UserInput } from '../types/message';
 import type { LiveVoiceController } from '../liveVoice/useLiveVoice';
 import type { ChatInputAttachment } from '../components/ChatInput';
@@ -59,7 +61,8 @@ import {
   serializeArrangement,
   tabForFile,
 } from './panes';
-import { deskClass, pillButtonClass } from './panes/paneStyles';
+import { deskClass, iconButtonClass, pillButtonClass } from './panes/paneStyles';
+import { HistoryCompareView, HistoryPanel, type HistoryCompareKind } from './history';
 import type { PdfPageOverlayContext } from './pdf/PdfPage';
 import {
   AnnotationDrawer,
@@ -102,6 +105,19 @@ export interface WorkbenchShellProps {
   controlSection?: WorkbenchControlSection | null;
   /** The real Goose view of `controlSection` (the route outlet). */
   controlContent?: ReactNode;
+}
+
+interface HistoryTarget {
+  path: string;
+  title: string;
+  /** How "Compare with now" reads the file; null when it cannot compare this kind yet. */
+  compareKind: HistoryCompareKind | null;
+}
+
+function historyCompareKindOf(tab: PaneTab): HistoryCompareKind | null {
+  if (tab.kind === 'pdf') return 'pdf';
+  if (tab.kind === 'markdown') return 'text';
+  return null;
 }
 
 const LAYOUT_OPTIONS: Array<{ id: WorkbenchLayout; label: string; hideOnNarrow?: boolean }> = [
@@ -344,6 +360,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const [panesState, dispatchPanes] = useReducer(paneReducer, initialPanesState);
   const [filesMenuOpen, setFilesMenuOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null);
+  const [historyCompare, setHistoryCompare] = useState<HistoryVersion | null>(null);
   const [boxMode, setBoxMode] = useState(false);
   const [activeAnnotationId, setActiveAnnotationId] = useState<string | null>(null);
   const [pdfFlash, setPdfFlash] = useState<PdfFlashTarget | null>(null);
@@ -422,6 +440,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   // Reset transient annotation UI state when switching matters
   useEffect(() => {
     setDrawerOpen(false);
+    setHistoryTarget(null);
+    setHistoryCompare(null);
     setBoxMode(false);
     setActiveAnnotationId(null);
     setPdfFlash(null);
@@ -1087,6 +1107,70 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     },
     [openAnnotationCountByDoc, drawerOpen, activePdfTab?.id, boxMode]
   );
+
+  // One drawer at a time beside the documents: the annotations or the history.
+  useEffect(() => {
+    if (drawerOpen) {
+      setHistoryTarget(null);
+      setHistoryCompare(null);
+    }
+  }, [drawerOpen]);
+
+  const historyApi = window.electron?.matter;
+  const hasMatter = Boolean(workbench.matter);
+
+  const renderTabStripTrailing = useCallback(
+    (tab: PaneTab) => {
+      if (!hasMatter || !historyApi || !tab.path || !shouldTrackInHistory(tab.path, 0).track) {
+        return null;
+      }
+      const path = tab.path;
+      const isTarget = historyTarget?.path === path;
+      return (
+        <button
+          type="button"
+          className={cn(iconButtonClass, isTarget && 'bg-background-tertiary text-text-primary')}
+          aria-pressed={isTarget}
+          aria-label="History of this document"
+          title="History — kept on this computer"
+          data-testid="document-history-button"
+          onClick={() => {
+            setHistoryCompare(null);
+            if (isTarget) {
+              setHistoryTarget(null);
+              return;
+            }
+            setDrawerOpen(false);
+            setHistoryTarget({ path, title: tab.title, compareKind: historyCompareKindOf(tab) });
+          }}
+        >
+          <History className="size-3.5" />
+        </button>
+      );
+    },
+    [hasMatter, historyApi, historyTarget?.path]
+  );
+
+  const historyCompareLoaders = useMemo(() => {
+    if (!historyCompare || !historyTarget || !historyApi) return null;
+    const { path } = historyTarget;
+    const versionId = historyCompare.id;
+    const loadCurrent = paneFileAccess.loadBytes;
+    if (!loadCurrent) return null;
+    return {
+      loadVersion: () => historyApi.readFileVersion(versionId, path),
+      loadCurrent: () => loadCurrent(path),
+    };
+  }, [historyCompare, historyTarget, historyApi, paneFileAccess]);
+
+  const handleHistoryRestored = useCallback((label: string) => {
+    toastSuccess({ title: label, msg: 'The file as it was before is kept in History.' });
+  }, []);
+
+  const closeHistory = useCallback(() => {
+    setHistoryTarget(null);
+    setHistoryCompare(null);
+  }, []);
 
   const handleComposerAttachmentConsumed = useCallback(() => {
     setPendingComposerAttachment(null);
@@ -1790,7 +1874,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                         onMissingIdsChange={handleMissingIdsChange}
                       />
                     ))}
-                    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                       <PaneContainer
                         state={panesState}
                         dispatch={dispatchPanes}
@@ -1800,10 +1884,35 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                         renderPdfPageOverlay={renderPdfPageOverlay}
                         onPdfPageTextReady={handlePdfPageTextReady}
                         renderPdfToolbarEnd={renderPdfToolbarEnd}
+                        renderTabStripTrailing={renderTabStripTrailing}
                         onOpenFilesMenu={handleOpenFilesMenu}
                         emptyState={documentsEmptyState}
                       />
+                      {historyTarget?.compareKind && historyCompare && historyCompareLoaders && (
+                        <HistoryCompareView
+                          className="absolute inset-0 z-20"
+                          documentLabel={historyTarget.title}
+                          kind={historyTarget.compareKind}
+                          version={historyCompare}
+                          loadVersion={historyCompareLoaders.loadVersion}
+                          loadCurrent={historyCompareLoaders.loadCurrent}
+                          onClose={() => setHistoryCompare(null)}
+                        />
+                      )}
                     </div>
+                    {historyTarget && historyApi && (
+                      <div className="absolute inset-y-0 right-0 z-30 flex w-[300px] max-w-[88%] flex-none border-l border-border-secondary bg-background-primary shadow-lg lg:static lg:z-auto lg:shadow-none">
+                        <HistoryPanel
+                          document={historyTarget.path}
+                          documentLabel={historyTarget.title}
+                          api={historyApi}
+                          canCompare={historyTarget.compareKind !== null}
+                          onCompare={setHistoryCompare}
+                          onRestored={handleHistoryRestored}
+                          onClose={closeHistory}
+                        />
+                      </div>
+                    )}
                     {drawerOpen && activePdfTab && (
                       <div className="absolute inset-y-0 right-0 z-30 flex w-[300px] max-w-[88%] flex-none border-l border-border-secondary bg-background-primary shadow-lg lg:static lg:z-auto lg:shadow-none">
                         <AnnotationDrawer
