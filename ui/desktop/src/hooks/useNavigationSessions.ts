@@ -83,14 +83,18 @@ export function useNavigationSessions() {
 
   const fetchSessions = useCallback(async (preserveDrafts = false) => {
     const fetchId = ++latestFetchIdRef.current;
-    const version = mutationVersionRef.current;
     setIsLoadingSessions(true);
     try {
-      const sessions = await acpListRecentSessions(MAX_RECENT_SESSIONS);
-      if (fetchId === latestFetchIdRef.current && version === mutationVersionRef.current) {
+      while (fetchId === latestFetchIdRef.current) {
+        const version = mutationVersionRef.current;
+        const sessions = await acpListRecentSessions(MAX_RECENT_SESSIONS);
+        if (fetchId !== latestFetchIdRef.current) return;
+        if (version !== mutationVersionRef.current) continue;
+
         setRecentSessions((prev) =>
           preserveDrafts ? mergeWithEmptyLocals(prev, sessions) : sessions
         );
+        return;
       }
     } catch (error) {
       console.error('Failed to fetch sessions:', error);

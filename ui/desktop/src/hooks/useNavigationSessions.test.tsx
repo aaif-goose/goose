@@ -155,6 +155,7 @@ describe('useNavigationSessions session names', () => {
       listRecent.mockImplementationOnce(() => new Promise((resolve) => (finishReload = resolve)));
 
       reload();
+      listRecent.mockResolvedValue([listItem('session-1', 'Renamed in Desktop')]);
       act(() => {
         window.dispatchEvent(
           new CustomEvent(AppEvents.SESSION_RENAMED, {
@@ -193,6 +194,31 @@ describe('useNavigationSessions session names', () => {
       expect(result.current.recentSessions.map((session) => session.id)).toEqual(['session-1']);
     }
   );
+
+  it('shows a restored chat even if another chat is renamed during the refresh', async () => {
+    const original = listItem('session-1', 'Old name');
+    const restored = listItem('session-2', 'Restored');
+    const { result } = await renderWithSessions([original]);
+    const renamed = { ...original, name: 'New name' };
+    listRecent
+      .mockResolvedValueOnce([original, restored])
+      .mockResolvedValueOnce([renamed, restored]);
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent(AppEvents.SESSION_ARCHIVE_CHANGED, {
+          detail: { sessionId: restored.id, archived: false },
+        })
+      );
+      window.dispatchEvent(
+        new CustomEvent(AppEvents.SESSION_RENAMED, {
+          detail: { sessionId: original.id, newName: renamed.name },
+        })
+      );
+    });
+
+    expect(result.current.recentSessions).toEqual([renamed, restored]);
+  });
 
   it('keeps an archived chat out of the sidebar even while it is open, until restored', async () => {
     const session = listItem('session-1', 'First');
