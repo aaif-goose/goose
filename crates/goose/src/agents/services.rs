@@ -35,9 +35,7 @@ use crate::agents::AgentEvent;
 use crate::config::permission::PermissionManager;
 use crate::config::{extensions::name_to_key, get_extension_by_name};
 use crate::config::{Config, GooseMode};
-use crate::conversation::message::{
-    ActionRequiredData, Message, MessageContent, MessageErrorKind, SystemNotificationType,
-};
+use crate::conversation::message::{ActionRequiredData, Message, MessageContent, MessageErrorKind};
 use crate::conversation::Conversation;
 use crate::permission::permission_inspector::PermissionInspector;
 use crate::permission::{Permission, PermissionConfirmation};
@@ -1383,27 +1381,17 @@ impl StateMachineServices {
         Ok(Box::pin(
             async_stream::try_stream! {
                 let (tx, mut rx) = mpsc::unbounded_channel::<AgentEvent>();
-                let emit = Emitter::new(tx.clone(), cancel.clone());
+                let emit = Emitter::new(tx, cancel.clone());
                 let result = {
                     let run = crate::session_context::with_session_id(
                         Some(session_id.clone()),
-                        oi_kit_providers::retry::with_retry_progress(
-                            move |attempt, max_retries, delay| {
-                                let seconds = delay.as_secs() + u64::from(delay.subsec_nanos() > 0);
-                                let message = Message::assistant().with_system_notification(
-                                    SystemNotificationType::ProgressMessage,
-                                    format!("Retrying provider request in {seconds}s ({attempt}/{max_retries})"),
-                                );
-                                let _ = tx.send(AgentEvent::Message(message));
-                            },
-                            run_goose(
-                                &machine,
-                                session_manager.as_ref(),
-                                &hook_manager,
-                                &tool_snapshot,
-                                &session_id,
-                                &emit,
-                            ),
+                        run_goose(
+                            &machine,
+                            session_manager.as_ref(),
+                            &hook_manager,
+                            &tool_snapshot,
+                            &session_id,
+                            &emit,
                         ),
                     );
                     tokio::pin!(run);

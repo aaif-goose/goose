@@ -12,11 +12,53 @@ use crate::agents::state_machine::ops_thinking_recovery::{
 use crate::agents::AgentEvent;
 use crate::agents::{SessionConfig, StateMachineServices};
 use crate::conversation::fix_conversation;
-use crate::conversation::message::{
-    Message, MessageContent, MessageErrorKind, SystemNotificationType,
-};
+use crate::conversation::message::{Message, MessageContent, MessageErrorKind};
 use crate::conversation::Conversation;
 use rmcp::model::{Annotations, Role, TextContent};
+
+#[tokio::test]
+async fn retry_saved_prompt_rejects_duplicate_requests() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    api.on("hello").http_error(403);
+    pipeline.run(["hello"]).await?;
+
+    let session = pipeline.session().await?;
+    let error_id =
+        StateMachineServices::retryable_prompt_error(session.conversation.as_ref().unwrap())
+            .unwrap();
+    let config = SessionConfig {
+        id: pipeline.session_id.clone(),
+        schedule_id: None,
+        max_turns: None,
+    };
+    api.on("hello").reply("Welcome");
+    let services = pipeline.services().await;
+    let retry = services
+        .retry_prompt(config.clone(), error_id, CancellationToken::new())
+        .await?
+        .expect("first retry should start");
+    assert!(services
+        .retry_prompt(config.clone(), error_id, CancellationToken::new())
+        .await
+        .is_err());
+    retry.try_collect::<Vec<_>>().await?;
+    assert!(services
+        .retry_prompt(config, error_id, CancellationToken::new())
+        .await?
+        .is_none());
+    assert_eq!(api.call_count(), 2);
+
+    let conversation = pipeline.session().await?.conversation.unwrap();
+    assert_eq!(conversation.last().unwrap().as_concat_text(), "Welcome");
+    assert_eq!(
+        conversation
+            .iter()
+            .filter(|m| m.as_concat_text() == "hello")
+            .count(),
+        1
+    );
+    Ok(())
+}
 
 #[tokio::test]
 async fn retry_prompt_preserves_the_saved_prompt_and_completed_tool() -> Result<()> {
@@ -63,47 +105,6 @@ async fn retry_prompt_preserves_the_saved_prompt_and_completed_tool() -> Result<
     assert!(!conversation
         .iter()
         .any(|message| message.id.as_deref() == Some(error_id)));
-    Ok(())
-}
-
-#[tokio::test]
-async fn retry_progress_allows_cancelling_before_the_next_provider_request() -> Result<()> {
-    let (pipeline, api) = test_pipeline().await?;
-    api.on("hit rate limit").http_error(429);
-    let cancel = CancellationToken::new();
-    let mut stream = pipeline
-        .services()
-        .await
-        .reply(
-            Message::user().with_text("hit rate limit"),
-            SessionConfig {
-                id: pipeline.session_id.clone(),
-                schedule_id: None,
-                max_turns: None,
-            },
-            Some(cancel.clone()),
-        )
-        .await?;
-
-    let mut saw_retry = false;
-    while let Some(event) = stream.try_next().await? {
-        if let AgentEvent::Message(message) = event {
-            if message.content.iter().any(|content| {
-                matches!(
-                    content,
-                    MessageContent::SystemNotification(status)
-                        if status.notification_type == SystemNotificationType::ProgressMessage
-                        && status.msg.contains("Retrying provider request")
-                )
-            }) {
-                saw_retry = true;
-                cancel.cancel();
-            }
-        }
-    }
-
-    assert!(saw_retry);
-    assert_eq!(api.call_count(), 1);
     Ok(())
 }
 
