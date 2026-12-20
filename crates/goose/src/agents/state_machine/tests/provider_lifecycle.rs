@@ -6,7 +6,8 @@ use super::calculator_extension::{named_values, value, ADD, ADD_VALUES};
 use super::dummy_api::ProviderFeatures;
 use super::pipeline::MessageKind::{Agent, Error, Thinking, ToolCall, ToolResponse};
 use super::pipeline::{test_pipeline, test_pipeline_with};
-use crate::agents::{AgentEvent, SessionConfig, StateMachineServices};
+use crate::agents::AgentEvent;
+use crate::agents::{SessionConfig, StateMachineServices};
 use crate::conversation::fix_conversation;
 use crate::conversation::message::{
     Message, MessageContent, MessageErrorKind, SystemNotificationType,
