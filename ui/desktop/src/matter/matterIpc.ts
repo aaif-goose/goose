@@ -49,7 +49,9 @@ import { keepMatterView, listKeptViewNames } from './viewKeep';
 import {
   DARKLINE_SCHEMAS,
   DarklineConfinementError,
+  detectDarkline,
   diffPdfBytesWithCurrentDarkline,
+  type DarklineDetectionResult,
   type DarklineDiffResult,
   type DarklineOcrPageResult,
 } from '../workbench/tools/darkline';
@@ -855,6 +857,10 @@ export function registerMatterIpcHandlers(): void {
 
   ipcMain.handle('views:list-kept', async (): Promise<string[]> => {
     return listKeptViewNames();
+  });
+
+  ipcMain.handle('darkline:status', async (): Promise<DarklineDetectionResult> => {
+    return detectDarkline();
   });
 
   ipcMain.handle(

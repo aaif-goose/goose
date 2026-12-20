@@ -1,5 +1,14 @@
-import { useMemo, useState } from 'react';
-import { CheckCircle2, KeyRound, Plus, Search, SlidersHorizontal } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  ExternalLink,
+  KeyRound,
+  Plus,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+} from 'lucide-react';
+import type { DarklineDetectionResult } from '../../matter/types';
 import type { FixedExtensionEntry } from '../ConfigContext';
 import type { ExtensionFormData } from '../settings/extensions/utils';
 import { Button } from '../ui/button';
@@ -39,6 +48,40 @@ export default function PatentExtensionsCatalogDialog({
 }: PatentExtensionsCatalogDialogProps) {
   const [selectedCategory, setSelectedCategory] = useState<PatentCatalogCategory | 'all'>('all');
   const [query, setQuery] = useState('');
+  const [darklineStatus, setDarklineStatus] = useState<DarklineDetectionResult | null>(null);
+  const [isCheckingDarkline, setIsCheckingDarkline] = useState(false);
+  const darklineRequestIdRef = useRef(0);
+
+  const checkDarklineStatus = useCallback(async () => {
+    const getStatus = window.electron?.matter?.getDarklineStatus;
+    if (typeof getStatus !== 'function') {
+      return;
+    }
+    const requestId = ++darklineRequestIdRef.current;
+    setIsCheckingDarkline(true);
+    try {
+      const result = await getStatus();
+      if (darklineRequestIdRef.current === requestId) {
+        setDarklineStatus(result);
+      }
+    } catch {
+      // Optional CLI check: fail silently in web/test/unavailable IPC environments.
+    } finally {
+      if (darklineRequestIdRef.current === requestId) {
+        setIsCheckingDarkline(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    void checkDarklineStatus();
+    return () => {
+      darklineRequestIdRef.current += 1;
+    };
+  }, [open, checkDarklineStatus]);
 
   const installedNames = useMemo(
     () => new Set(installedExtensions.map((ext) => ext.name.toLowerCase())),
@@ -118,6 +161,15 @@ export default function PatentExtensionsCatalogDialog({
               entry.actionKind === 'install-template' &&
               installedNames.has(entry.extensionName.toLowerCase());
             const isBuiltInData = entry.actionKind === 'patent-data-settings';
+            const isDarklineEntry = entry.extensionName === 'darkline';
+            const showDarklineRecheck =
+              isDarklineEntry && darklineStatus !== null && !darklineStatus.available;
+            const darklineVersionLabel =
+              darklineStatus && darklineStatus.available
+                ? darklineStatus.version
+                  ? `Installed (v${darklineStatus.version.replace(/^v/i, '')})`
+                  : 'Installed'
+                : null;
 
             return (
               <div
@@ -130,14 +182,64 @@ export default function PatentExtensionsCatalogDialog({
                     <span className="rounded-full bg-background-secondary px-2 py-0.5 text-[11px] font-medium text-text-secondary border border-border-primary">
                       {entry.badge}
                     </span>
-                    {isInstalled && (
+                    {isDarklineEntry && darklineStatus && (
+                      darklineStatus.available ? (
+                        <span
+                          title={darklineStatus.binaryPath}
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+                        >
+                          <CheckCircle2 className="size-3" />
+                          {darklineVersionLabel}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center rounded-full bg-background-secondary px-2 py-0.5 text-[11px] font-medium text-text-secondary border border-border-primary">
+                          Not installed
+                        </span>
+                      )
+                    )}
+                    {isInstalled && !isDarklineEntry && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
                         <CheckCircle2 className="size-3" />
                         Installed
                       </span>
                     )}
+                    {isInstalled && isDarklineEntry && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                        <CheckCircle2 className="size-3" />
+                        Connected
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs leading-relaxed text-text-secondary">{entry.summary}</p>
+                  {(entry.docsUrl || showDarklineRecheck) && (
+                    <div className="flex items-center gap-3 pt-1">
+                      {entry.docsUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void window.electron?.openExternal?.(entry.docsUrl!);
+                          }}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-text-secondary hover:text-text-primary transition-colors underline underline-offset-2"
+                        >
+                          <ExternalLink className="size-3" />
+                          Install guide
+                        </button>
+                      )}
+                      {showDarklineRecheck && (
+                        <button
+                          type="button"
+                          disabled={isCheckingDarkline}
+                          onClick={() => {
+                            void checkDarklineStatus();
+                          }}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-text-secondary hover:text-text-primary disabled:opacity-50 transition-colors"
+                        >
+                          <RefreshCw className={cn('size-3', isCheckingDarkline && 'animate-spin')} />
+                          Recheck
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <Button
