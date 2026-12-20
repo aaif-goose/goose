@@ -283,9 +283,19 @@ export function PdfPane({
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return undefined;
-    const observer = new ResizeObserver(applyZoom);
+    let rafId: number | null = null;
+    const observer = new ResizeObserver(() => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        applyZoom();
+      });
+    });
     observer.observe(scroller);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [applyZoom]);
 
   useEffect(
