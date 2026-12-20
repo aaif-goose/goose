@@ -496,6 +496,8 @@ const electronAPI: ElectronAPI = {
     listKeptViews: () => ipcRenderer.invoke('views:list-kept'),
     ocrPdfPage: (relativePath, pageNumber) =>
       ipcRenderer.invoke('darkline:ocr-page', { relativePath, pageNumber }),
+    diffPdfVersion: (versionId, relativePath) =>
+      ipcRenderer.invoke('darkline:diff-pdf', { versionId, relativePath }),
   },
 };
 

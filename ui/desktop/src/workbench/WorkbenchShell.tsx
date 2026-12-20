@@ -1537,6 +1537,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     return {
       loadVersion: () => historyApi.readFileVersion(versionId, path),
       loadCurrent: () => loadCurrent(path),
+      ...(historyTarget.compareKind === 'pdf' && typeof historyApi.diffPdfVersion === 'function'
+        ? {
+            diffPdfVersion: (id: string, relativePath: string) =>
+              historyApi.diffPdfVersion(id, relativePath),
+          }
+        : {}),
     };
   }, [historyCompare, historyTarget, historyApi, paneFileAccess]);
 
@@ -2325,10 +2331,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                         <HistoryCompareView
                           className="absolute inset-0 z-20"
                           documentLabel={historyTarget.title}
+                          documentPath={historyTarget.path}
                           kind={historyTarget.compareKind}
                           version={historyCompare}
                           loadVersion={historyCompareLoaders.loadVersion}
                           loadCurrent={historyCompareLoaders.loadCurrent}
+                          diffPdfVersion={historyCompareLoaders.diffPdfVersion}
                           onClose={() => setHistoryCompare(null)}
                         />
                       )}

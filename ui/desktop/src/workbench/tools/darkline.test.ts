@@ -10,6 +10,7 @@ import {
   DarklineConfinementError,
   checkFilingPairPdf,
   detectDarkline,
+  diffPdfBytesWithCurrentDarkline,
   diffPdfsWithDarkline,
   ocrPdfPageWithDarkline,
   resolveDarklineBinary,
@@ -490,6 +491,17 @@ describe('darkline CLI bridge', () => {
       fallbackReason: 'not-installed',
     });
 
+    const diffBytes = await diffPdfBytesWithCurrentDarkline(
+      matterDir,
+      'Claims_v2.pdf',
+      new TextEncoder().encode('%PDF-1.4\n%%EOF\n'),
+      { binaryPath: missingBinary }
+    );
+    expect(diffBytes).toMatchObject({
+      available: false,
+      fallbackReason: 'not-installed',
+    });
+
     const ocr = await ocrPdfPageWithDarkline(matterDir, 'D1_scan.pdf', 1, {
       binaryPath: missingBinary,
     });
@@ -602,6 +614,33 @@ describe('darkline CLI bridge', () => {
         env,
       })
     ).rejects.toThrow(DarklineConfinementError);
+
+    const beforeBytes = new TextEncoder().encode('%PDF-1.4\n%%EOF\n');
+    const tmpBeforeReject = (await fs.readdir(os.tmpdir())).filter((name) =>
+      name.startsWith('patbeam-darkline-diff-')
+    );
+    await expect(
+      diffPdfBytesWithCurrentDarkline(matterDir, '../outside.pdf', beforeBytes, {
+        binaryPath: stubPath,
+        env,
+      })
+    ).rejects.toThrow(DarklineConfinementError);
+    await expect(
+      diffPdfBytesWithCurrentDarkline(matterDir, 'escape-link.pdf', beforeBytes, {
+        binaryPath: stubPath,
+        env,
+      })
+    ).rejects.toThrow(DarklineConfinementError);
+    await expect(
+      diffPdfBytesWithCurrentDarkline(matterDir, path.join(root, 'outside.pdf'), beforeBytes, {
+        binaryPath: stubPath,
+        env,
+      })
+    ).rejects.toThrow(DarklineConfinementError);
+    const tmpAfterReject = (await fs.readdir(os.tmpdir())).filter((name) =>
+      name.startsWith('patbeam-darkline-diff-')
+    );
+    expect(tmpAfterReject).toEqual(tmpBeforeReject);
 
     await expect(
       ocrPdfPageWithDarkline(matterDir, '../outside.pdf', 1, { binaryPath: stubPath, env })
@@ -746,6 +785,46 @@ describe('darkline CLI bridge', () => {
       { argv: ['diff', '--json', 'Claims_v1.pdf', 'Claims_v1.pdf'], cwd: realMatterDir },
       { argv: ['ocr', '--json', '--pages', '3', 'D1_scan.pdf'], cwd: realMatterDir },
     ]);
+  });
+
+  it('diffs in-memory historical PDF bytes against the live PDF without touching the matter folder and cleans up its isolated temp dir', async () => {
+    const { matterDir, realMatterDir, stubPath, logPath } = await setupWorkspace();
+    const matterListingBefore = (await fs.readdir(matterDir)).sort();
+    const beforeBytes = new TextEncoder().encode('%PDF-1.4\n%%EOF\n');
+
+    const result = await diffPdfBytesWithCurrentDarkline(matterDir, 'Claims_v2.pdf', beforeBytes, {
+      binaryPath: stubPath,
+      env: { ...process.env, DARKLINE_STUB_LOG: logPath, DARKLINE_STUB_MODE: 'ok' },
+    });
+
+    expect(result.available).toBe(true);
+    if (result.available) {
+      expect(result.schema).toBe(DARKLINE_SCHEMAS.diff);
+      expect(result.identical).toBe(false);
+      expect(result.addedWords).toBe(6);
+      expect(result.removedWords).toBe(2);
+    }
+
+    const invocations = await readInvocations(logPath);
+    expect(invocations).toHaveLength(1);
+    const call = invocations[0];
+    expect(call.cwd).toBe(realMatterDir);
+    expect(call.argv.slice(0, 2)).toEqual(['diff', '--json']);
+    expect(call.argv).not.toContain('--allow-any-path');
+    expect(call.argv).not.toContain('highlight');
+
+    const [beforeArg, afterArg] = call.argv.slice(2);
+    expect(path.isAbsolute(beforeArg)).toBe(true);
+    expect(beforeArg.startsWith(realMatterDir)).toBe(false);
+    expect(path.basename(beforeArg)).toBe('before.pdf');
+    expect(afterArg).toBe(path.join(realMatterDir, 'Claims_v2.pdf'));
+
+    // The isolated temp directory and before.pdf MUST be removed after returning.
+    await expect(fs.stat(path.dirname(beforeArg))).rejects.toMatchObject({ code: 'ENOENT' });
+
+    // Matter folder directory listing is 100% identical before & after (zero temp files inside matterFolder).
+    const matterListingAfter = (await fs.readdir(matterDir)).sort();
+    expect(matterListingAfter).toEqual(matterListingBefore);
   });
 
   it('falls back cleanly with schema-mismatch on unknown schema versions (info/2, fonts/2, diff/3, ocr/2)', async () => {
@@ -959,6 +1038,70 @@ describe('darkline live integration (real darkline binary)', () => {
       expect(differed.addedWords).toBeGreaterThan(0);
       expect(differed.removedWords).toBeGreaterThan(0);
     }
+  });
+
+  it('runs diffPdfBytesWithCurrentDarkline against the real darkline binary with zero temp files inside the matter folder', async (ctx) => {
+    const detected = await detectDarkline();
+    if (!detected.available) {
+      expect(detected.fallbackReason).toBe('not-installed');
+      ctx.skip('Real darkline binary is not installed; skipping live bytes-diff test.');
+      return;
+    }
+
+    const matterDir = await makeTempDir('patbeam-darkline-live-bytes-diff-');
+    const beforeBytes = new Uint8Array(
+      buildSimpleTextPdf([
+        'Claim 1: A photopolymer resin layer.',
+        'The layer has a thickness of 10 um.',
+      ])
+    );
+    const currentBytes = new Uint8Array(
+      buildSimpleTextPdf([
+        'Claim 1: A photocurable resin layer.',
+        'The layer has a thickness of 10 um.',
+        'Claim 2: The resin layer of claim 1 cured by UV radiation.',
+      ])
+    );
+
+    await fs.writeFile(path.join(matterDir, 'Claims.pdf'), currentBytes);
+    const listingBefore = (await fs.readdir(matterDir)).sort();
+
+    const differed = await diffPdfBytesWithCurrentDarkline(matterDir, 'Claims.pdf', beforeBytes);
+    expect(differed.available).toBe(true);
+    if (differed.available) {
+      expect(differed.schema).toBe('reader.diff/2');
+      expect(differed.identical).toBe(false);
+      expect(differed.pagesCompared).toBe(1);
+      expect(differed.pagesChanged).toBe(1);
+      expect(
+        differed.changes.some(
+          (change) =>
+            change.kind === 'change' &&
+            change.beforeText?.includes('photopolymer') &&
+            change.afterText?.includes('photocurable')
+        )
+      ).toBe(true);
+      expect(
+        differed.changes.some(
+          (change) => change.kind === 'insert' && change.afterText?.includes('UV radiation')
+        )
+      ).toBe(true);
+      expect(differed.addedWords).toBeGreaterThan(0);
+      expect(differed.removedWords).toBeGreaterThan(0);
+    }
+
+    const identical = await diffPdfBytesWithCurrentDarkline(matterDir, 'Claims.pdf', currentBytes);
+    expect(identical.available).toBe(true);
+    if (identical.available) {
+      expect(identical.schema).toBe('reader.diff/2');
+      expect(identical.identical).toBe(true);
+      expect(identical.pagesChanged).toBe(0);
+      expect(identical.changes).toEqual([]);
+    }
+
+    // Matter folder must remain completely untouched (zero temp files created inside matterFolder).
+    const listingAfter = (await fs.readdir(matterDir)).sort();
+    expect(listingAfter).toEqual(listingBefore);
   });
 
   it('runs ocrPdfPageWithDarkline on a native-text PDF (0 words) and on a real scanned PDF (>100 bounded words)', async (ctx) => {

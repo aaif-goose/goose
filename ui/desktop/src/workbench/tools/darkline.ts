@@ -1067,6 +1067,63 @@ export async function diffPdfsWithDarkline(
 }
 
 /**
+ * Job 2b (ADR 0002 Ticket 8): Compare historical PDF bytes (read from PatBeam's hidden bare
+ * history store) against the live PDF inside `matterFolder` using `darkline diff --json`
+ * (`reader.diff/2`).
+ *
+ * Security & cleanliness invariants:
+ * - Confines `relativePdfPath` inside `matterFolder` BEFORE creating any temp directory or
+ *   spawning `darkline` (rejects path traversal, absolute paths, and escaping symlinks).
+ * - Writes `beforePdfBytes` ONLY to an isolated `os.tmpdir()` directory — NEVER inside the
+ *   attorney's matter folder — and always removes the temp directory in `finally`.
+ * - Never passes `--allow-any-path` or `highlight`.
+ */
+export async function diffPdfBytesWithCurrentDarkline(
+  matterFolder: string,
+  relativePdfPath: string,
+  beforePdfBytes: Uint8Array,
+  options: DarklineOptions = {}
+): Promise<DarklineDiffResult> {
+  const target = await resolveDarklineMatterTarget(matterFolder, relativePdfPath);
+
+  if (!ArrayBuffer.isView(beforePdfBytes) || beforePdfBytes.byteLength === 0) {
+    return {
+      available: false,
+      fallbackReason: 'command-failed',
+      expectedSchema: DARKLINE_SCHEMAS.diff,
+      message: 'Historical PDF content is empty.',
+    };
+  }
+
+  const normalizedBeforeBytes = new Uint8Array(
+    beforePdfBytes.buffer,
+    beforePdfBytes.byteOffset,
+    beforePdfBytes.byteLength
+  );
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'patbeam-darkline-diff-'));
+  try {
+    const beforeTmpPath = path.join(tmpDir, 'before.pdf');
+    await fs.writeFile(beforeTmpPath, normalizedBeforeBytes);
+
+    const diffResult = await runDarklineJsonCommand(
+      ['diff', '--json', beforeTmpPath, target.canonicalTarget],
+      DARKLINE_SCHEMAS.diff,
+      target.canonicalRoot,
+      options,
+      { acceptedExitCodes: [0, 1] }
+    );
+    if (!diffResult.ok) {
+      return diffResult.fallback;
+    }
+
+    return parseDiffPayload(diffResult.payload);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/**
  * Job 3 (ADR 0002 Ticket 8): Optional local OCR for a single scanned PDF page
  * using `darkline ocr --json --pages <N>` (`reader.ocr/1`).
  */

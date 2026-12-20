@@ -17,7 +17,7 @@ import type {
   HistoryStats,
   HistoryVersion,
 } from '../history/historyTypes';
-import type { DarklineOcrPageResult } from '../workbench/tools/darkline';
+import type { DarklineDiffResult, DarklineOcrPageResult } from '../workbench/tools/darkline';
 
 export interface MatterFolderCheckResult {
   folderPath: string;
@@ -374,6 +374,12 @@ export interface MatterElectronAPI {
    * Darkline is absent or unavailable.
    */
   ocrPdfPage: (relativePath: string, pageNumber: number) => Promise<DarklineOcrPageResult>;
+  /**
+   * Optional local semantic PDF diff (`reader.diff/2`) between a kept history version and the
+   * current live PDF in the matter currently open in this window. Takes no folder path from the
+   * page; returns `{ available: false, fallbackReason }` when Darkline is absent or unavailable.
+   */
+  diffPdfVersion: (versionId: string, relativePath: string) => Promise<DarklineDiffResult>;
 }
 
 /** A version that the page asks for (for example after a tool of the agent wrote a file). */
@@ -391,4 +397,10 @@ export interface HistorySnapshotRequest {
   count?: number;
 }
 
-export type { DarklineOcrPageResult, FilingGateBlocker, FilingGateResult, RecentMatterEntry };
+export type {
+  DarklineDiffResult,
+  DarklineOcrPageResult,
+  FilingGateBlocker,
+  FilingGateResult,
+  RecentMatterEntry,
+};

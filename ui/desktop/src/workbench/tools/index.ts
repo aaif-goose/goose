@@ -6,6 +6,7 @@ export {
   DarklineConfinementError,
   checkFilingPairPdf,
   detectDarkline,
+  diffPdfBytesWithCurrentDarkline,
   diffPdfsWithDarkline,
   ocrPdfPageWithDarkline,
   resolveDarklineBinary,
