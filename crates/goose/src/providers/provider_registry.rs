@@ -25,6 +25,8 @@ pub type ProviderCleanup = Arc<dyn Fn() -> BoxFuture<'static, Result<()>> + Send
 #[derive(Clone)]
 pub struct ProviderEntry {
     metadata: ProviderMetadata,
+    configured_model_list: Vec<ModelInfo>,
+    pub(super) maps_all_responses_efforts: bool,
     pub(crate) constructor: ProviderConstructor,
     pub(crate) inventory_identity: super::inventory::InventoryIdentityResolver,
     pub(crate) inventory_configured: super::inventory::InventoryConfiguredResolver,
@@ -36,11 +38,16 @@ pub struct ProviderEntry {
     toolshim: bool,
     session_bound: bool,
     runs_own_tool_loop: bool,
+    has_custom_config_check: bool,
 }
 
 impl ProviderEntry {
     pub fn metadata(&self) -> &ProviderMetadata {
         &self.metadata
+    }
+
+    pub fn configured_model_list(&self) -> &[ModelInfo] {
+        &self.configured_model_list
     }
 
     pub fn provider_type(&self) -> ProviderType {
@@ -71,7 +78,33 @@ impl ProviderEntry {
         (self.inventory_configured)()
     }
 
-    pub(crate) fn toolshim_enabled(&self, fallback: bool) -> bool {
+    pub(crate) fn is_configured(&self, available: bool) -> bool {
+        let config = crate::config::Config::global();
+        let name = &self.metadata.name;
+        if super::is_acp_provider(name) {
+            return crate::config::provider_is_set_up(config, name);
+        }
+        if !available {
+            return false;
+        }
+        if let Some(entry) = crate::config::get_provider_entry(config, name) {
+            return entry.enabled && entry.configured;
+        }
+        // Catalog providers are added to the inventory only through a saved setup entry.
+        if self.provider_type == ProviderType::Catalog {
+            return false;
+        }
+        // Older installs saved credentials without a setup entry. Defaults alone aren't evidence of setup.
+        crate::config::get_active_provider(config).as_ref() == Some(name)
+            || self.has_custom_config_check
+            || self
+                .metadata
+                .config_keys
+                .iter()
+                .any(|key| key.required && key.default.is_none())
+    }
+
+    pub fn toolshim_enabled(&self, fallback: bool) -> bool {
         self.toolshim || fallback
     }
 
@@ -81,7 +114,7 @@ impl ProviderEntry {
         }
         // Canonical detection may already have populated supports_vision earlier
         // in materialization, so declared metadata has to overwrite it here.
-        model = model.with_declared_vision_support(&self.metadata.known_models);
+        model = model.with_declared_vision_support(&self.configured_model_list);
         crate::model_config::materialize_catalog_model_config(
             &self.metadata.name,
             &self.catalog_provider_id,
@@ -153,12 +186,17 @@ impl ProviderRegistry {
             .catalog_provider_id
             .clone()
             .unwrap_or_else(|| name.clone());
+        let has_custom_config_check = inventory_registration
+            .as_ref()
+            .is_some_and(|r| r.configured.is_some());
         let inventory = InventoryResolvers::for_metadata(&metadata, inventory_registration);
 
         self.entries.insert(
             name,
             ProviderEntry {
                 metadata,
+                configured_model_list: vec![],
+                maps_all_responses_efforts: false,
                 constructor: Arc::new(|extensions, working_dir, tls_config, use_default_model| {
                     Box::pin(async move {
                         let provider = if use_default_model {
@@ -173,6 +211,7 @@ impl ProviderRegistry {
                     })
                 }),
                 inventory_identity: inventory.identity,
+                has_custom_config_check,
                 inventory_configured: inventory.configured,
                 cleanup: None,
                 provider_type: ProviderType::Builtin,
@@ -250,20 +289,6 @@ impl ProviderRegistry {
             .description
             .clone()
             .unwrap_or_else(|| format!("Custom {} provider", config.display_name));
-        let default_model = config
-            .models
-            .first()
-            .map(|m| m.name.clone())
-            .unwrap_or_default();
-        let known_models: Vec<ModelInfo> = config
-            .models
-            .iter()
-            .map(|m| ModelInfo {
-                resolved_model: None,
-                supports_cache_control: Some(m.supports_cache_control.unwrap_or(false)),
-                ..m.clone()
-            })
-            .collect();
 
         let mut config_keys = if matches!(
             provider_type,
@@ -313,8 +338,6 @@ impl ProviderRegistry {
             name: config.name.clone(),
             display_name: config.display_name.clone(),
             description,
-            default_model,
-            known_models,
             model_doc_link: config
                 .model_doc_link
                 .clone()
@@ -338,6 +361,8 @@ impl ProviderRegistry {
             config.name.clone(),
             ProviderEntry {
                 metadata: custom_metadata,
+                configured_model_list: config.models.clone(),
+                maps_all_responses_efforts: config.openai_compat.map_responses_effort,
                 constructor: Arc::new(move |_extensions, _working_dir, tls_config, _| {
                     let result = constructor(tls_config);
                     Box::pin(async move {
@@ -346,6 +371,7 @@ impl ProviderRegistry {
                     })
                 }),
                 inventory_identity: Arc::new(inventory_identity),
+                has_custom_config_check: inventory_configured.is_some(),
                 inventory_configured: inventory_configured.unwrap_or(default_inventory_configured),
                 cleanup: None,
                 provider_type,
@@ -436,6 +462,7 @@ mod tests {
             setup_steps: vec![],
             toolshim: false,
             preserves_thinking: false,
+            openai_compat: Default::default(),
             emit_clear_thinking: false,
             reasoning_format: Default::default(),
             featured: false,

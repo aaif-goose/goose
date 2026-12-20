@@ -10,6 +10,7 @@ pub mod streaming_buffer;
 mod task_execution_display;
 mod thinking;
 
+use crate::commands::session::handle_session_rename;
 use crate::session::program_status::{BlockedKind, ProgramStatus};
 use crate::session::task_execution_display::{
     format_task_execution_notification, TASK_EXECUTION_NOTIFICATION_TYPE,
@@ -769,6 +770,12 @@ impl CliSession {
                 history.save(editor);
                 self.handle_new().await?;
             }
+            InputResult::Rename(name) => {
+                history.save(editor);
+                if let Err(e) = handle_session_rename(self.session_id.clone(), name).await {
+                    output::render_error(&e.to_string());
+                }
+            }
             InputResult::PromptCommand(opts) => {
                 history.save(editor);
                 self.handle_prompt_command(opts).await?;
@@ -954,18 +961,18 @@ impl CliSession {
             return Ok(());
         }
 
-        let target_entry = match goose::providers::get_from_registry(target_provider_name).await {
-            Ok(entry) => entry,
-            Err(_) => {
-                output::render_error(&format!(
-                    "Unknown provider '{}'. Use tab-completion to see available providers.",
-                    target_provider_name
-                ));
-                return Ok(());
-            }
-        };
+        if goose::providers::get_from_registry(target_provider_name)
+            .await
+            .is_err()
+        {
+            output::render_error(&format!(
+                "Unknown provider '{}'. Use tab-completion to see available providers.",
+                target_provider_name
+            ));
+            return Ok(());
+        }
 
-        if target_provider_name.ends_with("-acp") {
+        if goose::providers::is_acp_provider(target_provider_name) {
             output::render_error(
                 "Session model switching is not supported for ACP providers in the CLI.",
             );
@@ -994,17 +1001,24 @@ impl CliSession {
             _ => {
                 if target_provider_name == current_provider_name {
                     current_model_name.clone()
+                } else if let Some(model) = goose::config::configured_model_for_provider(
+                    Config::global(),
+                    target_provider_name,
+                ) {
+                    model
                 } else {
-                    let known: Vec<&str> = target_entry
-                        .metadata()
-                        .known_models
-                        .iter()
-                        .map(|m| m.name.as_str())
-                        .collect();
-                    if known.contains(&current_model_name.as_str()) {
+                    let inventory =
+                        ProviderInventoryService::new(SessionManager::instance().storage().clone());
+                    let models = inventory
+                        .find_entry_for_provider(target_provider_name)
+                        .await
+                        .map(|entry| entry.models)
+                        .unwrap_or_default();
+                    if models.iter().any(|model| model.id == current_model_name) {
                         current_model_name.clone()
                     } else {
-                        target_entry.metadata().default_model.clone()
+                        output::render_error("Specify a model when switching to this provider.");
+                        return Ok(());
                     }
                 }
             }
@@ -1885,19 +1899,10 @@ impl CliSession {
         cache.current_session_provider = session_provider;
         cache.provider_models.clear();
         for (metadata, _) in &all_providers {
-            let mut models: Vec<String> = metadata
-                .known_models
-                .iter()
-                .map(|m| m.name.clone())
-                .collect();
-
-            if let Some(inv_models) = inventory_models.get(&metadata.name) {
-                for model_id in inv_models {
-                    if !models.contains(model_id) {
-                        models.push(model_id.clone());
-                    }
-                }
-            }
+            let mut models = inventory_models
+                .get(&metadata.name)
+                .cloned()
+                .unwrap_or_default();
 
             if let Some(model) = configured_models.get(&metadata.name) {
                 if !models.contains(model) {

@@ -4,7 +4,7 @@ pub mod server;
 mod tests;
 
 use crate::config::Config;
-use crate::providers::tetrate::{TETRATE_DEFAULT_MODEL, TETRATE_PROVIDER_NAME};
+use crate::providers::tetrate::TETRATE_PROVIDER_NAME;
 use anyhow::{anyhow, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rand::{distr::Alphanumeric, RngExt};
@@ -159,6 +159,6 @@ impl PkceAuthFlow {
 
 pub fn configure_tetrate(config: &Config, api_key: String) -> Result<()> {
     config.set_secret("TETRATE_API_KEY", &api_key)?;
-    crate::config::set_active_provider(config, TETRATE_PROVIDER_NAME, TETRATE_DEFAULT_MODEL)?;
+    crate::config::mark_provider_set_up(config, TETRATE_PROVIDER_NAME)?;
     Ok(())
 }
