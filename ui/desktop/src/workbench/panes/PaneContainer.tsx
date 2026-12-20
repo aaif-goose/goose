@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { FileText } from 'lucide-react';
 import { cn } from '../../utils';
-import type { DocxRedline, DocxReviewOutcome } from '../../matter/types';
+import type { DarklineOcrPageResult, DocxRedline, DocxReviewOutcome } from '../../matter/types';
 import { DocxPane, type DocxHtml } from '../docx/DocxPane';
 import { ReviewPane } from '../docx/ReviewPane';
 import { PdfPane } from '../pdf/PdfPane';
@@ -48,6 +48,8 @@ export interface PaneFileAccess {
   pdfUrl?: (path: string) => string | undefined;
   /** The bytes of a file from IPC, as they are (a `Uint8Array`, no base64). */
   loadBytes?: (path: string) => Promise<Uint8Array>;
+  /** Optional lazy local Darkline OCR for a single scanned PDF page. */
+  ocrPdfPage?: (path: string, pageNumber: number) => Promise<DarklineOcrPageResult>;
   /**
    * The HTML that mammoth makes from a .docx (IPC `read-workspace-document`): the read-only
    * preview. It shows only when `loadDocxRedline` is absent.
@@ -169,6 +171,10 @@ function PdfTabBody({
     const load = files.loadBytes;
     return load ? () => load(path) : undefined;
   }, [files, path]);
+  const loadOcrPage = useMemo(() => {
+    const ocr = files.ocrPdfPage;
+    return ocr ? (pageNumber: number) => ocr(path, pageNumber) : undefined;
+  }, [files, path]);
 
   // The page in front is part of the arrangement. Report it after the scroll stops, not on each page.
   const pageTimerRef = useRef<number | null>(null);
@@ -242,6 +248,7 @@ function PdfTabBody({
       onOpenFiguresBeside={handleFigures}
       renderPageOverlay={renderPageOverlay}
       onPageTextReady={handlePageTextReady}
+      loadOcrPage={loadOcrPage}
       onDocumentReady={handleDocumentReady}
       toolbarEnd={renderPdfToolbarEnd?.(tab)}
     />

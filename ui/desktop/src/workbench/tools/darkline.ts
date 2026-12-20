@@ -210,17 +210,26 @@ function isWithinRoot(rootReal: string, candidateReal: string): boolean {
   );
 }
 
+export interface ConfinedDarklineTarget {
+  canonicalRoot: string;
+  canonicalTarget: string;
+  confinedArg: string;
+  size: number;
+  mtimeMs: number;
+}
+
 /**
  * Resolves `matterFolder` to its real directory path and validates that
  * `targetPath` is strictly confined inside `matterFolder` both lexically and
  * after `fs.realpath` symlink resolution.
  *
- * Returns the canonical matter root and a safe relative path for Darkline argv.
+ * Returns the canonical matter root, canonical target file path, safe relative
+ * argv path, and file stat (`size`, `mtimeMs`) for cache keying.
  */
-async function confineMatterTarget(
+export async function resolveDarklineMatterTarget(
   matterFolder: string,
   targetPath: string
-): Promise<{ canonicalRoot: string; confinedArg: string }> {
+): Promise<ConfinedDarklineTarget> {
   if (!matterFolder || matterFolder.includes('\0')) {
     throw new DarklineConfinementError('INVALID_MATTER_FOLDER', 'Matter folder path is invalid.');
   }
@@ -317,8 +326,16 @@ async function confineMatterTarget(
     ? `.${path.sep}${relativeFromRoot}`
     : relativeFromRoot;
 
-  return { canonicalRoot, confinedArg: safeRelative };
+  return {
+    canonicalRoot,
+    canonicalTarget,
+    confinedArg: safeRelative,
+    size: targetStat.size,
+    mtimeMs: targetStat.mtimeMs,
+  };
 }
+
+const confineMatterTarget = resolveDarklineMatterTarget;
 
 /**
  * Runtime invariant guard checked right before `execFile`:

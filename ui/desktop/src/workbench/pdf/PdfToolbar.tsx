@@ -20,6 +20,8 @@ interface PdfToolbarProps {
   /** Absent when the pane has no "Figures" action. */
   onFigures?: () => void;
   figuresBusy: boolean;
+  /** True when the current visible page is backed by local Darkline OCR text. */
+  isOcrPage?: boolean;
   /** Optional controls at the end of the toolbar (for example figure-box mode and annotations). */
   endSlot?: ReactNode;
 }
@@ -84,6 +86,7 @@ function PdfToolbarInner({
   onZoomOut,
   onFigures,
   figuresBusy,
+  isOcrPage = false,
   endSlot,
 }: PdfToolbarProps) {
   return (
@@ -111,6 +114,15 @@ function PdfToolbarInner({
           <ChevronDown className="size-3.5" />
         </button>
       </div>
+
+      {isOcrPage && (
+        <span
+          className="ml-1 inline-flex h-[18px] flex-none select-none items-center rounded-full border border-border-secondary bg-background-secondary px-1.5 text-[10px] font-medium tracking-wide text-text-secondary @max-[366px]:hidden"
+          title="Text recognized locally via Darkline"
+        >
+          OCR
+        </span>
+      )}
 
       <div className="min-w-0 flex-1" />
 

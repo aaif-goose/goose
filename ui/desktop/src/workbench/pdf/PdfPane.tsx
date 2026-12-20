@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { cn } from '../../utils';
+import type { DarklineOcrPageData, DarklineOcrPageResult } from '../tools/darkline';
 import { deskClass } from '../panes/paneStyles';
 import {
   type PDFDocumentProxy,
@@ -83,6 +84,11 @@ export interface PdfPaneProps {
   renderPageOverlay?: (page: PdfPageOverlayContext) => ReactNode;
   /** The selectable text of a page is in the DOM. Keep its identity stable. */
   onPageTextReady?: (pageNumber: number, textLayer: HTMLElement) => void;
+  /**
+   * Optional lazy local OCR loader for scanned (image-only) pages. Called ONLY after pdf.js
+   * confirms zero embedded text on a visible page. Keep its identity stable.
+   */
+  loadOcrPage?: (pageNumber: number) => Promise<DarklineOcrPageResult>;
   /** Optional controls placed at the end of the PDF toolbar. */
   toolbarEnd?: ReactNode;
   onDocumentReady?: (pdfDoc: PDFDocumentProxy) => void;
@@ -135,6 +141,7 @@ export function PdfPane({
   onOpenFiguresBeside,
   renderPageOverlay,
   onPageTextReady,
+  loadOcrPage,
   toolbarEnd,
   onDocumentReady,
   ref,
@@ -151,6 +158,8 @@ export function PdfPane({
   const [renderScale, setRenderScale] = useState(0);
   const [devicePixelRatio, setDevicePixelRatio] = useState(() => window.devicePixelRatio || 1);
   const [figuresBusy, setFiguresBusy] = useState(false);
+  const [ocrPageNumbers, setOcrPageNumbers] = useState<ReadonlySet<number>>(() => new Set());
+  const ocrCacheRef = useRef(new Map<number, DarklineOcrPageData>());
 
   const scaleRef = useRef(0);
   const sharpenTimerRef = useRef<number | null>(null);
@@ -213,6 +222,8 @@ export function PdfPane({
   }, [fileUrl, loadBytes, revisionKey]);
 
   useEffect(() => {
+    ocrCacheRef.current.clear();
+    setOcrPageNumbers((previous) => (previous.size === 0 ? previous : new Set()));
     if (!loaded) return undefined;
     const search = new AbortController();
     drawingSearchRef.current = null;
@@ -470,6 +481,41 @@ export function PdfPane({
     });
   }, []);
 
+  const requestOcrPage = useMemo(() => {
+    if (!loadOcrPage) return undefined;
+    let disabled = false;
+    return async (pageNumber: number): Promise<DarklineOcrPageResult | null> => {
+      if (disabled) return null;
+      const cached = ocrCacheRef.current.get(pageNumber);
+      if (cached) return cached;
+      const activeDoc = loadedRef.current?.pdfDoc;
+      try {
+        const result = await loadOcrPage(pageNumber);
+        if (!result.available) {
+          if (result.fallbackReason === 'not-installed') {
+            disabled = true;
+          }
+          return result;
+        }
+        if (loadedRef.current?.pdfDoc === activeDoc) {
+          ocrCacheRef.current.set(pageNumber, result);
+        }
+        return result;
+      } catch {
+        return null;
+      }
+    };
+  }, [loadOcrPage]);
+
+  const handleOcrReady = useCallback((pageNumber: number) => {
+    setOcrPageNumbers((previous) => {
+      if (previous.has(pageNumber)) return previous;
+      const next = new Set(previous);
+      next.add(pageNumber);
+      return next;
+    });
+  }, []);
+
   const pageCount = loaded?.pdfDoc.numPages ?? 0;
   const drawn = hidden ? null : computePageWindow({ visible, pageCount });
   const pageNumbers = useMemo(
@@ -494,6 +540,7 @@ export function PdfPane({
           }
           onFigures={wantsFigures ? handleFigures : undefined}
           figuresBusy={figuresBusy}
+          isOcrPage={ocrPageNumbers.has(currentPage)}
           endSlot={toolbarEnd}
         />
       )}
@@ -533,6 +580,8 @@ export function PdfPane({
                   onPageSize={handlePageSize}
                   onPageDrawn={handlePageDrawn}
                   onTextReady={onPageTextReady}
+                  loadOcrPage={requestOcrPage}
+                  onOcrReady={handleOcrReady}
                   renderOverlay={renderPageOverlay}
                 />
               );

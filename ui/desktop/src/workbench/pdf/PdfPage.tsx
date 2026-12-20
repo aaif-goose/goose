@@ -1,6 +1,7 @@
 import { type CSSProperties, type ReactNode, memo, useEffect, useRef } from 'react';
 import { TextLayer } from 'pdfjs-dist';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist/types/src/display/api';
+import type { DarklineOcrPageData, DarklineOcrPageResult } from '../tools/darkline';
 import { isRenderCancelled } from './pdfDocument';
 import { canvasBitmapSize } from './pdfUtils';
 
@@ -31,7 +32,102 @@ interface PdfPageProps {
   onPageSize: (pageNumber: number, width: number, height: number) => void;
   onPageDrawn: (pageNumber: number) => void;
   onTextReady?: (pageNumber: number, textLayer: HTMLElement) => void;
+  /** Optional lazy OCR loader, called ONLY when pdf.js confirms zero embedded page text. */
+  loadOcrPage?: (pageNumber: number) => Promise<DarklineOcrPageResult | null>;
+  /** Called when an OCR word overlay has been rendered onto this page. */
+  onOcrReady?: (pageNumber: number) => void;
   renderOverlay?: (page: PdfPageOverlayContext) => ReactNode;
+}
+
+function hasEmbeddedText(items: readonly unknown[]): boolean {
+  for (const item of items) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      'str' in item &&
+      typeof (item as { str?: unknown }).str === 'string' &&
+      (item as { str: string }).str.trim().length > 0
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isSameOcrLine(
+  a: readonly [number, number, number, number],
+  b: readonly [number, number, number, number]
+): boolean {
+  const aHeight = Math.max(1, a[3] - a[1]);
+  const bHeight = Math.max(1, b[3] - b[1]);
+  const verticalOverlap = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+  return verticalOverlap >= Math.min(aHeight, bHeight) * 0.4 && b[0] >= a[0] - aHeight * 0.5;
+}
+
+function populateOcrTextLayer(
+  container: HTMLElement,
+  ocr: DarklineOcrPageData,
+  viewportWidth: number,
+  viewportHeight: number
+): number {
+  const ocrWidth = ocr.width && ocr.width > 0 ? ocr.width : viewportWidth;
+  const ocrHeight = ocr.height && ocr.height > 0 ? ocr.height : viewportHeight;
+  if (!(ocrWidth > 0 && ocrHeight > 0)) {
+    return 0;
+  }
+
+  const validWords = ocr.words.filter((word) => {
+    if (!word.text || word.text.trim().length === 0) return false;
+    const [x0, y0, x1, y1] = word.bbox;
+    return (
+      Number.isFinite(x0) &&
+      Number.isFinite(y0) &&
+      Number.isFinite(x1) &&
+      Number.isFinite(y1) &&
+      x1 > x0 &&
+      y1 > y0
+    );
+  });
+
+  if (validWords.length === 0) {
+    return 0;
+  }
+
+  const doc = container.ownerDocument;
+  const fragment = doc.createDocumentFragment();
+  const yScaleToPt = viewportHeight > 0 ? viewportHeight / ocrHeight : 1;
+
+  for (let index = 0; index < validWords.length; index += 1) {
+    const word = validWords[index];
+    const next = validWords[index + 1];
+    const [x0, y0, x1, y1] = word.bbox;
+
+    const leftPct = (x0 / ocrWidth) * 100;
+    const topPct = (y0 / ocrHeight) * 100;
+    const widthPct = ((x1 - x0) / ocrWidth) * 100;
+    const heightPct = ((y1 - y0) / ocrHeight) * 100;
+    const fontHeightPt = Math.max(4, (y1 - y0) * yScaleToPt * 0.85);
+
+    const span = doc.createElement('span');
+    span.className = 'pb-ocr-word';
+    span.dataset.ocrWord = 'true';
+    span.style.left = `${leftPct}%`;
+    span.style.top = `${topPct}%`;
+    span.style.width = `${widthPct}%`;
+    span.style.height = `${heightPct}%`;
+    span.style.setProperty('--ocr-font-height', `${fontHeightPt}px`);
+
+    const sameLine = next !== undefined && isSameOcrLine(word.bbox, next.bbox);
+    span.textContent = sameLine ? `${word.text} ` : word.text;
+    fragment.append(span);
+
+    if (next !== undefined && !sameLine) {
+      fragment.append(doc.createElement('br'));
+    }
+  }
+
+  container.replaceChildren(fragment);
+  return validWords.length;
 }
 
 function releaseCanvas(canvas: Element | null) {
@@ -55,6 +151,8 @@ function PdfPageInner({
   onPageSize,
   onPageDrawn,
   onTextReady,
+  loadOcrPage,
+  onOcrReady,
   renderOverlay,
 }: PdfPageProps) {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -131,6 +229,8 @@ function PdfPageInner({
   }, [pdfDoc, pageNumber, draw]);
 
   // The text layer. Its size follows --pdf-scale in CSS, so a zoom does not build it again.
+  // Never overrides native pdf.js text: lazy Darkline OCR runs only when getTextContent()
+  // confirms zero non-whitespace embedded text on this page.
   useEffect(() => {
     const container = textLayerRef.current;
     if (!draw || !container) return undefined;
@@ -138,20 +238,51 @@ function PdfPageInner({
     let cancelled = false;
     let textLayer: TextLayer | null = null;
 
-    const buildText = async () => {
-      const page = await pdfDoc.getPage(pageNumber);
-      if (cancelled) return;
-      textLayer = new TextLayer({
-        textContentSource: page.streamTextContent(),
-        container,
-        viewport: page.getViewport({ scale: 1 }),
-      });
-      await textLayer.render();
-      if (cancelled) return;
+    const finalizeTextLayer = () => {
       const endOfContent = document.createElement('div');
       endOfContent.className = 'endOfContent';
       container.append(endOfContent);
       onTextReady?.(pageNumber, container);
+    };
+
+    const buildText = async () => {
+      const page = await pdfDoc.getPage(pageNumber);
+      if (cancelled) return;
+      const viewport = page.getViewport({ scale: 1 });
+      const textContent = await page.getTextContent();
+      if (cancelled) return;
+
+      if (hasEmbeddedText(textContent.items)) {
+        textLayer = new TextLayer({
+          textContentSource: textContent,
+          container,
+          viewport,
+        });
+        await textLayer.render();
+        if (cancelled) return;
+        finalizeTextLayer();
+        return;
+      }
+
+      if (loadOcrPage) {
+        let ocr: DarklineOcrPageResult | null = null;
+        try {
+          ocr = await loadOcrPage(pageNumber);
+        } catch {
+          // Darkline OCR is strictly optional; fall back silently.
+        }
+        if (cancelled) return;
+        if (ocr && ocr.available && ocr.words.length > 0) {
+          const wordCount = populateOcrTextLayer(container, ocr, viewport.width, viewport.height);
+          if (wordCount > 0) {
+            container.dataset.ocrLayer = 'true';
+            onOcrReady?.(pageNumber);
+          }
+        }
+      }
+
+      if (cancelled) return;
+      finalizeTextLayer();
     };
 
     buildText().catch((error) => {
@@ -163,9 +294,10 @@ function PdfPageInner({
     return () => {
       cancelled = true;
       textLayer?.cancel();
+      delete container.dataset.ocrLayer;
       container.replaceChildren();
     };
-  }, [pdfDoc, pageNumber, draw, onTextReady]);
+  }, [pdfDoc, pageNumber, draw, onTextReady, loadOcrPage, onOcrReady]);
 
   return (
     <div

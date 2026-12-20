@@ -7,7 +7,13 @@ import {
   type OpenDialogOptions,
 } from 'electron';
 import path from 'node:path';
-import type { Arrangement, JobState, PersonJobState } from '@patbeam/craft';
+import {
+  isSafeRelativePath,
+  normalizeRelativePath,
+  type Arrangement,
+  type JobState,
+  type PersonJobState,
+} from '@patbeam/craft';
 import { DEFAULT_JOB_TITLE, MatterStore, isMatterFolder, readMatterFile } from './matterStore';
 import { AnnotationStore, computeMatterFileSha256 } from './annotationStore';
 import { PersonStore } from './personStore';
@@ -40,6 +46,11 @@ import {
   verifyMatterFilingPdfs,
 } from './filingPair';
 import { keepMatterView, listKeptViewNames } from './viewKeep';
+import {
+  DarklineConfinementError,
+  type DarklineOcrPageResult,
+} from '../workbench/tools/darkline';
+import { DarklineOcrCache } from '../workbench/tools/darklineOcrCache';
 import { acquireMatterHistory, type MatterHistoryHandle } from '../history/historySession';
 import { HistoryError, PAGE_SNAPSHOT_KINDS } from '../history/historyEngine';
 import type {
@@ -118,6 +129,43 @@ async function plainHistoryErrors<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
+function parseDarklineOcrRequest(input: unknown): { relativePath: string; pageNumber: number } {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new DarklineConfinementError('INVALID_ARGUMENT', 'OCR request payload must be an object.');
+  }
+  const record = input as { relativePath?: unknown; pageNumber?: unknown };
+  if (typeof record.relativePath !== 'string' || !record.relativePath.trim()) {
+    throw new DarklineConfinementError('PATH_OUTSIDE_MATTER', 'PDF relative path is required.');
+  }
+  if (!isSafeRelativePath(record.relativePath)) {
+    throw new DarklineConfinementError(
+      'PATH_OUTSIDE_MATTER',
+      `Invalid relative PDF path: ${record.relativePath}`
+    );
+  }
+  const normalized = normalizeRelativePath(record.relativePath);
+  if (normalized.split('/')[0].toLowerCase() === '.patbeam') {
+    throw new DarklineConfinementError(
+      'PATH_OUTSIDE_MATTER',
+      'Internal matter metadata cannot be accessed for OCR.'
+    );
+  }
+  if (path.extname(normalized).toLowerCase() !== '.pdf') {
+    throw new DarklineConfinementError('INVALID_ARGUMENT', 'OCR target must be a PDF file.');
+  }
+  if (
+    typeof record.pageNumber !== 'number' ||
+    !Number.isInteger(record.pageNumber) ||
+    record.pageNumber < 1
+  ) {
+    throw new DarklineConfinementError(
+      'INVALID_ARGUMENT',
+      'OCR pageNumber must be a positive integer.'
+    );
+  }
+  return { relativePath: normalized, pageNumber: record.pageNumber };
+}
+
 export function registerMatterIpcHandlers(): void {
   if (registered) {
     return;
@@ -125,6 +173,7 @@ export function registerMatterIpcHandlers(): void {
   registered = true;
 
   const personStore = new PersonStore(app.getPath('userData'));
+  const darklineOcrCache = new DarklineOcrCache();
   const watchersBySender = new Map<number, ActiveWatcher>();
 
   const stopWatcherForSender = (senderId: number): void => {
@@ -781,4 +830,13 @@ export function registerMatterIpcHandlers(): void {
   ipcMain.handle('views:list-kept', async (): Promise<string[]> => {
     return listKeptViewNames();
   });
+
+  ipcMain.handle(
+    'darkline:ocr-page',
+    async (event, input: unknown): Promise<DarklineOcrPageResult> => {
+      const watcher = requireOpenReview(event);
+      const { relativePath, pageNumber } = parseDarklineOcrRequest(input);
+      return darklineOcrCache.ocrPage(watcher.folderPath, relativePath, pageNumber);
+    }
+  );
 }

@@ -447,6 +447,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const flashSeqRef = useRef(0);
   const composerAttachmentSeqRef = useRef(0);
   const pdfOverlayApisRef = useRef(new Map<string, PdfAnnotationOverlayApi>());
+  const darklineOcrUnavailableRef = useRef(false);
 
   const activeChatId = workbench.activeJobState.activeChatId;
 
@@ -670,6 +671,20 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               matterApi.acceptDocxChanges(relativePath, revisionIds),
             rejectDocxChanges: (relativePath: string, revisionIds: string[]) =>
               matterApi.rejectDocxChanges(relativePath, revisionIds),
+            ...(typeof matterApi.ocrPdfPage === 'function'
+              ? {
+                  ocrPdfPage: async (relativePath: string, pageNumber: number) => {
+                    if (darklineOcrUnavailableRef.current) {
+                      return { available: false, fallbackReason: 'not-installed' } as const;
+                    }
+                    const result = await matterApi.ocrPdfPage(relativePath, pageNumber);
+                    if (!result.available && result.fallbackReason === 'not-installed') {
+                      darklineOcrUnavailableRef.current = true;
+                    }
+                    return result;
+                  },
+                }
+              : {}),
           }
         : {}),
       loadText: async (relativePath) => {

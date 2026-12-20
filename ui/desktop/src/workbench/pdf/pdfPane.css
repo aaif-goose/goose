@@ -99,6 +99,15 @@
   transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
 }
 
+/* Lazy Darkline OCR word boxes on scanned pages: transparent, selectable, scaled by --pdf-scale. */
+.pb-pdf-page .textLayer > span.pb-ocr-word {
+  z-index: 1;
+  font-size: calc(var(--pdf-scale) * var(--ocr-font-height, 10px));
+  line-height: 1;
+  overflow: hidden;
+  transform: none;
+}
+
 .pb-pdf-page .textLayer .markedContent {
   display: contents;
 }

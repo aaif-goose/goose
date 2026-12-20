@@ -494,6 +494,8 @@ const electronAPI: ElectronAPI = {
     verifyFilingPdfs: (input) => ipcRenderer.invoke('filing:verify-pdfs', input),
     keepView: (name) => ipcRenderer.invoke('views:keep', name),
     listKeptViews: () => ipcRenderer.invoke('views:list-kept'),
+    ocrPdfPage: (relativePath, pageNumber) =>
+      ipcRenderer.invoke('darkline:ocr-page', { relativePath, pageNumber }),
   },
 };
 

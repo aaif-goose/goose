@@ -9,9 +9,17 @@ export {
   diffPdfsWithDarkline,
   ocrPdfPageWithDarkline,
   resolveDarklineBinary,
+  resolveDarklineMatterTarget,
 } from './darkline';
 
+export {
+  DEFAULT_OCR_CACHE_MAX_ENTRIES,
+  DEFAULT_OCR_MAX_CONCURRENCY,
+  DarklineOcrCache,
+} from './darklineOcrCache';
+
 export type {
+  ConfinedDarklineTarget,
   DarklineDetectionResult,
   DarklineDiffChange,
   DarklineDiffChangeKind,
@@ -33,3 +41,5 @@ export type {
   DarklinePageSize,
   DarklineSchemaName,
 } from './darkline';
+
+export type { DarklineOcrCacheOptions, DarklineOcrRunner } from './darklineOcrCache';
