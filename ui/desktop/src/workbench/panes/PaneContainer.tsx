@@ -12,7 +12,9 @@ import {
 } from 'react';
 import { FileText } from 'lucide-react';
 import { cn } from '../../utils';
+import type { DocxRedline, DocxReviewOutcome } from '../../matter/types';
 import { DocxPane, type DocxHtml } from '../docx/DocxPane';
+import { ReviewPane } from '../docx/ReviewPane';
 import { PdfPane } from '../pdf/PdfPane';
 import type { PdfPageOverlayContext } from '../pdf/PdfPage';
 import { ImagePane } from './kinds/ImagePane';
@@ -45,8 +47,16 @@ export interface PaneFileAccess {
   pdfUrl?: (path: string) => string | undefined;
   /** The bytes of a file from IPC, as they are (a `Uint8Array`, no base64). */
   loadBytes?: (path: string) => Promise<Uint8Array>;
-  /** The HTML that mammoth makes from a .docx (IPC `read-workspace-document`). */
+  /**
+   * The HTML that mammoth makes from a .docx (IPC `read-workspace-document`): the read-only
+   * preview. It shows only when `loadDocxRedline` is absent.
+   */
   loadDocxHtml: (path: string) => Promise<DocxHtml>;
+  /** The tracked changes of a .docx (IPC `docx:read-redline`). With it, the review pane shows. */
+  loadDocxRedline?: (path: string) => Promise<DocxRedline>;
+  /** Accept and Reject of tracked changes, by their ids. Without them, the review only shows. */
+  acceptDocxChanges?: (path: string, revisionIds: string[]) => Promise<DocxReviewOutcome>;
+  rejectDocxChanges?: (path: string, revisionIds: string[]) => Promise<DocxReviewOutcome>;
   loadText: (path: string) => Promise<string>;
   /** A URL of an image: a file URL or a data URL. */
   loadImageSrc: (path: string) => Promise<string>;
@@ -212,7 +222,7 @@ function PdfTabBody({
   );
 }
 
-function DocxTabBody({ tab, path, files, revisionKey }: TabBodyProps & { path: string }) {
+function DocxPreviewTabBody({ tab, path, files, revisionKey }: TabBodyProps & { path: string }) {
   const loadHtml = useCallback(() => files.loadDocxHtml(path), [files, path]);
   const openInWord = files.openInWord;
   const handleOpenInWord = useMemo(
@@ -226,6 +236,48 @@ function DocxTabBody({ tab, path, files, revisionKey }: TabBodyProps & { path: s
       revisionKey={revisionKey}
       onOpenInWord={handleOpenInWord}
     />
+  );
+}
+
+function DocxReviewTabBody({
+  tab,
+  path,
+  files,
+  revisionKey,
+  loadDocxRedline,
+}: TabBodyProps & { path: string; loadDocxRedline: (path: string) => Promise<DocxRedline> }) {
+  const loadRedline = useCallback(() => loadDocxRedline(path), [loadDocxRedline, path]);
+  const { acceptDocxChanges, rejectDocxChanges, openInWord } = files;
+  const handleAccept = useMemo(
+    () => (acceptDocxChanges ? (ids: string[]) => acceptDocxChanges(path, ids) : undefined),
+    [acceptDocxChanges, path]
+  );
+  const handleReject = useMemo(
+    () => (rejectDocxChanges ? (ids: string[]) => rejectDocxChanges(path, ids) : undefined),
+    [rejectDocxChanges, path]
+  );
+  const handleOpenInWord = useMemo(
+    () => (openInWord ? () => openInWord(path) : undefined),
+    [openInWord, path]
+  );
+  return (
+    <ReviewPane
+      title={tab.title}
+      loadRedline={loadRedline}
+      revisionKey={revisionKey}
+      onAccept={handleAccept}
+      onReject={handleReject}
+      onOpenInWord={handleOpenInWord}
+    />
+  );
+}
+
+function DocxTabBody(props: TabBodyProps & { path: string }) {
+  const { loadDocxRedline } = props.files;
+  return loadDocxRedline ? (
+    <DocxReviewTabBody {...props} loadDocxRedline={loadDocxRedline} />
+  ) : (
+    <DocxPreviewTabBody {...props} />
   );
 }
 

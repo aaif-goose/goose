@@ -6,6 +6,7 @@ import type {
   PersonJobState,
   RecentMatterEntry,
   RecentMattersFile,
+  RedlineModel,
 } from '@patbeam/craft';
 import type {
   HistoryChangedEvent,
@@ -174,6 +175,24 @@ export interface MatterImportResult {
   canceled?: boolean;
 }
 
+/** A Word file as the review pane shows it, with its tracked changes that wait for the person. */
+export interface DocxRedline {
+  model: RedlineModel;
+  /** The changes that wait. A replacement (a deletion with its insertion) is one change. */
+  pendingCount: number;
+  /** The same changes by the name of their author. */
+  authorCounts: Record<string, number>;
+}
+
+export interface DocxReviewOptions {
+  /** False keeps the reason that the author of a change attached to it. Default: it goes too. */
+  removeAttachedComments?: boolean;
+}
+
+/** `message` is a plain sentence for the attorney, for example that Word has the file open. */
+export type DocxReviewOutcome =
+  { ok: true; resolvedCount: number; redline: DocxRedline } | { ok: false; message: string };
+
 export interface MatterElectronAPI {
   checkFolder: (folderPath: string) => Promise<MatterFolderCheckResult>;
   initMatter: (folderPath: string, options?: InitMatterPayload) => Promise<OpenedMatterPayload>;
@@ -262,6 +281,21 @@ export interface MatterElectronAPI {
   getHistoryStats: () => Promise<HistoryStats>;
   takeHistorySnapshot: (input: HistorySnapshotRequest) => Promise<HistorySnapshotResult>;
   onHistoryChanged: (callback: (event: HistoryChangedEvent) => void) => () => void;
+  /**
+   * The review of a Word file of the matter that this window has open. No call takes a folder.
+   * Accept and Reject are acts of the person: each one keeps a version in the history.
+   */
+  readDocxRedline: (relativePath: string) => Promise<DocxRedline>;
+  acceptDocxChanges: (
+    relativePath: string,
+    revisionIds: string[] | 'all',
+    options?: DocxReviewOptions
+  ) => Promise<DocxReviewOutcome>;
+  rejectDocxChanges: (
+    relativePath: string,
+    revisionIds: string[] | 'all',
+    options?: DocxReviewOptions
+  ) => Promise<DocxReviewOutcome>;
 }
 
 /** A version that the page asks for (for example after a tool of the agent wrote a file). */

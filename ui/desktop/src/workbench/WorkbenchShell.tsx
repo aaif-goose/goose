@@ -117,6 +117,7 @@ interface HistoryTarget {
 function historyCompareKindOf(tab: PaneTab): HistoryCompareKind | null {
   if (tab.kind === 'pdf') return 'pdf';
   if (tab.kind === 'markdown') return 'text';
+  if (tab.kind === 'docx') return 'docx';
   return null;
 }
 
@@ -586,6 +587,16 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         }
         return matterApi.readDocxHtml(folderPath, relativePath);
       },
+      // The review calls name no folder: the main process uses the matter that this window has open.
+      ...(folderPath && matterApi
+        ? {
+            loadDocxRedline: (relativePath: string) => matterApi.readDocxRedline(relativePath),
+            acceptDocxChanges: (relativePath: string, revisionIds: string[]) =>
+              matterApi.acceptDocxChanges(relativePath, revisionIds),
+            rejectDocxChanges: (relativePath: string, revisionIds: string[]) =>
+              matterApi.rejectDocxChanges(relativePath, revisionIds),
+          }
+        : {}),
       loadText: async (relativePath) => {
         if (!folderPath || !matterApi) {
           throw new Error('Matter file access is unavailable');

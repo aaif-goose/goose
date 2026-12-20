@@ -1,4 +1,4 @@
-/* The read-only sheet of a .docx: calm type for claims and descriptions, from the v3 mockup. */
+/* The sheet of a .docx: calm type for claims and descriptions, from the v3 mockup. */
 .pb-docx-sheet {
   font-size: 14px;
   line-height: 22px;
@@ -130,4 +130,33 @@
 
 .pb-docx-sheet ::selection {
   background: color-mix(in srgb, Highlight 35%, transparent);
+}
+
+/* The review pane: a numbered paragraph keeps the number that Word shows, in a hanging column. */
+.pb-docx-sheet .pb-review-list {
+  display: grid;
+  grid-template-columns: minmax(20px, max-content) minmax(0, 1fr);
+  column-gap: 8px;
+  tab-size: 4;
+}
+
+.pb-docx-sheet .pb-review-list-label {
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* A comment on the paragraph above it: the reason of a change, or a note of the attorney. */
+.pb-docx-sheet .pb-review-note {
+  margin: -6px 0 12px;
+  padding-left: 10px;
+  border-left: 2px solid var(--color-border-primary);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+}
+
+.pb-docx-sheet td > .pb-review-note:last-child {
+  margin-bottom: 0;
 }

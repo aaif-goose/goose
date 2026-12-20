@@ -21,10 +21,11 @@
   "dependencies": {
     "@flowleap/connectors": "file:../../../firm-os/flowleap-connectors",
     "@modelcontextprotocol/sdk": "^1.27.1",
+    "@patbeam/craft": "file:../patbeam-craft",
     "docx": "^9.5.1",
     "mammoth": "^1.11.0",
     "pdf-parse": "^2.4.5",
-    "pdfjs-dist": "^5.4.296",
+    "pdfjs-dist": "5.4.296",
     "zod": "^4.1.12"
   },
   "devDependencies": {

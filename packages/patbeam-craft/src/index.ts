@@ -78,3 +78,52 @@ export type {
   HistoryTrackDecision,
 } from './history/ignore.js';
 
+export { DocxFormatError } from './ooxml/errors.js';
+
+export { readZip, writeZip, readZipEntry, zipEntryData } from './ooxml/zip.js';
+
+export type { ZipArchive, ZipEntry } from './ooxml/zip.js';
+
+export { readDocxParagraphs, hashDocxText } from './ooxml/paragraphs.js';
+
+export type {
+  DocxParagraph,
+  DocxInlineRun,
+  DocxTrackedChange,
+  DocxComment,
+  UnsupportedReason,
+} from './ooxml/paragraphs.js';
+
+export { proposeDocxChanges } from './ooxml/propose.js';
+
+export type {
+  DocxChangeOperation,
+  ProposedParagraphChange,
+  DocxRefusalCode,
+  DocxChangeRefusal,
+  StagedDocxChange,
+  ProposeDocxChangesResult,
+} from './ooxml/propose.js';
+
+export {
+  acceptDocxChanges,
+  rejectDocxChanges,
+  pendingChangesByAuthor,
+  buildRedlineModel,
+} from './ooxml/review.js';
+
+export type {
+  PendingDocxChange,
+  DocxReviewRefusalCode,
+  DocxReviewRefusal,
+  ReviewDocxChangesResult,
+  ReviewDocxChangesOptions,
+  RedlineList,
+  RedlineBlock,
+  RedlineTableRow,
+  RedlineTableCell,
+  RedlineChange,
+  RedlineModel,
+} from './ooxml/review.js';
+
+

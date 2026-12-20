@@ -1,3 +1,4 @@
+import { describeDocxSaveOnDisk } from './docxStagedChanges';
 import { HistoryEngine } from './historyEngine';
 import { HistoryWatcher } from './historyWatcher';
 
@@ -35,6 +36,7 @@ export function acquireMatterHistory(input: {
     const watcher = new HistoryWatcher({
       folderPath: engine.matterFolder,
       engine,
+      describeDocxSave: (relativePath) => describeDocxSaveOnDisk(engine, relativePath),
       onError: input.onError,
     });
     const ready = (async () => {

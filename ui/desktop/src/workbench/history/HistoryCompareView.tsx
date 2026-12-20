@@ -5,10 +5,11 @@ import { cn } from '../../utils';
 import { openPdf, type PDFDocumentProxy } from '../pdf/pdfDocument';
 import { linesFromTextItems, type TextItemLike } from '../pdf/pdfUtils';
 import { smallIconButtonClass } from '../panes/paneStyles';
+import { compareDocx } from './docxCompare';
 import { formatHistoryTime, plainErrorMessage } from './historyFormat';
 import { countChangedWords, diffWords, type WordDiffPart } from './wordDiff';
 
-export type HistoryCompareKind = 'pdf' | 'text';
+export type HistoryCompareKind = 'pdf' | 'text' | 'docx';
 
 export interface HistoryCompareViewProps {
   documentLabel: string;
@@ -21,10 +22,48 @@ export interface HistoryCompareViewProps {
 }
 
 interface ComparedSection {
-  /** The page number of a PDF, or null for a text file. */
-  page: number | null;
+  key: string;
+  /** A small head above the text, for example "Page 3". */
+  label: string | null;
   parts: WordDiffPart[];
-  changed: boolean;
+  /** Set for a stretch with no change: this one line shows in place of its text. */
+  unchanged: string | null;
+}
+
+interface Comparison {
+  sections: ComparedSection[];
+  /** How to read the compare, when it needs a word. */
+  note: string | null;
+}
+
+const DOCX_PARAGRAPH_LABELS = {
+  changed: null,
+  added: 'Added paragraph',
+  removed: 'Removed paragraph',
+};
+
+function compareDocxSections(before: Uint8Array, after: Uint8Array): Comparison {
+  const { paragraphs, hasTrackedChanges } = compareDocx(before, after);
+  return {
+    sections: paragraphs.map((paragraph, index) =>
+      paragraph.kind === 'same'
+        ? {
+            key: `paragraph-${index}`,
+            label: null,
+            parts: [],
+            unchanged: `${paragraph.count} ${paragraph.count === 1 ? 'paragraph' : 'paragraphs'} · no change`,
+          }
+        : {
+            key: `paragraph-${index}`,
+            label: DOCX_PARAGRAPH_LABELS[paragraph.kind],
+            parts: paragraph.parts,
+            unchanged: null,
+          }
+    ),
+    note: hasTrackedChanges
+      ? 'Tracked changes count as accepted, as in the compare of Word.'
+      : null,
+  };
 }
 
 async function pdfPageTexts(bytes: Uint8Array): Promise<string[]> {
@@ -51,19 +90,22 @@ async function compare(
   kind: HistoryCompareKind,
   before: Uint8Array,
   after: Uint8Array
-): Promise<ComparedSection[]> {
+): Promise<Comparison> {
+  if (kind === 'docx') return compareDocxSections(before, after);
   if (kind === 'text') {
     const decoder = new TextDecoder('utf-8');
     const parts = diffWords(decoder.decode(before), decoder.decode(after));
-    return [{ page: null, parts, changed: parts.some((part) => part.kind !== 'same') }];
+    return { sections: [{ key: 'text', label: null, parts, unchanged: null }], note: null };
   }
   const [beforePages, afterPages] = await Promise.all([pdfPageTexts(before), pdfPageTexts(after)]);
   const sections: ComparedSection[] = [];
   for (let index = 0; index < Math.max(beforePages.length, afterPages.length); index++) {
     const parts = diffWords(beforePages[index] ?? '', afterPages[index] ?? '');
-    sections.push({ page: index + 1, parts, changed: parts.some((part) => part.kind !== 'same') });
+    const label = `Page ${index + 1}`;
+    const changed = parts.some((part) => part.kind !== 'same');
+    sections.push({ key: label, label, parts, unchanged: changed ? null : `${label} · no change` });
   }
-  return sections;
+  return { sections, note: null };
 }
 
 function DiffText({ parts }: { parts: readonly WordDiffPart[] }) {
@@ -98,7 +140,8 @@ function wordsLabel(count: number): string {
 
 /**
  * The text of an earlier version compared with the file as it is now: added words are marked,
- * removed words are struck through. A PDF compares page by page.
+ * removed words are struck through. A PDF compares page by page, a Word file paragraph by
+ * paragraph.
  */
 export function HistoryCompareView({
   documentLabel,
@@ -109,18 +152,19 @@ export function HistoryCompareView({
   onClose,
   className,
 }: HistoryCompareViewProps) {
-  const [sections, setSections] = useState<ComparedSection[] | null>(null);
+  const [comparison, setComparison] = useState<Comparison | null>(null);
+  const sections = comparison?.sections ?? null;
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let current = true;
-    setSections(null);
+    setComparison(null);
     setError(null);
     void (async () => {
       try {
         const [before, after] = await Promise.all([loadVersion(), loadCurrent()]);
         const result = await compare(kind, before, after);
-        if (current) setSections(result);
+        if (current) setComparison(result);
       } catch (reason) {
         if (current) setError(plainErrorMessage(reason));
       }
@@ -190,6 +234,9 @@ export function HistoryCompareView({
           )}
         </div>
       )}
+      {comparison?.note && (
+        <p className="flex-none px-4 pt-1 text-xs text-text-tertiary">{comparison.note}</p>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
         {error ? (
@@ -201,16 +248,14 @@ export function HistoryCompareView({
         ) : (
           <div className="mx-auto flex max-w-[72ch] flex-col gap-4">
             {sections.map((section) =>
-              section.page !== null && !section.changed ? (
-                <p key={section.page} className="text-xs text-text-tertiary">
-                  Page {section.page} · no change
+              section.unchanged !== null ? (
+                <p key={section.key} className="text-xs text-text-tertiary">
+                  {section.unchanged}
                 </p>
               ) : (
-                <div key={section.page ?? 'text'}>
-                  {section.page !== null && (
-                    <h3 className="mb-1 text-xs font-medium text-text-primary">
-                      Page {section.page}
-                    </h3>
+                <div key={section.key}>
+                  {section.label !== null && (
+                    <h3 className="mb-1 text-xs font-medium text-text-primary">{section.label}</h3>
                   )}
                   <DiffText parts={section.parts} />
                 </div>

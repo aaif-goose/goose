@@ -483,6 +483,11 @@ const electronAPI: ElectronAPI = {
         ipcRenderer.removeListener('history:changed', listener);
       };
     },
+    readDocxRedline: (relativePath) => ipcRenderer.invoke('docx:read-redline', relativePath),
+    acceptDocxChanges: (relativePath, revisionIds, options) =>
+      ipcRenderer.invoke('docx:accept-changes', relativePath, revisionIds, options),
+    rejectDocxChanges: (relativePath, revisionIds, options) =>
+      ipcRenderer.invoke('docx:reject-changes', relativePath, revisionIds, options),
   },
 };
 

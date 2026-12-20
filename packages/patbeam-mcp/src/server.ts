@@ -12,7 +12,7 @@ export const PATBEAM_MCP_NAME = 'patbeam-mcp';
 export const PATBEAM_MCP_VERSION = '0.1.0';
 
 export const PATBEAM_MCP_INSTRUCTIONS =
-  'PatBeam local zero-login patent tools: direct-to-office EPO OPS, USPTO ODP, optional DPMAconnectPlus, keyless OpenAlex NPL and arXiv/Semantic Scholar, patent figures, examiner baseline, local Word (.docx) / PDF reading and generation, verified PDF passage citation links (find_passage), and workbench annotation reading (read_annotation). Call patent_office_status if unsure which free office API keys are set.';
+  'PatBeam local zero-login patent tools: direct-to-office EPO OPS, USPTO ODP, optional DPMAconnectPlus, keyless OpenAlex NPL and arXiv/Semantic Scholar, patent figures, examiner baseline, local Word (.docx) / PDF reading and new-file generation (never overwrite an existing .docx — use propose_docx_changes to stage native Word tracked changes), verified PDF passage citation links (find_passage), and workbench annotation reading (read_annotation). Call patent_office_status if unsure which free office API keys are set.';
 
 export interface PatBeamMcpInstance {
   readonly server: Server;
@@ -96,3 +96,17 @@ export {
   type ReadAnnotationResult,
   type AnnotationFile,
 } from './pdf-passages.js';
+export {
+  WORD_LOCK_ERROR_MESSAGE,
+  DocxStageError,
+  wordLockCandidates,
+  findWordLockFile,
+  writeFileAtomically,
+  summarizeDocxParagraphs,
+  proposeDocxChangesInMatter,
+  type DocxStageErrorCode,
+  type DocxParagraphSummary,
+  type SummarizedDocxParagraphs,
+  type ProposeDocxChangesInMatterInput,
+  type ProposeDocxChangesInMatterResult,
+} from './docx-staged.js';

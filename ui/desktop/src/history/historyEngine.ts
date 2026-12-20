@@ -220,6 +220,27 @@ export class HistoryEngine {
     }
   }
 
+  /** The bytes of `relativePath` in the newest version, or null when no version holds the file. */
+  readLatestKeptFile(relativePath: string): Promise<Uint8Array | null> {
+    const normalized = this.requireDocumentPath(relativePath);
+    return this.exclusive(async () => {
+      const head = await this.readHead();
+      if (!head) return null;
+      const oid = await this.blobOidAt(await this.readCommitTree(head), normalized);
+      if (!oid) return null;
+      const { blob } = await git.readBlob({ fs, gitdir: this.gitdir, oid });
+      return blob;
+    });
+  }
+
+  /** The bytes of `relativePath` as it is in the matter folder now, or null when it is not there. */
+  async readCurrentFile(relativePath: string): Promise<Uint8Array | null> {
+    const located = await this.locateExistingFile(this.requireDocumentPath(relativePath));
+    if (!located) return null;
+    const buffer = await fsp.readFile(located.realPath);
+    return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  }
+
   /**
    * Puts an old version back as a new version. First the file as it is now is kept ("Before
    * restore"), then the old bytes are written atomically and kept ("Restored the version of …").

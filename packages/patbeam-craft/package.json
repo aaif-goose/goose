@@ -21,6 +21,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "fflate": "^0.8.4",
     "zod": "^4.1.12"
   },
   "devDependencies": {

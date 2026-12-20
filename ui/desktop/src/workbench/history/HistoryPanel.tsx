@@ -17,7 +17,7 @@ export interface HistoryPanelProps {
   /** The name in the head. Default: the file name. */
   documentLabel?: string;
   api: HistoryApi;
-  /** False for a file that PatBeam cannot compare yet (Word, images): no "Compare with now". */
+  /** False for a file that PatBeam cannot compare (an image): no "Compare with now". */
   canCompare: boolean;
   onCompare: (version: HistoryVersion) => void;
   onRestored?: (label: string) => void;
