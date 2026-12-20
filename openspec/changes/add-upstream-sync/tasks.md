@@ -30,7 +30,7 @@ Scope: touch only `scripts/platform/upstream-sync.sh`, `scripts/platform/tests/u
 
 - [x] 5.1 Self-check against every scenario of `specs/upstream-sync/spec.md`; `git diff --stat platform` shows only the files in Scope.
 - [x] 5.2 Dry run against the real repo: `scripts/platform/upstream-sync.sh --check` prints the real drift (≈41 behind) and exits 10; no branch created.
-- [ ] 5.3 Evaluator (different model) checks the spec scenarios against the code and tests; result in `evaluation.md`.
+- [x] 5.3 Evaluator (different model) checks the spec scenarios against the code and tests; result in `evaluation.md`.
 
 ## Workflow follow-up
 
