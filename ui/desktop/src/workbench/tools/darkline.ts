@@ -1,16 +1,18 @@
 import { execFile, type ExecFileException } from 'node:child_process';
+import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 /**
- * Schema contracts tested against Darkline (`anomalyco/darkline`, release 1.1.1+).
+ * Schema contracts tested against Darkline (`anomalyco/darkline`, release 1.2.0+).
  * If the installed binary returns any other schema name or version, PatBeam
  * falls back cleanly to its in-app checks rather than guessing at unknown fields.
  */
 export const DARKLINE_SCHEMAS = {
   info: 'reader.info/1',
   fonts: 'reader.fonts/1',
-  diff: 'reader.diff/1',
+  diff: 'reader.diff/2',
   ocr: 'reader.ocr/1',
 } as const;
 
@@ -102,12 +104,39 @@ export interface DarklineFilingPairCheckData {
 
 export type DarklineFilingPairCheckResult = DarklineFilingPairCheckData | DarklineFallbackResult;
 
+export type DarklineDiffChangeKind = 'insert' | 'delete' | 'change' | 'move';
+export type DarklineDiffChangeTarget = 'text' | 'page' | 'graphics' | 'form' | 'annotation' | string;
+
+export interface DarklineDiffChange {
+  kind: DarklineDiffChangeKind;
+  on: DarklineDiffChangeTarget;
+  page: number;
+  beforePage?: number;
+  afterPage?: number;
+  beforeText?: string;
+  afterText?: string;
+}
+
+export interface DarklineDiffSummary {
+  inserts: number;
+  deletes: number;
+  changes: number;
+  moves: number;
+  text: number;
+  pages: number;
+  graphics: number;
+  forms: number;
+  annotations: number;
+}
+
 export interface DarklineDiffPage {
   page: number;
   changed: boolean;
   addedWords: number;
   removedWords: number;
   movedBlocks: number;
+  graphicsChanged: boolean;
+  changes: DarklineDiffChange[];
   summary?: string;
 }
 
@@ -115,10 +144,16 @@ export interface DarklineDiffData {
   available: true;
   schema: typeof DARKLINE_SCHEMAS.diff;
   identical: boolean;
+  pageCountBefore: number;
+  pageCountAfter: number;
   pagesCompared: number;
   pagesChanged: number;
   addedWords: number;
   removedWords: number;
+  movedBlocks: number;
+  graphicsChangedPages: number[];
+  summary: DarklineDiffSummary;
+  changes: DarklineDiffChange[];
   pages: DarklineDiffPage[];
 }
 
@@ -126,7 +161,7 @@ export type DarklineDiffResult = DarklineDiffData | DarklineFallbackResult;
 
 export interface DarklineOcrWord {
   text: string;
-  /** Bounding box `[x0, y0, x1, y1]` in page coordinates. */
+  /** Bounding box `[x0, y0, x1, y1]` in top-left page points. */
   bbox: [number, number, number, number];
   confidence?: number;
 }
@@ -135,6 +170,12 @@ export interface DarklineOcrPageData {
   available: true;
   schema: typeof DARKLINE_SCHEMAS.ocr;
   page: number;
+  /** Page width in PDF points, matching the coordinate space of `words[].bbox`. */
+  width?: number;
+  /** Page height in PDF points, matching the coordinate space of `words[].bbox`. */
+  height?: number;
+  /** OCR engine reported by Darkline (e.g. `vision:VNRecognizeTextRequest-r3`). */
+  engine?: string;
   text: string;
   words: DarklineOcrWord[];
 }
@@ -161,7 +202,12 @@ export class DarklineConfinementError extends Error {
 
 function isWithinRoot(rootReal: string, candidateReal: string): boolean {
   const rel = path.relative(rootReal, candidateReal);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  return (
+    rel !== '' &&
+    rel !== '..' &&
+    !rel.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(rel)
+  );
 }
 
 /**
@@ -300,19 +346,108 @@ function assertSafeDarklineArgv(args: readonly string[]): void {
   }
 }
 
+async function isExecutableFile(candidatePath: string): Promise<boolean> {
+  try {
+    const stat = await fs.stat(candidatePath);
+    if (!stat.isFile()) return false;
+    await fs.access(candidatePath, process.platform === 'win32' ? fsConstants.F_OK : fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves the `darkline` executable path.
+ *
+ * Order:
+ * 1. Explicit `options.binaryPath` (used as-is without fallback so tests remain deterministic).
+ * 2. Entries in `PATH` (`options.env?.PATH ?? process.env.PATH`).
+ * 3. Standard user-level install paths (`~/.local/bin/darkline`, Homebrew, `/usr/local/bin/darkline`),
+ *    because macOS GUI Electron apps often launch with a minimal `PATH` that omits `~/.local/bin`.
+ */
+export async function resolveDarklineBinary(options: DarklineOptions = {}): Promise<string> {
+  const explicit = options.binaryPath?.trim();
+  if (explicit) {
+    return explicit;
+  }
+
+  const env = options.env ?? process.env;
+  const binName = process.platform === 'win32' ? 'darkline.exe' : 'darkline';
+  const pathEnv = env.PATH ?? env.Path ?? '';
+  const pathDirs = pathEnv
+    .split(path.delimiter)
+    .map((dir) => dir.trim())
+    .filter(Boolean);
+
+  const homeDir = env.HOME || env.USERPROFILE || os.homedir();
+  const standardDirs =
+    process.platform === 'win32'
+      ? [
+          ...(homeDir ? [path.join(homeDir, '.local', 'bin')] : []),
+          ...(env.LOCALAPPDATA ? [path.join(env.LOCALAPPDATA, 'Programs', 'darkline')] : []),
+        ]
+      : [
+          ...(homeDir ? [path.join(homeDir, '.local', 'bin')] : []),
+          '/opt/homebrew/bin',
+          '/usr/local/bin',
+        ];
+
+  const seen = new Set<string>();
+  for (const dir of [...pathDirs, ...standardDirs]) {
+    if (!dir || seen.has(dir)) continue;
+    seen.add(dir);
+    const candidate = path.join(dir, binName);
+    if (await isExecutableFile(candidate)) {
+      return candidate;
+    }
+  }
+
+  return binName;
+}
+
 type RawExecResult =
-  | { ok: true; stdout: string; stderr: string }
+  | { ok: true; binaryPath: string; stdout: string; stderr: string; exitCode: number }
   | { ok: false; fallback: DarklineFallbackResult };
 
-function runDarklineProcess(
+function extractDarklineErrorMessage(stdout: string, stderr: string, fallback: string): string {
+  const trimmedStderr = stderr.trim();
+  if (trimmedStderr) {
+    return trimmedStderr;
+  }
+  const trimmedStdout = stdout.trim();
+  if (trimmedStdout) {
+    try {
+      const parsed = JSON.parse(trimmedStdout) as Record<string, unknown>;
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        parsed.schema === 'reader.error/1' &&
+        parsed.error &&
+        typeof parsed.error === 'object'
+      ) {
+        const errMsg = (parsed.error as Record<string, unknown>).message;
+        if (typeof errMsg === 'string' && errMsg.trim()) {
+          return errMsg.trim();
+        }
+      }
+    } catch {
+      // Fall back to execFile's error message below.
+    }
+  }
+  return fallback || 'Darkline exited with a non-zero status.';
+}
+
+async function runDarklineProcess(
   args: readonly string[],
   cwd: string | undefined,
   options: DarklineOptions,
-  defaultTimeoutMs: number
+  defaultTimeoutMs: number,
+  acceptedExitCodes: readonly number[] = [0]
 ): Promise<RawExecResult> {
   assertSafeDarklineArgv(args);
 
-  const binary = options.binaryPath?.trim() || 'darkline';
+  const binary = await resolveDarklineBinary(options);
   const timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
   const maxBufferBytes = options.maxBufferBytes ?? DEFAULT_DARKLINE_MAX_BUFFER_BYTES;
 
@@ -331,7 +466,7 @@ function runDarklineProcess(
       },
       (error: ExecFileException | null, stdout: string, stderr: string) => {
         if (!error) {
-          resolve({ ok: true, stdout, stderr });
+          resolve({ ok: true, binaryPath: binary, stdout, stderr, exitCode: 0 });
           return;
         }
 
@@ -360,13 +495,24 @@ function runDarklineProcess(
           return;
         }
 
-        const detail = stderr.trim() || error.message;
+        // Some Darkline subcommands (notably `diff`, like Unix diff(1)) exit with
+        // status 1 when differences are found and emit valid JSON on stdout.
+        if (
+          typeof errCode === 'number' &&
+          acceptedExitCodes.includes(errCode) &&
+          stdout.trim().length > 0
+        ) {
+          resolve({ ok: true, binaryPath: binary, stdout, stderr, exitCode: errCode });
+          return;
+        }
+
+        const detail = extractDarklineErrorMessage(stdout, stderr, error.message);
         resolve({
           ok: false,
           fallback: {
             available: false,
             fallbackReason: 'command-failed',
-            message: detail || 'Darkline exited with a non-zero status.',
+            message: detail,
           },
         });
       }
@@ -378,22 +524,53 @@ type JsonCommandResult =
   | { ok: true; payload: Record<string, unknown> }
   | { ok: false; fallback: DarklineFallbackResult };
 
+function parseJsonPayload(stdout: string, jsonLines: boolean): { ok: true; value: unknown } | { ok: false } {
+  const trimmed = stdout.trim();
+  if (!trimmed) {
+    return { ok: false };
+  }
+  try {
+    return { ok: true, value: JSON.parse(trimmed) };
+  } catch {
+    if (!jsonLines) {
+      return { ok: false };
+    }
+    const firstLine = trimmed.split(/\r?\n/).find((line) => line.trim().length > 0);
+    if (!firstLine) {
+      return { ok: false };
+    }
+    try {
+      return { ok: true, value: JSON.parse(firstLine) };
+    } catch {
+      return { ok: false };
+    }
+  }
+}
+
 async function runDarklineJsonCommand(
   args: readonly string[],
   expectedSchema: DarklineSchemaName,
   canonicalRoot: string,
   options: DarklineOptions,
-  defaultTimeoutMs = DEFAULT_DARKLINE_TIMEOUT_MS
+  config: {
+    defaultTimeoutMs?: number;
+    acceptedExitCodes?: readonly number[];
+    jsonLines?: boolean;
+  } = {}
 ): Promise<JsonCommandResult> {
-  const execResult = await runDarklineProcess(args, canonicalRoot, options, defaultTimeoutMs);
+  const execResult = await runDarklineProcess(
+    args,
+    canonicalRoot,
+    options,
+    config.defaultTimeoutMs ?? DEFAULT_DARKLINE_TIMEOUT_MS,
+    config.acceptedExitCodes ?? [0]
+  );
   if (!execResult.ok) {
     return execResult;
   }
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(execResult.stdout);
-  } catch {
+  const parsedResult = parseJsonPayload(execResult.stdout, Boolean(config.jsonLines));
+  if (!parsedResult.ok) {
     return {
       ok: false,
       fallback: {
@@ -405,6 +582,7 @@ async function runDarklineJsonCommand(
     };
   }
 
+  const parsed = parsedResult.value;
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return {
       ok: false,
@@ -464,15 +642,74 @@ function parseVersionString(stdout: string): string {
   return semverMatch ? semverMatch[1] : trimmed;
 }
 
+function countWords(text: string | undefined): number {
+  if (!text) return 0;
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+}
+
+function quadToBbox(rawQuad: unknown): [number, number, number, number] | undefined {
+  if (!Array.isArray(rawQuad) || rawQuad.length < 4) {
+    return undefined;
+  }
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+
+  for (const pt of rawQuad) {
+    if (
+      !Array.isArray(pt) ||
+      pt.length < 2 ||
+      typeof pt[0] !== 'number' ||
+      !Number.isFinite(pt[0]) ||
+      typeof pt[1] !== 'number' ||
+      !Number.isFinite(pt[1])
+    ) {
+      return undefined;
+    }
+    if (pt[0] < minX) minX = pt[0];
+    if (pt[0] > maxX) maxX = pt[0];
+    if (pt[1] < minY) minY = pt[1];
+    if (pt[1] > maxY) maxY = pt[1];
+  }
+
+  if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
+    return undefined;
+  }
+  return [minX, minY, maxX, maxY];
+}
+
+function parseWordBbox(wordObj: Record<string, unknown>): [number, number, number, number] | undefined {
+  const fromQuad = quadToBbox(wordObj.quad);
+  if (fromQuad) {
+    return fromQuad;
+  }
+  const rawBbox = wordObj.bbox;
+  if (
+    Array.isArray(rawBbox) &&
+    rawBbox.length === 4 &&
+    rawBbox.every((n) => typeof n === 'number' && Number.isFinite(n))
+  ) {
+    return [
+      rawBbox[0] as number,
+      rawBbox[1] as number,
+      rawBbox[2] as number,
+      rawBbox[3] as number,
+    ];
+  }
+  return undefined;
+}
+
 /**
- * Discovers `darkline` on `PATH` (or at `options.binaryPath`) and reads its version.
- * Returns `{ available: false, fallbackReason: 'not-installed' }` when absent and
- * never throws an unhandled error on missing binaries.
+ * Discovers `darkline` on `PATH` / standard user install dirs (or at `options.binaryPath`)
+ * and reads its version. Returns `{ available: false, fallbackReason: 'not-installed' }`
+ * when absent and never throws an unhandled error on missing binaries.
  */
 export async function detectDarkline(
   options: DarklineOptions = {}
 ): Promise<DarklineDetectionResult> {
-  const binaryPath = options.binaryPath?.trim() || 'darkline';
   const result = await runDarklineProcess(['--version'], undefined, options, 10_000);
   if (!result.ok) {
     return result.fallback;
@@ -490,7 +727,7 @@ export async function detectDarkline(
 
   return {
     available: true,
-    binaryPath,
+    binaryPath: result.binaryPath,
     version,
     rawVersionOutput,
   };
@@ -509,7 +746,7 @@ export async function checkFilingPairPdf(
   const { canonicalRoot, confinedArg } = await confineMatterTarget(matterFolder, relativePdfPath);
 
   const infoResult = await runDarklineJsonCommand(
-    ['info', '--json', '--root', canonicalRoot, confinedArg],
+    ['info', '--json', confinedArg],
     DARKLINE_SCHEMAS.info,
     canonicalRoot,
     options
@@ -519,7 +756,7 @@ export async function checkFilingPairPdf(
   }
 
   const fontsResult = await runDarklineJsonCommand(
-    ['fonts', '--json', '--root', canonicalRoot, confinedArg],
+    ['fonts', '--json', confinedArg],
     DARKLINE_SCHEMAS.fonts,
     canonicalRoot,
     options
@@ -591,7 +828,9 @@ export async function checkFilingPairPdf(
     }
   }
 
-  const unembeddedFonts = fonts.filter((font) => !font.embedded).map((font) => font.name);
+  const unembeddedFonts = Array.from(
+    new Set(fonts.filter((font) => !font.embedded).map((font) => font.name))
+  );
   const allFontsEmbedded = unembeddedFonts.length === 0;
 
   const issues: string[] = [];
@@ -630,9 +869,162 @@ export async function checkFilingPairPdf(
   };
 }
 
+function normalizeDiffChangeKind(raw: unknown): DarklineDiffChangeKind {
+  switch (raw) {
+    case 'insert':
+    case 'delete':
+    case 'change':
+    case 'move':
+      return raw;
+    default:
+      return 'change';
+  }
+}
+
+function parseDiffPayload(payload: Record<string, unknown>): DarklineDiffData {
+  const rawSummary =
+    payload.summary && typeof payload.summary === 'object'
+      ? (payload.summary as Record<string, unknown>)
+      : {};
+
+  const changes: DarklineDiffChange[] = [];
+  if (Array.isArray(payload.changes)) {
+    for (const rawChange of payload.changes) {
+      if (!rawChange || typeof rawChange !== 'object') continue;
+      const obj = rawChange as Record<string, unknown>;
+      const sideA = obj.a && typeof obj.a === 'object' ? (obj.a as Record<string, unknown>) : undefined;
+      const sideB = obj.b && typeof obj.b === 'object' ? (obj.b as Record<string, unknown>) : undefined;
+      const beforePage = sideA ? asNumber(sideA.page) : undefined;
+      const afterPage = sideB ? asNumber(sideB.page) : undefined;
+      const page = asNumber(obj.page) ?? afterPage ?? beforePage ?? 1;
+      const beforeText = sideA ? asString(sideA.text) : undefined;
+      const afterText = sideB ? asString(sideB.text) : undefined;
+
+      changes.push({
+        kind: normalizeDiffChangeKind(obj.kind),
+        on: asString(obj.on) ?? 'text',
+        page,
+        ...(beforePage !== undefined ? { beforePage } : {}),
+        ...(afterPage !== undefined ? { afterPage } : {}),
+        ...(beforeText !== undefined ? { beforeText } : {}),
+        ...(afterText !== undefined ? { afterText } : {}),
+      });
+    }
+  }
+
+  const pageCountBefore =
+    asNumber(payload.page_count_a) ??
+    (Array.isArray(payload.pages) ? payload.pages.length : 0);
+  const pageCountAfter =
+    asNumber(payload.page_count_b) ??
+    (Array.isArray(payload.pages) ? payload.pages.length : 0);
+  const pagesCompared = Math.max(
+    asNumber(payload.pages_compared) ?? 0,
+    pageCountBefore,
+    pageCountAfter,
+    Array.isArray(payload.pages) ? payload.pages.length : 0
+  );
+
+  // Build per-page rollups from `changes[]` aligned with `pagesCompared`.
+  const pageMap = new Map<number, DarklineDiffPage>();
+  for (let p = 1; p <= pagesCompared; p += 1) {
+    pageMap.set(p, {
+      page: p,
+      changed: false,
+      addedWords: 0,
+      removedWords: 0,
+      movedBlocks: 0,
+      graphicsChanged: false,
+      changes: [],
+    });
+  }
+
+  for (const change of changes) {
+    let entry = pageMap.get(change.page);
+    if (!entry) {
+      entry = {
+        page: change.page,
+        changed: false,
+        addedWords: 0,
+        removedWords: 0,
+        movedBlocks: 0,
+        graphicsChanged: false,
+        changes: [],
+      };
+      pageMap.set(change.page, entry);
+    }
+    entry.changed = true;
+    entry.changes.push(change);
+    if (change.on === 'graphics') {
+      entry.graphicsChanged = true;
+    }
+    if (change.kind === 'move') {
+      entry.movedBlocks += 1;
+    } else if (change.on === 'text') {
+      if (change.kind === 'insert') {
+        entry.addedWords += countWords(change.afterText);
+      } else if (change.kind === 'delete') {
+        entry.removedWords += countWords(change.beforeText);
+      } else {
+        entry.removedWords += countWords(change.beforeText);
+        entry.addedWords += countWords(change.afterText);
+      }
+    }
+  }
+
+  const pages = [...pageMap.values()].sort((a, b) => a.page - b.page);
+  for (const page of pages) {
+    if (!page.changed) continue;
+    const parts: string[] = [];
+    if (page.addedWords > 0) parts.push(`+${page.addedWords}w`);
+    if (page.removedWords > 0) parts.push(`-${page.removedWords}w`);
+    if (page.movedBlocks > 0) parts.push(`${page.movedBlocks} moved`);
+    if (page.graphicsChanged) parts.push('graphics changed');
+    if (parts.length > 0) {
+      page.summary = parts.join(', ');
+    }
+  }
+
+  const summary: DarklineDiffSummary = {
+    inserts: asNumber(rawSummary.inserts) ?? changes.filter((c) => c.kind === 'insert').length,
+    deletes: asNumber(rawSummary.deletes) ?? changes.filter((c) => c.kind === 'delete').length,
+    changes: asNumber(rawSummary.changes) ?? changes.filter((c) => c.kind === 'change').length,
+    moves: asNumber(rawSummary.moves) ?? changes.filter((c) => c.kind === 'move').length,
+    text: asNumber(rawSummary.text) ?? changes.filter((c) => c.on === 'text').length,
+    pages: asNumber(rawSummary.pages) ?? changes.filter((c) => c.on === 'page').length,
+    graphics: asNumber(rawSummary.graphics) ?? changes.filter((c) => c.on === 'graphics').length,
+    forms: asNumber(rawSummary.forms) ?? changes.filter((c) => c.on === 'form').length,
+    annotations: asNumber(rawSummary.annotations) ?? changes.filter((c) => c.on === 'annotation').length,
+  };
+
+  const addedWords = pages.reduce((sum, page) => sum + page.addedWords, 0);
+  const removedWords = pages.reduce((sum, page) => sum + page.removedWords, 0);
+  const movedBlocks = summary.moves;
+  const graphicsChangedPages = pages.filter((p) => p.graphicsChanged).map((p) => p.page);
+  const pagesChanged = pages.filter((p) => p.changed).length;
+  const identical = asBoolean(payload.identical) ?? changes.length === 0;
+
+  return {
+    available: true,
+    schema: DARKLINE_SCHEMAS.diff,
+    identical,
+    pageCountBefore,
+    pageCountAfter,
+    pagesCompared,
+    pagesChanged,
+    addedWords,
+    removedWords,
+    movedBlocks,
+    graphicsChangedPages,
+    summary,
+    changes,
+    pages,
+  };
+}
+
 /**
  * Job 2 (ADR 0002 Ticket 8): Compare two PDFs inside `matterFolder` using
- * `darkline diff --json` for the History PDF compare enhancement.
+ * `darkline diff --json` (`reader.diff/2`) for the History PDF compare enhancement.
  */
 export async function diffPdfsWithDarkline(
   matterFolder: string,
@@ -644,64 +1036,22 @@ export async function diffPdfsWithDarkline(
   const after = await confineMatterTarget(matterFolder, afterPath);
 
   const diffResult = await runDarklineJsonCommand(
-    ['diff', '--json', '--root', before.canonicalRoot, before.confinedArg, after.confinedArg],
+    ['diff', '--json', before.confinedArg, after.confinedArg],
     DARKLINE_SCHEMAS.diff,
     before.canonicalRoot,
-    options
+    options,
+    { acceptedExitCodes: [0, 1] }
   );
   if (!diffResult.ok) {
     return diffResult.fallback;
   }
 
-  const payload = diffResult.payload;
-  const pages: DarklineDiffPage[] = [];
-  if (Array.isArray(payload.pages)) {
-    payload.pages.forEach((rawPage, index) => {
-      if (rawPage && typeof rawPage === 'object') {
-        const pageObj = rawPage as Record<string, unknown>;
-        const addedWords = asNumber(pageObj.added_words) ?? asNumber(pageObj.addedWords) ?? 0;
-        const removedWords = asNumber(pageObj.removed_words) ?? asNumber(pageObj.removedWords) ?? 0;
-        const movedBlocks = asNumber(pageObj.moved_blocks) ?? asNumber(pageObj.movedBlocks) ?? 0;
-        const changed =
-          asBoolean(pageObj.changed) ?? (addedWords > 0 || removedWords > 0 || movedBlocks > 0);
-        const summary = asString(pageObj.summary);
-        pages.push({
-          page: asNumber(pageObj.page) ?? index + 1,
-          changed,
-          addedWords,
-          removedWords,
-          movedBlocks,
-          ...(summary !== undefined ? { summary } : {}),
-        });
-      }
-    });
-  }
-
-  const pagesCompared = asNumber(payload.pages_compared) ?? pages.length;
-  const pagesChanged =
-    asNumber(payload.pages_changed) ?? pages.filter((page) => page.changed).length;
-  const addedWords =
-    asNumber(payload.added_words) ?? pages.reduce((sum, page) => sum + page.addedWords, 0);
-  const removedWords =
-    asNumber(payload.removed_words) ?? pages.reduce((sum, page) => sum + page.removedWords, 0);
-  const identical =
-    asBoolean(payload.identical) ?? (pagesChanged === 0 && addedWords === 0 && removedWords === 0);
-
-  return {
-    available: true,
-    schema: DARKLINE_SCHEMAS.diff,
-    identical,
-    pagesCompared,
-    pagesChanged,
-    addedWords,
-    removedWords,
-    pages,
-  };
+  return parseDiffPayload(diffResult.payload);
 }
 
 /**
  * Job 3 (ADR 0002 Ticket 8): Optional local OCR for a single scanned PDF page
- * using `darkline ocr --json`.
+ * using `darkline ocr --json --pages <N>` (`reader.ocr/1`).
  */
 export async function ocrPdfPageWithDarkline(
   matterFolder: string,
@@ -719,11 +1069,11 @@ export async function ocrPdfPageWithDarkline(
   const { canonicalRoot, confinedArg } = await confineMatterTarget(matterFolder, relativePdfPath);
 
   const ocrResult = await runDarklineJsonCommand(
-    ['ocr', '--json', '--root', canonicalRoot, '--page', String(pageNumber), confinedArg],
+    ['ocr', '--json', '--pages', String(pageNumber), confinedArg],
     DARKLINE_SCHEMAS.ocr,
     canonicalRoot,
     options,
-    DEFAULT_DARKLINE_OCR_TIMEOUT_MS
+    { defaultTimeoutMs: DEFAULT_DARKLINE_OCR_TIMEOUT_MS, jsonLines: true }
   );
   if (!ocrResult.ok) {
     return ocrResult.fallback;
@@ -732,41 +1082,52 @@ export async function ocrPdfPageWithDarkline(
   const payload = ocrResult.payload;
   const words: DarklineOcrWord[] = [];
 
-  const rawWords = Array.isArray(payload.words)
-    ? payload.words
-    : Array.isArray(payload.pages) &&
-        payload.pages[0] &&
-        typeof payload.pages[0] === 'object' &&
-        Array.isArray((payload.pages[0] as Record<string, unknown>).words)
-      ? ((payload.pages[0] as Record<string, unknown>).words as unknown[])
-      : [];
-
-  for (const rawWord of rawWords) {
-    if (rawWord && typeof rawWord === 'object') {
+  const appendWords = (rawList: unknown[]) => {
+    for (const rawWord of rawList) {
+      if (!rawWord || typeof rawWord !== 'object') continue;
       const wordObj = rawWord as Record<string, unknown>;
       const text = asString(wordObj.text);
-      const rawBbox = wordObj.bbox;
-      if (
-        text !== undefined &&
-        Array.isArray(rawBbox) &&
-        rawBbox.length === 4 &&
-        rawBbox.every((n) => typeof n === 'number' && Number.isFinite(n))
-      ) {
+      const bbox = parseWordBbox(wordObj);
+      if (text !== undefined && bbox) {
         const confidence = asNumber(wordObj.confidence);
         words.push({
           text,
-          bbox: [
-            rawBbox[0] as number,
-            rawBbox[1] as number,
-            rawBbox[2] as number,
-            rawBbox[3] as number,
-          ],
+          bbox,
           ...(confidence !== undefined ? { confidence } : {}),
         });
       }
     }
+  };
+
+  // Real darkline 1.2.0 `reader.ocr/1` nests word quads under `lines[].words[]`.
+  if (Array.isArray(payload.lines)) {
+    for (const rawLine of payload.lines) {
+      if (rawLine && typeof rawLine === 'object') {
+        const lineWords = (rawLine as Record<string, unknown>).words;
+        if (Array.isArray(lineWords)) {
+          appendWords(lineWords);
+        }
+      }
+    }
   }
 
+  // Fallback compatibility for flat `words[]` or `pages[0].words[]` shapes.
+  if (words.length === 0) {
+    if (Array.isArray(payload.words)) {
+      appendWords(payload.words);
+    } else if (
+      Array.isArray(payload.pages) &&
+      payload.pages[0] &&
+      typeof payload.pages[0] === 'object' &&
+      Array.isArray((payload.pages[0] as Record<string, unknown>).words)
+    ) {
+      appendWords((payload.pages[0] as Record<string, unknown>).words as unknown[]);
+    }
+  }
+
+  const width = asNumber(payload.width);
+  const height = asNumber(payload.height);
+  const engine = asString(payload.engine);
   const text =
     asString(payload.text) ??
     (Array.isArray(payload.pages) && payload.pages[0] && typeof payload.pages[0] === 'object'
@@ -778,6 +1139,9 @@ export async function ocrPdfPageWithDarkline(
     available: true,
     schema: DARKLINE_SCHEMAS.ocr,
     page: asNumber(payload.page) ?? pageNumber,
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+    ...(engine !== undefined && engine.length > 0 ? { engine } : {}),
     text,
     words,
   };

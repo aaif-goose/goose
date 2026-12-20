@@ -8,13 +8,18 @@ export {
   detectDarkline,
   diffPdfsWithDarkline,
   ocrPdfPageWithDarkline,
+  resolveDarklineBinary,
 } from './darkline';
 
 export type {
   DarklineDetectionResult,
+  DarklineDiffChange,
+  DarklineDiffChangeKind,
+  DarklineDiffChangeTarget,
   DarklineDiffData,
   DarklineDiffPage,
   DarklineDiffResult,
+  DarklineDiffSummary,
   DarklineFallbackReason,
   DarklineFallbackResult,
   DarklineFilingPairCheckData,
