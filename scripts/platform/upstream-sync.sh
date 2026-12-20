@@ -17,10 +17,14 @@
 # Test-only hooks (never set in real use; the default code path ignores them):
 #   UPSTREAM_SYNC_ALLOW_ANY_UPSTREAM=1  skip the "upstream == aaif-goose/goose" guard
 #   UPSTREAM_SYNC_ALLOW_ANY_ORIGIN=1    skip the "origin == fork" guard
+#   UPSTREAM_SYNC_DATE=YYYYMMDD         override the date used in the sync branch
+#                                       name only; the report/state are read from
+#                                       the fixed state file
 set -euo pipefail
 
 UPSTREAM_REPO="aaif-goose/goose"
-FORK_SUFFIX="/goose_platform"
+FORK_REPO="jestebanvelasquez/goose_platform"
+STATE_PATH=".handoff/upstream-sync/state"
 
 EXIT_OK=0
 EXIT_ERROR=1
@@ -46,12 +50,43 @@ EOF
 die() { echo "ERROR: $*" >&2; exit "$EXIT_GUARD"; }
 fail() { echo "ERROR: $*" >&2; exit "$EXIT_ERROR"; }
 
+github_owner_repo() {
+  # $1 = remote URL. Prints owner/repo (lowercased, no .git) for a GitHub
+  # https/ssh URL; returns 1 for anything else (including local paths).
+  local url="$1" path
+  case "$url" in
+    https://github.com/*|ssh://git@github.com/*|ssh://github.com/*|git://github.com/*)
+      path="${url#*github.com/}" ;;
+    git@github.com:*)
+      path="${url#git@github.com:}" ;;
+    *) return 1 ;;
+  esac
+  path="${path%/}"
+  path="${path%.git}"
+  case "$path" in
+    */*) ;;
+    *) return 1 ;;
+  esac
+  case "$path" in
+    */*/*) return 1 ;;
+  esac
+  printf '%s\n' "$path" | tr '[:upper:]' '[:lower:]'
+}
+
 remote_repo() {
-  # $1 = remote name, optional $2 = --push. Prints owner/repo (lowercased, no .git).
-  local url
-  url="$(git remote get-url ${2:+"$2"} "$1" 2>/dev/null)" || return 1
-  sed -E 's#^(git@github\.com:|https://github\.com/|ssh://git@github\.com/|git://github\.com/)##; s#\.git$##' \
-    <<< "$url" | tr '[:upper:]' '[:lower:]'
+  # $1 = remote name, optional $2 = --push. Prints owner/repo (lowercased, no
+  # .git) for a GitHub URL; prints the URL unchanged otherwise.
+  local url repo
+  if [[ "${2:-}" == "--push" ]]; then
+    url="$(git remote get-url --push "$1" 2>/dev/null)" || return 1
+  else
+    url="$(git remote get-url "$1" 2>/dev/null)" || return 1
+  fi
+  if repo="$(github_owner_repo "$url")"; then
+    echo "$repo"
+  else
+    echo "$url"
+  fi
 }
 
 require_clean_tree() {
@@ -78,8 +113,8 @@ require_origin() {
   local fetch push
   fetch="$(remote_repo origin)" || die "no 'origin' remote"
   push="$(remote_repo origin --push)" || die "origin has no push URL"
-  if [[ "$fetch" != "$push" || "$fetch" != *"$FORK_SUFFIX" || "$fetch" == "aaif-goose/"* ]]; then
-    die "origin ($fetch) is not the fork (…$FORK_SUFFIX)"
+  if [[ "$fetch" != "$FORK_REPO" || "$push" != "$FORK_REPO" ]]; then
+    die "origin ($fetch / $push) is not the fork '$FORK_REPO'"
   fi
 }
 
@@ -99,8 +134,12 @@ require_platform_sync() {
   fi
 }
 
+sync_date() {
+  echo "${UPSTREAM_SYNC_DATE:-$(date +%Y%m%d)}"
+}
+
 sync_branch_name() {
-  echo "sync/upstream-$(date +%Y%m%d)"
+  echo "sync/upstream-$(sync_date)"
 }
 
 require_no_sync_branch() {
@@ -111,95 +150,50 @@ require_no_sync_branch() {
   fi
 }
 
-list_count() {
-  # $1 = newline-delimited list; prints the number of non-empty lines.
-  printf '%s\n' "$1" | sed '/^$/d' | wc -l | tr -d '[:space:]'
+# --- path helpers (NUL-delimited; never word-split) -------------------------
+
+changed_files_nul() {
+  git -c core.quotePath=false diff --name-only -z "$1" "$2"
 }
 
-run_check() {
-  local upstream_remote upstream_branch
-  upstream_remote="${UPSTREAM_REF%%/*}"
-  upstream_branch="${UPSTREAM_REF#*/}"
-  if [[ -z "$upstream_remote" || -z "$upstream_branch" || "$upstream_remote" == "$UPSTREAM_REF" ]]; then
-    die "invalid --upstream-ref '$UPSTREAM_REF' (expected REMOTE/BRANCH)"
-  fi
-
-  git fetch --no-tags "$upstream_remote" "$upstream_branch" \
-    || fail "fetch '$UPSTREAM_REF' failed"
-  git fetch origin "$BASE" || fail "fetch 'origin $BASE' failed"
-  require_platform_sync "$BASE"
-
-  local upstream_sha platform_sha merge_base
-  upstream_sha="$(git rev-parse "$UPSTREAM_REF")" || fail "cannot resolve '$UPSTREAM_REF'"
-  platform_sha="$(git rev-parse "$BASE")" || fail "cannot resolve '$BASE'"
-  if ! merge_base="$(git merge-base "$platform_sha" "$upstream_sha" 2>/dev/null)"; then
-    fail "no merge base between '$BASE' and '$UPSTREAM_REF'"
-  fi
-
-  local behind ahead
-  behind="$(git rev-list --count "$platform_sha..$upstream_sha")"
-  ahead="$(git rev-list --count "$upstream_sha..$platform_sha")"
-
-  local upstream_files platform_files shared_files
-  upstream_files="$(git diff --name-only "$merge_base" "$upstream_sha")"
-  platform_files="$(git diff --name-only "$merge_base" "$platform_sha")"
-  shared_files="$(comm -12 \
-    <(printf '%s\n' "$upstream_files" | sort) \
-    <(printf '%s\n' "$platform_files" | sort))"
-
-  echo "upstream: $UPSTREAM_REF @ $(git rev-parse --short "$upstream_sha")"
-  echo "platform: $BASE @ $(git rev-parse --short "$platform_sha")"
-  echo "merge base: $(git rev-parse --short "$merge_base")"
-  echo "behind: $behind"
-  echo "ahead: $ahead"
-  echo
-  echo "files upstream changed since merge base ($(list_count "$upstream_files")):"
-  printf '%s\n' "$upstream_files" | sed '/^$/d' | sed 's/^/  /'
-  echo
-  echo "files platform changed since merge base ($(list_count "$platform_files")):"
-  printf '%s\n' "$platform_files" | sed '/^$/d' | sed 's/^/  /'
-  echo
-  echo "files changed on both sides ($(list_count "$shared_files")):"
-  printf '%s\n' "$shared_files" | sed '/^$/d' | sed 's/^/  /'
-
-  if [[ "$behind" -eq 0 ]]; then
-    echo
-    echo "up to date"
-    return "$EXIT_OK"
-  fi
-  echo
-  echo "platform is $behind commit(s) behind upstream $UPSTREAM_REF"
-  return "$EXIT_BEHIND"
-}
-
-short() { git rev-parse --short "$1"; }
-
-report_path() {
-  if [[ -n "$REPORT" ]]; then
-    echo "$REPORT"
-  else
-    echo ".handoff/upstream-sync/sync-$(date +%Y%m%d).md"
-  fi
-}
-
-state_file() { echo "$(report_path).state"; }
-
-changed_files() {
-  git diff --name-only "$1" "$2" | sed '/^$/d' | sort -u
-}
-
-shared_files() {
-  local mb="$1" up="$2" pl="$3"
-  comm -12 <(changed_files "$mb" "$up") <(changed_files "$mb" "$pl")
+shared_files_nul() {
+  # $1 merge base, $2 upstream, $3 platform. Prints NUL-delimited shared paths.
+  local -A in_platform=()
+  local f
+  while IFS= read -r -d '' f; do
+    [[ -n "$f" ]] && in_platform["$f"]=1
+  done < <(changed_files_nul "$1" "$3")
+  while IFS= read -r -d '' f; do
+    [[ -n "$f" ]] || continue
+    if [[ -n "${in_platform["$f"]:-}" ]]; then
+      printf '%s\0' "$f"
+    fi
+  done < <(changed_files_nul "$1" "$2")
 }
 
 changed_vs_base() {
-  { git diff --name-only "$BASE" HEAD 2>/dev/null; git diff --name-only "$BASE" 2>/dev/null; } \
-    | sed '/^$/d' | sort -u
+  # NUL-delimited files changed between $BASE and HEAD, plus the index/worktree.
+  git -c core.quotePath=false diff --name-only -z "$BASE" HEAD 2>/dev/null
+  git -c core.quotePath=false diff --name-only -z "$BASE" 2>/dev/null
+}
+
+dedupe_nul() {
+  local -A seen=()
+  local p
+  while IFS= read -r -d '' p; do
+    [[ -n "$p" ]] || continue
+    [[ -n "${seen[$p]:-}" ]] && continue
+    seen[$p]=1
+    printf '%s\0' "$p"
+  done
 }
 
 is_protected_path() {
+  # Fail closed: anything we cannot parse as a normal path is protected.
   local p="$1" base_name
+  [[ -n "$p" ]] || return 0
+  [[ "$p" == '"'* ]] && return 0
+  [[ "$p" == *$'\n'* ]] && return 0
   case "$p" in
     .github/*|.claude/*|.githooks|.githooks/*|scripts/platform/*) return 0 ;;
   esac
@@ -210,10 +204,59 @@ is_protected_path() {
 
 protected_paths() {
   local p
-  for p in $(changed_vs_base); do
-    if is_protected_path "$p"; then echo "$p"; fi
+  changed_vs_base | dedupe_nul | while IFS= read -r -d '' p; do
+    if is_protected_path "$p"; then
+      printf '%s\0' "$p"
+    fi
   done
 }
+
+print_indented() { local e; for e in "$@"; do printf '%s\n' "  $e"; done; }
+print_dash() { local e; for e in "$@"; do printf '%s\n' "- $e"; done; }
+
+is_changed_between() {
+  # $1 from, $2 to, $3 path. Returns 0 if the path differs between the commits.
+  if git diff --quiet "$1" "$2" -- "$3" 2>/dev/null; then
+    return 1
+  fi
+  return 0
+}
+
+classify_file() {
+  local f="$1" mb="$2" up="$3" pl="$4"
+  if is_changed_between "$mb" "$up" "$f" && is_changed_between "$mb" "$pl" "$f"; then
+    echo "shared"
+  else
+    echo "fork-owned"
+  fi
+}
+
+# --- state file -------------------------------------------------------------
+
+write_state() {
+  # $1 branch, $2 start branch, $3 report path, $4 upstream sha
+  mkdir -p "$(dirname "$STATE_PATH")"
+  {
+    printf 'branch=%s\n' "$1"
+    printf 'start=%s\n' "$2"
+    printf 'report=%s\n' "$3"
+    printf 'upstream=%s\n' "$4"
+  } > "$STATE_PATH"
+}
+
+state_get() {
+  # $1 = key (branch|start|report|upstream). Prints value; returns 1 if absent.
+  local key="$1" line
+  [[ -f "$STATE_PATH" ]] || return 1
+  while IFS= read -r line; do
+    [[ "$line" == "$key="* ]] || continue
+    printf '%s\n' "${line#"$key="}"
+    return 0
+  done < "$STATE_PATH"
+  return 1
+}
+
+# --- reports and merge helpers ----------------------------------------------
 
 conflict_line_counts() {
   awk '
@@ -224,16 +267,6 @@ conflict_line_counts() {
   ' "$1"
 }
 
-classify_file() {
-  local f="$1" mb="$2" up="$3" pl="$4"
-  if grep -qxF "$f" <(changed_files "$mb" "$up") \
-     && grep -qxF "$f" <(changed_files "$mb" "$pl"); then
-    echo "shared"
-  else
-    echo "fork-owned"
-  fi
-}
-
 resolve_kind() {
   local f="$1" up="$2" pl="$3" u p m
   u="$(git show "$up:$f" 2>/dev/null || true)"
@@ -242,6 +275,40 @@ resolve_kind() {
   if [[ "$m" == "$u" ]]; then echo "took upstream version"
   elif [[ "$m" == "$p" ]]; then echo "kept fork version"
   else echo "merged both versions"; fi
+}
+
+has_marker() {
+  # $1 = path. Returns 0 if its STAGED content has conflict markers.
+  grep -qE '^(<<<<<<< |=======$|>>>>>>> )' < <(git show ":$1" 2>/dev/null)
+}
+
+staged_marker_files() {
+  # Prints (newline-delimited, deduped) staged files that still hold markers.
+  local f line
+  {
+    if [[ -f "$STATE_PATH" ]]; then
+      while IFS= read -r line; do
+        [[ "$line" == conflict=* ]] || continue
+        printf '%s\0' "${line#conflict=}"
+      done < "$STATE_PATH"
+    fi
+    git -c core.quotePath=false diff --cached --name-only -z
+  } | while IFS= read -r -d '' f; do
+    [[ -n "$f" ]] || continue
+    if has_marker "$f"; then
+      printf '%s\n' "$f"
+    fi
+  done | sort -u
+}
+
+short() { git rev-parse --short "$1"; }
+
+report_path() {
+  if [[ -n "$REPORT" ]]; then
+    echo "$REPORT"
+  else
+    echo ".handoff/upstream-sync/sync-$(sync_date).md"
+  fi
 }
 
 merge_message() {
@@ -255,12 +322,18 @@ merge_message() {
 }
 
 write_report() {
-  local state="$1" mb="$2" up="$3" pl="$4"
-  local rpt branch date_str shared prot cls f files line hunks lines sf
-  rpt="$(report_path)"
-  branch="$(sync_branch_name)"
+  local state="$1" mb="$2" up="$3" pl="$4" rpt="$5"
+  local date_str branch f cls hunks lines line
+  local -a shared_list protected_list
+
   date_str="$(date +%Y-%m-%d)"
-  shared="$(shared_files "$mb" "$up" "$pl")"
+  branch="$(state_get branch || sync_branch_name)"
+
+  shared_list=()
+  while IFS= read -r -d '' f; do shared_list+=("$f"); done < <(shared_files_nul "$mb" "$up" "$pl")
+
+  protected_list=()
+  while IFS= read -r -d '' f; do protected_list+=("$f"); done < <(protected_paths)
 
   mkdir -p "$(dirname "$rpt")"
 
@@ -286,49 +359,47 @@ write_report() {
     git log --oneline "$mb..$up" | sed 's/^/- /'
     echo
     echo "## Fork files touched by upstream"
-    if [[ -z "$shared" ]]; then
+    if [[ ${#shared_list[@]} -eq 0 ]]; then
       echo "none"
     else
-      printf '%s\n' "$shared" | sed 's/^/- /'
+      print_dash "${shared_list[@]}"
     fi
     echo
     echo "## Conflicts"
-    if [[ "$state" == "clean" ]]; then
-      echo "none"
-    elif [[ "$state" == "conflict" ]]; then
-      files="$(git diff --name-only --diff-filter=U)"
-      for f in $files; do
-        cls="$(classify_file "$f" "$mb" "$up" "$pl")"
-        read -r hunks lines < <(conflict_line_counts "$f")
-        echo "- \`$f\` ($cls) — $hunks hunk(s), $lines line(s) — pending"
-      done
-    else
-      sf="$(state_file)"
-      if [[ -f "$sf" ]]; then
-        while IFS= read -r line; do
-          [[ "$line" == conflict=* ]] || continue
-          f="${line#conflict=}"
-          echo "- \`$f\` ($(classify_file "$f" "$mb" "$up" "$pl")) — resolved: $(resolve_kind "$f" "$up" "$pl")"
-        done < "$sf"
-      else
-        echo "none"
-      fi
-    fi
+    case "$state" in
+      clean)
+        echo "none" ;;
+      conflict)
+        while IFS= read -r -d '' f; do
+          cls="$(classify_file "$f" "$mb" "$up" "$pl")"
+          read -r hunks lines < <(conflict_line_counts "$f")
+          echo "- \`$f\` ($cls) — $hunks hunk(s), $lines line(s) — pending"
+        done < <(git -c core.quotePath=false diff --name-only --diff-filter=U -z) ;;
+      merged)
+        if [[ -f "$STATE_PATH" ]]; then
+          while IFS= read -r line; do
+            [[ "$line" == conflict=* ]] || continue
+            f="${line#conflict=}"
+            echo "- \`$f\` ($(classify_file "$f" "$mb" "$up" "$pl")) — resolved: $(resolve_kind "$f" "$up" "$pl")"
+          done < "$STATE_PATH"
+        else
+          echo "none"
+        fi ;;
+    esac
     echo
     echo "## Verification"
     echo "Next: run the factory full gate against the baseline (\`run-change.sh --full\`)."
     echo "Do not merge until it passes with no new failures."
     echo
     echo "## Protected paths"
-    prot="$(protected_paths)"
-    if [[ -z "$prot" ]]; then
+    if [[ ${#protected_list[@]} -eq 0 ]]; then
       echo "none"
     else
-      printf '%s\n' "$prot" | sed 's/^/- /'
+      print_dash "${protected_list[@]}"
     fi
     echo
     echo "## Shipping route"
-    if [[ -z "$prot" ]]; then
+    if [[ ${#protected_list[@]} -eq 0 ]]; then
       echo "No protected paths changed; the ship-agent can ship this branch."
     else
       echo "Protected paths changed; ship with \`scripts/platform/ship.sh --watch\` from the architect's terminal."
@@ -336,8 +407,68 @@ write_report() {
   } > "$rpt"
 }
 
+# --- modes ------------------------------------------------------------------
+
+run_check() {
+  local upstream_remote upstream_branch
+  upstream_remote="${UPSTREAM_REF%%/*}"
+  upstream_branch="${UPSTREAM_REF#*/}"
+  if [[ -z "$upstream_remote" || -z "$upstream_branch" || "$upstream_remote" == "$UPSTREAM_REF" ]]; then
+    die "invalid --upstream-ref '$UPSTREAM_REF' (expected REMOTE/BRANCH)"
+  fi
+
+  git fetch --no-tags "$upstream_remote" "$upstream_branch" \
+    || fail "fetch '$UPSTREAM_REF' failed"
+  git fetch origin "$BASE" || fail "fetch 'origin $BASE' failed"
+  require_platform_sync "$BASE"
+
+  local upstream_sha platform_sha merge_base
+  upstream_sha="$(git rev-parse "$UPSTREAM_REF")" || fail "cannot resolve '$UPSTREAM_REF'"
+  platform_sha="$(git rev-parse "$BASE")" || fail "cannot resolve '$BASE'"
+  if ! merge_base="$(git merge-base "$platform_sha" "$upstream_sha" 2>/dev/null)"; then
+    fail "no merge base between '$BASE' and '$UPSTREAM_REF'"
+  fi
+
+  local behind ahead
+  behind="$(git rev-list --count "$platform_sha..$upstream_sha")"
+  ahead="$(git rev-list --count "$upstream_sha..$platform_sha")"
+
+  local -a up_files pl_files sh_files
+  local f
+  up_files=()
+  while IFS= read -r -d '' f; do up_files+=("$f"); done < <(changed_files_nul "$merge_base" "$upstream_sha")
+  pl_files=()
+  while IFS= read -r -d '' f; do pl_files+=("$f"); done < <(changed_files_nul "$merge_base" "$platform_sha")
+  sh_files=()
+  while IFS= read -r -d '' f; do sh_files+=("$f"); done < <(shared_files_nul "$merge_base" "$upstream_sha" "$platform_sha")
+
+  echo "upstream: $UPSTREAM_REF @ $(git rev-parse --short "$upstream_sha")"
+  echo "platform: $BASE @ $(git rev-parse --short "$platform_sha")"
+  echo "merge base: $(git rev-parse --short "$merge_base")"
+  echo "behind: $behind"
+  echo "ahead: $ahead"
+  echo
+  echo "files upstream changed since merge base (${#up_files[@]}):"
+  print_indented "${up_files[@]}"
+  echo
+  echo "files platform changed since merge base (${#pl_files[@]}):"
+  print_indented "${pl_files[@]}"
+  echo
+  echo "files changed on both sides (${#sh_files[@]}):"
+  print_indented "${sh_files[@]}"
+
+  if [[ "$behind" -eq 0 ]]; then
+    echo
+    echo "up to date"
+    return "$EXIT_OK"
+  fi
+  echo
+  echo "platform is $behind commit(s) behind upstream $UPSTREAM_REF"
+  return "$EXIT_BEHIND"
+}
+
 run_prepare() {
-  local upstream_remote upstream_branch branch start_branch
+  local upstream_remote upstream_branch branch start_branch rpt
   upstream_remote="${UPSTREAM_REF%%/*}"
   upstream_branch="${UPSTREAM_REF#*/}"
   if [[ -z "$upstream_remote" || -z "$upstream_branch" || "$upstream_remote" == "$UPSTREAM_REF" ]]; then
@@ -365,46 +496,69 @@ run_prepare() {
   fi
 
   start_branch="$(git rev-parse --abbrev-ref HEAD)"
+  rpt="$(report_path)"
   git switch -c "$branch" "$BASE" || fail "cannot create branch '$branch' from '$BASE'"
 
-  local sf
-  sf="$(state_file)"
-  mkdir -p "$(dirname "$sf")"
-  echo "start=$start_branch" > "$sf"
+  write_state "$branch" "$start_branch" "$rpt" "$upstream_sha"
 
   local msg merge_out f
   msg="$(merge_message "$upstream_sha" "$merge_base")"
   if ! merge_out="$(git -c rerere.enabled=true -c rerere.autoupdate=false \
        merge --no-ff -m "$msg" "$upstream_sha" 2>&1)"; then
-    while IFS= read -r f; do
-      [[ -n "$f" ]] && echo "conflict=$f" >> "$sf"
-    done < <(git diff --name-only --diff-filter=U)
-    write_report "conflict" "$merge_base" "$upstream_sha" "$platform_sha"
+    if [[ -n "$(git ls-files -u)" ]]; then
+      while IFS= read -r -d '' f; do
+        if [[ -n "$f" ]]; then
+          printf 'conflict=%s\n' "$f" >> "$STATE_PATH"
+        fi
+      done < <(git -c core.quotePath=false diff --name-only --diff-filter=U -z)
+      write_report "conflict" "$merge_base" "$upstream_sha" "$platform_sha" "$rpt"
+      echo "$merge_out" >&2
+      echo "ERROR: merge conflict on branch '$branch'; see $rpt" >&2
+      exit "$EXIT_CONFLICT"
+    fi
+    if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+      git merge --abort >/dev/null 2>&1 || true
+    fi
     echo "$merge_out" >&2
-    echo "ERROR: merge conflict on branch '$branch'; see $(report_path)" >&2
-    exit "$EXIT_CONFLICT"
+    fail "merge failed without conflicts"
   fi
 
-  write_report "clean" "$merge_base" "$upstream_sha" "$platform_sha"
+  write_report "clean" "$merge_base" "$upstream_sha" "$platform_sha" "$rpt"
   echo "sync branch '$branch' created with merge commit $(short HEAD)"
-  echo "report: $(report_path)"
+  echo "report: $rpt"
   return "$EXIT_OK"
 }
 
 run_continue() {
-  local sf upstream_sha platform_sha merge_base
-  sf="$(state_file)"
+  local branch rpt current markers
+  branch="$(state_get branch)" || die "no sync state; run prepare first"
+  rpt="$(state_get report)" || die "sync state is missing 'report'"
 
   if ! git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
     die "no merge in progress (nothing to --continue)"
   fi
+
+  current="$(git rev-parse --abbrev-ref HEAD)"
+  if [[ "$current" != "$branch" ]]; then
+    die "current branch is '$current', expected sync branch '$branch'"
+  fi
+
   if [[ -n "$(git ls-files -u)" ]]; then
     die "unmerged paths remain; resolve and 'git add' them first (git ls-files -u)"
   fi
+
+  markers="$(staged_marker_files)"
+  if [[ -n "$markers" ]]; then
+    echo "ERROR: conflict markers remain in staged files:" >&2
+    printf '%s\n' "$markers" | sed 's/^/  /' >&2
+    exit "$EXIT_GUARD"
+  fi
+
   if ! git diff --check --quiet; then
     die "conflict markers or whitespace errors remain; resolve them first (git diff --check)"
   fi
 
+  local upstream_sha platform_sha merge_base
   upstream_sha="$(git rev-parse MERGE_HEAD)"
   platform_sha="$(git rev-parse "$BASE")" || fail "cannot resolve '$BASE'"
   if ! merge_base="$(git merge-base HEAD "$upstream_sha" 2>/dev/null)"; then
@@ -413,19 +567,17 @@ run_continue() {
 
   git commit --no-edit || fail "merge commit failed"
 
-  write_report "merged" "$merge_base" "$upstream_sha" "$platform_sha"
+  write_report "merged" "$merge_base" "$upstream_sha" "$platform_sha" "$rpt"
 
   echo "merge commit created: $(short HEAD)"
-  echo "report updated: $(report_path)"
+  echo "report updated: $rpt"
   return "$EXIT_OK"
 }
 
 run_abort() {
-  local sf branch start_branch current
-  branch="$(sync_branch_name)"
-  sf="$(state_file)"
-  start_branch="$(sed -n 's/^start=//p' "$sf" 2>/dev/null | head -1)"
-  [[ -z "$start_branch" ]] && start_branch="$BASE"
+  local branch start_branch current
+  branch="$(state_get branch)" || die "no sync state; run prepare first"
+  start_branch="$(state_get start)" || die "sync state is missing 'start'"
 
   if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
     git merge --abort || fail "git merge --abort failed"
@@ -444,19 +596,31 @@ run_abort() {
     git branch -D "$branch" || fail "cannot delete branch '$branch'"
   fi
 
-  rm -f "$sf"
+  rm -f "$STATE_PATH"
   echo "aborted; deleted branch '$branch'; now on $(git rev-parse --abbrev-ref HEAD)"
   return "$EXIT_OK"
 }
+
+# --- argument parsing -------------------------------------------------------
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --check) MODE="check"; shift ;;
     --continue) MODE="continue"; shift ;;
     --abort) MODE="abort"; shift ;;
-    --upstream-ref) UPSTREAM_REF="$2"; shift 2 ;;
-    --base) BASE="$2"; shift 2 ;;
-    --report) REPORT="$2"; shift 2 ;;
+    --upstream-ref|--base|--report)
+      if [[ $# -lt 2 ]]; then
+        echo "option '$1' requires a value" >&2
+        usage
+        exit "$EXIT_GUARD"
+      fi
+      case "$1" in
+        --upstream-ref) UPSTREAM_REF="$2" ;;
+        --base) BASE="$2" ;;
+        --report) REPORT="$2" ;;
+      esac
+      shift 2
+      ;;
     -h|--help) usage; exit "$EXIT_OK" ;;
     *) echo "unknown option: $1" >&2; usage; exit "$EXIT_GUARD" ;;
   esac

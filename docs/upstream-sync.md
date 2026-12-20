@@ -57,11 +57,12 @@ Exit codes: `0` ok / up to date, `10` behind (`--check` only), `3` conflict,
    top**; any deviation is written in the report. Never blanket-resolve with
    `-X ours` / `-X theirs`.
 
-4. **Continue.** `scripts/platform/upstream-sync.sh --continue` refuses while
-   conflict markers or unmerged paths remain (`git diff --check`, `git ls-files -u`);
-   otherwise it creates the merge commit and updates the report with how each file
-   was resolved. To bail out instead, `--abort` drops the branch and returns to the
-   starting branch.
+4. **Continue.** `scripts/platform/upstream-sync.sh --continue` refuses unless the
+   current branch is the recorded sync branch, and while conflict markers (staged
+   or unstaged) or unmerged paths remain (`git ls-files -u`, a staged-marker scan,
+   `git diff --check`); otherwise it creates the merge commit and updates the
+   report with how each file was resolved. To bail out instead, `--abort` drops the
+   branch and returns to the starting branch.
 
 5. **Gate.** Run the factory full gate against the baseline
    (`run-change.sh --full`). **Do not merge until it passes with no new failures**

@@ -57,6 +57,15 @@ assert_contains() {
   fi
 }
 
+assert_not_contains() {
+  local haystack="$1" needle="$2" msg="$3"
+  if [[ "$haystack" != *"$needle"* ]]; then
+    ok
+  else
+    bad "$msg (unexpected: $needle)"
+  fi
+}
+
 assert_no_sync_branch() {
   local dir="$1" found
   found="$(git -C "$dir" branch --list 'sync/upstream-*')"
@@ -104,6 +113,18 @@ run_guarded() {
   set -e
 }
 
+# Run the script in $CLONE with the fixture hooks plus a fixed date for the
+# branch name (simulates prepare/continue/abort spanning midnight).
+run_hooked_date() {
+  local date="$1"
+  shift
+  set +e
+  OUTPUT="$(cd "$CLONE" && UPSTREAM_SYNC_ALLOW_ANY_UPSTREAM=1 UPSTREAM_SYNC_ALLOW_ANY_ORIGIN=1 \
+    UPSTREAM_SYNC_DATE="$date" bash "$SCRIPT" "$@" 2>&1)"
+  STATUS=$?
+  set -e
+}
+
 # --- fixture builder --------------------------------------------------------
 
 git_init() {
@@ -112,6 +133,20 @@ git_init() {
   git -C "$1" config user.email "upstream-sync-test@example.com"
   git -C "$1" config commit.gpgsign false
   git -C "$1" config tag.gpgsign false
+  # File-protocol remotes are local paths; allow them explicitly (design D-E).
+  git -C "$1" config protocol.file.allow always
+}
+
+git_clone() {
+  # $1 source, $2 dest, optional $3 = branch name. Sets protocol.file.allow per
+  # command and in the clone so the script's own local-path fetches are allowed.
+  local src="$1" dst="$2" branch="${3:-}"
+  if [[ -n "$branch" ]]; then
+    git -c protocol.file.allow=always clone -q -b "$branch" "$src" "$dst"
+  else
+    git -c protocol.file.allow=always clone -q "$src" "$dst"
+  fi
+  git -C "$dst" config protocol.file.allow always
 }
 
 write_file() {
@@ -140,13 +175,13 @@ setup_behind() {
   write_file "$UPSTREAM" crates/goose/src/agents/services.rs 'service-v1'
   commit_all "$UPSTREAM" 'base'
 
-  git clone -q "$UPSTREAM" "$FORK"
+  git_clone "$UPSTREAM" "$FORK"
   git -C "$FORK" checkout -qb platform
   write_file "$FORK" shared.txt $'v1\nfork-line2\n'
   write_file "$FORK" fork-only.txt 'fork'
   commit_all "$FORK" 'fork: change shared + add fork-only'
 
-  git clone -q -b platform "$FORK" "$CLONE"
+  git_clone "$FORK" "$CLONE" platform
   git -C "$CLONE" remote add upstream "$UPSTREAM"
 
   write_file "$UPSTREAM" shared.txt $'upstream-line1\nline2\n'
@@ -167,12 +202,12 @@ setup_uptodate() {
   write_file "$UPSTREAM" README.md 'readme'
   commit_all "$UPSTREAM" 'base'
 
-  git clone -q "$UPSTREAM" "$FORK"
+  git_clone "$UPSTREAM" "$FORK"
   git -C "$FORK" checkout -qb platform
   write_file "$FORK" fork-only.txt 'fork'
   commit_all "$FORK" 'fork: add fork-only file'
 
-  git clone -q -b platform "$FORK" "$CLONE"
+  git_clone "$FORK" "$CLONE" platform
   git -C "$CLONE" remote add upstream "$UPSTREAM"
 
   capture_refs
@@ -192,12 +227,12 @@ setup_clean_merge() {
   write_file "$UPSTREAM" shared.txt $'v1\nline2\n'
   commit_all "$UPSTREAM" 'base'
 
-  git clone -q "$UPSTREAM" "$FORK"
+  git_clone "$UPSTREAM" "$FORK"
   git -C "$FORK" checkout -qb platform
   write_file "$FORK" fork-only.txt 'fork'
   commit_all "$FORK" 'fork: add fork-only'
 
-  git clone -q -b platform "$FORK" "$CLONE"
+  git_clone "$FORK" "$CLONE" platform
   git -C "$CLONE" remote add upstream "$UPSTREAM"
 
   write_file "$UPSTREAM" .github/workflows/ci.yml 'name: ci'
@@ -220,16 +255,44 @@ setup_conflict() {
   write_file "$UPSTREAM" shared.txt 'v1'
   commit_all "$UPSTREAM" 'base'
 
-  git clone -q "$UPSTREAM" "$FORK"
+  git_clone "$UPSTREAM" "$FORK"
   git -C "$FORK" checkout -qb platform
   write_file "$FORK" shared.txt 'fork-v1'
   commit_all "$FORK" 'fork: change shared'
 
-  git clone -q -b platform "$FORK" "$CLONE"
+  git_clone "$FORK" "$CLONE" platform
   git -C "$CLONE" remote add upstream "$UPSTREAM"
 
   write_file "$UPSTREAM" shared.txt 'upstream-v1'
   commit_all "$UPSTREAM" 'upstream: change shared'
+
+  capture_refs
+}
+
+# Upstream adds a protected path and a non-protected path, both with spaces in
+# their names, on top of an untouched fork: a clean merge that exercises
+# NUL-safe path handling and fail-closed protected-path detection.
+setup_space_paths() {
+  ROOT="$(mktemp -d "$TMP_ROOT/space.XXXXXX")"
+  UPSTREAM="$ROOT/upstream"
+  FORK="$ROOT/fork"
+  CLONE="$ROOT/clone"
+
+  git_init "$UPSTREAM" main
+  write_file "$UPSTREAM" README.md 'readme'
+  commit_all "$UPSTREAM" 'base'
+
+  git_clone "$UPSTREAM" "$FORK"
+  git -C "$FORK" checkout -qb platform
+  write_file "$FORK" fork-only.txt 'fork'
+  commit_all "$FORK" 'fork: add fork-only'
+
+  git_clone "$FORK" "$CLONE" platform
+  git -C "$CLONE" remote add upstream "$UPSTREAM"
+
+  write_file "$UPSTREAM" ".github/work flows/a b.yml" 'name: ci'
+  write_file "$UPSTREAM" "upstream note.txt" 'note'
+  commit_all "$UPSTREAM" 'upstream: add space paths'
 
   capture_refs
 }
@@ -391,6 +454,179 @@ test_abort() {
   assert_no_push
 }
 
+# 6.1 --continue must refuse unless the current branch is the recorded sync
+# branch; never commit on platform/main or any other branch.
+test_continue_refuses_wrong_branch() {
+  setup_conflict
+  local branch before
+  branch="sync/upstream-$(date +%Y%m%d)"
+
+  run_hooked --report "$CLONE/report.md"
+  assert_eq "$STATUS" 3 "wrong-branch setup: conflict exit"
+
+  printf 'resolved\n' > "$CLONE/shared.txt"
+  git -C "$CLONE" add shared.txt
+
+  # Simulate being on another branch while a merge is still in progress: git
+  # blocks a normal checkout during a merge, so repoint HEAD to 'platform'
+  # while MERGE_HEAD stays behind (exactly the state --continue must refuse).
+  git -C "$CLONE" symbolic-ref HEAD refs/heads/platform
+  before="$(platform_head)"
+
+  run_hooked --continue --report "$CLONE/report.md"
+
+  assert_eq "$STATUS" 2 "wrong branch: refused"
+  assert_contains "$OUTPUT" "sync branch" "wrong branch message"
+  assert_eq "$(git -C "$CLONE" rev-parse HEAD)" "$before" "no commit on platform"
+  assert_no_push
+}
+
+# 6.2 --continue must detect conflict markers that are already staged.
+test_continue_refuses_staged_markers() {
+  setup_conflict
+  local branch before
+  branch="sync/upstream-$(date +%Y%m%d)"
+
+  run_hooked --report "$CLONE/report.md"
+  assert_eq "$STATUS" 3 "staged-markers setup: conflict exit"
+  before="$(git -C "$CLONE" rev-parse "refs/heads/$branch")"
+
+  # "Resolve" by staging content that still contains conflict markers.
+  printf '<<<<<<< ours\nkeep fork\n=======\nupstream\n>>>>>>> theirs\n' > "$CLONE/shared.txt"
+  git -C "$CLONE" add shared.txt
+
+  run_hooked --continue --report "$CLONE/report.md"
+
+  assert_eq "$STATUS" 2 "staged markers: refused"
+  assert_contains "$OUTPUT" "shared.txt" "staged marker file listed"
+  assert_eq "$(git -C "$CLONE" rev-parse "refs/heads/$branch")" "$before" "no merge commit created"
+  assert_no_push
+}
+
+# 6.3 continue/abort must read only the fixed state file, not today's date.
+test_continue_date_independent() {
+  setup_conflict
+  local branch upstream_sha report
+  branch="sync/upstream-20261219"
+  upstream_sha="$(git -C "$UPSTREAM" rev-parse refs/heads/main)"
+
+  run_hooked_date 20261219 --report "$CLONE/report.md"
+  assert_eq "$STATUS" 3 "date test: conflict exit"
+  assert_eq "$(git -C "$CLONE" rev-parse "refs/heads/$branch")" "$(platform_head)" "branch uses override date"
+
+  printf 'resolved\n' > "$CLONE/shared.txt"
+  git -C "$CLONE" add shared.txt
+
+  # Continue on a different date and a different --report; both must be ignored
+  # in favour of the state file's recorded values.
+  run_hooked_date 20261220 --continue --report "$CLONE/report-ignored.md"
+
+  assert_eq "$STATUS" 0 "date test: continue exit"
+  assert_eq "$(git -C "$CLONE" rev-parse "$(git -C "$CLONE" rev-parse "refs/heads/$branch")^2")" "$upstream_sha" "continue: merge second parent = upstream"
+  report="$(cat "$CLONE/report.md")"
+  assert_contains "$report" "merged" "report updated at recorded path"
+  assert_contains "$report" "shared.txt" "report keeps conflict list"
+  assert_eq "$(test -f "$CLONE/report-ignored.md" && echo yes || echo no)" "no" "ignored --report not created"
+  assert_no_push
+}
+
+test_abort_date_independent() {
+  setup_conflict
+  local branch
+  branch="sync/upstream-20261219"
+
+  run_hooked_date 20261219 --report "$CLONE/report.md"
+  assert_eq "$STATUS" 3 "abort date test: conflict exit"
+
+  run_hooked_date 20261220 --abort --report "$CLONE/report-ignored.md"
+
+  assert_eq "$STATUS" 0 "abort date test: exit"
+  assert_eq "$(git -C "$CLONE" branch --list "$branch")" "" "abort: recorded branch deleted"
+  assert_eq "$(git -C "$CLONE" rev-parse --abbrev-ref HEAD)" "platform" "abort: back on recorded start branch"
+  assert_no_push
+}
+
+# 6.4 origin guard accepts only jestebanvelasquez/goose_platform (GitHub URLs).
+test_guard_wrong_origin() {
+  setup_behind
+  # Make upstream look correct (GitHub) so the upstream guard passes without
+  # the hook; the guard fails before any fetch, so these URLs are never hit.
+  git -C "$CLONE" remote set-url upstream "https://github.com/aaif-goose/goose.git"
+
+  git -C "$CLONE" remote set-url origin "https://github.com/other/goose_platform.git"
+  run_guarded --check
+  assert_eq "$STATUS" 2 "wrong owner: exit 2"
+  assert_contains "$OUTPUT" "not the fork" "wrong owner message"
+  assert_no_sync_branch "$CLONE"
+
+  git -C "$CLONE" remote set-url origin "/tmp/x/goose_platform"
+  run_guarded --check
+  assert_eq "$STATUS" 2 "local path origin: exit 2"
+  assert_contains "$OUTPUT" "not the fork" "local path origin message"
+  assert_no_sync_branch "$CLONE"
+  assert_no_push
+}
+
+# 6.5 a failing merge without conflicts is an error (1), not a conflict (3).
+test_merge_failure_not_conflict() {
+  setup_clean_merge
+  # An untracked file that upstream also adds makes the merge fail before it
+  # starts, with no unmerged paths.
+  write_file "$CLONE" .github/workflows/ci.yml 'local-untracked'
+
+  run_hooked --report "$CLONE/report.md"
+
+  assert_eq "$STATUS" 1 "merge failure: exit 1 (not 3)"
+  assert_contains "$OUTPUT" "without conflicts" "merge failure message"
+  assert_no_push
+}
+
+# 6.6 NUL-safe path lists: spaces in protected and non-protected paths.
+test_space_paths() {
+  setup_space_paths
+
+  run_hooked --check
+  assert_eq "$STATUS" 10 "space paths: check behind"
+  assert_contains "$OUTPUT" ".github/work flows/a b.yml" "protected space path listed intact (check)"
+  assert_contains "$OUTPUT" "upstream note.txt" "non-protected space path listed intact (check)"
+
+  run_hooked --report "$CLONE/report.md"
+  assert_eq "$STATUS" 0 "space paths: clean merge"
+  local report
+  report="$(cat "$CLONE/report.md")"
+  assert_contains "$report" ".github/work flows/a b.yml" "protected space path in report"
+  assert_contains "$report" "ship.sh" "shipping route = architect terminal"
+  assert_not_contains "$report" "upstream note.txt" "non-protected space path not flagged"
+  assert_no_push
+}
+
+# 6.7 fixtures set protocol.file.allow explicitly; options without a value
+# exit 2 with a usage message.
+test_protocol_file_allow() {
+  setup_behind
+  assert_eq "$(git -C "$CLONE" config protocol.file.allow)" "always" "clone sets protocol.file.allow"
+  assert_eq "$(git -C "$FORK" config protocol.file.allow)" "always" "fork sets protocol.file.allow"
+  assert_eq "$(git -C "$UPSTREAM" config protocol.file.allow)" "always" "upstream sets protocol.file.allow"
+  assert_no_push
+}
+
+test_options_require_value() {
+  setup_behind
+
+  run_hooked --check --report
+  assert_eq "$STATUS" 2 "--report without value: exit 2"
+  assert_contains "$OUTPUT" "requires a value" "--report message"
+
+  run_hooked --check --base
+  assert_eq "$STATUS" 2 "--base without value: exit 2"
+  assert_contains "$OUTPUT" "requires a value" "--base message"
+
+  run_hooked --check --upstream-ref
+  assert_eq "$STATUS" 2 "--upstream-ref without value: exit 2"
+  assert_contains "$OUTPUT" "requires a value" "--upstream-ref message"
+  assert_no_push
+}
+
 # --- runner -----------------------------------------------------------------
 
 test_check_behind
@@ -402,6 +638,15 @@ test_prepare_clean_merge
 test_prepare_conflict
 test_continue_refuses_then_commits
 test_abort
+test_continue_refuses_wrong_branch
+test_continue_refuses_staged_markers
+test_continue_date_independent
+test_abort_date_independent
+test_guard_wrong_origin
+test_merge_failure_not_conflict
+test_space_paths
+test_protocol_file_allow
+test_options_require_value
 
 echo
 echo "pass: $PASS  fail: $FAIL"
