@@ -310,3 +310,14 @@ Fixtures: put real public files under `packages/patbeam-craft/fixtures/`. Use an
 
 - Not in these tickets: the USPTO mode (37 CFR 1.121 markup), auxiliary requests that inherit from the main request, the Rule 71(3) text compare, the verbatim basis check of Art. 123(2) (`01-craft-research.md`, section 4), a sync with PatLeap, Word automation for the PDFs (later, decided on 2026-12-19), a shared or exported history (later, decided on 2026-12-19), the bundled `darkline` binary (later, decided on 2026-12-19), and a mobile app (an open point of ADR 0002). Each one needs its own decision.
 - One founder check after ticket 2 and one after ticket 5: a feel test of the real page against the v3 mockup.
+
+---
+
+## Feel-Test #2 UI Polish Backlog (2026-12-20)
+
+Tracked from live macOS feel-test on `feat/patbeam-m2-feel-fixes` (deferred for a dedicated UI polish pass):
+
+- [ ] **History `"Kept on this computer"` pill overflow** (`ui/desktop/src/workbench/history/HistoryPanel.tsx:125-133`): text wraps onto two lines and spills outside the fixed `h-[22px]` pill next to the matter disk-size label. Fix: add `flex-wrap` to the metadata row and `whitespace-nowrap shrink-0` (or `min-h-[22px] py-0.5`) to the pill.
+- [ ] **Top-bar matter title / macOS traffic-light clearance** (`ui/desktop/src/workbench/WorkbenchShell.tsx:1888`, `MatterJobSelector.tsx`): `pl-[78px]` sits too close to the macOS green full-screen button and long matter titles can collide or crowd the controls. Fix: increase macOS non-fullscreen left clearance and enforce `min-w-0 truncate` on the matter/job breadcrumb.
+- [ ] **PDF toolbar `"Annotations"` button clipped in narrow panes** (`ui/desktop/src/workbench/pdf/PdfToolbar.tsx`, `WorkbenchShell.tsx`): when two panes + Agent + a right drawer are open together, the PDF toolbar overflows right and `"Annotations"` gets clipped behind the drawer. Fix: make secondary toolbar buttons compact (`@container` icon-only below breakpoint, matching `Figures`/`Box` responsiveness) and ensure `min-w-0` / overflow handling so `"Annotations"` stays reachable at all pane widths.
+- [ ] **Resizable Agent panel & right drawer** (`ui/desktop/src/workbench/WorkbenchShell.tsx`): left Agent panel and right-side drawers (History / Annotations / Filing pair) currently use fixed widths; add drag-resize handles with sensible min/max bounds persisted in the per-person arrangement.
