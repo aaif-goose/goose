@@ -101,7 +101,9 @@ export function buildCSP(externalBackend?: ExternalBackendConfig): string {
   return (
     "default-src 'self';" +
     "style-src 'self' 'unsafe-inline';" +
-    "script-src 'self' 'unsafe-inline';" +
+    // 'wasm-unsafe-eval' permits WebAssembly only, not eval(). The worker of pdf.js decodes the
+    // scanned pages of a PDF (JBIG2, JPEG 2000) with WebAssembly: without it these pages are white.
+    "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';" +
     "img-src 'self' data: https: patbeam-file:;" +
     `connect-src ${connectSrc};` +
     "object-src 'none';" +

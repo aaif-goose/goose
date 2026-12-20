@@ -5,6 +5,7 @@ import {
   Columns2,
   File,
   FileImage,
+  FilePlus2,
   FileText,
   FileType,
   Globe,
@@ -42,6 +43,13 @@ export interface FilesMenuProps {
   onAddToJob: (file: FilesMenuFile) => void;
   /** Removes the pointer of the job. The file stays in the matter. The menu stays open. */
   onRemoveFromJob: (file: FilesMenuFile) => void;
+  /**
+   * Copies files from the computer into the matter folder and points this job to them.
+   * The menu stays open, so the new files show in the list at once.
+   */
+  onAddFiles?: () => void;
+  /** `true` while an import runs: the "Add files" buttons wait. */
+  addingFiles?: boolean;
 }
 
 function FileIcon({ kind }: { kind: FilesMenuFile['kind'] }) {
@@ -82,6 +90,8 @@ export function FilesMenu({
   onOpenView,
   onAddToJob,
   onRemoveFromJob,
+  onAddFiles,
+  addingFiles = false,
 }: FilesMenuProps) {
   const [scope, setScope] = useState<FilesScope>('job');
   const [query, setQuery] = useState('');
@@ -351,15 +361,36 @@ export function FilesMenu({
             )}
 
             {shown.length === 0 && shownViews.length === 0 && (
-              <p className="px-3 py-6 text-center text-xs leading-relaxed text-text-secondary">
-                {query.trim()
-                  ? scope === 'job'
-                    ? 'No file of this job has these words.'
-                    : 'No file of the matter has these words.'
-                  : scope === 'job'
-                    ? 'This job has no file yet. Add one from the matter, or ask the agent to make one.'
-                    : 'The matter folder has no file that shows here yet.'}
-              </p>
+              <div className="flex flex-col items-center px-3 py-6 text-center">
+                <p className="text-xs leading-relaxed text-text-secondary">
+                  {query.trim()
+                    ? scope === 'job'
+                      ? 'No file of this job has these words.'
+                      : 'No file of the matter has these words.'
+                    : files.length === 0
+                      ? 'This matter folder has no files yet. Add the PDFs, Word files and prior art from your computer.'
+                      : scope === 'job'
+                        ? 'This job has no file yet. Add one from the matter, or ask the agent to make one.'
+                        : 'The matter folder has no file that shows here yet.'}
+                </p>
+                {onAddFiles && !query.trim() && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onAddFiles}
+                      disabled={addingFiles}
+                      data-testid="files-menu-empty-add-files"
+                      className="mt-3 inline-flex h-7 items-center gap-1.5 rounded-full bg-background-inverse px-3 text-xs font-medium text-text-inverse transition-opacity duration-150 hover:opacity-90 disabled:pointer-events-none disabled:opacity-50"
+                    >
+                      <FilePlus2 className="size-3.5" />
+                      {addingFiles ? 'Adding files…' : 'Add files…'}
+                    </button>
+                    <p className="mt-2 text-[11px] text-text-tertiary">
+                      Or drop files on the window.
+                    </p>
+                  </>
+                )}
+              </div>
             )}
 
             {inOtherScope > 0 && (
@@ -388,6 +419,19 @@ export function FilesMenu({
             <span className="min-w-0 flex-1 truncate text-right">
               A job points to its files. It never copies one.
             </span>
+            {onAddFiles && (
+              <button
+                type="button"
+                onClick={onAddFiles}
+                disabled={addingFiles}
+                title="Copy files from your computer into the matter folder"
+                data-testid="files-menu-add-files"
+                className="-my-1 -mr-1.5 inline-flex h-7 flex-none items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-background-secondary hover:text-text-primary disabled:pointer-events-none disabled:opacity-50"
+              >
+                <FilePlus2 className="size-3.5 text-text-tertiary" />
+                {addingFiles ? 'Adding…' : 'Add files…'}
+              </button>
+            )}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

@@ -1,6 +1,14 @@
 import { useEffect, useEffectEvent, useState, useRef } from 'react';
 import { IpcRendererEvent } from 'electron';
-import { HashRouter, Routes, Route, useNavigate, useLocation, useSearchParams } from 'react-router';
+import {
+  HashRouter,
+  Outlet,
+  Routes,
+  Route,
+  useNavigate,
+  useLocation,
+  useSearchParams,
+} from 'react-router';
 import { ErrorUI } from './components/ErrorBoundary';
 import { ExtensionInstallModal } from './components/ExtensionInstallModal';
 import RecipeParamsModalContainer from './components/RecipeParamsModalContainer';
@@ -21,6 +29,7 @@ import { acpChatSessionStore } from './acp/chatSessionStore';
 import { ChatType } from './types/chat';
 import { UserInput } from './types/message';
 import { WorkbenchShell } from './workbench/WorkbenchShell';
+import { workbenchControlSectionForPath } from './workbench/rail/WorkbenchRail';
 
 interface PairRouteState {
   resumeSessionId?: string;
@@ -81,7 +90,11 @@ const RootLayout = ({
   liveVoice: LiveVoiceController;
 }) => {
   const location = useLocation();
-  const isWorkbenchRoute = location.pathname === '/' || location.pathname === '/pair';
+  // MCP & Extensions, Skills, Playbooks (recipes) and Settings open inside the workbench frame,
+  // beside its rail. The workbench stays mounted behind them, so open documents and chats survive.
+  const controlSection = workbenchControlSectionForPath(location.pathname);
+  const isWorkbenchRoute =
+    location.pathname === '/' || location.pathname === '/pair' || controlSection !== null;
   if (isWorkbenchRoute) {
     return (
       <>
@@ -95,6 +108,8 @@ const RootLayout = ({
           activeSessions={activeSessions}
           setActiveSessions={setActiveSessions}
           liveVoice={liveVoice}
+          controlSection={controlSection}
+          controlContent={controlSection ? <Outlet /> : null}
         />
       </>
     );

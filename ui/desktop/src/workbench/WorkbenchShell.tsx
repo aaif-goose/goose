@@ -1,4 +1,5 @@
 import React, {
+  type ReactNode,
   memo,
   useCallback,
   useEffect,
@@ -10,13 +11,25 @@ import React, {
 } from 'react';
 import { IpcRendererEvent } from 'electron';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
-import { Files, FolderOpen, MessageSquare, PanelLeft, PanelRight, SquareDashed } from 'lucide-react';
+import {
+  ArrowLeft,
+  FilePlus2,
+  FileText,
+  Files,
+  FolderOpen,
+  MessageSquare,
+  PanelLeft,
+  PanelRight,
+  SquareDashed,
+} from 'lucide-react';
 import type { WorkbenchLayout } from '@patbeam/craft';
 import type { UserInput } from '../types/message';
 import type { LiveVoiceController } from '../liveVoice/useLiveVoice';
 import type { ChatInputAttachment } from '../components/ChatInput';
 import type { SourceChip } from '../components/workspace/extractMentionedFiles';
+import type { MatterElectronAPI, MatterImportResult, MatterImportSkipReason } from '../matter/types';
 import { AppEvents } from '../constants/events';
+import { toastError, toastSuccess } from '../toasts';
 import { listMcpApps } from '../acp/mcp-apps';
 import { isRetiredGooseChatApp } from '../utils/retiredApps';
 import { cn } from '../utils';
@@ -24,7 +37,12 @@ import { useWorkbenchMatter } from './state/useWorkbenchMatter';
 import { useMatterAnnotations } from './state/useMatterAnnotations';
 import { MatterJobSelector } from './top-bar/MatterJobSelector';
 import { ConfirmMatterDialog } from './top-bar/ConfirmMatterDialog';
-import { WorkbenchRail } from './rail/WorkbenchRail';
+import {
+  WORKBENCH_CONTROL_PATHS,
+  WORKBENCH_CONTROL_TITLES,
+  WorkbenchRail,
+  type WorkbenchControlSection,
+} from './rail/WorkbenchRail';
 import { AgentPanel, type ActiveWorkbenchSession } from './agent/AgentPanel';
 import {
   DEFAULT_SPLIT,
@@ -41,7 +59,7 @@ import {
   serializeArrangement,
   tabForFile,
 } from './panes';
-import { pillButtonClass } from './panes/paneStyles';
+import { deskClass, pillButtonClass } from './panes/paneStyles';
 import type { PdfPageOverlayContext } from './pdf/PdfPage';
 import {
   AnnotationDrawer,
@@ -76,6 +94,14 @@ export interface WorkbenchShellProps {
   activeSessions: ActiveWorkbenchSession[];
   setActiveSessions?: (sessions: ActiveWorkbenchSession[]) => void;
   liveVoice: LiveVoiceController;
+  /**
+   * The control view in front of the workbench (MCP & Extensions, Skills, Playbooks or Settings),
+   * or `null`. The workbench stays mounted behind it: open tabs, scroll places and streaming chats
+   * do not reload when the attorney comes back.
+   */
+  controlSection?: WorkbenchControlSection | null;
+  /** The real Goose view of `controlSection` (the route outlet). */
+  controlContent?: ReactNode;
 }
 
 const LAYOUT_OPTIONS: Array<{ id: WorkbenchLayout; label: string; hideOnNarrow?: boolean }> = [
@@ -132,6 +158,44 @@ function formatFileSize(sizeBytes: number): string {
   if (sizeBytes < 1024) return `${sizeBytes} B`;
   if (sizeBytes < 1024 * 1024) return `${Math.round(sizeBytes / 1024)} KB`;
   return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const SKIP_REASON_TEXT: Record<MatterImportSkipReason, string> = {
+  'invalid-path': 'has no path on this computer',
+  'not-found': 'was not found',
+  duplicate: 'was chosen two times',
+  directory: 'is a folder',
+  'not-a-file': 'is not a file',
+  'inside-patbeam': 'is PatBeam data',
+  'hidden-file': 'is a hidden file',
+  'too-many': 'is over the limit of one import',
+  'copy-failed': 'could not be copied',
+};
+
+function describeSkippedImports(result: MatterImportResult): string | null {
+  const reported = result.skipped.filter((item) => item.reason !== 'duplicate');
+  if (reported.length === 0) {
+    return null;
+  }
+  const lines = reported.slice(0, 3).map((item) => {
+    const name = item.sourcePath.split(/[\\/]/).pop() || item.sourcePath;
+    return `${name} ${SKIP_REASON_TEXT[item.reason]}.`;
+  });
+  if (reported.length > 3) {
+    lines.push(`And ${reported.length - 3} more.`);
+  }
+  return lines.join(' ');
+}
+
+const DOCUMENT_TO_OPEN_RE = /\.(pdf|docx)$/i;
+
+function isFileDrag(event: React.DragEvent): boolean {
+  return Array.from(event.dataTransfer?.types ?? []).includes('Files');
+}
+
+/** The chat body and the composer take dropped files as chat attachments: we leave those drops alone. */
+function isOverChatDropZone(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[data-drop-zone="true"]') !== null;
 }
 
 interface PdfFlashTarget {
@@ -213,10 +277,17 @@ const PdfTabAnnotationBridge = memo(function PdfTabAnnotationBridge({
  *
  * Frame:
  * - 44px top bar (`Matter › Job`, layout segmented toggle `Agent / Both / Documents`)
- * - 44px left rail (Agent, Matters, Theme, Patent Data Keys, Settings)
+ * - 44px left rail (Agent, Matters, Web, MCP & Extensions, Skills, Playbooks, Theme, Keys, Settings)
  * - Main workspace: Agent panel (home or side panel) + Document panes area
+ * - Control views (MCP, Skills, Playbooks, Settings) open on top of the workspace, beside the
+ *   same rail. The workspace stays mounted (hidden), so nothing reloads on the way back.
  */
-export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, liveVoice }) => {
+export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
+  activeSessions,
+  liveVoice,
+  controlSection = null,
+  controlContent = null,
+}) => {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -559,12 +630,14 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
     [workbench.folderPath, workbench.matterFiles, updateArrangement]
   );
 
+  const isControlView = controlSection !== null;
+
   const toggleFilesMenu = useCallback(() => {
-    if (!workbench.matter || !workbench.activeJob) {
+    if (!workbench.matter || !workbench.activeJob || isControlView) {
       return;
     }
     setFilesMenuOpen((prev) => !prev);
-  }, [workbench.matter, workbench.activeJob]);
+  }, [workbench.matter, workbench.activeJob, isControlView]);
 
   const registerPdfOverlayApi = useCallback(
     (tabId: string, api: PdfAnnotationOverlayApi | null) => {
@@ -1096,6 +1169,163 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
     [activeJobId, removeJobDocument]
   );
 
+  // --- Add files from the computer (button, Files menu, or drop from Finder / Explorer) ---
+  const [addingFiles, setAddingFiles] = useState(false);
+  const addingFilesRef = useRef(false);
+  const activeJobTitle = workbench.activeJob?.title;
+
+  const reportImportResult = useCallback(
+    (result: MatterImportResult, options?: { openFirst?: boolean }) => {
+      if (result.canceled) {
+        return;
+      }
+      const { added } = result;
+      if (added.length > 0) {
+        const copiedCount = added.filter((file) => file.copied).length;
+        const where =
+          copiedCount > 0 ? 'Copied into the matter folder' : 'Already in the matter folder';
+        const linked = activeJobTitle && !result.jobLinkError ? ` and linked to ${activeJobTitle}` : '';
+        toastSuccess({
+          title: added.length === 1 ? `${added[0].name} added` : `${added.length} files added`,
+          msg: `${where}${linked}.`,
+        });
+        if (options?.openFirst) {
+          const firstDocument = added.find((file) => DOCUMENT_TO_OPEN_RE.test(file.path));
+          if (firstDocument) {
+            openMatterFile(firstDocument.path, { beside: false });
+          }
+        }
+      }
+      if (result.jobLinkError) {
+        toastError({
+          title: 'Files added, but not linked to the job',
+          msg: result.jobLinkError,
+        });
+      }
+      const skippedText = describeSkippedImports(result);
+      if (skippedText) {
+        const count = result.skipped.filter((item) => item.reason !== 'duplicate').length;
+        toastError({
+          title: count === 1 ? '1 file not added' : `${count} files not added`,
+          msg: skippedText,
+        });
+      }
+    },
+    [activeJobTitle, openMatterFile]
+  );
+
+  const runImport = useCallback(
+    async (
+      run: (
+        folderPath: string,
+        api: MatterElectronAPI,
+        jobId: string | undefined
+      ) => Promise<MatterImportResult>,
+      options?: { openFirst?: boolean }
+    ) => {
+      const folderPath = workbench.folderPath;
+      const api = window.electron?.matter;
+      if (!folderPath || !api || !workbench.matter || addingFilesRef.current) {
+        return;
+      }
+      addingFilesRef.current = true;
+      setAddingFiles(true);
+      try {
+        const result = await run(folderPath, api, activeJobId ?? undefined);
+        reportImportResult(result, options);
+      } catch (error) {
+        toastError({
+          title: "Couldn't add the files",
+          msg: error instanceof Error ? error.message : String(error),
+        });
+      } finally {
+        addingFilesRef.current = false;
+        setAddingFiles(false);
+      }
+    },
+    [workbench.folderPath, workbench.matter, activeJobId, reportImportResult]
+  );
+
+  /** The "Add files" buttons of the agent panel and the empty documents area. */
+  const handleAddFiles = useCallback(() => {
+    void runImport((folderPath, api, jobId) => api.pickAndImportFiles(folderPath, jobId), {
+      openFirst: true,
+    });
+  }, [runImport]);
+
+  /** In the Files menu the new files show in the list, so nothing opens. */
+  const handleAddFilesFromMenu = useCallback(() => {
+    void runImport((folderPath, api, jobId) => api.pickAndImportFiles(folderPath, jobId), {
+      openFirst: false,
+    });
+  }, [runImport]);
+
+  const importDroppedFiles = useCallback(
+    (files: File[]) => {
+      void runImport((folderPath, api, jobId) => api.importFiles(folderPath, files, jobId), {
+        openFirst: true,
+      });
+    },
+    [runImport]
+  );
+
+  const [fileDragActive, setFileDragActive] = useState(false);
+  const fileDragDepthRef = useRef(0);
+  const canDropFiles = Boolean(
+    workbench.matter && workbench.folderPath && workbench.activeJob && !isControlView
+  );
+
+  useEffect(() => {
+    if (!canDropFiles) {
+      fileDragDepthRef.current = 0;
+      setFileDragActive(false);
+    }
+  }, [canDropFiles]);
+
+  const handleShellDragEnter = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      if (!canDropFiles || !isFileDrag(event)) return;
+      fileDragDepthRef.current += 1;
+      setFileDragActive(!isOverChatDropZone(event.target));
+    },
+    [canDropFiles]
+  );
+
+  const handleShellDragOver = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      if (!canDropFiles || !isFileDrag(event)) return;
+      if (isOverChatDropZone(event.target)) {
+        setFileDragActive(false);
+        return;
+      }
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      setFileDragActive(true);
+    },
+    [canDropFiles]
+  );
+
+  const handleShellDragLeave = useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    if (!isFileDrag(event)) return;
+    fileDragDepthRef.current = Math.max(0, fileDragDepthRef.current - 1);
+    if (fileDragDepthRef.current === 0) {
+      setFileDragActive(false);
+    }
+  }, []);
+
+  const handleShellDrop = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      fileDragDepthRef.current = 0;
+      setFileDragActive(false);
+      if (!canDropFiles || event.defaultPrevented || isOverChatDropZone(event.target)) return;
+      const files = Array.from(event.dataTransfer?.files ?? []);
+      if (files.length === 0) return;
+      event.preventDefault();
+      importDroppedFiles(files);
+    },
+    [canDropFiles, importDroppedFiles]
+  );
+
   const setLayout = useCallback(
     (nextLayout: WorkbenchLayout) => {
       updateArrangement((prev) => ({
@@ -1143,6 +1373,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
   // Keyboard shortcut: ⌘\ (macOS) or Ctrl+\ (Windows/Linux) toggles agent panel visibility
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (isControlView) {
+        return;
+      }
       const modifier = isMac ? event.metaKey : event.ctrlKey;
       if (modifier && !event.shiftKey && !event.altKey && event.key === '\\') {
         event.preventDefault();
@@ -1151,7 +1384,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isMac, toggleAgentHidden]);
+  }, [isMac, isControlView, toggleAgentHidden]);
 
   const handleOpenSettings = useCallback(
     (section?: string) => {
@@ -1162,6 +1395,96 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
       }
     },
     [navigate]
+  );
+
+  const handleOpenControl = useCallback(
+    (section: WorkbenchControlSection) => {
+      navigate(WORKBENCH_CONTROL_PATHS[section]);
+    },
+    [navigate]
+  );
+
+  const handleBackToWorkbench = useCallback(() => {
+    navigate('/');
+  }, [navigate]);
+
+  /** A workbench act from the rail (Agent, Web, Matters) also closes the control view in front. */
+  const leaveControlView = useCallback(() => {
+    if (isControlView) {
+      navigate('/');
+    }
+  }, [isControlView, navigate]);
+
+  const handleRailFocusAgent = useCallback(() => {
+    leaveControlView();
+    focusAgent();
+  }, [leaveControlView, focusAgent]);
+
+  const handleRailOpenWebTab = useCallback(() => {
+    leaveControlView();
+    handleOpenWebTab();
+  }, [leaveControlView, handleOpenWebTab]);
+
+  const { chooseFolderAndOpen, openFolderPath } = workbench;
+
+  const handleRailChooseFolder = useCallback(() => {
+    leaveControlView();
+    void chooseFolderAndOpen();
+  }, [leaveControlView, chooseFolderAndOpen]);
+
+  const handleRailOpenFolderPath = useCallback(
+    (target: string) => {
+      leaveControlView();
+      void openFolderPath(target);
+    },
+    [leaveControlView, openFolderPath]
+  );
+
+  const matterFileCount = workbench.matterFiles.length;
+
+  const documentsEmptyState = useMemo(
+    () => (
+      <section
+        aria-label="Documents"
+        className={cn(
+          'flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center px-6 text-center',
+          deskClass
+        )}
+      >
+        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-border-secondary bg-background-primary text-text-tertiary">
+          <FileText className="h-4 w-4" />
+        </div>
+        <h2 className="text-sm font-medium text-text-primary">No documents open</h2>
+        <p className="mt-1 max-w-xs text-xs leading-relaxed text-text-secondary">
+          {matterFileCount === 0
+            ? 'This matter folder has no files yet. Add the PDFs, Word files and prior art, or drop them here.'
+            : 'Documents open here, side by side, while you work with the agent.'}
+        </p>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          {matterFileCount > 0 && (
+            <button
+              type="button"
+              onClick={handleOpenFilesMenu}
+              className="inline-flex items-center gap-2 rounded-full border border-border-primary bg-background-primary px-3 py-1.5 text-xs font-medium text-text-primary transition-colors hover:bg-background-tertiary"
+            >
+              Open a file
+              <kbd className="font-sans text-text-tertiary">{isMac ? '⌘P' : 'Ctrl+P'}</kbd>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleAddFiles}
+            disabled={addingFiles}
+            data-testid="documents-empty-add-files"
+            className="inline-flex items-center gap-1.5 rounded-full border border-border-primary bg-background-primary px-3 py-1.5 text-xs font-medium text-text-primary transition-colors hover:bg-background-tertiary disabled:pointer-events-none disabled:opacity-50"
+          >
+            <FilePlus2 className="h-3.5 w-3.5 text-text-tertiary" />
+            {addingFiles ? 'Adding files…' : 'Add files…'}
+          </button>
+        </div>
+      </section>
+    ),
+    [matterFileCount, handleOpenFilesMenu, handleAddFiles, addingFiles, isMac]
   );
 
   const isAgentVisible = !arrangement.agentHidden && arrangement.layout !== 'documents';
@@ -1175,8 +1498,13 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
   return (
     <div
       ref={shellRef}
-      className="flex h-full w-full min-w-0 flex-col overflow-x-hidden bg-background-primary text-text-primary"
+      className="relative flex h-full w-full min-w-0 flex-col overflow-x-hidden bg-background-primary text-text-primary"
       data-testid="workbench-shell"
+      data-control-section={controlSection ?? undefined}
+      onDragEnter={handleShellDragEnter}
+      onDragOver={handleShellDragOver}
+      onDragLeave={handleShellDragLeave}
+      onDrop={handleShellDrop}
     >
       {/* 44px Top bar */}
       <header
@@ -1186,26 +1514,61 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
         )}
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
-        <MatterJobSelector
-          matter={workbench.matter}
-          folderPath={workbench.folderPath}
-          jobs={workbench.jobs}
-          activeJob={workbench.activeJob}
-          jobStates={workbench.jobStates}
-          recentMatters={workbench.recentMatters}
-          discoveredFolders={workbench.discoveredFolders}
-          onChooseFolder={() => void workbench.chooseFolderAndOpen()}
-          onOpenFolderPath={(target) => void workbench.openFolderPath(target)}
-          onSelectJob={(jobId) => void workbench.selectJob(jobId)}
-          onCreateJob={workbench.createJob}
-          onRenameJob={workbench.renameJob}
-          onUpdateJobState={workbench.updateJobState}
-        />
+        {isControlView && (
+          <div className="no-drag flex min-w-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={handleBackToWorkbench}
+              title="Back to the open matter, job, chat and documents"
+              data-testid="control-back-button"
+              className="-ml-1 inline-flex h-7 flex-none items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-text-secondary transition-colors hover:bg-background-secondary hover:text-text-primary"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back to workbench</span>
+            </button>
+            <span aria-hidden="true" className="text-xs text-text-tertiary">
+              /
+            </span>
+            <h1
+              className="truncate px-1 text-[13px] font-medium text-text-primary"
+              data-testid="control-view-title"
+            >
+              {controlSection ? WORKBENCH_CONTROL_TITLES[controlSection] : null}
+            </h1>
+          </div>
+        )}
+
+        <div className={cn('flex min-w-0 items-center', isControlView && 'hidden')}>
+          <MatterJobSelector
+            matter={workbench.matter}
+            folderPath={workbench.folderPath}
+            jobs={workbench.jobs}
+            activeJob={workbench.activeJob}
+            jobStates={workbench.jobStates}
+            recentMatters={workbench.recentMatters}
+            discoveredFolders={workbench.discoveredFolders}
+            onChooseFolder={() => void workbench.chooseFolderAndOpen()}
+            onOpenFolderPath={(target) => void workbench.openFolderPath(target)}
+            onSelectJob={(jobId) => void workbench.selectJob(jobId)}
+            onCreateJob={workbench.createJob}
+            onRenameJob={workbench.renameJob}
+            onUpdateJobState={workbench.updateJobState}
+          />
+        </div>
 
         <div className="min-w-0 flex-1" />
 
+        {isControlView && workbench.matter && workbench.activeJob && (
+          <span
+            className="hidden min-w-0 truncate text-xs text-text-tertiary sm:block"
+            title="Kept open behind this view"
+          >
+            {workbench.matter.name} · {workbench.activeJob.title}
+          </span>
+        )}
+
         {/* Views + Files button + Layout segmented control + agent side controls */}
-        {workbench.matter && workbench.activeJob && (
+        {!isControlView && workbench.matter && workbench.activeJob && (
           <div className="no-drag flex flex-none items-center gap-1.5">
             <ViewsMenuButton views={availableViews} onOpenView={openViewTab} />
             <button
@@ -1287,169 +1650,216 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
           activeFolderPath={workbench.folderPath}
           recentMatters={workbench.recentMatters}
           discoveredFolders={workbench.discoveredFolders}
-          onFocusAgent={focusAgent}
-          onOpenWebTab={handleOpenWebTab}
-          onChooseFolder={() => void workbench.chooseFolderAndOpen()}
-          onOpenFolderPath={(target) => void workbench.openFolderPath(target)}
+          onFocusAgent={handleRailFocusAgent}
+          onOpenWebTab={handleRailOpenWebTab}
+          onChooseFolder={handleRailChooseFolder}
+          onOpenFolderPath={handleRailOpenFolderPath}
           onOpenSettings={handleOpenSettings}
+          activeControl={controlSection}
+          onOpenControl={handleOpenControl}
         />
 
-        <main className="flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden">
-          {workbench.isLoading ? (
-            <div className="flex flex-1 items-center justify-center text-xs text-text-tertiary">
-              Loading matter…
-            </div>
-          ) : !workbench.matter || !workbench.folderPath || !workbench.activeJob ? (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center px-6 py-10">
-              <div className="w-full max-w-md text-center">
-                <h1 className="text-lg font-semibold tracking-tight text-text-primary">
-                  Open a matter folder
-                </h1>
-                <p className="mt-1.5 text-xs leading-relaxed text-text-secondary">
-                  Choose any folder on your computer or shared drive. Your files stay in place.
-                </p>
-
-                <button
-                  type="button"
-                  onClick={() => void workbench.chooseFolderAndOpen()}
-                  className="mt-5 inline-flex items-center gap-2 rounded-full bg-background-inverse px-4 py-2 text-xs font-medium text-text-inverse hover:opacity-90 transition-opacity"
-                  data-testid="empty-open-folder-button"
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  <span>Open folder…</span>
-                </button>
-
-                {workbench.recentMatters.length > 0 && (
-                  <div className="mt-7 text-left">
-                    <div className="mb-2 text-[11px] font-medium text-text-tertiary">
-                      Recent matters
-                    </div>
-                    <div className="space-y-1">
-                      {workbench.recentMatters.slice(0, 6).map((entry) => (
-                        <button
-                          key={entry.folderPath}
-                          type="button"
-                          onClick={() => void workbench.openFolderPath(entry.folderPath)}
-                          className="flex w-full items-center gap-2.5 rounded-lg border border-border-secondary bg-background-primary px-3 py-2 text-left transition-colors hover:bg-background-secondary"
-                        >
-                          <FolderOpen className="h-3.5 w-3.5 flex-none text-text-tertiary" />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[13px] font-medium text-text-primary">
-                              {entry.name}
-                            </span>
-                            <span className="block truncate text-[11px] text-text-tertiary">
-                              {entry.folderPath}
-                            </span>
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {workbench.error && (
-                  <p className="mt-4 text-xs text-text-danger" role="alert">
-                    {workbench.error}
-                  </p>
-                )}
+        <div className="relative flex min-h-0 min-w-0 flex-1">
+          {/* The workspace stays mounted under a control view: `invisible` (not `hidden`) keeps its
+              layout, so PDF pages, scroll places, web views and streaming chats stay as they are. */}
+          <main
+            className={cn(
+              'flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden',
+              isControlView && 'invisible'
+            )}
+            aria-hidden={isControlView || undefined}
+            inert={isControlView}
+            data-testid="workbench-main"
+          >
+            {workbench.isLoading ? (
+              <div className="flex flex-1 items-center justify-center text-xs text-text-tertiary">
+                Loading matter…
               </div>
-            </div>
-          ) : (
-            <>
-              {isAgentVisible && (
-                <AgentPanel
-                  matter={workbench.matter}
-                  matterFolder={workbench.folderPath}
-                  job={workbench.activeJob}
-                  jobState={workbench.activeJobState}
-                  matterFiles={workbench.matterFiles}
-                  isSidePanel={isSidePanel}
-                  agentSide={arrangement.agentSide}
-                  activeSessions={activeSessions}
-                  liveVoice={liveVoice}
-                  onRecordJobChat={workbench.recordJobChat}
-                  onSelectJobChat={workbench.selectJobChat}
-                  onRenameJob={workbench.renameJob}
-                  onSwapSide={swapAgentSide}
-                  onHidePanel={toggleAgentHidden}
-                  onOpenDocument={openMatterFile}
-                  onOpenSourceChip={handleOpenSourceChip}
-                  onOpenView={openViewTab}
-                  onOpenFilesMenu={handleOpenFilesMenu}
-                  appendAttachment={pendingComposerAttachment}
-                  onAppendAttachmentConsumed={handleComposerAttachmentConsumed}
-                />
-              )}
+            ) : !workbench.matter || !workbench.folderPath || !workbench.activeJob ? (
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center px-6 py-10">
+                <div className="w-full max-w-md text-center">
+                  <h1 className="text-lg font-semibold tracking-tight text-text-primary">
+                    Open a matter folder
+                  </h1>
+                  <p className="mt-1.5 text-xs leading-relaxed text-text-secondary">
+                    Choose any folder on your computer or shared drive. Your files stay in place.
+                  </p>
 
-              {showDocumentsArea && (
-                <div
-                  className={cn(
-                    'relative min-h-0 min-w-0 flex-1 flex-row overflow-hidden',
-                    isSidePanel ? 'hidden md:flex' : 'flex'
-                  )}
-                >
-                  {openPdfTabs.map((tab) => (
-                    <PdfTabAnnotationBridge
-                      key={tab.id}
-                      tabId={tab.id}
-                      document={tab.path}
-                      sha256={sha256ByPath[tab.path]}
-                      annotations={annotations}
-                      activeAnnotationId={activeAnnotationId}
-                      flash={
-                        pdfFlash &&
-                        pdfFlash.document === tab.path &&
-                        (!pdfFlash.tabId || pdfFlash.tabId === tab.id)
-                          ? pdfFlash.request
-                          : null
-                      }
-                      boxMode={boxMode}
-                      onBoxModeChange={setBoxMode}
-                      onOpenAnnotation={handleOpenAnnotationFromPage}
-                      onComment={handleDraftComment}
-                      onAskAgent={handleDraftAskAgent}
-                      onRegister={registerPdfOverlayApi}
-                      onMissingIdsChange={handleMissingIdsChange}
-                    />
-                  ))}
-                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                    <PaneContainer
-                      state={panesState}
-                      dispatch={dispatchPanes}
-                      files={paneFileAccess}
-                      revisions={workbench.fileRevisions}
-                      renderCustomTab={renderCustomTab}
-                      renderPdfPageOverlay={renderPdfPageOverlay}
-                      onPdfPageTextReady={handlePdfPageTextReady}
-                      renderPdfToolbarEnd={renderPdfToolbarEnd}
-                      onOpenFilesMenu={handleOpenFilesMenu}
-                    />
-                  </div>
-                  {drawerOpen && activePdfTab && (
-                    <div className="absolute inset-y-0 right-0 z-30 flex w-[300px] max-w-[88%] flex-none border-l border-border-secondary bg-background-primary shadow-lg lg:static lg:z-auto lg:shadow-none">
-                      <AnnotationDrawer
-                        document={activePdfTab.path}
-                        documentLabel={activePdfTab.title}
-                        annotations={annotations}
-                        activeAnnotationId={activeAnnotationId}
-                        onActiveAnnotationChange={setActiveAnnotationId}
-                        onJumpToAnnotation={handleJumpToAnnotation}
-                        onReply={handleDrawerReply}
-                        onAskAgent={handleDrawerAskAgent}
-                        onResolve={handleDrawerResolve}
-                        onReopen={handleDrawerReopen}
-                        currentSha256={sha256ByPath[activePdfTab.path]}
-                        missingAnnotationIds={missingIdsByTab[activePdfTab.id]}
-                        onClose={() => setDrawerOpen(false)}
-                      />
+                  <button
+                    type="button"
+                    onClick={() => void workbench.chooseFolderAndOpen()}
+                    className="mt-5 inline-flex items-center gap-2 rounded-full bg-background-inverse px-4 py-2 text-xs font-medium text-text-inverse hover:opacity-90 transition-opacity"
+                    data-testid="empty-open-folder-button"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span>Open folder…</span>
+                  </button>
+
+                  {workbench.recentMatters.length > 0 && (
+                    <div className="mt-7 text-left">
+                      <div className="mb-2 text-[11px] font-medium text-text-tertiary">
+                        Recent matters
+                      </div>
+                      <div className="space-y-1">
+                        {workbench.recentMatters.slice(0, 6).map((entry) => (
+                          <button
+                            key={entry.folderPath}
+                            type="button"
+                            onClick={() => void workbench.openFolderPath(entry.folderPath)}
+                            className="flex w-full items-center gap-2.5 rounded-lg border border-border-secondary bg-background-primary px-3 py-2 text-left transition-colors hover:bg-background-secondary"
+                          >
+                            <FolderOpen className="h-3.5 w-3.5 flex-none text-text-tertiary" />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[13px] font-medium text-text-primary">
+                                {entry.name}
+                              </span>
+                              <span className="block truncate text-[11px] text-text-tertiary">
+                                {entry.folderPath}
+                              </span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
+                  )}
+
+                  {workbench.error && (
+                    <p className="mt-4 text-xs text-text-danger" role="alert">
+                      {workbench.error}
+                    </p>
                   )}
                 </div>
-              )}
-            </>
+              </div>
+            ) : (
+              <>
+                {isAgentVisible && (
+                  <AgentPanel
+                    matter={workbench.matter}
+                    matterFolder={workbench.folderPath}
+                    job={workbench.activeJob}
+                    jobState={workbench.activeJobState}
+                    matterFiles={workbench.matterFiles}
+                    isSidePanel={isSidePanel}
+                    agentSide={arrangement.agentSide}
+                    activeSessions={activeSessions}
+                    liveVoice={liveVoice}
+                    onRecordJobChat={workbench.recordJobChat}
+                    onSelectJobChat={workbench.selectJobChat}
+                    onRenameJob={workbench.renameJob}
+                    onSwapSide={swapAgentSide}
+                    onHidePanel={toggleAgentHidden}
+                    onOpenDocument={openMatterFile}
+                    onOpenSourceChip={handleOpenSourceChip}
+                    onOpenView={openViewTab}
+                    onOpenFilesMenu={handleOpenFilesMenu}
+                    onAddFiles={handleAddFiles}
+                    addingFiles={addingFiles}
+                    appendAttachment={pendingComposerAttachment}
+                    onAppendAttachmentConsumed={handleComposerAttachmentConsumed}
+                  />
+                )}
+
+                {showDocumentsArea && (
+                  <div
+                    className={cn(
+                      'relative min-h-0 min-w-0 flex-1 flex-row overflow-hidden',
+                      isSidePanel ? 'hidden md:flex' : 'flex'
+                    )}
+                  >
+                    {openPdfTabs.map((tab) => (
+                      <PdfTabAnnotationBridge
+                        key={tab.id}
+                        tabId={tab.id}
+                        document={tab.path}
+                        sha256={sha256ByPath[tab.path]}
+                        annotations={annotations}
+                        activeAnnotationId={activeAnnotationId}
+                        flash={
+                          pdfFlash &&
+                          pdfFlash.document === tab.path &&
+                          (!pdfFlash.tabId || pdfFlash.tabId === tab.id)
+                            ? pdfFlash.request
+                            : null
+                        }
+                        boxMode={boxMode}
+                        onBoxModeChange={setBoxMode}
+                        onOpenAnnotation={handleOpenAnnotationFromPage}
+                        onComment={handleDraftComment}
+                        onAskAgent={handleDraftAskAgent}
+                        onRegister={registerPdfOverlayApi}
+                        onMissingIdsChange={handleMissingIdsChange}
+                      />
+                    ))}
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                      <PaneContainer
+                        state={panesState}
+                        dispatch={dispatchPanes}
+                        files={paneFileAccess}
+                        revisions={workbench.fileRevisions}
+                        renderCustomTab={renderCustomTab}
+                        renderPdfPageOverlay={renderPdfPageOverlay}
+                        onPdfPageTextReady={handlePdfPageTextReady}
+                        renderPdfToolbarEnd={renderPdfToolbarEnd}
+                        onOpenFilesMenu={handleOpenFilesMenu}
+                        emptyState={documentsEmptyState}
+                      />
+                    </div>
+                    {drawerOpen && activePdfTab && (
+                      <div className="absolute inset-y-0 right-0 z-30 flex w-[300px] max-w-[88%] flex-none border-l border-border-secondary bg-background-primary shadow-lg lg:static lg:z-auto lg:shadow-none">
+                        <AnnotationDrawer
+                          document={activePdfTab.path}
+                          documentLabel={activePdfTab.title}
+                          annotations={annotations}
+                          activeAnnotationId={activeAnnotationId}
+                          onActiveAnnotationChange={setActiveAnnotationId}
+                          onJumpToAnnotation={handleJumpToAnnotation}
+                          onReply={handleDrawerReply}
+                          onAskAgent={handleDrawerAskAgent}
+                          onResolve={handleDrawerResolve}
+                          onReopen={handleDrawerReopen}
+                          currentSha256={sha256ByPath[activePdfTab.path]}
+                          missingAnnotationIds={missingIdsByTab[activePdfTab.id]}
+                          onClose={() => setDrawerOpen(false)}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </main>
+
+          {isControlView && (
+            <section
+              aria-label={controlSection ? WORKBENCH_CONTROL_TITLES[controlSection] : undefined}
+              data-testid="workbench-control-view"
+              data-section={controlSection ?? undefined}
+              className="absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col overflow-hidden bg-background-primary [&>.h-dvh]:h-full [&>.h-dvh>div]:pt-0"
+            >
+              {controlContent}
+            </section>
           )}
-        </main>
+        </div>
       </div>
+
+      {fileDragActive && workbench.matter && workbench.activeJob && (
+        <div
+          aria-hidden="true"
+          data-testid="workbench-file-drop-overlay"
+          className="pointer-events-none absolute inset-x-2 bottom-2 top-[52px] z-[90] flex items-center justify-center rounded-xl border border-dashed border-border-primary bg-background-primary/80"
+        >
+          <div className="flex max-w-sm flex-col items-center px-6 text-center">
+            <FilePlus2 className="h-5 w-5 text-text-secondary" />
+            <p className="mt-2 text-[13px] font-medium text-text-primary">
+              Drop to add to {workbench.matter.name}
+            </p>
+            <p className="mt-0.5 text-xs leading-relaxed text-text-tertiary">
+              The files are copied into the matter folder and linked to {workbench.activeJob.title}.
+              No file is overwritten.
+            </p>
+          </div>
+        </div>
+      )}
 
       {workbench.matter && workbench.activeJob && (
         <FilesMenu
@@ -1462,6 +1872,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
           onOpenView={handleFilesMenuOpenView}
           onAddToJob={handleAddFileToJob}
           onRemoveFromJob={handleRemoveFileFromJob}
+          onAddFiles={handleAddFilesFromMenu}
+          addingFiles={addingFiles}
         />
       )}
 

@@ -426,6 +426,21 @@ const electronAPI: ElectronAPI = {
         ipcRenderer.removeListener('matter:files-changed', listener);
       };
     },
+    pickAndImportFiles: (folderPath, jobId) =>
+      ipcRenderer.invoke('matter:pick-and-import-files', folderPath, jobId),
+    importFiles: (folderPath, files, jobId) => {
+      // Only real dropped files have a path. A File made in the page has none and is left out.
+      const sourcePaths = Array.from(files ?? [])
+        .map((file) => {
+          try {
+            return webUtils.getPathForFile(file);
+          } catch {
+            return '';
+          }
+        })
+        .filter((sourcePath): sourcePath is string => Boolean(sourcePath));
+      return ipcRenderer.invoke('matter:import-files', folderPath, sourcePaths, jobId);
+    },
     listAnnotations: (folderPath, documentFilter) =>
       ipcRenderer.invoke('matter:list-annotations', folderPath, documentFilter),
     getAnnotation: (folderPath, id) => ipcRenderer.invoke('matter:get-annotation', folderPath, id),

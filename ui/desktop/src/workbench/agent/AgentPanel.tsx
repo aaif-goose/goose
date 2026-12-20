@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   File,
   FileImage,
+  FilePlus2,
   FileText,
   FileType,
   History,
@@ -55,6 +56,10 @@ interface AgentPanelProps {
   onOpenSourceChip?: (chip: SourceChip, options: { beside: boolean }) => void;
   onOpenView?: (view: AgentViewDescriptor, options?: { autoOpen?: boolean; beside?: boolean }) => void;
   onOpenFilesMenu?: () => void;
+  /** Copies files from the computer into the matter folder and points this job to them. */
+  onAddFiles?: () => void;
+  /** `true` while an import runs. */
+  addingFiles?: boolean;
   appendAttachment?: ChatInputAttachment | null;
   onAppendAttachmentConsumed?: () => void;
 }
@@ -113,6 +118,8 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
   onOpenSourceChip,
   onOpenView,
   onOpenFilesMenu,
+  onAddFiles,
+  addingFiles = false,
   appendAttachment,
   onAppendAttachmentConsumed,
 }) => {
@@ -295,7 +302,7 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
     }
     return {
       freshChatCards: matterFiles.slice(0, MAX_FRESH_CHAT_CARDS),
-      freshChatHeading: 'Files of this matter',
+      freshChatHeading: matterFiles.length > 0 ? 'Files of this matter' : 'Files of this job',
       totalAvailableFiles: matterFiles.length,
     };
   }, [job.documents, matterFiles]);
@@ -548,17 +555,30 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
               </div>
             )}
 
-            {freshChatCards.length > 0 && onOpenDocument && (
+            {((freshChatCards.length > 0 && onOpenDocument) || onAddFiles) && (
               <div className="mt-5 px-1" data-testid="fresh-chat-file-cards">
-                <div className="mb-2 flex items-center justify-between px-1">
-                  <span className="text-[11px] font-medium text-text-tertiary">
+                <div className="mb-2 flex items-center justify-between gap-1 px-1">
+                  <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-text-tertiary">
                     {freshChatHeading}
                   </span>
-                  {onOpenFilesMenu && (
+                  {onAddFiles && (
+                    <button
+                      type="button"
+                      onClick={onAddFiles}
+                      disabled={addingFiles}
+                      title="Copy files from your computer into the matter folder"
+                      data-testid="fresh-chat-add-files"
+                      className="inline-flex flex-none items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-text-tertiary transition-colors hover:bg-background-secondary hover:text-text-primary disabled:pointer-events-none disabled:opacity-50"
+                    >
+                      <FilePlus2 className="h-3 w-3" />
+                      <span>{addingFiles ? 'Adding…' : 'Add files'}</span>
+                    </button>
+                  )}
+                  {onOpenFilesMenu && freshChatCards.length > 0 && (
                     <button
                       type="button"
                       onClick={onOpenFilesMenu}
-                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-text-tertiary transition-colors hover:bg-background-secondary hover:text-text-primary"
+                      className="inline-flex flex-none items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-text-tertiary transition-colors hover:bg-background-secondary hover:text-text-primary"
                     >
                       <span>
                         {totalAvailableFiles > freshChatCards.length
@@ -569,9 +589,27 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
                     </button>
                   )}
                 </div>
+                {freshChatCards.length === 0 && onAddFiles && (
+                  <button
+                    type="button"
+                    onClick={onAddFiles}
+                    disabled={addingFiles}
+                    data-testid="fresh-chat-empty-add-files"
+                    className="flex w-full flex-col items-center rounded-lg border border-dashed border-border-primary px-4 py-5 text-center transition-colors hover:bg-background-secondary disabled:pointer-events-none disabled:opacity-60"
+                  >
+                    <FilePlus2 className="h-4 w-4 text-text-tertiary" />
+                    <span className="mt-2 text-[13px] font-medium text-text-primary">
+                      {addingFiles ? 'Adding files…' : 'Add files to this matter'}
+                    </span>
+                    <span className="mt-0.5 text-[11px] leading-relaxed text-text-tertiary">
+                      PDF, Word, prior art and letters. Or drop them on the window.
+                    </span>
+                  </button>
+                )}
                 <div
                   className={cn(
                     'grid gap-1.5',
+                    freshChatCards.length === 0 && 'hidden',
                     isSidePanel ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'
                   )}
                 >
@@ -579,7 +617,7 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
                     <button
                       key={file.path}
                       type="button"
-                      onClick={(event) => onOpenDocument(file.path, { beside: event.altKey })}
+                      onClick={(event) => onOpenDocument?.(file.path, { beside: event.altKey })}
                       title={`Open ${file.name} beside the agent`}
                       className="flex min-w-0 items-start gap-2.5 rounded-lg border border-border-secondary bg-background-primary px-3 py-2 text-left transition-colors hover:border-border-primary hover:bg-background-secondary"
                     >

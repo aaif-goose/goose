@@ -1,4 +1,11 @@
-import { app, ipcMain, type IpcMainInvokeEvent } from 'electron';
+import {
+  BrowserWindow,
+  app,
+  dialog,
+  ipcMain,
+  type IpcMainInvokeEvent,
+  type OpenDialogOptions,
+} from 'electron';
 import path from 'node:path';
 import type { Arrangement, JobState, PersonJobState } from '@patbeam/craft';
 import { DEFAULT_JOB_TITLE, MatterStore, isMatterFolder, readMatterFile } from './matterStore';
@@ -6,6 +13,7 @@ import { AnnotationStore, computeMatterFileSha256 } from './annotationStore';
 import { PersonStore } from './personStore';
 import {
   authorizeMatterFolder,
+  buildMtimeMap,
   getMatterFileUrl,
   listMatterFiles,
   openMatterFileExternal,
@@ -14,6 +22,7 @@ import {
   readMatterTextFile,
   watchMatterFiles,
 } from './matterFiles';
+import { importFilesIntoMatter } from './matterImport';
 import type {
   AddAnnotationReplyPayload,
   CreateAnnotationPayload,
@@ -21,9 +30,35 @@ import type {
   InitMatterPayload,
   MatterAnnotationsChangedEvent,
   MatterChangedEvent,
+  MatterFilesChangedEvent,
   MatterFolderCheckResult,
+  MatterImportResult,
   OpenedMatterPayload,
 } from './types';
+
+/** The file types that the "Add files" dialog shows first. "All files" stays one choice away. */
+const IMPORT_DIALOG_FILTERS: OpenDialogOptions['filters'] = [
+  {
+    name: 'Patent documents',
+    extensions: [
+      'pdf',
+      'docx',
+      'doc',
+      'md',
+      'markdown',
+      'txt',
+      'png',
+      'jpg',
+      'jpeg',
+      'webp',
+      'gif',
+      'svg',
+      'tif',
+      'tiff',
+    ],
+  },
+  { name: 'All files', extensions: ['*'] },
+];
 
 let registered = false;
 
@@ -296,6 +331,114 @@ export function registerMatterIpcHandlers(): void {
   ipcMain.handle('matter:unwatch', async (event) => {
     stopWatcherForSender(event.sender.id);
   });
+
+  /**
+   * A window can add files only to the matter that it has open (the one it watches).
+   * The folder path comes from the page, so this check stops a write to any other folder.
+   */
+  const requireOpenMatter = (event: IpcMainInvokeEvent, folderPath: unknown): ActiveWatcher => {
+    if (typeof folderPath !== 'string' || !folderPath.trim()) {
+      throw new Error('Matter folder path is required');
+    }
+    const watcher = watchersBySender.get(event.sender.id);
+    if (!watcher || watcher.folderPath !== path.resolve(folderPath)) {
+      throw new Error('Open this matter before you add files to it');
+    }
+    return watcher;
+  };
+
+  const assertOptionalJobId = (jobId: unknown): string | undefined => {
+    if (jobId === undefined || jobId === null || jobId === '') {
+      return undefined;
+    }
+    if (typeof jobId !== 'string') {
+      throw new Error('Invalid job ID');
+    }
+    return jobId;
+  };
+
+  /** Sends the new file list (and the jobs, when a job changed) at once, before fs.watch fires. */
+  const pushImportRefresh = async (
+    event: IpcMainInvokeEvent,
+    watcher: ActiveWatcher,
+    jobsChanged: boolean
+  ): Promise<void> => {
+    const sender = event.sender;
+    const files = await listMatterFiles(watcher.folderPath);
+    if (sender.isDestroyed()) {
+      return;
+    }
+    const filesEvent: MatterFilesChangedEvent = {
+      folderPath: watcher.folderPath,
+      files,
+      mtimeByPath: buildMtimeMap(files),
+    };
+    sender.send('matter:files-changed', filesEvent);
+
+    if (jobsChanged) {
+      const [matter, jobs] = await Promise.all([
+        watcher.store.getMatter(),
+        watcher.store.listJobs(),
+      ]);
+      if (sender.isDestroyed()) {
+        return;
+      }
+      const matterEvent: MatterChangedEvent = { folderPath: watcher.folderPath, matter, jobs };
+      sender.send('matter:changed', matterEvent);
+    }
+  };
+
+  const importAndRefresh = async (
+    event: IpcMainInvokeEvent,
+    watcher: ActiveWatcher,
+    sourcePaths: string[],
+    jobId: string | undefined
+  ): Promise<MatterImportResult> => {
+    const result = await importFilesIntoMatter(watcher.folderPath, sourcePaths, { jobId });
+    if (result.added.length > 0) {
+      await pushImportRefresh(event, watcher, Boolean(jobId) && !result.jobLinkError);
+    }
+    return result;
+  };
+
+  ipcMain.handle(
+    'matter:pick-and-import-files',
+    async (event, folderPath: unknown, jobId?: unknown): Promise<MatterImportResult> => {
+      const watcher = requireOpenMatter(event, folderPath);
+      const validJobId = assertOptionalJobId(jobId);
+      const options: OpenDialogOptions = {
+        title: 'Add files to the matter',
+        buttonLabel: 'Add to matter',
+        properties: ['openFile', 'multiSelections'],
+        filters: IMPORT_DIALOG_FILTERS,
+      };
+      const ownerWindow = BrowserWindow.fromWebContents(event.sender);
+      const picked = ownerWindow
+        ? await dialog.showOpenDialog(ownerWindow, options)
+        : await dialog.showOpenDialog(options);
+      if (picked.canceled || picked.filePaths.length === 0) {
+        return { added: [], skipped: [], canceled: true };
+      }
+      return importAndRefresh(event, watcher, picked.filePaths, validJobId);
+    }
+  );
+
+  ipcMain.handle(
+    'matter:import-files',
+    async (
+      event,
+      folderPath: unknown,
+      sourcePaths: unknown,
+      jobId?: unknown
+    ): Promise<MatterImportResult> => {
+      const watcher = requireOpenMatter(event, folderPath);
+      const validJobId = assertOptionalJobId(jobId);
+      if (!Array.isArray(sourcePaths) || sourcePaths.some((item) => typeof item !== 'string')) {
+        throw new Error('Invalid file list');
+      }
+      return importAndRefresh(event, watcher, sourcePaths as string[], validJobId);
+    }
+  );
 
   ipcMain.handle('matter:list-files', async (_event, folderPath: string) => {
     return listMatterFiles(folderPath);

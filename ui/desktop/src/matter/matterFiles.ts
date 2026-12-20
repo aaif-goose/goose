@@ -69,6 +69,19 @@ const MIME_BY_EXTENSION: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
 };
 
+/**
+ * The CORS headers of each `patbeam-file://` answer. The renderer has a different origin
+ * (`http://localhost:5173` in development, `file://` in a package), and it sends a `Range` header.
+ * Where Chromium applies CORS to the scheme, these headers let the renderer read the answer and its
+ * `Content-Range`. The access control is the folder token in the URL, not the origin.
+ */
+const CORS_HEADERS: Readonly<Record<string, string>> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+  'Access-Control-Allow-Headers': 'Range',
+  'Access-Control-Expose-Headers': 'Accept-Ranges, Content-Range, Content-Length, Content-Type',
+};
+
 const authorizedTokenByRoot = new Map<string, string>();
 const authorizedRootByToken = new Map<string, string>();
 const registeredProtocolSessions = new WeakSet<Session>();
@@ -372,7 +385,7 @@ export async function buildRangeFileResponse(
   if (method !== 'GET' && method !== 'HEAD') {
     return new Response('Method Not Allowed', {
       status: 405,
-      headers: { Allow: 'GET, HEAD' },
+      headers: { Allow: 'GET, HEAD, OPTIONS' },
     });
   }
 
@@ -440,8 +453,17 @@ export async function buildRangeFileResponse(
 
 /**
  * Handles an incoming `patbeam-file://` Request with strict `realpath` confinement and HTTP Range support.
+ * Each answer has the CORS headers.
  */
 export async function handleMatterFileRequest(request: globalThis.Request): Promise<Response> {
+  const response = await answerMatterFileRequest(request);
+  for (const [name, value] of Object.entries(CORS_HEADERS)) {
+    response.headers.set(name, value);
+  }
+  return response;
+}
+
+async function answerMatterFileRequest(request: globalThis.Request): Promise<Response> {
   const parsed = parseProtocolUrl(request.url);
   if (!parsed) {
     return new Response('Forbidden', { status: 403 });
@@ -450,6 +472,11 @@ export async function handleMatterFileRequest(request: globalThis.Request): Prom
   const authorizedRoot = authorizedRootByToken.get(parsed.token);
   if (!authorizedRoot) {
     return new Response('Forbidden', { status: 403 });
+  }
+
+  // A CORS preflight for an authorized folder. It reads no file.
+  if (request.method.toUpperCase() === 'OPTIONS') {
+    return new Response(null, { status: 204 });
   }
 
   const candidate = path.resolve(authorizedRoot, ...parsed.relativePath.split('/'));

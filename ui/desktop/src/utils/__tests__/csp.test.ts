@@ -147,6 +147,10 @@ describe('buildCSP', () => {
     const csp = buildCSP(config);
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("script-src 'self' 'unsafe-inline'");
+    // The worker of pdf.js decodes scanned PDF pages with WebAssembly. eval() stays refused.
+    expect(csp).toContain("'wasm-unsafe-eval'");
+    expect(csp).not.toMatch(/'unsafe-eval'/);
+    expect(csp).toMatch(/connect-src [^;]*patbeam-file:/);
     expect(csp).toContain('connect-src');
     expect(csp).toContain("object-src 'none'");
   });

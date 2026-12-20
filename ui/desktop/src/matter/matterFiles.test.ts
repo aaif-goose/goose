@@ -253,6 +253,92 @@ describe('matterFiles streaming protocol & confinement', () => {
     expect(await okRes.text()).toBe('%PDF-1.7 inside');
   });
 
+  it('answers a CORS preflight and gives the CORS headers with a Range slice', async () => {
+    const matterDir = await makeTempDir('patbeam-cors-');
+    const payload = new Uint8Array(4096);
+    for (let i = 0; i < payload.length; i++) {
+      payload[i] = (i * 7) % 251;
+    }
+    await fs.writeFile(path.join(matterDir, 'EP1234567.pdf'), payload);
+    const fileUrl = await getMatterFileUrl(matterDir, 'EP1234567.pdf');
+
+    const expectCorsHeaders = (response: Response) => {
+      expect(response.headers.get('access-control-allow-origin')).toBe('*');
+      const methods = response.headers.get('access-control-allow-methods') ?? '';
+      expect(methods.split(/,\s*/)).toEqual(expect.arrayContaining(['GET', 'HEAD', 'OPTIONS']));
+      const allowed = response.headers.get('access-control-allow-headers') ?? '';
+      expect(allowed.split(/,\s*/)).toContain('Range');
+      const exposed = response.headers.get('access-control-expose-headers') ?? '';
+      expect(exposed.split(/,\s*/)).toEqual(
+        expect.arrayContaining(['Accept-Ranges', 'Content-Range', 'Content-Length'])
+      );
+    };
+
+    // The preflight that a browser sends before a cross-origin GET with a Range header.
+    const preflight = await handleMatterFileRequest(
+      new globalThis.Request(fileUrl, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'http://localhost:5173',
+          'Access-Control-Request-Method': 'GET',
+          'Access-Control-Request-Headers': 'range',
+        },
+      })
+    );
+    expect(preflight.status).toBe(204);
+    expect((await preflight.arrayBuffer()).byteLength).toBe(0);
+    expectCorsHeaders(preflight);
+
+    const slice = await handleMatterFileRequest(
+      new globalThis.Request(fileUrl, {
+        headers: { Origin: 'http://localhost:5173', Range: 'bytes=0-1023' },
+      })
+    );
+    expect(slice.status).toBe(206);
+    expect(slice.headers.get('content-range')).toBe('bytes 0-1023/4096');
+    expect(slice.headers.get('content-length')).toBe('1024');
+    expect(slice.headers.get('accept-ranges')).toBe('bytes');
+    expectCorsHeaders(slice);
+    expect(new Uint8Array(await slice.arrayBuffer())).toEqual(payload.slice(0, 1024));
+
+    // A full answer and an error answer have the headers too: the renderer can read the status.
+    expectCorsHeaders(await handleMatterFileRequest(new globalThis.Request(fileUrl)));
+    const missing = await handleMatterFileRequest(
+      new globalThis.Request(fileUrl.replace('EP1234567.pdf', 'missing.pdf'))
+    );
+    expect(missing.status).toBe(404);
+    expectCorsHeaders(missing);
+  });
+
+  it('gives 403 to a preflight and to a GET for an unauthorized token or a traversal', async () => {
+    const parentDir = await makeTempDir('patbeam-cors-denied-');
+    const matterDir = path.join(parentDir, 'matter');
+    await fs.mkdir(matterDir);
+    await fs.writeFile(path.join(parentDir, 'secret.pdf'), '%PDF-1.7 secret outside file');
+    await fs.writeFile(path.join(matterDir, 'ok.pdf'), '%PDF-1.7 inside');
+    const { baseUrl } = await authorizeMatterFolder(matterDir);
+
+    const rawRequest = (url: string, method: string) =>
+      ({ url, method, headers: new globalThis.Headers() }) as globalThis.Request;
+
+    for (const method of ['OPTIONS', 'GET']) {
+      const denied = [
+        rawRequest(`${MATTER_FILE_SCHEME}://deadbeef00000000/ok.pdf`, method),
+        rawRequest(`${baseUrl}/../secret.pdf`, method),
+        rawRequest(`${baseUrl}/%2e%2e/secret.pdf`, method),
+      ];
+      for (const request of denied) {
+        const response = await handleMatterFileRequest(request);
+        expect(response.status, `Expected 403 for ${method} ${request.url}`).toBe(403);
+        expect(await response.text()).not.toContain('secret outside file');
+      }
+    }
+
+    // The same folder with its token answers the preflight.
+    const allowed = await handleMatterFileRequest(rawRequest(`${baseUrl}/ok.pdf`, 'OPTIONS'));
+    expect(allowed.status).toBe(204);
+  });
+
   it('lists matter files cleanly while ignoring .patbeam, node_modules, .git, Office temp files, and escaping symlinks', async () => {
     const parentDir = await makeTempDir('patbeam-list-');
     const matterDir = path.join(parentDir, 'matter');
