@@ -2230,6 +2230,18 @@ ipcMain.handle('select-recipe-file', async (event) => {
   return readSelectedRecipe(result.filePaths[0]);
 });
 
+ipcMain.handle('select-model-catalog-file', async (event) => {
+  const senderWindow = requireRegularRendererWindow(event);
+  if (!gooseServeLeases.get(senderWindow.id)?.isManagedBackend) {
+    throw new Error('The local model catalog requires a managed backend');
+  }
+  const result = await dialog.showOpenDialog(senderWindow, {
+    properties: ['openFile'],
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  return result.canceled ? null : (result.filePaths[0] ?? null);
+});
+
 ipcMain.handle('read-goosehints', async (event) => {
   const senderWindow = requireRegularRendererWindow(event);
   return desktopFileAccess.readGoosehints(senderWindow.id);

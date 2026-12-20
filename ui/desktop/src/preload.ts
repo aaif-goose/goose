@@ -121,6 +121,7 @@ type ElectronAPI = {
   } | null>;
   getBinaryPath: (binaryName: string) => Promise<string>;
   selectRecipeFile: () => Promise<FileResponse | null>;
+  selectModelCatalogFile: () => Promise<string | null>;
   readGoosehints: () => Promise<FileResponse>;
   writeGoosehints: (content: string) => Promise<boolean>;
   writeFile: (directory: string, content: string) => Promise<boolean>;
@@ -216,6 +217,7 @@ const electronAPI: ElectronAPI = {
   selectImportSessionFile: () => ipcRenderer.invoke('select-import-session-file'),
   getBinaryPath: (binaryName: string) => ipcRenderer.invoke('get-binary-path', binaryName),
   selectRecipeFile: () => ipcRenderer.invoke('select-recipe-file'),
+  selectModelCatalogFile: () => ipcRenderer.invoke('select-model-catalog-file'),
   readGoosehints: () => ipcRenderer.invoke('read-goosehints'),
   writeGoosehints: (content: string) => ipcRenderer.invoke('write-goosehints', content),
   writeFile: (filePath: string, content: string) =>

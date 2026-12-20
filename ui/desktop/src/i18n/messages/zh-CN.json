@@ -2174,6 +2174,21 @@
   "modelAndProviderContext.unknownProviderTitle": {
     "defaultMessage": "提供商名称查找"
   },
+  "modelCatalogSettings.choose": {
+    "defaultMessage": "选择 JSON 文件"
+  },
+  "modelCatalogSettings.clear": {
+    "defaultMessage": "清除"
+  },
+  "modelCatalogSettings.description": {
+    "defaultMessage": "使用 models.dev 的 JSON 文件作为模型元数据来源。更改将在重启后生效。"
+  },
+  "modelCatalogSettings.saveFailed": {
+    "defaultMessage": "无法更新模型目录设置"
+  },
+  "modelCatalogSettings.title": {
+    "defaultMessage": "本地模型目录"
+  },
   "modelSettingsButtons.configureProviders": {
     "defaultMessage": "配置提供商"
   },

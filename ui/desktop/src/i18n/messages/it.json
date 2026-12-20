@@ -2174,6 +2174,21 @@
   "modelAndProviderContext.unknownProviderTitle": {
     "defaultMessage": "Ricerca nome provider"
   },
+  "modelCatalogSettings.choose": {
+    "defaultMessage": "Scegli file JSON"
+  },
+  "modelCatalogSettings.clear": {
+    "defaultMessage": "Rimuovi"
+  },
+  "modelCatalogSettings.description": {
+    "defaultMessage": "Usa un file JSON di models.dev per i metadati dei modelli. Le modifiche si applicano al riavvio."
+  },
+  "modelCatalogSettings.saveFailed": {
+    "defaultMessage": "Impossibile aggiornare l’impostazione del catalogo dei modelli"
+  },
+  "modelCatalogSettings.title": {
+    "defaultMessage": "Catalogo locale dei modelli"
+  },
   "modelSettingsButtons.configureProviders": {
     "defaultMessage": "Configura provider"
   },

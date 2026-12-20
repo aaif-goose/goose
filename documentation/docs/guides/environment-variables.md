@@ -37,6 +37,12 @@ export GOOSE_MAX_TOKENS=4096
 export GOOSE_MAX_TOKENS=16000
 ```
 
+### Local Model Catalog
+
+Set `GOOSE_MODEL_CATALOG_PATH` to an absolute path to a [models.dev](https://models.dev/api.json) JSON snapshot. In goose Desktop, choose the file under **Settings → Models → Local Model Catalog** and restart goose.
+
+goose reads the file at startup and skips the remote catalog refresh while this setting is active. To update the catalog, replace the file and restart. If the file is missing or invalid, fix the file or remove `GOOSE_MODEL_CATALOG_PATH` from your environment or `config.yaml` before restarting.
+
 ### Advanced Provider Configuration
 
 These variables are needed when using custom endpoints, enterprise deployments, or specific provider implementations.
