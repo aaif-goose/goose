@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AGENT_CHANGE_AUTHOR } from '../../history/docxStagedChanges';
+import { isAgentChangeAuthor } from '../../history/docxStagedChanges';
 import type { DocxRedline } from '../../matter/types';
 
 export type DocxRedlineState =
@@ -28,7 +28,11 @@ function signatureOf(redline: DocxRedline): string {
 }
 
 export function stagedCountOf(redline: DocxRedline): number {
-  return redline.authorCounts[AGENT_CHANGE_AUTHOR] ?? 0;
+  let total = 0;
+  for (const [author, count] of Object.entries(redline.authorCounts)) {
+    if (isAgentChangeAuthor(author)) total += count;
+  }
+  return total;
 }
 
 /**

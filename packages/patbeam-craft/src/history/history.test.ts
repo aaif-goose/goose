@@ -41,12 +41,12 @@ describe('@patbeam/craft history labels and trailers', () => {
       },
       {
         input: { kind: 'agent-created', files: ['outputs/Reply.docx'] },
-        expectedSubject: 'Claude made this file',
+        expectedSubject: 'PatBeam made this file',
         expectedActor: 'agent',
       },
       {
         input: { kind: 'agent-staged', files: ['Claims.docx'], count: 3 },
-        expectedSubject: 'Claude staged 3 changes',
+        expectedSubject: 'PatBeam staged 3 changes',
         expectedActor: 'agent',
       },
       {
@@ -106,8 +106,8 @@ describe('@patbeam/craft history labels and trailers', () => {
   });
 
   it('handles singular/plural counts and fallback labels cleanly without Git terminology', () => {
-    expect(formatHistorySubject({ kind: 'agent-staged', count: 1 })).toBe('Claude staged 1 change');
-    expect(formatHistorySubject({ kind: 'agent-staged' })).toBe('Claude staged changes');
+    expect(formatHistorySubject({ kind: 'agent-staged', count: 1 })).toBe('PatBeam staged 1 change');
+    expect(formatHistorySubject({ kind: 'agent-staged' })).toBe('PatBeam staged changes');
     expect(formatHistorySubject({ kind: 'accepted', count: 1 })).toBe('You accepted 1 change');
     expect(formatHistorySubject({ kind: 'accepted' })).toBe('You accepted changes');
     expect(formatHistorySubject({ kind: 'rejected', count: 1 })).toBe('You rejected 1 change');

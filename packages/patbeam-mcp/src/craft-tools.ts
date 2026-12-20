@@ -337,8 +337,8 @@ const proposedParagraphChangeInput = z.object({
     .describe('One or more non-overlapping operations to apply to this paragraph.'),
 });
 
-/** Fixed tracked-change author for all agent-staged `.docx` edits (prevents bypassing the Ticket 8 filing gate by spoofing an attorney's name). */
-const AGENT_DOCX_AUTHOR = 'Claude';
+/** Fixed tracked-change author for all agent-staged `.docx` edits (model-agnostic and prevents bypassing the Ticket 8 filing gate by spoofing an attorney's name). */
+const AGENT_DOCX_AUTHOR = 'PatBeam';
 
 const proposeDocxChangesInput = z.object({
   file: z

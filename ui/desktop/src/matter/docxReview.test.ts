@@ -25,7 +25,7 @@ const CLAIMS_FIXTURE = path.resolve(
   '../../../../packages/patbeam-craft/fixtures/claims-with-comments.docx'
 );
 const DOCUMENT = 'Claims.docx';
-const AGENT = 'Claude';
+const AGENT = 'PatBeam';
 const ATTORNEY = 'Mara Keller';
 
 const tempDirs: string[] = [];
@@ -287,7 +287,7 @@ describe('review of a Word file with staged changes', () => {
     expect(await labels()).toEqual([
       'You rejected 1 change',
       'You accepted 1 change',
-      'Claude staged 3 changes',
+      'PatBeam staged 3 changes',
       'First version in PatBeam',
     ]);
     // The staged state is a version of its own, also when the accept came before the watcher.
@@ -404,7 +404,7 @@ describe('review of a Word file with staged changes', () => {
         Buffer.from(testCase.keeps === 'original' ? matter.original : matter.staged)
       );
       expect((await fsp.readdir(matter.matterFolder)).sort()).toEqual(testCase.files);
-      expect((await matter.labels())[0]).toBe('Claude staged 3 changes');
+      expect((await matter.labels())[0]).toBe('PatBeam staged 3 changes');
     }
   });
 
@@ -451,12 +451,12 @@ describe('the history of a Word file that the agent changed', () => {
     return { ...matter, watcher };
   }
 
-  it('names the version "Claude staged N changes" when the agent staged changes', async () => {
+  it('names the version "PatBeam staged N changes" when the agent staged changes', async () => {
     const { file, staged, labels, watcher, review } = await watched();
     await fsp.writeFile(file, staged);
     watcher.notifyPathChanged(DOCUMENT);
     await waitFor(async () => (await labels()).length === 2, 5000);
-    expect(await labels()).toEqual(['Claude staged 3 changes', 'First version in PatBeam']);
+    expect(await labels()).toEqual(['PatBeam staged 3 changes', 'First version in PatBeam']);
 
     // The accept of the person is the act that names its own version: the watcher adds no row.
     const replacement = changeOf(buildRedlineModel(staged).changes, 'wired');
@@ -465,7 +465,7 @@ describe('the history of a Word file that the agent changed', () => {
     await new Promise((resolve) => setTimeout(resolve, STABLE_MS * 6));
     expect(await labels()).toEqual([
       'You accepted 1 change',
-      'Claude staged 3 changes',
+      'PatBeam staged 3 changes',
       'First version in PatBeam',
     ]);
 
@@ -487,7 +487,7 @@ describe('the history of a Word file that the agent changed', () => {
     await fsp.writeFile(file, more.docx);
     watcher.notifyPathChanged(DOCUMENT);
     await waitFor(async () => (await labels()).length === 4, 5000);
-    expect((await labels())[0]).toBe('Claude staged 1 change');
+    expect((await labels())[0]).toBe('PatBeam staged 1 change');
   });
 
   it('names a save with no new change of the agent "Saved"', async () => {

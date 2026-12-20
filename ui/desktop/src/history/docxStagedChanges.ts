@@ -1,7 +1,16 @@
-import { DocxFormatError, buildRedlineModel } from '@patbeam/craft';
+import { DEFAULT_AGENT_AUTHORS, DocxFormatError, buildRedlineModel } from '@patbeam/craft';
 
-/** The author that the agent's tool writes on its tracked changes (`propose_docx_changes`). */
-export const AGENT_CHANGE_AUTHOR = 'Claude';
+/** The model-agnostic author that PatBeam's tool writes on its tracked changes (`propose_docx_changes`). */
+export const AGENT_CHANGE_AUTHOR = 'PatBeam';
+
+const NORMALIZED_AGENT_AUTHORS = new Set(
+  DEFAULT_AGENT_AUTHORS.map((author) => author.trim().toLowerCase())
+);
+
+/** True for tracked changes authored by PatBeam (or legacy agent author names). */
+export function isAgentChangeAuthor(author: string): boolean {
+  return NORMALIZED_AGENT_AUTHORS.has(author.trim().toLowerCase());
+}
 
 export interface DocxSaveDescription {
   kind: 'agent-staged';
@@ -14,8 +23,8 @@ export interface DocxSaveDescription {
  */
 export function countStagedChanges(docxBytes: Uint8Array): number {
   try {
-    return buildRedlineModel(docxBytes).changes.filter(
-      (change) => change.author === AGENT_CHANGE_AUTHOR
+    return buildRedlineModel(docxBytes).changes.filter((change) =>
+      isAgentChangeAuthor(change.author)
     ).length;
   } catch (error) {
     if (error instanceof DocxFormatError) return 0;
@@ -25,7 +34,7 @@ export function countStagedChanges(docxBytes: Uint8Array): number {
 
 /**
  * What a new state of a `.docx` is to the history. When it holds more staged changes of the
- * agent than the version kept before it, it is "Claude staged N changes". Null: a plain save.
+ * agent than the version kept before it, it is "PatBeam staged N changes". Null: a plain save.
  */
 export function describeDocxSave(
   previous: Uint8Array | null,

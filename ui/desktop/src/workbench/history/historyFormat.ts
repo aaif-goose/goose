@@ -5,7 +5,7 @@ export function actorLabel(actor: HistorySnapshotActor): string {
     case 'person':
       return 'You';
     case 'agent':
-      return 'Claude';
+      return 'PatBeam';
     case 'app':
       return 'PatBeam';
   }
