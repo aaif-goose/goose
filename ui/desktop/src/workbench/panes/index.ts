@@ -30,6 +30,23 @@ export {
   type PaneFileAccess,
 } from './PaneContainer';
 export { PaneDivider, type PaneDividerProps } from './PaneDivider';
+export { PlaceLink, type PlaceLinkProps, type PlaceLinkSide } from './PlaceLink';
+export {
+  NO_PLACE_LINK,
+  type PlaceLinkAnnotation,
+  type PlaceLinkDocument,
+  type PlaceLinkKind,
+  type PlaceLinkTarget,
+  type PlaceLinks,
+  describePlaceLink,
+  resolvePlaceLink,
+  resolvePlaceLinks,
+} from './placeLinkResolver';
+export {
+  type PlaceLinkDocuments,
+  showQuoteInPaneTab,
+  usePlaceLinkDocuments,
+} from './usePlaceLinkDocuments';
 export { TabStrip, type TabStripProps } from './TabStrip';
 export { ImagePane, type ImagePaneProps } from './kinds/ImagePane';
 export { MarkdownPane, type MarkdownPaneProps } from './kinds/MarkdownPane';
