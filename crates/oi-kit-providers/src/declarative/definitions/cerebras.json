@@ -2,7 +2,7 @@
   "name": "cerebras",
   "engine": "openai",
   "openai_compat": {
-    "thinking_preservation_format": "reasoning"
+    "thinking_preservation_format": "none"
   },
   "display_name": "Cerebras",
   "description": "Fast inference on Cerebras wafer-scale engines",
