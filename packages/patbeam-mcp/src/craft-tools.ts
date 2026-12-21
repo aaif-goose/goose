@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   AlignmentType,
@@ -17,6 +17,11 @@ import {
 import mammoth from 'mammoth';
 import { PDFParse } from 'pdf-parse';
 import { z } from 'zod';
+import {
+  DocxStageError,
+  proposeDocxChangesInMatter,
+  summarizeDocxParagraphs,
+} from './docx-staged.js';
 import { hasProviderKeys, type Env } from './host.js';
 import type { McpToolEntry } from './office-bridge.js';
 import {
@@ -229,6 +234,10 @@ const MATTER_TEMPLATES: Record<string, string[]> = {
 const readDocxInput = z.object({
   file_path: z.string().min(1).describe('Absolute or working-directory-relative path to a local .docx file.'),
   max_chars: z.number().int().min(1000).max(200_000).default(80_000).describe('Maximum characters returned (default 80,000).'),
+  include_paragraphs: z
+    .boolean()
+    .default(true)
+    .describe('When true (default), also returns structured paragraphs with paraId and baseTextHash needed for propose_docx_changes.'),
 });
 
 const readPdfInput = z.object({
@@ -294,13 +303,66 @@ const readAnnotationInput = z.object({
     .describe('Optional matter folder root directory. Defaults to PATBEAM_MATTER_ROOT or current working directory.'),
 });
 
+const docxChangeOperationInput = z.object({
+  kind: z
+    .enum(['replace', 'insert', 'delete'])
+    .describe('Operation kind: "replace" diffs words against targetText (or whole paragraph), "insert" inserts newText before/after targetText (or start/end), "delete" deletes targetText (or whole paragraph).'),
+  targetText: z
+    .string()
+    .optional()
+    .describe('Exact substring in the paragraph base text (must occur exactly once in that paragraph). Omit to target the whole paragraph (replace/delete) or paragraph start/end (insert).'),
+  newText: z
+    .string()
+    .optional()
+    .describe('Replacement or inserted text (required for replace and insert; omit for delete).'),
+  position: z
+    .enum(['before', 'after'])
+    .optional()
+    .describe('For insert: whether to insert before or after targetText (or start/end when targetText is omitted). Defaults to "after".'),
+  comment: z
+    .string()
+    .optional()
+    .describe('Optional attorney-facing rationale attached as a native Word comment on this change.'),
+});
+
+const proposedParagraphChangeInput = z.object({
+  paraId: z.string().min(1).describe('Paragraph ID returned by read_docx (e.g. w14:paraId or pos-N).'),
+  baseTextHash: z
+    .string()
+    .min(1)
+    .describe('SHA-256 baseTextHash returned by read_docx for staleness detection.'),
+  operations: z
+    .array(docxChangeOperationInput)
+    .min(1)
+    .describe('One or more non-overlapping operations to apply to this paragraph.'),
+});
+
+/** Fixed tracked-change author for all agent-staged `.docx` edits (prevents bypassing the Ticket 8 filing gate by spoofing an attorney's name). */
+const AGENT_DOCX_AUTHOR = 'Claude';
+
+const proposeDocxChangesInput = z.object({
+  file: z
+    .string()
+    .min(1)
+    .describe('Path to an existing .docx file inside the matter folder (relative to root, or absolute within root). Path traversal outside the matter root is rejected.'),
+  root: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Optional matter folder root directory. Defaults to PATBEAM_MATTER_ROOT or current working directory.'),
+  changes: z
+    .array(proposedParagraphChangeInput)
+    .min(1)
+    .describe('Non-empty list of paragraph changes to stage atomically as native Word tracked changes.'),
+});
+
 function resolveMatterRoot(explicitRoot: string | undefined, env: Env): string {
   const candidate = explicitRoot?.trim() || env.PATBEAM_MATTER_ROOT?.trim() || process.cwd();
   return path.resolve(candidate);
 }
 
 function toSchema(schema: z.ZodType): Record<string, unknown> {
-  const { $schema: _unused, ...rest } = z.toJSONSchema(schema) as Record<string, unknown>;
+  const { $schema: _unused, ...rest } = z.toJSONSchema(schema, { io: 'input' }) as Record<string, unknown>;
   return rest;
 }
 
@@ -345,7 +407,7 @@ export function createCraftMcpTools(env: Env = process.env): McpToolEntry[] {
     {
       name: 'read_docx',
       description:
-        'Read a local Microsoft Word (.docx) file and extract its text cleanly (claims, descriptions, office-action drafts, client instructions). Read-only.',
+        'Read a local Microsoft Word (.docx) file and extract its text cleanly (claims, descriptions, office-action drafts, client instructions) along with structured paragraphs (paraId and baseTextHash) for staging tracked changes via propose_docx_changes. Read-only.',
       inputSchema: toSchema(readDocxInput),
       annotations: {
         title: 'Read Word Document (.docx)',
@@ -356,17 +418,38 @@ export function createCraftMcpTools(env: Env = process.env): McpToolEntry[] {
         try {
           const parsed = readDocxInput.parse(args ?? {});
           const resolved = path.resolve(parsed.file_path);
-          const result = await mammoth.extractRawText({ path: resolved });
+          const buffer = await readFile(resolved);
+          const result = await mammoth.extractRawText({ buffer });
           const raw = result.value ?? '';
           const truncated = raw.length > parsed.max_chars;
           const text = truncated ? raw.slice(0, parsed.max_chars) : raw;
-          return textResult({
+          const warnings = result.messages.map((m) => m.message);
+
+          const payload: Record<string, unknown> = {
             file_path: resolved,
             char_count: raw.length,
             truncated,
-            warnings: result.messages.map((m) => m.message),
+            warnings,
             text,
-          });
+          };
+
+          if (parsed.include_paragraphs) {
+            try {
+              const bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+              const summary = summarizeDocxParagraphs(bytes, parsed.max_chars);
+              payload.paragraph_count = summary.totalParagraphs;
+              payload.paragraphs = summary.paragraphs;
+              if (summary.truncated) {
+                payload.paragraphs_truncated = true;
+              }
+            } catch (paraErr) {
+              warnings.push(
+                `Could not extract OOXML paragraph metadata: ${paraErr instanceof Error ? paraErr.message : String(paraErr)}`
+              );
+            }
+          }
+
+          return textResult(payload);
         } catch (err) {
           return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
         }
@@ -425,10 +508,10 @@ export function createCraftMcpTools(env: Env = process.env): McpToolEntry[] {
     {
       name: 'write_docx',
       description:
-        'Create a clean, attorney-ready Microsoft Word (.docx) file from structured Markdown (headings, numbered claims, paragraphs, bullets, and element-by-element claim tables) ready to open in Word for Track Changes.',
+        'Create a brand-new, attorney-ready Microsoft Word (.docx) file from structured Markdown (headings, numbered claims, paragraphs, bullets, and element-by-element claim tables). Refuses to overwrite an existing file — use propose_docx_changes to stage tracked changes in an existing Word document.',
       inputSchema: toSchema(writeDocxInput),
       annotations: {
-        title: 'Write Word Document (.docx)',
+        title: 'Write New Word Document (.docx)',
         readOnlyHint: false,
         destructiveHint: false,
       },
@@ -436,6 +519,20 @@ export function createCraftMcpTools(env: Env = process.env): McpToolEntry[] {
         try {
           const parsed = writeDocxInput.parse(args ?? {});
           const resolved = path.resolve(parsed.file_path);
+          const existsError = () =>
+            `File already exists at ${resolved}. Never overwrite an existing Word document — use propose_docx_changes to stage native tracked changes instead.`;
+
+          // Pre-check before mkdir or building the docx so existing files (and symlinks) fail fast.
+          try {
+            await lstat(resolved);
+            return textResult({ error: existsError(), code: 'file-exists', file_path: resolved }, true);
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException | undefined)?.code;
+            if (code !== 'ENOENT') {
+              throw err;
+            }
+          }
+
           await mkdir(path.dirname(resolved), { recursive: true });
 
           const docChildren: (Paragraph | Table)[] = [];
@@ -478,13 +575,67 @@ export function createCraftMcpTools(env: Env = process.env): McpToolEntry[] {
             sections: [{ children: docChildren }],
           });
           const bytes = await Packer.toBuffer(doc);
-          await writeFile(resolved, bytes);
+          try {
+            await writeFile(resolved, bytes, { flag: 'wx' });
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException | undefined)?.code;
+            if (code === 'EEXIST') {
+              return textResult({ error: existsError(), code: 'file-exists', file_path: resolved }, true);
+            }
+            throw err;
+          }
           return textResult({
             file_path: resolved,
             bytes: bytes.length,
             note: 'Saved .docx cleanly. Ready to inspect or open in Microsoft Word for Track Changes.',
           });
         } catch (err) {
+          return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
+        }
+      },
+    },
+    {
+      name: 'propose_docx_changes',
+      description:
+        'Stage native Microsoft Word tracked changes (<w:ins>, <w:del>, and optional comments) inside an existing .docx file in the matter folder without rewriting untouched paragraphs or XML parts. Requires paraId and baseTextHash from read_docx; refuses stale bases, unsupported paragraphs, path traversal, or documents currently open in Word. Only the attorney can accept or reject staged changes.',
+      inputSchema: toSchema(proposeDocxChangesInput),
+      annotations: {
+        title: 'Propose Tracked Changes in Word (.docx)',
+        readOnlyHint: false,
+        destructiveHint: false,
+      },
+      async call(args) {
+        try {
+          const parsed = proposeDocxChangesInput.parse(args ?? {});
+          const root = resolveMatterRoot(parsed.root, env);
+          const result = await proposeDocxChangesInMatter({
+            root,
+            file: parsed.file,
+            author: AGENT_DOCX_AUTHOR,
+            changes: parsed.changes,
+          });
+          if (!result.ok) {
+            return textResult(
+              {
+                error: result.error,
+                file: result.file,
+                refusals: result.refusals,
+              },
+              true
+            );
+          }
+          return textResult({
+            file: result.file,
+            file_path: result.file_path,
+            staged_count: result.staged_count,
+            staged: result.staged,
+            author: result.author,
+            note: result.note,
+          });
+        } catch (err) {
+          if (err instanceof DocxStageError) {
+            return textResult({ error: err.message, code: err.code }, true);
+          }
           return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
         }
       },

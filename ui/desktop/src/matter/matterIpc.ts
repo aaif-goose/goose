@@ -23,6 +23,14 @@ import {
   watchMatterFiles,
 } from './matterFiles';
 import { importFilesIntoMatter } from './matterImport';
+import {
+  DocxReviewError,
+  parseDocxPath,
+  parseReviewOptions,
+  parseRevisionIds,
+  readDocxRedline,
+  resolveDocxChanges,
+} from './docxReview';
 import { acquireMatterHistory, type MatterHistoryHandle } from '../history/historySession';
 import { HistoryError, PAGE_SNAPSHOT_KINDS } from '../history/historyEngine';
 import type {
@@ -37,6 +45,8 @@ import type {
   AddAnnotationReplyPayload,
   CreateAnnotationPayload,
   CreateJobPayload,
+  DocxRedline,
+  DocxReviewOutcome,
   InitMatterPayload,
   MatterAnnotationsChangedEvent,
   MatterChangedEvent,
@@ -648,4 +658,51 @@ export function registerMatterIpcHandlers(): void {
       });
     }
   );
+
+  /**
+   * The review calls take no folder from the page, as the history calls: each one works on a
+   * Word file of the matter that this window has open.
+   */
+  const requireOpenReview = (event: IpcMainInvokeEvent): ActiveWatcher => {
+    const watcher = watchersBySender.get(event.sender.id);
+    if (!watcher) {
+      throw new DocxReviewError('Open a matter to review its documents.');
+    }
+    return watcher;
+  };
+
+  ipcMain.handle(
+    'docx:read-redline',
+    async (event, relativePath: unknown): Promise<DocxRedline> => {
+      const watcher = requireOpenReview(event);
+      return readDocxRedline(watcher.folderPath, parseDocxPath(relativePath));
+    }
+  );
+
+  for (const mode of ['accept', 'reject'] as const) {
+    ipcMain.handle(
+      `docx:${mode}-changes`,
+      async (
+        event,
+        relativePath: unknown,
+        revisionIds: unknown,
+        options?: unknown
+      ): Promise<DocxReviewOutcome> => {
+        const watcher = requireOpenReview(event);
+        const request = {
+          relativePath: parseDocxPath(relativePath),
+          revisionIds: parseRevisionIds(revisionIds),
+          options: parseReviewOptions(options),
+        };
+        await watcher.history.ready;
+        return resolveDocxChanges({
+          ...request,
+          mode,
+          matterFolder: watcher.folderPath,
+          history: watcher.history.engine,
+          onHistoryError: (error) => log.error('[history]', error),
+        });
+      }
+    );
+  }
 }

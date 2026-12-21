@@ -21,11 +21,11 @@ afterEach(async () => {
 });
 
 describe('patbeam-mcp server', () => {
-  it('registers all 39 office tools plus 7 local craft tools without DPMA keys', () => {
+  it('registers all 39 office tools plus 8 local craft tools without DPMA keys', () => {
     const { tools } = createPatBeamMcpServer({ env: {} });
     const names = new Set(tools.map((t) => t.name));
 
-    expect(tools.length).toBe(46);
+    expect(tools.length).toBe(47);
     expect(names.has('search_patents')).toBe(true);
     expect(names.has('get_claims')).toBe(true);
     expect(names.has('get_patent_image')).toBe(true);
@@ -34,6 +34,7 @@ describe('patbeam-mcp server', () => {
     expect(names.has('read_docx')).toBe(true);
     expect(names.has('read_pdf')).toBe(true);
     expect(names.has('write_docx')).toBe(true);
+    expect(names.has('propose_docx_changes')).toBe(true);
     expect(names.has('init_matter_workspace')).toBe(true);
     expect(names.has('patent_office_status')).toBe(true);
     expect(names.has('find_passage')).toBe(true);
@@ -49,7 +50,7 @@ describe('patbeam-mcp server', () => {
       },
     });
     const names = new Set(tools.map((t) => t.name));
-    expect(tools.length).toBe(49);
+    expect(tools.length).toBe(50);
     expect(names.has('search_dpma_register')).toBe(true);
     expect(names.has('get_dpma_register_record')).toBe(true);
     expect(names.has('get_dpma_search_syntax')).toBe(true);

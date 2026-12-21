@@ -11,6 +11,13 @@ export interface HistoryWatcherOptions {
   folderPath: string;
   engine: { takeSnapshot: (input: TakeSnapshotInput) => Promise<unknown> };
   stableMs?: number;
+  /**
+   * Names the save of a `.docx` that no Word lock went with (a write of the agent's tool, for
+   * example). Null: a plain "Saved". It runs only for such a file, after it stopped changing.
+   */
+  describeDocxSave?: (
+    relativePath: string
+  ) => Promise<Pick<TakeSnapshotInput, 'kind' | 'count'> | null>;
   onError?: (error: unknown) => void;
 }
 
@@ -155,8 +162,18 @@ export class HistoryWatcher {
 
     this.pending.delete(relativePath);
     const kind: HistorySnapshotKind = entry.sawWordLock ? 'saved-in-word' : 'saved';
+    let input: TakeSnapshotInput = { kind, files: [relativePath] };
     try {
-      await this.options.engine.takeSnapshot({ kind, files: [relativePath] });
+      if (!entry.sawWordLock && isDocx(relativePath) && this.options.describeDocxSave) {
+        const described = await this.options.describeDocxSave(relativePath);
+        if (described) input = { ...described, files: [relativePath] };
+      }
+    } catch (error) {
+      // The version is kept as a plain "Saved" when its name cannot be found.
+      this.options.onError?.(error);
+    }
+    try {
+      await this.options.engine.takeSnapshot(input);
     } catch (error) {
       this.options.onError?.(error);
     }

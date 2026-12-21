@@ -94,16 +94,17 @@ function merge(parts: WordDiffPart[]): WordDiffPart[] {
 }
 
 /**
- * The words of `after` compared with `before`: "same", "added" and "removed" parts in reading
- * order. The same and removed parts join to `before`; the same and added parts join to `after`.
+ * The tokens of `after` compared with `before`, one part for each token, in reading order. Above
+ * `maxEdits` changed tokens, the changed middle is all of `before` removed, then all of `after`
+ * added.
  */
-export function diffWords(
-  before: string,
-  after: string,
+export function diffTokens(
+  before: readonly string[],
+  after: readonly string[],
   maxEdits = DEFAULT_MAX_EDITS
 ): WordDiffPart[] {
-  const a = tokenizeWords(before);
-  const b = tokenizeWords(after);
+  const a = [...before];
+  const b = [...after];
 
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) start++;
@@ -116,16 +117,25 @@ export function diffWords(
 
   const middleA = a.slice(start, endA);
   const middleB = b.slice(start, endB);
+  const part = (kind: WordDiffKind) => (text: string) => ({ kind, text });
   const middle = shortestEdits(middleA, middleB, maxEdits) ?? [
-    { kind: 'removed' as const, text: middleA.join('') },
-    { kind: 'added' as const, text: middleB.join('') },
+    ...middleA.map(part('removed')),
+    ...middleB.map(part('added')),
   ];
 
-  return merge([
-    { kind: 'same', text: a.slice(0, start).join('') },
-    ...middle,
-    { kind: 'same', text: a.slice(endA).join('') },
-  ]);
+  return [...a.slice(0, start).map(part('same')), ...middle, ...a.slice(endA).map(part('same'))];
+}
+
+/**
+ * The words of `after` compared with `before`: "same", "added" and "removed" parts in reading
+ * order. The same and removed parts join to `before`; the same and added parts join to `after`.
+ */
+export function diffWords(
+  before: string,
+  after: string,
+  maxEdits = DEFAULT_MAX_EDITS
+): WordDiffPart[] {
+  return merge(diffTokens(tokenizeWords(before), tokenizeWords(after), maxEdits));
 }
 
 export function countChangedWords(parts: readonly WordDiffPart[]): {
