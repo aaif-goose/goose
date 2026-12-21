@@ -197,7 +197,11 @@ async fn loads_builtin_skill_supporting_files_via_builtin_uri() -> Result<()> {
             }])
         }
 
-        async fn read_supporting_file(&self, skill: &Skill, relative_path: &Path) -> Result<String> {
+        async fn read_supporting_file(
+            &self,
+            skill: &Skill,
+            relative_path: &Path,
+        ) -> Result<String> {
             assert_eq!(skill.kind, SkillKind::Builtin);
             match relative_path.to_str() {
                 Some("references/epo-legal-tests.md") => Ok("Art. 56 EPC test".to_string()),
@@ -229,10 +233,7 @@ async fn loads_builtin_skill_supporting_files_via_builtin_uri() -> Result<()> {
         .2
         .contains("load_skill(name: \"epo-office-action/references/epo-legal-tests.md\")"));
     assert!(!results[0].2.contains("`cd` into the skill directory"));
-    assert_eq!(
-        results[1],
-        ("ref".into(), false, "Art. 56 EPC test".into())
-    );
+    assert_eq!(results[1], ("ref".into(), false, "Art. 56 EPC test".into()));
     Ok(())
 }
 
