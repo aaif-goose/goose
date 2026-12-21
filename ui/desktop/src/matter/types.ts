@@ -1,5 +1,7 @@
 import type {
   Arrangement,
+  FilingGateBlocker,
+  FilingGateResult,
   Job,
   JobState,
   Matter,
@@ -193,6 +195,61 @@ export interface DocxReviewOptions {
 export type DocxReviewOutcome =
   { ok: true; resolvedCount: number; redline: DocxRedline } | { ok: false; message: string };
 
+export interface FilingPairStatsSummary {
+  changedParagraphs: number;
+  insertedRuns: number;
+  deletedRuns: number;
+}
+
+export type MakeFilingPairOutcome =
+  | {
+      ok: true;
+      cleanPath: string;
+      markedUpPath: string;
+      stats: FilingPairStatsSummary;
+    }
+  | {
+      ok: false;
+      message: string;
+      blockers?: readonly FilingGateBlocker[];
+    };
+
+export interface FilingPdfCheck {
+  label: string;
+  passed: boolean;
+  detail?: string;
+}
+
+export interface FilingPdfMismatch {
+  document: 'clean' | 'marked-up';
+  paraId?: string;
+  paragraphIndex?: number;
+  kind: string;
+  expectedSnippet?: string;
+  actualSnippet?: string;
+  message?: string;
+}
+
+export interface FilingPdfVerifyRequest {
+  cleanDocxPath: string;
+  markedUpDocxPath: string;
+  cleanPdfPath?: string;
+  markedUpPdfPath?: string;
+  cleanPdfBytes?: Uint8Array;
+  markedUpPdfBytes?: Uint8Array;
+}
+
+export type FilingPdfVerifyOutcome =
+  | {
+      ok: true;
+      checks: FilingPdfCheck[];
+    }
+  | {
+      ok: false;
+      mismatches: FilingPdfMismatch[];
+      formalIssues?: string[];
+    };
+
 export interface MatterElectronAPI {
   checkFolder: (folderPath: string) => Promise<MatterFolderCheckResult>;
   initMatter: (folderPath: string, options?: InitMatterPayload) => Promise<OpenedMatterPayload>;
@@ -296,6 +353,16 @@ export interface MatterElectronAPI {
     revisionIds: string[] | 'all',
     options?: DocxReviewOptions
   ) => Promise<DocxReviewOutcome>;
+  /**
+   * Staged-change gate, EPO filing pair generation, and PDF verification for the matter
+   * currently open in this window. No call takes a folder path from the page.
+   */
+  checkFilingGate: (relativePaths: string[]) => Promise<FilingGateResult>;
+  makeFilingPair: (
+    relativePath: string,
+    baselineVersionId: string
+  ) => Promise<MakeFilingPairOutcome>;
+  verifyFilingPdfs: (input: FilingPdfVerifyRequest) => Promise<FilingPdfVerifyOutcome>;
   /** Copies a matter-local Goose App view (`<matter>/.patbeam/views/<name>.html`) to the global kept library. */
   keepView: (name: string) => Promise<{ ok: true; name: string }>;
   /** Lists the app names currently saved in the global kept library. */
@@ -317,4 +384,4 @@ export interface HistorySnapshotRequest {
   count?: number;
 }
 
-export type { RecentMatterEntry };
+export type { FilingGateBlocker, FilingGateResult, RecentMatterEntry };

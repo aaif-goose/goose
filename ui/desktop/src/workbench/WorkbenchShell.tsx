@@ -13,6 +13,7 @@ import { IpcRendererEvent } from 'electron';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
+  FileCheck,
   FilePlus2,
   FileText,
   Files,
@@ -33,6 +34,7 @@ import type { MatterElectronAPI, MatterImportResult, MatterImportSkipReason } fr
 import { AppEvents } from '../constants/events';
 import { toastError, toastSuccess } from '../toasts';
 import { listMcpApps } from '../acp/mcp-apps';
+import { listTools } from '../acp/permissions';
 import { isRetiredGooseChatApp } from '../utils/retiredApps';
 import { cn } from '../utils';
 import { useWorkbenchMatter } from './state/useWorkbenchMatter';
@@ -67,6 +69,16 @@ import {
 } from './panes';
 import { deskClass, iconButtonClass, pillButtonClass } from './panes/paneStyles';
 import { HistoryCompareView, HistoryPanel, type HistoryCompareKind } from './history';
+import {
+  MakeFilingPair,
+  type FilingBaselineVersion,
+  type FilingPdfVerifyInput,
+  type FilingPdfVerifyOutcome,
+  type MakeFilingPairOutcome,
+  type SigningGateBlocker,
+  type SigningGateState,
+} from './filing';
+import { SignButton, isPatLeapSigningAvailable } from './signing';
 import type { PdfPageOverlayContext } from './pdf/PdfPage';
 import {
   AnnotationDrawer,
@@ -116,6 +128,11 @@ interface HistoryTarget {
   title: string;
   /** How "Compare with now" reads the file; null when it cannot compare this kind yet. */
   compareKind: HistoryCompareKind | null;
+}
+
+interface FilingTarget {
+  path: string;
+  title: string;
 }
 
 function historyCompareKindOf(tab: PaneTab): HistoryCompareKind | null {
@@ -367,6 +384,10 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null);
   const [historyCompare, setHistoryCompare] = useState<HistoryVersion | null>(null);
+  const [filingTarget, setFilingTarget] = useState<FilingTarget | null>(null);
+  const [filingVersions, setFilingVersions] = useState<FilingBaselineVersion[]>([]);
+  const [filingGate, setFilingGate] = useState<SigningGateState>({ allowed: false, blockers: [] });
+  const [patleapSigningAvailable, setPatleapSigningAvailable] = useState(false);
   const [boxMode, setBoxMode] = useState(false);
   const [activeAnnotationId, setActiveAnnotationId] = useState<string | null>(null);
   const [pdfFlash, setPdfFlash] = useState<PdfFlashTarget | null>(null);
@@ -448,6 +469,10 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     setDrawerOpen(false);
     setHistoryTarget(null);
     setHistoryCompare(null);
+    setFilingTarget(null);
+    setFilingVersions([]);
+    setFilingGate({ allowed: false, blockers: [] });
+    setPatleapSigningAvailable(false);
     setBoxMode(false);
     setActiveAnnotationId(null);
     setPdfFlash(null);
@@ -1205,48 +1230,234 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     [openAnnotationCountByDoc, drawerOpen, activePdfTab?.id, boxMode]
   );
 
-  // One drawer at a time beside the documents: the annotations or the history.
+  // One drawer at a time beside the documents: annotations, history, or filing pair.
   useEffect(() => {
     if (drawerOpen) {
       setHistoryTarget(null);
       setHistoryCompare(null);
+      setFilingTarget(null);
     }
   }, [drawerOpen]);
 
   const historyApi = window.electron?.matter;
   const hasMatter = Boolean(workbench.matter);
 
+  const filingDocRevision = filingTarget ? workbench.fileRevisions[filingTarget.path] : undefined;
+
+  // Keep filing baseline versions and live byte-level gate synchronized with disk and History.
+  useEffect(() => {
+    if (!filingTarget || !historyApi) {
+      return undefined;
+    }
+    let current = true;
+    const targetPath = filingTarget.path;
+    const reloadFilingState = async () => {
+      try {
+        const [versions, gate] = await Promise.all([
+          historyApi.listFileHistory(targetPath),
+          historyApi.checkFilingGate([targetPath]),
+        ]);
+        if (!current) return;
+        setFilingVersions(
+          versions.map((version) => ({
+            id: version.id,
+            label: version.label,
+            timestamp: version.timestamp,
+            ...(version.kind === 'filing-pair' ? { isFiled: true } : {}),
+          }))
+        );
+        setFilingGate(gate);
+      } catch {
+        if (!current) return;
+        // Fail closed when the byte-level gate cannot be verified.
+        setFilingGate({ allowed: false, blockers: [] });
+      }
+    };
+
+    void reloadFilingState();
+    const unsubscribe = historyApi.onHistoryChanged(() => {
+      void reloadFilingState();
+    });
+    return () => {
+      current = false;
+      unsubscribe();
+    };
+  }, [filingTarget, historyApi, filingDocRevision]);
+
+  // Ticket 8 invariant: "Sign in PatLeap" stays hidden unless the active session advertises F56.
+  useEffect(() => {
+    if (!filingTarget || !activeChatId || typeof window.electron?.getAcpUrl !== 'function') {
+      setPatleapSigningAvailable(false);
+      return undefined;
+    }
+    let current = true;
+    void listTools(activeChatId)
+      .then((tools) => {
+        if (!current) return;
+        setPatleapSigningAvailable(isPatLeapSigningAvailable(tools.map((tool) => tool.name)));
+      })
+      .catch(() => {
+        if (current) setPatleapSigningAvailable(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [filingTarget, activeChatId]);
+
   const renderTabStripTrailing = useCallback(
     (tab: PaneTab) => {
       if (!hasMatter || !historyApi || !tab.path || !shouldTrackInHistory(tab.path, 0).track) {
         return null;
       }
-      const path = tab.path;
-      const isTarget = historyTarget?.path === path;
+      const tabPath = tab.path;
+      const isTarget = historyTarget?.path === tabPath;
+      const isDocx = tab.kind === 'docx';
+      const isFilingTarget = filingTarget?.path === tabPath;
       return (
-        <button
-          type="button"
-          className={cn(iconButtonClass, isTarget && 'bg-background-tertiary text-text-primary')}
-          aria-pressed={isTarget}
-          aria-label="History of this document"
-          title="History — kept on this computer"
-          data-testid="document-history-button"
-          onClick={() => {
-            setHistoryCompare(null);
-            if (isTarget) {
-              setHistoryTarget(null);
-              return;
-            }
-            setDrawerOpen(false);
-            setHistoryTarget({ path, title: tab.title, compareKind: historyCompareKindOf(tab) });
-          }}
-        >
-          <History className="size-3.5" />
-        </button>
+        <div className="flex flex-none items-center gap-1">
+          {isDocx && (
+            <button
+              type="button"
+              className={cn(
+                pillButtonClass,
+                'h-6 px-2',
+                isFilingTarget && 'bg-background-tertiary text-text-primary'
+              )}
+              aria-pressed={isFilingTarget}
+              aria-label="Make filing pair for this document"
+              title="Make filing pair (clean and marked-up copies)"
+              data-testid="document-filing-pair-button"
+              onClick={() => {
+                if (isFilingTarget) {
+                  setFilingTarget(null);
+                  return;
+                }
+                setDrawerOpen(false);
+                setHistoryTarget(null);
+                setHistoryCompare(null);
+                setFilingVersions([]);
+                setFilingGate({ allowed: false, blockers: [] });
+                setFilingTarget({ path: tabPath, title: tab.title });
+              }}
+            >
+              <FileCheck className="size-3.5 text-text-tertiary" aria-hidden="true" />
+              <span className="@max-[420px]:hidden">Filing pair</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className={cn(iconButtonClass, isTarget && 'bg-background-tertiary text-text-primary')}
+            aria-pressed={isTarget}
+            aria-label="History of this document"
+            title="History — kept on this computer"
+            data-testid="document-history-button"
+            onClick={() => {
+              setHistoryCompare(null);
+              if (isTarget) {
+                setHistoryTarget(null);
+                return;
+              }
+              setDrawerOpen(false);
+              setFilingTarget(null);
+              setHistoryTarget({
+                path: tabPath,
+                title: tab.title,
+                compareKind: historyCompareKindOf(tab),
+              });
+            }}
+          >
+            <History className="size-3.5" />
+          </button>
+        </div>
       );
     },
-    [hasMatter, historyApi, historyTarget?.path]
+    [hasMatter, historyApi, historyTarget?.path, filingTarget?.path]
   );
+
+  const handleMakeFilingPair = useCallback(
+    async (baselineVersionId: string): Promise<MakeFilingPairOutcome> => {
+      if (!filingTarget || !historyApi) {
+        return { ok: false, message: 'Open a matter before making a filing pair.' };
+      }
+      const outcome = await historyApi.makeFilingPair(filingTarget.path, baselineVersionId);
+      if (!outcome.ok && outcome.blockers && outcome.blockers.length > 0) {
+        setFilingGate({ allowed: false, blockers: outcome.blockers });
+      }
+      return outcome;
+    },
+    [filingTarget, historyApi]
+  );
+
+  const handleJumpToFilingBlocker = useCallback(
+    (blocker: SigningGateBlocker) => {
+      openMatterFile(blocker.path, { beside: false });
+    },
+    [openMatterFile]
+  );
+
+  const handleVerifyFilingPdfs = useCallback(
+    async (input: FilingPdfVerifyInput): Promise<FilingPdfVerifyOutcome> => {
+      if (!historyApi) {
+        throw new Error('Open a matter before verifying PDFs.');
+      }
+      const folderPath = workbench.folderPath;
+      const resolveMatterPdfRel = (
+        file: File | undefined,
+        rawPath: string | undefined
+      ): string | undefined => {
+        if (!folderPath) return undefined;
+        if (file && typeof window.electron?.getPathForFile === 'function') {
+          try {
+            const diskPath = window.electron.getPathForFile(file);
+            if (diskPath) {
+              const rel = toMatterRelativePath(diskPath, folderPath);
+              if (rel) return rel;
+            }
+          } catch {
+            // Fall through to rawPath check.
+          }
+        }
+        if (rawPath) {
+          return toMatterRelativePath(rawPath, folderPath) ?? undefined;
+        }
+        return undefined;
+      };
+
+      const cleanPdfBytes = input.cleanPdfFile
+        ? new Uint8Array(await input.cleanPdfFile.arrayBuffer())
+        : undefined;
+      const markedUpPdfBytes = input.markedUpPdfFile
+        ? new Uint8Array(await input.markedUpPdfFile.arrayBuffer())
+        : undefined;
+      const cleanPdfPath = resolveMatterPdfRel(input.cleanPdfFile, input.cleanPdfPath);
+      const markedUpPdfPath = resolveMatterPdfRel(input.markedUpPdfFile, input.markedUpPdfPath);
+
+      return historyApi.verifyFilingPdfs({
+        cleanDocxPath: input.cleanDocxPath,
+        markedUpDocxPath: input.markedUpDocxPath,
+        ...(cleanPdfPath ? { cleanPdfPath } : {}),
+        ...(markedUpPdfPath ? { markedUpPdfPath } : {}),
+        ...(cleanPdfBytes ? { cleanPdfBytes } : {}),
+        ...(markedUpPdfBytes ? { markedUpPdfBytes } : {}),
+      });
+    },
+    [historyApi, workbench.folderPath]
+  );
+
+  const handleCreateSignatureProposal = useCallback(async () => {
+    if (!filingTarget || !historyApi) {
+      throw new Error('Open a matter before requesting a signature.');
+    }
+    // Re-check byte-level gate directly on disk before proposing a signature request.
+    const liveGate = await historyApi.checkFilingGate([filingTarget.path]);
+    setFilingGate(liveGate);
+    if (!liveGate.allowed || liveGate.blockers.length > 0) {
+      throw new Error('Accept or reject all staged changes before requesting a signature.');
+    }
+    handleViewAskAgent(
+      `Prepare a PatLeap signature request proposal (create_signature_request) for "${filingTarget.path}" after confirming all filing copies are ready.`
+    );
+  }, [filingTarget, historyApi, handleViewAskAgent]);
 
   const historyCompareLoaders = useMemo(() => {
     if (!historyCompare || !historyTarget || !historyApi) return null;
@@ -2009,6 +2220,30 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                         />
                       )}
                     </div>
+                    {filingTarget && historyApi && (
+                      <div className="absolute inset-y-0 right-0 z-30 flex w-[320px] max-w-[88%] flex-none border-l border-border-secondary bg-background-primary shadow-lg lg:static lg:z-auto lg:shadow-none">
+                        <MakeFilingPair
+                          documentPath={filingTarget.path}
+                          documentLabel={filingTarget.title}
+                          versions={filingVersions}
+                          gate={filingGate}
+                          onJumpToBlocker={handleJumpToFilingBlocker}
+                          onMakePair={handleMakeFilingPair}
+                          onOpenInWord={paneFileAccess.openInWord}
+                          onVerifyPdfs={handleVerifyFilingPdfs}
+                          signSlot={
+                            <SignButton
+                              patleapSigningAvailable={patleapSigningAvailable}
+                              gateResult={filingGate}
+                              documentLabel={filingTarget.title}
+                              onJumpToBlocker={handleJumpToFilingBlocker}
+                              onCreateSignatureProposal={handleCreateSignatureProposal}
+                            />
+                          }
+                          onClose={() => setFilingTarget(null)}
+                        />
+                      </div>
+                    )}
                     {historyTarget && historyApi && (
                       <div className="absolute inset-y-0 right-0 z-30 flex w-[300px] max-w-[88%] flex-none border-l border-border-secondary bg-background-primary shadow-lg lg:static lg:z-auto lg:shadow-none">
                         <HistoryPanel

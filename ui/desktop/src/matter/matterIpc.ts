@@ -31,6 +31,14 @@ import {
   readDocxRedline,
   resolveDocxChanges,
 } from './docxReview';
+import {
+  checkMatterFilingGate,
+  makeMatterFilingPair,
+  parseFilingBaselineId,
+  parseFilingPaths,
+  parseVerifyPdfsRequest,
+  verifyMatterFilingPdfs,
+} from './filingPair';
 import { keepMatterView, listKeptViewNames } from './viewKeep';
 import { acquireMatterHistory, type MatterHistoryHandle } from '../history/historySession';
 import { HistoryError, PAGE_SNAPSHOT_KINDS } from '../history/historyEngine';
@@ -48,7 +56,10 @@ import type {
   CreateJobPayload,
   DocxRedline,
   DocxReviewOutcome,
+  FilingGateResult,
+  FilingPdfVerifyOutcome,
   InitMatterPayload,
+  MakeFilingPairOutcome,
   MatterAnnotationsChangedEvent,
   MatterChangedEvent,
   MatterFilesChangedEvent,
@@ -706,6 +717,51 @@ export function registerMatterIpcHandlers(): void {
       }
     );
   }
+
+  ipcMain.handle(
+    'filing:check-gate',
+    async (event, relativePaths: unknown): Promise<FilingGateResult> => {
+      const watcher = requireOpenReview(event);
+      return checkMatterFilingGate(watcher.folderPath, parseFilingPaths(relativePaths));
+    }
+  );
+
+  ipcMain.handle(
+    'filing:make-pair',
+    async (
+      event,
+      relativePath: unknown,
+      baselineVersionId: unknown
+    ): Promise<MakeFilingPairOutcome> => {
+      const watcher = requireOpenReview(event);
+      const docxPath = parseDocxPath(relativePath);
+      const baselineId = parseFilingBaselineId(baselineVersionId);
+      await watcher.history.ready;
+      const outcome = await makeMatterFilingPair({
+        matterFolder: watcher.folderPath,
+        relativePath: docxPath,
+        baselineVersionId: baselineId,
+        history: watcher.history.engine,
+        onHistoryError: (error) => log.error('[history]', error),
+      });
+      if (outcome.ok) {
+        await pushImportRefresh(event, watcher, false).catch(() => undefined);
+      }
+      return outcome;
+    }
+  );
+
+  ipcMain.handle(
+    'filing:verify-pdfs',
+    async (event, input: unknown): Promise<FilingPdfVerifyOutcome> => {
+      const watcher = requireOpenReview(event);
+      const request = parseVerifyPdfsRequest(input);
+      return verifyMatterFilingPdfs({
+        ...request,
+        matterFolder: watcher.folderPath,
+      });
+    }
+  );
 
   ipcMain.handle(
     'views:keep',

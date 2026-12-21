@@ -120,6 +120,29 @@ export const PATENT_EXTENSIONS_CATALOG: PatentCatalogEntry[] = [
     },
   },
   {
+    id: 'darkline-pdf-tools',
+    extensionName: 'darkline',
+    title: 'Darkline — PDF tools: OCR, compare, redaction, forms',
+    category: 'documents',
+    badge: 'Local CLI · Optional',
+    summary:
+      'Optional local PDF engine for scanned-page OCR, visual PDF compare, verified redaction, office form filling, and filing-pair PDF checks. PatBeam works fully without it.',
+    actionKind: 'install-template',
+    docsUrl: 'https://github.com/anomalyco/darkline#install',
+    template: {
+      name: 'darkline',
+      description: 'Local PDF tools confined to the open matter folder (OCR, compare, redaction, forms).',
+      type: 'stdio',
+      cmd: 'darkline mcp',
+      enabled: true,
+      timeout: 300,
+      envVars: [],
+      headers: [],
+      installation_notes:
+        'Darkline is optional and PatBeam never downloads any binary on its own. If darkline is already installed on this computer, save to enable it (confined to the open matter folder). If absent, install it first from Darkline’s official installer: https://github.com/anomalyco/darkline#install',
+    },
+  },
+  {
     id: 'pubmed-biotech',
     extensionName: 'pubmed',
     title: 'PubMed & Biomedical Prior Art',
