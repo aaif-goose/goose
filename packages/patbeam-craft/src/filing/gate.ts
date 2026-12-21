@@ -2,7 +2,7 @@ import { openDocx } from '../ooxml/package.js';
 import { pendingChangesByAuthor, type PendingDocxChange } from '../ooxml/review.js';
 import { scanDocument } from '../ooxml/scan.js';
 
-export const DEFAULT_AGENT_AUTHORS = ['Claude', 'PatBeam', 'PatBeam Agent'] as const;
+export const DEFAULT_AGENT_AUTHORS = ['PatBeam', 'PatBeam Agent', 'Claude'] as const;
 
 export interface FilingGateFileInput {
   path: string;

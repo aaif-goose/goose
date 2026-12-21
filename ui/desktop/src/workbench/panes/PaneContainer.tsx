@@ -514,16 +514,24 @@ export function PaneContainer({
     const container = containerRef.current;
     if (!container) return undefined;
     let wasSingle: boolean | null = null;
+    let rafId: number | null = null;
     const observer = new ResizeObserver(([entry]) => {
       const width = entry.contentRect.width;
       if (width === 0) return;
       const single = width < singlePaneBelow;
       if (single === wasSingle) return;
       wasSingle = single;
-      dispatch(paneActions.setSinglePaneView(single));
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        dispatch(paneActions.setSinglePaneView(single));
+      });
     });
     observer.observe(container);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [dispatch, singlePaneBelow]);
 
   const handleKeyDown = useCallback(

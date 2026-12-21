@@ -305,12 +305,12 @@ describe('ReviewPane', () => {
 
     // The agent staged one more change.
     document.overwrite(
-      stage(document.bytes(), 'Claude', [
+      stage(document.bytes(), 'PatBeam', [
         { paragraph: 'Claims', operation: { kind: 'insert', newText: ' as amended' } },
       ])
     );
     rerender(<ReviewPane {...props} revisionKey={3} />);
-    expect(await screen.findByText('Claude staged 1 change')).toBeInTheDocument();
+    expect(await screen.findByText('PatBeam staged 1 change')).toBeInTheDocument();
     expect(screen.getByText('4 changes · 3 staged')).toBeInTheDocument();
     expect(texts('insertion')).toContain(' as amended');
 

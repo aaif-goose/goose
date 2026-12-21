@@ -19,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { DocxInlineRun, UnsupportedReason } from '@patbeam/craft';
-import { AGENT_CHANGE_AUTHOR } from '../../history/docxStagedChanges';
+import { AGENT_CHANGE_AUTHOR, isAgentChangeAuthor } from '../../history/docxStagedChanges';
 import type { DocxRedline, DocxReviewOutcome } from '../../matter/types';
 import { cn } from '../../utils';
 import {
@@ -162,7 +162,7 @@ const ChangeControls = memo(function ChangeControls({
         className="inline-flex h-5 max-w-[140px] items-center gap-1 rounded-full bg-background-secondary px-1.5 text-[11px] font-medium leading-none text-text-secondary"
         title={`Change of ${author}`}
       >
-        {change.author === AGENT_CHANGE_AUTHOR && (
+        {isAgentChangeAuthor(change.author) && (
           <Sparkles className="size-[11px] flex-none" aria-hidden="true" />
         )}
         <span className="truncate">{author}</span>

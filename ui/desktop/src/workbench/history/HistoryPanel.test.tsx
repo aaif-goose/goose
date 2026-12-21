@@ -72,8 +72,8 @@ describe('HistoryPanel', () => {
     const rows = screen.getAllByRole('listitem');
     expect(rows).toHaveLength(VERSIONS.length);
     expect(within(rows[0]).getByText('Restored the version of 16 Dec, 09:01')).toBeInTheDocument();
-    expect(within(rows[2]).getByText('Claude made this file')).toBeInTheDocument();
-    expect(within(rows[2]).getByText(/^· Claude$/)).toBeInTheDocument();
+    expect(within(rows[2]).getByText('PatBeam made this file')).toBeInTheDocument();
+    expect(within(rows[2]).getByText(/^· PatBeam$/)).toBeInTheDocument();
     expect(within(rows[3]).getByText(/^· You$/)).toBeInTheDocument();
     expect(within(rows[5]).getByText('First version in PatBeam')).toBeInTheDocument();
     expect(within(rows[5]).getByText(/^· PatBeam$/)).toBeInTheDocument();

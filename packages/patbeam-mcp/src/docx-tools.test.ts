@@ -124,7 +124,7 @@ describe('read_docx → propose_docx_changes end-to-end', () => {
     expect(rawOnlyData.paragraphs).toBeUndefined();
     expect(rawOnlyData.text).toContain('wind turbine');
 
-    // 2. Stage a replacement + comment via propose_docx_changes (default author = 'Claude')
+    // 2. Stage a replacement + comment via propose_docx_changes (model-agnostic author = 'PatBeam')
     const proposeRes = await proposeTool.call({
       root,
       file: docxRelPath,
@@ -146,7 +146,7 @@ describe('read_docx → propose_docx_changes end-to-end', () => {
     expect(proposeRes.isError).toBeUndefined();
     const proposeData = parseToolJson(proposeRes);
     expect(proposeData.file).toBe(docxRelPath);
-    expect(proposeData.author).toBe('Claude');
+    expect(proposeData.author).toBe('PatBeam');
     expect(proposeData.staged_count).toBe(1);
 
     const staged = proposeData.staged as Array<{
@@ -162,10 +162,10 @@ describe('read_docx → propose_docx_changes end-to-end', () => {
 
     // 3. Verify resulting .docx bytes on disk
     const afterBytes = new Uint8Array(await readFile(docxAbsPath));
-    const claudePending = pendingChangesByAuthor(afterBytes, 'Claude');
-    expect(claudePending.length).toBe(staged[0].revisionIds.length);
-    expect(claudePending.every((c) => c.author === 'Claude')).toBe(true);
-    expect(claudePending.some((c) => c.text.includes('offshore'))).toBe(true);
+    const agentPending = pendingChangesByAuthor(afterBytes, 'PatBeam');
+    expect(agentPending.length).toBe(staged[0].revisionIds.length);
+    expect(agentPending.every((c) => c.author === 'PatBeam')).toBe(true);
+    expect(agentPending.some((c) => c.text.includes('offshore'))).toBe(true);
 
     // Existing tracked changes by another author remain untouched
     const maraPending = pendingChangesByAuthor(afterBytes, 'Mara Keller');
@@ -212,7 +212,7 @@ describe('read_docx → propose_docx_changes end-to-end', () => {
     if (accepted.ok) {
       const acceptedClaim1 = readDocxParagraphs(accepted.docx).find((p) => p.paraId === '0A000002');
       expect(acceptedClaim1!.baseText).toContain('offshore wind turbine');
-      expect(pendingChangesByAuthor(accepted.docx, 'Claude')).toHaveLength(0);
+      expect(pendingChangesByAuthor(accepted.docx, 'PatBeam')).toHaveLength(0);
     }
 
     const rejected = rejectDocxChanges(afterBytes, staged[0].revisionIds);
@@ -220,7 +220,7 @@ describe('read_docx → propose_docx_changes end-to-end', () => {
     if (rejected.ok) {
       const rejectedClaim1 = readDocxParagraphs(rejected.docx).find((p) => p.paraId === '0A000002');
       expect(rejectedClaim1!.baseText).toBe(claim1!.text);
-      expect(pendingChangesByAuthor(rejected.docx, 'Claude')).toHaveLength(0);
+      expect(pendingChangesByAuthor(rejected.docx, 'PatBeam')).toHaveLength(0);
     }
 
     // No temp files leaked in the drafts directory
@@ -488,7 +488,7 @@ describe('confinement, Word-lock safety, and no accept/reject tool invariant', (
 
     const canonicalAbsPath = await realpath(docxAbsPath);
     // Even if a caller tries to spoof a human attorney's author name, the MCP tool
-    // must always stamp "Claude" so Ticket 8's staged-change gate cannot be bypassed.
+    // must always stamp "PatBeam" so Ticket 8's staged-change gate cannot be bypassed.
     const res = await proposeTool.call({
       root,
       file: canonicalAbsPath,
@@ -504,8 +504,8 @@ describe('confinement, Word-lock safety, and no accept/reject tool invariant', (
     expect(res.isError).toBeUndefined();
     const data = parseToolJson(res);
     expect(data.staged_count).toBe(1);
-    expect(data.author).toBe('Claude');
-    expect(pendingChangesByAuthor(new Uint8Array(await readFile(docxAbsPath)), 'Claude').length).toBe(1);
+    expect(data.author).toBe('PatBeam');
+    expect(pendingChangesByAuthor(new Uint8Array(await readFile(docxAbsPath)), 'PatBeam').length).toBe(1);
   });
 
   it('refuses when a Microsoft Word lock file (~$Claims.docx, ~$laims.docx, or ~$aims.docx) exists and succeeds once removed', async () => {
@@ -559,7 +559,7 @@ describe('confinement, Word-lock safety, and no accept/reject tool invariant', (
       ],
     });
     expect(unlockedRes.isError).toBeUndefined();
-    expect(pendingChangesByAuthor(new Uint8Array(await readFile(docxAbsPath)), 'Claude').length).toBeGreaterThan(0);
+    expect(pendingChangesByAuthor(new Uint8Array(await readFile(docxAbsPath)), 'PatBeam').length).toBeGreaterThan(0);
   });
 
   it('never exposes any MCP tool that accepts or rejects tracked changes (attorney-only invariant)', () => {

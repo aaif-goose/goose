@@ -97,9 +97,9 @@ export function formatHistorySubject(
     case 'saved-in-word':
       return 'Saved in Word';
     case 'agent-created':
-      return 'Claude made this file';
+      return 'PatBeam made this file';
     case 'agent-staged':
-      return count !== undefined ? `Claude staged ${pluralizeChanges(count)}` : 'Claude staged changes';
+      return count !== undefined ? `PatBeam staged ${pluralizeChanges(count)}` : 'PatBeam staged changes';
     case 'accepted':
       return count !== undefined ? `You accepted ${pluralizeChanges(count)}` : 'You accepted changes';
     case 'rejected':
