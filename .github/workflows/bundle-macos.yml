@@ -288,14 +288,14 @@ jobs:
 
       - name: Verify macOS updater resources
         env:
-          APP_PATH: ${{ inputs.target == 'x86_64-apple-darwin' && 'out/Goose-darwin-x64/Goose.app' || 'out/Goose-darwin-arm64/Goose.app' }}
+          APP_PATH: ${{ inputs.target == 'x86_64-apple-darwin' && 'out/PatBeam-darwin-x64/PatBeam.app' || 'out/PatBeam-darwin-arm64/PatBeam.app' }}
         run: node scripts/verify-mac-update-resources.js "$APP_PATH"
         working-directory: ui/desktop
 
       - name: Record macOS update requirements
         env:
-          APP_PATH: ${{ inputs.target == 'x86_64-apple-darwin' && 'out/Goose-darwin-x64/Goose.app' || 'out/Goose-darwin-arm64/Goose.app' }}
-          METADATA_PATH: ${{ inputs.target == 'x86_64-apple-darwin' && 'out/Goose-darwin-x64/Goose_intel_mac.zip.macos.json' || 'out/Goose-darwin-arm64/Goose.zip.macos.json' }}
+          APP_PATH: ${{ inputs.target == 'x86_64-apple-darwin' && 'out/PatBeam-darwin-x64/PatBeam.app' || 'out/PatBeam-darwin-arm64/PatBeam.app' }}
+          METADATA_PATH: ${{ inputs.target == 'x86_64-apple-darwin' && 'out/PatBeam-darwin-x64/PatBeam_intel_mac.zip.macos.json' || 'out/PatBeam-darwin-arm64/PatBeam.zip.macos.json' }}
         run: node scripts/mac-update-requirements.js "$APP_PATH" "$METADATA_PATH"
         working-directory: ui/desktop
 
@@ -315,26 +315,26 @@ jobs:
         id: upload-app-bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: ${{ inputs.target == 'x86_64-apple-darwin' && 'Goose-darwin-x64' || 'Goose-darwin-arm64' }}
+          name: ${{ inputs.target == 'x86_64-apple-darwin' && 'PatBeam-darwin-x64' || 'PatBeam-darwin-arm64' }}
           path: |
-            ${{ inputs.target == 'x86_64-apple-darwin' && 'ui/desktop/out/Goose-darwin-x64/Goose_intel_mac.zip' || 'ui/desktop/out/Goose-darwin-arm64/Goose.zip' }}
-            ${{ inputs.target == 'x86_64-apple-darwin' && 'ui/desktop/out/Goose-darwin-x64/Goose_intel_mac.zip.macos.json' || 'ui/desktop/out/Goose-darwin-arm64/Goose.zip.macos.json' }}
+            ${{ inputs.target == 'x86_64-apple-darwin' && 'ui/desktop/out/PatBeam-darwin-x64/PatBeam_intel_mac.zip' || 'ui/desktop/out/PatBeam-darwin-arm64/PatBeam.zip' }}
+            ${{ inputs.target == 'x86_64-apple-darwin' && 'ui/desktop/out/PatBeam-darwin-x64/PatBeam_intel_mac.zip.macos.json' || 'ui/desktop/out/PatBeam-darwin-arm64/PatBeam.zip.macos.json' }}
           if-no-files-found: error
           overwrite: true
 
       - name: Quick launch test (macOS)
         env:
-          APP_PATH: ${{ inputs.target == 'x86_64-apple-darwin' && 'ui/desktop/out/Goose-darwin-x64/Goose.app' || 'ui/desktop/out/Goose-darwin-arm64/Goose.app' }}
+          APP_PATH: ${{ inputs.target == 'x86_64-apple-darwin' && 'ui/desktop/out/PatBeam-darwin-x64/PatBeam.app' || 'ui/desktop/out/PatBeam-darwin-arm64/PatBeam.app' }}
         run: |
           xattr -cr "$APP_PATH"
-          echo "Opening Goose.app..."
+          echo "Opening PatBeam.app..."
           open -g "$APP_PATH"
           sleep 5
 
-          if pgrep -f "Goose.app/Contents/MacOS/Goose" > /dev/null; then
+          if pgrep -f "PatBeam.app/Contents/MacOS/PatBeam" > /dev/null; then
             echo "App appears to be running."
           else
             echo "App did not stay open. Possible crash or startup error."
             exit 1
           fi
-          pkill -f "Goose.app/Contents/MacOS/Goose"
+          pkill -f "PatBeam.app/Contents/MacOS/PatBeam"

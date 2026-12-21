@@ -131,8 +131,8 @@ package-ui:
     @echo "Packaging desktop app..."
     cd ui/desktop && pnpm install && pnpm run package
     @echo "Signing with entitlements..."
-    codesign --force --deep --sign - --entitlements ui/desktop/entitlements.plist ui/desktop/out/Goose-darwin-arm64/Goose.app
-    @echo "Done! Launch with: open ui/desktop/out/Goose-darwin-arm64/Goose.app"
+    codesign --force --deep --sign - --entitlements ui/desktop/entitlements.plist ui/desktop/out/PatBeam-darwin-arm64/PatBeam.app
+    @echo "Done! Launch with: open ui/desktop/out/PatBeam-darwin-arm64/PatBeam.app"
 
 # Run UI with latest (Windows version)
 run-ui-windows:

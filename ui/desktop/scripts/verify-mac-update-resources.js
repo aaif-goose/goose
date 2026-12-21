@@ -21,9 +21,9 @@ if (!fs.existsSync(updateConfigPath)) {
 const updateConfig = fs.readFileSync(updateConfigPath, 'utf8');
 const requiredLines = [
   'provider: github',
-  'owner: aaif-goose',
-  'repo: goose',
-  'updaterCacheDirName: goose-updater',
+  'owner: flowleap-ai',
+  'repo: patbeam',
+  'updaterCacheDirName: patbeam-updater',
 ];
 
 for (const line of requiredLines) {

@@ -358,8 +358,8 @@ export function setupAutoUpdater() {
   // Set the feed URL for GitHub releases
   const feedConfig = {
     provider: 'github' as const,
-    owner: 'aaif-goose',
-    repo: 'goose',
+    owner: 'flowleap-ai',
+    repo: 'patbeam',
     releaseType: 'release' as const,
     // The installer manifest has its own name (scripts/generate-windows-update-manifest.js) so
     // ZIP copies, which request latest.yml, are never moved onto the installer.
@@ -659,7 +659,7 @@ export function setupAutoUpdater() {
     // Show native notification
     const notification = new Notification({
       title: 'Update Ready',
-      body: `Version ${info.version} will be installed when you quit Goose. Click to install now.`,
+      body: `Version ${info.version} will be installed when you quit PatBeam. Click to install now.`,
     });
     notification.show();
 
@@ -750,7 +750,7 @@ function updateTrayIcon(hasUpdate: boolean) {
     } else {
       iconPath = path.join(process.resourcesPath, 'images', 'iconTemplateUpdate.png');
     }
-    trayRef.setToolTip('Goose - Update Available');
+    trayRef.setToolTip('PatBeam - Update Available');
   } else {
     // Use normal icon
     if (isDev) {
@@ -758,7 +758,7 @@ function updateTrayIcon(hasUpdate: boolean) {
     } else {
       iconPath = path.join(process.resourcesPath, 'images', 'iconTemplate.png');
     }
-    trayRef.setToolTip('Goose');
+    trayRef.setToolTip('PatBeam');
   }
 
   const icon = nativeImage.createFromPath(iconPath);

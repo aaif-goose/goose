@@ -58,7 +58,7 @@ jobs:
           body: |
             ### macOS ARM64 Desktop App (Apple Silicon)
 
-            [📱 Download macOS Desktop App (arm64, unsigned)](https://nightly.link/${{ github.repository }}/actions/runs/${{ github.run_id }}/Goose-darwin-arm64.zip)
+            [📱 Download macOS Desktop App (arm64, unsigned)](https://nightly.link/${{ github.repository }}/actions/runs/${{ github.run_id }}/PatBeam-darwin-arm64.zip)
 
             **Instructions:**
             
@@ -73,8 +73,8 @@ jobs:
             
                * Download the file
                * Unzip
-               * run `xattr -r -d com.apple.quarantine '/path/to/Goose.app'`
-               * optionally run `codesign --force --deep --sign - --entitlements ui/desktop/entitlements.plist '/path/to/Goose.app'`
+               * run `xattr -r -d com.apple.quarantine '/path/to/PatBeam.app'`
+               * optionally run `codesign --force --deep --sign - --entitlements ui/desktop/entitlements.plist '/path/to/PatBeam.app'`
                * start the app
             
             The signing step is only needed if you do something that uses mac entitlements like speech to text
