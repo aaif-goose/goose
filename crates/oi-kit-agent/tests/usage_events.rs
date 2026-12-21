@@ -125,7 +125,10 @@ async fn event_only_host_receives_final_stream_usage_once() -> Result<()> {
     Ok(())
 }
 
-struct SummaryModel(bool);
+struct SummaryModel {
+    reports_usage: bool,
+    text: &'static str,
+}
 
 #[async_trait]
 impl CompactionModel for SummaryModel {
@@ -134,12 +137,12 @@ impl CompactionModel for SummaryModel {
         _system: &str,
         _messages: &[Message],
     ) -> Result<(Message, ProviderUsage), ProviderError> {
-        let usage = if self.0 {
+        let usage = if self.reports_usage {
             report(7, 5)
         } else {
             ProviderUsage::new("unknown".into(), Usage::default())
         };
-        Ok((Message::assistant().with_text("summary"), usage))
+        Ok((Message::assistant().with_text(self.text), usage))
     }
 }
 
@@ -157,7 +160,12 @@ impl TokenEstimator for Estimator {
 
 #[tokio::test]
 async fn standalone_compaction_reports_usage_after_effects_are_applied() -> Result<()> {
-    for reports_usage in [true, false] {
+    for (text, reports_usage) in [
+        ("summary", true),
+        ("summary", false),
+        ("", true),
+        ("", false),
+    ] {
         let session = Session(Conversation::new_unvalidated(
             [
                 Message::user().with_text("earlier"),
@@ -172,7 +180,10 @@ async fn standalone_compaction_reports_usage_after_effects_are_applied() -> Resu
         let (tx, mut rx) = mpsc::unbounded_channel();
         let emit = Emitter::new(tx, cancel.clone());
         let operation = CompactionOperation::new(
-            Arc::new(SummaryModel(reports_usage)),
+            Arc::new(SummaryModel {
+                reports_usage,
+                text,
+            }),
             Arc::new(Estimator),
             100,
             0.8,

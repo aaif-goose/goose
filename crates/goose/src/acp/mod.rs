@@ -10,7 +10,7 @@ pub(crate) mod tool_call_notifier;
 #[cfg(feature = "acp-http")]
 pub mod transport;
 
-pub use common::{map_permission_response, PermissionDecision};
+pub use common::PermissionDecision;
 pub use goose_acp_types::{custom_notifications, custom_requests};
 pub use provider::{
     extension_configs_to_mcp_servers, AcpProvider, AcpProviderConfig, ACP_CURRENT_MODEL,
@@ -38,10 +38,8 @@ pub(crate) fn configured_model_for_provider(
 pub(crate) fn is_auth_required(error: &anyhow::Error) -> bool {
     error.chain().any(|source| {
         source
-            .downcast_ref::<agent_client_protocol::Error>()
-            .is_some_and(|error| {
-                error.code == agent_client_protocol::schema::v1::ErrorCode::AuthRequired
-            })
+            .downcast_ref::<oi_kit_acp::client::Error>()
+            .is_some_and(oi_kit_acp::client::Error::is_auth_required)
     })
 }
 
@@ -79,14 +77,22 @@ mod tests {
 
     #[test]
     fn identifies_typed_auth_required_errors() {
-        let error = anyhow::Error::new(agent_client_protocol::Error::auth_required());
+        let error = anyhow::Error::new(oi_kit_acp::client::Error {
+            code: -32000,
+            message: "Authentication required".to_string(),
+            data: None,
+        });
 
         assert!(is_auth_required(&error));
     }
 
     #[test]
     fn does_not_classify_other_acp_errors_as_authentication() {
-        let error = anyhow::Error::new(agent_client_protocol::Error::internal_error());
+        let error = anyhow::Error::new(oi_kit_acp::client::Error {
+            code: -32603,
+            message: "Internal error".to_string(),
+            data: None,
+        });
 
         assert!(!is_auth_required(&error));
     }

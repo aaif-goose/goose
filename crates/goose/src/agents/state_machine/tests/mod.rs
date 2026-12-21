@@ -230,7 +230,7 @@ async fn auto_effort_is_scoped_to_each_turn_and_reused_across_inferences() -> Re
         skill_dir.join("SKILL.md"),
         "---\nname: auto-effort-review\ndescription: Review helper\n---\nReview the expanded request carefully.\n",
     )?;
-    let skill = crate::skills::list_installed_skills(Some(pipeline.working_dir()))
+    let skill = crate::skills::skills_for_session(pipeline.working_dir())?
         .into_iter()
         .find(|skill| skill.name == "auto-effort-review")
         .expect("project skill should be installed");
@@ -337,7 +337,7 @@ async fn auto_effort_is_scoped_to_each_turn_and_reused_across_inferences() -> Re
     }
     let pipeline = pipeline
         .with_model_config(
-            ModelConfig::new(oi_kit_providers::openai::OPEN_AI_DEFAULT_MODEL)
+            ModelConfig::new("gpt-6.1-sol")
                 .with_canonical_limits("openai")
                 .with_thinking_effort(ThinkingEffort::Low),
         )

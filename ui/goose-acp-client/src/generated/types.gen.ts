@@ -985,9 +985,13 @@ export type ProviderInventoryEntryDto = {
      */
     description: string;
     /**
-     * The default/recommended model for this provider.
+     * Model resolved from configuration or a provider-native token, never a catalog suggestion.
      */
-    defaultModel: string;
+    configuredModel?: string | null;
+    /**
+     * Setup suggestion only; not a configured model.
+     */
+    suggestedModel?: string | null;
     /**
      * Whether Goose has enough configuration to use this provider.
      */
