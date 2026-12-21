@@ -1,5 +1,6 @@
 use super::CanonicalModel;
 use anyhow::{bail, Context, Result};
+#[cfg(not(target_arch = "wasm32"))]
 use futures::StreamExt;
 use once_cell::sync::Lazy;
 use reqwest::header::{ETAG, IF_NONE_MATCH};
@@ -34,7 +35,7 @@ impl Deref for CanonicalModelRegistryGuard {
 
 #[derive(Debug, Clone)]
 pub struct CanonicalModelRegistry {
-    models: HashMap<(String, String), CanonicalModel>,
+    models: HashMap<String, HashMap<String, CanonicalModel>>,
 }
 
 impl CanonicalModelRegistry {
@@ -83,7 +84,7 @@ impl CanonicalModelRegistry {
     }
 
     pub fn to_file(&self, path: impl AsRef<Path>) -> Result<()> {
-        let mut models: Vec<&CanonicalModel> = self.models.values().collect();
+        let mut models = self.all_models();
         models.sort_by(|a, b| a.id.cmp(&b.id));
         let json = serde_json::to_string_pretty(&models)
             .context("Failed to serialize canonical models")?;
@@ -93,27 +94,35 @@ impl CanonicalModelRegistry {
 
     pub fn register(&mut self, provider: &str, model: &str, canonical_model: CanonicalModel) {
         self.models
-            .insert((provider.to_string(), model.to_string()), canonical_model);
+            .entry(provider.to_string())
+            .or_default()
+            .insert(model.to_string(), canonical_model);
     }
 
     pub fn get(&self, provider: &str, model: &str) -> Option<&CanonicalModel> {
-        self.models.get(&(provider.to_string(), model.to_string()))
+        self.models.get(provider)?.get(model)
+    }
+
+    pub(super) fn provider_models(&self, provider: &str) -> impl Iterator<Item = &CanonicalModel> {
+        self.models
+            .get(provider)
+            .into_iter()
+            .flat_map(|models| models.values())
     }
 
     pub fn get_all_models_for_provider(&self, provider: &str) -> Vec<CanonicalModel> {
-        self.models
-            .iter()
-            .filter(|((p, _), _)| p == provider)
-            .map(|(_, model)| model.clone())
-            .collect()
+        self.provider_models(provider).cloned().collect()
     }
 
     pub fn all_models(&self) -> Vec<&CanonicalModel> {
-        self.models.values().collect()
+        self.models
+            .values()
+            .flat_map(|models| models.values())
+            .collect()
     }
 
     pub fn count(&self) -> usize {
-        self.models.len()
+        self.models.values().map(HashMap::len).sum()
     }
 }
 
@@ -172,6 +181,12 @@ pub async fn fetch_remote_catalog(url: &str, cache_dir: &Path) -> Result<Option<
         .get(ETAG)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
+    let body = read_catalog_body(response).await?;
+    Ok(Some(RemoteCatalog { body, etag }))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn read_catalog_body(response: reqwest::Response) -> Result<Vec<u8>> {
     let mut body = Vec::new();
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
@@ -181,7 +196,16 @@ pub async fn fetch_remote_catalog(url: &str, cache_dir: &Path) -> Result<Option<
         }
         body.extend_from_slice(&chunk);
     }
-    Ok(Some(RemoteCatalog { body, etag }))
+    Ok(body)
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn read_catalog_body(response: reqwest::Response) -> Result<Vec<u8>> {
+    let body = response.bytes().await?;
+    if body.len() > MAX_CATALOG_BYTES {
+        bail!("remote canonical model catalog exceeds size limit");
+    }
+    Ok(body.to_vec())
 }
 
 impl RemoteCatalog {

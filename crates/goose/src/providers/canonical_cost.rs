@@ -5,30 +5,18 @@
 //! 2. prices the user declared in a custom provider config file — users of
 //!    custom endpoints (negotiated rates, gateways, self-hosting) know their
 //!    real prices better than a name-matched catalog entry
-//! 3. the bundled canonical registry
-//! 4. prices declared in bundled declarative provider definitions, which only
-//!    fill registry gaps — they are vendored and may lag registry syncs. A
-//!    registry price that is unset or zero (e.g. a name-inferred cross-provider
-//!    match against a free listing) counts as a gap here.
+//! 3. the active models.dev catalog (bundled or refreshed)
 //!
-//! Note: a non-zero price the registry finds by cross-provider name inference
-//! still outranks bundled provider-declared prices (a host may declare a
-//! higher negotiated rate than the inferred catalog row). Demoting inferred
-//! matches belongs in the canonical mapping layer, not here.
-//!
-//! Canonical cache rates are kept whenever the winning source does not declare
+//! Catalog cache rates are kept whenever the winning source does not declare
 //! cache pricing, so cached tokens are not overestimated at the full input
-//! rate. Config files are read live (price edits take effect immediately);
-//! bundled definitions are immutable and cached for the process.
+//! rate. Config files are read live (price edits take effect immediately).
 
 use crate::config::declarative_providers::{
-    custom_provider_file_path, deserialize_provider_config, fixed_provider_configs,
-    DeclarativeProviderConfig,
+    custom_provider_file_path, deserialize_provider_config, DeclarativeProviderConfig,
 };
 use crate::providers::base::ModelInfo;
 use oi_kit_providers::canonical::{maybe_get_canonical_model, Pricing};
 use oi_kit_providers::conversation::token_usage::{CostSource, ProviderUsage, Usage};
-use std::sync::OnceLock;
 use tracing::warn;
 
 const DEFAULT_CURRENCY: &str = "$";
@@ -60,45 +48,18 @@ pub(crate) fn resolve_usage_cost(
 pub(crate) fn resolve_pricing(provider: &str, model: &str) -> Option<Pricing> {
     let canonical =
         maybe_get_canonical_model(&super::catalog_provider_id(provider), model).map(|c| c.cost);
-    let bundled =
-        bundled_model_info(provider, model).and_then(|info| pricing_from_model_info(&info));
-    let base = match (canonical, bundled) {
-        (Some(mut canonical), Some(bundled)) => {
-            if is_price_gap(canonical.input) {
-                canonical.input = bundled.input;
-            }
-            if is_price_gap(canonical.output) {
-                canonical.output = bundled.output;
-            }
-            canonical.cache_read = canonical.cache_read.or(bundled.cache_read);
-            canonical.cache_write = canonical.cache_write.or(bundled.cache_write);
-            Some(canonical)
-        }
-        (Some(canonical), None) => Some(canonical),
-        (None, bundled) => bundled,
-    };
-
     let declared =
-        custom_file_model_info(provider, model).and_then(|info| pricing_from_model_info(&info));
-    match (declared, base) {
+        configured_model_info(provider, model).and_then(|info| pricing_from_model_info(&info));
+    match (declared, canonical) {
         (Some(declared), Some(base)) => Some(merge_pricing(declared, &base)),
         (Some(declared), None) => Some(declared),
         (None, base) => base,
     }
 }
 
-/// [`ModelInfo`] for a pricing-declared model — custom provider config file
-/// first, then bundled definitions. Only models declaring both input and
-/// output prices qualify: partial pricing cannot be estimated correctly
-/// without silently pricing one direction at zero.
-pub(crate) fn configured_model_info(provider: &str, model: &str) -> Option<ModelInfo> {
-    custom_file_model_info(provider, model).or_else(|| bundled_model_info(provider, model))
-}
-
 /// The currency clients render alongside config-declared prices. Clients print
-/// this verbatim as a symbol, so the ISO codes configs commonly use (bundled
-/// definitions declare `USD`) are mapped to their symbol; anything else is
-/// shown exactly as declared.
+/// this verbatim as a symbol. Common ISO codes such as `USD` are mapped to
+/// their symbol; anything else is shown exactly as declared.
 pub(crate) fn display_currency(info: Option<&ModelInfo>) -> String {
     info.and_then(|info| info.currency.as_deref())
         .map(currency_symbol)
@@ -116,7 +77,7 @@ fn currency_symbol(declared: &str) -> String {
     }
 }
 
-/// Merge user-declared pricing with registry/bundled pricing: declared
+/// Merge user-declared pricing with catalog pricing: declared
 /// input/output and supplied cache prices win; canonical cache rates fill gaps.
 fn merge_pricing(mut declared: Pricing, base: &Pricing) -> Pricing {
     // A declared zero price means "free here": registry cache rates must not
@@ -145,9 +106,9 @@ fn pricing_from_model_info(info: &ModelInfo) -> Option<Pricing> {
     })
 }
 
-/// Read the custom provider config file for `provider` from disk. Reads are
-/// live: price edits take effect without a restart.
-fn custom_file_model_info(provider: &str, model: &str) -> Option<ModelInfo> {
+/// Read the model’s pricing from the custom provider config. Both input and
+/// output prices are required so we never silently price one direction at zero.
+pub(crate) fn configured_model_info(provider: &str, model: &str) -> Option<ModelInfo> {
     let path = custom_provider_file_path(provider).ok()?;
     if !path.exists() {
         return None;
@@ -167,23 +128,6 @@ fn custom_file_model_info(provider: &str, model: &str) -> Option<ModelInfo> {
         }
     };
     full_pricing_model(&config, model)
-}
-
-/// Bundled declarative provider definitions are embedded and immutable, so
-/// they are cached for the lifetime of the process.
-fn bundled_model_info(provider: &str, model: &str) -> Option<ModelInfo> {
-    static CONFIGS: OnceLock<Vec<DeclarativeProviderConfig>> = OnceLock::new();
-    let configs = CONFIGS.get_or_init(|| fixed_provider_configs().unwrap_or_default());
-    configs
-        .iter()
-        .find(|config| config.name == provider)
-        .and_then(|config| full_pricing_model(config, model))
-}
-
-/// A registry price that is unset or zero provides no usable rate signal
-/// (e.g. a name-inferred cross-provider match against a free listing).
-fn is_price_gap(price: Option<f64>) -> bool {
-    matches!(price, None | Some(0.0))
 }
 
 fn full_pricing_model(config: &DeclarativeProviderConfig, model: &str) -> Option<ModelInfo> {
@@ -288,12 +232,8 @@ mod tests {
     }
 
     #[test]
-    fn bundled_provider_prices_are_respected() {
-        let info = configured_model_info("ovhcloud", "Qwen3-32B").unwrap();
-        assert!((info.input_token_cost.unwrap() - 9e-8).abs() < 1e-12);
-        let pricing = resolve_pricing("ovhcloud", "Qwen3-32B").unwrap();
-        assert!((pricing.input.unwrap() - 0.09).abs() < 1e-9);
-        assert!((pricing.output.unwrap() - 0.25).abs() < 1e-9);
+    fn ovhcloud_uses_models_dev_rates() {
+        assert_cost("ovhcloud", "qwen3.6-27b", 3.66);
     }
 
     #[test]
@@ -312,8 +252,6 @@ mod tests {
         assert_eq!(display_currency(Some(&info)), "$");
         assert_eq!(display_currency(None), "$");
 
-        // Bundled definitions declare the ISO code, which clients would
-        // otherwise print verbatim as "USD0.01".
         info.currency = Some("usd".to_string());
         assert_eq!(display_currency(Some(&info)), "$");
     }

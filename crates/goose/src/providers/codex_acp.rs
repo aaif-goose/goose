@@ -3,9 +3,7 @@ use futures::future::BoxFuture;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::acp::{
-    extension_configs_to_mcp_servers, AcpProvider, AcpProviderConfig, ACP_CURRENT_MODEL,
-};
+use crate::acp::{extension_configs_to_mcp_servers, AcpProvider, AcpProviderConfig};
 use crate::config::search_path::SearchPaths;
 use crate::config::{Config, GooseMode};
 use crate::providers::base::{
@@ -24,8 +22,6 @@ impl oi_kit_providers::base::ProviderDescriptor for CodexAcpProvider {
             CODEX_ACP_PROVIDER_NAME,
             "Codex ACP",
             "Use goose with ChatGPT Plus/Pro or OpenAI API credits via the codex-acp adapter.",
-            ACP_CURRENT_MODEL,
-            vec![],
             CODEX_ACP_DOC_URL,
             vec![],
         )
@@ -37,7 +33,6 @@ impl oi_kit_providers::base::ProviderDescriptor for CodexAcpProvider {
         ])
         .with_setup(
             ProviderSetupMetadata::cli_agent(CODEX_ACP_PROVIDER_NAME, &["codex-acp", "codex_cli", "codex"])
-                .with_acp()
                 .with_docs_url("https://github.com/openai/codex")
                 .with_capabilities(true, true, true),
         )
@@ -79,7 +74,6 @@ impl ProviderDef for CodexAcpProvider {
             let provider_config = AcpProviderConfig {
                 command: resolved_command,
                 args: vec![],
-                env: vec![],
                 env_remove: vec![],
                 work_dir: working_dir,
                 mcp_servers,
@@ -87,7 +81,6 @@ impl ProviderDef for CodexAcpProvider {
                 session_config_options: vec![],
                 model_config_option_id: Some("model".to_string()),
                 mode_mapping,
-                notification_callback: None,
             };
 
             let metadata = Self::metadata();

@@ -1,8 +1,10 @@
-// On riscv64, update() bails early because no release artifacts are published,
-// so the implementation below (and most of this module) is cfg-disabled and
-// would otherwise trigger dead_code/unused warnings that fail clippy.
+// On riscv64 and Windows ARM64, update() returns before the download code,
+// leaving the updater helpers unused on those targets.
 #![cfg_attr(
-    target_arch = "riscv64",
+    any(
+        target_arch = "riscv64",
+        all(target_os = "windows", target_arch = "aarch64")
+    ),
     allow(dead_code, unused_imports, unused_variables)
 )]
 
@@ -59,6 +61,11 @@ fn asset_name() -> &'static str {
     #[cfg(all(target_os = "windows", target_arch = "x86_64", not(feature = "cuda")))]
     {
         "goose-x86_64-pc-windows-msvc.zip"
+    }
+    // Windows ARM64 builds use this name only at compile time until releases publish it.
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        "goose-aarch64-pc-windows-msvc.zip"
     }
 }
 
@@ -318,7 +325,22 @@ pub async fn update(canary: bool, reconfigure: bool) -> Result<()> {
         bail!("Self-update is not supported on riscv64: no release artifacts are published for this platform.");
     }
 
-    #[cfg(all(not(target_arch = "riscv64"), not(feature = "disable-update")))]
+    #[cfg(all(
+        target_os = "windows",
+        target_arch = "aarch64",
+        not(feature = "disable-update")
+    ))]
+    {
+        bail!("Self-update is not supported on Windows ARM64: no release artifacts are published for this platform.");
+    }
+
+    #[cfg(all(
+        not(any(
+            target_arch = "riscv64",
+            all(target_os = "windows", target_arch = "aarch64")
+        )),
+        not(feature = "disable-update")
+    ))]
     {
         let tag = if canary { "canary" } else { "stable" };
         let asset = asset_name();
@@ -659,6 +681,19 @@ mod tests {
         assert!(name.ends_with(".zip"));
         #[cfg(not(target_os = "windows"))]
         assert!(name.ends_with(".tar.bz2"));
+    }
+
+    #[cfg(all(
+        target_os = "windows",
+        target_arch = "aarch64",
+        not(feature = "disable-update")
+    ))]
+    #[tokio::test]
+    async fn test_update_rejects_windows_arm64_without_release_artifacts() {
+        let error = update(false, false).await.unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("Self-update is not supported on Windows ARM64"));
     }
 
     #[test]
