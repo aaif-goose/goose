@@ -578,6 +578,18 @@
     "environmentVariables": []
   },
   {
+    "id": "pochi",
+    "name": "Pochi",
+    "description": "Schedule and publish social posts to Instagram, Threads, Facebook and YouTube (TikTok as drafts), write captions in your style, and read post insights and auto-reply stats. Publishing waits for your confirmation.",
+    "type": "streamable-http",
+    "url": "https://pochi.icery.tw/mcp",
+    "link": "https://pochi.icery.tw/guides/ai",
+    "installation_notes": "No local setup required. This extension connects to a remote service and signs you in with OAuth the first time it is used.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": []
+  },
+  {
     "id": "prompts-chat-mcp",
     "name": "prompts.chat",
     "description": "Access thousands of AI prompts directly in your AI assistant",
