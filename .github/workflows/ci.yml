@@ -81,6 +81,7 @@ jobs:
           pnpm --dir packages/patbeam-craft install --frozen-lockfile
           pnpm --dir packages/patbeam-craft run build
           npm --prefix packages/patbeam-mcp ci
+          sudo apt-get update && sudo apt-get install -y libxml2-utils
 
       - name: Test patbeam-craft
         run: source bin/activate-hermit && pnpm --dir packages/patbeam-craft test
