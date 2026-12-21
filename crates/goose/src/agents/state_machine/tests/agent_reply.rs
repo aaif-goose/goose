@@ -879,6 +879,91 @@ async fn bang_shell_visibility_is_enforced_when_state_machine_is_enabled() -> Re
 }
 
 #[tokio::test]
+async fn subagent_inherits_the_parents_shell_policy_snapshot() -> Result<()> {
+    let policy_dir = tempfile::tempdir()?;
+    let policy_path = policy_dir.path().join("shell-policy.yaml");
+    std::fs::write(
+        &policy_path,
+        "rules:\n  - {pattern: 'echo child-marker', action: allow}",
+    )?;
+    let (hooks, _hook_dir, _) = hook_log(&["SessionEnd"], 0)?;
+    let (services, api, session_id, _temp_dir) = agent_with_hooks(hooks).await?;
+    let _guard = env_lock::lock_env([
+        ("OPENAI_API_KEY", Some("fake-openai-no-keyring".to_string())),
+        ("OPENAI_HOST", Some(api.uri())),
+        ("OPENAI_BASE_PATH", Some("chat/completions".to_string())),
+        ("OPENAI_CUSTOM_HEADERS", Some(String::new())),
+        (
+            "GOOSE_SHELL_POLICY",
+            Some(policy_path.to_string_lossy().into_owned()),
+        ),
+    ]);
+    enable_developer(&services, &session_id).await?;
+    enable_summon(&services, &session_id).await?;
+    services
+        .session_manager
+        .update(&session_id)
+        .goose_mode(GooseMode::Auto)
+        .apply()
+        .await?;
+
+    api.on("start parent session").reply("started");
+    reply_messages(
+        &services,
+        session_id.clone(),
+        Message::user().with_text("start parent session"),
+    )
+    .await?;
+    std::fs::write(
+        &policy_path,
+        "rules:\n  - {pattern: 'echo child-marker', action: deny}",
+    )?;
+
+    api.on("hand this off").call(
+        "delegate",
+        json!({ "instructions": "print the child marker", "max_turns": 3 }),
+    );
+    api.on("print the child marker")
+        .call("shell", json!({ "command": "echo child-marker" }));
+    api.on("child-marker").call(
+        oi_kit_agent::final_output::FINAL_OUTPUT_TOOL_NAME,
+        json!({ "summary": "inherited snapshot accepted the marker" }),
+    );
+    api.on("inherited snapshot accepted the marker")
+        .reply("inherited snapshot confirmed");
+    let messages = reply_messages(
+        &services,
+        session_id.clone(),
+        Message::user().with_text("hand this off"),
+    )
+    .await?;
+    let child_id = delegated_subagent_id(&services, &session_id)
+        .await
+        .unwrap_or_else(|error| panic!("{error}; parent messages: {messages:#?}"));
+    let child = services
+        .session_manager
+        .get_session(&child_id, true)
+        .await?;
+    let conversation = child.conversation.as_ref().expect("child conversation");
+    let shell_output = conversation
+        .messages()
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(MessageContent::as_tool_response)
+        .filter_map(|response| response.tool_result.as_ref().ok())
+        .flat_map(|result| &result.content)
+        .filter_map(|content| content.as_text())
+        .any(|content| {
+            content
+                .text
+                .lines()
+                .any(|line| line.trim() == "child-marker")
+        });
+    assert!(shell_output, "missing shell output in {conversation:?}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_subagent_runs_the_parents_hooks_and_is_released_when_it_finishes() -> Result<()> {
     let (hooks, _hook_dir, hook_log_path) = hook_log(&["PreToolUse", "SessionEnd"], 0)?;
     let (services, api, session_id, _temp_dir) = agent_with_hooks(hooks).await?;

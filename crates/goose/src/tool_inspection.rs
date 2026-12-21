@@ -85,6 +85,19 @@ impl ToolInspectionManager {
             .clone()
     }
 
+    pub(crate) fn inherit_shell_policy(&self, parent_id: &str, child_id: &str) -> Result<()> {
+        let mut policies = self
+            .shell_policies
+            .lock()
+            .expect("shell policy snapshots unavailable");
+        let inherited = policies
+            .get(parent_id)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Parent shell policy snapshot is unavailable"))?;
+        policies.insert(child_id.to_owned(), inherited);
+        Ok(())
+    }
+
     pub(crate) fn release_shell_policy(&self, session_id: &str) {
         self.shell_policies
             .lock()

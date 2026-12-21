@@ -983,6 +983,39 @@ async fn configured_shell_policy_stays_fixed_across_turns() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn scheduled_shell_policy_declines_without_a_confirmation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("shell-policy.yaml");
+    let _env = env_lock::lock_env([("GOOSE_SHELL_POLICY", Some(path.to_str().unwrap()))]);
+    std::fs::write(
+        &path,
+        "rules:\n  - {pattern: 'echo schedule-test', action: ask}",
+    )?;
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_goose_mode(GooseMode::Auto).await;
+    pipeline.add_extension("developer").await?;
+    pipeline
+        .services()
+        .await
+        .session_manager
+        .update(&pipeline.session_id)
+        .schedule_id(Some("shell-policy-test".to_owned()))
+        .apply()
+        .await?;
+    api.on("scheduled check").calls([(
+        "approval",
+        "shell",
+        json!({ "command": "echo schedule-test" }),
+    )]);
+    let rejection = "Shell policy requires approval, which is unavailable in a scheduled run.";
+    api.on(rejection).reply("done");
+    let result = pipeline.run(["scheduled check"]).await?;
+    result.assert_message(-2, ToolResponse, rejection);
+    result.assert_message(-1, Agent, "done");
+    Ok(())
+}
+
 #[test_case(GooseMode::Approve, None, false; "manual_approval")]
 #[test_case(GooseMode::SmartApprove, None, true; "configured_smart_approval")]
 #[test_case(GooseMode::SmartApprove, Some(PermissionLevel::AskBefore), false; "explicit_human_approval")]

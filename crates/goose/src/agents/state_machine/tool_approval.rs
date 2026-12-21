@@ -23,6 +23,8 @@ use crate::tool_inspection::{
 };
 
 const SECURITY_FINDING_ID_KEY: &str = "goose.security_finding_id";
+const SCHEDULED_SHELL_APPROVAL_DENIED: &str =
+    "Shell policy requires approval, which is unavailable in a scheduled run.";
 
 pub struct GooseToolApproval<'a> {
     tool_inspection_manager: &'a ToolInspectionManager,
@@ -42,6 +44,27 @@ impl<'a> GooseToolApproval<'a> {
             services,
         }
     }
+    async fn is_scheduled(&self, session: &Session) -> Result<bool> {
+        if session.schedule_id.is_some() {
+            return Ok(true);
+        }
+        let mut parent_id = session.parent_session_id.clone();
+        let mut seen = HashSet::new();
+        while let Some(id) = parent_id.take() {
+            anyhow::ensure!(seen.insert(id.clone()), "Session ancestry contains a cycle");
+            let parent = self
+                .services
+                .session_manager
+                .get_session(&id, false)
+                .await?;
+            if parent.schedule_id.is_some() {
+                return Ok(true);
+            }
+            parent_id = parent.parent_session_id;
+        }
+        Ok(false)
+    }
+
     async fn shell_decision(
         &self,
         session: &Session,
@@ -82,10 +105,19 @@ impl<'a> GooseToolApproval<'a> {
                 InspectionAction::Deny,
                 "User permission denies this tool.".into(),
             ),
-            (RuleAction::Ask, _) | (_, Some(PermissionLevel::AskBefore)) => (
-                InspectionAction::RequireApproval(Some(APPROVAL_PROMPT.into())),
-                APPROVAL_PROMPT.into(),
-            ),
+            (RuleAction::Ask, _) | (_, Some(PermissionLevel::AskBefore)) => {
+                if self.is_scheduled(session).await? {
+                    (
+                        InspectionAction::Deny,
+                        SCHEDULED_SHELL_APPROVAL_DENIED.into(),
+                    )
+                } else {
+                    (
+                        InspectionAction::RequireApproval(Some(APPROVAL_PROMPT.into())),
+                        APPROVAL_PROMPT.into(),
+                    )
+                }
+            }
             (RuleAction::Allow, _) if session.goose_mode == GooseMode::SmartApprove => {
                 (InspectionAction::Allow, reason)
             }

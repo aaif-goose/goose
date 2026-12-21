@@ -86,13 +86,28 @@ impl ShellPolicy {
         let Some(command) = command else {
             return Some((RuleAction::Deny, "Missing shell command".into()));
         };
+        let simple = recognized_shell && is_simple(command);
+        // Only normalize spacing when it separates literal words in a known shell.
+        let normalized = simple.then(|| {
+            command
+                .split_ascii_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
         let matched = rules
             .iter()
-            .filter_map(|(pattern, action)| pattern.is_match(command).then_some(*action))
+            .filter_map(|(pattern, action)| {
+                (pattern.is_match(command)
+                    || (*action != RuleAction::Allow
+                        && normalized
+                            .as_ref()
+                            .is_some_and(|command| pattern.is_match(command))))
+                .then_some(*action)
+            })
             .max();
         let action = match matched {
             Some(RuleAction::Deny) => RuleAction::Deny,
-            _ if !recognized_shell || !is_simple(command) => RuleAction::Ask,
+            _ if !simple => RuleAction::Ask,
             Some(action) => action,
             None => return None,
         };
@@ -138,6 +153,23 @@ mod tests {
         assert_eq!(action(&rules, "echo hello"), Some(RuleAction::Ask));
         assert_eq!(action(&rules, "echo hello world"), Some(RuleAction::Deny));
         assert_eq!(action(&rules, "printf echo"), None);
+    }
+
+    #[test]
+    fn simple_spacing_keeps_policy_precedence() {
+        let rules = policy("rules:\n  - {pattern: 'echo sample', action: deny}\n  - {pattern: 'echo  sample', action: allow}");
+        for command in [
+            "echo sample",
+            "  echo sample",
+            "echo  sample",
+            "echo\tsample",
+        ] {
+            assert_eq!(action(&rules, command), Some(RuleAction::Deny));
+        }
+        let rules = policy("rules:\n  - {pattern: 'echo sample', action: allow}");
+        assert_eq!(action(&rules, "echo sample"), Some(RuleAction::Allow));
+        assert_eq!(action(&rules, " echo  sample "), None);
+        assert_eq!(action(&rules, "echo 'sample'"), Some(RuleAction::Ask));
     }
 
     #[test]
