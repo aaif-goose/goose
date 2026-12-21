@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::fs;
 use std::path::Path;
 use umya_spreadsheet::{structs::Workbook, Worksheet};
 
@@ -156,8 +157,33 @@ impl XlsxTool {
     }
 
     pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
-        umya_spreadsheet::writer::xlsx::write(&self.workbook, path)
+        let path = path.as_ref();
+        let parent = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+
+        // The XLSX writer derives a fixed scratch filename from its output path.
+        // A per-save directory keeps that scratch file away from concurrent saves.
+        let mut staging = tempfile::Builder::new();
+        staging.prefix(".goose-xlsx-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            staging.permissions(fs::Permissions::from_mode(0o700));
+        }
+        let staging = staging
+            .tempdir_in(parent)
+            .context("Failed to stage Excel file beside the destination")?;
+        let staged_path = staging.path().join("workbook.xlsx");
+        umya_spreadsheet::writer::xlsx::write(&self.workbook, &staged_path)
             .context("Failed to save Excel file")?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&staged_path)?
+            .sync_all()
+            .context("Failed to sync staged Excel file")?;
+        fs::rename(staged_path, path).context("Failed to replace Excel file")?;
         Ok(())
     }
 
