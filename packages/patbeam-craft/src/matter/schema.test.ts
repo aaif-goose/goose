@@ -169,8 +169,23 @@ describe('@patbeam/craft matter & job schemas', () => {
           activeTabId: 't2',
         },
       ],
+      split: 0.42,
     });
     expect(twoPanes.panes).toHaveLength(2);
+    expect(twoPanes.split).toBe(0.42);
+
+    // Boundary splits (0.2 and 0.8) are accepted; out-of-range splits are rejected
+    expect(
+      ArrangementSchema.parse({ ...DEFAULT_ARRANGEMENT, split: 0.2 }).split
+    ).toBe(0.2);
+    expect(
+      ArrangementSchema.parse({ ...DEFAULT_ARRANGEMENT, split: 0.8 }).split
+    ).toBe(0.8);
+    for (const invalidSplit of [0.19, 0.81, -0.5, 1, Number.NaN]) {
+      expect(() =>
+        ArrangementSchema.parse({ ...DEFAULT_ARRANGEMENT, split: invalidSplit })
+      ).toThrow();
+    }
 
     // M1 allows at most 2 document panes beside the agent
     expect(() =>

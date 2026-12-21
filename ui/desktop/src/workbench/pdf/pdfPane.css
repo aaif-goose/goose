@@ -1,0 +1,144 @@
+/*
+ * The PDF pane. One CSS variable on the scroller, --pdf-zoom, sizes every page and its text layer.
+ * A zoom or a resize writes that one variable: no page is laid out by script.
+ *
+ * --pdf-scale on a page is its CSS pixels for one PDF point. With "Fit width" each page fills the
+ * width of the pane, so a landscape drawing sheet does not push the text pages out of view.
+ */
+.pb-pdf-scroller {
+  --pdf-zoom: 1;
+  overflow-anchor: auto;
+}
+
+.pb-pdf-page {
+  --pdf-scale: var(--pdf-zoom);
+  /* pdf.js sizes its text layer with these three. */
+  --total-scale-factor: var(--pdf-scale);
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  position: relative;
+  flex: none;
+  background: #fff;
+  border-radius: 2px;
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 0.14),
+    0 1px 2px rgb(0 0 0 / 0.05);
+  contain: layout;
+}
+
+.pb-pdf-scroller[data-zoom='fit-width'] .pb-pdf-page {
+  --pdf-scale: calc(var(--pdf-zoom) * var(--pdf-page-fit, 1));
+}
+
+.dark .pb-pdf-page {
+  box-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.12);
+}
+
+.pb-pdf-canvas-host {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.pb-pdf-canvas-host > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* The layer for annotations (M1-T3). It is above the text; a child takes pointer events itself. */
+.pb-pdf-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.pb-pdf-overlay > * {
+  pointer-events: auto;
+}
+
+/* The text layer of pdf.js: transparent text at the place of the drawn text, for selection. */
+.pb-pdf-page .textLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: clip;
+  color-scheme: only light;
+  text-align: initial;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.pb-pdf-page .textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+
+.pb-pdf-page .textLayer > :not(.markedContent),
+.pb-pdf-page .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.pb-pdf-page .textLayer .markedContent {
+  display: contents;
+}
+
+.pb-pdf-page .textLayer span[role='img'] {
+  cursor: default;
+  user-select: none;
+}
+
+.pb-pdf-page .textLayer ::selection {
+  background: color-mix(in srgb, Highlight 45%, transparent);
+  color: transparent;
+}
+
+.pb-pdf-page .textLayer br::selection {
+  background: transparent;
+}
+
+/* Keeps a selection steady when the pointer leaves the text during a drag. */
+.pb-pdf-page .textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+}
+
+.pb-pdf-page .textLayer.selecting .endOfContent {
+  top: 0;
+}
+
+.pb-pdf-page .textLayer[data-main-rotation='90'] {
+  transform: rotate(90deg) translateY(-100%);
+}
+
+.pb-pdf-page .textLayer[data-main-rotation='180'] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+
+.pb-pdf-page .textLayer[data-main-rotation='270'] {
+  transform: rotate(270deg) translateX(-100%);
+}

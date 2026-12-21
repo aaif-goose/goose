@@ -10,7 +10,11 @@ import {
 } from '@patbeam/craft';
 import { acpListRecentSessions, type SessionListItem } from '../../acp/sessions';
 import { groupSessionsByProject, type ProjectGroup } from '../../utils/projectSessions';
-import type { MatterElectronAPI, OpenedMatterPayload } from '../../matter/types';
+import type {
+  MatterElectronAPI,
+  MatterFileEntry,
+  OpenedMatterPayload,
+} from '../../matter/types';
 
 export interface PendingMatterFolder {
   folderPath: string;
@@ -27,6 +31,10 @@ export interface WorkbenchMatterState {
   jobStates: Record<string, PersonJobState>;
   activeJobState: PersonJobState;
   arrangement: Arrangement;
+  matterFiles: MatterFileEntry[];
+  fileRevisions: Record<string, number>;
+  fileBaseUrl: string | null;
+  filesLoaded: boolean;
   recentMatters: RecentMatterEntry[];
   discoveredFolders: ProjectGroup[];
   pendingFolder: PendingMatterFolder | null;
@@ -39,6 +47,8 @@ export interface WorkbenchMatterState {
   createJob: (title: string) => Promise<Job | null>;
   renameJob: (jobId: string, newTitle: string) => Promise<Job | null>;
   updateJobState: (jobId: string, state: JobState) => Promise<Job | null>;
+  addJobDocument: (jobId: string, relativePath: string) => Promise<Job | null>;
+  removeJobDocument: (jobId: string, relativePath: string) => Promise<Job | null>;
   recordJobChat: (sessionId: string) => Promise<void>;
   selectJobChat: (chatId: string | undefined) => Promise<void>;
   updateArrangement: (updater: Arrangement | ((prev: Arrangement) => Arrangement)) => void;
@@ -47,6 +57,14 @@ export interface WorkbenchMatterState {
 
 const EMPTY_JOB_STATE: PersonJobState = { chats: [] };
 const ARRANGEMENT_SAVE_DEBOUNCE_MS = 250;
+
+function buildFileRevisions(files: readonly MatterFileEntry[]): Record<string, number> {
+  const revisions: Record<string, number> = {};
+  for (const file of files) {
+    revisions[file.path] = file.mtimeMs;
+  }
+  return revisions;
+}
 
 function getMatterApi(): MatterElectronAPI | null {
   return window.electron?.matter ?? null;
@@ -65,6 +83,10 @@ export function useWorkbenchMatter(): WorkbenchMatterState {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [jobStates, setJobStates] = useState<Record<string, PersonJobState>>({});
+  const [matterFiles, setMatterFiles] = useState<MatterFileEntry[]>([]);
+  const [fileRevisions, setFileRevisions] = useState<Record<string, number>>({});
+  const [fileBaseUrl, setFileBaseUrl] = useState<string | null>(null);
+  const [filesLoaded, setFilesLoaded] = useState(false);
   const [recentMatters, setRecentMatters] = useState<RecentMatterEntry[]>([]);
   const [recentSessions, setRecentSessions] = useState<SessionListItem[]>([]);
   const [pendingFolder, setPendingFolder] = useState<PendingMatterFolder | null>(null);
@@ -92,8 +114,42 @@ export function useWorkbenchMatter(): WorkbenchMatterState {
     }
   }, []);
 
+  const hydrateOpenedFiles = useCallback(async (opened: OpenedMatterPayload) => {
+    setFileBaseUrl(opened.fileBaseUrl ?? null);
+    if (opened.files) {
+      setMatterFiles(opened.files);
+      setFileRevisions(buildFileRevisions(opened.files));
+      setFilesLoaded(true);
+      return;
+    }
+
+    setMatterFiles([]);
+    setFileRevisions({});
+    setFilesLoaded(false);
+
+    const api = getMatterApi();
+    if (!api || typeof api.listFiles !== 'function') {
+      setFilesLoaded(true);
+      return;
+    }
+    try {
+      const listed = await api.listFiles(opened.folderPath);
+      if (folderPathRef.current === opened.folderPath) {
+        setMatterFiles(listed);
+        setFileRevisions(buildFileRevisions(listed));
+        setFilesLoaded(true);
+      }
+    } catch (err) {
+      console.error('Failed to list matter files:', err);
+      if (folderPathRef.current === opened.folderPath) {
+        setFilesLoaded(true);
+      }
+    }
+  }, []);
+
   const applyOpenedMatter = useCallback(
     async (opened: OpenedMatterPayload) => {
+      folderPathRef.current = opened.folderPath;
       setFolderPath(opened.folderPath);
       setMatter(opened.matter);
       setJobs(opened.jobs);
@@ -101,9 +157,9 @@ export function useWorkbenchMatter(): WorkbenchMatterState {
       setJobStates(opened.jobStates);
       setPendingFolder(null);
       setError(null);
-      await refreshRecent();
+      await Promise.all([hydrateOpenedFiles(opened), refreshRecent()]);
     },
-    [refreshRecent]
+    [hydrateOpenedFiles, refreshRecent]
   );
 
   const openFolderPath = useCallback(
@@ -206,11 +262,13 @@ export function useWorkbenchMatter(): WorkbenchMatterState {
           if (active && check.isMatter) {
             const opened = await api.openMatter(check.folderPath);
             if (active && opened) {
+              folderPathRef.current = opened.folderPath;
               setFolderPath(opened.folderPath);
               setMatter(opened.matter);
               setJobs(opened.jobs);
               setActiveJobId(opened.activeJobId);
               setJobStates(opened.jobStates);
+              await hydrateOpenedFiles(opened);
             }
           }
         }
@@ -230,7 +288,7 @@ export function useWorkbenchMatter(): WorkbenchMatterState {
         clearTimeout(saveTimerRef.current);
       }
     };
-  }, []);
+  }, [hydrateOpenedFiles]);
 
   // Subscribe to external matter/job changes from fs.watch
   useEffect(() => {
@@ -239,7 +297,7 @@ export function useWorkbenchMatter(): WorkbenchMatterState {
       return undefined;
     }
 
-    return api.onMatterChanged((event) => {
+    const unsubscribeMatter = api.onMatterChanged((event) => {
       if (!folderPathRef.current || event.folderPath !== folderPathRef.current) {
         return;
       }
@@ -270,6 +328,23 @@ export function useWorkbenchMatter(): WorkbenchMatterState {
           .catch(() => {});
       }
     });
+
+    const unsubscribeFiles =
+      typeof api.onMatterFilesChanged === 'function'
+        ? api.onMatterFilesChanged((event) => {
+            if (!folderPathRef.current || event.folderPath !== folderPathRef.current) {
+              return;
+            }
+            setMatterFiles(event.files);
+            setFileRevisions(event.mtimeByPath);
+            setFilesLoaded(true);
+          })
+        : undefined;
+
+    return () => {
+      unsubscribeMatter();
+      unsubscribeFiles?.();
+    };
   }, []);
 
   const selectJob = useCallback(async (jobId: string) => {
@@ -347,6 +422,44 @@ export function useWorkbenchMatter(): WorkbenchMatterState {
       return null;
     }
   }, []);
+
+  const addJobDocument = useCallback(
+    async (jobId: string, relativePath: string): Promise<Job | null> => {
+      const api = getMatterApi();
+      const currentFolder = folderPathRef.current;
+      if (!api || !currentFolder) {
+        return null;
+      }
+      try {
+        const updated = await api.addJobDocument(currentFolder, jobId, relativePath);
+        setJobs((prev) => prev.map((job) => (job.id === updated.id ? updated : job)));
+        return updated;
+      } catch (err) {
+        console.error('Failed to add document to job:', err);
+        return null;
+      }
+    },
+    []
+  );
+
+  const removeJobDocument = useCallback(
+    async (jobId: string, relativePath: string): Promise<Job | null> => {
+      const api = getMatterApi();
+      const currentFolder = folderPathRef.current;
+      if (!api || !currentFolder) {
+        return null;
+      }
+      try {
+        const updated = await api.removeJobDocument(currentFolder, jobId, relativePath);
+        setJobs((prev) => prev.map((job) => (job.id === updated.id ? updated : job)));
+        return updated;
+      } catch (err) {
+        console.error('Failed to remove document from job:', err);
+        return null;
+      }
+    },
+    []
+  );
 
   const recordJobChat = useCallback(async (sessionId: string) => {
     const api = getMatterApi();
@@ -467,6 +580,10 @@ export function useWorkbenchMatter(): WorkbenchMatterState {
     jobStates,
     activeJobState,
     arrangement,
+    matterFiles,
+    fileRevisions,
+    fileBaseUrl,
+    filesLoaded,
     recentMatters,
     discoveredFolders,
     pendingFolder,
@@ -479,6 +596,8 @@ export function useWorkbenchMatter(): WorkbenchMatterState {
     createJob,
     renameJob,
     updateJobState,
+    addJobDocument,
+    removeJobDocument,
     recordJobChat,
     selectJobChat,
     updateArrangement,

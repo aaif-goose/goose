@@ -1,0 +1,133 @@
+/* The read-only sheet of a .docx: calm type for claims and descriptions, from the v3 mockup. */
+.pb-docx-sheet {
+  font-size: 14px;
+  line-height: 22px;
+  overflow-wrap: break-word;
+  font-variant-numeric: lining-nums;
+  text-rendering: optimizeLegibility;
+}
+
+.pb-docx-sheet > :first-child {
+  margin-top: 0;
+}
+
+.pb-docx-sheet > :last-child {
+  margin-bottom: 0;
+}
+
+.pb-docx-sheet p {
+  margin: 0 0 12px;
+}
+
+.pb-docx-sheet h1,
+.pb-docx-sheet h2,
+.pb-docx-sheet h3,
+.pb-docx-sheet h4,
+.pb-docx-sheet h5,
+.pb-docx-sheet h6 {
+  margin: 24px 0 8px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+
+.pb-docx-sheet h1 {
+  font-size: 18px;
+}
+
+.pb-docx-sheet h2 {
+  font-size: 16px;
+}
+
+.pb-docx-sheet h3,
+.pb-docx-sheet h4,
+.pb-docx-sheet h5,
+.pb-docx-sheet h6 {
+  font-size: 14px;
+}
+
+.pb-docx-sheet ul,
+.pb-docx-sheet ol {
+  margin: 0 0 12px;
+  padding-left: 28px;
+}
+
+.pb-docx-sheet ul {
+  list-style: disc;
+}
+
+.pb-docx-sheet ol {
+  list-style: decimal;
+}
+
+.pb-docx-sheet ol ol {
+  list-style: lower-alpha;
+}
+
+.pb-docx-sheet ol ol ol {
+  list-style: lower-roman;
+}
+
+.pb-docx-sheet li {
+  margin-bottom: 6px;
+  padding-left: 4px;
+}
+
+.pb-docx-sheet li > ul,
+.pb-docx-sheet li > ol {
+  margin: 6px 0 0;
+}
+
+.pb-docx-sheet li::marker {
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-docx-sheet table {
+  width: 100%;
+  margin: 16px 0;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.pb-docx-sheet th,
+.pb-docx-sheet td {
+  padding: 6px 10px;
+  border: 0.5px solid var(--color-border-primary);
+  text-align: left;
+  vertical-align: top;
+}
+
+.pb-docx-sheet th {
+  font-weight: 600;
+  background: var(--color-background-secondary);
+}
+
+.pb-docx-sheet td > p:last-child,
+.pb-docx-sheet th > p:last-child {
+  margin-bottom: 0;
+}
+
+.pb-docx-sheet blockquote {
+  margin: 12px 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--color-border-primary);
+  color: var(--color-text-secondary);
+}
+
+.pb-docx-sheet img {
+  max-width: 100%;
+  height: auto;
+}
+
+.pb-docx-sheet sup,
+.pb-docx-sheet sub {
+  font-size: 0.75em;
+  line-height: 0;
+}
+
+.pb-docx-sheet ::selection {
+  background: color-mix(in srgb, Highlight 35%, transparent);
+}
