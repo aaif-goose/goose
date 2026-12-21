@@ -1,11 +1,12 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Component, Path},
+    sync::{Arc, Mutex},
 };
 
 use crate::recipe::{Recipe, BUILT_IN_RECIPE_DIR_PARAM};
 use anyhow::Result;
-use minijinja::{Environment, UndefinedBehavior};
+use minijinja::{Environment, UndefinedBehavior, Value};
 use regex::Regex;
 
 const CURRENT_TEMPLATE_NAME: &str = "recipe";
@@ -211,23 +212,23 @@ fn template_loader_error(error: std::io::Error) -> minijinja::Error {
     .with_source(error)
 }
 
-fn get_env_with_template_variables(
-    content: &str,
-    recipe_dir: Option<String>,
-    undefined_behavior: UndefinedBehavior,
-) -> Result<(Environment<'static>, HashSet<String>)> {
-    let env = add_template_in_env(content, recipe_dir, undefined_behavior)?;
-    let template_variables = {
-        let template = env.get_template(CURRENT_TEMPLATE_NAME).unwrap();
-        let captured = template.render_captured(())?;
-        let state = captured.state();
-        let mut vars = HashSet::new();
-        for (_, tmpl) in state.env().templates() {
-            vars.extend(tmpl.undeclared_variables(true));
-        }
-        vars
-    };
-    Ok((env, template_variables))
+fn render_with_template_variables(
+    template: &minijinja::Template<'_, '_>,
+) -> Result<(String, HashSet<String>)> {
+    // Observe lookups during inheritance so overridden blocks contribute only via super().
+    // Returning None preserves MiniJinja's normal lookup and undefined behavior.
+    let variables = Arc::new(Mutex::new(HashSet::new()));
+    let context = Value::make_object_map(
+        variables.clone(),
+        |_| Box::new(std::iter::empty()),
+        |variables, key| {
+            variables.lock().unwrap().insert(key.as_str()?.to_owned());
+            None
+        },
+    );
+    let rendered = template.render(context)?;
+    let variables = variables.lock().unwrap().clone();
+    Ok((rendered, variables))
 }
 
 fn uses_template_inheritance(content: &str) -> bool {
@@ -248,18 +249,17 @@ fn prepare_recipe_template_with_environment(
     recipe_dir: Option<String>,
 ) -> Result<(String, HashSet<String>, Environment<'static>)> {
     let preprocessed_content = preprocess_template_variables(content)?;
-    let (env, template_variables) = get_env_with_template_variables(
+    let env = add_template_in_env(
         &preprocessed_content,
         recipe_dir,
         UndefinedBehavior::Lenient,
     )?;
-    let template = env.get_template(CURRENT_TEMPLATE_NAME).unwrap();
-    let recipe_content = if uses_template_inheritance(&preprocessed_content) {
-        template
-            .render(())
-            .map_err(|e| anyhow::anyhow!("Failed to parse the recipe {}", e))?
+    let template = env.get_template(CURRENT_TEMPLATE_NAME)?;
+    let (recipe_content, template_variables) = if uses_template_inheritance(&preprocessed_content) {
+        render_with_template_variables(&template)?
     } else {
-        preprocessed_content
+        template.render(())?;
+        (preprocessed_content, template.undeclared_variables(true))
     };
     Ok((recipe_content, template_variables, env))
 }
@@ -291,6 +291,62 @@ pub(crate) fn parse_recipe_template(
 mod tests {
     mod parse_recipe_content_tests {
         use crate::recipe::{validate_recipe::validate_recipe_template_from_content, Recipe};
+
+        #[test]
+        fn inherited_recipe_tracks_super_and_included_variables() {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(
+                dir.path().join("base.yaml"),
+                "{% block details %}{{ reviewer }}{% endblock %}",
+            )
+            .unwrap();
+            std::fs::write(dir.path().join("notes.txt"), "{{ notes }}").unwrap();
+            let child = r#"{% extends "base.yaml" %}
+{% block details %}{{ super() }} {% include "notes.txt" %}{% endblock %}"#;
+            let (_, variables) = super::super::prepare_recipe_template(
+                child,
+                Some(dir.path().display().to_string()),
+            )
+            .unwrap();
+            assert_eq!(variables, ["reviewer".into(), "notes".into()].into());
+        }
+
+        #[test]
+        fn overridden_block_drops_parent_parameter() {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(
+                dir.path().join("base.yaml"),
+                r#"version: 1.0.0
+title: Local handoff
+description: Edit the maintenance guide.
+instructions: |
+  {% block details %}Ask {{ reviewer }} for notes.{% endblock %}
+# {% block decls %}
+parameters:
+- key: reviewer
+  input_type: string
+  requirement: required
+  description: Documentation field
+# {% endblock %}
+"#,
+            )
+            .unwrap();
+            let recipe_dir = Some(dir.path().display().to_string());
+            let child = r#"{% extends "base.yaml" %}
+{% block details %}Publish the maintenance guide.{% endblock %}"#;
+            let content = format!("{child}\n{{% block decls %}}{{% endblock %}}");
+            let recipe =
+                validate_recipe_template_from_content(&content, recipe_dir.clone()).unwrap();
+            assert_eq!(
+                recipe.instructions.unwrap().trim(),
+                "Publish the maintenance guide."
+            );
+
+            let error = validate_recipe_template_from_content(child, recipe_dir).unwrap_err();
+            assert!(error
+                .to_string()
+                .contains("Unnecessary parameter definitions: reviewer"));
+        }
 
         #[test]
         fn preserves_empty_string_json_in_instruction_block_scalar() {
