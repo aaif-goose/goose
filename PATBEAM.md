@@ -42,11 +42,12 @@ Fork changes stay isolated to a minimal surface:
 - `crates/goose/src/skills/builtins/patent_search_method.md`
 - `crates/goose-cli/Cargo.toml` + `crates/goose-cli/src/bin/patbeam.rs`
 - `ui/desktop/` packaging metadata & primary UI strings
-- `ui/desktop/src/App.tsx` (routes `/` and `/pair` to PatBeam's `WorkbenchShell`)
+- `ui/desktop/src/App.tsx` (routes `/` and `/pair` to PatBeam's `WorkbenchShell`; `/extensions`, `/skills`, `/recipes` and `/settings` show Goose's real views inside the same workbench frame, beside its rail, while the workbench stays mounted behind them)
 - `ui/desktop/src/components/ChatInput.tsx` (optional `hideDirectoryAndBranch` prop, default `false`; optional `appendAttachment` / `onAppendAttachmentConsumed` props for annotation quote & figure-crop injection)
 - `ui/desktop/src/components/McpApps/McpAppRenderer.tsx` (`handleOpenLink` classifies links via `classifyAppLink`, dispatching bubbling `PATBEAM_VIEW_OPEN_LINK_EVENT` for `patbeam://open?...` and blocking unsafe schemes while preserving `openExternal` for `http(s)://`)
 - `ui/desktop/src/components/GooseMessage.tsx`, `ui/desktop/src/components/MessageList.tsx`, & `ui/desktop/src/components/ToolCallWithResponse.tsx` (optional `onOpenSourceChip` prop for clickable `patbeam://open?...` source chips and optional `onOpenView` prop for "Open in tab" on inline MCP App / Goose App cards)
 - `ui/desktop/src/main.ts` & `ui/desktop/src/preload.ts` (additive PatBeam matter/job IPC registration, main-window `webviewTag: true`, and `registerWebviewSecurityGuards()` in `appMain()`)
+- `ui/desktop/index.html` & `ui/desktop/src/utils/csp.ts` (`patbeam-file:` in `connect-src`/`img-src` and `'wasm-unsafe-eval'` in `script-src` for pdf.js JBIG2 WASM decoding)
 - `ui/desktop/src/workbench/`, `ui/desktop/src/matter/`, `packages/patbeam-craft/`, `packages/patbeam-mcp/` (PatBeam-owned modules)
 - `.agents/skills/`, `docs/adr/`, `PATBEAM.md`
 

@@ -132,6 +132,41 @@ export interface MatterAnnotationsChangedEvent {
   annotations: MatterAnnotation[];
 }
 
+/** Why a file was not added to the matter folder. */
+export type MatterImportSkipReason =
+  | 'invalid-path'
+  | 'not-found'
+  | 'duplicate'
+  | 'directory'
+  | 'not-a-file'
+  | 'inside-patbeam'
+  | 'hidden-file'
+  | 'too-many'
+  | 'copy-failed';
+
+export interface ImportedMatterFile {
+  /** The path relative to the matter folder (POSIX separators). */
+  path: string;
+  name: string;
+  /** `false` when the file was already inside the matter: nothing was copied. */
+  copied: boolean;
+}
+
+export interface SkippedMatterImport {
+  sourcePath: string;
+  reason: MatterImportSkipReason;
+  detail?: string;
+}
+
+export interface MatterImportResult {
+  added: ImportedMatterFile[];
+  skipped: SkippedMatterImport[];
+  /** Set when the files were added but the pointer from the job failed. */
+  jobLinkError?: string;
+  /** `true` when the attorney closed the file dialog without a choice. */
+  canceled?: boolean;
+}
+
 export interface MatterElectronAPI {
   checkFolder: (folderPath: string) => Promise<MatterFolderCheckResult>;
   initMatter: (folderPath: string, options?: InitMatterPayload) => Promise<OpenedMatterPayload>;
@@ -174,6 +209,21 @@ export interface MatterElectronAPI {
     relativePath: string
   ) => Promise<MatterOpenExternalResult>;
   onMatterFilesChanged: (callback: (event: MatterFilesChangedEvent) => void) => () => void;
+  /**
+   * Opens the system file dialog and copies the chosen files into the open matter folder.
+   * With `jobId`, the job also points to each added file.
+   */
+  pickAndImportFiles: (folderPath: string, jobId?: string) => Promise<MatterImportResult>;
+  /**
+   * Copies files that the attorney dropped from Finder or Explorer into the open matter folder.
+   * Takes the dropped `File` objects, not paths: the preload reads each path with
+   * `webUtils.getPathForFile`, so the page cannot name a path of its own.
+   */
+  importFiles: (
+    folderPath: string,
+    files: readonly File[],
+    jobId?: string
+  ) => Promise<MatterImportResult>;
   listAnnotations: (folderPath: string, documentFilter?: string) => Promise<MatterAnnotation[]>;
   getAnnotation: (folderPath: string, id: string) => Promise<MatterAnnotation | null>;
   createAnnotation: (

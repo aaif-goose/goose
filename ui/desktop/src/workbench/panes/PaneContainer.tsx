@@ -39,7 +39,8 @@ import { TabStrip } from './TabStrip';
 export interface PaneFileAccess {
   /**
    * A URL of a PDF that the main process serves (IPC `open-matter-file-url`). With range requests
-   * the first page of a long file shows before the file is complete. Undefined: `loadBytes` is used.
+   * the first page of a long file shows before the file is complete. Undefined, or a URL that
+   * cannot be read: `loadBytes` is used.
    */
   pdfUrl?: (path: string) => string | undefined;
   /** The bytes of a file from IPC, as they are (a `Uint8Array`, no base64). */
@@ -195,7 +196,7 @@ function PdfTabBody({
     <PdfPane
       title={tab.title}
       fileUrl={fileUrl}
-      loadBytes={fileUrl ? undefined : loadBytes}
+      loadBytes={loadBytes}
       revisionKey={revisionKey}
       hidden={hidden}
       initialPage={tab.page}

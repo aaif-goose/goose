@@ -14,9 +14,9 @@ import { cn } from '../../utils';
 import { deskClass } from '../panes/paneStyles';
 import {
   type PDFDocumentProxy,
-  type PdfSource,
+  type PdfFailure,
+  describePdfFailure,
   drawingSourceOf,
-  isPasswordError,
   openPdf,
   whenIdle,
 } from './pdfDocument';
@@ -60,9 +60,10 @@ export interface PdfPaneProps {
   /** The name of the document, for assistive technology. */
   title: string;
   /**
-   * Give one of the two. `fileUrl` is a URL that the main process serves (range requests let the
-   * first page show before the file is complete). `loadBytes` gives the bytes from IPC; keep its
-   * identity stable (`useCallback`), because a new function loads the file again.
+   * Give a minimum of one of the two. `fileUrl` is a URL that the main process serves (range
+   * requests let the first page show before the file is complete). `loadBytes` gives the bytes from
+   * IPC. With the two, the pane reads the URL, and reads the bytes only if the URL cannot be read.
+   * Keep the identity of `loadBytes` stable (`useCallback`): a new function loads the file again.
    */
   fileUrl?: string;
   loadBytes?: () => Promise<Uint8Array>;
@@ -103,6 +104,21 @@ const PAGE_GAP = 12;
 const SHARPEN_DELAY_MS = 140;
 const WINDOW_SETTLE_MS = 80;
 
+const FAILURE_TEXT: Record<PdfFailure['kind'], { title: string; text: string }> = {
+  password: {
+    title: 'This PDF has a password',
+    text: 'Open it in your PDF reader, or save a copy with no password in the matter folder.',
+  },
+  damaged: {
+    title: 'This PDF cannot show here',
+    text: 'The file is damaged, or it is not a PDF. Open it in your PDF reader to check it.',
+  },
+  'load-error': {
+    title: 'This PDF did not load',
+    text: 'PatBeam could not read the file. Close the tab, then open the file again.',
+  },
+};
+
 function sameRange(a: PageRange | null, b: PageRange | null): boolean {
   return a === b || (a !== null && b !== null && a.first === b.first && a.last === b.last);
 }
@@ -127,7 +143,7 @@ export function PdfPane({
   const pagesRef = useRef<HTMLDivElement | null>(null);
 
   const [loaded, setLoaded] = useState<LoadedPdf | null>(null);
-  const [failure, setFailure] = useState<'password' | 'unreadable' | null>(null);
+  const [failure, setFailure] = useState<PdfFailure | null>(null);
   const [pageSizes, setPageSizes] = useState<Record<number, { width: number; height: number }>>({});
   const [visible, setVisible] = useState<PageRange | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
@@ -159,15 +175,9 @@ export function PdfPane({
   // ───── Open the file ─────
 
   useEffect(() => {
-    const source: PdfSource | null = fileUrl ? { fileUrl } : loadBytes ? { loadBytes } : null;
-    if (!source) {
-      setFailure('unreadable');
-      return undefined;
-    }
-
     let cancelled = false;
     let opened = false;
-    const opening = openPdf(source);
+    const opening = openPdf({ fileUrl, loadBytes });
 
     opening.promise
       .then(async (pdfDoc) => {
@@ -187,8 +197,12 @@ export function PdfPane({
       })
       .catch((error) => {
         if (cancelled) return;
-        console.error('The PDF could not be opened', error);
-        setFailure(isPasswordError(error) ? 'password' : 'unreadable');
+        const nextFailure = describePdfFailure(error);
+        console.error(
+          `The PDF could not be opened (${nextFailure.kind})`,
+          error instanceof Error ? `${error.name}: ${error.message}` : error
+        );
+        setFailure(nextFailure);
       });
 
     return () => {
@@ -517,13 +531,16 @@ export function PdfPane({
         ) : failure ? (
           <div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
             <p className="text-sm font-medium text-text-primary">
-              {failure === 'password' ? 'This PDF has a password' : 'This PDF cannot show here'}
+              {FAILURE_TEXT[failure.kind].title}
             </p>
             <p className="max-w-xs text-xs leading-relaxed text-text-secondary">
-              {failure === 'password'
-                ? 'Open it in your PDF reader, or save a copy with no password in the matter folder.'
-                : 'The file is damaged, or it is not a PDF. Open it in your PDF reader to check it.'}
+              {FAILURE_TEXT[failure.kind].text}
             </p>
+            {failure.kind === 'load-error' && (
+              <p className="mt-1 max-w-xs break-words text-[11px] leading-relaxed text-text-tertiary">
+                {failure.detail}
+              </p>
+            )}
           </div>
         ) : (
           <div className="flex h-full items-center justify-center gap-2 text-xs text-text-secondary">

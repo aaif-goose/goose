@@ -1,9 +1,62 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { FolderOpen, Globe, KeyRound, MessageSquare, Moon, Settings, Sun } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Blocks,
+  BookOpen,
+  FolderOpen,
+  Globe,
+  KeyRound,
+  MessageSquare,
+  Moon,
+  ScrollText,
+  Settings,
+  Sun,
+  type LucideIcon,
+} from 'lucide-react';
 import type { RecentMatterEntry } from '@patbeam/craft';
 import type { ProjectGroup } from '../../utils/projectSessions';
+import { useConfig } from '../../components/ConfigContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { cn } from '../../utils';
+
+/**
+ * The control views that open beside the rail, inside the workbench frame.
+ * Each one is a real Goose view (`ExtensionsView`, `SkillsView`, `RecipesView`, `SettingsView`).
+ */
+export type WorkbenchControlSection = 'extensions' | 'skills' | 'recipes' | 'settings';
+
+export const WORKBENCH_CONTROL_TITLES: Record<WorkbenchControlSection, string> = {
+  extensions: 'MCP & Extensions',
+  skills: 'Skills',
+  recipes: 'Playbooks & Recipes',
+  settings: 'Settings',
+};
+
+/** The route of each control view. */
+export const WORKBENCH_CONTROL_PATHS: Record<WorkbenchControlSection, string> = {
+  extensions: '/extensions',
+  skills: '/skills',
+  recipes: '/recipes',
+  settings: '/settings',
+};
+
+/** The control section of a route path, or `null` when the path is not a control view. */
+export function workbenchControlSectionForPath(pathname: string): WorkbenchControlSection | null {
+  const match = (Object.keys(WORKBENCH_CONTROL_PATHS) as WorkbenchControlSection[]).find(
+    (section) => WORKBENCH_CONTROL_PATHS[section] === pathname
+  );
+  return match ?? null;
+}
+
+const CONTROL_ITEMS: Array<{ section: Exclude<WorkbenchControlSection, 'settings'>; icon: LucideIcon }> =
+  [
+    { section: 'extensions', icon: Blocks },
+    { section: 'skills', icon: BookOpen },
+    { section: 'recipes', icon: ScrollText },
+  ];
+
+const railButtonClass = 'relative flex h-7 w-7 items-center justify-center rounded-full transition-colors';
+const railIdleClass = 'text-text-tertiary hover:bg-background-tertiary/70 hover:text-text-primary';
+const railActiveClass = 'bg-background-tertiary text-text-primary';
 
 interface WorkbenchRailProps {
   isAgentVisible: boolean;
@@ -16,11 +69,16 @@ interface WorkbenchRailProps {
   onChooseFolder: () => void;
   onOpenFolderPath: (folderPath: string) => void;
   onOpenSettings: (section?: string) => void;
+  /** The control view in front (MCP, Skills, Playbooks or Settings), or `null` on the workbench. */
+  activeControl?: WorkbenchControlSection | null;
+  /** Opens a control view beside the rail. The workbench stays mounted behind it. */
+  onOpenControl: (section: WorkbenchControlSection) => void;
 }
 
 /**
  * Compact 44px left rail matching the calm v3 craft workbench proportions.
- * No developer routes — only Agent, Matters switcher, Web / PatLeap, Theme, Patent Data Keys, and Settings.
+ * Top: Agent, Matters switcher, Web / PatLeap. Middle: MCP & Extensions, Skills, Playbooks.
+ * Bottom: Theme, Patent Data Keys, Settings. No developer routes.
  */
 export const WorkbenchRail: React.FC<WorkbenchRailProps> = ({
   isAgentVisible,
@@ -33,8 +91,15 @@ export const WorkbenchRail: React.FC<WorkbenchRailProps> = ({
   onChooseFolder,
   onOpenFolderPath,
   onOpenSettings,
+  activeControl = null,
+  onOpenControl,
 }) => {
   const { resolvedTheme, setUserThemePreference } = useTheme();
+  const { extensionsList } = useConfig();
+  const enabledExtensionCount = useMemo(
+    () => (extensionsList ?? []).filter((extension) => extension.enabled).length,
+    [extensionsList]
+  );
   const [mattersOpen, setMattersOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
 
@@ -74,14 +139,12 @@ export const WorkbenchRail: React.FC<WorkbenchRailProps> = ({
         <button
           type="button"
           onClick={onFocusAgent}
-          aria-pressed={isAgentVisible}
+          aria-pressed={isAgentVisible && !activeControl}
           aria-label="Agent"
           title="Agent"
           className={cn(
-            'flex h-7 w-7 items-center justify-center rounded-full transition-colors',
-            isAgentVisible
-              ? 'bg-background-tertiary text-text-primary'
-              : 'text-text-tertiary hover:bg-background-tertiary/70 hover:text-text-primary'
+            railButtonClass,
+            isAgentVisible && !activeControl ? railActiveClass : railIdleClass
           )}
         >
           <MessageSquare className="h-3.5 w-3.5" />
@@ -108,19 +171,54 @@ export const WorkbenchRail: React.FC<WorkbenchRailProps> = ({
           type="button"
           onClick={onOpenWebTab}
           disabled={!activeFolderPath}
-          aria-pressed={hasActiveWebTab}
+          aria-pressed={hasActiveWebTab && !activeControl}
           aria-label="Open PatLeap / Web tab"
           title="Open PatLeap / Web tab"
           data-testid="rail-open-web-button"
           className={cn(
-            'flex h-7 w-7 items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-40',
-            hasActiveWebTab
-              ? 'bg-background-tertiary text-text-primary'
-              : 'text-text-tertiary hover:bg-background-tertiary/70 hover:text-text-primary'
+            railButtonClass,
+            'disabled:pointer-events-none disabled:opacity-40',
+            hasActiveWebTab && !activeControl ? railActiveClass : railIdleClass
           )}
         >
           <Globe className="h-3.5 w-3.5" />
         </button>
+
+        <div
+          role="group"
+          aria-label="Agent tools"
+          className="mt-1 flex flex-col items-center gap-1 border-t border-border-secondary pt-2"
+        >
+          {CONTROL_ITEMS.map(({ section, icon: Icon }) => {
+            const isActive = activeControl === section;
+            const title = WORKBENCH_CONTROL_TITLES[section];
+            const showBadge = section === 'extensions' && enabledExtensionCount > 0;
+            const label = showBadge ? `${title} (${enabledExtensionCount} enabled)` : title;
+            return (
+              <button
+                key={section}
+                type="button"
+                onClick={() => onOpenControl(section)}
+                aria-pressed={isActive}
+                aria-label={label}
+                title={label}
+                data-testid={`rail-${section}-button`}
+                className={cn(railButtonClass, isActive ? railActiveClass : railIdleClass)}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {showBadge && (
+                  <span
+                    aria-hidden="true"
+                    data-testid="rail-extensions-count"
+                    className="absolute -right-1 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-background-secondary bg-background-tertiary px-[3px] text-[9px] font-medium leading-none tabular-nums text-text-secondary"
+                  >
+                    {enabledExtensionCount > 99 ? '99+' : enabledExtensionCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="flex flex-col items-center gap-1">
@@ -151,9 +249,14 @@ export const WorkbenchRail: React.FC<WorkbenchRailProps> = ({
         <button
           type="button"
           onClick={() => onOpenSettings()}
+          aria-pressed={activeControl === 'settings'}
           aria-label="Settings"
           title="Settings"
-          className="flex h-7 w-7 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-background-tertiary/70 hover:text-text-primary"
+          data-testid="rail-settings-button"
+          className={cn(
+            railButtonClass,
+            activeControl === 'settings' ? railActiveClass : railIdleClass
+          )}
         >
           <Settings className="h-3.5 w-3.5" />
         </button>
