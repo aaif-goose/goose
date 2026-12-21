@@ -11,6 +11,7 @@ import type {
   WorkspaceDocumentSummary,
 } from './utils/workspaceDocuments';
 import type {
+  MatterAnnotationsChangedEvent,
   MatterChangedEvent,
   MatterElectronAPI,
   MatterFilesChangedEvent,
@@ -423,6 +424,31 @@ const electronAPI: ElectronAPI = {
       ipcRenderer.on('matter:files-changed', listener);
       return () => {
         ipcRenderer.removeListener('matter:files-changed', listener);
+      };
+    },
+    listAnnotations: (folderPath, documentFilter) =>
+      ipcRenderer.invoke('matter:list-annotations', folderPath, documentFilter),
+    getAnnotation: (folderPath, id) => ipcRenderer.invoke('matter:get-annotation', folderPath, id),
+    createAnnotation: (folderPath, input) =>
+      ipcRenderer.invoke('matter:create-annotation', folderPath, input),
+    replyAnnotation: (folderPath, id, reply) =>
+      ipcRenderer.invoke('matter:reply-annotation', folderPath, id, reply),
+    resolveAnnotation: (folderPath, id, resolvedBy) =>
+      ipcRenderer.invoke('matter:resolve-annotation', folderPath, id, resolvedBy),
+    reopenAnnotation: (folderPath, id) =>
+      ipcRenderer.invoke('matter:reopen-annotation', folderPath, id),
+    getFileSha256: (folderPath, relativePath) =>
+      ipcRenderer.invoke('matter:get-file-sha256', folderPath, relativePath),
+    onMatterAnnotationsChanged: (callback) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        payload: MatterAnnotationsChangedEvent
+      ) => {
+        callback(payload);
+      };
+      ipcRenderer.on('matter:annotations-changed', listener);
+      return () => {
+        ipcRenderer.removeListener('matter:annotations-changed', listener);
       };
     },
   },

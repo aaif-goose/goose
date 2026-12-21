@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { IntlTestWrapper } from '../i18n/test-utils';
 import type { Message } from '../types/message';
@@ -114,5 +114,119 @@ describe('GooseMessage', () => {
 
     expect(screen.getByText("Structured result wasn't collected")).toBeInTheDocument();
     expect(screen.queryByText('Returned structured result')).not.toBeInTheDocument();
+  });
+
+  it('renders clickable patbeam://open source chips and routes normal & Alt clicks', () => {
+    const onOpenSourceChip = vi.fn();
+    const message: Message = {
+      id: 'assistant-chips',
+      content: [
+        {
+          type: 'text',
+          text: 'D1 teaches pressure sensing ([D1, [0042]](patbeam://open?doc=D1.pdf&page=4&quote=pressure%20sensor%208)).',
+        },
+      ],
+      created: 1,
+      metadata: { agentVisible: true, userVisible: true },
+      role: 'assistant',
+    };
+
+    render(
+      <GooseMessage
+        sessionId="session"
+        message={message}
+        hideTimestamp={false}
+        toolStates={[]}
+        toolNotifications={[]}
+        toolConfirmationShownInline={false}
+        append={vi.fn()}
+        isStreaming={false}
+        onOpenSourceChip={onOpenSourceChip}
+      />,
+      { wrapper: IntlTestWrapper }
+    );
+
+    const chipsContainer = screen.getByTestId('source-chips');
+    const chipButton = chipsContainer.querySelector('button');
+    expect(chipButton).not.toBeNull();
+    expect(chipButton).toHaveTextContent('D1, [0042]');
+
+    fireEvent.click(chipButton!);
+    expect(onOpenSourceChip).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        label: 'D1, [0042]',
+        doc: 'D1.pdf',
+        page: 4,
+        quote: 'pressure sensor 8',
+      }),
+      { beside: false }
+    );
+
+    fireEvent.click(chipButton!, { altKey: true });
+    expect(onOpenSourceChip).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ doc: 'D1.pdf', page: 4 }),
+      { beside: true }
+    );
+  });
+
+  it('intercepts patbeam://open links inside prose Markdown without opening an external browser', () => {
+    const onOpenSourceChip = vi.fn();
+    const openExternal = vi.fn();
+    const originalElectron = window.electron;
+    window.electron = { ...originalElectron, openExternal } as typeof window.electron;
+
+    try {
+      const message: Message = {
+        id: 'assistant-inline-link',
+        content: [
+          {
+            type: 'text',
+            text: 'See [D1, p. 4](patbeam://open?doc=D1.pdf&page=4&quote=elastomeric) and [bad](patbeam://open?doc=../secret.pdf&page=1).',
+          },
+        ],
+        created: 1,
+        metadata: { agentVisible: true, userVisible: true },
+        role: 'assistant',
+      };
+
+      render(
+        <GooseMessage
+          sessionId="session"
+          message={message}
+          hideTimestamp={false}
+          toolStates={[]}
+          toolNotifications={[]}
+          toolConfirmationShownInline={false}
+          append={vi.fn()}
+          isStreaming={false}
+          onOpenSourceChip={onOpenSourceChip}
+        />,
+        { wrapper: IntlTestWrapper }
+      );
+
+      const inlineLink = screen.getByRole('link', { name: 'D1, p. 4' });
+      fireEvent.click(inlineLink, { altKey: true });
+
+      expect(onOpenSourceChip).toHaveBeenCalledTimes(1);
+      expect(onOpenSourceChip).toHaveBeenCalledWith(
+        expect.objectContaining({
+          label: 'D1, p. 4',
+          doc: 'D1.pdf',
+          page: 4,
+          quote: 'elastomeric',
+        }),
+        { beside: true }
+      );
+      expect(openExternal).not.toHaveBeenCalled();
+
+      const badLink = screen.getByRole('link', { name: 'bad' });
+      fireEvent.click(badLink);
+      expect(onOpenSourceChip).toHaveBeenCalledTimes(1);
+      expect(openExternal).not.toHaveBeenCalled();
+    } finally {
+      window.electron = originalElectron;
+    }
   });
 });

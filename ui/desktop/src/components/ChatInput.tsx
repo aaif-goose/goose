@@ -155,6 +155,13 @@ const i18n = defineMessages({
   },
 });
 
+export interface ChatInputAttachment {
+  id?: number | string;
+  quote?: string;
+  text?: string;
+  imageDataUrl?: string;
+}
+
 interface ChatInputProps {
   sessionId: string | null;
   handleSubmit: (input: UserInput) => void;
@@ -198,6 +205,8 @@ interface ChatInputProps {
   liveVoice?: ChatInputLiveVoice;
   appendQuote?: string | null;
   onAppendQuoteConsumed?: () => void;
+  appendAttachment?: ChatInputAttachment | null;
+  onAppendAttachmentConsumed?: () => void;
   hideDirectoryAndBranch?: boolean;
 }
 
@@ -239,6 +248,8 @@ export default function ChatInput({
   liveVoice,
   appendQuote,
   onAppendQuoteConsumed,
+  appendAttachment,
+  onAppendAttachmentConsumed,
   hideDirectoryAndBranch = false,
 }: ChatInputProps) {
   const [_value, setValue] = useState(initialValue);
@@ -564,6 +575,46 @@ export default function ChatInput({
     setTimeout(() => textAreaRef.current?.focus(), 0);
     onAppendQuoteConsumed?.();
   }, [appendQuote]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!appendAttachment) return;
+    const parts: string[] = [];
+    if (appendAttachment.quote) {
+      parts.push(
+        appendAttachment.quote
+          .split('\n')
+          .map((line) => `> ${line}`)
+          .join('\n')
+      );
+    }
+    const trimmedText = appendAttachment.text?.trim();
+    if (trimmedText) {
+      parts.push(trimmedText);
+    }
+    if (parts.length > 0) {
+      const addition = trimmedText ? parts.join('\n\n') : `${parts.join('\n\n')}\n\n`;
+      const nextValue = (_value ? `${_value}\n\n` : '') + addition;
+      applyInputValue(nextValue);
+    }
+    const imageDataUrl = appendAttachment.imageDataUrl;
+    if (imageDataUrl && /^data:image\/[^;]+;base64,[A-Za-z0-9+/]+={0,2}$/.test(imageDataUrl)) {
+      const imageId = `attachment-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+      setPastedImages((prev) =>
+        prev.length >= MAX_IMAGES_PER_MESSAGE
+          ? prev
+          : [...prev, { id: imageId, dataUrl: imageDataUrl, isLoading: false }]
+      );
+    }
+    setTimeout(() => {
+      const textarea = textAreaRef.current;
+      if (textarea) {
+        textarea.focus();
+        const end = textarea.value.length;
+        textarea.setSelectionRange(end, end);
+      }
+    }, 0);
+    onAppendAttachmentConsumed?.();
+  }, [appendAttachment]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [isComposing, setIsComposing] = useState(false);
   const [historyIndex, setHistoryIndex] = useState(-1);

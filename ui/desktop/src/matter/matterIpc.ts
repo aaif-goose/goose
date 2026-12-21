@@ -2,6 +2,7 @@ import { app, ipcMain, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
 import type { Arrangement, JobState, PersonJobState } from '@patbeam/craft';
 import { DEFAULT_JOB_TITLE, MatterStore, isMatterFolder, readMatterFile } from './matterStore';
+import { AnnotationStore, computeMatterFileSha256 } from './annotationStore';
 import { PersonStore } from './personStore';
 import {
   authorizeMatterFolder,
@@ -14,8 +15,11 @@ import {
   watchMatterFiles,
 } from './matterFiles';
 import type {
+  AddAnnotationReplyPayload,
+  CreateAnnotationPayload,
   CreateJobPayload,
   InitMatterPayload,
+  MatterAnnotationsChangedEvent,
   MatterChangedEvent,
   MatterFolderCheckResult,
   OpenedMatterPayload,
@@ -26,8 +30,10 @@ let registered = false;
 interface ActiveWatcher {
   folderPath: string;
   store: MatterStore;
+  annotationStore: AnnotationStore;
   disposeMetadata: () => void;
   disposeFiles: () => void;
+  disposeAnnotations: () => void;
 }
 
 export function registerMatterIpcHandlers(): void {
@@ -46,6 +52,8 @@ export function registerMatterIpcHandlers(): void {
     }
     existing.disposeMetadata();
     existing.disposeFiles();
+    existing.disposeAnnotations();
+    existing.annotationStore.dispose();
     existing.store.dispose();
     watchersBySender.delete(senderId);
   };
@@ -80,11 +88,26 @@ export function registerMatterIpcHandlers(): void {
       150
     );
 
+    const annotationStore = new AnnotationStore(store.folderPath);
+    const disposeAnnotations = annotationStore.watch((annotations) => {
+      if (sender.isDestroyed()) {
+        stopWatcherForSender(senderId);
+        return;
+      }
+      const payload: MatterAnnotationsChangedEvent = {
+        folderPath: store.folderPath,
+        annotations,
+      };
+      sender.send('matter:annotations-changed', payload);
+    });
+
     watchersBySender.set(senderId, {
       folderPath: store.folderPath,
       store,
+      annotationStore,
       disposeMetadata,
       disposeFiles,
+      disposeAnnotations,
     });
 
     sender.once('destroyed', () => {
@@ -310,6 +333,55 @@ export function registerMatterIpcHandlers(): void {
     'matter:open-in-external-app',
     async (_event, folderPath: string, relativePath: string) => {
       return openMatterFileExternal(folderPath, relativePath);
+    }
+  );
+
+  ipcMain.handle(
+    'matter:list-annotations',
+    async (_event, folderPath: string, documentFilter?: string) => {
+      const store = new AnnotationStore(folderPath);
+      return store.listAnnotations(documentFilter);
+    }
+  );
+
+  ipcMain.handle('matter:get-annotation', async (_event, folderPath: string, id: string) => {
+    const store = new AnnotationStore(folderPath);
+    return store.getAnnotation(id);
+  });
+
+  ipcMain.handle(
+    'matter:create-annotation',
+    async (_event, folderPath: string, input: CreateAnnotationPayload) => {
+      const store = new AnnotationStore(folderPath);
+      return store.createAnnotation(input);
+    }
+  );
+
+  ipcMain.handle(
+    'matter:reply-annotation',
+    async (_event, folderPath: string, id: string, reply: AddAnnotationReplyPayload) => {
+      const store = new AnnotationStore(folderPath);
+      return store.addReply(id, reply);
+    }
+  );
+
+  ipcMain.handle(
+    'matter:resolve-annotation',
+    async (_event, folderPath: string, id: string, resolvedBy: string) => {
+      const store = new AnnotationStore(folderPath);
+      return store.resolveAnnotation(id, resolvedBy);
+    }
+  );
+
+  ipcMain.handle('matter:reopen-annotation', async (_event, folderPath: string, id: string) => {
+    const store = new AnnotationStore(folderPath);
+    return store.reopenAnnotation(id);
+  });
+
+  ipcMain.handle(
+    'matter:get-file-sha256',
+    async (_event, folderPath: string, relativePath: string) => {
+      return computeMatterFileSha256(folderPath, relativePath);
     }
   );
 }

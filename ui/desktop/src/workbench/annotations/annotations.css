@@ -1,0 +1,307 @@
+/*
+ * Annotations on a PDF page, and their drawer. From the v3 mockup: amber for an annotation of a
+ * person, the accent for a place that the agent cites, a quiet dotted mark for a resolved one.
+ *
+ * A mark is placed in PDF points: `calc(var(--pdf-scale) * <points>px)`. `--pdf-scale` is on the
+ * page (pdfPane.css), so a zoom moves each mark with no script and no new render.
+ *
+ * A PDF page is white paper in the light and in the dark theme. The marks on the page therefore
+ * use the light values of the mockup in both themes. The drawer follows the theme.
+ */
+
+.pb-anno-root,
+.pb-anno-drawer {
+  --pb-anno: oklch(0.52 0.13 65);
+  --pb-anno-ink: oklch(0.2 0.02 75);
+  --pb-anno-cite: oklch(0.5 0.2 275);
+  --pb-anno-quiet: oklch(0.74 0.006 270);
+  --pb-anno-quiet-fill: oklch(0.955 0.004 270);
+  --pb-anno-quiet-ink: oklch(0.5 0.01 270);
+}
+
+.dark .pb-anno-drawer {
+  --pb-anno: oklch(0.8 0.13 75);
+}
+
+/* ───── The layer of one page ───── */
+
+/* The layer lets the pointer through to the text below it. Only its controls take the pointer. */
+.pb-pdf-overlay > .pb-anno-root {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.pb-anno-root > * {
+  position: absolute;
+}
+
+/* A page with an open menu shows it above the page that follows. */
+.pb-pdf-page:has(.pb-anno-menu) {
+  z-index: 3;
+}
+
+/* A passage: one quad for each line. The text below stays selectable. */
+.pb-anno-quad {
+  border-bottom: 1.5px solid var(--pb-anno);
+  border-radius: 2px 2px 0 0;
+  background: color-mix(in oklab, var(--pb-anno) 22%, transparent);
+  mix-blend-mode: multiply;
+  pointer-events: none;
+  transition: background-color 150ms ease-out;
+}
+
+.pb-anno-quad[data-active='true'] {
+  background: color-mix(in oklab, var(--pb-anno) 36%, transparent);
+}
+
+.pb-anno-quad[data-state='resolved'] {
+  border-bottom: 1.5px dotted var(--pb-anno-quiet);
+  background: none;
+}
+
+.pb-anno-quad[data-state='resolved'][data-active='true'] {
+  background: color-mix(in oklab, var(--pb-anno-quiet) 22%, transparent);
+}
+
+.pb-anno-quad[data-state='draft'] {
+  border-bottom-style: dashed;
+}
+
+/* A figure box. */
+.pb-anno-box {
+  box-sizing: border-box;
+  padding: 0;
+  border: 1.5px solid var(--pb-anno);
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--pb-anno) 14%, transparent);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color 150ms ease-out;
+}
+
+.pb-anno-box:hover,
+.pb-anno-box[data-active='true'] {
+  background: color-mix(in oklab, var(--pb-anno) 24%, transparent);
+}
+
+.pb-anno-box[data-state='resolved'] {
+  border: 1.5px dotted var(--pb-anno-quiet);
+  background: none;
+}
+
+.pb-anno-box[data-state='resolved']:hover,
+.pb-anno-box[data-state='resolved'][data-active='true'] {
+  background: color-mix(in oklab, var(--pb-anno-quiet) 16%, transparent);
+}
+
+.pb-anno-box[data-state='draft'] {
+  border-style: dashed;
+  cursor: default;
+  pointer-events: none;
+}
+
+.pb-anno-box:focus-visible,
+.pb-anno-pin:focus-visible {
+  outline: 2px solid var(--pb-anno-cite);
+  outline-offset: 2px;
+}
+
+/* The number of an annotation, at the start of its mark. */
+.pb-anno-pin {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--pb-anno);
+  color: var(--pb-anno-ink);
+  font: 600 9px/1 var(--font-sans, system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1.5px #fff;
+  transform: translate(-9px, -9px);
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+}
+
+/* The pointer finds the small number with more room than it shows. */
+.pb-anno-pin::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
+
+.pb-anno-pin[data-state='resolved'] {
+  background: var(--pb-anno-quiet-fill);
+  color: var(--pb-anno-quiet-ink);
+  box-shadow:
+    0 0 0 0.5px var(--pb-anno-quiet),
+    0 0 0 1.5px #fff;
+}
+
+.pb-anno-box > .pb-anno-pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+/* ───── Go to a place: the flash ───── */
+
+@keyframes pb-anno-glow {
+  from {
+    background-color: color-mix(in oklab, var(--pb-anno-cite) 30%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--pb-anno-cite) 40%, transparent);
+  }
+  60% {
+    background-color: color-mix(in oklab, var(--pb-anno-cite) 22%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--pb-anno-cite) 18%, transparent);
+  }
+  to {
+    background-color: transparent;
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+
+@keyframes pb-anno-ring {
+  0% {
+    box-shadow: 0 0 0 0 var(--pb-anno-cite);
+  }
+  25% {
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--pb-anno-cite) 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 3px transparent;
+  }
+}
+
+.pb-anno-flash {
+  border-radius: 3px;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+  animation: pb-anno-glow 1.6s ease-out both;
+}
+
+.pb-anno-ring {
+  border-radius: 4px;
+  pointer-events: none;
+  animation: pb-anno-ring 1.3s ease-out both;
+}
+
+/* ───── "Not found in this version" ───── */
+
+.pb-anno-root > .pb-anno-notice-row {
+  position: sticky;
+  top: 8px;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  height: 0;
+  padding: 0 8px;
+}
+
+.pb-anno-notice {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 24px;
+  margin-top: 8px;
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: 9999px;
+  background: oklch(0.985 0.012 85);
+  color: oklch(0.42 0.09 65);
+  font: 500 11.5px/1 var(--font-sans, system-ui, sans-serif);
+  white-space: nowrap;
+  box-shadow:
+    0 0 0 0.5px oklch(0.82 0.06 80),
+    0 2px 6px oklch(0 0 0 / 0.06);
+  pointer-events: auto;
+  animation: pb-anno-pop 120ms ease-out;
+}
+
+.pb-anno-notice > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button.pb-anno-notice {
+  cursor: pointer;
+}
+
+button.pb-anno-notice:hover {
+  background: oklch(0.97 0.025 85);
+}
+
+/* ───── The menu on a selection ───── */
+
+@keyframes pb-anno-pop {
+  from {
+    opacity: 0;
+    scale: 0.98;
+  }
+}
+
+.pb-anno-menu {
+  z-index: 2;
+  transform: translate(calc(-50% + var(--pb-anno-shift, 0px)), calc(-100% - 6px));
+  transform-origin: bottom center;
+  pointer-events: auto;
+  animation: pb-anno-pop 40ms ease-out;
+}
+
+.pb-anno-menu[data-placement='below'] {
+  transform: translate(
+    calc(-50% + var(--pb-anno-shift, 0px)),
+    calc(var(--pb-anno-below, 0px) + 6px)
+  );
+  transform-origin: top center;
+}
+
+/* Box mode: the pointer draws a box, it does not select text. */
+.pb-pdf-page:has(.pb-anno-root[data-box-mode='true']),
+.pb-pdf-page:has(.pb-anno-root[data-box-mode='true']) .textLayer :is(span, br) {
+  cursor: crosshair;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pb-anno-ring {
+    animation-name: pb-anno-glow;
+  }
+
+  .pb-anno-menu,
+  .pb-anno-notice {
+    animation: none;
+  }
+}
+
+/* ───── The drawer ───── */
+
+.pb-anno-drawer-pin {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  background: var(--pb-anno);
+  color: var(--pb-anno-ink);
+  font: 600 9px/1 var(--font-sans, system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-anno-drawer-pin[data-state='resolved'] {
+  background: var(--color-background-tertiary);
+  color: var(--color-text-tertiary);
+}
+
+.pb-anno-drawer-quote {
+  border-left: 2px solid var(--pb-anno);
+}

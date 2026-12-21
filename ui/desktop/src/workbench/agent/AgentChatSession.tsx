@@ -11,8 +11,9 @@ import { acpGetLiveVoiceAvailability } from '../../acp/liveVoice';
 import type { LiveVoiceAvailabilityResponse_unstable } from '@aaif/goose-acp-client';
 import type { LiveVoiceController } from '../../liveVoice/useLiveVoice';
 import type { WorkspaceDocumentSummary } from '../../utils/workspaceDocuments';
+import type { SourceChip } from '../../components/workspace/extractMentionedFiles';
 import MessageList from '../../components/MessageList';
-import ChatInput from '../../components/ChatInput';
+import ChatInput, { type ChatInputAttachment } from '../../components/ChatInput';
 import { ChatInputCard } from '../../components/ChatInputCard';
 import LoadingGoose from '../../components/LoadingGoose';
 import { ScrollArea, type ScrollAreaHandle } from '../../components/ui/scroll-area';
@@ -31,6 +32,9 @@ export interface AgentChatSessionProps {
   liveVoice: LiveVoiceController;
   onSessionTitleChange?: (sessionId: string, title: string) => void;
   onOpenDocument?: (filePath: string) => void;
+  onOpenSourceChip?: (chip: SourceChip, options: { beside: boolean }) => void;
+  appendAttachment?: ChatInputAttachment | null;
+  onAppendAttachmentConsumed?: () => void;
 }
 
 /**
@@ -47,6 +51,9 @@ export const AgentChatSession: React.FC<AgentChatSessionProps> = ({
   liveVoice,
   onSessionTitleChange,
   onOpenDocument,
+  onOpenSourceChip,
+  appendAttachment,
+  onAppendAttachmentConsumed,
 }) => {
   const scrollRef = useRef<ScrollAreaHandle>(null);
   const chatInputRef = useRef<HTMLTextAreaElement>(null);
@@ -317,6 +324,7 @@ export const AgentChatSession: React.FC<AgentChatSessionProps> = ({
                 workspaceFiles={workspaceFiles}
                 workingDir={activeWorkingDir}
                 onOpenDocument={onOpenDocument}
+                onOpenSourceChip={onOpenSourceChip}
               />
               <div className="block h-6" />
             </div>
@@ -413,6 +421,8 @@ export const AgentChatSession: React.FC<AgentChatSessionProps> = ({
           }}
           appendQuote={pendingQuote}
           onAppendQuoteConsumed={() => setPendingQuote(null)}
+          appendAttachment={isActive ? appendAttachment : null}
+          onAppendAttachmentConsumed={onAppendAttachmentConsumed}
         />
       </ChatInputCard>
     </div>
