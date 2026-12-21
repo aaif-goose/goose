@@ -26,6 +26,11 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
+// PatBeam: matter views folder and kept (global) folder, see apps_store.rs.
+#[path = "apps_store.rs"]
+mod apps_store;
+use apps_store::{AppScope, AppStore};
+
 async fn complete_app_content(
     provider: Arc<dyn Provider>,
     model_config: &oi_kit_providers::model::ModelConfig,
@@ -177,78 +182,98 @@ impl AppsManagerClient {
         Ok(())
     }
 
-    fn list_stored_apps(&self) -> Result<Vec<String>, String> {
-        let mut apps = Vec::new();
-
-        let entries = fs::read_dir(&self.apps_dir)
-            .map_err(|e| format!("Failed to read apps directory: {}", e))?;
-
-        for entry in entries {
-            let entry = entry.map_err(|e| format!("Failed to read directory entry: {}", e))?;
-            let path = entry.path();
-
-            if path.extension().and_then(|s| s.to_str()) == Some("html") {
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    apps.push(stem.to_string());
-                }
-            }
-        }
-
-        apps.sort();
-        Ok(apps)
+    /// Only the global folder: upstream behavior.
+    fn global_store(&self) -> AppStore {
+        AppStore::global(self.apps_dir.clone())
     }
 
+    /// The folders of this session: its matter views folder when its
+    /// `working_dir` is a matter, and the global folder. An unknown session
+    /// gets only the global folder.
+    async fn store_for_session(&self, session_id: &str) -> AppStore {
+        let working_dir = self
+            .context
+            .session_manager
+            .get_session(session_id, false)
+            .await
+            .ok()
+            .map(|session| session.working_dir);
+        AppStore::for_working_dir(self.apps_dir.clone(), working_dir.as_deref())
+    }
+
+    #[cfg(test)]
     fn load_app(&self, name: &str) -> Result<GooseApp, String> {
-        let path = self.app_path(name)?;
+        self.load_app_in(&self.global_store(), name)
+            .map(|(app, _)| app)
+    }
+
+    /// Loads `name` from the matter views first, then the global folder.
+    fn load_app_in(&self, store: &AppStore, name: &str) -> Result<(GooseApp, AppScope), String> {
+        let located = store.locate(name)?;
         if name == CLOCK_APP_NAME {
-            return GooseApp::from_html(CLOCK_HTML);
+            return Ok((GooseApp::from_html(CLOCK_HTML)?, AppScope::Global));
         }
+        let (scope, path) = located.ok_or_else(|| format!("App '{name}' not found"))?;
 
         let html =
             fs::read_to_string(&path).map_err(|e| format!("Failed to read app file: {}", e))?;
 
-        GooseApp::from_html(&html)
+        Ok((GooseApp::from_html(&html)?, scope))
     }
 
+    #[cfg(test)]
     fn load_editable_app(&self, name: &str) -> Result<GooseApp, String> {
+        self.load_editable_app_in(&self.global_store(), name)
+            .map(|(app, _)| app)
+    }
+
+    fn load_editable_app_in(
+        &self,
+        store: &AppStore,
+        name: &str,
+    ) -> Result<(GooseApp, AppScope), String> {
         if name == CLOCK_APP_NAME {
             return Err(format!("Cannot modify bundled default app '{name}'"));
         }
-        let app = self.load_app(name)?;
+        let (app, scope) = self.load_app_in(store, name)?;
         if McpAppCache::is_bundled_default_uri(&app.resource.uri) {
             return Err(format!(
                 "Cannot modify bundled default app '{}'",
                 app.resource.name
             ));
         }
-        Ok(app)
+        Ok((app, scope))
     }
 
     fn save_app(&self, app: &GooseApp) -> Result<(), String> {
-        let path = self.app_path(&app.resource.name)?;
-
-        let html_content = app.to_html()?;
-
-        fs::write(&path, html_content).map_err(|e| format!("Failed to write app file: {}", e))?;
-
-        Ok(())
+        self.save_app_in(
+            &self.global_store(),
+            AppScope::Global,
+            &app.resource.name,
+            app,
+        )
     }
 
+    /// Saves `app` as the file `name` in `scope`.
+    fn save_app_in(
+        &self,
+        store: &AppStore,
+        scope: AppScope,
+        name: &str,
+        app: &GooseApp,
+    ) -> Result<(), String> {
+        store.write(scope, name, &app.to_html()?)
+    }
+
+    #[cfg(test)]
     fn delete_app(&self, name: &str) -> Result<(), String> {
-        self.load_editable_app(name)?;
-        let path = self.app_path(name)?;
-
-        fs::remove_file(&path).map_err(|e| format!("Failed to delete app file: {}", e))?;
-
-        Ok(())
+        self.delete_app_in(&self.global_store(), name)
     }
 
-    fn app_path(&self, name: &str) -> Result<PathBuf, String> {
-        if !is_single_file_name(name) {
-            return Err("Invalid app name: expected a single file name".to_string());
-        }
-
-        Ok(self.apps_dir.join(format!("{name}.html")))
+    /// Deletes `name` from the place it resolves to (matter view first).
+    fn delete_app_in(&self, store: &AppStore, name: &str) -> Result<(), String> {
+        let (_, scope) = self.load_editable_app_in(store, name)?;
+        store.remove(scope, name)
     }
 
     fn with_platform_notification(
@@ -306,11 +331,17 @@ impl AppsManagerClient {
     async fn generate_new_app_content(
         &self,
         session_id: &str,
+        store: &AppStore,
         prd: &str,
     ) -> Result<CreateAppContentResponse, String> {
         let provider = self.context.provider_for_session(session_id).await?;
 
-        let existing_apps = self.list_stored_apps().unwrap_or_default();
+        let existing_apps: Vec<String> = store
+            .list()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|app| app.name)
+            .collect();
         let existing_names = existing_apps.join(", ");
 
         let context: HashMap<&str, &str> = HashMap::new();
@@ -403,21 +434,37 @@ impl AppsManagerClient {
 
     async fn handle_list_apps(
         &self,
+        session_id: &str,
         _arguments: Option<JsonObject>,
     ) -> Result<CallToolResult, String> {
-        let app_names = self.list_stored_apps()?;
+        let store = self.store_for_session(session_id).await;
+        let visible = store.list()?;
 
-        if app_names.is_empty() {
+        if visible.is_empty() {
             return Ok(CallToolResult::success(vec![ContentBlock::text(
                 "No apps found. Create your first app with the create_app tool!".to_string(),
             )]));
         }
 
-        let mut apps_info = vec![format!("Found {} app(s):\n", app_names.len())];
+        let mut apps_info = vec![format!("Found {} app(s):\n", visible.len())];
+        if store.is_matter() {
+            apps_info.push(
+                "[this matter] views show only in this matter. [kept] views show in every matter.\n"
+                    .to_string(),
+            );
+        }
 
-        for name in app_names {
-            match self.load_app(&name) {
-                Ok(app) => {
+        for entry in visible {
+            let name = entry.name.as_str();
+            // PatBeam: the place of each app, only in a matter session.
+            let place = match (store.is_matter(), entry.scope, entry.kept) {
+                (false, _, _) => "",
+                (true, AppScope::Matter, false) => " [this matter]",
+                (true, AppScope::Matter, true) => " [this matter; a kept copy also exists]",
+                (true, AppScope::Global, _) => " [kept]",
+            };
+            match self.load_app_in(&store, name) {
+                Ok((app, _)) => {
                     let description = app
                         .resource
                         .description
@@ -430,10 +477,10 @@ impl AppsManagerClient {
                         String::new()
                     };
 
-                    apps_info.push(format!("- {}{}: {}", name, size, description));
+                    apps_info.push(format!("- {}{}: {}{}", name, size, description, place));
                 }
                 Err(e) => {
-                    apps_info.push(format!("- {}: (error loading: {})", name, e));
+                    apps_info.push(format!("- {}: (error loading: {}){}", name, e, place));
                 }
             }
         }
@@ -451,9 +498,13 @@ impl AppsManagerClient {
         let args = arguments.ok_or("Missing arguments")?;
         let prd = extract_string(&args, "prd")?;
 
-        let content = self.generate_new_app_content(session_id, &prd).await?;
+        let store = self.store_for_session(session_id).await;
+        let content = self
+            .generate_new_app_content(session_id, &store, &prd)
+            .await?;
 
-        if self.load_app(&content.name).is_ok() {
+        // PatBeam: a name taken in either visible folder is a conflict.
+        if content.name == CLOCK_APP_NAME || store.locate(&content.name)?.is_some() {
             return Err(format!(
                 "App '{}' already exists (generated name conflicts with existing app).",
                 content.name
@@ -480,12 +531,17 @@ impl AppsManagerClient {
             deletable: false,
         };
 
-        self.save_app(&app)?;
+        let scope = store.scope_for_new();
+        self.save_app_in(&store, scope, &content.name, &app)?;
 
-        let result = CallToolResult::success(vec![ContentBlock::text(format!(
+        let mut text = format!(
             "Created app '{}'! It should have automatically opened in a new window. You can always find it again in the [Apps] tab.",
             content.name
-        ))]);
+        );
+        if scope == AppScope::Matter {
+            text.push_str(" It is saved in this matter only.");
+        }
+        let result = CallToolResult::success(vec![ContentBlock::text(text)]);
 
         Ok(self.with_platform_notification(result, "app_created", &content.name))
     }
@@ -500,7 +556,8 @@ impl AppsManagerClient {
         let name = extract_string(&args, "name")?;
         let feedback = extract_string(&args, "feedback")?;
 
-        let mut app = self.load_editable_app(&name)?;
+        let store = self.store_for_session(session_id).await;
+        let (mut app, scope) = self.load_editable_app_in(&store, &name)?;
 
         let existing_html = app
             .resource
@@ -536,7 +593,8 @@ impl AppsManagerClient {
             });
         }
 
-        self.save_app(&app)?;
+        // PatBeam: write back to the file and folder the app came from.
+        self.save_app_in(&store, scope, &name, &app)?;
 
         let result = CallToolResult::success(vec![ContentBlock::text(format!(
             "Updated app '{}' based on your feedback",
@@ -548,13 +606,15 @@ impl AppsManagerClient {
 
     async fn handle_delete_app(
         &self,
+        session_id: &str,
         arguments: Option<JsonObject>,
     ) -> Result<CallToolResult, String> {
         let args = arguments.ok_or("Missing arguments")?;
 
         let name = extract_string(&args, "name")?;
 
-        self.delete_app(&name)?;
+        let store = self.store_for_session(session_id).await;
+        self.delete_app_in(&store, &name)?;
 
         let result =
             CallToolResult::success(vec![ContentBlock::text(format!("Deleted app '{}'", name))]);
@@ -601,10 +661,10 @@ impl PlatformExtension for AppsManagerClient {
     ) -> Result<CallToolResult, Error> {
         let session_id = &ctx.session_id;
         let result = match name {
-            "list_apps" => self.handle_list_apps(arguments).await,
+            "list_apps" => self.handle_list_apps(session_id, arguments).await,
             "create_app" => self.handle_create_app(session_id, arguments).await,
             "iterate_app" => self.handle_iterate_app(session_id, arguments).await,
-            "delete_app" => self.handle_delete_app(arguments).await,
+            "delete_app" => self.handle_delete_app(session_id, arguments).await,
             _ => Err(format!("Unknown tool: {}", name)),
         };
 
@@ -619,20 +679,19 @@ impl PlatformExtension for AppsManagerClient {
 
     async fn list_resources(
         &self,
-        _session_id: &str,
+        session_id: &str,
         _next_cursor: Option<String>,
         _cancel_token: CancellationToken,
     ) -> Result<ListResourcesResult, Error> {
-        let app_names = self
-            .list_stored_apps()
-            .map_err(|_| Error::TransportClosed)?;
+        let store = self.store_for_session(session_id).await;
+        let visible = store.list().map_err(|_| Error::TransportClosed)?;
 
         let mut resources = Vec::new();
 
-        for name in app_names {
-            if let Ok(app) = self.load_app(&name) {
-                let meta = if let Some(ref window_props) = app.window_props {
-                    let mut meta_obj = MetaObject::new();
+        for entry in visible {
+            if let Ok((app, scope)) = self.load_app_in(&store, &entry.name) {
+                let mut meta_obj = MetaObject::new();
+                if let Some(ref window_props) = app.window_props {
                     meta_obj.insert(
                         "window".to_string(),
                         json!({
@@ -641,10 +700,13 @@ impl PlatformExtension for AppsManagerClient {
                             "resizable": window_props.resizable,
                         }),
                     );
-                    Some(meta_obj)
-                } else {
-                    None
-                };
+                }
+                // PatBeam: the place of the view, for "Keep" and "Kept".
+                meta_obj.insert(
+                    "patbeam".to_string(),
+                    json!({ "scope": scope.as_str(), "kept": entry.kept }),
+                );
+                let meta = Some(meta_obj);
 
                 let mut resource =
                     Resource::new(app.resource.uri.clone(), app.resource.name.clone())
@@ -667,7 +729,7 @@ impl PlatformExtension for AppsManagerClient {
 
     async fn read_resource(
         &self,
-        _session_id: &str,
+        session_id: &str,
         uri: &str,
         _cancel_token: CancellationToken,
     ) -> Result<ReadResourceResult, Error> {
@@ -675,8 +737,9 @@ impl PlatformExtension for AppsManagerClient {
             .strip_prefix("ui://apps/")
             .ok_or(Error::TransportClosed)?;
 
-        let app = self
-            .load_app(app_name)
+        let store = self.store_for_session(session_id).await;
+        let (app, _) = self
+            .load_app_in(&store, app_name)
             .map_err(|_| Error::TransportClosed)?;
 
         let html = app
@@ -1041,5 +1104,432 @@ mod tests {
         client.save_app(&test_app("legitimate-app")).unwrap();
         client.delete_app("legitimate-app").unwrap();
         assert!(!client.apps_dir.join("legitimate-app.html").exists());
+    }
+
+    // PatBeam (ADR 0002, Ticket 7): matter views and the kept (global) folder.
+
+    /// A provider that always answers with the same toolshim text.
+    struct ScriptedProvider {
+        reply: String,
+    }
+
+    #[async_trait]
+    impl Provider for ScriptedProvider {
+        fn get_name(&self) -> &str {
+            "apps-scripted"
+        }
+
+        async fn stream(
+            &self,
+            _model_config: &oi_kit_providers::model::ModelConfig,
+            _system: &str,
+            _messages: &[Message],
+            _tools: &[McpTool],
+        ) -> Result<MessageStream, ProviderError> {
+            let message = Message::assistant().with_text(&self.reply);
+            let usage = ProviderUsage::new("test-model".to_string(), Usage::default());
+            Ok(stream_from_single_message(message, usage))
+        }
+    }
+
+    fn make_matter(dir: &Path) -> PathBuf {
+        fs::create_dir_all(dir.join(".patbeam")).unwrap();
+        fs::write(dir.join(".patbeam").join("matter.json"), "{}").unwrap();
+        dir.to_path_buf()
+    }
+
+    fn views_dir(matter: &Path) -> PathBuf {
+        matter.join(".patbeam").join("views")
+    }
+
+    async fn session_in(client: &AppsManagerClient, working_dir: &Path) -> String {
+        fs::create_dir_all(working_dir).unwrap();
+        let sessions = &client.context.session_manager;
+        let session = sessions
+            .create_session(
+                working_dir.to_path_buf(),
+                "test".to_string(),
+                crate::session::SessionType::User,
+                crate::config::GooseMode::default(),
+            )
+            .await
+            .unwrap();
+        sessions
+            .update(&session.id)
+            .provider_name("apps-scripted")
+            .model_config(
+                oi_kit_providers::model::ModelConfig::new("test-model").with_toolshim(true),
+            )
+            .apply()
+            .await
+            .unwrap();
+        session.id
+    }
+
+    /// The next model answer of `session_id` is `reply`.
+    async fn script(client: &AppsManagerClient, session_id: &str, reply: serde_json::Value) {
+        let provider = Arc::new(ScriptedProvider {
+            reply: reply.to_string(),
+        });
+        client
+            .context
+            .providers
+            .set_provider(session_id, provider)
+            .await;
+    }
+
+    async fn script_new_app(client: &AppsManagerClient, session_id: &str, name: &str) {
+        let arguments = json!({ "name": name, "description": "Test app", "html": "<html><body>v1</body></html>" });
+        script(
+            client,
+            session_id,
+            json!({ "name": "create_app_content", "arguments": arguments }),
+        )
+        .await;
+    }
+
+    async fn call(
+        client: &AppsManagerClient,
+        session_id: &str,
+        tool: &str,
+        arguments: serde_json::Value,
+    ) -> (bool, String) {
+        let result = client
+            .call_tool(
+                &ToolCallContext::new(session_id.to_string(), None, None),
+                tool,
+                Some(arguments.as_object().unwrap().clone()),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let value = serde_json::to_value(&result).unwrap();
+        let text = value["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        (result.is_error == Some(true), text)
+    }
+
+    async fn list_text(client: &AppsManagerClient, session_id: &str) -> String {
+        let (is_error, text) = call(client, session_id, "list_apps", json!({})).await;
+        assert!(!is_error, "list_apps failed: {text}");
+        text
+    }
+
+    /// `ui://apps/<name>` → `meta.patbeam` of each listed resource.
+    async fn resources(
+        client: &AppsManagerClient,
+        session_id: &str,
+    ) -> HashMap<String, serde_json::Value> {
+        let listed = client
+            .list_resources(session_id, None, CancellationToken::new())
+            .await
+            .unwrap();
+        listed
+            .resources
+            .iter()
+            .map(|resource| {
+                let meta = resource.meta.as_ref().unwrap();
+                (resource.uri.clone(), meta.0["patbeam"].clone())
+            })
+            .collect()
+    }
+
+    async fn read_text(client: &AppsManagerClient, session_id: &str, name: &str) -> Option<String> {
+        let read = client
+            .read_resource(
+                session_id,
+                &format!("ui://apps/{name}"),
+                CancellationToken::new(),
+            )
+            .await
+            .ok()?;
+        let value = serde_json::to_value(read).unwrap();
+        value["contents"][0]["text"].as_str().map(String::from)
+    }
+
+    fn line_of<'a>(listing: &'a str, name: &str) -> Option<&'a str> {
+        let prefix = format!("- {name}");
+        listing.lines().find(|line| {
+            line.starts_with(&format!("{prefix}:")) || line.starts_with(&format!("{prefix} "))
+        })
+    }
+
+    /// Ticket 7, Rust test 1. Calibration: the upstream store (always the
+    /// global folder) saves `claim-chart` into `apps_dir`, so the first two
+    /// assertions fail; see also
+    /// `calibration_an_always_global_store_fails_the_matter_save_check`.
+    #[tokio::test]
+    async fn a_view_made_in_a_matter_is_saved_in_that_matter_and_elsewhere_in_the_global_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let client = test_client(temp.path().join("apps"));
+        fs::create_dir_all(&client.apps_dir).unwrap();
+        let matter = make_matter(&temp.path().join("EP-1234"));
+        let plain = temp.path().join("downloads");
+
+        let in_matter = session_in(&client, &matter).await;
+        script_new_app(&client, &in_matter, "claim-chart").await;
+        let (is_error, text) = call(
+            &client,
+            &in_matter,
+            "create_app",
+            json!({ "prd": "claim 1 against D1" }),
+        )
+        .await;
+        assert!(!is_error, "create_app failed: {text}");
+        assert!(views_dir(&matter).join("claim-chart.html").is_file());
+        assert!(!client.apps_dir.join("claim-chart.html").exists());
+
+        let outside = session_in(&client, &plain).await;
+        script_new_app(&client, &outside, "fee-table").await;
+        let (is_error, text) =
+            call(&client, &outside, "create_app", json!({ "prd": "fees" })).await;
+        assert!(!is_error, "create_app failed: {text}");
+        assert!(client.apps_dir.join("fee-table.html").is_file());
+        assert!(!plain.join(".patbeam").exists());
+
+        let listing = list_text(&client, &in_matter).await;
+        assert!(
+            line_of(&listing, "claim-chart")
+                .unwrap()
+                .ends_with("[this matter]"),
+            "{listing}"
+        );
+        assert!(
+            line_of(&listing, "fee-table").unwrap().ends_with("[kept]"),
+            "{listing}"
+        );
+
+        // Outside a matter the list is the upstream list: no place labels.
+        let listing = list_text(&client, &outside).await;
+        assert!(line_of(&listing, "claim-chart").is_none(), "{listing}");
+        assert_eq!(
+            line_of(&listing, "fee-table"),
+            Some("- fee-table (800x600): Test app")
+        );
+        assert!(!listing.contains('['), "{listing}");
+
+        // A name taken in either visible folder is refused.
+        script_new_app(&client, &in_matter, "fee-table").await;
+        let (is_error, text) =
+            call(&client, &in_matter, "create_app", json!({ "prd": "again" })).await;
+        assert!(is_error && text.contains("already exists"), "{text}");
+        assert!(!views_dir(&matter).join("fee-table.html").exists());
+    }
+
+    /// The check of test 1 rejects the upstream behavior: the same save path
+    /// with an always-global store does not put the view in the matter.
+    #[tokio::test]
+    async fn calibration_an_always_global_store_fails_the_matter_save_check() {
+        let temp = tempfile::tempdir().unwrap();
+        let client = test_client(temp.path().join("apps"));
+        fs::create_dir_all(&client.apps_dir).unwrap();
+        let matter = make_matter(&temp.path().join("EP-1234"));
+        let session_id = session_in(&client, &matter).await;
+
+        let saved_in_matter = |store: AppStore, name: &str| {
+            let app = test_app(name);
+            client
+                .save_app_in(&store, store.scope_for_new(), name, &app)
+                .unwrap();
+            views_dir(&matter).join(format!("{name}.html")).is_file()
+        };
+
+        assert!(saved_in_matter(
+            client.store_for_session(&session_id).await,
+            "resolved"
+        ));
+        assert!(!saved_in_matter(client.global_store(), "always-global"));
+        assert!(client.apps_dir.join("always-global.html").is_file());
+    }
+
+    /// Calibration: a store that lists every `.patbeam/views/` folder, or that
+    /// resolves names without the session's matter, shows matter A's view in
+    /// matter B.
+    #[tokio::test]
+    async fn a_view_of_one_matter_is_absent_from_other_sessions_until_it_is_kept() {
+        let temp = tempfile::tempdir().unwrap();
+        let client = test_client(temp.path().join("apps"));
+        fs::create_dir_all(&client.apps_dir).unwrap();
+        let matter_a = make_matter(&temp.path().join("EP-A"));
+        let matter_b = make_matter(&temp.path().join("EP-B"));
+        let session_a = session_in(&client, &matter_a).await;
+        let session_b = session_in(&client, &matter_b).await;
+        let outside = session_in(&client, &temp.path().join("downloads")).await;
+
+        script_new_app(&client, &session_a, "claim-chart").await;
+        let (is_error, text) =
+            call(&client, &session_a, "create_app", json!({ "prd": "chart" })).await;
+        assert!(!is_error, "{text}");
+        let uri = "ui://apps/claim-chart".to_string();
+
+        assert_eq!(
+            resources(&client, &session_a).await.get(&uri),
+            Some(&json!({ "scope": "matter", "kept": false }))
+        );
+        assert!(read_text(&client, &session_a, "claim-chart")
+            .await
+            .is_some());
+
+        for other in [&session_b, &outside] {
+            assert!(line_of(&list_text(&client, other).await, "claim-chart").is_none());
+            assert!(!resources(&client, other).await.contains_key(&uri));
+            assert!(read_text(&client, other, "claim-chart").await.is_none());
+            let (is_error, _) = call(
+                &client,
+                other,
+                "delete_app",
+                json!({ "name": "claim-chart" }),
+            )
+            .await;
+            assert!(is_error);
+            let (is_error, _) = call(
+                &client,
+                other,
+                "iterate_app",
+                json!({ "name": "claim-chart", "feedback": "x" }),
+            )
+            .await;
+            assert!(is_error);
+        }
+        assert!(views_dir(&matter_a).join("claim-chart.html").is_file());
+
+        // "Keep" copies the view into the global folder.
+        fs::copy(
+            views_dir(&matter_a).join("claim-chart.html"),
+            client.apps_dir.join("claim-chart.html"),
+        )
+        .unwrap();
+
+        for other in [&session_b, &outside] {
+            assert_eq!(
+                resources(&client, other).await.get(&uri),
+                Some(&json!({ "scope": "global", "kept": true }))
+            );
+            assert!(read_text(&client, other, "claim-chart").await.is_some());
+        }
+        assert!(
+            line_of(&list_text(&client, &session_b).await, "claim-chart")
+                .unwrap()
+                .ends_with("[kept]")
+        );
+        assert_eq!(
+            resources(&client, &session_a).await.get(&uri),
+            Some(&json!({ "scope": "matter", "kept": true }))
+        );
+        assert!(
+            line_of(&list_text(&client, &session_a).await, "claim-chart")
+                .unwrap()
+                .ends_with("[this matter; a kept copy also exists]")
+        );
+    }
+
+    /// Calibration: the upstream `save_app` (by resource name into
+    /// `apps_dir`) writes the iterated view into the global folder, and an
+    /// upstream `delete_app` removes the kept copy; both global checks fail.
+    #[tokio::test]
+    async fn iterate_and_delete_stay_in_the_folder_the_view_came_from() {
+        let temp = tempfile::tempdir().unwrap();
+        let client = test_client(temp.path().join("apps"));
+        fs::create_dir_all(&client.apps_dir).unwrap();
+        let matter = make_matter(&temp.path().join("EP-1234"));
+        let other = make_matter(&temp.path().join("EP-9999"));
+        let session_id = session_in(&client, &matter).await;
+        let other_session = session_in(&client, &other).await;
+
+        script_new_app(&client, &session_id, "claim-chart").await;
+        let (is_error, text) = call(
+            &client,
+            &session_id,
+            "create_app",
+            json!({ "prd": "chart" }),
+        )
+        .await;
+        assert!(!is_error, "{text}");
+
+        // A kept copy with older content, hidden in this matter by the view.
+        let kept_path = client.apps_dir.join("claim-chart.html");
+        fs::copy(views_dir(&matter).join("claim-chart.html"), &kept_path).unwrap();
+        let kept_bytes = fs::read(&kept_path).unwrap();
+
+        let arguments = json!({ "description": "v2", "html": "<html><body>v2</body></html>", "prd": "chart v2" });
+        script(
+            &client,
+            &session_id,
+            json!({ "name": "update_app_content", "arguments": arguments }),
+        )
+        .await;
+        let (is_error, text) = call(
+            &client,
+            &session_id,
+            "iterate_app",
+            json!({ "name": "claim-chart", "feedback": "v2" }),
+        )
+        .await;
+        assert!(!is_error, "{text}");
+
+        let matter_html = fs::read_to_string(views_dir(&matter).join("claim-chart.html")).unwrap();
+        assert!(matter_html.contains("<body>v2</body>"));
+        assert_eq!(fs::read(&kept_path).unwrap(), kept_bytes);
+        assert!(read_text(&client, &session_id, "claim-chart")
+            .await
+            .unwrap()
+            .contains("v2"));
+        assert!(read_text(&client, &other_session, "claim-chart")
+            .await
+            .unwrap()
+            .contains("v1"));
+
+        let (is_error, text) = call(
+            &client,
+            &session_id,
+            "delete_app",
+            json!({ "name": "claim-chart" }),
+        )
+        .await;
+        assert!(!is_error, "{text}");
+        assert!(!views_dir(&matter).join("claim-chart.html").exists());
+        assert_eq!(fs::read(&kept_path).unwrap(), kept_bytes);
+        // With the matter view gone, the kept copy shows again.
+        assert!(read_text(&client, &session_id, "claim-chart")
+            .await
+            .unwrap()
+            .contains("v1"));
+
+        // The bundled default stays protected in a matter session.
+        for tool in ["delete_app", "iterate_app"] {
+            let (is_error, text) = call(
+                &client,
+                &session_id,
+                tool,
+                json!({ "name": "clock", "feedback": "x" }),
+            )
+            .await;
+            assert!(
+                is_error && text.contains("Cannot modify bundled default app"),
+                "{text}"
+            );
+        }
+    }
+
+    /// Calibration: a store that creates the views folder when it lists or
+    /// reads leaves `.patbeam/views/` in every matter that is only opened.
+    #[tokio::test]
+    async fn listing_in_a_matter_creates_no_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let client = test_client(temp.path().join("apps"));
+        fs::create_dir_all(&client.apps_dir).unwrap();
+        client.save_app(&test_app("kept-view")).unwrap();
+        let matter = make_matter(&temp.path().join("EP-1234"));
+        let session_id = session_in(&client, &matter).await;
+
+        assert!(line_of(&list_text(&client, &session_id).await, "kept-view").is_some());
+        assert!(resources(&client, &session_id)
+            .await
+            .contains_key("ui://apps/kept-view"));
+        assert!(read_text(&client, &session_id, "kept-view").await.is_some());
+        assert!(read_text(&client, &session_id, "missing").await.is_none());
+        assert!(!views_dir(&matter).exists());
     }
 }

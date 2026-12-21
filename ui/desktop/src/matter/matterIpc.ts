@@ -31,6 +31,7 @@ import {
   readDocxRedline,
   resolveDocxChanges,
 } from './docxReview';
+import { keepMatterView, listKeptViewNames } from './viewKeep';
 import { acquireMatterHistory, type MatterHistoryHandle } from '../history/historySession';
 import { HistoryError, PAGE_SNAPSHOT_KINDS } from '../history/historyEngine';
 import type {
@@ -705,4 +706,23 @@ export function registerMatterIpcHandlers(): void {
       }
     );
   }
+
+  ipcMain.handle(
+    'views:keep',
+    async (event, name: unknown): Promise<{ ok: true; name: string }> => {
+      const watcher = requireOpenReview(event);
+      if (typeof name !== 'string' || !name.trim()) {
+        throw new Error('Choose a view to keep.');
+      }
+      const result = await keepMatterView({
+        matterFolder: watcher.folderPath,
+        name: name.trim(),
+      });
+      return { ok: true, name: result.name };
+    }
+  );
+
+  ipcMain.handle('views:list-kept', async (): Promise<string[]> => {
+    return listKeptViewNames();
+  });
 }
