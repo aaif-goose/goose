@@ -2,7 +2,7 @@
   "name": "goose-app",
   "productName": "PatBeam",
   "desktopName": "PatBeam.desktop",
-  "version": "1.63.0",
+  "version": "1.64.0",
   "description": "PatBeam — Open-source Patent AI Agent",
   "engines": {
     "node": "^24.22.3",

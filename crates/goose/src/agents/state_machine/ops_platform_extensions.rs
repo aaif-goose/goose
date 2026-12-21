@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use rmcp::model::Tool;
 
 use super::ops_toolcalling::{
-    extension_prompt_parts, pending_tool_requests, requests_can_resolve_tools, ToolDisposition,
-    ToolExecution,
+    extension_prompt_parts, pending_tool_requests, request_has_approval_history,
+    requests_can_resolve_tools, ToolDisposition, ToolExecution,
 };
 use super::{
     messages_since_kickoff, not_applicable, Emitter, GooseEffect, Operation, OperationResult,
@@ -112,7 +112,17 @@ impl Operation<Session, GooseEffect> for PlatformExtensionOperation {
             .platform
             .prepare(
                 &tools,
-                pending.into_iter().map(|(request, _)| request).collect(),
+                pending
+                    .into_iter()
+                    .map(|(request, _)| {
+                        let was_prompted = request
+                            .tool_call
+                            .as_ref()
+                            .is_ok_and(|call| call.name == "write")
+                            && request_has_approval_history(messages, &request);
+                        (request, was_prompted)
+                    })
+                    .collect(),
                 session,
                 emit.cancel_token().clone(),
                 &self.services,

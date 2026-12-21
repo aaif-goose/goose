@@ -2,17 +2,19 @@
 
 Provides a unified view of model metadata (pricing, capabilities, context limits) across different LLM providers. 
 Normalizes provider-specific model names (e.g., `claude-sonnet-4-5-20250929`)
-to canonical IDs (e.g., `anthropic/claude-sonnet-4.5`).
+to canonical IDs (e.g., `anthropic/claude-sonnet-4.5`). Catalog rows retain the
+original model ID when it differs from the canonical name so discovery fallback
+can return an ID accepted by the provider.
 
 ## Build Canonical Models
-Fetches latest model metadata from OpenRouter and validates provider mappings:
+Fetches the latest model metadata from models.dev and validates provider mappings:
 ```bash
 cargo run -p goose --features build-canonical-models --bin build_canonical_models              # Build and check (default)
 cargo run -p goose --features build-canonical-models --bin build_canonical_models --no-check   # Build only, skip checker
 ```
 
 This script performs two operations by default:
-1. **Builds canonical models** - Fetches from OpenRouter API and updates the registry
+1. **Builds canonical models** - Fetches from the models.dev API and updates the registry
    - Writes to: `crates/oi-kit-provider-types/src/canonical/data/canonical_models.json`
 2. **Checks model mappings** (unless `--no-check` is passed) - Tests provider mappings and tracks changes over time
    - Reports unmapped models

@@ -874,7 +874,8 @@ async fn execute_job(
     .map_err(|e| anyhow!(e.to_string()))?;
 
     let (provider_name, model_config) =
-        resolve_provider_and_model_config(Config::global(), None, recipe.settings.as_ref()).await?;
+        resolve_provider_and_model_config(Config::global(), None, None, recipe.settings.as_ref())
+            .await?;
     let model_config = model_config.with_cache_ttl_clamped();
 
     let session = services
@@ -1165,6 +1166,7 @@ impl SchedulerTrait for Scheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::paths::IsolatedPathRoot;
     use std::fs::File;
     use tempfile::tempdir;
     use tokio::time::{sleep, Duration};
@@ -1536,7 +1538,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_scheduled_run_uses_recipe_model_settings() {
-        let _guard = env_lock::lock_env([
+        // Session creation resolves prompts and extensions through Config::global()
+        // and the config dir, so an unisolated run reads the developer's
+        // ~/.config/goose -- with any extension enabled there, session creation
+        // blocks until this test's 10 s budget expires.
+        let _root = IsolatedPathRoot::with_env([
             ("GOOSE_PROVIDER", Some("openai")),
             ("GOOSE_MODEL", Some("gpt-4o")),
             ("OPENAI_API_KEY", Some("fake-openai-no-keyring")),

@@ -2,8 +2,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use goose_acp_types::custom_requests::{SourceEntry, SourceType};
-use oi_kit_agent::skills::SkillSource;
+use oi_kit_agent::skills::{Skill, SkillKind, SkillSource};
 
 use crate::session::Session;
 
@@ -17,21 +16,17 @@ pub(crate) struct GooseSkillSource;
 
 #[async_trait]
 impl SkillSource<Session> for GooseSkillSource {
-    async fn skills(&self, session: &Session) -> Result<Vec<SourceEntry>> {
+    async fn skills(&self, session: &Session) -> Result<Vec<Skill>> {
         crate::skills::skills_for_session(&session.working_dir)
     }
 
-    async fn read_supporting_file(
-        &self,
-        skill: &SourceEntry,
-        relative_path: &Path,
-    ) -> Result<String> {
+    async fn read_supporting_file(&self, skill: &Skill, relative_path: &Path) -> Result<String> {
         let name = format!(
             "{}/{}",
             skill.name,
             relative_path.to_string_lossy().replace('\\', "/")
         );
-        if skill.source_type == SourceType::BuiltinSkill {
+        if skill.kind == SkillKind::Builtin {
             return Ok(crate::skills::load_builtin_supporting_file(
                 skill,
                 relative_path,
@@ -52,9 +47,9 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    fn skill_at(skill_dir: &Path, file: &Path) -> SourceEntry {
-        SourceEntry {
-            source_type: SourceType::Skill,
+    fn skill_at(skill_dir: &Path, file: &Path) -> Skill {
+        Skill {
+            kind: SkillKind::Filesystem,
             name: "test-skill".to_string(),
             description: String::new(),
             content: String::new(),
@@ -109,8 +104,8 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_traversal_and_mismatched_paths_on_builtin_skill() {
-        let builtin = SourceEntry {
-            source_type: SourceType::BuiltinSkill,
+        let builtin = Skill {
+            kind: SkillKind::Builtin,
             name: "prior-art-search".to_string(),
             description: String::new(),
             content: String::new(),
@@ -149,8 +144,8 @@ mod tests {
         let file = references.join("custom.md");
         std::fs::write(&file, "User override reference.").unwrap();
 
-        let user_override = SourceEntry {
-            source_type: SourceType::Skill,
+        let user_override = Skill {
+            kind: SkillKind::Filesystem,
             name: "prior-art-search".to_string(),
             description: String::new(),
             content: String::new(),

@@ -188,6 +188,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose finished the task."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "Maximum {limit} images per message"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "Could not get the local path for these files"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Dictation Error"
   },
@@ -1058,6 +1064,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "Endpoint URL is required"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Connection successful (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Copy error"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Connection failed"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose could not complete the connection test."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Sign-in required"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Test connection"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Testing connection…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Description"
   },
@@ -1189,6 +1216,9 @@
   },
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Unsaved Changes"
+  },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Use default timeout"
   },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Timeout"
@@ -1499,14 +1529,14 @@
   "imagePreview.altText": {
     "defaultMessage": "goose image"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "Click to collapse"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "Click to expand"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "Unable to load image"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "Image viewer"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "Cancel"

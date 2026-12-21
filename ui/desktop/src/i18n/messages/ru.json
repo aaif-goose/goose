@@ -188,6 +188,12 @@
   "chat.notification.taskComplete.title": {
     "defaultMessage": "Goose завершил задачу."
   },
+  "chatInput.attachmentImageLimit": {
+    "defaultMessage": "Максимум {limit} изображений на сообщение"
+  },
+  "chatInput.attachmentPathUnavailable": {
+    "defaultMessage": "Не удалось получить локальный путь к этим файлам"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Ошибка диктовки"
   },
@@ -1058,6 +1064,27 @@
   "extensionConfigFields.endpointRequired": {
     "defaultMessage": "Требуется URL эндпоинта"
   },
+  "extensionConnectionTest.connected": {
+    "defaultMessage": "Соединение установлено (MCP {version})"
+  },
+  "extensionConnectionTest.copy": {
+    "defaultMessage": "Скопировать ошибку"
+  },
+  "extensionConnectionTest.failed": {
+    "defaultMessage": "Не удалось подключиться"
+  },
+  "extensionConnectionTest.requestFailed": {
+    "defaultMessage": "Goose не удалось завершить проверку подключения."
+  },
+  "extensionConnectionTest.signIn": {
+    "defaultMessage": "Требуется вход"
+  },
+  "extensionConnectionTest.test": {
+    "defaultMessage": "Проверить подключение"
+  },
+  "extensionConnectionTest.testing": {
+    "defaultMessage": "Проверка подключения…"
+  },
   "extensionInfoFields.descriptionLabel": {
     "defaultMessage": "Описание"
   },
@@ -1189,6 +1216,9 @@
   },
   "extensionModal.unsavedChangesTitle": {
     "defaultMessage": "Несохраненные изменения"
+  },
+  "extensionTimeoutField.defaultTimeout": {
+    "defaultMessage": "Использовать тайм-аут по умолчанию"
   },
   "extensionTimeoutField.timeoutLabel": {
     "defaultMessage": "Тайм-аут"
@@ -1499,14 +1529,14 @@
   "imagePreview.altText": {
     "defaultMessage": "изображение goose"
   },
-  "imagePreview.clickToCollapse": {
-    "defaultMessage": "Нажмите, чтобы свернуть"
-  },
   "imagePreview.clickToExpand": {
     "defaultMessage": "Нажмите, чтобы развернуть"
   },
   "imagePreview.unableToLoad": {
     "defaultMessage": "Не удалось загрузить изображение"
+  },
+  "imagePreview.viewerTitle": {
+    "defaultMessage": "Просмотр изображений"
   },
   "importRecipeForm.cancel": {
     "defaultMessage": "Отмена"

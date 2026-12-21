@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { getDefaultNormalizer, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { IntlTestWrapper } from '../i18n/test-utils';
@@ -171,6 +171,50 @@ describe('ToolCallWithResponse live output', () => {
       'allow_once'
     );
   });
+
+  it.each([undefined, 'Security warning'])(
+    'shows the resolved write path and keeps the ordinary approval choices when the notice is %s',
+    (prompt) => {
+      const directory = '/workspace/resolved/a very long directory name that must stay visible';
+      const path = `${directory}/draft  note\u200e.txt`;
+      render(
+        <ToolCallWithResponse
+          sessionId="session-1"
+          isCancelledMessage={false}
+          toolRequest={{
+            ...toolRequest,
+            toolCall: {
+              status: 'success',
+              value: { name: 'write', arguments: { path: 'alias/note.txt', content: 'notes' } },
+            },
+          }}
+          isPendingApproval
+          confirmationContent={{
+            id: 'tool-1',
+            generation: 'write-generation',
+            toolName: 'write',
+            arguments: { path, content: 'notes' },
+            prompt,
+          }}
+        />,
+        { wrapper: IntlTestWrapper }
+      );
+
+      const displayedPath = screen.getByText(`"${directory}/draft  note\\u200e.txt"`, {
+        selector: 'code',
+        normalizer: getDefaultNormalizer({ collapseWhitespace: false }),
+      });
+      expect(displayedPath).toBeVisible();
+      expect(displayedPath).toHaveClass('whitespace-pre-wrap');
+      const alwaysAllow = screen.queryByRole('button', { name: 'Always Allow' });
+      if (prompt) {
+        expect(screen.getByText(prompt)).toBeVisible();
+        expect(alwaysAllow).not.toBeInTheDocument();
+      } else {
+        expect(alwaysAllow).toBeVisible();
+      }
+    }
+  );
 });
 
 describe('Code Mode execution history', () => {
