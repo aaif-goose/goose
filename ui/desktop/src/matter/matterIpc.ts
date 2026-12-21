@@ -7,7 +7,13 @@ import {
   type OpenDialogOptions,
 } from 'electron';
 import path from 'node:path';
-import type { Arrangement, JobState, PersonJobState } from '@patbeam/craft';
+import {
+  isSafeRelativePath,
+  normalizeRelativePath,
+  type Arrangement,
+  type JobState,
+  type PersonJobState,
+} from '@patbeam/craft';
 import { DEFAULT_JOB_TITLE, MatterStore, isMatterFolder, readMatterFile } from './matterStore';
 import { AnnotationStore, computeMatterFileSha256 } from './annotationStore';
 import { PersonStore } from './personStore';
@@ -40,6 +46,16 @@ import {
   verifyMatterFilingPdfs,
 } from './filingPair';
 import { keepMatterView, listKeptViewNames } from './viewKeep';
+import {
+  DARKLINE_SCHEMAS,
+  DarklineConfinementError,
+  detectDarkline,
+  diffPdfBytesWithCurrentDarkline,
+  type DarklineDetectionResult,
+  type DarklineDiffResult,
+  type DarklineOcrPageResult,
+} from '../workbench/tools/darkline';
+import { DarklineOcrCache } from '../workbench/tools/darklineOcrCache';
 import { acquireMatterHistory, type MatterHistoryHandle } from '../history/historySession';
 import { HistoryError, PAGE_SNAPSHOT_KINDS } from '../history/historyEngine';
 import type {
@@ -118,6 +134,66 @@ async function plainHistoryErrors<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
+function parseDarklinePdfRelativePath(rawRelativePath: unknown, purpose: string): string {
+  if (typeof rawRelativePath !== 'string' || !rawRelativePath.trim()) {
+    throw new DarklineConfinementError('PATH_OUTSIDE_MATTER', 'PDF relative path is required.');
+  }
+  if (!isSafeRelativePath(rawRelativePath)) {
+    throw new DarklineConfinementError(
+      'PATH_OUTSIDE_MATTER',
+      `Invalid relative PDF path: ${rawRelativePath}`
+    );
+  }
+  const normalized = normalizeRelativePath(rawRelativePath);
+  if (normalized.split('/')[0].toLowerCase() === '.patbeam') {
+    throw new DarklineConfinementError(
+      'PATH_OUTSIDE_MATTER',
+      `Internal matter metadata cannot be accessed for ${purpose}.`
+    );
+  }
+  if (path.extname(normalized).toLowerCase() !== '.pdf') {
+    throw new DarklineConfinementError('INVALID_ARGUMENT', `${purpose} target must be a PDF file.`);
+  }
+  return normalized;
+}
+
+function parseDarklineOcrRequest(input: unknown): { relativePath: string; pageNumber: number } {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new DarklineConfinementError('INVALID_ARGUMENT', 'OCR request payload must be an object.');
+  }
+  const record = input as { relativePath?: unknown; pageNumber?: unknown };
+  const normalized = parseDarklinePdfRelativePath(record.relativePath, 'OCR');
+  if (
+    typeof record.pageNumber !== 'number' ||
+    !Number.isInteger(record.pageNumber) ||
+    record.pageNumber < 1
+  ) {
+    throw new DarklineConfinementError(
+      'INVALID_ARGUMENT',
+      'OCR pageNumber must be a positive integer.'
+    );
+  }
+  return { relativePath: normalized, pageNumber: record.pageNumber };
+}
+
+function parseDarklineDiffPdfRequest(input: unknown): { versionId: string; relativePath: string } {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new DarklineConfinementError(
+      'INVALID_ARGUMENT',
+      'PDF diff request payload must be an object.'
+    );
+  }
+  const record = input as { versionId?: unknown; relativePath?: unknown };
+  if (typeof record.versionId !== 'string' || !record.versionId.trim()) {
+    throw new DarklineConfinementError(
+      'INVALID_ARGUMENT',
+      'History versionId must be a non-empty string.'
+    );
+  }
+  const normalized = parseDarklinePdfRelativePath(record.relativePath, 'PDF diff');
+  return { versionId: record.versionId.trim(), relativePath: normalized };
+}
+
 export function registerMatterIpcHandlers(): void {
   if (registered) {
     return;
@@ -125,6 +201,7 @@ export function registerMatterIpcHandlers(): void {
   registered = true;
 
   const personStore = new PersonStore(app.getPath('userData'));
+  const darklineOcrCache = new DarklineOcrCache();
   const watchersBySender = new Map<number, ActiveWatcher>();
 
   const stopWatcherForSender = (senderId: number): void => {
@@ -781,4 +858,63 @@ export function registerMatterIpcHandlers(): void {
   ipcMain.handle('views:list-kept', async (): Promise<string[]> => {
     return listKeptViewNames();
   });
+
+  ipcMain.handle('darkline:status', async (): Promise<DarklineDetectionResult> => {
+    return detectDarkline();
+  });
+
+  ipcMain.handle(
+    'darkline:ocr-page',
+    async (event, input: unknown): Promise<DarklineOcrPageResult> => {
+      const watcher = requireOpenReview(event);
+      const { relativePath, pageNumber } = parseDarklineOcrRequest(input);
+      return darklineOcrCache.ocrPage(watcher.folderPath, relativePath, pageNumber);
+    }
+  );
+
+  ipcMain.handle(
+    'darkline:diff-pdf',
+    async (event, input: unknown): Promise<DarklineDiffResult> => {
+      const watcher = requireOpenReview(event);
+      const { versionId, relativePath } = parseDarklineDiffPdfRequest(input);
+      let beforePdfBytes: Uint8Array;
+      try {
+        await watcher.history.ready;
+        beforePdfBytes = await watcher.history.engine.readFileVersion(versionId, relativePath);
+      } catch (error) {
+        return {
+          available: false,
+          fallbackReason: 'command-failed',
+          expectedSchema: DARKLINE_SCHEMAS.diff,
+          message:
+            error instanceof Error ? error.message : 'Historical PDF version could not be read.',
+        };
+      }
+      try {
+        return await diffPdfBytesWithCurrentDarkline(
+          watcher.folderPath,
+          relativePath,
+          beforePdfBytes
+        );
+      } catch (error) {
+        if (error instanceof DarklineConfinementError) {
+          if (error.message.startsWith('Target PDF does not exist inside matter folder:')) {
+            return {
+              available: false,
+              fallbackReason: 'command-failed',
+              expectedSchema: DARKLINE_SCHEMAS.diff,
+              message: error.message,
+            };
+          }
+          throw error;
+        }
+        return {
+          available: false,
+          fallbackReason: 'command-failed',
+          expectedSchema: DARKLINE_SCHEMAS.diff,
+          message: error instanceof Error ? error.message : 'Darkline PDF diff failed.',
+        };
+      }
+    }
+  );
 }

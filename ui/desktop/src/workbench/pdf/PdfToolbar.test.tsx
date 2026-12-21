@@ -3,10 +3,16 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { toolLabelClass } from '../panes/paneStyles';
 import { PdfAnnotationTools } from './PdfAnnotationTools';
+import type { PdfPageOcrStatus } from './PdfPage';
 import { PdfToolbar } from './PdfToolbar';
 
 function renderToolbar(
-  options: { openCount?: number; boxMode?: boolean; annotationsOpen?: boolean } = {}
+  options: {
+    openCount?: number;
+    boxMode?: boolean;
+    annotationsOpen?: boolean;
+    ocrState?: PdfPageOcrStatus;
+  } = {}
 ) {
   const handlers = {
     onFigures: vi.fn(),
@@ -26,6 +32,7 @@ function renderToolbar(
       onZoomOut={() => undefined}
       onFigures={handlers.onFigures}
       figuresBusy={false}
+      ocrState={options.ocrState}
       endSlot={
         <PdfAnnotationTools
           boxMode={options.boxMode ?? false}
@@ -111,5 +118,44 @@ describe('PdfToolbar', () => {
     for (const name of ['Figures', 'Box', 'Annotations', 'Zoom out', 'Zoom in']) {
       expect(screen.getByRole('button', { name })).toHaveClass('flex-none');
     }
+  });
+
+  it('renders OCR loading and ready pills cleanly without cluttering idle native pages', () => {
+    const { unmount } = render(
+      <PdfToolbar
+        pageCount={10}
+        currentPage={1}
+        onGoToPage={() => undefined}
+        zoomPercent={100}
+        isFitWidth={true}
+        onFitWidth={() => undefined}
+        onZoomIn={() => undefined}
+        onZoomOut={() => undefined}
+        figuresBusy={false}
+        ocrState="idle"
+      />
+    );
+    expect(screen.queryByText('OCR')).not.toBeInTheDocument();
+    expect(screen.queryByText('OCR…')).not.toBeInTheDocument();
+    unmount();
+
+    renderToolbar({ ocrState: 'loading' });
+    const loadingPill = screen.getByText('OCR…');
+    expect(loadingPill).toHaveAttribute(
+      'title',
+      'Recognizing scanned text locally via Darkline…'
+    );
+    expect(loadingPill).toHaveClass('@max-[340px]:hidden');
+    expect(loadingPill.querySelector('svg')).not.toBeNull();
+  });
+
+  it('shows the ready OCR pill with tooltip and 2-pane-friendly breakpoint', () => {
+    renderToolbar({ ocrState: 'ready' });
+    const readyPill = screen.getByText('OCR');
+    expect(readyPill).toHaveAttribute(
+      'title',
+      'Text recognized locally via Darkline — select, copy, annotate, or ask agent'
+    );
+    expect(readyPill).toHaveClass('@max-[340px]:hidden');
   });
 });

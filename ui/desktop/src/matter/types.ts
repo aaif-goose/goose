@@ -17,6 +17,11 @@ import type {
   HistoryStats,
   HistoryVersion,
 } from '../history/historyTypes';
+import type {
+  DarklineDetectionResult,
+  DarklineDiffResult,
+  DarklineOcrPageResult,
+} from '../workbench/tools/darkline';
 
 export interface MatterFolderCheckResult {
   folderPath: string;
@@ -367,6 +372,23 @@ export interface MatterElectronAPI {
   keepView: (name: string) => Promise<{ ok: true; name: string }>;
   /** Lists the app names currently saved in the global kept library. */
   listKeptViews: () => Promise<string[]>;
+  /**
+   * Checks whether the optional local `darkline` CLI binary is available on this machine.
+   * Requires no open matter; never downloads or installs anything.
+   */
+  getDarklineStatus: () => Promise<DarklineDetectionResult>;
+  /**
+   * Optional local OCR for a single scanned PDF page of the matter currently open in this window.
+   * Takes no folder path from the page; returns `{ available: false, fallbackReason }` when
+   * Darkline is absent or unavailable.
+   */
+  ocrPdfPage: (relativePath: string, pageNumber: number) => Promise<DarklineOcrPageResult>;
+  /**
+   * Optional local semantic PDF diff (`reader.diff/2`) between a kept history version and the
+   * current live PDF in the matter currently open in this window. Takes no folder path from the
+   * page; returns `{ available: false, fallbackReason }` when Darkline is absent or unavailable.
+   */
+  diffPdfVersion: (versionId: string, relativePath: string) => Promise<DarklineDiffResult>;
 }
 
 /** A version that the page asks for (for example after a tool of the agent wrote a file). */
@@ -384,4 +406,11 @@ export interface HistorySnapshotRequest {
   count?: number;
 }
 
-export type { FilingGateBlocker, FilingGateResult, RecentMatterEntry };
+export type {
+  DarklineDetectionResult,
+  DarklineDiffResult,
+  DarklineOcrPageResult,
+  FilingGateBlocker,
+  FilingGateResult,
+  RecentMatterEntry,
+};
