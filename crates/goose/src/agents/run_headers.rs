@@ -22,6 +22,13 @@ pub fn hold_streamable_http_run_headers(name: &str, uri: &str, headers: HashMap<
         .insert(hold_key(name, uri), headers);
 }
 
+pub fn has_streamable_http_run_headers(name: &str, uri: &str) -> bool {
+    RUN_HEADERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains_key(&hold_key(name, uri))
+}
+
 pub fn apply_run_headers(config: &mut ExtensionConfig) {
     let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
         name,
@@ -38,7 +45,10 @@ pub fn apply_run_headers(config: &mut ExtensionConfig) {
         .get(&hold_key(name, uri))
         .cloned();
     if let Some(held) = held {
-        headers.extend(held);
+        for (key, value) in held {
+            headers.retain(|existing, _| !existing.eq_ignore_ascii_case(&key));
+            headers.insert(key, value);
+        }
     }
 }
 
@@ -103,5 +113,45 @@ mod tests {
             panic!("expected streamable http");
         };
         assert!(headers.is_empty());
+    }
+
+    #[test]
+    fn run_headers_replace_existing_names_case_insensitively() {
+        hold_streamable_http_run_headers(
+            "case_server",
+            "http://127.0.0.1:3/mcp",
+            HashMap::from([("Authorization".into(), "Bearer run-token".into())]),
+        );
+
+        let mut config = http_config("case_server", "http://127.0.0.1:3/mcp");
+        let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+            headers,
+            ..
+        }) = &mut config
+        else {
+            panic!("expected streamable http");
+        };
+        headers.insert("authorization".into(), "Bearer stale-token".into());
+        headers.insert("X-Other".into(), "keep-me".into());
+
+        apply_run_headers(&mut config);
+        let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+            headers,
+            ..
+        }) = config
+        else {
+            panic!("expected streamable http");
+        };
+        assert_eq!(headers.len(), 2);
+        assert_eq!(
+            headers.get("Authorization").map(String::as_str),
+            Some("Bearer run-token")
+        );
+        assert!(!headers.contains_key("authorization"));
+        assert_eq!(headers.get("X-Other").map(String::as_str), Some("keep-me"));
+        assert!(has_streamable_http_run_headers(
+            "case_server",
+            "http://127.0.0.1:3/mcp"
+        ));
     }
 }

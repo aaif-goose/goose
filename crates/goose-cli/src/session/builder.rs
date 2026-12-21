@@ -107,6 +107,60 @@ fn deduplicate_cli_builtins(
     });
 }
 
+fn streamable_http_uri(config: &ExtensionConfig) -> Option<&str> {
+    match config {
+        ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+            uri,
+            ..
+        }) => Some(uri.as_str()),
+        _ => None,
+    }
+}
+
+fn reconcile_streamable_http_file_extensions(
+    existing: &[(String, ExtensionConfig)],
+    cli_extensions: Vec<(String, ExtensionConfig, bool)>,
+) -> Result<Vec<(String, ExtensionConfig, bool)>, ExtensionError> {
+    let mut seen: Vec<ExtensionConfig> =
+        existing.iter().map(|(_, config)| config.clone()).collect();
+    let mut kept = Vec::new();
+
+    for (label, config, renameable) in cli_extensions {
+        if !label.starts_with("http file") {
+            seen.push(config.clone());
+            kept.push((label, config, renameable));
+            continue;
+        }
+
+        if let Some(conflict) = seen.iter().find(|existing| existing.key() == config.key()) {
+            match (streamable_http_uri(conflict), streamable_http_uri(&config)) {
+                (Some(existing_uri), Some(requested_uri)) if existing_uri == requested_uri => {
+                    continue;
+                }
+                (Some(existing_uri), Some(requested_uri)) => {
+                    return Err(ExtensionError::ConfigError(format!(
+                        "Streamable HTTP extension file conflicts with extension '{}': names match but URIs differ ('{}' vs '{}'). Use a URL whose host and path produce a distinct extension name.",
+                        config.key(),
+                        existing_uri,
+                        requested_uri
+                    )));
+                }
+                _ => {
+                    return Err(ExtensionError::ConfigError(format!(
+                        "Streamable HTTP extension file conflicts with existing extension '{}', which is not the same Streamable HTTP endpoint. Use a URL whose host and path produce a distinct extension name.",
+                        config.key()
+                    )));
+                }
+            }
+        }
+
+        seen.push(config.clone());
+        kept.push((label, config, renameable));
+    }
+
+    Ok(kept)
+}
+
 fn parse_cli_flag_extensions(
     extensions: &[String],
     streamable_http_extensions: &[StreamableHttpOptions],
@@ -556,11 +610,7 @@ async fn collect_extension_configs(
     }
 
     deduplicate_cli_builtins(&all, &mut cli_flag_extensions);
-
-    let existing_keys: HashSet<String> = all.iter().map(|(_, config)| config.key()).collect();
-    cli_flag_extensions.retain(|(label, config, _)| {
-        !label.starts_with("http file") || !existing_keys.contains(&config.key())
-    });
+    let cli_flag_extensions = reconcile_streamable_http_file_extensions(&all, cli_flag_extensions)?;
 
     let cli_start = all.len();
     let renameable = cli_flag_extensions
@@ -1660,5 +1710,98 @@ mod tests {
         assert_eq!(truncate_with_ellipsis("hello world", 5), "hello…");
 
         assert_eq!(truncate_with_ellipsis("", 5), "");
+    }
+
+    fn http_file_entry(url: &str) -> (String, ExtensionConfig, bool) {
+        (
+            "http file #1(desc)".to_string(),
+            CliSession::parse_streamable_http_extension(url, 30),
+            false,
+        )
+    }
+
+    #[test]
+    fn streamable_http_file_deduplicates_matching_uri() {
+        let existing = vec![(
+            "profile".to_string(),
+            CliSession::parse_streamable_http_extension(
+                "https://mcp.example/mcp?workspace=old",
+                30,
+            ),
+        )];
+        let kept = reconcile_streamable_http_file_extensions(
+            &existing,
+            vec![http_file_entry("https://mcp.example/mcp?workspace=old")],
+        )
+        .unwrap();
+        assert!(kept.is_empty());
+    }
+
+    #[test]
+    fn streamable_http_file_rejects_same_name_different_uri() {
+        let existing = vec![(
+            "profile".to_string(),
+            CliSession::parse_streamable_http_extension(
+                "https://mcp.example/mcp?workspace=old",
+                30,
+            ),
+        )];
+        let error = reconcile_streamable_http_file_extensions(
+            &existing,
+            vec![http_file_entry("https://mcp.example/mcp?workspace=new")],
+        )
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("mcp_example_mcp"), "{message}");
+        assert!(
+            message.contains("https://mcp.example/mcp?workspace=old"),
+            "{message}"
+        );
+        assert!(
+            message.contains("https://mcp.example/mcp?workspace=new"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn streamable_http_file_rejects_same_name_non_http_transport() {
+        let existing = vec![(
+            "stdio".to_string(),
+            CliSession::parse_stdio_extension("mcp_example_mcp:python -m server").unwrap(),
+        )];
+        let error = reconcile_streamable_http_file_extensions(
+            &existing,
+            vec![http_file_entry("https://mcp.example/mcp")],
+        )
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("mcp_example_mcp"), "{message}");
+        assert!(
+            message.contains("not the same Streamable HTTP endpoint"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn streamable_http_file_rejects_colliding_descriptors_with_different_uris() {
+        let error = reconcile_streamable_http_file_extensions(
+            &[],
+            vec![
+                http_file_entry("https://mcp.example/mcp?workspace=old"),
+                (
+                    "http file #2(desc)".to_string(),
+                    CliSession::parse_streamable_http_extension(
+                        "https://mcp.example/mcp?workspace=new",
+                        30,
+                    ),
+                    false,
+                ),
+            ],
+        )
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("mcp_example_mcp"), "{message}");
+        assert!(message.contains("workspace=old"), "{message}");
+        assert!(message.contains("workspace=new"), "{message}");
     }
 }

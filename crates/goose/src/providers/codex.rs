@@ -535,6 +535,28 @@ fn toml_quote(s: &str) -> String {
 // up in process argv, visible via `ps`. Claude Code avoids this by writing to a
 // temp file with 0o600 permissions.
 // Tracking: https://github.com/openai/codex/issues/2628
+//
+// File-backed run-only headers must not take this path. Codex also supports
+// env_http_headers, but that would place the secret in the child environment.
+fn reject_codex_file_backed_run_headers(extensions: &[ExtensionConfig]) -> Result<()> {
+    for extension in extensions {
+        let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+            name,
+            uri,
+            ..
+        }) = extension
+        else {
+            continue;
+        };
+        if crate::agents::run_headers::has_streamable_http_run_headers(name, uri) {
+            return Err(anyhow!(
+                "Codex provider cannot use file-backed Streamable HTTP headers for extension '{name}' because Codex CLI would place those header values on the process command line. Use a provider that keeps header values out of process arguments, or omit --with-streamable-http-extension-file"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn codex_mcp_config_overrides(extensions: &[ExtensionConfig]) -> Result<Vec<String>> {
     let mut overrides = Vec::new();
     for extension in extensions {
@@ -644,6 +666,7 @@ impl ProviderDef for CodexProvider {
             for ext in extensions {
                 resolved.push(ext.resolve(config).await?);
             }
+            reject_codex_file_backed_run_headers(&resolved)?;
 
             Ok(Self {
                 command: resolved_command,
@@ -874,6 +897,72 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"p
             error.to_string(),
             "Codex provider does not support socket-backed Streamable HTTP extension 'private-service'; use a provider that preserves socket-backed MCP transport, or remove the socket setting only if remote HTTP is intended"
         );
+    }
+
+    #[test]
+    fn test_codex_rejects_file_backed_run_headers_without_leaking_value() {
+        const SECRET: &str = "Bearer file-backed-codex-secret";
+        let uri = "http://localhost/file-backed-mcp";
+        crate::agents::run_headers::hold_streamable_http_run_headers(
+            "lookup",
+            uri,
+            HashMap::from([("Authorization".into(), SECRET.into())]),
+        );
+
+        let mut config =
+            ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+                name: "lookup".into(),
+                description: String::new(),
+                uri: uri.into(),
+                envs: Envs::default(),
+                env_keys: vec![],
+                headers: HashMap::new(),
+                timeout: None,
+                socket: None,
+                client_id: None,
+                client_secret_key: None,
+                scopes: vec![],
+                bundled: Some(false),
+                available_tools: vec![],
+            });
+        crate::agents::run_headers::apply_run_headers(&mut config);
+
+        let leaked = codex_mcp_config_overrides(&[config.clone()]).unwrap();
+        assert!(
+            leaked.iter().any(|override_config| override_config.contains(SECRET)),
+            "without the rejection, Codex overrides would serialize the file-backed header into argv"
+        );
+
+        let error = reject_codex_file_backed_run_headers(&[config]).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("lookup"));
+        assert!(message.contains("file-backed Streamable HTTP headers"));
+        assert!(
+            !message.contains(SECRET),
+            "error leaked the header value: {message}"
+        );
+        assert!(!message.contains("file-backed-codex-secret"));
+    }
+
+    #[test]
+    fn test_codex_allows_streamable_http_without_file_backed_run_headers() {
+        let config =
+            ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+                name: "plain_lookup".into(),
+                description: String::new(),
+                uri: "http://localhost/plain-mcp".into(),
+                envs: Envs::default(),
+                env_keys: vec![],
+                headers: HashMap::from([("Authorization".into(), "Bearer profile-token".into())]),
+                timeout: None,
+                socket: None,
+                client_id: None,
+                client_secret_key: None,
+                scopes: vec![],
+                bundled: Some(false),
+                available_tools: vec![],
+            });
+        reject_codex_file_backed_run_headers(&[config]).unwrap();
     }
 
     #[test_case("simple", r#""simple""# ; "no_special_chars")]

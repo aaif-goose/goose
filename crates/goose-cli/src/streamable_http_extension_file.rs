@@ -52,6 +52,15 @@ pub fn load_streamable_http_extension_file(path: &Path) -> Result<ExtensionConfi
                 path.display()
             );
         }
+        if headers
+            .keys()
+            .any(|existing: &String| existing.eq_ignore_ascii_case(&header))
+        {
+            bail!(
+                "Streamable HTTP extension file '{}' defines header '{header}' more than once",
+                path.display()
+            );
+        }
         if header_file.trim().is_empty() {
             bail!("header file path for '{header}' is empty");
         }
@@ -351,5 +360,36 @@ mod tests {
         );
         let error = load_streamable_http_extension_file(&descriptor).unwrap_err();
         assert!(!error.to_string().contains(SECRET));
+    }
+
+    #[test]
+    fn rejects_duplicate_header_names_that_differ_only_by_case() {
+        let temp = TempDir::new().unwrap();
+        write_mode(&temp.path().join("token-a"), SECRET, 0o600);
+        write_mode(
+            &temp.path().join("token-b"),
+            "Bearer another-secret-token-value",
+            0o600,
+        );
+        let descriptor = write_descriptor(
+            temp.path(),
+            "ext.json",
+            r#"{
+              "url": "http://127.0.0.1:9/mcp",
+              "header_files": {
+                "authorization": "./token-a",
+                "Authorization": "./token-b"
+              }
+            }"#,
+        );
+        let error = load_streamable_http_extension_file(&descriptor).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("authorization") || message.contains("Authorization"),
+            "error should name the duplicated header: {message}"
+        );
+        assert!(message.contains("more than once"));
+        assert!(!message.contains(SECRET));
+        assert!(!message.contains("another-secret-token-value"));
     }
 }

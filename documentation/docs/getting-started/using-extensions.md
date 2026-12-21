@@ -719,6 +719,8 @@ To attach HTTP headers from files for a single run, pass a JSON descriptor inste
 goose session --with-streamable-http-extension-file "./extension file.json"
 ```
 
+The Codex CLI provider cannot use these file-backed headers, because it would place the header values on the process command line. Use a provider that keeps header values out of process arguments.
+
 ### Extensions in Containers
 
 goose can use the `--container` flag to run extensions inside your Docker containers for devcontainer workflows. See [Running Extensions in Docker Containers](/docs/tutorials/goose-in-docker#running-extensions-in-docker-containers) for details.

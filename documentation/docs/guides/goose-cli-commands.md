@@ -217,7 +217,7 @@ Start or resume interactive chat sessions.
 **Extension Options:**
 - **`--with-extension <command>`**: Add stdio extensions. Format: `[name:]ENV1=val1 command args...`. Without the optional `name:`, the extension is named after the command — which is the launcher, not the server, for anything started through one (`npx`, `python -m ...`, `uvx`). That name prefixes every tool the server exposes (`npx__search`), and extensions started by the same launcher would otherwise collide, so goose names colliding ones after their full command line instead. Give an explicit name to control it: `--with-extension "memory:npx -y @modelcontextprotocol/server-memory"` exposes `memory__search`.
 - **`--with-streamable-http-extension <url>`**: Add remote extensions over Streamable HTTP
-- **`--with-streamable-http-extension-file <PATH>`**: Add one Streamable HTTP extension from a JSON descriptor file. Relative `header_files` paths are resolved from the descriptor directory. Header values stay in the current run only.
+- **`--with-streamable-http-extension-file <PATH>`**: Add one Streamable HTTP extension from a JSON descriptor file. Relative `header_files` paths are resolved from the descriptor directory. Header values stay in the current run only. The Codex CLI provider rejects these file-backed headers because it would place the values on the process command line.
 - **`--with-builtin <id>`**: Enable built-in extensions (e.g., 'developer', 'computercontroller')
 
 **Usage:**
