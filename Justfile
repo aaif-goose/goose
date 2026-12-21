@@ -129,7 +129,7 @@ debug-ui-main-process:
 package-ui:
     @just release-binary
     @echo "Packaging desktop app..."
-    cd ui/desktop && pnpm install && pnpm run package
+    cd ui/desktop && pnpm install && pnpm run install:patbeam-mcp && pnpm run package
     @echo "Signing with entitlements..."
     codesign --force --deep --sign - --entitlements ui/desktop/entitlements.plist ui/desktop/out/Goose-darwin-arm64/Goose.app
     @echo "Done! Launch with: open ui/desktop/out/Goose-darwin-arm64/Goose.app"

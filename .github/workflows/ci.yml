@@ -66,6 +66,34 @@ jobs:
           node ui/scripts/npm-versions.mjs check-packed-wrapper \
             "$wrapper_pack_dir/package/package.json"
 
+  patbeam-packages:
+    name: Test PatBeam Packages
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || github.event_name != 'pull_request'
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Install dependencies
+        run: |
+          source bin/activate-hermit
+          pnpm --dir packages/patbeam-craft install --frozen-lockfile
+          pnpm --dir packages/patbeam-craft run build
+          npm --prefix packages/patbeam-mcp ci
+
+      - name: Test patbeam-craft
+        run: source bin/activate-hermit && pnpm --dir packages/patbeam-craft test
+
+      - name: Check and test patbeam-mcp
+        run: |
+          source bin/activate-hermit
+          npm --prefix packages/patbeam-mcp run typecheck
+          npm --prefix packages/patbeam-mcp test
+
+      - name: Test the bundled server
+        run: source bin/activate-hermit && npm --prefix packages/patbeam-mcp run test:bundle
+
   rust-format:
     name: Check Rust Code Format
     runs-on: ubuntu-latest

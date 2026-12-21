@@ -15,11 +15,13 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "bundle": "node scripts/bundle.mjs",
     "test": "vitest run",
+    "test:bundle": "node --test scripts/bundle.smoke.mjs",
     "start": "node dist/bin.js"
   },
   "dependencies": {
-    "@flowleap/connectors": "file:../../../firm-os/flowleap-connectors",
+    "@flowleap/connectors": "https://codeload.github.com/flowleap-ai/flowleap-connectors/tar.gz/bdd4ffa482252da1de9318ae00798f82f725ff85",
     "@modelcontextprotocol/sdk": "^1.27.1",
     "@patbeam/craft": "file:../patbeam-craft",
     "docx": "^9.5.1",
@@ -30,6 +32,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.19.1",
+    "esbuild": "0.25.12",
     "typescript": "^5.9.3",
     "vitest": "^4.0.16"
   }

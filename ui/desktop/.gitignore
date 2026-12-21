@@ -3,6 +3,7 @@ node_modules
 out
 src/bin/goosed
 src/bin/goose-npm/
+/src/bin/patbeam-mcp-dist*/
 /src/bin/*.exe
 /src/bin/*.cmd
 /src/platform/windows/bin/*.dll

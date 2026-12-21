@@ -26,7 +26,8 @@ Rather than bloating `system.md` (which causes merge conflicts with upstream Goo
 
 ## Zero-Login Patent Data
 
-- **Default (Slice 2 — in progress)**: local `patbeam-mcp` (`packages/patbeam-mcp/`, `stdio`, enabled by default) running directly on the user's machine over MIT `@flowleap/connectors` — keyless OpenAlex/arXiv/law on minute 1, plus direct-to-office EPO OPS & USPTO ODP with the user's own free office keys stored in the OS keyring.
+- **Default**: local `patbeam-mcp` (`packages/patbeam-mcp/`, `stdio`, enabled by default) running directly on the user's machine over MIT `@flowleap/connectors` — keyless OpenAlex/arXiv/law on minute 1, plus direct-to-office EPO OPS & USPTO ODP with the user's own free office keys stored in the OS keyring.
+- **In the packaged app** (macOS, Linux): `packages/patbeam-mcp/scripts/bundle.mjs` puts one bundled server file and a pinned Node.js into `Resources/bin/patbeam-mcp-dist/`, so the server starts offline on a computer with no Node.js. The Windows app has no launcher for it yet.
 - **Optional opt-in MCP servers**: users who want PATSTAT analytics or firm docketing can manually add a FlowLeap Data or PatLeap Firm MCP URL in Settings → Extensions; nothing FlowLeap-hosted is shipped or enabled by default.
 
 ## Patent Method Skills
@@ -51,6 +52,7 @@ Fork changes stay isolated to a minimal surface:
 - `ui/desktop/src/components/McpApps/McpAppRenderer.tsx` (`handleOpenLink` classifies links via `classifyAppLink`, dispatching bubbling `PATBEAM_VIEW_OPEN_LINK_EVENT` for `patbeam://open?...` and blocking unsafe schemes while preserving `openExternal` for `http(s)://`)
 - `ui/desktop/src/components/GooseMessage.tsx`, `ui/desktop/src/components/MessageList.tsx`, & `ui/desktop/src/components/ToolCallWithResponse.tsx` (optional `onOpenSourceChip` prop for clickable `patbeam://open?...` source chips and optional `onOpenView` prop for "Open in tab" on inline MCP App / Goose App cards)
 - `ui/desktop/src/main.ts` & `ui/desktop/src/preload.ts` (additive PatBeam matter/job/history IPC registration, main-window `webviewTag: true`, and `registerWebviewSecurityGuards()` in `appMain()`)
+- `ui/desktop/forge.config.ts` (`prePackage` hook), `ui/desktop/package.json` (`install:patbeam-mcp`) & `.github/workflows/ci.yml` (`patbeam-packages` job): build and test the self-contained patent server that ships in the app
 - `ui/desktop/index.html` & `ui/desktop/src/utils/csp.ts` (`patbeam-file:` in `connect-src`/`img-src` and `'wasm-unsafe-eval'` in `script-src` for pdf.js JBIG2 WASM decoding)
 - `ui/desktop/src/workbench/`, `ui/desktop/src/matter/`, `ui/desktop/src/history/`, `packages/patbeam-craft/`, `packages/patbeam-mcp/` (PatBeam-owned modules)
 - `.agents/skills/`, `docs/adr/`, `PATBEAM.md`
