@@ -824,10 +824,13 @@ impl StateMachineServices {
         })
     }
 
+    /// Answers the tool confirmation request with this tool call ID and approval ID. An answer to
+    /// an earlier request that had the same tool call ID is refused.
     pub async fn submit_tool_confirmation(
         &self,
         session_id: &str,
         request_id: &str,
+        approval_id: Option<&str>,
         permission: Permission,
     ) -> Result<()> {
         self.session_manager.get_session(session_id, false).await?;
@@ -845,7 +848,13 @@ impl StateMachineServices {
             permission.clone()
         };
 
-        if let Some(answer) = state.answer(request_id) {
+        if !state.contains_request(request_id, approval_id) {
+            return Err(anyhow!(
+                "unknown or stale tool confirmation request {request_id} for session {session_id}"
+            ));
+        }
+
+        if let Some(answer) = state.answer(request_id, approval_id) {
             return match answer {
                 ConfirmationAnswer::LiveHandled => {
                     Err(anyhow!("tool confirmation request was already answered"))
@@ -869,30 +878,21 @@ impl StateMachineServices {
             .try_route_tool_confirmation_to_provider(session_id, request_id, &confirmation)
             .await
         {
-            if state.contains_request(request_id) {
-                state.record_answer(request_id, ConfirmationAnswer::LiveHandled)?;
-            }
-            return Ok(());
+            return state.record_answer(request_id, approval_id, ConfirmationAnswer::LiveHandled);
         }
 
-        if state.contains_request(request_id) {
-            persist_tool_confirmation_decision(
-                self.session_manager.as_ref(),
-                session_id,
-                request_id,
-                &state_machine_permission,
-            )
-            .await?;
-            state.record_answer(
-                request_id,
-                ConfirmationAnswer::StateMachine(state_machine_permission),
-            )?;
-            return Ok(());
-        }
-
-        Err(anyhow!(
-            "unknown or stale tool confirmation request {request_id} for session {session_id}"
-        ))
+        persist_tool_confirmation_decision(
+            self.session_manager.as_ref(),
+            session_id,
+            request_id,
+            &state_machine_permission,
+        )
+        .await?;
+        state.record_answer(
+            request_id,
+            approval_id,
+            ConfirmationAnswer::StateMachine(state_machine_permission),
+        )
     }
 
     async fn try_route_tool_confirmation_to_provider(
@@ -1100,7 +1100,7 @@ impl StateMachineServices {
             (turn_guard, evicted)
         };
         self.evict(evicted).await;
-        turn_guard.state().start_new_turn();
+        turn_guard.state().start_new_turn().await;
 
         if let Some(schedule_id) = session_config.schedule_id.clone() {
             session_manager
@@ -1149,7 +1149,7 @@ impl StateMachineServices {
             .confirmations
             .session(&session_config.id)
             .try_start_turn()?;
-        turn_guard.state().start_new_turn();
+        turn_guard.state().start_new_turn().await;
         self.emit_hooks_for_saved_prompt(&session_config.id).await?;
         Ok(self.turn(session_config, cancel, turn_guard, true))
     }
@@ -1181,7 +1181,9 @@ impl StateMachineServices {
             .session(&session_config.id)
             .try_start_turn()?;
         for request in pending_confirmations {
-            turn_guard.state().register_request(request.id);
+            turn_guard
+                .state()
+                .register_request(request.id, request.approval_id);
         }
         Ok(Some(self.turn(
             session_config,
@@ -1191,7 +1193,7 @@ impl StateMachineServices {
         )))
     }
 
-    fn tool_confirmation_request_ids(&self, event: &AgentEvent) -> Vec<String> {
+    fn tool_confirmation_request_ids(&self, event: &AgentEvent) -> Vec<(String, Option<String>)> {
         let AgentEvent::Message(message) = event else {
             return Vec::new();
         };
@@ -1203,11 +1205,14 @@ impl StateMachineServices {
                 let MessageContent::ActionRequired(action) = content else {
                     return None;
                 };
-                let ActionRequiredData::ToolConfirmation { id, .. } = &action.data else {
+                let ActionRequiredData::ToolConfirmation {
+                    id, approval_id, ..
+                } = &action.data
+                else {
                     return None;
                 };
                 let forwarded = self.session_manager.action_required().is_forwarded(id);
-                (!forwarded).then(|| id.clone())
+                (!forwarded).then(|| (id.clone(), approval_id.clone()))
             })
             .collect()
     }
@@ -1240,8 +1245,10 @@ impl StateMachineServices {
                     let mut has_confirmations = false;
                     while let Some(event) = stream.next().await {
                         let event = event?;
-                        for request_id in services.tool_confirmation_request_ids(&event) {
-                            turn_guard.state().register_request(request_id);
+                        for (request_id, approval_id) in
+                            services.tool_confirmation_request_ids(&event)
+                        {
+                            turn_guard.state().register_request(request_id, approval_id);
                             has_confirmations = true;
                         }
                         yield event;
@@ -2172,12 +2179,15 @@ mod tests {
 
     struct ActionRequiredProvider {
         handled: tokio::sync::Mutex<Vec<(String, PermissionConfirmation)>>,
+        // Held by a test to keep an answer from being applied.
+        gate: tokio::sync::Mutex<()>,
     }
 
     impl ActionRequiredProvider {
         fn new() -> Self {
             Self {
                 handled: tokio::sync::Mutex::new(Vec::new()),
+                gate: tokio::sync::Mutex::new(()),
             }
         }
     }
@@ -2214,6 +2224,7 @@ mod tests {
                 .lock()
                 .await
                 .push((request_id.to_string(), confirmation.clone()));
+            let _gate = self.gate.lock().await;
             request_id == "known"
         }
     }
@@ -2232,9 +2243,28 @@ mod tests {
             .unwrap();
 
         services
+            .runtime
+            .confirmations
+            .session(&session.id)
+            .register_request("known".to_string(), Some("approval".to_string()));
+        for stale in [None, Some("earlier")] {
+            assert!(services
+                .submit_tool_confirmation(
+                    &session.id,
+                    "known",
+                    stale,
+                    crate::permission::Permission::AllowOnce,
+                )
+                .await
+                .is_err());
+        }
+        assert!(provider.handled.lock().await.is_empty());
+
+        services
             .submit_tool_confirmation(
                 &session.id,
                 "known",
+                Some("approval"),
                 crate::permission::Permission::AllowOnce,
             )
             .await
@@ -2245,12 +2275,54 @@ mod tests {
             .submit_tool_confirmation(
                 &session.id,
                 "unknown",
+                None,
                 crate::permission::Permission::DenyOnce,
             )
             .await
             .unwrap_err();
         assert!(error.to_string().contains("unknown or stale"));
-        assert_eq!(provider.handled.lock().await.len(), 2);
+        assert_eq!(provider.handled.lock().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_new_turn_waits_for_the_answer_being_applied() {
+        let (services, session, _data_dir) = tracing_test_agent_and_session().await;
+        let provider = Arc::new(ActionRequiredProvider::new());
+        services
+            .update_provider(
+                provider.clone(),
+                oi_kit_providers::model::ModelConfig::new("test-model"),
+                &session.id,
+            )
+            .await
+            .unwrap();
+        let state = services.runtime.confirmations.session(&session.id);
+        state.register_request("known".to_string(), Some("first".to_string()));
+
+        let gate = provider.gate.lock().await;
+        let mut answer = Box::pin(services.submit_tool_confirmation(
+            &session.id,
+            "known",
+            Some("first"),
+            crate::permission::Permission::AllowOnce,
+        ));
+        tokio::select! {
+            biased;
+            _ = &mut answer => panic!("the provider is still holding the answer"),
+            _ = async {
+                while provider.handled.lock().await.is_empty() {
+                    tokio::task::yield_now().await;
+                }
+            } => {}
+        }
+
+        let mut next_turn = Box::pin(state.start_new_turn());
+        assert!(futures::poll!(&mut next_turn).is_pending());
+
+        drop(gate);
+        answer.await.unwrap();
+        next_turn.await;
+        assert!(!state.contains_request("known", Some("first")));
     }
 
     enum EffortOutcome {

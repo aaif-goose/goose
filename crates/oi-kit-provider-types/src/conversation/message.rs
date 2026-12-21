@@ -186,6 +186,8 @@ pub struct ToolResponse {
 #[serde(rename_all = "camelCase")]
 pub struct ToolConfirmationRequest {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_id: Option<String>,
     pub tool_name: String,
     pub arguments: JsonObject,
     pub prompt: Option<String>,
@@ -196,7 +198,12 @@ pub struct ToolConfirmationRequest {
 pub enum ActionRequiredData {
     #[serde(rename_all = "camelCase")]
     ToolConfirmation {
+        /// The provider's tool call ID, which a provider can use again.
         id: String,
+        /// Generated for this request alone. An answer must carry it. Requests saved before it
+        /// existed have none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approval_id: Option<String>,
         tool_name: String,
         arguments: JsonObject,
         prompt: Option<String>,
@@ -573,6 +580,7 @@ impl MessageContentBlock {
         MessageContentBlock::ActionRequired(ActionRequired {
             data: ActionRequiredData::ToolConfirmation {
                 id: id.into(),
+                approval_id: Some(uuid::Uuid::new_v4().to_string()),
                 tool_name,
                 arguments,
                 prompt,
@@ -1968,6 +1976,28 @@ mod tests {
         };
         assert_eq!(thinking.thinking, "step by step");
         assert!(thinking.signature.is_empty());
+    }
+
+    #[test]
+    fn test_saved_confirmation_without_an_approval_id_still_loads() {
+        let saved = serde_json::json!({
+            "actionType": "toolConfirmation",
+            "id": "call",
+            "toolName": "shell",
+            "arguments": {},
+            "prompt": null
+        });
+
+        let data: ActionRequiredData = serde_json::from_value(saved.clone()).unwrap();
+
+        assert!(matches!(
+            &data,
+            ActionRequiredData::ToolConfirmation {
+                approval_id: None,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_value(&data).unwrap(), saved);
     }
 
     #[test]

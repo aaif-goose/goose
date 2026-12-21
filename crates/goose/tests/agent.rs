@@ -573,11 +573,12 @@ mod tests {
                         if let Some(MessageContent::ActionRequired(action)) =
                             response.content.first()
                         {
-                            if let goose::conversation::message::ActionRequiredData::ToolConfirmation { id, .. } = &action.data {
+                            if let goose::conversation::message::ActionRequiredData::ToolConfirmation { id, approval_id, .. } = &action.data {
                                 services
                                     .submit_tool_confirmation(
                                         &session_id,
                                         id,
+                                        approval_id.as_deref(),
                                         goose::permission::Permission::AllowOnce,
                                     )
                                     .await?;

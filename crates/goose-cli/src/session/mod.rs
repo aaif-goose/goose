@@ -1465,6 +1465,7 @@ impl CliSession {
                                     .submit_tool_confirmation(
                                         &self.session_id,
                                         &confirmation_request.id,
+                                        confirmation_request.approval_id.as_deref(),
                                         selected_permission,
                                     )
                                     .await?;
@@ -2352,6 +2353,7 @@ fn find_tool_confirmation(message: &Message) -> Option<ToolConfirmationRequest> 
         if let MessageContent::ActionRequired(action) = content {
             if let ActionRequiredData::ToolConfirmation {
                 id,
+                approval_id,
                 tool_name,
                 arguments,
                 prompt,
@@ -2359,6 +2361,7 @@ fn find_tool_confirmation(message: &Message) -> Option<ToolConfirmationRequest> 
             {
                 return Some(ToolConfirmationRequest {
                     id: id.clone(),
+                    approval_id: approval_id.clone(),
                     tool_name: tool_name.clone(),
                     arguments: arguments.clone(),
                     prompt: prompt.clone(),

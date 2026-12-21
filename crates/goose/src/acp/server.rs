@@ -801,6 +801,7 @@ struct SessionTarget {
 
 struct PendingToolPermission {
     request_id: String,
+    approval_id: Option<String>,
     tool_name: String,
     arguments: serde_json::Map<String, serde_json::Value>,
     prompt: Option<String>,
@@ -1397,6 +1398,7 @@ impl AcpConnection {
             MessageContent::ActionRequired(action_required) => match &action_required.data {
                 ActionRequiredData::ToolConfirmation {
                     id,
+                    approval_id,
                     tool_name,
                     arguments,
                     prompt,
@@ -1406,6 +1408,7 @@ impl AcpConnection {
                         session_id,
                         PendingToolPermission {
                             request_id: id.clone(),
+                            approval_id: approval_id.clone(),
                             tool_name: tool_name.clone(),
                             arguments: arguments.clone(),
                             prompt: prompt.clone(),
@@ -1588,6 +1591,8 @@ impl AcpConnection {
         let permission_request =
             RequestPermissionRequest::new(session_id, tool_call_update, options);
         let request_id = request.request_id;
+        // Kept here and not sent: the client's response already comes back to this request.
+        let approval_id = request.approval_id;
         let services = Arc::clone(&self.services);
 
         cx.send_request(permission_request)
@@ -1601,7 +1606,12 @@ impl AcpConnection {
                 };
 
                 if let Err(error) = services
-                    .submit_tool_confirmation(&target.session_id, &request_id, permission)
+                    .submit_tool_confirmation(
+                        &target.session_id,
+                        &request_id,
+                        approval_id.as_deref(),
+                        permission,
+                    )
                     .await
                 {
                     error!(

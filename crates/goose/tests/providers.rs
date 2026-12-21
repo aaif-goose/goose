@@ -583,10 +583,20 @@ impl ProviderFixture {
             if let AgentEvent::Message(ref msg) = event {
                 for content in &msg.content {
                     if let MessageContent::ActionRequired(ar) = content {
-                        if let ActionRequiredData::ToolConfirmation { ref id, .. } = ar.data {
+                        if let ActionRequiredData::ToolConfirmation {
+                            ref id,
+                            ref approval_id,
+                            ..
+                        } = ar.data
+                        {
                             saw_action_required = true;
                             self.services
-                                .submit_tool_confirmation(&self.session_id, id, permission.clone())
+                                .submit_tool_confirmation(
+                                    &self.session_id,
+                                    id,
+                                    approval_id.as_deref(),
+                                    permission.clone(),
+                                )
                                 .await?;
                         }
                     }
