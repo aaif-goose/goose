@@ -49,9 +49,11 @@ import { AgentPanel, type ActiveWorkbenchSession } from './agent/AgentPanel';
 import {
   DEFAULT_SPLIT,
   PaneContainer,
+  PlaceLink,
   type CustomTabContext,
   type PaneFileAccess,
   type PaneTab,
+  type PlaceLinkTarget,
   activePaneOf,
   activeTabOf,
   initialPanesState,
@@ -59,7 +61,9 @@ import {
   paneReducer,
   restoreArrangement,
   serializeArrangement,
+  showQuoteInPaneTab,
   tabForFile,
+  usePlaceLinkDocuments,
 } from './panes';
 import { deskClass, iconButtonClass, pillButtonClass } from './panes/paneStyles';
 import { HistoryCompareView, HistoryPanel, type HistoryCompareKind } from './history';
@@ -619,6 +623,35 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           : undefined,
     };
   }, [workbench.folderPath, workbench.fileBaseUrl]);
+
+  // The place link: the two arrows on the divider between two panes.
+  const placeLink = usePlaceLinkDocuments({
+    state: panesState,
+    files: paneFileAccess,
+    revisions: workbench.fileRevisions,
+  });
+
+  const handleShowLinkedPlace = useCallback((tabId: string, link: PlaceLinkTarget) => {
+    // Only a PDF has pages: its annotation layer shows the place. A sheet shows its paragraph.
+    if (link.page === undefined) {
+      showQuoteInPaneTab(tabId, link.quote);
+      return;
+    }
+    const requestId = ++flashSeqRef.current;
+    setPdfFlash({
+      document: link.path,
+      tabId,
+      request: link.annotationId
+        ? { requestId, annotationId: link.annotationId }
+        : {
+            requestId,
+            page: link.page,
+            ...(link.quote ? { quote: link.quote } : {}),
+            ...(link.prefix ? { prefix: link.prefix } : {}),
+            ...(link.suffix ? { suffix: link.suffix } : {}),
+          },
+    });
+  }, []);
 
   const openMatterFile = useCallback(
     (filePath: string, options?: { beside?: boolean; page?: number }) => {
@@ -1894,6 +1927,18 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                         renderCustomTab={renderCustomTab}
                         renderPdfPageOverlay={renderPdfPageOverlay}
                         onPdfPageTextReady={handlePdfPageTextReady}
+                        onPdfDocumentReady={placeLink.onPdfDocumentReady}
+                        dividerSlot={
+                          panesState.panes.length === 2 ? (
+                            <PlaceLink
+                              left={placeLink.left}
+                              right={placeLink.right}
+                              annotations={annotations}
+                              dispatch={dispatchPanes}
+                              onShowPlace={handleShowLinkedPlace}
+                            />
+                          ) : undefined
+                        }
                         renderPdfToolbarEnd={renderPdfToolbarEnd}
                         renderTabStripTrailing={renderTabStripTrailing}
                         onOpenFilesMenu={handleOpenFilesMenu}

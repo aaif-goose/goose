@@ -78,6 +78,27 @@ export type {
   HistoryTrackDecision,
 } from './history/ignore.js';
 
+export { parseClaims } from './claims/parseClaims.js';
+
+export type {
+  ClaimLanguage,
+  ClaimDependencyStatus,
+  ParsedClaim,
+} from './claims/parseClaims.js';
+
+export {
+  parsePatentCitations,
+  extractReferenceNumerals,
+} from './citations/parseCitations.js';
+
+export type {
+  PatentCitation,
+  ReferenceNumeralOccurrence,
+  ReferenceNumeralEntry,
+  ReferenceNumeralWarning,
+  ReferenceNumeralExtractionResult,
+} from './citations/parseCitations.js';
+
 export { DocxFormatError } from './ooxml/errors.js';
 
 export { readZip, writeZip, readZipEntry, zipEntryData } from './ooxml/zip.js';

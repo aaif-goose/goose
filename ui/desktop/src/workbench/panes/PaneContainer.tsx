@@ -16,6 +16,7 @@ import type { DocxRedline, DocxReviewOutcome } from '../../matter/types';
 import { DocxPane, type DocxHtml } from '../docx/DocxPane';
 import { ReviewPane } from '../docx/ReviewPane';
 import { PdfPane } from '../pdf/PdfPane';
+import type { PDFDocumentProxy } from '../pdf/pdfDocument';
 import type { PdfPageOverlayContext } from '../pdf/PdfPage';
 import { ImagePane } from './kinds/ImagePane';
 import { MarkdownPane } from './kinds/MarkdownPane';
@@ -87,11 +88,13 @@ export interface PaneContainerProps {
   renderPdfPageOverlay?: (tab: PaneTab, page: PdfPageOverlayContext) => ReactNode;
   /** Called when a PDF page's selectable text layer is ready (M1-T3). Keep its identity stable. */
   onPdfPageTextReady?: (tab: PaneTab, pageNumber: number, textLayer: HTMLElement) => void;
+  /** Called when a PDF tab opened its file, and again after the file changed (the place link). */
+  onPdfDocumentReady?: (tab: PaneTab, pdfDoc: PDFDocumentProxy) => void;
   /** Optional controls at the end of a PDF pane toolbar (e.g. Box mode & Annotations toggle). */
   renderPdfToolbarEnd?: (tab: PaneTab) => ReactNode;
   /** Optional controls at the right of a pane's tabs, for its tab in front (e.g. "History"). */
   renderTabStripTrailing?: (activeTab: PaneTab) => ReactNode;
-  /** Content on the divider between two panes: the place-link arrows (Milestone 2). */
+  /** Content on the divider between two panes: the place-link arrows (`PlaceLink`). */
   dividerSlot?: ReactNode;
   /** The "+" of a tab strip, and the button of the empty state: opens the Files menu (⌘P). */
   onOpenFilesMenu?: () => void;
@@ -127,6 +130,7 @@ interface TabBodyProps {
   dispatch: Dispatch<PaneAction>;
   renderPdfPageOverlay?: (tab: PaneTab, page: PdfPageOverlayContext) => ReactNode;
   onPdfPageTextReady?: (tab: PaneTab, pageNumber: number, textLayer: HTMLElement) => void;
+  onPdfDocumentReady?: (tab: PaneTab, pdfDoc: PDFDocumentProxy) => void;
   renderPdfToolbarEnd?: (tab: PaneTab) => ReactNode;
 }
 
@@ -141,6 +145,7 @@ function PdfTabBody({
   dispatch,
   renderPdfPageOverlay,
   onPdfPageTextReady,
+  onPdfDocumentReady,
   renderPdfToolbarEnd,
 }: TabBodyProps & { path: string }) {
   const tabRef = useRef(tab);
@@ -202,6 +207,14 @@ function PdfTabBody({
     [onPdfPageTextReady]
   );
 
+  const handleDocumentReady = useMemo(
+    () =>
+      onPdfDocumentReady
+        ? (pdfDoc: PDFDocumentProxy) => onPdfDocumentReady(tabRef.current, pdfDoc)
+        : undefined,
+    [onPdfDocumentReady]
+  );
+
   if (!fileUrl && !loadBytes) return <CannotShow text="This PDF cannot show here." />;
 
   return (
@@ -217,6 +230,7 @@ function PdfTabBody({
       onOpenFiguresBeside={handleFigures}
       renderPageOverlay={renderPageOverlay}
       onPageTextReady={handlePageTextReady}
+      onDocumentReady={handleDocumentReady}
       toolbarEnd={renderPdfToolbarEnd?.(tab)}
     />
   );
@@ -333,6 +347,7 @@ interface PaneViewProps {
   renderCustomTab: PaneContainerProps['renderCustomTab'];
   renderPdfPageOverlay: PaneContainerProps['renderPdfPageOverlay'];
   onPdfPageTextReady: PaneContainerProps['onPdfPageTextReady'];
+  onPdfDocumentReady: PaneContainerProps['onPdfDocumentReady'];
   renderPdfToolbarEnd: PaneContainerProps['renderPdfToolbarEnd'];
   renderTabStripTrailing: PaneContainerProps['renderTabStripTrailing'];
   onOpenFilesMenu: (() => void) | undefined;
@@ -354,6 +369,7 @@ const PaneView = memo(function PaneView({
   renderCustomTab,
   renderPdfPageOverlay,
   onPdfPageTextReady,
+  onPdfDocumentReady,
   renderPdfToolbarEnd,
   renderTabStripTrailing,
   onOpenFilesMenu,
@@ -438,6 +454,7 @@ const PaneView = memo(function PaneView({
               key={tab.id}
               role="tabpanel"
               aria-label={tab.title}
+              data-pane-tab={tab.id}
               inert={!inFront}
               className={cn('absolute inset-0 min-w-0', !inFront && 'invisible')}
             >
@@ -452,6 +469,7 @@ const PaneView = memo(function PaneView({
                   dispatch={dispatch}
                   renderPdfPageOverlay={renderPdfPageOverlay}
                   onPdfPageTextReady={onPdfPageTextReady}
+                  onPdfDocumentReady={onPdfDocumentReady}
                   renderPdfToolbarEnd={renderPdfToolbarEnd}
                 />
               ) : (
@@ -479,6 +497,7 @@ export function PaneContainer({
   renderCustomTab,
   renderPdfPageOverlay,
   onPdfPageTextReady,
+  onPdfDocumentReady,
   renderPdfToolbarEnd,
   renderTabStripTrailing,
   dividerSlot,
@@ -600,6 +619,7 @@ export function PaneContainer({
             renderCustomTab={renderCustomTab}
             renderPdfPageOverlay={renderPdfPageOverlay}
             onPdfPageTextReady={onPdfPageTextReady}
+            onPdfDocumentReady={onPdfDocumentReady}
             renderPdfToolbarEnd={renderPdfToolbarEnd}
             renderTabStripTrailing={renderTabStripTrailing}
             onOpenFilesMenu={onOpenFilesMenu}
