@@ -232,6 +232,14 @@ describe('agentViewExtractor', () => {
       cachedHtml: '<html><body>Chart</body></html>',
       title: 'Claim Matrix',
       description: 'Feature comparison across D1-D3',
+      gooseApp: {
+        uri: 'ui://apps/claim-matrix',
+        name: 'claim-matrix',
+        description: 'Feature comparison across D1-D3',
+        mimeType: 'text/html;profile=mcp-app',
+        text: '<html><body>Chart</body></html>',
+        mcpServers: ['apps'],
+      },
     });
   });
 });

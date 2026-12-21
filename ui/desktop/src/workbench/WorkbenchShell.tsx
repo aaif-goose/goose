@@ -19,10 +19,8 @@ import {
   Files,
   FolderOpen,
   History,
-  MessageSquare,
   PanelLeft,
   PanelRight,
-  SquareDashed,
 } from 'lucide-react';
 import { shouldTrackInHistory, type WorkbenchLayout } from '@patbeam/craft';
 import type { HistoryVersion } from '../history/historyTypes';
@@ -50,7 +48,10 @@ import {
 import { AgentPanel, type ActiveWorkbenchSession } from './agent/AgentPanel';
 import {
   DEFAULT_SPLIT,
+  PANEL_BOUNDS,
+  PANEL_WIDTH_VARIABLES,
   PaneContainer,
+  PanelResizeHandle,
   PlaceLink,
   type CustomTabContext,
   type PaneFileAccess,
@@ -58,14 +59,17 @@ import {
   type PlaceLinkTarget,
   activePaneOf,
   activeTabOf,
-  initialPanesState,
+  initialWorkbenchPanesState,
   paneActions,
-  paneReducer,
   restoreArrangement,
   serializeArrangement,
   showQuoteInPaneTab,
   tabForFile,
+  usePanelWidths,
   usePlaceLinkDocuments,
+  useWorkbenchZoom,
+  workbenchPanesReducer,
+  zoomActions,
 } from './panes';
 import { deskClass, iconButtonClass, pillButtonClass } from './panes/paneStyles';
 import { HistoryCompareView, HistoryPanel, type HistoryCompareKind } from './history';
@@ -80,6 +84,7 @@ import {
 } from './filing';
 import { SignButton, isPatLeapSigningAvailable } from './signing';
 import type { PdfPageOverlayContext } from './pdf/PdfPage';
+import { PdfAnnotationTools } from './pdf/PdfAnnotationTools';
 import {
   AnnotationDrawer,
   type AnnotationDraft,
@@ -141,6 +146,13 @@ function historyCompareKindOf(tab: PaneTab): HistoryCompareKind | null {
   if (tab.kind === 'docx') return 'docx';
   return null;
 }
+
+/**
+ * A drawer beside the documents (History, Annotations, Filing pair). Below `lg` it lies over the
+ * documents; from `lg` it takes its own column, at most half of the documents area.
+ */
+const drawerClass =
+  'absolute inset-y-0 right-0 z-30 flex w-[var(--workbench-drawer-width,300px)] max-w-[88%] flex-none border-l border-border-secondary bg-background-primary shadow-lg lg:static lg:z-auto lg:max-w-[max(260px,50%)] lg:shadow-none';
 
 const LAYOUT_OPTIONS: Array<{ id: WorkbenchLayout; label: string; hideOnNarrow?: boolean }> = [
   { id: 'agent', label: 'Agent' },
@@ -379,7 +391,29 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   ]);
 
   const { arrangement, updateArrangement } = workbench;
-  const [panesState, dispatchPanes] = useReducer(paneReducer, initialPanesState);
+  const [{ panes: panesState, zoom: zoomState }, dispatchPanes] = useReducer(
+    workbenchPanesReducer,
+    initialWorkbenchPanesState
+  );
+  const isControlView = controlSection !== null;
+  const isAgentVisible = !arrangement.agentHidden && arrangement.layout !== 'documents';
+  const showDocumentsArea =
+    arrangement.layout === 'both' || arrangement.layout === 'documents' || arrangement.agentHidden;
+  const isSidePanel = arrangement.layout === 'both' && !arrangement.agentHidden;
+
+  // The zoom (⌘ ⇧ Enter) hides the other surfaces with CSS. It never changes what is mounted, and
+  // it is not part of the saved arrangement.
+  const zoom = useWorkbenchZoom({
+    zoom: zoomState,
+    panes: panesState,
+    dispatch: dispatchPanes,
+    agentShown: isAgentVisible,
+    documentsShown: showDocumentsArea,
+    shortcutEnabled: !isControlView,
+  });
+  const isDocumentZoomed = zoom.zoomedPaneIndex !== null;
+  // A zoomed document pane covers an Agent panel that the layout shows.
+  const zoomCoversAgent = isDocumentZoomed && isAgentVisible;
   const [filesMenuOpen, setFilesMenuOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null);
@@ -399,6 +433,17 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const [keptViewNames, setKeptViewNames] = useState<ReadonlySet<string>>(() => new Set());
 
   const shellRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const documentsAreaRef = useRef<HTMLDivElement>(null);
+  const [panelWidths, setPanelWidth] = usePanelWidths();
+  const panelWidthStyle = useMemo(
+    () =>
+      ({
+        [PANEL_WIDTH_VARIABLES.agent]: `${panelWidths.agent}px`,
+        [PANEL_WIDTH_VARIABLES.drawer]: `${panelWidths.drawer}px`,
+      }) as React.CSSProperties,
+    [panelWidths]
+  );
   const flashSeqRef = useRef(0);
   const composerAttachmentSeqRef = useRef(0);
   const pdfOverlayApisRef = useRef(new Map<string, PdfAnnotationOverlayApi>());
@@ -720,8 +765,6 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     [workbench.folderPath, workbench.matterFiles, updateArrangement]
   );
 
-  const isControlView = controlSection !== null;
-
   const toggleFilesMenu = useCallback(() => {
     if (!workbench.matter || !workbench.activeJob || isControlView) {
       return;
@@ -769,6 +812,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   );
 
   const revealAgentPanel = useCallback(() => {
+    dispatchPanes(zoomActions.clear());
     const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth < 768;
     updateArrangement((prev) => {
       if (isNarrowViewport) {
@@ -1075,6 +1119,35 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     });
   }, []);
 
+  const handlePopOutView = useCallback(
+    async (uri: string, fallback: { name: string; extensionName: string; cachedHtml?: string; sessionId?: string | null }) => {
+      if (typeof window.electron?.launchApp !== 'function') return;
+      const existing = viewMetaByUri[uri]?.gooseApp ?? availableViewsByUri.get(uri)?.gooseApp;
+      if (existing) {
+        await window.electron.launchApp(existing);
+        return;
+      }
+      try {
+        const apps = await listMcpApps(fallback.sessionId ?? undefined);
+        const found = apps.find((candidate) => candidate.uri === uri);
+        if (found) {
+          await window.electron.launchApp(found);
+          return;
+        }
+      } catch {
+        // Fall through to descriptor fallback below.
+      }
+      await window.electron.launchApp({
+        uri,
+        name: fallback.name,
+        mimeType: 'text/html;profile=mcp-app',
+        text: fallback.cachedHtml ?? null,
+        mcpServers: [fallback.extensionName],
+      });
+    },
+    [viewMetaByUri, availableViewsByUri]
+  );
+
   const renderCustomTab = useCallback(
     (tab: PaneTab, context: CustomTabContext) => {
       if (tab.kind === 'web') {
@@ -1123,6 +1196,17 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               ? () => handleKeepView(appName)
               : undefined
           }
+          onPopOut={
+            appName && typeof window.electron?.launchApp === 'function'
+              ? () =>
+                  handlePopOutView(tab.url!, {
+                    name: appName,
+                    extensionName,
+                    cachedHtml: meta?.cachedHtml,
+                    sessionId,
+                  })
+              : undefined
+          }
           onOpenPassage={(target) =>
             handleOpenPassageTarget(target, { beside: true, fromPaneIndex: context.paneIndex })
           }
@@ -1137,6 +1221,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       keptViewNames,
       workbench.folderPath,
       handleKeepView,
+      handlePopOutView,
       handleOpenPassageTarget,
       handleViewAskAgent,
     ]
@@ -1180,51 +1265,20 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       const openCount = openAnnotationCountByDoc[tab.path] ?? 0;
       const isDrawerTarget = drawerOpen && activePdfTab?.id === tab.id;
       return (
-        <>
-          <button
-            type="button"
-            className={cn(
-              pillButtonClass,
-              'h-6 px-2',
-              boxMode && 'bg-background-tertiary text-text-primary'
-            )}
-            aria-pressed={boxMode}
-            onClick={() => setBoxMode((prev) => !prev)}
-            title="Draw a figure box on the page (or hold Shift and drag)"
-            data-testid="pdf-box-mode-button"
-          >
-            <SquareDashed className="size-3.5 text-text-tertiary" aria-hidden="true" />
-            <span className="@max-[400px]:hidden">Box</span>
-          </button>
-          <button
-            type="button"
-            className={cn(
-              pillButtonClass,
-              'h-6 px-2',
-              isDrawerTarget && 'bg-background-tertiary text-text-primary'
-            )}
-            aria-pressed={isDrawerTarget}
-            aria-label={openCount > 0 ? `Annotations (${openCount} open)` : 'Annotations'}
-            onClick={() => {
-              if (isDrawerTarget) {
-                setDrawerOpen(false);
-                return;
-              }
-              dispatchPanes(paneActions.setActiveTab(tab.id));
-              setDrawerOpen(true);
-            }}
-            title="Toggle annotations drawer"
-            data-testid="pdf-annotations-button"
-          >
-            <MessageSquare className="size-3.5 text-text-tertiary" aria-hidden="true" />
-            <span className="@max-[480px]:hidden">Annotations</span>
-            {openCount > 0 && (
-              <span className="inline-flex min-w-[16px] items-center justify-center rounded-full bg-background-secondary px-1 text-[11px] font-medium tabular-nums text-text-secondary">
-                {openCount}
-              </span>
-            )}
-          </button>
-        </>
+        <PdfAnnotationTools
+          boxMode={boxMode}
+          onToggleBoxMode={() => setBoxMode((prev) => !prev)}
+          annotationsOpen={isDrawerTarget}
+          openCount={openCount}
+          onToggleAnnotations={() => {
+            if (isDrawerTarget) {
+              setDrawerOpen(false);
+              return;
+            }
+            dispatchPanes(paneActions.setActiveTab(tab.id));
+            setDrawerOpen(true);
+          }}
+        />
       );
     },
     [openAnnotationCountByDoc, drawerOpen, activePdfTab?.id, boxMode]
@@ -1720,6 +1774,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
   const setLayout = useCallback(
     (nextLayout: WorkbenchLayout) => {
+      dispatchPanes(zoomActions.clear());
       updateArrangement((prev) => ({
         ...prev,
         layout: nextLayout,
@@ -1730,6 +1785,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   );
 
   const toggleAgentHidden = useCallback(() => {
+    dispatchPanes(zoomActions.clear());
+    // The panel is in the layout, below a zoomed document pane: the end of the zoom shows it.
+    if (zoomCoversAgent) return;
     updateArrangement((prev) => {
       const nextHidden = !prev.agentHidden;
       if (nextHidden) {
@@ -1745,7 +1803,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         layout: prev.layout === 'documents' ? 'both' : prev.layout,
       };
     });
-  }, [updateArrangement]);
+  }, [updateArrangement, zoomCoversAgent]);
 
   const swapAgentSide = useCallback(() => {
     updateArrangement((prev) => ({
@@ -1755,6 +1813,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   }, [updateArrangement]);
 
   const focusAgent = useCallback(() => {
+    dispatchPanes(zoomActions.clear());
     updateArrangement((prev) => ({
       ...prev,
       agentHidden: false,
@@ -1879,13 +1938,18 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     [matterFileCount, handleOpenFilesMenu, handleAddFiles, addingFiles, isMac]
   );
 
-  const isAgentVisible = !arrangement.agentHidden && arrangement.layout !== 'documents';
-  const showDocumentsArea = arrangement.layout === 'both' || arrangement.layout === 'documents' || arrangement.agentHidden;
-  const isSidePanel = arrangement.layout === 'both' && !arrangement.agentHidden;
   const hasActiveWebTab =
-    showDocumentsArea && panesState.panes.some((pane) => activeTabOf(pane).kind === 'web');
+    showDocumentsArea &&
+    !zoom.agentZoomed &&
+    panesState.panes.some((pane) => activeTabOf(pane).kind === 'web');
 
-  const topBarLeftPadding = isMac && !isFullScreen ? 'pl-[78px]' : 'pl-3';
+  const isDrawerShown = Boolean(
+    (filingTarget && historyApi) || (historyTarget && historyApi) || (drawerOpen && activePdfTab)
+  );
+
+  // The macOS window buttons start 20px from the left (`trafficLightPosition` in `main.ts`) and end
+  // near 72px. 92px gives them the same clear space on the right as on the left.
+  const topBarLeftPadding = isMac && !isFullScreen ? 'pl-[92px]' : 'pl-3';
 
   return (
     <div
@@ -2037,7 +2101,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       {/* Main row: 44px left rail + workspace */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-row">
         <WorkbenchRail
-          isAgentVisible={isAgentVisible}
+          isAgentVisible={isAgentVisible && !zoomCoversAgent}
           hasActiveWebTab={hasActiveWebTab}
           activeFolderPath={workbench.folderPath}
           recentMatters={workbench.recentMatters}
@@ -2055,8 +2119,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           {/* The workspace stays mounted under a control view: `invisible` (not `hidden`) keeps its
               layout, so PDF pages, scroll places, web views and streaming chats stay as they are. */}
           <main
+            ref={mainRef}
+            style={panelWidthStyle}
             className={cn(
               'flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden',
+              'data-[resizing=true]:select-none data-[resizing=true]:[&_iframe]:pointer-events-none data-[resizing=true]:[&_webview]:pointer-events-none',
               isControlView && 'invisible'
             )}
             aria-hidden={isControlView || undefined}
@@ -2148,14 +2215,40 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                     addingFiles={addingFiles}
                     appendAttachment={pendingComposerAttachment}
                     onAppendAttachmentConsumed={handleComposerAttachmentConsumed}
+                    zoomed={zoom.agentZoomed}
+                    hidden={zoomCoversAgent}
+                    onToggleZoom={zoom.canZoomAgent ? zoom.toggleAgentZoom : undefined}
+                  />
+                )}
+
+                {isSidePanel && (
+                  <PanelResizeHandle
+                    label="Width of the Agent panel"
+                    edge={arrangement.agentSide === 'right' ? 'left' : 'right'}
+                    width={panelWidths.agent}
+                    bounds={PANEL_BOUNDS.agent}
+                    variable={PANEL_WIDTH_VARIABLES.agent}
+                    containerRef={mainRef}
+                    getAvailableWidth={() => mainRef.current?.clientWidth}
+                    onWidthChange={(width) => setPanelWidth('agent', width)}
+                    className={cn(
+                      zoom.zoom === null ? 'hidden md:block' : 'hidden',
+                      arrangement.agentSide === 'right' && 'order-2'
+                    )}
                   />
                 )}
 
                 {showDocumentsArea && (
                   <div
+                    ref={documentsAreaRef}
+                    data-testid="workbench-documents"
                     className={cn(
                       'relative min-h-0 min-w-0 flex-1 flex-row overflow-hidden',
-                      isSidePanel ? 'hidden md:flex' : 'flex'
+                      zoom.agentZoomed
+                        ? 'hidden'
+                        : isSidePanel && !isDocumentZoomed
+                          ? 'hidden md:flex'
+                          : 'flex'
                     )}
                   >
                     {openPdfTabs.map((tab) => (
@@ -2207,6 +2300,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                         renderTabStripTrailing={renderTabStripTrailing}
                         onOpenFilesMenu={handleOpenFilesMenu}
                         emptyState={documentsEmptyState}
+                        hidden={zoom.agentZoomed}
+                        zoomedPaneIndex={zoom.zoomedPaneIndex}
+                        onToggleZoomPane={
+                          zoom.canZoomDocuments ? zoom.toggleDocumentZoom : undefined
+                        }
                       />
                       {historyTarget?.compareKind && historyCompare && historyCompareLoaders && (
                         <HistoryCompareView
@@ -2220,8 +2318,21 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                         />
                       )}
                     </div>
+                    {isDrawerShown && (
+                      <PanelResizeHandle
+                        label="Width of the side drawer"
+                        edge="left"
+                        width={panelWidths.drawer}
+                        bounds={PANEL_BOUNDS.drawer}
+                        variable={PANEL_WIDTH_VARIABLES.drawer}
+                        containerRef={mainRef}
+                        getAvailableWidth={() => documentsAreaRef.current?.clientWidth}
+                        onWidthChange={(width) => setPanelWidth('drawer', width)}
+                        className="hidden lg:block"
+                      />
+                    )}
                     {filingTarget && historyApi && (
-                      <div className="absolute inset-y-0 right-0 z-30 flex w-[320px] max-w-[88%] flex-none border-l border-border-secondary bg-background-primary shadow-lg lg:static lg:z-auto lg:shadow-none">
+                      <div className={drawerClass}>
                         <MakeFilingPair
                           documentPath={filingTarget.path}
                           documentLabel={filingTarget.title}
@@ -2245,7 +2356,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                       </div>
                     )}
                     {historyTarget && historyApi && (
-                      <div className="absolute inset-y-0 right-0 z-30 flex w-[300px] max-w-[88%] flex-none border-l border-border-secondary bg-background-primary shadow-lg lg:static lg:z-auto lg:shadow-none">
+                      <div className={drawerClass}>
                         <HistoryPanel
                           document={historyTarget.path}
                           documentLabel={historyTarget.title}
@@ -2258,7 +2369,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                       </div>
                     )}
                     {drawerOpen && activePdfTab && (
-                      <div className="absolute inset-y-0 right-0 z-30 flex w-[300px] max-w-[88%] flex-none border-l border-border-secondary bg-background-primary shadow-lg lg:static lg:z-auto lg:shadow-none">
+                      <div className={drawerClass}>
                         <AnnotationDrawer
                           document={activePdfTab.path}
                           documentLabel={activePdfTab.title}

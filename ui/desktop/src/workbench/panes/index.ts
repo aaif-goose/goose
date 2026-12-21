@@ -30,6 +30,40 @@ export {
   type PaneFileAccess,
 } from './PaneContainer';
 export { PaneDivider, type PaneDividerProps } from './PaneDivider';
+export {
+  ZOOM_SURFACE_ATTRIBUTE,
+  type WorkbenchPanesState,
+  type ZoomAction,
+  type ZoomContext,
+  type ZoomTarget,
+  type ZoomedPane,
+  canZoom,
+  initialWorkbenchPanesState,
+  isZoomShortcut,
+  shownZoom,
+  workbenchPanesReducer,
+  zoomActions,
+  zoomAfterPaneAction,
+  zoomTargetOfElement,
+} from './paneZoom';
+export { ZoomButton, type ZoomButtonProps } from './ZoomButton';
+export {
+  type WorkbenchZoom,
+  type WorkbenchZoomOptions,
+  useWorkbenchZoom,
+} from './useWorkbenchZoom';
+export { PanelResizeHandle, type PanelResizeHandleProps } from './PanelResizeHandle';
+export {
+  PANEL_BOUNDS,
+  PANEL_WIDTHS_STORAGE_KEY,
+  PANEL_WIDTH_VARIABLES,
+  type PanelBounds,
+  type PanelWidths,
+  type ResizablePanel,
+  clampPanelWidth,
+  readPanelWidths,
+  usePanelWidths,
+} from './panelWidths';
 export { PlaceLink, type PlaceLinkProps, type PlaceLinkSide } from './PlaceLink';
 export {
   NO_PLACE_LINK,

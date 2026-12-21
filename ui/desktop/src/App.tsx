@@ -41,6 +41,7 @@ import SessionsView from './components/sessions/SessionsView';
 import SchedulesView from './components/schedule/SchedulesView';
 import ProviderSettings from './components/settings/providers/ProviderSettingsPage';
 import { AppLayout } from './components/Layout/AppLayout';
+import { NavigationProvider } from './components/Layout/NavigationContext';
 import { ChatProvider, DEFAULT_CHAT_TITLE } from './contexts/ChatContext';
 import LauncherView from './components/LauncherView';
 
@@ -97,7 +98,7 @@ const RootLayout = ({
     location.pathname === '/' || location.pathname === '/pair' || controlSection !== null;
   if (isWorkbenchRoute) {
     return (
-      <>
+      <NavigationProvider>
         {location.pathname === '/pair' && (
           <PairRouteWrapper
             activeSessions={activeSessions}
@@ -111,7 +112,7 @@ const RootLayout = ({
           controlSection={controlSection}
           controlContent={controlSection ? <Outlet /> : null}
         />
-      </>
+      </NavigationProvider>
     );
   }
   return <AppLayout activeSessions={activeSessions} liveVoice={liveVoice} />;

@@ -28,6 +28,8 @@ export interface AgentViewDescriptor {
   title: string;
   /** Optional short description for the Views menu / Files menu. */
   description?: string;
+  /** Full Goose App payload when fetched from `listMcpApps`, used to detach into a standalone window. */
+  gooseApp?: GooseApp;
 }
 
 type UiMeta = {
@@ -308,5 +310,6 @@ export function viewDescriptorFromGooseApp(
     cachedHtml: app.text ?? undefined,
     title: deriveViewTitle(app.uri, app.name),
     description: app.description ?? undefined,
+    gooseApp: app,
   };
 }

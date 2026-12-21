@@ -1,7 +1,12 @@
 import { type ReactNode, memo, useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, Images, LoaderCircle, Minus, Plus } from 'lucide-react';
 import { cn } from '../../utils';
-import { pillButtonClass, smallIconButtonClass, toolRowClass } from '../panes/paneStyles';
+import {
+  pillButtonClass,
+  smallIconButtonClass,
+  toolLabelClass,
+  toolRowClass,
+} from '../panes/paneStyles';
 
 interface PdfToolbarProps {
   pageCount: number;
@@ -35,8 +40,8 @@ function PageField({
   };
 
   return (
-    <label className="flex items-center gap-1 tabular-nums">
-      <span className="@max-[300px]:hidden">Page</span>
+    <label className="flex min-w-0 items-center gap-1 tabular-nums">
+      <span className="flex-none @max-[366px]:hidden">Page</span>
       <input
         type="text"
         inputMode="numeric"
@@ -53,13 +58,21 @@ function PageField({
           }
         }}
         style={{ width: `calc(${Math.max(2, String(pageCount).length)}ch + 12px)` }}
-        className="h-6 rounded-md bg-transparent text-center font-medium text-text-primary outline-none transition-colors hover:bg-background-tertiary focus:bg-background-tertiary"
+        className="h-6 flex-none rounded-md bg-transparent text-center font-medium text-text-primary outline-none transition-colors hover:bg-background-tertiary focus:bg-background-tertiary"
       />
-      <span>/ {pageCount}</span>
+      {/* The only part that gives way when a very long page count or annotation count fills the row. */}
+      <span className="min-w-0 truncate">/ {pageCount}</span>
     </label>
   );
 }
 
+/**
+ * The toolbar gives way in steps before a control can go out of view. The limits are the width of
+ * the row without its 20px of padding, measured with a 4-digit page count and a 2-digit count of
+ * annotations: "Fit width" goes first (the zoom percent does the same), then the labels of
+ * "Figures", "Box" and "Annotations", the page arrows, the word "Page", the zoom percent, and last
+ * the zoom buttons. The page field and the three end buttons stay.
+ */
 function PdfToolbarInner({
   pageCount,
   currentPage,
@@ -76,7 +89,7 @@ function PdfToolbarInner({
   return (
     <div className={toolRowClass} role="toolbar" aria-label="PDF controls">
       <PageField pageCount={pageCount} currentPage={currentPage} onGoToPage={onGoToPage} />
-      <div className="flex items-center @max-[380px]:hidden">
+      <div className="flex flex-none items-center @max-[418px]:hidden">
         <button
           type="button"
           className={smallIconButtonClass}
@@ -105,7 +118,7 @@ function PdfToolbarInner({
         type="button"
         className={cn(
           pillButtonClass,
-          'h-6 px-2 @max-[460px]:hidden',
+          'h-6 px-2 @max-[634px]:hidden',
           isFitWidth && 'bg-background-tertiary text-text-primary'
         )}
         aria-pressed={isFitWidth}
@@ -116,7 +129,7 @@ function PdfToolbarInner({
       </button>
       <button
         type="button"
-        className={smallIconButtonClass}
+        className={cn(smallIconButtonClass, '@max-[272px]:hidden')}
         onClick={onZoomOut}
         title="Zoom out"
         aria-label="Zoom out"
@@ -125,7 +138,7 @@ function PdfToolbarInner({
       </button>
       <button
         type="button"
-        className="h-6 min-w-[42px] rounded-md px-1 text-center font-medium tabular-nums text-text-primary transition-colors hover:bg-background-tertiary @max-[260px]:hidden"
+        className="h-6 min-w-[42px] flex-none rounded-md px-1 text-center font-medium tabular-nums text-text-primary transition-colors hover:bg-background-tertiary @max-[318px]:hidden"
         onClick={onFitWidth}
         title="Zoom. Click to fit the width"
         aria-label={`Zoom ${zoomPercent} percent. Fit the width`}
@@ -134,7 +147,7 @@ function PdfToolbarInner({
       </button>
       <button
         type="button"
-        className={smallIconButtonClass}
+        className={cn(smallIconButtonClass, '@max-[272px]:hidden')}
         onClick={onZoomIn}
         title="Zoom in"
         aria-label="Zoom in"
@@ -153,13 +166,14 @@ function PdfToolbarInner({
           onClick={onFigures}
           disabled={figuresBusy}
           title="Open the drawings of this PDF beside it"
+          aria-label="Figures"
         >
           {figuresBusy ? (
             <LoaderCircle className="size-3.5 animate-spin" />
           ) : (
             <Images className="size-3.5 text-text-tertiary" />
           )}
-          <span className="@max-[340px]:hidden">Figures</span>
+          <span className={toolLabelClass}>Figures</span>
         </button>
       )}
 

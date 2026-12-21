@@ -214,4 +214,24 @@ describe('ViewTab', () => {
     expect(screen.getByRole('button', { name: 'Keep' })).toBeInTheDocument();
     expect(screen.queryByText('Kept')).not.toBeInTheDocument();
   });
+
+  it('renders an Open in separate window button when onPopOut is provided and invokes it without unmounting McpAppRenderer', () => {
+    const onPopOut = vi.fn();
+
+    render(
+      <ViewTab
+        resourceUri="ui://apps/dental-claim-chart"
+        extensionName="apps"
+        title="Dental Claim Chart"
+        onPopOut={onPopOut}
+      />
+    );
+
+    const button = screen.getByRole('button', { name: 'Open in separate window' });
+    fireEvent.click(button);
+
+    expect(onPopOut).toHaveBeenCalledTimes(1);
+    expect(rendererLifecycle.mounts).toBe(1);
+    expect(rendererLifecycle.unmounts).toBe(0);
+  });
 });

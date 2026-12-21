@@ -29,6 +29,7 @@ import type { AgentViewDescriptor } from '../views/agentViewExtractor';
 import { ChatInputCard } from '../../components/ChatInputCard';
 import LoadingGoose from '../../components/LoadingGoose';
 import { cn } from '../../utils';
+import { ZoomButton } from '../panes/ZoomButton';
 import { AgentChatSession } from './AgentChatSession';
 
 export interface ActiveWorkbenchSession {
@@ -62,6 +63,12 @@ interface AgentPanelProps {
   addingFiles?: boolean;
   appendAttachment?: ChatInputAttachment | null;
   onAppendAttachmentConsumed?: () => void;
+  /** True when the panel fills the workspace for now (the zoom). The documents stay mounted. */
+  zoomed?: boolean;
+  /** True when a zoomed document pane covers the panel. It stays mounted: a chat keeps its stream. */
+  hidden?: boolean;
+  /** The zoom button of the header. Absent: no button (a zoom would give the panel no more room). */
+  onToggleZoom?: () => void;
 }
 
 const MAX_FRESH_CHAT_CARDS = 8;
@@ -122,6 +129,9 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
   addingFiles = false,
   appendAttachment,
   onAppendAttachmentConsumed,
+  zoomed = false,
+  hidden = false,
+  onToggleZoom,
 }) => {
   const { extensionsList } = useConfig();
   const setView = useNavigation();
@@ -309,20 +319,24 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
 
   const isMac = (window?.electron?.platform || 'darwin') === 'darwin';
   const headerTitle = activeChatId ? sessionTitles[activeChatId] || job.title : job.title;
+  const fillsWorkspace = !isSidePanel || zoomed;
 
   return (
     <section
       aria-label="Agent"
+      data-zoom-surface="agent"
       className={cn(
         'flex min-h-0 min-w-0 flex-col bg-background-primary',
-        isSidePanel
+        !fillsWorkspace
           ? cn(
-              'w-full md:w-[372px] md:flex-none',
+              // The shell holds the width in a variable; the documents keep at least half.
+              'w-full md:w-[var(--workbench-agent-width,372px)] md:max-w-[max(280px,50%)] md:flex-none',
               agentSide === 'right'
                 ? 'md:order-3 md:border-l md:border-border-secondary'
                 : 'md:border-r md:border-border-secondary'
             )
-          : 'flex-1'
+          : 'flex-1',
+        hidden && 'hidden'
       )}
     >
       {/* 40px Agent panel header */}
@@ -371,7 +385,11 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
                   agentSide === 'left' ? 'Move agent panel to right' : 'Move agent panel to left'
                 }
                 title={agentSide === 'left' ? 'Move panel right' : 'Move panel left'}
-                className="hidden h-7 w-7 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-background-tertiary hover:text-text-primary md:flex"
+                className={cn(
+                  'hidden h-7 w-7 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-background-tertiary hover:text-text-primary md:flex',
+                  // A zoomed panel has no side.
+                  zoomed && 'md:hidden'
+                )}
               >
                 {agentSide === 'left' ? (
                   <PanelRight className="h-3.5 w-3.5" />
@@ -379,6 +397,15 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
                   <PanelLeft className="h-3.5 w-3.5" />
                 )}
               </button>
+
+              {onToggleZoom && (
+                <ZoomButton
+                  zoomed={zoomed}
+                  onToggle={onToggleZoom}
+                  // In a narrow window the panel has the full width already.
+                  className={cn(!zoomed && 'hidden md:inline-flex')}
+                />
+              )}
 
               <button
                 type="button"
@@ -466,7 +493,7 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
                 sessionId={session.sessionId}
                 matterFolder={matterFolder}
                 isActive={isVisible}
-                isCentered={!isSidePanel}
+                isCentered={fillsWorkspace}
                 initialMessage={session.initialMessage}
                 noAutoSubmit={session.noAutoSubmit}
                 liveVoice={liveVoice}
@@ -486,7 +513,7 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
           <div
             className={cn(
               'flex min-h-0 min-w-0 flex-1 flex-col justify-center overflow-y-auto px-3 py-6',
-              !isSidePanel && 'mx-auto w-full max-w-[760px]'
+              fillsWorkspace && 'mx-auto w-full max-w-[760px]'
             )}
           >
             <div className="px-2 pb-4">
@@ -610,7 +637,7 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
                   className={cn(
                     'grid gap-1.5',
                     freshChatCards.length === 0 && 'hidden',
-                    isSidePanel ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'
+                    fillsWorkspace ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
                   )}
                 >
                   {freshChatCards.map((file) => (

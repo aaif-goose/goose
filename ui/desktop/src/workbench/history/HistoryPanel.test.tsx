@@ -87,6 +87,30 @@ describe('HistoryPanel', () => {
     expect(text).not.toMatch(/[0-9a-f]{7,}/);
   });
 
+  it('keeps "Kept on this computer" on one line and lets the disk size go to the next line', async () => {
+    render(
+      <HistoryPanel
+        document="Claims.docx"
+        api={makeApi({
+          getHistoryStats: vi.fn(async () => ({ bytesOnDisk: 98765.4 * 1024 * 1024, notKept: [] })),
+        })}
+        canCompare
+        onCompare={() => undefined}
+        onClose={() => undefined}
+      />
+    );
+
+    const size = await screen.findByText('98765 MB for this matter');
+    const pill = screen.getByText('Kept on this computer');
+    // The pill has a fixed height, so its text must not wrap and the pill must not get narrower.
+    expect(pill).toHaveClass('h-[22px]', 'whitespace-nowrap', 'shrink-0');
+    expect(size).toHaveClass('whitespace-nowrap');
+    // In a narrow drawer the row wraps: the disk size goes below the pill.
+    const row = pill.parentElement;
+    expect(row).toBe(size.parentElement);
+    expect(row).toHaveClass('flex-wrap', 'gap-y-1');
+  });
+
   it('restores only after one confirmation, with the version that the row shows', async () => {
     const api = makeApi();
     const onRestored = vi.fn();

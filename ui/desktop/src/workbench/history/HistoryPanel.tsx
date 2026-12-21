@@ -122,13 +122,15 @@ function HistoryPanelInner({
         )}
       </header>
 
-      <div className="flex flex-none items-center gap-1.5 px-3.5 pb-1 pt-2.5 text-xs text-text-tertiary">
-        <span className="inline-flex h-[22px] items-center gap-1 rounded-full border border-border-secondary bg-background-secondary px-2 font-medium text-text-secondary">
-          <HardDrive className="size-3" aria-hidden="true" />
+      <div className="flex flex-none flex-wrap items-center gap-x-2 gap-y-1 px-3.5 pb-1 pt-2.5 text-xs text-text-tertiary">
+        <span className="inline-flex h-[22px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border-secondary bg-background-secondary px-2 font-medium text-text-secondary">
+          <HardDrive className="size-3 flex-none" aria-hidden="true" />
           Kept on this computer
         </span>
         {stats && (
-          <span className="tabular-nums">{formatMegabytes(stats.bytesOnDisk)} for this matter</span>
+          <span className="whitespace-nowrap tabular-nums">
+            {formatMegabytes(stats.bytesOnDisk)} for this matter
+          </span>
         )}
       </div>
 
