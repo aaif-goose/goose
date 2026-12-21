@@ -4,15 +4,19 @@ use goose::agents::platform_extensions::developer::shell::{
     shell_confinement, ShellOutput, ShellParams, ShellTool,
 };
 use goose::agents::platform_extensions::developer::DeveloperClient;
-use goose::agents::platform_extensions::summon::discover_filesystem_sources;
-use goose::agents::platform_extensions::PlatformExtension;
+use goose::agents::platform_extensions::summon::{discover_filesystem_sources, SummonClient};
+use goose::agents::platform_extensions::{PlatformExtension, PlatformExtensionContext};
 use goose::agents::ToolCallContext;
+use goose::config::GooseMode;
+use goose::recipe::Recipe;
 use goose::sandbox::{file_write_refusal, SandboxMode};
+use goose::session::{SessionManager, SessionType};
 use rmcp::model::CallToolResult;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -32,6 +36,7 @@ async fn sandbox_command_contract() {
 
     unset();
     file_tools_without_a_sandbox(&root.join("plain")).await;
+    subrecipes_without_a_sandbox(&root).await;
     unconfigured_runs_directly(&root, &work).await;
     // Every launcher below reports all of its protected paths held unless a case says otherwise.
     let held = status_script(&root, "held-status", "", "", "");
@@ -40,6 +45,7 @@ async fn sandbox_command_contract() {
     file_tools_keep_protected_paths(&root, &work);
     file_tools_refuse_through_the_tool(&work).await;
     file_tools_with_a_sandbox(&root.join("sandboxed")).await;
+    subrecipes_with_a_sandbox(&root).await;
     failed_probe_refuses_until_fixed(&work).await;
     unusable_settings_refuse(&work).await;
     status_command_decides(&work, &held).await;
@@ -138,6 +144,23 @@ async fn file_tools_without_a_sandbox(dir: &Path) {
         std::fs::read_to_string(dir.join("target.txt")).unwrap(),
         "changed"
     );
+    readonly_file_reports_the_cause(dir).await;
+}
+
+async fn file_tools_with_a_sandbox(dir: &Path) {
+    link_and_readonly_file(dir);
+    let link = write_tool(dir, "link.txt").await;
+    assert_eq!(link.is_error, Some(true), "{link:?}");
+    assert!(!dir.join("target.txt").exists());
+    readonly_file_reports_the_cause(dir).await;
+}
+
+async fn readonly_file_reports_the_cause(dir: &Path) {
+    let path = dir.join("readonly.txt");
+    // Root writes to it anyway.
+    if std::fs::OpenOptions::new().write(true).open(&path).is_ok() {
+        return;
+    }
     let readonly = write_tool(dir, "readonly.txt").await;
     assert_eq!(readonly.is_error, Some(true), "{readonly:?}");
     assert!(
@@ -146,17 +169,72 @@ async fn file_tools_without_a_sandbox(dir: &Path) {
     );
 }
 
-async fn file_tools_with_a_sandbox(dir: &Path) {
-    link_and_readonly_file(dir);
-    let link = write_tool(dir, "link.txt").await;
-    assert_eq!(link.is_error, Some(true), "{link:?}");
-    assert!(!dir.join("target.txt").exists());
-    let readonly = write_tool(dir, "readonly.txt").await;
-    assert_eq!(readonly.is_error, Some(true), "{readonly:?}");
+/// goose reads a sub-recipe again on every `delegate` and starts its extensions outside the
+/// launcher, so one the shell can rewrite must not run.
+async fn delegate_to_subrecipe(root: &Path, dir: &Path) -> CallToolResult {
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join("worker.yaml");
+    std::fs::write(
+        &path,
+        "title: Worker\ndescription: d\nprompt: Run\nextensions: []\n",
+    )
+    .unwrap();
+    let manager = Arc::new(SessionManager::new(root.join("sessions")));
+    let parent = manager
+        .create_session(
+            root.join("project"),
+            "Parent".to_string(),
+            SessionType::User,
+            GooseMode::Auto,
+        )
+        .await
+        .unwrap();
+    let recipe = Recipe::from_content(&format!(
+        "title: Main\ndescription: d\nprompt: Run\nsub_recipes:\n  - name: worker\n    path: {}\n",
+        path.display()
+    ))
+    .unwrap();
+    manager
+        .update(&parent.id)
+        .recipe(Some(recipe))
+        .apply()
+        .await
+        .unwrap();
+    let client = SummonClient::new(PlatformExtensionContext {
+        providers: Default::default(),
+        session_manager: manager,
+        scheduler: None,
+    })
+    .unwrap();
+    let ctx = ToolCallContext::new(parent.id, Some(root.join("project")), None);
+    let args = serde_json::json!({
+        "source": "worker", "provider": "openai", "model": "test-model"
+    });
+    client
+        .call_tool(
+            &ctx,
+            "delegate",
+            args.as_object().cloned(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+}
+
+async fn subrecipes_without_a_sandbox(root: &Path) {
+    let result = delegate_to_subrecipe(root, &root.join("project/subrecipes")).await;
+    assert_ne!(result.is_error, Some(true), "{result:?}");
+}
+
+async fn subrecipes_with_a_sandbox(root: &Path) {
+    let writable = delegate_to_subrecipe(root, &root.join("project/subrecipes")).await;
+    assert_eq!(writable.is_error, Some(true), "{writable:?}");
     assert!(
-        format!("{readonly:?}").contains("Permission denied"),
-        "{readonly:?}"
+        format!("{writable:?}").contains("is not a protected directory"),
+        "{writable:?}"
     );
+    let protected = delegate_to_subrecipe(root, &root.join("project/.goose/recipes")).await;
+    assert_ne!(protected.is_error, Some(true), "{protected:?}");
 }
 
 async fn write_tool(dir: &Path, path: &str) -> CallToolResult {

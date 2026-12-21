@@ -1091,7 +1091,7 @@ impl SummonClient {
 
         let mut recipe = match source.source_type {
             SourceType::Recipe | SourceType::Subrecipe => {
-                self.build_recipe_from_source(&source, params, session_id)
+                self.build_recipe_from_source(&source, params, session_id, working_dir)
                     .await?
             }
             SourceType::Agent => self.build_recipe_from_agent(&source, params)?,
@@ -1120,6 +1120,7 @@ impl SummonClient {
         source: &SourceEntry,
         params: &DelegateParams,
         session_id: &str,
+        working_dir: &Path,
     ) -> Result<Recipe, String> {
         let session = self
             .context
@@ -1136,6 +1137,14 @@ impl SummonClient {
                     let recipe_file = load_local_recipe_file(&sr.path).map_err(|e| {
                         format!("Failed to load subrecipe '{}': {}", source.name, e)
                     })?;
+                    if let Some(refusal) =
+                        crate::sandbox::recipe_refusal(&recipe_file.parent_dir, working_dir)
+                    {
+                        return Err(format!(
+                            "Subrecipe '{}' was not run: {refusal}",
+                            source.name
+                        ));
+                    }
 
                     let merged =
                         merge_subrecipe_parameters(sr.values.as_ref(), params.parameters.as_ref());

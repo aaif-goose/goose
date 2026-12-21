@@ -191,6 +191,27 @@ pub fn file_write_refusal(path: &Path, cwd: &Path) -> Option<String> {
     hard_link_refusal(&path)
 }
 
+/// goose starts a recipe's extensions outside the launcher, so with a sandbox asked for it only
+/// runs recipes the shell can't rewrite. `dir` is the recipe's directory, all of which has to be
+/// protected: a template can include the files next to it.
+pub(crate) fn recipe_refusal(dir: &Path, cwd: &Path) -> Option<String> {
+    let protected = match configured() {
+        Ok(None) => return None,
+        Ok(Some(config)) => protected_entries(&config, cwd),
+        Err(error) => return Some(format!("the sandbox settings are unusable ({error})")),
+    };
+    let target = comparable(&resolved(dir));
+    if protected.iter().any(|(_, real)| target.starts_with(real)) {
+        return None;
+    }
+    Some(format!(
+        "{} is not a protected directory, and goose starts a recipe's extensions outside the \
+         sandbox. While {SANDBOX_COMMAND_KEY} is set, keep recipes in a recipe directory such \
+         as .goose/recipes",
+        dir.display()
+    ))
+}
+
 /// A second name for a file elsewhere (a hard link made from the workspace) can't be told
 /// apart from the path alone, and writing through it changes the protected file.
 #[cfg(unix)]

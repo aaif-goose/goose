@@ -462,6 +462,10 @@ mod tests {
         let locked = dir.path().join("locked");
         fs::create_dir(&locked).unwrap();
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        // Root writes to it anyway.
+        if fs::OpenOptions::new().write(true).open(&file).is_ok() {
+            return;
+        }
 
         for path in ["readonly.txt", "locked/new/note.txt"] {
             let error = ApprovedWrite::capture(path, Some(dir.path()))
