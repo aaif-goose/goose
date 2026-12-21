@@ -1,10 +1,11 @@
+use crate::custom_notifications::CostSourceData;
 use agent_client_protocol::schema::v1::{
     AvailableCommand, ContentBlock, McpServer, Meta, SessionInfo,
 };
 use agent_client_protocol::{JsonRpcRequest, JsonRpcResponse};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 mod recipe;
 pub use recipe::*;
@@ -943,6 +944,73 @@ pub enum SessionExportFormat {
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
 pub struct ExportSessionResponse {
     pub data: String,
+}
+
+/// Read usage ledger entries for a workspace without loading session messages.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
+#[request(
+    method = "_goose/unstable/session/usage/list",
+    response = ListWorkspaceUsageResponse
+)]
+#[serde(rename_all = "camelCase")]
+pub struct ListWorkspaceUsageRequest {
+    /// Absolute path matching a root session's stored working directory.
+    pub cwd: String,
+    /// Inclusive lower bound for request timestamps, in RFC 3339.
+    pub since: Option<String>,
+    /// Exclusive upper bound for request timestamps, in RFC 3339.
+    pub until: Option<String>,
+    /// Maximum ledger rows per page, between 1 and 1000. Defaults to 200.
+    pub limit: Option<u32>,
+    /// Use the previous page's cursor with the same cwd and date bounds.
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct ListWorkspaceUsageResponse {
+    /// A root session can appear on multiple pages. Combine those pages by rootSessionId.
+    pub sessions: Vec<WorkspaceUsageSession>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceUsageSession {
+    pub root_session_id: String,
+    /// Client tags on the root session. Empty for an untagged session.
+    pub tags: BTreeMap<String, String>,
+    pub requests: Vec<WorkspaceUsageEntry>,
+    /// Reconciled usage on this page, independent of the date bounds. Add across
+    /// pages to get the root's carried-forward totals.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carried_forward: Option<WorkspaceUsageAmounts>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceUsageEntry {
+    /// The session that made the request, which may be a subagent.
+    pub session_id: String,
+    /// The recorded request timestamp in RFC 3339.
+    pub timestamp: String,
+    pub model: Option<String>,
+    pub usage: WorkspaceUsageAmounts,
+    pub cost_source: Option<CostSourceData>,
+    pub is_compaction: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceUsageAmounts {
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub total_tokens: Option<i64>,
+    pub cache_read_tokens: Option<i64>,
+    pub cache_write_tokens: Option<i64>,
+    /// Cost in USD, when known.
+    pub cost: Option<f64>,
 }
 
 /// Import a session from a serialized session JSON string.

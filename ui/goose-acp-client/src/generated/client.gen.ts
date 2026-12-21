@@ -99,6 +99,8 @@ import type {
   ListSlashCommandsResponse_unstable,
   ListSourcesRequest_unstable,
   ListSourcesResponse_unstable,
+  ListWorkspaceUsageRequest_unstable,
+  ListWorkspaceUsageResponse_unstable,
   LiveVoiceAvailabilityRequest_unstable,
   LiveVoiceAvailabilityResponse_unstable,
   LiveVoiceStartRequest_unstable,
@@ -235,6 +237,7 @@ import {
   zListSchedulesResponse_unstable,
   zListSlashCommandsResponse_unstable,
   zListSourcesResponse_unstable,
+  zListWorkspaceUsageResponse_unstable,
   zLiveVoiceAvailabilityResponse_unstable,
   zLiveVoiceStartResponse_unstable,
   zLocalInferenceBuiltinChatTemplatesListResponse_unstable,
@@ -894,6 +897,18 @@ export class GooseExtClient {
     return zExportSessionResponse_unstable.parse(
       raw,
     ) as ExportSessionResponse_unstable;
+  }
+
+  async sessionUsageList_unstable(
+    params: ListWorkspaceUsageRequest_unstable,
+  ): Promise<ListWorkspaceUsageResponse_unstable> {
+    const raw = await this.conn.request(
+      "_goose/unstable/session/usage/list",
+      params,
+    );
+    return zListWorkspaceUsageResponse_unstable.parse(
+      raw,
+    ) as ListWorkspaceUsageResponse_unstable;
   }
 
   async sessionImport_unstable(

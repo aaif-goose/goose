@@ -3855,6 +3855,209 @@
       "x-side": "agent",
       "x-method": "_goose/unstable/session/export"
     },
+    "ListWorkspaceUsageRequest_unstable": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": "string",
+          "description": "Absolute path matching a root session's stored working directory."
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound for request timestamps, in RFC 3339."
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exclusive upper bound for request timestamps, in RFC 3339."
+        },
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum ledger rows per page, between 1 and 1000. Defaults to 200.",
+          "minimum": 0
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Use the previous page's cursor with the same cwd and date bounds."
+        }
+      },
+      "required": [
+        "cwd"
+      ],
+      "description": "Read usage ledger entries for a workspace without loading session messages.",
+      "x-side": "agent",
+      "x-method": "_goose/unstable/session/usage/list"
+    },
+    "ListWorkspaceUsageResponse_unstable": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WorkspaceUsageSession"
+          },
+          "description": "A root session can appear on multiple pages. Combine those pages by rootSessionId."
+        },
+        "nextCursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sessions"
+      ],
+      "x-side": "agent",
+      "x-method": "_goose/unstable/session/usage/list"
+    },
+    "WorkspaceUsageSession": {
+      "type": "object",
+      "properties": {
+        "rootSessionId": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Client tags on the root session. Empty for an untagged session."
+        },
+        "requests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WorkspaceUsageEntry"
+          }
+        },
+        "carriedForward": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkspaceUsageAmounts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Reconciled usage on this page, independent of the date bounds. Add across\npages to get the root's carried-forward totals."
+        }
+      },
+      "required": [
+        "rootSessionId",
+        "tags",
+        "requests"
+      ]
+    },
+    "WorkspaceUsageEntry": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "description": "The session that made the request, which may be a subagent."
+        },
+        "timestamp": {
+          "type": "string",
+          "description": "The recorded request timestamp in RFC 3339."
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "usage": {
+          "$ref": "#/$defs/WorkspaceUsageAmounts"
+        },
+        "costSource": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CostSourceData"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "isCompaction": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sessionId",
+        "timestamp",
+        "usage",
+        "isCompaction"
+      ]
+    },
+    "WorkspaceUsageAmounts": {
+      "type": "object",
+      "properties": {
+        "inputTokens": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "outputTokens": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "totalTokens": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cacheReadTokens": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cacheWriteTokens": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cost": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "Cost in USD, when known."
+        }
+      }
+    },
+    "CostSourceData": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "provider_reported",
+          "description": "Cost returned directly by the provider (e.g. OpenRouter `usage.cost`)."
+        },
+        {
+          "type": "string",
+          "const": "estimated",
+          "description": "Cost computed from the canonical pricing table."
+        }
+      ],
+      "description": "Wire mirror of the conversation `CostSource`."
+    },
     "ImportSessionRequest_unstable": {
       "type": "object",
       "properties": {
@@ -7179,21 +7382,6 @@
       },
       "description": "Wire mirror of the conversation `MessageUsage` (this crate cannot depend on\noi-kit-provider-types); field names and serde casing MUST stay in parity."
     },
-    "CostSourceData": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "provider_reported",
-          "description": "Cost returned directly by the provider (e.g. OpenRouter `usage.cost`)."
-        },
-        {
-          "type": "string",
-          "const": "estimated",
-          "description": "Cost computed from the canonical pricing table."
-        }
-      ],
-      "description": "Wire mirror of the conversation `CostSource`."
-    },
     "MessageUsageUpdate": {
       "type": "object",
       "properties": {
@@ -7855,6 +8043,15 @@
                   ],
                   "description": "Params for _goose/unstable/session/export",
                   "title": "ExportSessionRequest_unstable"
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/ListWorkspaceUsageRequest_unstable"
+                    }
+                  ],
+                  "description": "Params for _goose/unstable/session/usage/list",
+                  "title": "ListWorkspaceUsageRequest_unstable"
                 },
                 {
                   "allOf": [
@@ -8706,6 +8903,14 @@
                         }
                       ],
                       "title": "ExportSessionResponse_unstable"
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/$defs/ListWorkspaceUsageResponse_unstable"
+                        }
+                      ],
+                      "title": "ListWorkspaceUsageResponse_unstable"
                     },
                     {
                       "allOf": [
