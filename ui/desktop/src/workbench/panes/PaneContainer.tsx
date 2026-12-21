@@ -79,6 +79,8 @@ export interface PaneContainerProps {
   onPdfPageTextReady?: (tab: PaneTab, pageNumber: number, textLayer: HTMLElement) => void;
   /** Optional controls at the end of a PDF pane toolbar (e.g. Box mode & Annotations toggle). */
   renderPdfToolbarEnd?: (tab: PaneTab) => ReactNode;
+  /** Optional controls at the right of a pane's tabs, for its tab in front (e.g. "History"). */
+  renderTabStripTrailing?: (activeTab: PaneTab) => ReactNode;
   /** Content on the divider between two panes: the place-link arrows (Milestone 2). */
   dividerSlot?: ReactNode;
   /** The "+" of a tab strip, and the button of the empty state: opens the Files menu (⌘P). */
@@ -280,6 +282,7 @@ interface PaneViewProps {
   renderPdfPageOverlay: PaneContainerProps['renderPdfPageOverlay'];
   onPdfPageTextReady: PaneContainerProps['onPdfPageTextReady'];
   renderPdfToolbarEnd: PaneContainerProps['renderPdfToolbarEnd'];
+  renderTabStripTrailing: PaneContainerProps['renderTabStripTrailing'];
   onOpenFilesMenu: (() => void) | undefined;
 }
 
@@ -300,6 +303,7 @@ const PaneView = memo(function PaneView({
   renderPdfPageOverlay,
   onPdfPageTextReady,
   renderPdfToolbarEnd,
+  renderTabStripTrailing,
   onOpenFilesMenu,
 }: PaneViewProps) {
   // A tab is mounted when it first comes in front, and then stays mounted while it is open:
@@ -369,6 +373,7 @@ const PaneView = memo(function PaneView({
         onSwapPanes={paneCount === 2 && !singlePaneView ? swapPanes : undefined}
         onOpenFilesMenu={onOpenFilesMenu}
         otherPane={otherPane}
+        trailing={renderTabStripTrailing?.(activeTabOf(pane))}
       />
       <div className="relative min-h-0 flex-1">
         {pane.tabs.map((tab) => {
@@ -423,6 +428,7 @@ export function PaneContainer({
   renderPdfPageOverlay,
   onPdfPageTextReady,
   renderPdfToolbarEnd,
+  renderTabStripTrailing,
   dividerSlot,
   onOpenFilesMenu,
   emptyState,
@@ -543,6 +549,7 @@ export function PaneContainer({
             renderPdfPageOverlay={renderPdfPageOverlay}
             onPdfPageTextReady={onPdfPageTextReady}
             renderPdfToolbarEnd={renderPdfToolbarEnd}
+            renderTabStripTrailing={renderTabStripTrailing}
             onOpenFilesMenu={onOpenFilesMenu}
           />
         );
