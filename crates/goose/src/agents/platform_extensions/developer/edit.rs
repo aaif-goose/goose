@@ -45,15 +45,34 @@ impl EditTools {
         params: FileWriteParams,
         working_dir: Option<&Path>,
     ) -> CallToolResult {
-        let destination = match pin_destination(&params.path, working_dir) {
-            Ok(destination) => destination,
+        let path = resolve_path(&params.path, working_dir);
+        let pinned = match pin_destination(&params.path, working_dir) {
+            Ok(pinned) => pinned,
             Err(message) => return CallToolResult::error(vec![visible_text(message)]),
         };
 
-        match destination.write_now(&params.path, working_dir, params.content.as_bytes()) {
-            Ok(created) => {
+        if let Some(parent) = path.parent() {
+            if pinned.is_none() && !parent.as_os_str().is_empty() && !parent.exists() {
+                if let Err(error) = fs::create_dir_all(parent) {
+                    return CallToolResult::error(vec![visible_text(format!(
+                        "Failed to create directory {}: {}",
+                        parent.display(),
+                        error
+                    ))]);
+                }
+            }
+        }
+
+        let is_new = !path.exists();
+
+        let written = match &pinned {
+            Some(pinned) => pinned.write_now(&params.path, working_dir, params.content.as_bytes()),
+            None => fs::write(path, &params.content),
+        };
+        match written {
+            Ok(()) => {
                 let line_count = params.content.lines().count();
-                let action = if created { "Created" } else { "Wrote" };
+                let action = if is_new { "Created" } else { "Wrote" };
                 CallToolResult::success(vec![visible_text(format!(
                     "{} {} ({} lines)",
                     action, params.path, line_count
@@ -76,12 +95,13 @@ impl EditTools {
         params: FileEditParams,
         working_dir: Option<&Path>,
     ) -> CallToolResult {
-        let destination = match pin_destination(&params.path, working_dir) {
-            Ok(destination) => destination,
+        let path = resolve_path(&params.path, working_dir);
+        let pinned = match pin_destination(&params.path, working_dir) {
+            Ok(pinned) => pinned,
             Err(message) => return CallToolResult::error(vec![visible_text(message)]),
         };
 
-        let content = match fs::read_to_string(destination.path()) {
+        let content = match fs::read_to_string(&path) {
             Ok(c) => c,
             Err(error) => {
                 return CallToolResult::error(vec![visible_text(format!(
@@ -97,8 +117,12 @@ impl EditTools {
                 return CallToolResult::error(vec![visible_text(msg)]);
             }
         };
-        match destination.write_now(&params.path, working_dir, new_content.as_bytes()) {
-            Ok(_) => {
+        let written = match &pinned {
+            Some(pinned) => pinned.write_now(&params.path, working_dir, new_content.as_bytes()),
+            None => fs::write(&path, &new_content),
+        };
+        match written {
+            Ok(()) => {
                 let old_lines = params.before.lines().count();
                 let new_lines = params.after.lines().count();
                 CallToolResult::success(vec![visible_text(format!(
@@ -169,11 +193,20 @@ fn string_replace(content: &str, before: &str, after: &str) -> Result<String, St
     }
 }
 
-fn pin_destination(path: &str, working_dir: Option<&Path>) -> Result<ApprovedWrite, String> {
-    ApprovedWrite::capture(path, working_dir).map_err(|error| match SandboxRefusal::in_io(&error) {
-        Some(refusal) => refusal.to_string(),
-        None => format!("Failed to write {path}: {error}"),
-    })
+/// `None` without a sandbox: there are no protected paths to redirect a write onto.
+fn pin_destination(
+    path: &str,
+    working_dir: Option<&Path>,
+) -> Result<Option<ApprovedWrite>, String> {
+    if !crate::sandbox::requested() {
+        return Ok(None);
+    }
+    ApprovedWrite::capture(path, working_dir).map(Some).map_err(
+        |error| match SandboxRefusal::in_io(&error) {
+            Some(refusal) => refusal.to_string(),
+            None => format!("Failed to write {path}: {error}"),
+        },
+    )
 }
 
 pub(super) fn resolve_path(path: &str, working_dir: Option<&Path>) -> PathBuf {

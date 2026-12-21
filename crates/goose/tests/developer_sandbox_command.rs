@@ -8,6 +8,7 @@ use goose::agents::platform_extensions::summon::discover_filesystem_sources;
 use goose::agents::platform_extensions::PlatformExtension;
 use goose::agents::ToolCallContext;
 use goose::sandbox::{file_write_refusal, SandboxMode};
+use rmcp::model::CallToolResult;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
@@ -30,6 +31,7 @@ async fn sandbox_command_contract() {
     std::fs::create_dir_all(&work).unwrap();
 
     unset();
+    file_tools_without_a_sandbox(&root.join("plain")).await;
     unconfigured_runs_directly(&root, &work).await;
     // Every launcher below reports all of its protected paths held unless a case says otherwise.
     let held = status_script(&root, "held-status", "", "", "");
@@ -37,6 +39,7 @@ async fn sandbox_command_contract() {
     launcher_receives_the_contract(&work).await;
     file_tools_keep_protected_paths(&root, &work);
     file_tools_refuse_through_the_tool(&work).await;
+    file_tools_with_a_sandbox(&root.join("sandboxed")).await;
     failed_probe_refuses_until_fixed(&work).await;
     unusable_settings_refuse(&work).await;
     status_command_decides(&work, &held).await;
@@ -116,6 +119,59 @@ fn file_tools_keep_protected_paths(root: &Path, work: &Path) {
         );
     }
     assert_eq!(file_write_refusal(&work.join("src/main.rs"), work), None);
+}
+
+/// A link to a file that doesn't exist yet, and a file without write permission.
+fn link_and_readonly_file(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::os::unix::fs::symlink(dir.join("target.txt"), dir.join("link.txt")).unwrap();
+    let readonly = dir.join("readonly.txt");
+    std::fs::write(&readonly, "original").unwrap();
+    std::fs::set_permissions(&readonly, std::fs::Permissions::from_mode(0o444)).unwrap();
+}
+
+async fn file_tools_without_a_sandbox(dir: &Path) {
+    link_and_readonly_file(dir);
+    let link = write_tool(dir, "link.txt").await;
+    assert_eq!(link.is_error, Some(false), "{link:?}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("target.txt")).unwrap(),
+        "changed"
+    );
+    let readonly = write_tool(dir, "readonly.txt").await;
+    assert_eq!(readonly.is_error, Some(true), "{readonly:?}");
+    assert!(
+        format!("{readonly:?}").contains("Permission denied"),
+        "{readonly:?}"
+    );
+}
+
+async fn file_tools_with_a_sandbox(dir: &Path) {
+    link_and_readonly_file(dir);
+    let link = write_tool(dir, "link.txt").await;
+    assert_eq!(link.is_error, Some(true), "{link:?}");
+    assert!(!dir.join("target.txt").exists());
+    let readonly = write_tool(dir, "readonly.txt").await;
+    assert_eq!(readonly.is_error, Some(true), "{readonly:?}");
+    assert!(
+        format!("{readonly:?}").contains("Permission denied"),
+        "{readonly:?}"
+    );
+}
+
+async fn write_tool(dir: &Path, path: &str) -> CallToolResult {
+    let ctx = ToolCallContext::new("sandbox".to_owned(), Some(dir.to_path_buf()), None);
+    let args = serde_json::json!({"path": path, "content": "changed"});
+    DeveloperClient::new()
+        .unwrap()
+        .call_tool(
+            &ctx,
+            "write",
+            args.as_object().cloned(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
 }
 
 /// The same refusal reached the way the model reaches it: relative paths, through the

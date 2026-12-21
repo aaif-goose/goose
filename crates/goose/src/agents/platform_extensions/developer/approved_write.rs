@@ -45,8 +45,8 @@ impl SandboxRefusal {
 }
 
 /// A write destination pinned by handle. Approved writes capture it before asking;
-/// the `write` and `edit` tools capture it just before writing, so a path swapped for a
-/// symlink in between can't redirect the write onto a protected file.
+/// with a sandbox, the `write` and `edit` tools capture it just before writing, so a path
+/// swapped for a symlink in between can't redirect the write onto a protected file.
 pub(crate) struct ApprovedWrite {
     path: PathBuf,
     ancestor: PathBuf,
@@ -136,17 +136,34 @@ impl ApprovedWrite {
     }
 
     fn write(&self, path: &str, working_dir: Option<&Path>, content: &[u8]) -> io::Result<bool> {
-        self.write_checked(path, working_dir, content, EXPIRED_WRITE_APPROVAL)
+        self.write_checked(path, working_dir, content, |_| {
+            io::Error::other(EXPIRED_WRITE_APPROVAL)
+        })
     }
 
-    /// Writes without an approval; fails if the destination changed since `capture`.
+    /// Writes without an approval; fails if the destination changed since `capture`. A
+    /// destination that can't be written keeps its own error, so the model doesn't retry it.
     pub(super) fn write_now(
         &self,
         path: &str,
         working_dir: Option<&Path>,
         content: &[u8],
-    ) -> io::Result<bool> {
-        self.write_checked(path, working_dir, content, CHANGED_DURING_WRITE)
+    ) -> io::Result<()> {
+        self.write_checked(path, working_dir, content, |cause| match cause {
+            Some(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::PermissionDenied
+                        | io::ErrorKind::ReadOnlyFilesystem
+                        | io::ErrorKind::ExecutableFileBusy
+                        | io::ErrorKind::StorageFull
+                ) =>
+            {
+                error
+            }
+            _ => io::Error::other(CHANGED_DURING_WRITE),
+        })
+        .map(|_| ())
     }
 
     fn write_checked(
@@ -154,9 +171,9 @@ impl ApprovedWrite {
         path: &str,
         working_dir: Option<&Path>,
         content: &[u8],
-        stale: &'static str,
+        stale: fn(Option<io::Error>) -> io::Error,
     ) -> io::Result<bool> {
-        let changed = || io::Error::other(stale);
+        let changed = || stale(None);
         let destination = resolve_destination(path, working_dir).map_err(|_| changed())?;
         if destination.path != self.path || destination.exists != self.existing_file.is_some() {
             return Err(changed());
@@ -177,8 +194,8 @@ impl ApprovedWrite {
             .map_err(|_| changed())?;
         let name = relative.file_name().ok_or_else(changed)?;
         if let Some(approved_file) = &self.existing_file {
-            let mut file =
-                open_child_file_for_write(&current, name, false).map_err(|_| changed())?;
+            let mut file = open_child_file_for_write(&current, name, false)
+                .map_err(|error| stale(Some(error)))?;
             if !file.metadata()?.is_file()
                 || !approved_file.matches(&file).map_err(|_| changed())?
             {
@@ -192,7 +209,7 @@ impl ApprovedWrite {
         let mut directory = current;
         for component in relative.parent().into_iter().flat_map(Path::components) {
             directory = open_or_create_child_directory(&directory, component.as_os_str())
-                .map_err(|_| changed())?;
+                .map_err(|error| stale(Some(error)))?;
         }
         let mut file = open_child_file_for_write(&directory, name, true).map_err(|error| {
             if error.kind() == io::ErrorKind::AlreadyExists {
@@ -431,6 +448,29 @@ mod tests {
             .write_now(path, Some(dir.path()), b"redirected")
             .is_err());
         assert_eq!(fs::read(&protected).unwrap(), b"protected");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_now_reports_why_the_destination_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("readonly.txt");
+        fs::write(&file, b"original").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+        let locked = dir.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+
+        for path in ["readonly.txt", "locked/new/note.txt"] {
+            let error = ApprovedWrite::capture(path, Some(dir.path()))
+                .unwrap()
+                .write_now(path, Some(dir.path()), b"changed")
+                .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{path}");
+        }
+        assert_eq!(fs::read(&file).unwrap(), b"original");
     }
 
     #[test]
