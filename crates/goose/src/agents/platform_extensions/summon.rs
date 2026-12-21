@@ -178,7 +178,7 @@ fn scan_recipes_from_dir(
             }
         };
 
-        match Recipe::from_content(&content) {
+        match Recipe::from_content_without_source_excerpt(&content) {
             Ok(recipe) => {
                 seen.insert(name.clone());
                 sources.push(SourceEntry {

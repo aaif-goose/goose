@@ -51,18 +51,75 @@ fn truncate_source_line(line: &str) -> String {
     }
 }
 
+/// Source-free diagnostic with location info, e.g.
+/// `invalid YAML at line 29, column 3: did not find expected key`.
+fn format_yaml_syntax_summary(error: &serde_yaml::Error) -> String {
+    let message = strip_error_location(&error.to_string());
+    match error.location() {
+        Some(location) => format!(
+            "invalid YAML at line {}, column {}: {message}",
+            location.line(),
+            location.column()
+        ),
+        None => format!("invalid YAML: {message}"),
+    }
+}
+
+/// Excerpt of the line containing the syntax error plus caret padding for
+/// `column` (1-based). Lines longer than MAX_DISPLAYED_SOURCE_LINE are shown as
+/// a window around the error column with '…' elision markers on the cut sides,
+/// so the caret always refers to visible text.
+fn error_line_excerpt(line: &str, column: usize) -> (String, String) {
+    let chars: Vec<char> = line.chars().collect();
+    let caret_at = column.saturating_sub(1).min(chars.len());
+    let caret_pad = |before: &[char], leading_ellipsis: bool| {
+        let mut pad = String::with_capacity(before.len() + 1);
+        if leading_ellipsis {
+            pad.push(' ');
+        }
+        pad.extend(before.iter().map(|c| if *c == '\t' { '\t' } else { ' ' }));
+        pad
+    };
+
+    if chars.len() <= MAX_DISPLAYED_SOURCE_LINE {
+        return (line.to_string(), caret_pad(&chars[..caret_at], false));
+    }
+
+    let content_budget = MAX_DISPLAYED_SOURCE_LINE - 2; // reserve room for both '…' markers
+    let start = caret_at.saturating_sub(content_budget / 2);
+    let end = (start + content_budget).min(chars.len());
+    let start = end.saturating_sub(content_budget); // shift window left if clipped at line end
+    let leading_ellipsis = start > 0;
+    let trailing_ellipsis = end < chars.len();
+
+    let mut displayed = String::with_capacity(MAX_DISPLAYED_SOURCE_LINE);
+    if leading_ellipsis {
+        displayed.push('…');
+    }
+    displayed.extend(&chars[start..end]);
+    if trailing_ellipsis {
+        displayed.push('…');
+    }
+    (
+        displayed,
+        caret_pad(&chars[start..caret_at], leading_ellipsis),
+    )
+}
+
 /// Formats a YAML *syntax* error with the offending source line and a caret, e.g.:
 /// `invalid YAML at line 29, column 3: did not find expected key`
+///
+/// The output embeds source text from the recipe; do not use it for errors
+/// that end up in logs (see `from_content_without_source_excerpt`).
 fn format_yaml_syntax_error(content: &str, error: &serde_yaml::Error) -> String {
-    let message = strip_error_location(&error.to_string());
+    let mut formatted = format_yaml_syntax_summary(error);
     let Some(location) = error.location() else {
-        return format!("invalid YAML: {message}");
+        return formatted;
     };
     let line = location.line();
     let column = location.column();
     let lines: Vec<&str> = content.lines().collect();
     let width = line.to_string().len();
-    let mut formatted = format!("invalid YAML at line {line}, column {column}: {message}");
 
     if lines.is_empty() {
         return formatted;
@@ -76,16 +133,14 @@ fn format_yaml_syntax_error(content: &str, error: &serde_yaml::Error) -> String 
         .take(last_index + 1)
         .skip(first_index)
     {
-        let displayed_line = truncate_source_line(source_line);
         let number = index + 1;
-        formatted.push_str(&format!("\n{number:>width$} | {displayed_line}"));
         if index == error_index {
-            let caret_pad: String = source_line
-                .chars()
-                .take(column.saturating_sub(1))
-                .map(|c| if c == '\t' { '\t' } else { ' ' })
-                .collect();
+            let (displayed_line, caret_pad) = error_line_excerpt(source_line, column);
+            formatted.push_str(&format!("\n{number:>width$} | {displayed_line}"));
             formatted.push_str(&format!("\n{} | {caret_pad}^", " ".repeat(width)));
+        } else {
+            let displayed_line = truncate_source_line(source_line);
+            formatted.push_str(&format!("\n{number:>width$} | {displayed_line}"));
         }
     }
     formatted
@@ -377,7 +432,21 @@ impl Recipe {
         Self::from_content(&file.content)
     }
 
+    /// Parse a recipe. On YAML *syntax* errors the message embeds the offending
+    /// source lines; callers that log failures (automatic discovery) must use
+    /// `from_content_without_source_excerpt` instead.
     pub fn from_content(content: &str) -> Result<Self> {
+        Self::parse_content(content, true)
+    }
+
+    /// Source-free variant of `from_content` for automatic discovery paths that
+    /// log parse failures (e.g. stray YAML/JSON files in a working directory):
+    /// keeps the line/column diagnostic, never embeds source text.
+    pub(crate) fn from_content_without_source_excerpt(content: &str) -> Result<Self> {
+        Self::parse_content(content, false)
+    }
+
+    fn parse_content(content: &str, include_source_excerpt: bool) -> Result<Self> {
         let mut recipe: Recipe = match serde_yaml::from_str::<serde_yaml::Value>(content) {
             Ok(yaml_value) => {
                 if let Some(nested_recipe) = yaml_value.get("recipe") {
@@ -389,10 +458,12 @@ impl Recipe {
                 }
             }
             Err(error) => {
-                return Err(anyhow::anyhow!(
-                    "{}",
+                let message = if include_source_excerpt {
                     format_yaml_syntax_error(content, &error)
-                ))
+                } else {
+                    format_yaml_syntax_summary(&error)
+                };
+                return Err(anyhow::anyhow!("{}", message));
             }
         };
 
@@ -911,5 +982,64 @@ instructions: |\n  hello\n# column-0 comment ends the block scalar\n  orphaned l
 
         let err = format_yaml_syntax_error("content", &serde_yaml::Error::custom("broken"));
         assert_eq!(err, "invalid YAML: broken");
+    }
+
+    #[test]
+    fn test_from_content_without_source_excerpt_keeps_location_but_drops_source() {
+        let content = "version: 1.0.0\ntitle: Test\n\
+instructions: |\n  hello\n# comment ends the block scalar\n  orphaned line\n";
+        let error_msg = Recipe::from_content_without_source_excerpt(content)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error_msg.starts_with("invalid YAML at line"),
+            "expected line info in: {error_msg}"
+        );
+        assert!(
+            !error_msg.contains("orphaned line"),
+            "source text leaked in: {error_msg}"
+        );
+        assert!(
+            !error_msg.contains('\n'),
+            "expected single-line diagnostic in: {error_msg}"
+        );
+    }
+
+    #[test]
+    fn error_line_excerpt_short_line_unchanged() {
+        let (displayed, pad) = error_line_excerpt("  foo: [bar", 12);
+        assert_eq!(displayed, "  foo: [bar");
+        assert_eq!(pad, " ".repeat(11));
+    }
+
+    #[test]
+    fn error_line_excerpt_windows_long_line_and_aligns_caret() {
+        let long = format!("{}SECRET{}", "a".repeat(300), "b".repeat(300));
+
+        // error inside the trailing 'b' run, near the end: windowed, trailing side uncut
+        let (displayed, pad) = error_line_excerpt(&long, 600);
+        assert!(displayed.chars().count() <= MAX_DISPLAYED_SOURCE_LINE);
+        assert!(displayed.starts_with('…'));
+        assert!(!displayed.ends_with('…'));
+        assert_eq!(displayed.chars().nth(pad.chars().count()), Some('b'));
+
+        // error inside the trailing 'b' run, before the end: trailing ellipsis present
+        let (displayed, pad) = error_line_excerpt(&long, 320);
+        assert!(displayed.ends_with('…'));
+        assert!(displayed.chars().count() <= MAX_DISPLAYED_SOURCE_LINE);
+        assert_eq!(displayed.chars().nth(pad.chars().count()), Some('b'));
+
+        // error near start of a long line: no leading ellipsis, trailing one
+        let (displayed, pad) = error_line_excerpt(&long, 5);
+        assert!(!displayed.starts_with('…'));
+        assert!(displayed.ends_with('…'));
+        assert!(displayed.chars().count() <= MAX_DISPLAYED_SOURCE_LINE);
+        assert_eq!(displayed.chars().nth(pad.chars().count()), Some('a'));
+
+        // caret past end of line: flush against the last visible char
+        let (displayed, pad) = error_line_excerpt(&long, long.chars().count() + 1);
+        assert!(displayed.starts_with('…'));
+        assert!(!displayed.ends_with('…'));
+        assert_eq!(pad.chars().count(), displayed.chars().count());
     }
 }
