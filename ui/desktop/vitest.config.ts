@@ -8,6 +8,7 @@ const cfg = {
   resolve: {
     alias: {
       '@': resolve(__dirname, './src'),
+      '@patbeam/craft': resolve(__dirname, '../../packages/patbeam-craft/src/index.ts'),
     },
   },
   test: {

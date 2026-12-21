@@ -1,7 +1,13 @@
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
 // https://vitejs.dev/config
 export default defineConfig({
+  resolve: {
+    alias: {
+      '@patbeam/craft': resolve(__dirname, '../../packages/patbeam-craft/src/index.ts'),
+    },
+  },
   define: {
     'process.env.GITHUB_OWNER': JSON.stringify(process.env.GITHUB_OWNER || 'aaif-goose'),
     'process.env.GITHUB_REPO': JSON.stringify(process.env.GITHUB_REPO || 'goose'),

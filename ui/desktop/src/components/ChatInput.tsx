@@ -198,6 +198,7 @@ interface ChatInputProps {
   liveVoice?: ChatInputLiveVoice;
   appendQuote?: string | null;
   onAppendQuoteConsumed?: () => void;
+  hideDirectoryAndBranch?: boolean;
 }
 
 export default function ChatInput({
@@ -238,6 +239,7 @@ export default function ChatInput({
   liveVoice,
   appendQuote,
   onAppendQuoteConsumed,
+  hideDirectoryAndBranch = false,
 }: ChatInputProps) {
   const [_value, setValue] = useState(initialValue);
   const [displayValue, setDisplayValue] = useState(initialValue); // For immediate visual feedback
@@ -1673,7 +1675,7 @@ export default function ChatInput({
         </Tooltip>
 
         {/* Left: working directory (leaf folder name only) */}
-        {!isBottomBarNarrow && (
+        {!hideDirectoryAndBranch && !isBottomBarNarrow && (
           <DirSwitcher
             className=""
             sessionId={sessionId ?? undefined}
@@ -1685,7 +1687,7 @@ export default function ChatInput({
           />
         )}
 
-        {!isBottomBarNarrow && currentWorkingDir && (
+        {!hideDirectoryAndBranch && !isBottomBarNarrow && currentWorkingDir && (
           <GitBranchIndicator dir={currentWorkingDir} className="ml-1" />
         )}
 

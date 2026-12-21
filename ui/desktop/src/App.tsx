@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState, useRef, type RefObject } from 'react';
+import { useEffect, useEffectEvent, useState, useRef } from 'react';
 import { IpcRendererEvent } from 'electron';
 import { HashRouter, Routes, Route, useNavigate, useLocation, useSearchParams } from 'react-router';
 import { ErrorUI } from './components/ErrorBoundary';
@@ -19,8 +19,8 @@ import { acpListSessions, acpDeleteSession, acpGetSessionListItem } from './acp/
 import { acpChatSessionStore } from './acp/chatSessionStore';
 
 import { ChatType } from './types/chat';
-import Hub from './components/Hub';
 import { UserInput } from './types/message';
+import { WorkbenchShell } from './workbench/WorkbenchShell';
 
 interface PairRouteState {
   resumeSessionId?: string;
@@ -65,15 +65,41 @@ function PageViewTracker() {
 }
 
 // Route Components
-const HubRouteWrapper = ({
-  draftRef,
+const RootLayout = ({
+  activeSessions,
+  setActiveSessions,
   liveVoice,
 }: {
-  draftRef: RefObject<string>;
+  activeSessions: Array<{
+    sessionId: string;
+    initialMessage?: UserInput;
+    noAutoSubmit?: boolean;
+  }>;
+  setActiveSessions: (
+    sessions: Array<{ sessionId: string; initialMessage?: UserInput; noAutoSubmit?: boolean }>
+  ) => void;
   liveVoice: LiveVoiceController;
 }) => {
-  const setView = useNavigation();
-  return <Hub setView={setView} draftRef={draftRef} liveVoice={liveVoice} />;
+  const location = useLocation();
+  const isWorkbenchRoute = location.pathname === '/' || location.pathname === '/pair';
+  if (isWorkbenchRoute) {
+    return (
+      <>
+        {location.pathname === '/pair' && (
+          <PairRouteWrapper
+            activeSessions={activeSessions}
+            setActiveSessions={setActiveSessions}
+          />
+        )}
+        <WorkbenchShell
+          activeSessions={activeSessions}
+          setActiveSessions={setActiveSessions}
+          liveVoice={liveVoice}
+        />
+      </>
+    );
+  }
+  return <AppLayout activeSessions={activeSessions} liveVoice={liveVoice} />;
 };
 
 export function resolveSessionInitialMessage(
@@ -353,12 +379,6 @@ export function AppInner() {
     messages: [],
     recipe: null,
   });
-
-  // New Chat is the only chat that unmounts on navigation; the rest stay mounted in
-  // `ChatSessionsContainer` and keep their text in local state. Its unsent input lives
-  // here so it outlives that unmount, and in a ref rather than state because nothing
-  // above the outlet has to render on a keystroke.
-  const hubDraftRef = useRef('');
 
   const MAX_ACTIVE_SESSIONS = 10;
 
@@ -676,24 +696,17 @@ export function AppInner() {
               element={
                 <OnboardingGuard>
                   <ChatProvider chat={chat} setChat={setChat} contextKey="hub">
-                    <AppLayout activeSessions={activeSessions} liveVoice={liveVoice} />
+                    <RootLayout
+                      activeSessions={activeSessions}
+                      setActiveSessions={setActiveSessions}
+                      liveVoice={liveVoice}
+                    />
                   </ChatProvider>
                 </OnboardingGuard>
               }
             >
-              <Route
-                index
-                element={<HubRouteWrapper draftRef={hubDraftRef} liveVoice={liveVoice} />}
-              />
-              <Route
-                path="pair"
-                element={
-                  <PairRouteWrapper
-                    activeSessions={activeSessions}
-                    setActiveSessions={setActiveSessions}
-                  />
-                }
-              />
+              <Route index element={null} />
+              <Route path="pair" element={null} />
               <Route path="settings" element={<SettingsRoute />} />
               <Route
                 path="extensions"
