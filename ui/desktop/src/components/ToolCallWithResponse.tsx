@@ -13,7 +13,7 @@ import {
   ToolConfirmationData,
 } from '../types/message';
 import { cn, snakeToTitleCase } from '../utils';
-import { ChevronRight, ExternalLink } from 'lucide-react';
+import { AppWindow, ChevronRight, ExternalLink } from 'lucide-react';
 import { TooltipWrapper } from './settings/providers/subcomponents/buttons/TooltipWrapper';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { ContentBlock } from '../types/message';
@@ -21,6 +21,10 @@ import type { ContentBlock } from '../types/message';
 import McpAppRenderer from './McpApps/McpAppRenderer';
 import ToolApprovalButtons from './ToolApprovalButtons';
 import { defineMessages, useIntl } from '../i18n';
+import {
+  extractAgentViewFromToolCall,
+  type AgentViewDescriptor,
+} from '../workbench/views/agentViewExtractor';
 
 type LoadingStatus = 'loading' | 'success' | 'error';
 
@@ -111,6 +115,7 @@ interface ToolCallWithResponseProps {
   append?: (value: string) => void;
   confirmationContent?: ToolConfirmationData;
   isApprovalClicked?: boolean;
+  onOpenView?: (view: AgentViewDescriptor) => void;
 }
 
 function getSubagentSessionId(
@@ -159,6 +164,7 @@ interface McpAppWrapperProps {
   toolResponse?: ToolResponseMessageContent;
   sessionId: string;
   append?: (value: string) => void;
+  onOpenView?: (view: AgentViewDescriptor) => void;
 }
 
 export function resolveMcpAppMetadata(
@@ -187,6 +193,7 @@ function McpAppWrapper({
   toolResponse,
   sessionId,
   append,
+  onOpenView,
 }: McpAppWrapperProps): React.ReactNode {
   const requestWithMeta = toolRequest as ToolRequestWithMeta;
   const resultWithMeta = toolResponse?.toolResult as ToolResultWithMeta | undefined;
@@ -212,9 +219,25 @@ function McpAppWrapper({
   if (requestWithMeta.toolCall.status !== 'success') return null;
 
   const { resourceUri, extensionName, toolName } = appMetadata;
+  const viewDescriptor = onOpenView
+    ? extractAgentViewFromToolCall(toolRequest, toolResponse, sessionId)
+    : null;
 
   return (
     <div className="mt-3">
+      {onOpenView && viewDescriptor && (
+        <div className="mb-1.5 flex items-center justify-end">
+          <button
+            type="button"
+            onClick={() => onOpenView(viewDescriptor)}
+            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-secondary bg-background-secondary/70 px-2.5 text-xs font-medium text-text-secondary transition-colors hover:border-border-primary hover:bg-background-secondary hover:text-text-primary"
+            data-testid="open-view-in-tab-button"
+          >
+            <AppWindow className="size-3 text-text-tertiary" aria-hidden="true" />
+            <span>Open in tab</span>
+          </button>
+        </div>
+      )}
       <McpAppRenderer
         resourceUri={resourceUri}
         toolInput={toolInput}
@@ -239,6 +262,7 @@ export default function ToolCallWithResponse({
   append,
   confirmationContent,
   isApprovalClicked,
+  onOpenView,
 }: ToolCallWithResponseProps) {
   // Handle both the wrapped ToolResult format and the unwrapped format
   // The server serializes ToolResult<T> as { status: "success", value: T } or { status: "error", error: string }
@@ -254,6 +278,10 @@ export default function ToolCallWithResponse({
 
   const resultWithMeta = toolResponse?.toolResult as ToolResultWithMeta;
   const hasMcpAppResourceURI = Boolean(resultWithMeta?.value?._meta?.ui?.resourceUri);
+  const gooseAppView =
+    !hasMcpAppResourceURI && onOpenView
+      ? extractAgentViewFromToolCall(toolRequest, toolResponse, sessionId)
+      : null;
 
   const shouldShowMcpContent = !isPendingApproval;
 
@@ -307,7 +335,23 @@ export default function ToolCallWithResponse({
           toolResponse={toolResponse}
           sessionId={sessionId}
           append={append}
+          onOpenView={onOpenView}
         />
+      )}
+
+      {/* Goose App created/updated via apps extension (no inline McpAppRenderer card) */}
+      {shouldShowMcpContent && !hasMcpAppResourceURI && gooseAppView && onOpenView && (
+        <div className="mt-2 flex items-center">
+          <button
+            type="button"
+            onClick={() => onOpenView(gooseAppView)}
+            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border-secondary bg-background-secondary/70 px-2.5 text-xs font-medium text-text-secondary transition-colors hover:border-border-primary hover:bg-background-secondary hover:text-text-primary"
+            data-testid="open-view-in-tab-button"
+          >
+            <AppWindow className="size-3 text-text-tertiary" aria-hidden="true" />
+            <span>Open {gooseAppView.title} in tab</span>
+          </button>
+        </div>
       )}
     </>
   );

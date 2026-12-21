@@ -19,6 +19,7 @@ import type {
 } from '../types/message';
 import type { WorkspaceDocumentSummary } from '../utils/workspaceDocuments';
 import type { SourceChip } from './workspace/extractMentionedFiles';
+import type { AgentViewDescriptor } from '../workbench/views/agentViewExtractor';
 import { getModelDisplayName } from './settings/models/predefinedModelsUtils';
 import {
   deriveMessageRowContexts,
@@ -92,6 +93,7 @@ interface MessageRowProps {
   workingDir?: string;
   onOpenDocument?: (filePath: string) => void;
   onOpenSourceChip?: (chip: SourceChip, options: { beside: boolean }) => void;
+  onOpenView?: (view: AgentViewDescriptor) => void;
 }
 
 function MessageRowComponent({
@@ -110,6 +112,7 @@ function MessageRowComponent({
   workingDir,
   onOpenDocument,
   onOpenSourceChip,
+  onOpenView,
 }: MessageRowProps) {
   const notification = getSystemNotification(message);
 
@@ -159,6 +162,7 @@ function MessageRowComponent({
             workingDir={workingDir}
             onOpenDocument={onOpenDocument}
             onOpenSourceChip={onOpenSourceChip}
+            onOpenView={onOpenView}
           />
         )}
       </div>
@@ -190,6 +194,7 @@ interface MessageListProps {
   workingDir?: string;
   onOpenDocument?: (filePath: string) => void;
   onOpenSourceChip?: (chip: SourceChip, options: { beside: boolean }) => void;
+  onOpenView?: (view: AgentViewDescriptor) => void;
 }
 
 export default function MessageList({
@@ -206,6 +211,7 @@ export default function MessageList({
   workingDir,
   onOpenDocument,
   onOpenSourceChip,
+  onOpenView,
 }: MessageListProps) {
   const intl = useIntl();
   const [showAllMessages, setShowAllMessages] = useState(false);
@@ -323,6 +329,7 @@ export default function MessageList({
         workingDir={workingDir}
         onOpenDocument={onOpenDocument}
         onOpenSourceChip={onOpenSourceChip}
+        onOpenView={onOpenView}
       />
     );
   });

@@ -60,6 +60,11 @@ import {
   pipPanelStyle,
   usePipWindow,
 } from './PipWindow';
+import {
+  PATBEAM_VIEW_OPEN_LINK_EVENT,
+  classifyAppLink,
+  type PatbeamViewOpenLinkDetail,
+} from '../../workbench/views/patbeamLinkRouter';
 
 const i18n = defineMessages({
   appFallbackTitle: {
@@ -731,6 +736,24 @@ export default function McpAppRenderer({
 
   const handleOpenLink = useCallback(
     async ({ url }: { url: string }) => {
+      const classified = classifyAppLink(url);
+      if (classified.kind === 'patbeam-open') {
+        const event = new CustomEvent<PatbeamViewOpenLinkDetail>(PATBEAM_VIEW_OPEN_LINK_EVENT, {
+          bubbles: true,
+          cancelable: true,
+          detail: { url },
+        });
+        (containerRef.current ?? window).dispatchEvent(event);
+        return { status: 'success' as const };
+      }
+
+      if (classified.kind === 'blocked') {
+        return {
+          status: 'error' as const,
+          message: classified.reason || intl.formatMessage(i18n.invalidUrl),
+        };
+      }
+
       const result = await window.electron.openExternal(url);
       if (result === 'opened') {
         return { status: 'success' as const };

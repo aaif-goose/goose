@@ -24,6 +24,7 @@ import type { UserInput } from '../../types/message';
 import type { LiveVoiceController } from '../../liveVoice/useLiveVoice';
 import ChatInput, { type ChatInputAttachment } from '../../components/ChatInput';
 import type { SourceChip } from '../../components/workspace/extractMentionedFiles';
+import type { AgentViewDescriptor } from '../views/agentViewExtractor';
 import { ChatInputCard } from '../../components/ChatInputCard';
 import LoadingGoose from '../../components/LoadingGoose';
 import { cn } from '../../utils';
@@ -52,6 +53,7 @@ interface AgentPanelProps {
   onHidePanel: () => void;
   onOpenDocument?: (filePath: string, options?: { beside?: boolean }) => void;
   onOpenSourceChip?: (chip: SourceChip, options: { beside: boolean }) => void;
+  onOpenView?: (view: AgentViewDescriptor, options?: { autoOpen?: boolean; beside?: boolean }) => void;
   onOpenFilesMenu?: () => void;
   appendAttachment?: ChatInputAttachment | null;
   onAppendAttachmentConsumed?: () => void;
@@ -109,6 +111,7 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
   onHidePanel,
   onOpenDocument,
   onOpenSourceChip,
+  onOpenView,
   onOpenFilesMenu,
   appendAttachment,
   onAppendAttachmentConsumed,
@@ -463,6 +466,7 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
                 onSessionTitleChange={handleSessionTitleChange}
                 onOpenDocument={onOpenDocument}
                 onOpenSourceChip={onOpenSourceChip}
+                onOpenView={onOpenView}
                 appendAttachment={isVisible ? appendAttachment : null}
                 onAppendAttachmentConsumed={onAppendAttachmentConsumed}
               />

@@ -17,6 +17,8 @@ import type { LiveVoiceController } from '../liveVoice/useLiveVoice';
 import type { ChatInputAttachment } from '../components/ChatInput';
 import type { SourceChip } from '../components/workspace/extractMentionedFiles';
 import { AppEvents } from '../constants/events';
+import { listMcpApps } from '../acp/mcp-apps';
+import { isRetiredGooseChatApp } from '../utils/retiredApps';
 import { cn } from '../utils';
 import { useWorkbenchMatter } from './state/useWorkbenchMatter';
 import { useMatterAnnotations } from './state/useMatterAnnotations';
@@ -27,6 +29,7 @@ import { AgentPanel, type ActiveWorkbenchSession } from './agent/AgentPanel';
 import {
   DEFAULT_SPLIT,
   PaneContainer,
+  type CustomTabContext,
   type PaneFileAccess,
   type PaneTab,
   activePaneOf,
@@ -50,7 +53,23 @@ import {
   useMissingAnnotationIds,
   usePdfAnnotationOverlay,
 } from './annotations';
-import { FilesMenu, type FilesMenuFile, useFilesMenuShortcut } from './files';
+import {
+  FilesMenu,
+  type FilesMenuFile,
+  type FilesMenuView,
+  useFilesMenuShortcut,
+} from './files';
+import {
+  PATBEAM_VIEW_OPEN_LINK_EVENT,
+  ViewTab,
+  ViewsMenuButton,
+  classifyAppLink,
+  inferExtensionFromResourceUri,
+  viewDescriptorFromGooseApp,
+  type AgentViewDescriptor,
+  type PatbeamOpenTarget,
+  type PatbeamViewOpenLinkDetail,
+} from './views';
 
 export interface WorkbenchShellProps {
   activeSessions: ActiveWorkbenchSession[];
@@ -259,10 +278,74 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
   const [missingIdsByTab, setMissingIdsByTab] = useState<Record<string, ReadonlySet<string>>>({});
   const [pendingComposerAttachment, setPendingComposerAttachment] =
     useState<ChatInputAttachment | null>(null);
+  const [viewMetaByUri, setViewMetaByUri] = useState<Record<string, AgentViewDescriptor>>({});
+  const [availableViews, setAvailableViews] = useState<AgentViewDescriptor[]>([]);
 
+  const shellRef = useRef<HTMLDivElement>(null);
   const flashSeqRef = useRef(0);
   const composerAttachmentSeqRef = useRef(0);
   const pdfOverlayApisRef = useRef(new Map<string, PdfAnnotationOverlayApi>());
+
+  const activeChatId = workbench.activeJobState.activeChatId;
+
+  const availableViewsByUri = useMemo(
+    () => new Map(availableViews.map((view) => [view.resourceUri, view])),
+    [availableViews]
+  );
+
+  const refreshAvailableViews = useCallback(async (sessionId?: string) => {
+    if (typeof window.electron?.getAcpUrl !== 'function') {
+      return;
+    }
+    try {
+      const apps = await listMcpApps(sessionId);
+      const nextViews = apps
+        .filter((app) => Boolean(app.uri) && !isRetiredGooseChatApp(app))
+        .map((app) => viewDescriptorFromGooseApp(app, sessionId));
+      setAvailableViews(nextViews);
+      if (nextViews.length > 0) {
+        setViewMetaByUri((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const view of nextViews) {
+            const existing = next[view.resourceUri];
+            if (existing && view.cachedHtml && existing.cachedHtml !== view.cachedHtml) {
+              next[view.resourceUri] = { ...existing, cachedHtml: view.cachedHtml };
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
+    } catch {
+      // ACP may not be connected yet; ignore silently
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!workbench.matter) {
+      setAvailableViews([]);
+      return;
+    }
+    void refreshAvailableViews(activeChatId);
+  }, [workbench.matter, activeChatId, refreshAvailableViews]);
+
+  useEffect(() => {
+    if (filesMenuOpen && workbench.matter) {
+      void refreshAvailableViews(activeChatId);
+    }
+  }, [filesMenuOpen, workbench.matter, activeChatId, refreshAvailableViews]);
+
+  useEffect(() => {
+    const handlePlatformEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ extension?: string; sessionId?: string }>).detail;
+      if (detail?.extension === 'apps') {
+        void refreshAvailableViews(detail.sessionId || activeChatId);
+      }
+    };
+    window.addEventListener('platform-event', handlePlatformEvent);
+    return () => window.removeEventListener('platform-event', handlePlatformEvent);
+  }, [activeChatId, refreshAvailableViews]);
 
   // Reset transient annotation UI state when switching matters
   useEffect(() => {
@@ -668,17 +751,24 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
     [activePdfTab, openPdfTabs, sendAnnotationToAgent]
   );
 
-  const handleOpenSourceChip = useCallback(
-    (chip: SourceChip, options: { beside: boolean }) => {
+  const handleOpenPassageTarget = useCallback(
+    (
+      target: Pick<PatbeamOpenTarget, 'doc' | 'page' | 'quote' | 'anchor'>,
+      options: { beside: boolean; fromPaneIndex?: number }
+    ) => {
       const folder = workbench.folderPath;
       if (!folder) return;
-      const relativePath = toMatterRelativePath(chip.doc, folder);
+      const relativePath = toMatterRelativePath(target.doc, folder);
       if (!relativePath) return;
 
-      const linkedAnnotation = chip.anchor
-        ? annotations.find((item) => item.id === chip.anchor)
+      if (options.fromPaneIndex !== undefined) {
+        dispatchPanes(paneActions.setActivePane(options.fromPaneIndex));
+      }
+
+      const linkedAnnotation = target.anchor
+        ? annotations.find((item) => item.id === target.anchor)
         : undefined;
-      const targetPage = chip.page ?? linkedAnnotation?.anchor.page;
+      const targetPage = target.page ?? linkedAnnotation?.anchor.page;
 
       openMatterFile(relativePath, { beside: options.beside, page: targetPage });
 
@@ -689,19 +779,134 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
           document: relativePath,
           request: { requestId, annotationId: linkedAnnotation.id },
         });
-      } else if (targetPage !== undefined || chip.quote) {
+      } else if (targetPage !== undefined || target.quote) {
         setPdfFlash({
           document: relativePath,
           request: {
             requestId,
             ...(targetPage !== undefined ? { page: targetPage } : {}),
-            ...(chip.quote ? { quote: chip.quote } : {}),
+            ...(target.quote ? { quote: target.quote } : {}),
           },
         });
       }
     },
     [workbench.folderPath, annotations, openMatterFile]
   );
+
+  const handleOpenSourceChip = useCallback(
+    (chip: SourceChip, options: { beside: boolean }) => {
+      handleOpenPassageTarget(chip, options);
+    },
+    [handleOpenPassageTarget]
+  );
+
+  const handleViewAskAgent = useCallback(
+    (prompt: string) => {
+      revealAgentPanel();
+      setPendingComposerAttachment({
+        id: ++composerAttachmentSeqRef.current,
+        text: prompt,
+      });
+    },
+    [revealAgentPanel]
+  );
+
+  const openViewTab = useCallback(
+    (view: AgentViewDescriptor, options?: { beside?: boolean; autoOpen?: boolean }) => {
+      const known = availableViewsByUri.get(view.resourceUri);
+      const merged: AgentViewDescriptor = {
+        ...known,
+        ...view,
+        cachedHtml: view.cachedHtml ?? known?.cachedHtml,
+        sessionId: view.sessionId ?? activeChatId ?? known?.sessionId ?? null,
+      };
+
+      setViewMetaByUri((prev) => ({
+        ...prev,
+        [merged.resourceUri]: {
+          ...prev[merged.resourceUri],
+          ...merged,
+        },
+      }));
+
+      const tab = {
+        kind: 'view' as const,
+        url: merged.resourceUri,
+        title: merged.title,
+      };
+      dispatchPanes(options?.beside ? paneActions.openBeside(tab) : paneActions.openTab(tab));
+
+      const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+      updateArrangement((prev) => {
+        if (isNarrowViewport) {
+          if (options?.autoOpen) {
+            return prev;
+          }
+          return prev.layout !== 'documents' || !prev.agentHidden
+            ? { ...prev, layout: 'documents', agentHidden: true }
+            : prev;
+        }
+        return prev.layout === 'agent' && !prev.agentHidden
+          ? { ...prev, layout: 'both', agentHidden: false }
+          : prev;
+      });
+
+      if (merged.extensionName === 'apps' && !merged.cachedHtml) {
+        void refreshAvailableViews(merged.sessionId ?? activeChatId);
+      }
+    },
+    [availableViewsByUri, activeChatId, updateArrangement, refreshAvailableViews]
+  );
+
+  const renderCustomTab = useCallback(
+    (tab: PaneTab, context: CustomTabContext) => {
+      if (tab.kind !== 'view' || !tab.url) {
+        return null;
+      }
+      const meta = viewMetaByUri[tab.url] ?? availableViewsByUri.get(tab.url);
+      const extensionName = meta?.extensionName ?? inferExtensionFromResourceUri(tab.url);
+      const sessionId = meta?.sessionId ?? activeChatId ?? null;
+      return (
+        <ViewTab
+          resourceUri={tab.url}
+          extensionName={extensionName}
+          sessionId={sessionId}
+          toolName={meta?.toolName}
+          toolInput={meta?.toolInput}
+          toolOutput={meta?.toolOutput}
+          cachedHtml={meta?.cachedHtml}
+          title={meta?.title ?? tab.title}
+          onOpenPassage={(target) =>
+            handleOpenPassageTarget(target, { beside: true, fromPaneIndex: context.paneIndex })
+          }
+          onAskAgent={handleViewAskAgent}
+        />
+      );
+    },
+    [viewMetaByUri, availableViewsByUri, activeChatId, handleOpenPassageTarget, handleViewAskAgent]
+  );
+
+  // Fallback listener for `patbeam://open?...` clicks from inline MCP Apps inside chat
+  // (clicks inside a `ViewTab` are already handled and `preventDefault()`ed by `ViewTab`).
+  useEffect(() => {
+    const el = shellRef.current;
+    if (!el) return undefined;
+
+    const handleViewOpenLink = (event: Event) => {
+      if (event.defaultPrevented) return;
+      const customEvent = event as CustomEvent<PatbeamViewOpenLinkDetail>;
+      const rawUrl = customEvent.detail?.url;
+      if (typeof rawUrl !== 'string') return;
+      const classified = classifyAppLink(rawUrl);
+      if (classified.kind === 'patbeam-open') {
+        event.preventDefault();
+        handleOpenPassageTarget(classified.target, { beside: false });
+      }
+    };
+
+    el.addEventListener(PATBEAM_VIEW_OPEN_LINK_EVENT, handleViewOpenLink);
+    return () => el.removeEventListener(PATBEAM_VIEW_OPEN_LINK_EVENT, handleViewOpenLink);
+  }, [handleOpenPassageTarget]);
 
   const openAnnotationCountByDoc = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -790,6 +995,25 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
       };
     });
   }, [workbench.matterFiles, workbench.activeJob?.documents]);
+
+  const filesMenuViews = useMemo<FilesMenuView[]>(
+    () =>
+      availableViews.map((view) => ({
+        uri: view.resourceUri,
+        name: view.title,
+        detail: view.description || view.resourceUri,
+      })),
+    [availableViews]
+  );
+
+  const handleFilesMenuOpenView = useCallback(
+    (item: FilesMenuView, options?: { beside?: boolean }) => {
+      const view = availableViewsByUri.get(item.uri);
+      if (!view) return;
+      openViewTab(view, { beside: options?.beside, autoOpen: false });
+    },
+    [availableViewsByUri, openViewTab]
+  );
 
   const handleOpenFilesMenu = useCallback(() => {
     if (workbench.matter && workbench.activeJob) {
@@ -907,6 +1131,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
 
   return (
     <div
+      ref={shellRef}
       className="flex h-full w-full min-w-0 flex-col overflow-x-hidden bg-background-primary text-text-primary"
       data-testid="workbench-shell"
     >
@@ -936,9 +1161,10 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
 
         <div className="min-w-0 flex-1" />
 
-        {/* Files button + Layout segmented control + agent side controls */}
+        {/* Views + Files button + Layout segmented control + agent side controls */}
         {workbench.matter && workbench.activeJob && (
           <div className="no-drag flex flex-none items-center gap-1.5">
+            <ViewsMenuButton views={availableViews} onOpenView={openViewTab} />
             <button
               type="button"
               onClick={handleOpenFilesMenu}
@@ -1103,6 +1329,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
                   onHidePanel={toggleAgentHidden}
                   onOpenDocument={openMatterFile}
                   onOpenSourceChip={handleOpenSourceChip}
+                  onOpenView={openViewTab}
                   onOpenFilesMenu={handleOpenFilesMenu}
                   appendAttachment={pendingComposerAttachment}
                   onAppendAttachmentConsumed={handleComposerAttachmentConsumed}
@@ -1146,6 +1373,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
                       dispatch={dispatchPanes}
                       files={paneFileAccess}
                       revisions={workbench.fileRevisions}
+                      renderCustomTab={renderCustomTab}
                       renderPdfPageOverlay={renderPdfPageOverlay}
                       onPdfPageTextReady={handlePdfPageTextReady}
                       renderPdfToolbarEnd={renderPdfToolbarEnd}
@@ -1183,8 +1411,10 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
           open={filesMenuOpen}
           onOpenChange={setFilesMenuOpen}
           files={filesMenuItems}
+          views={filesMenuViews}
           onOpen={handleFilesMenuOpen}
           onOpenBeside={handleFilesMenuOpenBeside}
+          onOpenView={handleFilesMenuOpenView}
           onAddToJob={handleAddFileToJob}
           onRemoveFromJob={handleRemoveFileFromJob}
         />

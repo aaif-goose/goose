@@ -12,6 +12,10 @@ import type { LiveVoiceAvailabilityResponse_unstable } from '@aaif/goose-acp-cli
 import type { LiveVoiceController } from '../../liveVoice/useLiveVoice';
 import type { WorkspaceDocumentSummary } from '../../utils/workspaceDocuments';
 import type { SourceChip } from '../../components/workspace/extractMentionedFiles';
+import {
+  extractAgentViewsFromMessages,
+  type AgentViewDescriptor,
+} from '../views/agentViewExtractor';
 import MessageList from '../../components/MessageList';
 import ChatInput, { type ChatInputAttachment } from '../../components/ChatInput';
 import { ChatInputCard } from '../../components/ChatInputCard';
@@ -33,6 +37,7 @@ export interface AgentChatSessionProps {
   onSessionTitleChange?: (sessionId: string, title: string) => void;
   onOpenDocument?: (filePath: string) => void;
   onOpenSourceChip?: (chip: SourceChip, options: { beside: boolean }) => void;
+  onOpenView?: (view: AgentViewDescriptor, options?: { autoOpen?: boolean; beside?: boolean }) => void;
   appendAttachment?: ChatInputAttachment | null;
   onAppendAttachmentConsumed?: () => void;
 }
@@ -52,6 +57,7 @@ export const AgentChatSession: React.FC<AgentChatSessionProps> = ({
   onSessionTitleChange,
   onOpenDocument,
   onOpenSourceChip,
+  onOpenView,
   appendAttachment,
   onAppendAttachmentConsumed,
 }) => {
@@ -270,6 +276,54 @@ export const AgentChatSession: React.FC<AgentChatSessionProps> = ({
 
   const noopWorkingDirChange = useCallback(() => {}, []);
 
+  const handleOpenViewFromChat = useCallback(
+    (view: AgentViewDescriptor) => {
+      onOpenView?.(view, { autoOpen: false });
+    },
+    [onOpenView]
+  );
+
+  // Track already-seen view tool call IDs so loading history or closing a tab never re-opens it.
+  const openedViewToolIdsRef = useRef<Set<string>>(new Set());
+  const historyBaselineRecordedRef = useRef(false);
+
+  useEffect(() => {
+    openedViewToolIdsRef.current = new Set();
+    historyBaselineRecordedRef.current = false;
+  }, [sessionId]);
+
+  useEffect(() => {
+    const detectedViews = extractAgentViewsFromMessages(messages, sessionId);
+    if (!sessionLoaded || chatState === ChatState.LoadingConversation) {
+      for (const view of detectedViews) {
+        if (view.toolCallId) {
+          openedViewToolIdsRef.current.add(view.toolCallId);
+        }
+      }
+      return;
+    }
+
+    if (!historyBaselineRecordedRef.current) {
+      historyBaselineRecordedRef.current = true;
+      for (const view of detectedViews) {
+        if (view.toolCallId) {
+          openedViewToolIdsRef.current.add(view.toolCallId);
+        }
+      }
+      return;
+    }
+
+    for (const view of detectedViews) {
+      if (!view.toolCallId || openedViewToolIdsRef.current.has(view.toolCallId)) {
+        continue;
+      }
+      openedViewToolIdsRef.current.add(view.toolCallId);
+      if (isActive) {
+        onOpenView?.(view, { autoOpen: true });
+      }
+    }
+  }, [messages, sessionId, sessionLoaded, chatState, isActive, onOpenView]);
+
   if (sessionLoadError) {
     return (
       <div className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center">
@@ -325,6 +379,7 @@ export const AgentChatSession: React.FC<AgentChatSessionProps> = ({
                 workingDir={activeWorkingDir}
                 onOpenDocument={onOpenDocument}
                 onOpenSourceChip={onOpenSourceChip}
+                onOpenView={onOpenView ? handleOpenViewFromChat : undefined}
               />
               <div className="block h-6" />
             </div>

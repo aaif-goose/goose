@@ -16,15 +16,28 @@ import { cn } from '../../utils';
 import { smallIconButtonClass } from '../panes/paneStyles';
 import { type FilesMenuFile, type FilesScope, filterFiles } from './filterFiles';
 
+export interface FilesMenuView {
+  /** Resource URI (e.g. `ui://apps/claim-chart`). */
+  uri: string;
+  /** Human-readable title shown in the Views section. */
+  name: string;
+  /** Optional description or extension label. */
+  detail?: string;
+}
+
 export interface FilesMenuProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Every file of the matter. `inJob` marks the files that the job in front points to. */
   files: readonly FilesMenuFile[];
+  /** Optional saved Agent Views / Goose Apps to display in a dedicated Views section. */
+  views?: readonly FilesMenuView[];
   /** Opens the file in the active pane. The menu then closes. */
   onOpen: (file: FilesMenuFile) => void;
   /** Opens the file in the other pane. The menu then closes. */
   onOpenBeside: (file: FilesMenuFile) => void;
+  /** Opens an Agent View in a tab (or beside). The menu then closes. */
+  onOpenView?: (view: FilesMenuView, options?: { beside?: boolean }) => void;
   /** Adds a pointer from the job to the file. The file is not copied. The menu stays open. */
   onAddToJob: (file: FilesMenuFile) => void;
   /** Removes the pointer of the job. The file stays in the matter. The menu stays open. */
@@ -63,8 +76,10 @@ export function FilesMenu({
   open,
   onOpenChange,
   files,
+  views = [],
   onOpen,
   onOpenBeside,
+  onOpenView,
   onAddToJob,
   onRemoveFromJob,
 }: FilesMenuProps) {
@@ -86,17 +101,36 @@ export function FilesMenu({
   }, [open]);
 
   const shown = useMemo(() => filterFiles(files, scope, query), [files, scope, query]);
+  const shownViews = useMemo(() => {
+    if (!onOpenView || views.length === 0) return [];
+    const words = query
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (words.length === 0) return [...views];
+    return views.filter((view) => {
+      const haystack = `${view.name} ${view.detail ?? ''} ${view.uri}`
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+      return words.every((word) => haystack.includes(word));
+    });
+  }, [views, query, onOpenView]);
+
   const inOtherScope = useMemo(() => {
     if (scope !== 'job') return 0;
     const shownPaths = new Set(shown.map((file) => file.path));
     return filterFiles(files, 'matter', query).filter((file) => !shownPaths.has(file.path)).length;
   }, [files, scope, query, shown]);
 
-  const activeIndex = Math.min(cursor, Math.max(0, shown.length - 1));
+  const totalShown = shown.length + shownViews.length;
+  const activeIndex = Math.min(cursor, Math.max(0, totalShown - 1));
 
   useEffect(() => {
     listRef.current?.querySelector('[data-active="true"]')?.scrollIntoView?.({ block: 'nearest' });
-  }, [activeIndex, shown]);
+  }, [activeIndex, shown, shownViews]);
 
   const openFile = (file: FilesMenuFile, beside: boolean) => {
     if (beside) onOpenBeside(file);
@@ -104,19 +138,33 @@ export function FilesMenu({
     onOpenChange(false);
   };
 
+  const openView = (view: FilesMenuView, beside: boolean) => {
+    onOpenView?.(view, { beside });
+    onOpenChange(false);
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      setCursor(shown.length === 0 ? 0 : (activeIndex + 1) % shown.length);
+      setCursor(totalShown === 0 ? 0 : (activeIndex + 1) % totalShown);
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
-      setCursor(shown.length === 0 ? 0 : (activeIndex - 1 + shown.length) % shown.length);
+      setCursor(totalShown === 0 ? 0 : (activeIndex - 1 + totalShown) % totalShown);
     } else if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-      const file = shown[activeIndex];
       // ↵ on a button (a scope, an action of a row) is the act of that button.
-      if (!file || (event.target as HTMLElement).closest('button')) return;
-      event.preventDefault();
-      openFile(file, event.altKey || event.metaKey || event.ctrlKey);
+      if ((event.target as HTMLElement).closest('button')) return;
+      const beside = event.altKey || event.metaKey || event.ctrlKey;
+      if (activeIndex < shown.length) {
+        const file = shown[activeIndex];
+        if (!file) return;
+        event.preventDefault();
+        openFile(file, beside);
+      } else {
+        const view = shownViews[activeIndex - shown.length];
+        if (!view) return;
+        event.preventDefault();
+        openView(view, beside);
+      }
     }
   };
 
@@ -246,7 +294,63 @@ export function FilesMenu({
               );
             })}
 
-            {shown.length === 0 && (
+            {shownViews.length > 0 && onOpenView && (
+              <div className={cn(shown.length > 0 && 'mt-1.5 border-t border-border-secondary pt-1.5')}>
+                <div className="px-2.5 py-1 text-[11px] font-medium text-text-tertiary">Views</div>
+                {shownViews.map((view, viewIdx) => {
+                  const rowIndex = shown.length + viewIdx;
+                  const isActive = rowIndex === activeIndex;
+                  return (
+                    <div
+                      key={view.uri}
+                      role="option"
+                      aria-selected={isActive}
+                      data-active={isActive}
+                      onClick={(event) => openView(view, event.altKey)}
+                      onPointerMove={() => {
+                        if (!isActive) setCursor(rowIndex);
+                      }}
+                      className={cn(
+                        'group flex cursor-default items-start gap-2.5 rounded-md px-2.5 py-1.5',
+                        isActive && 'bg-background-secondary'
+                      )}
+                    >
+                      <FileIcon kind="view" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">{view.name}</span>
+                        {view.detail && (
+                          <span className="block truncate text-xs text-text-secondary">
+                            {view.detail}
+                          </span>
+                        )}
+                      </span>
+                      <span
+                        className={cn(
+                          'flex flex-none items-center gap-0.5 transition-opacity duration-150',
+                          isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                        )}
+                      >
+                        <button
+                          type="button"
+                          tabIndex={isActive ? 0 : -1}
+                          className={smallIconButtonClass}
+                          title="Open beside"
+                          aria-label={`Open beside: ${view.name}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openView(view, true);
+                          }}
+                        >
+                          <Columns2 className="size-3.5" />
+                        </button>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {shown.length === 0 && shownViews.length === 0 && (
               <p className="px-3 py-6 text-center text-xs leading-relaxed text-text-secondary">
                 {query.trim()
                   ? scope === 'job'
