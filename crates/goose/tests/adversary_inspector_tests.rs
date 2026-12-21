@@ -287,7 +287,11 @@ async fn test_adversary_block_explains_itself_without_running_or_asking() -> any
         agent_requests: Mutex::new(Vec::new()),
     });
     services
-        .update_provider(provider.clone(), ModelConfig::new("mock-model"), &session.id)
+        .update_provider(
+            provider.clone(),
+            ModelConfig::new("mock-model"),
+            &session.id,
+        )
         .await?;
     services
         .enable_extension(
