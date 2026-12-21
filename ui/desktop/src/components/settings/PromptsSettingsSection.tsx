@@ -112,7 +112,7 @@ const i18n = defineMessages({
   promptEditingDescription: {
     id: 'promptsSettings.promptEditingDescription',
     defaultMessage:
-      'Customize how PatBeam writes and analyzes patents for your practice. Edit Firm & Practice Rules to add house style, or adjust core Patent Doctrine.',
+      'Customize how PatBeam writes and analyzes patents for your practice. Firm & Practice Rules ships with an active default house style you can tailor or reset anytime, or adjust core Patent Doctrine.',
   },
   practicePromptsHeading: {
     id: 'promptsSettings.practicePromptsHeading',

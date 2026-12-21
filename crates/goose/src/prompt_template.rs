@@ -13,11 +13,11 @@ static TEMPLATE_REGISTRY: &[(&str, &str)] = &[
     ),
     (
         "firm_style.md",
-        "Firm & Practice Rules (jurisdiction defaults, language, house drafting style, citation format)",
+        "Active default house style (EP/DE/US jurisdiction defaults, drafting conventions, citation format) — customizable globally or per matter",
     ),
     (
         "patent_doctrine.md",
-        "Modular patent-domain doctrine (grounding, kind codes, jurisdiction gate, claim analysis)",
+        "Core PatBeam workbench law (epistemic grounding, kind codes, verified citations, staged Word edits, jurisdiction discipline)",
     ),
     (
         "compaction.md",
@@ -37,11 +37,11 @@ static TEMPLATE_REGISTRY: &[(&str, &str)] = &[
     ),
     (
         "apps_create.md",
-        "Prompt for generating new Goose apps based on the user instructions",
+        "Prompt for generating offline PatBeam interactive Views (claim charts, matrices, timelines)",
     ),
     (
         "apps_iterate.md",
-        "Prompt for updating existing Goose apps based on feedback",
+        "Prompt for updating existing PatBeam interactive Views based on feedback",
     ),
     (
         "permission_judge.md",
@@ -264,6 +264,28 @@ mod tests {
         let result = render_template("system.md", &context);
         assert!(result.is_ok(), "Should be able to render system.md");
         assert!(!result.unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_render_patbeam_prompts() {
+        let context: HashMap<String, String> = HashMap::new();
+
+        let doctrine = render_template("patent_doctrine.md", &context).unwrap();
+        assert!(doctrine.contains("Zero fabrication"));
+        assert!(doctrine.contains("patbeam://open"));
+
+        let style = render_template("firm_style.md", &context).unwrap();
+        assert!(style.contains("Art. 123(2)"));
+
+        let apps_create = render_template("apps_create.md", &context).unwrap();
+        assert!(apps_create.contains("create_app_content"));
+        assert!(apps_create.contains("patbeam://open"));
+        assert!(apps_create.contains("420px"));
+
+        let apps_iterate = render_template("apps_iterate.md", &context).unwrap();
+        assert!(apps_iterate.contains("update_app_content"));
+        assert!(apps_iterate.contains("patbeam://open"));
+        assert!(apps_iterate.contains("420px"));
     }
 
     #[test]

@@ -50,7 +50,9 @@ fn has_non_template_firm_rules(rendered: &str) -> bool {
             }
             continue;
         }
-        if line == "# Firm & Practice Rules" {
+        if line == "# Firm & Practice Rules"
+            || line == "# Firm & Practice Rules (Default House Style)"
+        {
             continue;
         }
         return true;
@@ -230,8 +232,9 @@ impl Operation<Session, GooseEffect> for PatentOperation {
         )?;
         let mut parts = vec![(PATENT_DOCTRINE_PROMPT_KEY.to_string(), doctrine)];
 
-        // Append firm_style.md only when the user/firm added real instructions beyond
-        // the starter heading/HTML comment so empty defaults spend zero tokens.
+        // Append firm_style.md whenever it contains real rules beyond a bare heading/HTML
+        // comment (the shipped default house style is active out of the box; blanking it
+        // out spends zero tokens).
         if let Ok(style) =
             prompt_template::render_template(FIRM_STYLE_TEMPLATE, &serde_json::json!({}))
         {
@@ -290,10 +293,15 @@ mod tests {
         let conversation = Conversation::empty();
 
         let prompt_parts = op.prompt_parts(&session, &conversation).await.unwrap();
-        assert_eq!(prompt_parts.len(), 1);
+        assert_eq!(prompt_parts.len(), 2);
         assert_eq!(prompt_parts[0].0, PATENT_DOCTRINE_PROMPT_KEY);
         assert!(prompt_parts[0].1.contains("Zero fabrication"));
-        assert!(prompt_parts[0].1.contains("Preserve publication kind codes"));
+        assert!(prompt_parts[0].1.contains("find_passage"));
+        assert!(prompt_parts[0].1.contains("propose_docx_changes"));
+        assert!(prompt_parts[0].1.contains("patbeam://open"));
+        assert!(prompt_parts[0].1.contains("publication kind codes"));
+        assert_eq!(prompt_parts[1].0, FIRM_STYLE_PROMPT_KEY);
+        assert!(prompt_parts[1].1.contains("Problem-Solution Approach"));
 
         let moim_parts = op.moim_parts(&session, &conversation).await.unwrap();
         assert_eq!(moim_parts.len(), 1);
@@ -322,6 +330,9 @@ mod tests {
         let conversation = Conversation::empty();
 
         let prompt_parts = op.prompt_parts(&session, &conversation).await.unwrap();
+        assert_eq!(prompt_parts.len(), 3);
+        assert_eq!(prompt_parts[0].0, PATENT_DOCTRINE_PROMPT_KEY);
+        assert_eq!(prompt_parts[1].0, FIRM_STYLE_PROMPT_KEY);
         let matter_part = prompt_parts
             .iter()
             .find(|(k, _)| k == MATTER_FIRM_STYLE_PROMPT_KEY)
@@ -455,9 +466,16 @@ mod tests {
     }
 
     #[test]
-    fn skips_default_empty_firm_style_and_keeps_custom_rules() {
-        let starter = include_str!("../../prompts/firm_style.md");
-        assert!(!has_non_template_firm_rules(starter));
+    fn shipped_firm_style_is_active_and_blank_override_is_skipped() {
+        let shipped = include_str!("../../prompts/firm_style.md");
+        assert!(has_non_template_firm_rules(shipped));
+        assert!(!has_non_template_firm_rules(""));
+        assert!(!has_non_template_firm_rules(
+            "# Firm & Practice Rules\n\n<!-- intentionally blanked out -->\n"
+        ));
+        assert!(!has_non_template_firm_rules(
+            "# Firm & Practice Rules (Default House Style)\n\n<!-- blank -->\n"
+        ));
         assert!(has_non_template_firm_rules(
             "# Firm & Practice Rules\n\nDefault jurisdiction: EPO & DE. Write office-action drafts in German when requested."
         ));
