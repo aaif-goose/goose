@@ -1,8 +1,13 @@
 //! Modular PatBeam patent operation:
-//! - Contributes the cache-stable `patent_doctrine.md` prompt module via `prompt_parts`.
+//! - Contributes the cache-stable `patent_doctrine.md` prompt module, optional global
+//!   `firm_style.md`, and optional per-matter `.patbeam/firm_style.md` via `prompt_parts`.
 //! - Contributes live direct-to-office API key presence booleans (never secret values)
-//!   into per-turn `<turn-context>` via `moim_parts`, so adding a key mid-session takes
-//!   effect immediately without busting LLM prompt caching.
+//!   and lightweight `<matter-context>` metadata into per-turn `<turn-context>` via
+//!   `moim_parts`, so mid-session changes take effect without busting LLM prompt caching.
+
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -18,6 +23,13 @@ pub const PATENT_DOCTRINE_PROMPT_KEY: &str = "patent_doctrine";
 pub const PATENT_DOCTRINE_TEMPLATE: &str = "patent_doctrine.md";
 pub const FIRM_STYLE_PROMPT_KEY: &str = "firm_style";
 pub const FIRM_STYLE_TEMPLATE: &str = "firm_style.md";
+pub const MATTER_FIRM_STYLE_PROMPT_KEY: &str = "matter_firm_style";
+
+const PATBEAM_DIR: &str = ".patbeam";
+const MATTER_FILE: &str = "matter.json";
+const MATTER_FIRM_STYLE_FILE: &str = "firm_style.md";
+const MAX_MATTER_FIRM_STYLE_BYTES: usize = 32 * 1024;
+const MAX_MATTER_JSON_BYTES: usize = 64 * 1024;
 
 fn has_non_template_firm_rules(rendered: &str) -> bool {
     let mut in_comment = false;
@@ -44,6 +56,90 @@ fn has_non_template_firm_rules(rendered: &str) -> bool {
         return true;
     }
     false
+}
+
+/// True iff `<working_dir>/.patbeam/matter.json` is a regular file.
+fn is_matter_dir(working_dir: &Path) -> bool {
+    working_dir.join(PATBEAM_DIR).join(MATTER_FILE).is_file()
+}
+
+/// Best-effort bounded UTF-8 file read. Returns `None` if missing, not a regular
+/// file, unreadable, invalid UTF-8, or larger than `max_bytes`.
+fn read_bounded_utf8(path: &Path, max_bytes: usize) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > max_bytes as u64 {
+        if metadata.is_file() {
+            tracing::warn!(
+                "Skipping {} because it exceeds the {} byte limit",
+                path.display(),
+                max_bytes
+            );
+        }
+        return None;
+    }
+
+    let mut bytes = Vec::new();
+    file.take((max_bytes + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > max_bytes {
+        tracing::warn!(
+            "Skipping {} because it exceeds the {} byte limit",
+            path.display(),
+            max_bytes
+        );
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn read_matter_firm_style(working_dir: &Path) -> Option<String> {
+    if !is_matter_dir(working_dir) {
+        return None;
+    }
+    let style_path = working_dir.join(PATBEAM_DIR).join(MATTER_FIRM_STYLE_FILE);
+    let content = read_bounded_utf8(&style_path, MAX_MATTER_FIRM_STYLE_BYTES)?;
+    has_non_template_firm_rules(&content).then_some(content)
+}
+
+fn resolve_matter_name(working_dir: &Path) -> String {
+    let matter_path = working_dir.join(PATBEAM_DIR).join(MATTER_FILE);
+    if let Some(raw) = read_bounded_utf8(&matter_path, MAX_MATTER_JSON_BYTES) {
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(name) = json
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return name.replace(['\r', '\n'], " ");
+            }
+        }
+    }
+
+    working_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.replace(['\r', '\n'], " "))
+        .unwrap_or_else(|| "Untitled matter".to_string())
+}
+
+fn format_matter_context_moim(working_dir: &Path) -> Option<String> {
+    if !is_matter_dir(working_dir) {
+        return None;
+    }
+    let name = resolve_matter_name(working_dir);
+    let style_state = if read_matter_firm_style(working_dir).is_some() {
+        "configured"
+    } else {
+        "none"
+    };
+    Some(format!(
+        "<matter-context>\nactive_matter: {name}\nmatter_style_override: {style_state}\n</matter-context>"
+    ))
 }
 
 /// Boolean presence snapshot for direct-to-office patent API keys.
@@ -143,6 +239,12 @@ impl Operation<Session, GooseEffect> for PatentOperation {
                 parts.push((FIRM_STYLE_PROMPT_KEY.to_string(), style));
             }
         }
+
+        // Layer per-matter style rules on top of firm defaults when inside a PatBeam matter.
+        if let Some(matter_style) = read_matter_firm_style(&session.working_dir) {
+            parts.push((MATTER_FIRM_STYLE_PROMPT_KEY.to_string(), matter_style));
+        }
+
         Ok(parts)
     }
 
@@ -155,13 +257,25 @@ impl Operation<Session, GooseEffect> for PatentOperation {
             return Ok(Vec::new());
         }
         let presence = (self.key_probe)();
-        Ok(vec![presence.format_moim_block()])
+        let mut parts = vec![presence.format_moim_block()];
+        if let Some(matter_context) = format_matter_context_moim(&session.working_dir) {
+            parts.push(matter_context);
+        }
+        Ok(parts)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+
+    fn session_in(dir: &Path) -> Session {
+        Session {
+            working_dir: dir.to_path_buf(),
+            ..Session::default()
+        }
+    }
 
     #[tokio::test]
     async fn injects_patent_doctrine_and_moim_key_state() {
@@ -171,7 +285,8 @@ mod tests {
             mistral_ocr: false,
             dpma: false,
         });
-        let session = Session::default();
+        let temp = tempfile::tempdir().unwrap();
+        let session = session_in(temp.path());
         let conversation = Conversation::empty();
 
         let prompt_parts = op.prompt_parts(&session, &conversation).await.unwrap();
@@ -190,9 +305,138 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn matter_with_firm_style_appends_prompt_part_and_configured_moim() {
+        let op = PatentOperation::with_key_probe(PatentKeyPresence::default);
+        let temp = tempfile::tempdir().unwrap();
+        let patbeam = temp.path().join(".patbeam");
+        fs::create_dir_all(&patbeam).unwrap();
+        fs::write(
+            patbeam.join("matter.json"),
+            r#"{"name": "EP-2026-0412 Battery Separator"}"#,
+        )
+        .unwrap();
+        let custom_rules = "# Matter Rules\n\nAlways draft claims in British English.";
+        fs::write(patbeam.join("firm_style.md"), custom_rules).unwrap();
+
+        let session = session_in(temp.path());
+        let conversation = Conversation::empty();
+
+        let prompt_parts = op.prompt_parts(&session, &conversation).await.unwrap();
+        let matter_part = prompt_parts
+            .iter()
+            .find(|(k, _)| k == MATTER_FIRM_STYLE_PROMPT_KEY)
+            .expect("expected matter_firm_style prompt part");
+        assert_eq!(matter_part.1, custom_rules);
+
+        let moim_parts = op.moim_parts(&session, &conversation).await.unwrap();
+        assert_eq!(moim_parts.len(), 2);
+        assert_eq!(
+            moim_parts[1],
+            "<matter-context>\nactive_matter: EP-2026-0412 Battery Separator\nmatter_style_override: configured\n</matter-context>"
+        );
+    }
+
+    #[tokio::test]
+    async fn matter_without_firm_style_emits_moim_none_and_skips_prompt_part() {
+        let op = PatentOperation::with_key_probe(PatentKeyPresence::default);
+        let temp = tempfile::tempdir().unwrap();
+        let matter_dir = temp.path().join("acme-lidar-fto");
+        let patbeam = matter_dir.join(".patbeam");
+        fs::create_dir_all(&patbeam).unwrap();
+        // Empty JSON object tests directory basename fallback for matter name.
+        fs::write(patbeam.join("matter.json"), "{}").unwrap();
+
+        let session = session_in(&matter_dir);
+        let conversation = Conversation::empty();
+
+        let prompt_parts = op.prompt_parts(&session, &conversation).await.unwrap();
+        assert!(prompt_parts
+            .iter()
+            .all(|(k, _)| k != MATTER_FIRM_STYLE_PROMPT_KEY));
+
+        let moim_parts = op.moim_parts(&session, &conversation).await.unwrap();
+        assert_eq!(moim_parts.len(), 2);
+        assert_eq!(
+            moim_parts[1],
+            "<matter-context>\nactive_matter: acme-lidar-fto\nmatter_style_override: none\n</matter-context>"
+        );
+    }
+
+    #[tokio::test]
+    async fn matter_ignores_comments_only_and_oversized_firm_style() {
+        let op = PatentOperation::with_key_probe(PatentKeyPresence::default);
+        let temp = tempfile::tempdir().unwrap();
+        let patbeam = temp.path().join(".patbeam");
+        fs::create_dir_all(&patbeam).unwrap();
+        fs::write(patbeam.join("matter.json"), r#"{"name": "Alpha"}"#).unwrap();
+
+        // Comments-only firm_style.md should be skipped.
+        fs::write(
+            patbeam.join("firm_style.md"),
+            "# Firm & Practice Rules\n\n<!-- placeholder only -->\n",
+        )
+        .unwrap();
+        let session = session_in(temp.path());
+        let conversation = Conversation::empty();
+        assert!(op
+            .prompt_parts(&session, &conversation)
+            .await
+            .unwrap()
+            .iter()
+            .all(|(k, _)| k != MATTER_FIRM_STYLE_PROMPT_KEY));
+        assert!(op.moim_parts(&session, &conversation).await.unwrap()[1]
+            .contains("matter_style_override: none"));
+
+        // Oversized (> 32 KiB) firm_style.md should be safely skipped without erroring.
+        fs::write(
+            patbeam.join("firm_style.md"),
+            "x".repeat(MAX_MATTER_FIRM_STYLE_BYTES + 1),
+        )
+        .unwrap();
+        assert!(op
+            .prompt_parts(&session, &conversation)
+            .await
+            .unwrap()
+            .iter()
+            .all(|(k, _)| k != MATTER_FIRM_STYLE_PROMPT_KEY));
+        assert!(op.moim_parts(&session, &conversation).await.unwrap()[1]
+            .contains("matter_style_override: none"));
+    }
+
+    #[tokio::test]
+    async fn outside_matter_emits_no_matter_context_and_ignores_stray_firm_style() {
+        let op = PatentOperation::with_key_probe(PatentKeyPresence::default);
+        let temp = tempfile::tempdir().unwrap();
+        let patbeam = temp.path().join(".patbeam");
+        fs::create_dir_all(&patbeam).unwrap();
+        // Stray firm_style.md without a regular matter.json file (even if matter.json is a dir).
+        fs::create_dir_all(patbeam.join("matter.json")).unwrap();
+        fs::write(patbeam.join("firm_style.md"), "Stray rule").unwrap();
+
+        let session = session_in(temp.path());
+        let conversation = Conversation::empty();
+
+        let prompt_parts = op.prompt_parts(&session, &conversation).await.unwrap();
+        assert!(prompt_parts
+            .iter()
+            .all(|(k, _)| k != MATTER_FIRM_STYLE_PROMPT_KEY));
+
+        let moim_parts = op.moim_parts(&session, &conversation).await.unwrap();
+        assert_eq!(moim_parts.len(), 1);
+        assert!(!moim_parts[0].contains("<matter-context>"));
+    }
+
+    #[tokio::test]
     async fn skips_doctrine_and_moim_when_system_prompt_override_is_set() {
         let op = PatentOperation::with_key_probe(PatentKeyPresence::default);
+        let temp = tempfile::tempdir().unwrap();
+        let patbeam = temp.path().join(".patbeam");
+        fs::create_dir_all(&patbeam).unwrap();
+        fs::write(patbeam.join("matter.json"), r#"{"name": "Override Test"}"#).unwrap();
+        fs::write(patbeam.join("firm_style.md"), "Custom rule").unwrap();
+
         let session = Session {
+            working_dir: temp.path().to_path_buf(),
             system_prompt_override: Some("Subagent override".to_string()),
             ..Session::default()
         };

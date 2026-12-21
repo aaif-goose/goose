@@ -6,7 +6,8 @@ mod builtin;
 mod supporting_files;
 
 pub(crate) use supporting_files::{
-    create_source_file, load_supporting_file, read_source_file, write_source_file,
+    create_source_file, format_loaded_supporting_file, load_supporting_file, read_source_file,
+    write_source_file,
 };
 
 use crate::config::{paths::Paths, Config};
@@ -446,7 +447,39 @@ pub fn discover_skills(working_dir: Option<&Path>) -> Vec<SourceEntry> {
     discover_skills_with_config(working_dir, Config::global())
 }
 
+pub(crate) fn load_builtin_supporting_file(
+    skill: &SourceEntry,
+    relative_path: &Path,
+    display_name: &str,
+) -> std::io::Result<String> {
+    let Some(path_skill_name) = skill.path.strip_prefix(builtin::BUILTIN_SKILL_PATH_PREFIX) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("invalid builtin skill path '{}'", skill.path),
+        ));
+    };
+    if path_skill_name != skill.name {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "builtin skill path '{}' does not match skill '{}'",
+                skill.path, skill.name
+            ),
+        ));
+    }
+    let content = builtin::read_supporting_file(path_skill_name, relative_path)?;
+    format_loaded_supporting_file(&content, display_name)
+}
+
 fn discover_skills_with_config(working_dir: Option<&Path>, config: &Config) -> Vec<SourceEntry> {
+    discover_skills_with_builtins(working_dir, config, builtin::get_all())
+}
+
+fn discover_skills_with_builtins<'a>(
+    working_dir: Option<&Path>,
+    config: &Config,
+    builtins: Vec<builtin::BuiltinSkill<'a>>,
+) -> Vec<SourceEntry> {
     let roots = all_skill_dirs_with_config(working_dir, config)
         .into_iter()
         .map(|dir| SkillRoot {
@@ -458,14 +491,22 @@ fn discover_skills_with_config(working_dir: Option<&Path>, config: &Config) -> V
     let mut sources = oi_kit_agent::skills::discover_skills(roots);
     let mut seen: HashSet<_> = sources.iter().map(|source| source.name.clone()).collect();
 
-    for content in builtin::get_all() {
-        if let Some(source) = parse_skill_content(content, &PathBuf::new(), true, true) {
+    for builtin_skill in builtins {
+        if let Some(source) =
+            parse_skill_content(builtin_skill.content, &PathBuf::new(), true, true)
+        {
             if !seen.contains(&source.name) {
                 seen.insert(source.name.clone());
-                let path = format!("builtin://skills/{}", source.name);
+                let path = format!("{}{}", builtin::BUILTIN_SKILL_PATH_PREFIX, source.name);
+                let supporting_files = builtin_skill
+                    .supporting_files
+                    .into_iter()
+                    .map(|rel| format!("{path}/{rel}"))
+                    .collect();
                 sources.push(SourceEntry {
                     source_type: SourceType::BuiltinSkill,
                     path,
+                    supporting_files,
                     ..source
                 });
             }
@@ -996,5 +1037,79 @@ mod tests {
 
         crate::sources::delete_source(SourceType::Skill, &skill.path).unwrap();
         assert!(!skill_dir.exists());
+    }
+
+    #[test]
+    fn subdirectory_builtin_exposes_supporting_files_and_yields_to_user_override() {
+        use include_dir::{Dir, DirEntry, File};
+
+        static BUILTIN_DIR: Dir<'static> = Dir::new(
+            "",
+            &[DirEntry::Dir(Dir::new(
+                "epo_office_action",
+                &[
+                    DirEntry::File(File::new(
+                        "epo_office_action/SKILL.md",
+                        b"---\nname: epo-office-action\ndescription: Builtin EPO OA\n---\nBuiltin body",
+                    )),
+                    DirEntry::Dir(Dir::new(
+                        "epo_office_action/references",
+                        &[DirEntry::File(File::new(
+                            "epo_office_action/references/epo-legal-tests.md",
+                            b"Builtin legal tests",
+                        ))],
+                    )),
+                ],
+            ))],
+        );
+
+        let project = tempfile::tempdir().unwrap();
+        let path_root = tempfile::tempdir().unwrap();
+        let config = Config::new(path_root.path().join("test-config.yaml"), "skills-test").unwrap();
+        let _guard = env_lock::lock_env([
+            ("GOOSE_PATH_ROOT", path_root.path().to_str()),
+            ("PLUGINS", None),
+        ]);
+
+        // Without user override, builtin subdirectory skill is discovered with builtin:// supporting_files.
+        let discovered = discover_skills_with_builtins(
+            Some(project.path()),
+            &config,
+            builtin::collect_skills(&BUILTIN_DIR),
+        );
+        let builtin_entry = discovered
+            .iter()
+            .find(|s| s.name == "epo-office-action")
+            .expect("expected builtin subdirectory skill");
+        assert_eq!(builtin_entry.source_type, SourceType::BuiltinSkill);
+        assert_eq!(builtin_entry.path, "builtin://skills/epo-office-action");
+        assert_eq!(
+            builtin_entry.supporting_files,
+            vec!["builtin://skills/epo-office-action/references/epo-legal-tests.md"]
+        );
+
+        // User/matter skill with same name overrides builtin and supplies its own supporting files.
+        let user_skill_dir = project.path().join(".agents/skills/epo-office-action");
+        write_test_skill(&user_skill_dir, "epo-office-action", "User custom body");
+        let user_ref = user_skill_dir.join("references/custom.md");
+        std::fs::create_dir_all(user_ref.parent().unwrap()).unwrap();
+        std::fs::write(&user_ref, "User custom reference").unwrap();
+
+        let overridden = discover_skills_with_builtins(
+            Some(project.path()),
+            &config,
+            builtin::collect_skills(&BUILTIN_DIR),
+        );
+        let entry = overridden
+            .iter()
+            .find(|s| s.name == "epo-office-action")
+            .expect("expected user override skill");
+        assert_eq!(entry.source_type, SourceType::Skill);
+        assert_eq!(entry.content.trim(), "User custom body");
+        assert!(!entry.path.starts_with(builtin::BUILTIN_SKILL_PATH_PREFIX));
+        assert_eq!(
+            entry.supporting_files,
+            vec![user_ref.canonicalize().unwrap().to_string_lossy().into_owned()]
+        );
     }
 }
