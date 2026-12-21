@@ -126,6 +126,12 @@ goose run --with-extension "ENV1=value1 custom-extension-args" -t "your instruct
 goose run --with-streamable-http-extension "https://example.com/streamable" -t "your instructions"
 ```
 
+- Using a per-run Streamable HTTP descriptor file, including auth headers read from files
+
+```bash
+goose run --with-streamable-http-extension-file "./extension file.json" -t "your instructions"
+```
+
 ### Debug Mode
 
 When troubleshooting or developing complex workflows, you can enable debug mode to get more detailed information about tool execution. The `--debug` flag provides:

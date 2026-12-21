@@ -49,6 +49,7 @@ impl ProviderManager {
             Config::global(),
         );
         extensions.retain(|config| !self.disabled_extension_keys.contains(&config.key()));
+        crate::agents::run_headers::apply_run_headers_to_all(&mut extensions);
         let provider = entry
             .create_with_working_dir(extensions, session.working_dir.clone())
             .await?;

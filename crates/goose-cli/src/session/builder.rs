@@ -110,8 +110,9 @@ fn deduplicate_cli_builtins(
 fn parse_cli_flag_extensions(
     extensions: &[String],
     streamable_http_extensions: &[StreamableHttpOptions],
+    streamable_http_extension_files: &[std::path::PathBuf],
     builtins: &[String],
-) -> Vec<(String, ExtensionConfig, bool)> {
+) -> Result<Vec<(String, ExtensionConfig, bool)>, ExtensionError> {
     let mut extensions_to_load = Vec::new();
 
     for (idx, ext_str) in extensions.iter().enumerate() {
@@ -142,6 +143,15 @@ fn parse_cli_flag_extensions(
         extensions_to_load.push((label, config, false));
     }
 
+    for (idx, path) in streamable_http_extension_files.iter().enumerate() {
+        let config =
+            crate::streamable_http_extension_file::load_streamable_http_extension_file(path)
+                .map_err(|error| ExtensionError::ConfigError(error.to_string()))?;
+        let hint = truncate_with_ellipsis(&path.display().to_string(), EXTENSION_HINT_MAX_LEN);
+        let label = format!("http file #{}({})", idx + 1, hint);
+        extensions_to_load.push((label, config, false));
+    }
+
     for builtin_str in builtins {
         let configs = CliSession::parse_builtin_extensions(builtin_str);
         for config in configs {
@@ -149,7 +159,7 @@ fn parse_cli_flag_extensions(
         }
     }
 
-    extensions_to_load
+    Ok(extensions_to_load)
 }
 
 /// Configuration for building a new Goose session
@@ -170,6 +180,8 @@ pub struct SessionBuilderConfig {
     pub extensions: Vec<String>,
     /// List of streamable HTTP extension commands to add
     pub streamable_http_extensions: Vec<StreamableHttpOptions>,
+    /// JSON descriptor files for per-run Streamable HTTP extensions
+    pub streamable_http_extension_files: Vec<std::path::PathBuf>,
     /// List of builtin extension commands to add
     pub builtins: Vec<String>,
     pub no_profile: bool,
@@ -212,6 +224,7 @@ impl Default for SessionBuilderConfig {
             no_session: false,
             extensions: Vec::new(),
             streamable_http_extensions: Vec::new(),
+            streamable_http_extension_files: Vec::new(),
             builtins: Vec::new(),
             no_profile: false,
             recipe: None,
@@ -525,8 +538,9 @@ async fn collect_extension_configs(
     let mut cli_flag_extensions = parse_cli_flag_extensions(
         &session_config.extensions,
         &session_config.streamable_http_extensions,
+        &session_config.streamable_http_extension_files,
         &session_config.builtins,
-    );
+    )?;
 
     let mut all: Vec<(String, ExtensionConfig)> = configured_extensions
         .into_iter()
@@ -542,6 +556,11 @@ async fn collect_extension_configs(
     }
 
     deduplicate_cli_builtins(&all, &mut cli_flag_extensions);
+
+    let existing_keys: HashSet<String> = all.iter().map(|(_, config)| config.key()).collect();
+    cli_flag_extensions.retain(|(label, config, _)| {
+        !label.starts_with("http file") || !existing_keys.contains(&config.key())
+    });
 
     let cli_start = all.len();
     let renameable = cli_flag_extensions
@@ -883,7 +902,9 @@ mod tests {
             &extensions.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
             &[],
             &[],
-        );
+            &[],
+        )
+        .unwrap();
         let renameable = parsed
             .iter()
             .enumerate()
@@ -1011,7 +1032,7 @@ mod tests {
             .next()
             .unwrap();
         let extensions = vec![("configured".to_string(), configured)];
-        let mut cli = parse_cli_flag_extensions(&[], &[], &["developer".to_string()]);
+        let mut cli = parse_cli_flag_extensions(&[], &[], &[], &["developer".to_string()]).unwrap();
 
         deduplicate_cli_builtins(&extensions, &mut cli);
 
@@ -1024,7 +1045,7 @@ mod tests {
             "configured".to_string(),
             CliSession::parse_stdio_extension("developer:npx custom-developer").unwrap(),
         )];
-        let mut cli = parse_cli_flag_extensions(&[], &[], &["developer".to_string()]);
+        let mut cli = parse_cli_flag_extensions(&[], &[], &[], &["developer".to_string()]).unwrap();
 
         deduplicate_cli_builtins(&extensions, &mut cli);
 
@@ -1078,6 +1099,7 @@ mod tests {
                 url: "http://localhost:8080/mcp".to_string(),
                 timeout: goose::config::DEFAULT_EXTENSION_TIMEOUT,
             }],
+            streamable_http_extension_files: Vec::new(),
             builtins: vec!["developer".to_string()],
             no_profile: false,
             recipe: None,
@@ -1097,6 +1119,7 @@ mod tests {
 
         assert_eq!(config.extensions.len(), 1);
         assert_eq!(config.streamable_http_extensions.len(), 1);
+        assert!(config.streamable_http_extension_files.is_empty());
         assert_eq!(config.builtins.len(), 1);
         assert!(config.debug);
         assert_eq!(config.max_tool_repetitions, Some(5));
@@ -1115,6 +1138,7 @@ mod tests {
         assert!(!config.no_session);
         assert!(config.extensions.is_empty());
         assert!(config.streamable_http_extensions.is_empty());
+        assert!(config.streamable_http_extension_files.is_empty());
         assert!(config.builtins.is_empty());
         assert!(!config.no_profile);
         assert!(config.recipe.is_none());

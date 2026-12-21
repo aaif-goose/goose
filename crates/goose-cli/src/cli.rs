@@ -203,6 +203,15 @@ pub struct ExtensionOptions {
     pub streamable_http_extensions: Vec<StreamableHttpOptions>,
 
     #[arg(
+        long = "with-streamable-http-extension-file",
+        value_name = "PATH",
+        help = "Add a streamable HTTP extension from a JSON descriptor file (can be specified multiple times)",
+        long_help = "Add one Streamable HTTP extension from a JSON file. Can be specified multiple times. The file contains a url, optional timeout, and optional header_files map from header name to a path. Relative header file paths are resolved from the descriptor's directory. Header values are read from those files for this run only.",
+        action = clap::ArgAction::Append
+    )]
+    pub streamable_http_extension_files: Vec<PathBuf>,
+
+    #[arg(
         long = "with-builtin",
         value_name = "NAME",
         help = "Add builtin extensions by name (e.g., 'developer' or multiple: 'developer,github')",
@@ -2036,6 +2045,7 @@ async fn handle_interactive_session(args: InteractiveSessionArgs) -> Result<()> 
         no_session: false,
         extensions: extension_opts.extensions,
         streamable_http_extensions: extension_opts.streamable_http_extensions,
+        streamable_http_extension_files: extension_opts.streamable_http_extension_files,
         builtins: extension_opts.builtins,
         no_profile: extension_opts.no_profile,
         recipe: None,
@@ -2262,6 +2272,7 @@ async fn handle_run_command(
         no_session: run_behavior.no_session,
         extensions: extension_opts.extensions,
         streamable_http_extensions: extension_opts.streamable_http_extensions,
+        streamable_http_extension_files: extension_opts.streamable_http_extension_files,
         builtins: extension_opts.builtins,
         no_profile: extension_opts.no_profile,
         recipe: recipe.clone(),
@@ -2801,6 +2812,7 @@ async fn handle_default_session() -> Result<()> {
         no_session: false,
         extensions: Vec::new(),
         streamable_http_extensions: Vec::new(),
+        streamable_http_extension_files: Vec::new(),
         builtins: Vec::new(),
         no_profile: false,
         recipe: None,
@@ -3038,6 +3050,45 @@ mod tests {
             let parsed =
                 Cli::try_parse_from(["goose", "run", other[0], other[1], "--system-file", "b"]);
             assert!(parsed.is_err(), "{} must conflict", other[0]);
+        }
+    }
+
+    #[test]
+    fn run_and_session_accept_streamable_http_extension_file_with_spaces() {
+        let run = Cli::try_parse_from([
+            "goose",
+            "run",
+            "--with-streamable-http-extension-file",
+            "desc dir/extension file.json",
+            "-t",
+            "hi",
+        ])
+        .expect("parse failed");
+        match run.command {
+            Some(Command::Run { extension_opts, .. }) => {
+                assert_eq!(
+                    extension_opts.streamable_http_extension_files,
+                    vec![PathBuf::from("desc dir/extension file.json")]
+                );
+            }
+            _ => panic!("expected run command"),
+        }
+
+        let session = Cli::try_parse_from([
+            "goose",
+            "session",
+            "--with-streamable-http-extension-file",
+            "desc dir/extension file.json",
+        ])
+        .expect("parse failed");
+        match session.command {
+            Some(Command::Session { extension_opts, .. }) => {
+                assert_eq!(
+                    extension_opts.streamable_http_extension_files,
+                    vec![PathBuf::from("desc dir/extension file.json")]
+                );
+            }
+            _ => panic!("expected session command"),
         }
     }
 

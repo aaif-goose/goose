@@ -12,6 +12,7 @@ pub mod logging;
 pub mod recipes;
 pub mod session;
 pub mod signal;
+pub mod streamable_http_extension_file;
 
 // Re-export commonly used types
 pub use cli::Cli;
