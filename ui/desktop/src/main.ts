@@ -73,6 +73,7 @@ import {
 import { getWindowIconFilename } from './utils/windowIcon';
 import { registerMatterIpcHandlers } from './matter/matterIpc';
 import { registerMatterFileProtocol, registerMatterFileScheme } from './matter/matterFiles';
+import { registerWebviewSecurityGuards } from './matter/webviewSecurity';
 
 registerMatterFileScheme();
 
@@ -1266,6 +1267,7 @@ const createChat = async (
         webSecurity: true,
         nodeIntegration: false,
         contextIsolation: true,
+        webviewTag: true,
         additionalArguments: [
           JSON.stringify({
             ...appConfig,
@@ -2441,6 +2443,7 @@ async function appMain() {
 
   const rendererSession = session.fromPartition('persist:goose');
   registerMatterFileProtocol([session.defaultSession, rendererSession]);
+  registerWebviewSecurityGuards();
   await configureProxy(session.defaultSession, rendererSession);
 
   // Ensure Windows shims are available before any MCP processes are spawned

@@ -70,6 +70,7 @@ import {
   type PatbeamOpenTarget,
   type PatbeamViewOpenLinkDetail,
 } from './views';
+import { DEFAULT_PATLEAP_URL, WebPane, normalizeWebUrl } from './web';
 
 export interface WorkbenchShellProps {
   activeSessions: ActiveWorkbenchSession[];
@@ -858,8 +859,48 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
     [availableViewsByUri, activeChatId, updateArrangement, refreshAvailableViews]
   );
 
+  const handleOpenWebTab = useCallback(() => {
+    if (!workbench.matter || !workbench.activeJob) {
+      return;
+    }
+
+    dispatchPanes(
+      paneActions.openTab({
+        kind: 'web',
+        url: DEFAULT_PATLEAP_URL,
+        title: 'PatLeap',
+      })
+    );
+
+    const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+    updateArrangement((prev) => {
+      if (isNarrowViewport) {
+        return prev.layout !== 'documents' || !prev.agentHidden
+          ? { ...prev, layout: 'documents', agentHidden: true }
+          : prev;
+      }
+      return prev.layout === 'agent' && !prev.agentHidden
+        ? { ...prev, layout: 'both', agentHidden: false }
+        : prev;
+    });
+  }, [workbench.matter, workbench.activeJob, updateArrangement]);
+
   const renderCustomTab = useCallback(
     (tab: PaneTab, context: CustomTabContext) => {
+      if (tab.kind === 'web') {
+        return (
+          <WebPane
+            initialUrl={tab.url}
+            onUrlChange={(url) => {
+              const normalized = normalizeWebUrl(url);
+              if (normalized.ok) {
+                dispatchPanes(paneActions.updateTab(tab.id, { url: normalized.url }));
+              }
+            }}
+            onTitleChange={(title) => dispatchPanes(paneActions.updateTab(tab.id, { title }))}
+          />
+        );
+      }
       if (tab.kind !== 'view' || !tab.url) {
         return null;
       }
@@ -1126,6 +1167,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
   const isAgentVisible = !arrangement.agentHidden && arrangement.layout !== 'documents';
   const showDocumentsArea = arrangement.layout === 'both' || arrangement.layout === 'documents' || arrangement.agentHidden;
   const isSidePanel = arrangement.layout === 'both' && !arrangement.agentHidden;
+  const hasActiveWebTab =
+    showDocumentsArea && panesState.panes.some((pane) => activeTabOf(pane).kind === 'web');
 
   const topBarLeftPadding = isMac && !isFullScreen ? 'pl-[78px]' : 'pl-3';
 
@@ -1240,10 +1283,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({ activeSessions, 
       <div className="flex min-h-0 min-w-0 flex-1 flex-row">
         <WorkbenchRail
           isAgentVisible={isAgentVisible}
+          hasActiveWebTab={hasActiveWebTab}
           activeFolderPath={workbench.folderPath}
           recentMatters={workbench.recentMatters}
           discoveredFolders={workbench.discoveredFolders}
           onFocusAgent={focusAgent}
+          onOpenWebTab={handleOpenWebTab}
           onChooseFolder={() => void workbench.chooseFolderAndOpen()}
           onOpenFolderPath={(target) => void workbench.openFolderPath(target)}
           onOpenSettings={handleOpenSettings}

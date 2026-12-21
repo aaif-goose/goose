@@ -253,4 +253,38 @@ describe('document panes', () => {
     const afterDelete = restoreArrangement(damaged[7], { existingPaths: ['b.pdf'] });
     expect(afterDelete.panes.map((pane) => pane.tabs[0].title)).toEqual(['B']);
   });
+
+  it('updateTab persists web tab url and title changes cleanly across serialize/restore', () => {
+    let state = paneReducer(initialPanesState, paneActions.openTab(FILES[7]));
+    const webTabId = state.panes[0].tabs[0].id;
+
+    state = paneReducer(
+      state,
+      paneActions.updateTab(webTabId, {
+        url: 'https://app.patleap.example/matters/HAL-012-EP',
+        title: 'HAL-012-EP — PatLeap',
+      })
+    );
+
+    expect(state.panes[0].tabs[0]).toMatchObject({
+      kind: 'web',
+      url: 'https://app.patleap.example/matters/HAL-012-EP',
+      title: 'HAL-012-EP — PatLeap',
+    });
+
+    // Empty/whitespace URL patch leaves existing URL intact without mutating state.
+    const unchanged = paneReducer(state, paneActions.updateTab(webTabId, { url: '   ' }));
+    expect(unchanged).toBe(state);
+
+    const saved = serializeArrangement(state);
+    expect(
+      ArrangementSchema.safeParse({ ...DEFAULT_ARRANGEMENT, panes: saved }).error?.issues ?? []
+    ).toEqual([]);
+    const restored = restoreArrangement(JSON.parse(JSON.stringify(saved)));
+    expect(restored.panes[0].tabs[0]).toMatchObject({
+      kind: 'web',
+      url: 'https://app.patleap.example/matters/HAL-012-EP',
+      title: 'HAL-012-EP — PatLeap',
+    });
+  });
 });
