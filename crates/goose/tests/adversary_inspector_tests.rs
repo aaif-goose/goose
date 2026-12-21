@@ -239,13 +239,14 @@ impl Provider for BlockingReviewProvider {
     }
 }
 
-fn tool_response_text(messages: &[Message], id: &str) -> Option<String> {
+fn tool_error_text(messages: &[Message], id: &str) -> Option<String> {
     messages
         .iter()
         .flat_map(|message| &message.content)
         .find_map(|content| match content {
             MessageContent::ToolResponse(response) if response.id == id => {
                 let result = response.tool_result.as_ref().ok()?;
+                assert_eq!(result.is_error, Some(true), "{result:?}");
                 Some(
                     result
                         .content
@@ -261,7 +262,7 @@ fn tool_response_text(messages: &[Message], id: &str) -> Option<String> {
 #[tokio::test]
 async fn test_adversary_block_explains_itself_without_running_or_asking() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
-    let _env = env_lock::lock_env([("GOOSE_PATH_ROOT", root.path().to_str())]);
+    let _env = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root.path().to_str().unwrap()))]);
     write_adversary_md(&Paths::config_dir(), "BLOCK every command");
     let marker = root.path().join("ran");
 
@@ -283,7 +284,7 @@ async fn test_adversary_block_explains_itself_without_running_or_asking() -> any
         )
         .await?;
     let provider = Arc::new(BlockingReviewProvider {
-        command: format!("touch {}", marker.display()),
+        command: format!("touch '{}'", marker.display()),
         agent_requests: Mutex::new(Vec::new()),
     });
     services
@@ -334,8 +335,8 @@ async fn test_adversary_block_explains_itself_without_running_or_asking() -> any
 
     let agent_requests = provider.agent_requests.lock().unwrap();
     assert_eq!(agent_requests.len(), 2);
-    let shown_to_user = tool_response_text(&live_messages, "call-1").unwrap();
-    let sent_to_agent = tool_response_text(&agent_requests[1], "call-1").unwrap();
+    let shown_to_user = tool_error_text(&live_messages, "call-1").unwrap();
+    let sent_to_agent = tool_error_text(&agent_requests[1], "call-1").unwrap();
     for text in [&shown_to_user, &sent_to_agent] {
         assert!(text.contains("Adversary Mode"), "{text}");
         assert!(text.contains(REVIEWER_REASON), "{text}");
