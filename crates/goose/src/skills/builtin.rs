@@ -375,4 +375,194 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
+
+    fn extract_reference_paths(content: &str) -> Vec<String> {
+        const PREFIX: &str = "references/";
+        let mut refs = Vec::new();
+
+        for after_prefix in content.split(PREFIX).skip(1) {
+            let raw_tail: String = after_prefix
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
+                .collect();
+            let trimmed_tail = raw_tail.trim_end_matches(['.', '/']);
+            if !trimmed_tail.is_empty() && !trimmed_tail.starts_with('/') {
+                let candidate = format!("{PREFIX}{trimmed_tail}");
+                if !refs.contains(&candidate) {
+                    refs.push(candidate);
+                }
+            }
+        }
+
+        refs
+    }
+
+    #[test]
+    fn patbeam_builtin_skills_pass_qa_gate() {
+        use std::collections::HashSet;
+
+        const FORBIDDEN_TOKENS: &[&str] = &[
+            "write_patent_results",
+            "mcp__flowleap__",
+            "flowleap://",
+            "patbeam-patent-data",
+            "compare_claims",
+        ];
+
+        const REQUIRED_PATENT_SKILLS: &[&str] = &[
+            "office-action-response",
+            "amendment-basis-audit",
+            "claim-chart",
+            "claim-drafting",
+            "continuation-divisional",
+            "prior-art-search",
+            "idf-triage",
+            "fto-triage",
+            "invalidity-analysis",
+            "spec-quality-check",
+        ];
+
+        let all_skills = get_all();
+        assert!(!all_skills.is_empty(), "expected compiled built-in skills");
+
+        let mut seen_names = HashSet::new();
+
+        for skill in &all_skills {
+            let (meta, _body) = parse_frontmatter::<SkillFrontmatter>(skill.content)
+                .expect("built-in skill frontmatter must parse cleanly")
+                .expect("built-in skill must contain YAML frontmatter");
+
+            let name = meta
+                .name
+                .as_deref()
+                .expect("built-in skill must declare a frontmatter name");
+            super::super::validate_skill_name(name)
+                .unwrap_or_else(|err| panic!("invalid built-in skill name {name:?}: {err:?}"));
+            assert!(
+                seen_names.insert(name.to_string()),
+                "duplicate built-in skill name: {name}"
+            );
+
+            let description = meta.description.trim();
+            assert!(
+                !description.is_empty(),
+                "built-in skill '{name}' must have a non-empty description"
+            );
+            assert!(
+                description.chars().count() <= 400,
+                "built-in skill '{name}' description exceeds 400 chars ({} chars)",
+                description.chars().count()
+            );
+
+            for forbidden in FORBIDDEN_TOKENS {
+                assert!(
+                    !skill.content.contains(forbidden),
+                    "built-in skill '{name}' contains dead/legacy reference '{forbidden}'"
+                );
+            }
+
+            for supporting in &skill.supporting_files {
+                let loaded = read_supporting_file(name, Path::new(supporting)).unwrap_or_else(
+                    |err| {
+                        panic!(
+                            "failed to load supporting file '{supporting}' for '{name}': {err}"
+                        )
+                    },
+                );
+                assert!(
+                    !loaded.trim().is_empty(),
+                    "supporting file '{supporting}' for '{name}' must not be empty"
+                );
+                for forbidden in FORBIDDEN_TOKENS {
+                    assert!(
+                        !loaded.contains(forbidden),
+                        "supporting file '{name}/{supporting}' contains dead/legacy reference '{forbidden}'"
+                    );
+                }
+            }
+
+            for mentioned_ref in extract_reference_paths(skill.content) {
+                assert!(
+                    skill.supporting_files.contains(&mentioned_ref),
+                    "built-in skill '{name}' mentions '{mentioned_ref}', which is missing from supporting_files ({:?})",
+                    skill.supporting_files
+                );
+                let loaded = read_supporting_file(name, Path::new(&mentioned_ref)).unwrap_or_else(
+                    |err| {
+                        panic!(
+                            "built-in skill '{name}' failed to read mentioned reference '{mentioned_ref}': {err}"
+                        )
+                    },
+                );
+                assert!(
+                    !loaded.trim().is_empty(),
+                    "mentioned reference '{name}/{mentioned_ref}' must not be empty"
+                );
+            }
+        }
+
+        // Subdirectory patent skills carry stricter progressive-disclosure and legal-QA invariants.
+        let mut subdir_skill_names = HashSet::new();
+        for subdir in BUILTIN_SKILLS_DIR.dirs() {
+            let Some(dir_name) = subdir.path().file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if is_dot_prefixed(dir_name) {
+                continue;
+            }
+            let Some(content) = find_skill_md(subdir) else {
+                continue;
+            };
+
+            let (meta, body) = parse_frontmatter::<SkillFrontmatter>(content)
+                .expect("subdirectory skill frontmatter must parse cleanly")
+                .expect("subdirectory skill must contain YAML frontmatter");
+            let name = meta
+                .name
+                .as_deref()
+                .expect("subdirectory skill must declare frontmatter name");
+            assert_eq!(
+                name, dir_name,
+                "subdirectory skill folder '{dir_name}' must match frontmatter name '{name}'"
+            );
+            subdir_skill_names.insert(name.to_string());
+
+            let line_count = content.lines().count();
+            assert!(
+                line_count <= 450,
+                "subdirectory skill '{name}' SKILL.md exceeds 450 lines ({line_count} lines)"
+            );
+
+            for required_key in ["last_verified", "freshness_window"] {
+                let value = meta
+                    .metadata
+                    .get(required_key)
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("");
+                assert!(
+                    !value.is_empty(),
+                    "subdirectory skill '{name}' must define non-empty metadata.{required_key}"
+                );
+            }
+
+            assert!(
+                body.lines()
+                    .any(|line| line.trim().eq_ignore_ascii_case("## What This Skill Does Not Do")),
+                "subdirectory skill '{name}' must contain an explicit '## What This Skill Does Not Do' section"
+            );
+        }
+
+        for required in REQUIRED_PATENT_SKILLS {
+            assert!(
+                subdir_skill_names.contains(*required),
+                "missing required built-in patent skill '{required}'; found: {subdir_skill_names:?}"
+            );
+        }
+
+        assert!(
+            !seen_names.contains("patent-search-method"),
+            "legacy 'patent-search-method' should be removed and replaced by 'prior-art-search'"
+        );
+    }
 }

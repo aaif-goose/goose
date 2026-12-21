@@ -111,10 +111,10 @@ mod tests {
     async fn rejects_traversal_and_mismatched_paths_on_builtin_skill() {
         let builtin = SourceEntry {
             source_type: SourceType::BuiltinSkill,
-            name: "patent-search-method".to_string(),
+            name: "prior-art-search".to_string(),
             description: String::new(),
             content: String::new(),
-            path: "builtin://skills/patent-search-method".to_string(),
+            path: "builtin://skills/prior-art-search".to_string(),
             global: true,
             writable: false,
             supporting_files: Vec::new(),
@@ -151,7 +151,7 @@ mod tests {
 
         let user_override = SourceEntry {
             source_type: SourceType::Skill,
-            name: "patent-search-method".to_string(),
+            name: "prior-art-search".to_string(),
             description: String::new(),
             content: String::new(),
             path: skill_dir.to_string_lossy().into_owned(),
@@ -165,7 +165,7 @@ mod tests {
             .read_supporting_file(&user_override, Path::new("references/custom.md"))
             .await
             .unwrap();
-        assert!(loaded.contains("# Loaded: patent-search-method/references/custom.md"));
+        assert!(loaded.contains("# Loaded: prior-art-search/references/custom.md"));
         assert!(loaded.contains("User override reference."));
     }
 }
