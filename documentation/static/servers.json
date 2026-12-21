@@ -716,6 +716,18 @@
     ]
   },
   {
+    "id": "threadify",
+    "name": "Threadify",
+    "description": "AI writing you'd actually keep. Draft Threads posts in your own voice, review replies, and schedule approved posts.",
+    "url": "https://www.threadify.app/api/mcp/threadify",
+    "link": "https://www.threadify.app/home",
+    "installation_notes": "Hosted remote MCP server (Streamable HTTP). Sign in with your Threadify account via OAuth 2.1 on first connect.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [],
+    "type": "streamable-http"
+  },
+  {
     "id": "tom",
     "name": "Top of Mind",
     "description": "Inject persistent instructions into goose's working memory every turn",
