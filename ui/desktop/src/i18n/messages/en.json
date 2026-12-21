@@ -2453,6 +2453,9 @@
   "modelsSection.resetTitle": {
     "defaultMessage": "Reset Provider and Model"
   },
+  "museCliLoginButton.reuseLogin": {
+    "defaultMessage": "Use existing Muse CLI login"
+  },
   "navigation.itemApps": {
     "defaultMessage": "Apps"
   },

@@ -1182,12 +1182,30 @@ impl AcpConnection {
                     .internal_err_ctx("Failed to authenticate provider")?;
             }
         }
+        self.finish_provider_authentication(req.provider_id).await
+    }
+
+    pub(super) async fn on_reuse_muse_cli_login(
+        &self,
+    ) -> Result<ProviderConfigChangeResponse, agent_client_protocol::Error> {
+        use crate::providers::muse_code_def::{MuseCodeProvider, MUSE_CODE_PROVIDER_NAME};
+        MuseCodeProvider::reuse_cli_login()
+            .await
+            .internal_err_ctx("Failed to reuse Muse CLI login")?;
+        self.finish_provider_authentication(MUSE_CODE_PROVIDER_NAME.to_owned())
+            .await
+    }
+
+    async fn finish_provider_authentication(
+        &self,
+        provider_id: String,
+    ) -> Result<ProviderConfigChangeResponse, agent_client_protocol::Error> {
         Config::global().invalidate_secrets_cache();
-        crate::config::mark_provider_set_up(Config::global(), &req.provider_id)
+        crate::config::mark_provider_set_up(Config::global(), &provider_id)
             .internal_err_ctx("Failed to record provider setup")?;
 
-        let provider_ids = [req.provider_id.clone()];
-        let status = Self::provider_config_status(req.provider_id.clone()).await;
+        let provider_ids = [provider_id.clone()];
+        let status = Self::provider_config_status(provider_id).await;
         self.start_provider_inventory_refresh(&provider_ids).await?;
         Ok(ProviderConfigChangeResponse { status })
     }

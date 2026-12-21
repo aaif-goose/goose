@@ -24,6 +24,84 @@ fn write_secrets(config_dir: &std::path::Path, contents: &str) {
 
 #[test]
 #[serial]
+fn muse_cli_login_is_only_used_on_explicit_acp_request() {
+    let muse_auth = tempfile::NamedTempFile::new().unwrap();
+    let auth_path = muse_auth.path().to_string_lossy();
+    std::fs::write(
+        muse_auth.path(),
+        serde_json::json!({
+            "providers": { "meta": {
+                "mechanism": "oauth",
+                "api_key": "test-muse-cli-key",
+            }},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let _env = env_lock::lock_env([
+        ("GOOSE_DISABLE_KEYRING", Some("1")),
+        ("MUSE_AUTH_PATH", Some(auth_path.as_ref())),
+        ("MUSE_CODE_HOST", Some("http://127.0.0.1:1")),
+    ]);
+
+    run_test(async move {
+        let config = TestConnectionConfig {
+            data_root: Paths::config_dir(),
+            ..Default::default()
+        };
+        let openai = common_tests::fixtures::OpenAiFixture::new(
+            vec![],
+            Arc::new(EnforceSessionId::default()),
+        )
+        .await;
+        let conn = AcpServerConnection::new(config, openai).await;
+        let inventory = send_custom(
+            conn.cx(),
+            "_goose/unstable/providers/list",
+            serde_json::json!({}),
+        )
+        .await
+        .unwrap();
+        let muse = inventory["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["providerId"] == "muse_code")
+            .expect("Muse Code is listed");
+        assert_eq!(muse["configured"], false);
+        assert!(!Paths::in_config_dir("muse_code/token.json").exists());
+
+        let reuse = send_custom(
+            conn.cx(),
+            "_goose/unstable/providers/config/reuse-muse-cli-login",
+            serde_json::json!({}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reuse["status"]["providerId"], "muse_code");
+        assert_eq!(reuse["status"]["isConfigured"], true);
+        assert!(!reuse.to_string().contains("test-muse-cli-key"));
+
+        muse_auth.close().unwrap();
+        let inventory = send_custom(
+            conn.cx(),
+            "_goose/unstable/providers/list",
+            serde_json::json!({}),
+        )
+        .await
+        .unwrap();
+        let muse = inventory["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["providerId"] == "muse_code")
+            .expect("Muse Code is listed");
+        assert_eq!(muse["configured"], true);
+    });
+}
+
+#[test]
+#[serial]
 fn acp_catalog_and_custom_provider_methods_use_core_provider_store() {
     let _env = env_lock::lock_env([
         ("GOOSE_DISABLE_KEYRING", Some("1")),

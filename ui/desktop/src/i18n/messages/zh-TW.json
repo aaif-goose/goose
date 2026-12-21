@@ -2360,6 +2360,9 @@
   "modelsSection.resetTitle": {
     "defaultMessage": "重設供應商與模型"
   },
+  "museCliLoginButton.reuseLogin": {
+    "defaultMessage": "使用現有的 Muse CLI 登入"
+  },
   "navigation.itemApps": {
     "defaultMessage": "應用程式"
   },

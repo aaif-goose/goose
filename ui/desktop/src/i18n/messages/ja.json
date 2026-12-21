@@ -2360,6 +2360,9 @@
   "modelsSection.resetTitle": {
     "defaultMessage": "プロバイダーとモデルをリセット"
   },
+  "museCliLoginButton.reuseLogin": {
+    "defaultMessage": "既存の Muse CLI ログインを使用"
+  },
   "navigation.itemApps": {
     "defaultMessage": "アプリ"
   },

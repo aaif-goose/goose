@@ -776,6 +776,30 @@ async fn configure_single_key(
     display_name: &str,
     key: &ConfigKey,
 ) -> anyhow::Result<bool> {
+    use goose::providers::muse_code_def::{
+        has_configured_token, MuseCodeProvider, MUSE_CODE_PROVIDER_NAME,
+    };
+
+    if provider_name == MUSE_CODE_PROVIDER_NAME && key.oauth_flow {
+        let mut choices = cliclack::select("How would you like to configure Muse Code?")
+            .item("sign_in", "Sign in to Muse Code", "")
+            .item("reuse_cli", "Use existing Muse CLI login", "");
+        if has_configured_token() {
+            choices = choices
+                .item("keep", "Keep your current goose sign-in", "")
+                .initial_value("keep");
+        }
+        match choices.interact()? {
+            "reuse_cli" => {
+                MuseCodeProvider::reuse_cli_login().await?;
+                cliclack::log::success("Using your existing Muse CLI login.")?;
+            }
+            "sign_in" => handle_oauth_configuration(provider_name, &key.name).await?,
+            _ => {}
+        }
+        return Ok(true);
+    }
+
     let from_env = std::env::var(&key.name).ok();
 
     match from_env {
