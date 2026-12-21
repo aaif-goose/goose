@@ -675,15 +675,27 @@ fn parse_value(
         "integer" => input
             .parse::<i64>()
             .map(|n| Value::Number(n.into()))
-            .map_err(|_| format!("Invalid integer '{input}'")),
+            .map_err(|_| format!("Invalid integer '{}'", display_rejected_input(input))),
         "number" => input
             .parse::<f64>()
             .ok()
             .and_then(serde_json::Number::from_f64)
             .map(Value::Number)
-            .ok_or_else(|| format!("Invalid number '{input}'")),
+            .ok_or_else(|| format!("Invalid number '{}'", display_rejected_input(input))),
         _ => Ok(Value::String(input.to_string())),
     }
+}
+
+fn display_rejected_input(input: &str) -> String {
+    let mut displayed = String::with_capacity(input.len());
+    for character in input.chars() {
+        if character.is_control() {
+            displayed.extend(character.escape_debug());
+        } else {
+            displayed.push(character);
+        }
+    }
+    displayed
 }
 
 #[cfg(test)]
@@ -934,6 +946,44 @@ mod tests {
     #[test_case("number", "0", json!(0.0); "number zero")]
     fn parse_value_accepts_valid_numbers(field_type: &str, input: &str, expected: Value) {
         assert_eq!(parse_value(input, field_type, None).unwrap(), expected);
+    }
+
+    #[test]
+    fn parse_value_escapes_control_characters_in_numeric_errors() {
+        let ansi = "\u{1b}[31mabc\u{1b}[0m";
+        let error = parse_value(ansi, "number", None).unwrap_err();
+        assert!(!error.chars().any(char::is_control), "{error:?}");
+        assert!(error.contains("\\u{1b}[31mabc\\u{1b}[0m"), "{error}");
+        assert!(!error.contains(ansi), "{error:?}");
+
+        let error = parse_value("1\r2", "integer", None).unwrap_err();
+        assert!(!error.chars().any(char::is_control), "{error:?}");
+        assert!(error.contains("1\\r2"), "{error}");
+        assert!(!error.contains('\r'), "{error:?}");
+
+        for printable in ["1e3", "1,5", "1,000", "inf"] {
+            assert_eq!(display_rejected_input(printable), printable);
+        }
+    }
+
+    #[test]
+    fn numeric_parse_error_does_not_print_raw_control_bytes() {
+        let schema = note_then_qty(false, "number", None);
+        let (input, events) = collect_scripted(
+            &schema,
+            "kept\n\u{1b}[31mabc\u{1b}[0m\n2.5\n",
+            &CancellationToken::new(),
+        );
+
+        assert_eq!(input.action, ElicitationAction::Accept);
+        assert_eq!(input.user_data.get("qty"), Some(&json!(2.5)));
+        let error = events
+            .iter()
+            .find(|event| event.contains("Invalid number"))
+            .expect("parse error was shown");
+        assert!(error.contains("\\u{1b}[31mabc\\u{1b}[0m"), "{error}");
+        assert!(!error.contains("\u{1b}[31mabc\u{1b}[0m"), "{error:?}");
+        assert!(!error.contains('\r'), "{error:?}");
     }
 
     #[test]
