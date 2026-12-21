@@ -179,3 +179,68 @@ async fn lists_skills_in_the_prompt_and_runs_them_as_commands() -> Result<()> {
         .contains("Review Card against a11y."));
     Ok(())
 }
+
+#[tokio::test]
+async fn loads_builtin_skill_supporting_files_via_builtin_uri() -> Result<()> {
+    struct BuiltinSkills;
+
+    #[async_trait]
+    impl SkillSource<()> for BuiltinSkills {
+        async fn skills(&self, _session: &()) -> Result<Vec<SourceEntry>> {
+            Ok(vec![SourceEntry {
+                source_type: SourceType::BuiltinSkill,
+                name: "epo-office-action".to_string(),
+                description: "EPO OA workflow".to_string(),
+                content: "Follow problem-solution approach.".to_string(),
+                path: "builtin://skills/epo-office-action".to_string(),
+                global: true,
+                writable: false,
+                supporting_files: vec![
+                    "builtin://skills/epo-office-action/references/epo-legal-tests.md".to_string(),
+                ],
+                properties: HashMap::new(),
+            }])
+        }
+
+        async fn read_supporting_file(
+            &self,
+            skill: &SourceEntry,
+            relative_path: &Path,
+        ) -> Result<String> {
+            assert_eq!(skill.source_type, SourceType::BuiltinSkill);
+            match relative_path.to_str() {
+                Some("references/epo-legal-tests.md") => Ok("Art. 56 EPC test".to_string()),
+                _ => Err(anyhow!("unexpected read of {}", relative_path.display())),
+            }
+        }
+    }
+
+    let op = SkillOperation::new(Arc::new(BuiltinSkills));
+    let conversation = Conversation::new_unvalidated(vec![
+        Message::user().with_text("draft OA response"),
+        load_skill_call("skill", json!({ "name": "epo-office-action" })),
+        load_skill_call(
+            "ref",
+            json!({ "name": "epo-office-action/references/epo-legal-tests.md" }),
+        ),
+    ]);
+
+    let OperationResult::Applied(step) =
+        Operation::<(), ConversationEffect>::run(&op, &(), &conversation, &emitter()).await?
+    else {
+        panic!("builtin load_skill calls should be answered");
+    };
+    let results = tool_results(appended(&step.effects)[0]);
+
+    assert_eq!(results.len(), 2);
+    assert!(!results[0].1);
+    assert!(results[0]
+        .2
+        .contains("load_skill(name: \"epo-office-action/references/epo-legal-tests.md\")"));
+    assert!(!results[0].2.contains("`cd` into the skill directory"));
+    assert_eq!(
+        results[1],
+        ("ref".into(), false, "Art. 56 EPC test".into())
+    );
+    Ok(())
+}

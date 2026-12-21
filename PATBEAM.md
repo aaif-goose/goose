@@ -16,10 +16,12 @@ See [ADR 0001 — PatBeam v1 Architecture](docs/adr/0001-patbeam-v1-architecture
 Rather than bloating `system.md` (which causes merge conflicts with upstream Goose) or duplicating API guides like `flowleap-agent-v2`'s ~10,168-word `patentAIPrompt.tsx`, PatBeam uses Goose's native modular `Operation` architecture:
 
 - **`crates/goose/src/prompts/system.md`** (~100 words): PatBeam identity, `<turn-context>`, and extension catalog — stays near-identical to upstream Goose.
-- **`crates/goose/src/prompts/patent_doctrine.md`** (~1,150 words): registered, user-editable patent doctrine (zero-fabrication grounding, publication kind-code preservation, smart non-stalling jurisdiction gate, bounded escalation ladder, missing-key honesty, claim/examination rigor, untrusted-data boundary, confidentiality, `notes.md` memory).
+- **`crates/goose/src/prompts/patent_doctrine.md`** (~1,100 tokens): registered, user-editable PatBeam workbench operating law (verified `find_passage` / `patbeam://open` citations, `read_annotation`, staged `.docx` edits via `propose_docx_changes`, offline interactive Views, zero-fabrication epistemic integrity & provenance, kind-code preservation, jurisdiction separation, missing-key honesty, untrusted-data boundary, confidentiality & matter isolation).
+- **`crates/goose/src/prompts/firm_style.md`** (~380 tokens, active by default): customizable firm house style (EP/DE/US jurisdiction defaults, EN/DE language matching, reference-numeral & Rule 43(1) EPC conventions, mandatory Art. 123(2)/§112(a) basis tables, EPO Problem-Solution Approach, citation/memo format) editable in Settings → Prompts and optionally extended per matter via `<matter>/.patbeam/firm_style.md`.
+- **`crates/goose/src/prompts/{apps_create.md,apps_iterate.md}`**: PatBeam-native View prompts enforcing 100% offline execution (zero external CDNs), `420px` split-pane responsiveness, clickable `patbeam://open` passage links, and legal/patent data fidelity.
 - **`crates/goose/src/agents/state_machine/ops_patent.rs`** (`PatentOperation`):
-  - Contributes `patent_doctrine.md` via `Operation::prompt_parts()` (cache-stable across turns, visible as its own row in Context X-Ray).
-  - Contributes live direct-to-office key **presence booleans only** (`EPO OPS`, `USPTO ODP`, `Mistral OCR`, `DPMA` — never secret values) via `Operation::moim_parts()` into per-turn `<turn-context>`, so adding a key mid-session takes effect immediately without busting LLM prompt caching.
+  - Contributes `patent_doctrine.md`, active default `firm_style.md`, and optional per-matter `<matter>/.patbeam/firm_style.md` via `Operation::prompt_parts()` (cache-stable across turns, visible in Context X-Ray).
+  - Contributes live direct-to-office key **presence booleans only** (`EPO OPS`, `USPTO ODP`, `Mistral OCR`, `DPMA` — never secret values) and lightweight `<matter-context>` metadata via `Operation::moim_parts()` into per-turn `<turn-context>`, so mid-session changes take effect immediately without busting LLM prompt caching.
 - **`crates/goose/src/prompts/subagent_system.md`** (~186 words): focused subagent instructions with patent evidence discipline.
 
 ## Zero-Login Patent Data
@@ -37,7 +39,8 @@ Rather than bloating `system.md` (which causes merge conflicts with upstream Goo
 
 Fork changes stay isolated to a minimal surface:
 
-- `crates/goose/src/prompts/{system.md,patent_doctrine.md,subagent_system.md}` (+ prompt snapshots & registry)
+- `crates/goose/src/prompts/{system.md,patent_doctrine.md,firm_style.md,apps_create.md,apps_iterate.md,subagent_system.md}` (+ prompt snapshots & registry)
+- `crates/goose/src/skills/{builtin.rs,mod.rs}` & `crates/goose/src/agents/state_machine/ops_skills.rs` (lazy `builtin://` `references/*.md` supporting-file loading)
 - `crates/goose/src/agents/state_machine/ops_patent.rs` (+ 1-line registration in `mod.rs`, `state_machine_builder.rs`, `context_report.rs`)
 - `crates/goose/src/agents/platform_extensions/apps.rs` & `apps_store.rs` (two-folder `AppStore` scoping matter-created views to `<matter>/.patbeam/views/` vs global kept library; zero tool-name or schema changes)
 - `crates/goose/src/skills/builtins/patent_search_method.md`

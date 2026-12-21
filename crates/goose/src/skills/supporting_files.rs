@@ -26,17 +26,20 @@ pub(crate) fn load_supporting_file(
     )
 }
 
-fn load_supporting_file_with_limit(
-    skill_dir: &Path,
-    relative: &Path,
-    skill_name: &str,
-    max_characters: usize,
-) -> io::Result<String> {
+pub(crate) fn format_loaded_supporting_file(content: &str, skill_name: &str) -> io::Result<String> {
+    format_loaded_supporting_file_with_limit(
+        content,
+        skill_name,
+        crate::agents::max_tool_response_size(),
+    )
+}
+
+fn content_character_limit(skill_name: &str, max_characters: usize) -> io::Result<usize> {
     let wrapper_characters = LOADED_FILE_PREFIX.chars().count()
         + skill_name.chars().count()
         + LOADED_FILE_SEPARATOR.chars().count()
         + LOADED_FILE_SUFFIX.chars().count();
-    let content_limit = max_characters
+    max_characters
         .checked_sub(wrapper_characters)
         .ok_or_else(|| {
             io::Error::new(
@@ -45,7 +48,30 @@ fn load_supporting_file_with_limit(
                     "maximum tool response size of {max_characters} characters is too small to load '{skill_name}'"
                 ),
             )
-        })?;
+        })
+}
+
+fn format_loaded_supporting_file_with_limit(
+    content: &str,
+    skill_name: &str,
+    max_characters: usize,
+) -> io::Result<String> {
+    let content_limit = content_character_limit(skill_name, max_characters)?;
+    if content.chars().count() > content_limit {
+        return Err(file_too_large(content_limit));
+    }
+    Ok(format!(
+        "{LOADED_FILE_PREFIX}{skill_name}{LOADED_FILE_SEPARATOR}{content}{LOADED_FILE_SUFFIX}"
+    ))
+}
+
+fn load_supporting_file_with_limit(
+    skill_dir: &Path,
+    relative: &Path,
+    skill_name: &str,
+    max_characters: usize,
+) -> io::Result<String> {
+    let content_limit = content_character_limit(skill_name, max_characters)?;
     let content = read_supporting_file_with_limit(skill_dir, relative, content_limit)?;
     Ok(format!(
         "{LOADED_FILE_PREFIX}{skill_name}{LOADED_FILE_SEPARATOR}{content}{LOADED_FILE_SUFFIX}"

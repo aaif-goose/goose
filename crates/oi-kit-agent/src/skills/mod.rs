@@ -12,7 +12,7 @@ pub use operation::{SkillOperation, SkillSource, LOAD_SKILL_TOOL_NAME};
 
 use anyhow::Result;
 use arguments::apply_skill_arguments;
-use goose_acp_types::custom_requests::SourceEntry;
+use goose_acp_types::custom_requests::{SourceEntry, SourceType};
 use std::path::Path;
 
 fn skill_argument_names(skill: &SourceEntry) -> Vec<String> {
@@ -52,22 +52,38 @@ pub fn loaded_skill_context(skill: &SourceEntry, content: &str) -> String {
 
     if !skill.supporting_files.is_empty() {
         let skill_dir = Path::new(&skill.path);
-        output.push_str(&format!(
-            "\n## Supporting Files\n\nSkill directory: {}\n\n\
-             Relative paths in this skill resolve from the skill directory. \
-             The shell tool runs in the session working directory, so use the \
-             resolved path below or `cd` into the skill directory before running \
-             supporting scripts.\n\n",
-            skill.path
-        ));
-        for file in &skill.supporting_files {
-            if let Ok(relative) = Path::new(file).strip_prefix(skill_dir) {
-                let rel_str = relative.to_string_lossy().replace('\\', "/");
-                let resolved_path = Path::new(file).to_string_lossy().replace('\\', "/");
-                output.push_str(&format!(
-                    "- {} → {} (load_skill(name: \"{}/{}\"))\n",
-                    rel_str, resolved_path, skill.name, rel_str
-                ));
+        if skill.source_type == SourceType::BuiltinSkill {
+            output.push_str(
+                "\n## Supporting Files\n\n\
+                 Load any bundled supporting file on demand with `load_skill`:\n\n",
+            );
+            for file in &skill.supporting_files {
+                if let Ok(relative) = Path::new(file).strip_prefix(skill_dir) {
+                    let rel_str = relative.to_string_lossy().replace('\\', "/");
+                    output.push_str(&format!(
+                        "- {} (load_skill(name: \"{}/{}\"))\n",
+                        rel_str, skill.name, rel_str
+                    ));
+                }
+            }
+        } else {
+            output.push_str(&format!(
+                "\n## Supporting Files\n\nSkill directory: {}\n\n\
+                 Relative paths in this skill resolve from the skill directory. \
+                 The shell tool runs in the session working directory, so use the \
+                 resolved path below or `cd` into the skill directory before running \
+                 supporting scripts.\n\n",
+                skill.path
+            ));
+            for file in &skill.supporting_files {
+                if let Ok(relative) = Path::new(file).strip_prefix(skill_dir) {
+                    let rel_str = relative.to_string_lossy().replace('\\', "/");
+                    let resolved_path = Path::new(file).to_string_lossy().replace('\\', "/");
+                    output.push_str(&format!(
+                        "- {} → {} (load_skill(name: \"{}/{}\"))\n",
+                        rel_str, resolved_path, skill.name, rel_str
+                    ));
+                }
             }
         }
     }

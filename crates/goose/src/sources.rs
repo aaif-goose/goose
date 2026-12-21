@@ -320,7 +320,6 @@ fn builtin_skill_entry(mut source: SourceEntry) -> SourceEntry {
     source.source_type = SourceType::BuiltinSkill;
     source.path = format!("builtin://skills/{}", source.name);
     source.global = true;
-    source.supporting_files.clear();
     source
 }
 
