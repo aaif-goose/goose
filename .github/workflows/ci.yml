@@ -450,7 +450,8 @@ jobs:
 
   desktop-lint:
     name: Test and Lint Electron Desktop App
-    runs-on: macos-latest
+    # The free macOS runners often do not start, so these tests did not run at all.
+    runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.code == 'true' || github.event_name != 'pull_request'
     steps:
@@ -459,6 +460,13 @@ jobs:
 
       - name: Install Dependencies
         run: source ../../bin/activate-hermit && pnpm install --frozen-lockfile
+        working-directory: ui/desktop
+
+      - name: Build the PatBeam packages
+        run: |
+          source ../../bin/activate-hermit
+          pnpm run install:patbeam-mcp
+          npm --prefix ../../packages/patbeam-mcp run build
         working-directory: ui/desktop
 
       - name: Run Lint
