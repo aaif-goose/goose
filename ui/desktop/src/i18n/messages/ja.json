@@ -335,6 +335,21 @@
   "confirmationModal.processing": {
     "defaultMessage": "処理中..."
   },
+  "connectProviderNotice.connect": {
+    "defaultMessage": "プロバイダーを接続"
+  },
+  "connectProviderNotice.recipesDescription": {
+    "defaultMessage": "プロバイダーがなくても、閲覧、保存、編集ができます。"
+  },
+  "connectProviderNotice.recipesTitle": {
+    "defaultMessage": "レシピの実行には AI プロバイダーが必要です"
+  },
+  "connectProviderNotice.schedulesDescription": {
+    "defaultMessage": "プロバイダーがなくても作成と編集はできますが、接続するまで実行はすべて失敗します。"
+  },
+  "connectProviderNotice.schedulesTitle": {
+    "defaultMessage": "スケジュールの実行には AI プロバイダーが必要です"
+  },
   "contextWindowIndicator.open": {
     "defaultMessage": "{limit} 中 {used} トークンを使用中。コンテキストウィンドウの内容を表示"
   },

@@ -335,6 +335,21 @@
   "confirmationModal.processing": {
     "defaultMessage": "Memproses..."
   },
+  "connectProviderNotice.connect": {
+    "defaultMessage": "Sambungkan pembekal"
+  },
+  "connectProviderNotice.recipesDescription": {
+    "defaultMessage": "Anda boleh membaca, menyimpan dan mengeditnya tanpa pembekal."
+  },
+  "connectProviderNotice.recipesTitle": {
+    "defaultMessage": "Resipi memerlukan pembekal AI untuk dijalankan"
+  },
+  "connectProviderNotice.schedulesDescription": {
+    "defaultMessage": "Anda boleh mencipta dan mengeditnya tanpa pembekal, tetapi setiap pelaksanaan gagal sehingga anda menyambungkannya."
+  },
+  "connectProviderNotice.schedulesTitle": {
+    "defaultMessage": "Jadual memerlukan pembekal AI untuk dijalankan"
+  },
   "contextWindowIndicator.open": {
     "defaultMessage": "{used} daripada {limit} token digunakan. Tunjukkan kandungan tetingkap konteks"
   },

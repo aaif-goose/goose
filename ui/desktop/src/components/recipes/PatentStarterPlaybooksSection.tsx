@@ -14,6 +14,7 @@ export interface PatentStarterPlaybooksSectionProps {
   runningPlaybookId: string | null;
   savingPlaybookId: string | null;
   searchTerm?: string;
+  canRun?: boolean;
   onRunPlaybook: (playbook: PatentStarterPlaybook) => void | Promise<void>;
   onSavePlaybook: (playbook: PatentStarterPlaybook) => void | Promise<void>;
 }
@@ -53,6 +54,7 @@ export default function PatentStarterPlaybooksSection({
   runningPlaybookId,
   savingPlaybookId,
   searchTerm = '',
+  canRun = true,
   onRunPlaybook,
   onSavePlaybook,
 }: PatentStarterPlaybooksSectionProps) {
@@ -180,7 +182,7 @@ export default function PatentStarterPlaybooksSection({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={isAnyRunning}
+                    disabled={isAnyRunning || !canRun}
                     onClick={() => void onRunPlaybook(playbook)}
                     title={`Run ${playbook.recipe.title}`}
                     className="h-8 flex-1 gap-1.5 text-xs font-medium"

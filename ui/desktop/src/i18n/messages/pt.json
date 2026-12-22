@@ -335,6 +335,21 @@
   "confirmationModal.processing": {
     "defaultMessage": "A processar..."
   },
+  "connectProviderNotice.connect": {
+    "defaultMessage": "Conectar um provedor"
+  },
+  "connectProviderNotice.recipesDescription": {
+    "defaultMessage": "Você pode ler, salvar e editar sem ele."
+  },
+  "connectProviderNotice.recipesTitle": {
+    "defaultMessage": "As receitas precisam de um provedor de IA para serem executadas"
+  },
+  "connectProviderNotice.schedulesDescription": {
+    "defaultMessage": "Você pode criar e editar sem ele, mas cada execução falha até você conectar um."
+  },
+  "connectProviderNotice.schedulesTitle": {
+    "defaultMessage": "Os agendamentos precisam de um provedor de IA para serem executados"
+  },
   "contextWindowIndicator.open": {
     "defaultMessage": "{used} de {limit} tokens usados. Mostrar o que está na janela de contexto"
   },

@@ -23,6 +23,7 @@ import { toastError, toastSuccess } from '../../toasts';
 import cronstrue from 'cronstrue';
 import { formatToLocalDateWithTimezone } from '../../utils/date';
 import { errorMessage } from '../../utils/conversionUtils';
+import { ConnectProviderNotice } from '../onboarding/ConnectProviderNotice';
 import { MainPanelLayout } from '../Layout/MainPanelLayout';
 import { ViewOptions } from '../../utils/navigationUtils';
 import { trackScheduleCreated, trackScheduleDeleted, getErrorType } from '../../utils/analytics';
@@ -538,6 +539,7 @@ const SchedulesView = () => {
               <p className="text-sm text-text-secondary mb-1">
                 {intl.formatMessage(i18n.description)}
               </p>
+              <ConnectProviderNotice subject="schedules" />
             </div>
           </div>
 

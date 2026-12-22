@@ -335,6 +335,21 @@
   "confirmationModal.processing": {
     "defaultMessage": "Processing..."
   },
+  "connectProviderNotice.connect": {
+    "defaultMessage": "Connect a provider"
+  },
+  "connectProviderNotice.recipesDescription": {
+    "defaultMessage": "You can read, save and edit them without it."
+  },
+  "connectProviderNotice.recipesTitle": {
+    "defaultMessage": "Playbooks and recipes need an AI provider to run"
+  },
+  "connectProviderNotice.schedulesDescription": {
+    "defaultMessage": "You can create and edit them without it, but each run fails until you connect one."
+  },
+  "connectProviderNotice.schedulesTitle": {
+    "defaultMessage": "Schedules need an AI provider to run"
+  },
   "contextWindowIndicator.open": {
     "defaultMessage": "{used} of {limit} tokens used. Show what is in the context window"
   },

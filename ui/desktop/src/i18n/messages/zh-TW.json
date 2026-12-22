@@ -335,6 +335,21 @@
   "confirmationModal.processing": {
     "defaultMessage": "正在處理…"
   },
+  "connectProviderNotice.connect": {
+    "defaultMessage": "連接提供者"
+  },
+  "connectProviderNotice.recipesDescription": {
+    "defaultMessage": "沒有提供者時，您仍可以閱讀、儲存和編輯。"
+  },
+  "connectProviderNotice.recipesTitle": {
+    "defaultMessage": "執行配方需要 AI 提供者"
+  },
+  "connectProviderNotice.schedulesDescription": {
+    "defaultMessage": "沒有提供者時，您仍可以建立和編輯，但在連接之前每次執行都會失敗。"
+  },
+  "connectProviderNotice.schedulesTitle": {
+    "defaultMessage": "執行排程需要 AI 提供者"
+  },
   "contextWindowIndicator.open": {
     "defaultMessage": "已使用 {used} / {limit} 個 token。查看上下文視窗內容"
   },

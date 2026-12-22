@@ -335,6 +335,21 @@
   "confirmationModal.processing": {
     "defaultMessage": "Đang xử lý..."
   },
+  "connectProviderNotice.connect": {
+    "defaultMessage": "Kết nối nhà cung cấp"
+  },
+  "connectProviderNotice.recipesDescription": {
+    "defaultMessage": "Bạn vẫn có thể đọc, lưu và chỉnh sửa khi chưa có nhà cung cấp."
+  },
+  "connectProviderNotice.recipesTitle": {
+    "defaultMessage": "Công thức cần nhà cung cấp AI để chạy"
+  },
+  "connectProviderNotice.schedulesDescription": {
+    "defaultMessage": "Bạn vẫn có thể tạo và chỉnh sửa, nhưng mỗi lần chạy sẽ thất bại cho đến khi bạn kết nối nhà cung cấp."
+  },
+  "connectProviderNotice.schedulesTitle": {
+    "defaultMessage": "Lịch trình cần nhà cung cấp AI để chạy"
+  },
   "contextWindowIndicator.open": {
     "defaultMessage": "Đã dùng {used} trong {limit} token. Xem nội dung cửa sổ ngữ cảnh"
   },

@@ -335,6 +335,21 @@
   "confirmationModal.processing": {
     "defaultMessage": "Memproses..."
   },
+  "connectProviderNotice.connect": {
+    "defaultMessage": "Hubungkan penyedia"
+  },
+  "connectProviderNotice.recipesDescription": {
+    "defaultMessage": "Anda dapat membaca, menyimpan, dan mengeditnya tanpa penyedia."
+  },
+  "connectProviderNotice.recipesTitle": {
+    "defaultMessage": "Resep memerlukan penyedia AI untuk dijalankan"
+  },
+  "connectProviderNotice.schedulesDescription": {
+    "defaultMessage": "Anda dapat membuat dan mengeditnya tanpa penyedia, tetapi setiap eksekusi gagal sampai Anda menghubungkannya."
+  },
+  "connectProviderNotice.schedulesTitle": {
+    "defaultMessage": "Jadwal memerlukan penyedia AI untuk dijalankan"
+  },
   "contextWindowIndicator.open": {
     "defaultMessage": "{used} dari {limit} token terpakai. Tampilkan isi jendela konteks"
   },

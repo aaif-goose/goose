@@ -335,6 +335,21 @@
   "confirmationModal.processing": {
     "defaultMessage": "Traitement en cours..."
   },
+  "connectProviderNotice.connect": {
+    "defaultMessage": "Connecter un fournisseur"
+  },
+  "connectProviderNotice.recipesDescription": {
+    "defaultMessage": "Vous pouvez les lire, les enregistrer et les modifier sans fournisseur."
+  },
+  "connectProviderNotice.recipesTitle": {
+    "defaultMessage": "Les recettes nécessitent un fournisseur d'IA pour s'exécuter"
+  },
+  "connectProviderNotice.schedulesDescription": {
+    "defaultMessage": "Vous pouvez les créer et les modifier sans fournisseur, mais chaque exécution échoue tant que vous n'en avez pas connecté un."
+  },
+  "connectProviderNotice.schedulesTitle": {
+    "defaultMessage": "Les planifications nécessitent un fournisseur d'IA pour s'exécuter"
+  },
   "contextWindowIndicator.open": {
     "defaultMessage": "{used} sur {limit} jetons utilisés. Afficher le contenu de la fenêtre de contexte"
   },

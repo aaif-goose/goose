@@ -335,6 +335,21 @@
   "confirmationModal.processing": {
     "defaultMessage": "Обработка..."
   },
+  "connectProviderNotice.connect": {
+    "defaultMessage": "Подключить провайдера"
+  },
+  "connectProviderNotice.recipesDescription": {
+    "defaultMessage": "Читать, сохранять и редактировать их можно и без него."
+  },
+  "connectProviderNotice.recipesTitle": {
+    "defaultMessage": "Для запуска рецептов нужен провайдер ИИ"
+  },
+  "connectProviderNotice.schedulesDescription": {
+    "defaultMessage": "Создавать и редактировать их можно и без него, но каждый запуск завершится ошибкой, пока вы не подключите провайдера."
+  },
+  "connectProviderNotice.schedulesTitle": {
+    "defaultMessage": "Для запуска расписаний нужен провайдер ИИ"
+  },
   "contextWindowIndicator.open": {
     "defaultMessage": "Использовано {used} из {limit} токенов. Показать содержимое контекстного окна"
   },

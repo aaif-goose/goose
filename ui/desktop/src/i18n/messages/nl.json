@@ -335,6 +335,21 @@
   "confirmationModal.processing": {
     "defaultMessage": "Bezig..."
   },
+  "connectProviderNotice.connect": {
+    "defaultMessage": "Provider verbinden"
+  },
+  "connectProviderNotice.recipesDescription": {
+    "defaultMessage": "U kunt ze zonder provider lezen, opslaan en bewerken."
+  },
+  "connectProviderNotice.recipesTitle": {
+    "defaultMessage": "Recepten hebben een AI-provider nodig om te worden uitgevoerd"
+  },
+  "connectProviderNotice.schedulesDescription": {
+    "defaultMessage": "U kunt ze zonder provider maken en bewerken, maar elke uitvoering mislukt totdat u er een verbindt."
+  },
+  "connectProviderNotice.schedulesTitle": {
+    "defaultMessage": "Planningen hebben een AI-provider nodig om te worden uitgevoerd"
+  },
   "contextWindowIndicator.open": {
     "defaultMessage": "{used} van {limit} tokens gebruikt. Laat zien wat er in het contextvenster zit"
   },

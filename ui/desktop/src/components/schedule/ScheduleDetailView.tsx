@@ -3,6 +3,8 @@ import type { ScheduledJobDto, SessionInfo } from '@aaif/goose-acp-client';
 import { Button } from '../ui/button';
 import { ScrollArea } from '../ui/scroll-area';
 import BackButton from '../ui/BackButton';
+import { useAiProvider } from '../onboarding/AiProviderContext';
+import { ConnectProviderNotice } from '../onboarding/ConnectProviderNotice';
 import { Card } from '../ui/card';
 import {
   acpListScheduleSessions,
@@ -99,6 +101,7 @@ function metaNumber(session: SessionInfo, key: string): number | undefined {
 
 const ScheduleDetailView: React.FC<ScheduleDetailViewProps> = ({ scheduleId, onNavigateBack }) => {
   const intl = useIntl();
+  const aiProvider = useAiProvider();
   const setView = useNavigation();
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [isLoadingSessions, setIsLoadingSessions] = useState(false);
@@ -295,6 +298,7 @@ const ScheduleDetailView: React.FC<ScheduleDetailViewProps> = ({ scheduleId, onN
         <BackButton onClick={onNavigateBack} />
         <h1 className="text-4xl font-light mt-1 mb-1 pt-8">{intl.formatMessage(i18n.scheduleDetails)}</h1>
         <p className="text-sm text-text-secondary mb-1">{intl.formatMessage(i18n.viewingScheduleId, { id: scheduleId })}</p>
+        <ConnectProviderNotice subject="schedules" />
       </div>
 
       <ScrollArea className="flex-grow">
@@ -368,7 +372,9 @@ const ScheduleDetailView: React.FC<ScheduleDetailViewProps> = ({ scheduleId, onN
             <div className="flex flex-col md:flex-row gap-2">
               <Button
                 onClick={handleRunNow}
-                disabled={isActionLoading || scheduleDetails?.currentlyRunning}
+                disabled={
+                  aiProvider.missing || isActionLoading || scheduleDetails?.currentlyRunning
+                }
                 className="w-full md:w-auto"
               >
                 {intl.formatMessage(i18n.runScheduleNow)}
