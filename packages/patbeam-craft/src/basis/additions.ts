@@ -1,0 +1,252 @@
+import type { RedlineBlock, RedlineModel } from '../ooxml/review.js';
+import { tokenize, toSuperscript, type BasisLanguage, type Token } from './tokens.js';
+
+/** The words on each side of an addition that are compared with it. */
+const CONTEXT_WORDS = 4;
+/** A phrase with fewer words goes past the next comma: ", circular," alone shows nothing. */
+const MIN_PHRASE_WORDS = 3;
+
+export interface BasisAddition {
+  kind: 'addition';
+  /** Absent for text that is not in a numbered claim. */
+  claim?: number;
+  paraId: string;
+  /** The `w:id` of each tracked change that the addition holds. */
+  changeIds: string[];
+  authors: string[];
+  text: string;
+  /** Deleted text directly at the addition. */
+  replaces: string[];
+  addition: Token[];
+  before: Token[];
+  after: Token[];
+  /** The accepted text of the paragraph. The offsets of the tokens are in it. */
+  paragraphText: string;
+}
+
+export interface BasisDeletion {
+  kind: 'deletion';
+  claim?: number;
+  paraId: string;
+  changeIds: string[];
+  authors: string[];
+  text: string;
+}
+
+/** An addition with no words to compare: a reference sign, a comma, "wherein". */
+export interface BasisUncompared {
+  claim?: number;
+  paraId: string;
+  changeIds: string[];
+  text: string;
+}
+
+export interface Amendments {
+  items: (BasisAddition | BasisDeletion)[];
+  uncompared: BasisUncompared[];
+  /** The accepted text of each claim. */
+  claims: Map<number, string>;
+}
+
+type ParagraphBlock = Extract<RedlineBlock, { kind: 'paragraph' }>;
+
+interface Inserted {
+  start: number;
+  end: number;
+  changeId: string;
+  author: string;
+}
+
+interface Deleted {
+  at: number;
+  text: string;
+  changeIds: string[];
+  authors: string[];
+}
+
+const CLAIM_LIST = '(?:\\d+(?:\\s*(?:,|-|–|to|or|and|bis|und|oder|à|et|ou)\\s*\\d+)*)';
+/**
+ * Claim language that a description does not use. It ends a phrase, as a comma does. Without this
+ * rule, "wherein the pad is made of silicone" never has the same words as "The pad is made of silicone".
+ */
+const CLAIM_CONNECTOR_RE = new RegExp(
+  `(?<![\\p{L}\\p{M}])(?:${[
+    'characteri[sz]ed\\s+(?:in\\s+that|by)',
+    'wherein',
+    'whereby',
+    'in\\s+which',
+    `(?:according\\s+to|as\\s+(?:claimed|defined|recited|set\\s+forth)\\s+in|as\\s+in|of|in|by)\\s+(?:any\\s+(?:one\\s+)?of\\s+|one\\s+of\\s+)?(?:the\\s+)?(?:(?:preceding|previous)\\s+)?claims?(?:\\s+${CLAIM_LIST})?`,
+    'dadurch\\s+gekennzeichnet(?:\\s*,)?(?:\\s+dass)?',
+    'wobei',
+    `(?:nach|gemäß|gemäss)\\s+(?:(?:irgend)?einem\\s+(?:der|von)\\s+)?(?:(?:vorhergehenden|vorstehenden|vorangehenden)\\s+)?(?:anspruchs?|ansprüchen?)(?:\\s+${CLAIM_LIST})?`,
+    "caractérisée?s?\\s+(?:en\\s+ce\\s+)?(?:que|qu(?=['’])|par)",
+    '(?:dans|sur|par|pour)\\s+(?:lequel|laquelle|lesquels|lesquelles)',
+    `selon\\s+(?:l['’]une\\s+(?:quelconque\\s+)?(?:des|de)\\s+)?(?:la\\s+|les\\s+)?revendications?(?:\\s+(?:précédentes|${CLAIM_LIST}))?`,
+  ].join('|')})(?![\\p{L}\\p{M}\\d])`,
+  'giu',
+);
+const CLAIM_NUMBER_RE = /^\s*(?:(?:claim|anspruch|revendication)\s+)?(\d{1,3})\s*[.):](?=\s|$)/i;
+const LIST_CLAIM_NUMBER_RE = /^(?:(?:claim|anspruch|revendication)\s+)?(\d{1,3})\s*[.):]?$/i;
+const CLAIMS_HEADING_RE = /^\s*(?:(?:amended|new|geänderte|neue|nouvelles)\s+)?(?:(?:patent)?ansprüche|claims?|revendications?(?:\s+modifiées)?)\s*:?\s*$/i;
+const CONJUNCTIONS = new Set(['and', 'or', 'und', 'oder', 'sowie', 'et', 'ou']);
+const COMMA = 1;
+const HARD = 2;
+
+function paragraphsOf(blocks: readonly RedlineBlock[]): ParagraphBlock[] {
+  return blocks.flatMap((block) =>
+    block.kind === 'paragraph' ? [block] : block.rows.flatMap((row) => row.cells.flatMap((cell) => paragraphsOf(cell.blocks))),
+  );
+}
+
+function readParagraph(block: ParagraphBlock): { text: string; inserted: Inserted[]; deleted: Deleted[] } {
+  let text = '';
+  const inserted: Inserted[] = [];
+  const deleted: Deleted[] = [];
+  for (const run of block.runs) {
+    const runText = run.verticalAlign === 'superscript' ? toSuperscript(run.text) : run.text;
+    const changeId = run.changeId ?? '';
+    const author = run.author ?? '';
+    if (run.state === 'del') {
+      const last = deleted.at(-1);
+      if (last?.at === text.length) {
+        last.text += run.text;
+        if (!last.changeIds.includes(changeId)) last.changeIds.push(changeId);
+        if (!last.authors.includes(author)) last.authors.push(author);
+      } else deleted.push({ at: text.length, text: run.text, changeIds: [changeId], authors: [author] });
+      continue;
+    }
+    if (run.state === 'ins') inserted.push({ start: text.length, end: text.length + runText.length, changeId, author });
+    text += runText;
+  }
+  return { text, inserted, deleted: deleted.filter((deletion) => deletion.text.trim()) };
+}
+
+/** For each token: 0 in a phrase, `COMMA` at a comma, `HARD` where a phrase always ends. */
+function boundaries(text: string, tokens: readonly Token[]): number[] {
+  const ranges = [...text.matchAll(CLAIM_CONNECTOR_RE)].map((match) => [match.index, match.index + match[0].length]);
+  const number = CLAIM_NUMBER_RE.exec(text);
+  if (number) ranges.push([0, number[0].length]);
+  const levels = tokens.map((token) => {
+    if (ranges.some(([start, end]) => token.start >= start && token.start < end)) return HARD;
+    if (token.kind !== 'mark') return 0;
+    if (token.forms[0] === ',') return COMMA;
+    return ['.', ';', ':', '\u0000'].includes(token.forms[0]) ? HARD : 0;
+  });
+  const isConjunction = (index: number) => tokens[index].kind === 'word' && CONJUNCTIONS.has(tokens[index].forms[0]);
+  for (let at = 0; at < tokens.length; at += 1) {
+    if (levels[at] === 0 && isConjunction(at) && levels[at - 1] !== undefined && levels[at - 1] !== 0) levels[at] = levels[at - 1];
+  }
+  for (let at = tokens.length - 1; at >= 0; at -= 1) {
+    if (levels[at] === 0 && isConjunction(at) && levels[at + 1] === HARD) levels[at] = HARD;
+  }
+  return levels;
+}
+
+const isWord = (token: Token) => token.kind !== 'mark';
+
+function contextOf(tokens: readonly Token[], levels: readonly number[], first: number, last: number, stopAt: number): { from: number; to: number } {
+  const reach = (start: number, step: number) => {
+    let words = 0;
+    let end = start;
+    for (let at = start + step; at >= 0 && at < tokens.length && words < CONTEXT_WORDS && levels[at] < stopAt; at += step) {
+      if (!isWord(tokens[at])) continue;
+      words += 1;
+      end = at;
+    }
+    return end;
+  };
+  return { from: reach(first, -1), to: reach(last, 1) };
+}
+
+/** Each addition and deletion of the tracked changes, in document order. */
+export function readAmendments(model: RedlineModel, language: BasisLanguage): Amendments {
+  const paragraphs = paragraphsOf(model.blocks).map((block) => ({ block, ...readParagraph(block) }));
+  const heading = paragraphs.findIndex(({ text }) => CLAIMS_HEADING_RE.test(text));
+  const items: Amendments['items'] = [];
+  const uncompared: BasisUncompared[] = [];
+  const claims = new Map<number, string>();
+  let claim: number | undefined;
+
+  paragraphs.forEach(({ block, text, inserted, deleted }, paragraphIndex) => {
+    if (paragraphIndex >= heading) {
+      const label = block.list?.level === 0 ? LIST_CLAIM_NUMBER_RE.exec(block.list.label ?? '') : null;
+      const number = label ?? CLAIM_NUMBER_RE.exec(text);
+      if (number) claim = Number(number[1]);
+    }
+    if (claim !== undefined) claims.set(claim, `${claims.get(claim) ?? ''}${text}\n`);
+    const at = { ...(claim === undefined ? {} : { claim }), paraId: block.paraId };
+
+    const tokens = tokenize(text, language);
+    const levels = boundaries(text, tokens);
+    const insertedAt = (token: Token) => inserted.filter((range) => range.start < token.end && range.end > token.start);
+    const covered = new Set<Inserted>();
+    const usedDeletions = new Set<Deleted>();
+    const found: { order: number; item: BasisAddition | BasisDeletion }[] = [];
+
+    let index = 0;
+    while (index < tokens.length) {
+      if (levels[index] !== 0 || insertedAt(tokens[index]).length === 0) {
+        index += 1;
+        continue;
+      }
+      const first = index;
+      let last = index;
+      while (index < tokens.length && levels[index] !== HARD && insertedAt(tokens[index]).length > 0) {
+        if (levels[index] === 0) last = index;
+        index += 1;
+      }
+      const addition = tokens.slice(first, last + 1);
+      if (!addition.some(isWord)) continue;
+
+      let { from, to } = contextOf(tokens, levels, first, last, COMMA);
+      if (tokens.slice(from, to + 1).filter(isWord).length < MIN_PHRASE_WORDS) {
+        ({ from, to } = contextOf(tokens, levels, first, last, HARD));
+      }
+      const ranges = [...new Set(addition.flatMap(insertedAt))];
+      // Past a comma or "wherein" in the same insertion, a deletion is not at the added words.
+      const afterBoundary = tokens[first - 1] && levels[first - 1] !== 0 ? tokens[first - 1].end : 0;
+      const beforeBoundary = tokens[last + 1] && levels[last + 1] !== 0 ? tokens[last + 1].start : text.length;
+      const start = Math.max(afterBoundary, Math.min(...ranges.map((range) => range.start), addition[0].start));
+      const end = Math.min(beforeBoundary, Math.max(...ranges.map((range) => range.end), addition[addition.length - 1].end));
+      const replaced = deleted.filter(
+        (deletion) =>
+          !usedDeletions.has(deletion) &&
+          deletion.at >= afterBoundary &&
+          deletion.at <= beforeBoundary &&
+          !text.slice(deletion.at, start).trim() &&
+          !text.slice(end, deletion.at).trim(),
+      );
+      for (const deletion of replaced) usedDeletions.add(deletion);
+      for (const range of ranges) covered.add(range);
+      found.push({
+        order: addition[0].start,
+        item: {
+          kind: 'addition',
+          ...at,
+          changeIds: [...new Set([...ranges.map((range) => range.changeId), ...replaced.flatMap((deletion) => deletion.changeIds)])],
+          authors: [...new Set(ranges.map((range) => range.author))],
+          text: text.slice(addition[0].start, addition[addition.length - 1].end),
+          replaces: replaced.map((deletion) => deletion.text.trim()),
+          addition,
+          before: tokens.slice(from, first),
+          after: tokens.slice(last + 1, to + 1),
+          paragraphText: text,
+        },
+      });
+    }
+
+    for (const deletion of deleted) {
+      if (usedDeletions.has(deletion)) continue;
+      found.push({
+        order: deletion.at,
+        item: { kind: 'deletion', ...at, changeIds: deletion.changeIds, authors: deletion.authors, text: deletion.text.trim() },
+      });
+    }
+    items.push(...found.sort((a, b) => a.order - b.order).map(({ item }) => item));
+    for (const range of inserted) {
+      const rangeText = text.slice(range.start, range.end).trim();
+      if (rangeText && !covered.has(range)) uncompared.push({ ...at, changeIds: [range.changeId], text: rangeText });
+    }
+  });
+  return { items, uncompared, claims };
+}

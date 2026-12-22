@@ -692,7 +692,7 @@ const STOPWORDS = new Set<string>([
   'selon',
 ]);
 
-const NON_PART_KEYWORDS = new Set<string>([
+export const NON_PART_KEYWORDS = new Set<string>([
   'claim',
   'claims',
   'anspruch',
