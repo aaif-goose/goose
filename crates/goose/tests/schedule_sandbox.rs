@@ -6,8 +6,9 @@ use goose::agents::{
     GoosePlatform, ScheduleTool, StateMachineServices, StateMachineServicesConfig, ToolCallContext,
 };
 use goose::config::permission::PermissionManager;
+use goose::config::GooseMode;
 use goose::scheduler::{ScheduledJob, Scheduler};
-use goose::session::SessionManager;
+use goose::session::{SessionManager, SessionType};
 use rmcp::model::CallToolResult;
 use std::path::Path;
 use std::sync::Arc;
@@ -98,8 +99,28 @@ impl Scheduled {
         format!("{result:?}")
     }
 
-    /// Schedules `recipe` with the tool call of a session working in `dir`.
-    async fn create_from(&self, dir: &Path, recipe: &Path) -> CallToolResult {
+    /// A session in `dir`, of a delegate when it has a parent.
+    async fn session(&self, dir: &Path, parent: Option<&str>) -> String {
+        let kind = match parent {
+            Some(_) => SessionType::SubAgent,
+            None => SessionType::User,
+        };
+        let session = self
+            .sessions
+            .create_session(dir.to_path_buf(), "s".to_owned(), kind, GooseMode::Auto)
+            .await
+            .unwrap();
+        self.sessions
+            .update(&session.id)
+            .parent_session_id(parent.map(str::to_owned))
+            .apply()
+            .await
+            .unwrap();
+        session.id
+    }
+
+    /// Schedules `recipe` with the tool call of `session`, which works in `dir`.
+    async fn create_from(&self, session: &str, dir: &Path, recipe: &Path) -> CallToolResult {
         let client = SchedulerClient::new(PlatformExtensionContext {
             providers: Default::default(),
             session_manager: self.sessions.clone(),
@@ -113,7 +134,7 @@ impl Scheduled {
         });
         client
             .call_tool(
-                &ToolCallContext::new("session".to_owned(), Some(dir.to_path_buf()), None),
+                &ToolCallContext::new(session.to_owned(), Some(dir.to_path_buf()), None),
                 "manage_schedule",
                 arguments.as_object().cloned(),
                 CancellationToken::new(),
@@ -193,8 +214,21 @@ async fn with_a_sandbox(root: &Path) {
     let recipes = project.join(".goose/recipes");
     std::fs::create_dir_all(&recipes).unwrap();
     std::fs::copy(&single, recipes.join("single.yaml")).unwrap();
-    for (dir, refused) in [(root.join("elsewhere"), true), (project, false)] {
-        let result = jobs.create_from(&dir, &recipes.join("single.yaml")).await;
+    let recipe = recipes.join("single.yaml");
+    let parent = jobs.session(root, None).await;
+    let elsewhere = jobs.session(&root.join("elsewhere"), None).await;
+    let own = jobs.session(&project, None).await;
+    // The model picks a delegate's directory, and could write the recipe there before.
+    let delegate = jobs.session(&project, Some(&parent)).await;
+    goose::agents::platform_extensions::summon::discover_filesystem_sources(&project);
+    for (session, dir, refused) in [
+        (&elsewhere, root.join("elsewhere"), true),
+        (&delegate, project.clone(), true),
+        // Nor once the delegate has loaded from there.
+        (&parent, root.to_path_buf(), true),
+        (&own, project, false),
+    ] {
+        let result = jobs.create_from(session, &dir, &recipe).await;
         assert_eq!(result.is_error, Some(refused), "{result:?}");
     }
 }

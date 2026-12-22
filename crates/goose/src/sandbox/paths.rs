@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use super::launcher::{readonly_flag, with_cwd};
 use super::settings::{configured, SandboxConfig};
-use super::SANDBOX_COMMAND_KEY;
+use super::{CWD_PLACEHOLDER, SANDBOX_COMMAND_KEY};
 use crate::config::paths::{Paths, SourceDirs};
 use crate::config::Config;
 
@@ -31,9 +31,29 @@ fn readonly_paths(cwd: &Path) -> Vec<PathBuf> {
     unique(base_paths(cwd))
 }
 
-/// Every place goose later reads code or config from, outside any sandbox. A new loader adds
-/// its path here.
+/// Every place goose later reads code or config from, outside any sandbox.
 fn base_paths(cwd: &Path) -> Vec<PathBuf> {
+    let mut paths = session_paths(cwd);
+    let loaded = loaded();
+    // Another session's workspace, such as a delegate's parent, or the directory goose started
+    // in, which a resumed session can leave different from its own (the CLI changes into the
+    // session's directory later). A deleted one has nothing left to load.
+    for root in loaded.roots.iter().filter(|root| root.is_dir()) {
+        paths.extend(WORKSPACE_READONLY.iter().map(|rel| root.join(rel)));
+        let SourceDirs {
+            local_recipes,
+            local_agents,
+            ..
+        } = SourceDirs::for_working_dir(root);
+        paths.extend(local_recipes.into_iter().chain(local_agents));
+    }
+    // A plugin directory can be a link to anywhere.
+    paths.extend(loaded.dirs.iter().cloned());
+    paths
+}
+
+/// What a session in `cwd` protects from its first command on. A new loader adds its path here.
+fn session_paths(cwd: &Path) -> Vec<PathBuf> {
     let mut paths = vec![
         Paths::config_dir(),
         Paths::plugins_dir(),
@@ -74,21 +94,6 @@ fn base_paths(cwd: &Path) -> Vec<PathBuf> {
             }
         }
     }
-    let loaded = loaded();
-    // Another session's workspace, such as a delegate's parent, or the directory goose started
-    // in, which a resumed session can leave different from its own (the CLI changes into the
-    // session's directory later). A deleted one has nothing left to load.
-    for root in loaded.roots.iter().filter(|root| root.is_dir()) {
-        paths.extend(WORKSPACE_READONLY.iter().map(|rel| root.join(rel)));
-        let SourceDirs {
-            local_recipes,
-            local_agents,
-            ..
-        } = SourceDirs::for_working_dir(root);
-        paths.extend(local_recipes.into_iter().chain(local_agents));
-    }
-    // A plugin directory can be a link to anywhere.
-    paths.extend(loaded.dirs.iter().cloned());
     paths
 }
 
@@ -96,7 +101,7 @@ fn base_paths(cwd: &Path) -> Vec<PathBuf> {
 struct Loaded {
     roots: Vec<PathBuf>,
     dirs: Vec<PathBuf>,
-    launcher_files: Vec<PathBuf>,
+    launcher_cwds: Vec<PathBuf>,
 }
 
 fn loaded() -> std::sync::MutexGuard<'static, Loaded> {
@@ -127,8 +132,8 @@ pub(crate) fn note_loaded_dir(dir: &Path) {
 }
 
 /// The base list plus the launcher's own files, which the command it confines could otherwise
-/// rewrite: its programs and any argument that names an existing file (an adapter script,
-/// `--config=policy.json`).
+/// rewrite: its programs and any argument that names a file (an adapter script,
+/// `--config=policy.json`), also one that doesn't exist yet.
 pub(super) fn protected_paths(config: &SandboxConfig, cwd: &Path) -> Vec<PathBuf> {
     protected_entries(config, cwd)
         .into_iter()
@@ -144,21 +149,15 @@ fn protected_entries(config: &SandboxConfig, cwd: &Path) -> Vec<(PathBuf, PathBu
         paths.push(PathBuf::from(&status_command[0]));
     }
     // An argument can name a different file in each working directory (`{cwd}/adapter.mjs`), and
-    // a delegate's isn't its parent's: every file found so far stays protected.
+    // a delegate's isn't its parent's: those of every directory so far stay protected.
     let mut loaded = loaded();
-    let dirs: Vec<PathBuf> = std::iter::once(cwd.to_path_buf())
-        .chain(loaded.roots.iter().cloned())
-        .collect();
-    for file in dirs.iter().flat_map(|dir| launcher_files(config, dir)) {
-        note(&mut loaded.launcher_files, &file);
+    note(&mut loaded.launcher_cwds, cwd);
+    paths.extend(launcher_files(config, cwd));
+    for dir in loaded.launcher_cwds.iter().chain(&loaded.roots) {
+        if dir.is_dir() {
+            paths.extend(launcher_files(config, dir));
+        }
     }
-    paths.extend(
-        loaded
-            .launcher_files
-            .iter()
-            .filter(|path| path.is_file())
-            .cloned(),
-    );
     drop(loaded);
     unique_resolved(paths)
 }
@@ -177,8 +176,28 @@ fn launcher_files<'a>(
             Some(flag) => flag.split_once('=').map(|(_, value)| value),
             None => Some(arg.as_str()),
         })
-        .map(move |arg| cwd.join(with_cwd(arg, cwd)))
-        .filter(|path| path.is_file())
+        .filter_map(move |arg| {
+            let path = cwd.join(with_cwd(arg, cwd));
+            let missing = || !path.exists() && !cwd.starts_with(&path) && looks_like_a_file(arg);
+            (path.is_file() || missing()).then_some(path)
+        })
+}
+
+/// Whether an argument that names nothing yet would name a file: the model could create it, and
+/// the launcher would run or read it on the next command. Leaves out words (`run`, `--`), mounts
+/// and URLs (`/a:/b`), and inline scripts or profiles.
+fn looks_like_a_file(arg: &str) -> bool {
+    if arg.contains([':', '"', '\'', '$', ';', '|', '&', '<', '>', '(', '\n']) {
+        return false;
+    }
+    let has_extension = Path::new(arg)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.starts_with(|c: char| c.is_ascii_alphabetic()));
+    let is_path = ["/", "./", "../", CWD_PLACEHOLDER]
+        .iter()
+        .any(|prefix| arg.starts_with(prefix));
+    is_path || (has_extension && !arg.contains(char::is_whitespace))
 }
 
 /// The file tools run inside goose, outside the launcher. With a sandbox asked for they may
@@ -224,11 +243,12 @@ pub fn file_write_refusal(path: &Path, cwd: &Path) -> Option<String> {
 
 /// goose starts a recipe's extensions outside the launcher, so with a sandbox asked for it only
 /// runs recipes the shell can't rewrite. `dir` is the recipe's directory, all of which has to be
-/// protected: a template can include the files next to it.
+/// protected: a template can include the files next to it. Directories protected only since
+/// another session loaded from them don't count: the model may have written there before.
 pub(crate) fn recipe_refusal(dir: &Path, cwd: &Path) -> Option<String> {
     let protected = match configured() {
         Ok(None) => return None,
-        Ok(Some(config)) => protected_entries(&config, cwd),
+        Ok(Some(_)) => unique_resolved(session_paths(cwd)),
         Err(error) => return Some(format!("the sandbox settings are unusable ({error})")),
     };
     let target = comparable(&resolved(dir));
@@ -455,6 +475,56 @@ mod tests {
         assert!(paths.contains(&cwd.join("status.mjs")), "{paths:?}");
         assert!(paths.contains(&cwd.join("policy.json")), "{paths:?}");
         assert!(!paths.contains(&cwd), "the workspace itself stays writable");
+    }
+
+    #[test]
+    fn launcher_files_are_protected_before_they_exist() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().canonicalize().unwrap();
+        let tools = tempfile::tempdir().unwrap();
+        let tools = tools.path().canonicalize().unwrap();
+        let absent = tools.join("new/adapter");
+        let cache = tools.join("cache");
+        std::fs::create_dir(&cache).unwrap();
+        let text = |path: &Path| path.to_str().unwrap().to_string();
+        let files = |args: &[&str]| {
+            let config = SandboxConfig {
+                command: std::iter::once("/usr/bin/python3")
+                    .chain(args.iter().copied())
+                    .map(String::from)
+                    .collect(),
+                status_command: None,
+            };
+            launcher_files(&config, &cwd)
+                .filter(|path| path != Path::new("/usr/bin/python3"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            files(&[
+                &text(&absent),
+                "{cwd}/adapter.py",
+                "--config=policy.json",
+                "./run"
+            ]),
+            [
+                absent.clone(),
+                cwd.join("adapter.py"),
+                cwd.join("policy.json"),
+                cwd.join("./run")
+            ]
+        );
+        let profile = "(version 1)(import \"system.sb\")";
+        let others = [
+            "run",
+            "--",
+            "{cwd}",
+            "--volume={cwd}:/work",
+            "1.5",
+            profile,
+            &text(&cache),
+        ];
+        assert_eq!(files(&others), Vec::<PathBuf>::new());
+        assert_eq!(files(&["-c", "/opt/box/run \"$@\""]), Vec::<PathBuf>::new());
     }
 
     #[test]

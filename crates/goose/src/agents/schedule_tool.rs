@@ -78,7 +78,7 @@ impl ScheduleTool {
         self.execute_in(&cwd, arguments).await
     }
 
-    /// `working_dir` is the calling session's, which decides what the sandbox protects.
+    /// `working_dir` decides which recipe directories the sandbox trusts.
     pub async fn execute_in(
         &self,
         working_dir: &Path,

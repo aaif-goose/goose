@@ -49,6 +49,7 @@ async fn sandbox_command_contract() {
     parameters_with_a_sandbox(&root).await;
     a_delegate_keeps_its_parents_recipes(&root).await;
     failed_probe_refuses_until_fixed(&work).await;
+    a_missing_launcher_script_cant_be_written(&root, &work).await;
     unusable_settings_refuse(&work).await;
     status_command_decides(&work, &held).await;
     probe_timeout_stops_the_launcher_tree(&work.join("slow")).await;
@@ -317,6 +318,23 @@ async fn a_delegate_keeps_its_parents_recipes(root: &Path) {
     }
     let write = write_tool(&project.join("src"), "main.rs").await;
     assert_eq!(write.is_error, Some(false), "{write:?}");
+}
+
+/// The next check would run what the model wrote as the launcher.
+async fn a_missing_launcher_script_cant_be_written(root: &Path, work: &Path) {
+    let previous = std::env::var_os("GOOSE_SANDBOX_COMMAND");
+    let adapter = root.join("tools/adapter.sh");
+    set(
+        "GOOSE_SANDBOX_COMMAND",
+        &["/bin/sh", adapter.to_str().unwrap()],
+    );
+    let write = write_tool(work, adapter.to_str().unwrap()).await;
+    assert_eq!(write.is_error, Some(true), "{write:?}");
+    assert!(!adapter.exists());
+    match previous {
+        Some(value) => std::env::set_var("GOOSE_SANDBOX_COMMAND", value),
+        None => std::env::remove_var("GOOSE_SANDBOX_COMMAND"),
+    }
 }
 
 async fn write_tool(dir: &Path, path: &str) -> CallToolResult {
