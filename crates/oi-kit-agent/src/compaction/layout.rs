@@ -2,6 +2,8 @@ use oi_kit_provider_types::conversation::message::{Message, MessageContent, Mess
 use oi_kit_provider_types::conversation::{merge_consecutive_messages, Conversation};
 use rmcp::model::Role;
 
+use super::COMPACTION_WARNING;
+
 pub const CONVERSATION_CONTINUATION_TEXT: &str =
     "Your context was compacted. The previous message contains a summary of the conversation so far.
 Do not mention that you read a summary or that conversation summarization occurred.
@@ -87,11 +89,12 @@ pub(super) fn compacted_conversation(
         compacted.push(reissued);
 
         // Only the turn's own context event follows the prompt; earlier ones belong
-        // to previous turns.
+        // to previous turns. One that warns about this compaction is now stale.
         if let Some(turn_context) = messages[index + 1..]
             .iter()
             .rev()
             .find(|message| message.is_turn_context() && message.is_agent_visible())
+            .filter(|message| !message.as_concat_text().contains(COMPACTION_WARNING))
         {
             let mut carried = turn_context.clone();
             carried.id = None;

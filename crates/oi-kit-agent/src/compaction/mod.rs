@@ -6,6 +6,9 @@
 //! where the live prefix no longer fits, and backs up the in-band shape when the
 //! reply is unusable. The operation must run before anything that reacts to an
 //! assistant reply, so the summary is harvested before tool execution sees it.
+//!
+//! With the compact tool enabled, the model is told once when the context nears
+//! the threshold and can compact at a point it chooses.
 
 mod layout;
 
@@ -21,7 +24,7 @@ use oi_kit_provider_types::conversation::message::{
 };
 use oi_kit_provider_types::conversation::{unanswered_tool_requests, Conversation, EffectiveRole};
 use oi_kit_provider_types::errors::ProviderError;
-use rmcp::model::Role;
+use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Role, Tool, ToolAnnotations};
 
 use crate::command::Command;
 use crate::inference::InferenceEffect;
@@ -30,6 +33,7 @@ use crate::operation::{
     applied, last_effective_role, messages_since_kickoff, not_applicable, trailing_error,
     yielded_with, ConversationEffect, Emitter, Operation, OperationResult,
 };
+use crate::tool_call_state::pending_tool_requests;
 use layout::{compacted_conversation, latest_prompt};
 pub use layout::{
     CONVERSATION_CONTINUATION_TEXT, MANUAL_COMPACT_CONTINUATION_TEXT, TOOL_LOOP_CONTINUATION_TEXT,
@@ -41,6 +45,20 @@ const MANUAL_NOTE: &str = "manual";
 const PROMPT_NOTE: &str = "prompt";
 const COMPACTION_THINKING_TEXT: &str = "Compacting the conversation...";
 const COMPACTION_COMPLETE_TEXT: &str = "Compaction complete";
+const TOOL_NOTE: &str = "tool";
+/// Fraction of the compaction threshold at which the model is warned.
+const WARNING_FRACTION: f64 = 0.9;
+
+pub const COMPACT_TOOL_NAME: &str = "compact_context";
+const COMPACT_TOOL_DESCRIPTION: &str =
+    "Replace the conversation so far with a summary to free up context, then continue the task. \
+     Call it when a unit of work is finished and its details are no longer needed, or when \
+     `<compaction>` says the context is nearly full. Finish any edit in progress first.";
+const COMPACT_TOOL_RESULT: &str = "The conversation will be compacted before your next reply.";
+/// Constant, so a turn sees it once instead of watching a countdown.
+const COMPACTION_WARNING: &str = "<compaction>The context is nearly full and will soon be \
+    compacted automatically. There is room to finish the step you are on. Bring it to a clean \
+    stopping point, call `compact_context`, and then carry on with the task.</compaction>";
 
 pub const MAX_CONTEXT_ERROR_COMPACTIONS: usize = 2;
 
@@ -65,6 +83,7 @@ pub struct CompactionOperation {
     threshold: f64,
     mode: CompactionMode,
     compact_command: bool,
+    compact_tool: bool,
 }
 
 fn is_compaction_request(message: &Message) -> bool {
@@ -105,6 +124,19 @@ async fn unreported_tool_tokens(
     Ok(agent_visible_tokens(estimator, &messages[after_request..]).await)
 }
 
+async fn context_tokens<S: MachineSession + ?Sized>(
+    session: &S,
+    conversation: &Conversation,
+    estimator: &dyn TokenEstimator,
+) -> Result<i64> {
+    Ok(match session.reported_context_tokens() {
+        Some(reported) => {
+            reported.saturating_add(unreported_tool_tokens(conversation, estimator).await?)
+        }
+        None => agent_visible_tokens(estimator, conversation.messages()).await,
+    })
+}
+
 pub async fn proactive_compaction_tokens<S: MachineSession + ?Sized>(
     session: &S,
     conversation: &Conversation,
@@ -118,12 +150,7 @@ pub async fn proactive_compaction_tokens<S: MachineSession + ?Sized>(
     if last_effective_role(messages_since_kickoff(conversation)?)? == EffectiveRole::Assistant {
         return Ok(None);
     }
-    let tokens = match session.reported_context_tokens() {
-        Some(reported) => {
-            reported.saturating_add(unreported_tool_tokens(conversation, estimator).await?)
-        }
-        None => agent_visible_tokens(estimator, conversation.messages()).await,
-    };
+    let tokens = context_tokens(session, conversation, estimator).await?;
     Ok((tokens > 0 && tokens as f64 / context_limit as f64 > threshold).then_some(tokens))
 }
 
@@ -145,6 +172,53 @@ fn replied_since_last_summary(conversation: &Conversation) -> bool {
 /// the rest of the requests would orphan their results.
 fn has_outstanding_tool_calls(messages: &[Message]) -> bool {
     unanswered_tool_requests(messages).next().is_some()
+}
+
+/// Compaction hides the note from the agent, and a new prompt starts a new turn,
+/// so a request is honored at most once.
+fn compact_tool_requested(turn: &[Message]) -> Result<bool> {
+    Ok(last_effective_role(turn)? == EffectiveRole::Tool
+        && turn.iter().any(|message| {
+            message.is_agent_visible() && message.metadata.operation_note(NAME, TOOL_NOTE).is_some()
+        }))
+}
+
+fn compact_tool() -> Tool {
+    let mut schema = JsonObject::new();
+    schema.insert("type".to_string(), "object".into());
+    schema.insert("properties".to_string(), JsonObject::new().into());
+    Tool::new(COMPACT_TOOL_NAME, COMPACT_TOOL_DESCRIPTION, schema).annotate(
+        ToolAnnotations::with_title("Compact Context".to_string())
+            .read_only(false)
+            .destructive(false)
+            .idempotent(true)
+            .open_world(false),
+    )
+}
+
+fn answer_compact_calls(turn: &[Message]) -> Option<Message> {
+    let mut response = Message::user();
+    for request in pending_tool_requests(turn).filter(|request| {
+        request
+            .tool_call
+            .as_ref()
+            .is_ok_and(|call| call.name == COMPACT_TOOL_NAME)
+    }) {
+        response.add_tool_response_with_metadata(
+            request.id.clone(),
+            Ok(CallToolResult::success(vec![ContentBlock::text(
+                COMPACT_TOOL_RESULT,
+            )])),
+            request.metadata.as_ref(),
+        );
+    }
+    if response.content.is_empty() {
+        return None;
+    }
+    response
+        .metadata
+        .set_operation_note(NAME, TOOL_NOTE, serde_json::Value::Bool(true));
+    Some(response)
 }
 
 fn has_history_beyond_prompt(messages: &[Message]) -> bool {
@@ -223,6 +297,7 @@ impl CompactionOperation {
             threshold,
             mode: CompactionMode::InBand,
             compact_command: false,
+            compact_tool: false,
         }
     }
 
@@ -238,6 +313,12 @@ impl CompactionOperation {
 
     pub fn with_compact_command(mut self) -> Self {
         self.compact_command = true;
+        self
+    }
+
+    /// Warn the model shortly before automatic compaction and let it compact earlier.
+    pub fn with_compact_tool(mut self) -> Self {
+        self.compact_tool = true;
         self
     }
 
@@ -298,7 +379,7 @@ impl CompactionOperation {
         Ok(effects)
     }
 
-    fn announce(&self, emit: &Emitter) {
+    fn announce_automatic(&self, emit: &Emitter) {
         let threshold_k_tokens = (self.context_limit as f64 * self.threshold / 1000.0) as usize;
         emit.message(Message::assistant().with_system_notification(
             SystemNotificationType::InlineMessage,
@@ -307,6 +388,10 @@ impl CompactionOperation {
                  Performing auto-compaction..."
             ),
         ));
+        Self::announce_progress(emit);
+    }
+
+    fn announce_progress(emit: &Emitter) {
         emit.message(Message::assistant().with_system_notification(
             SystemNotificationType::ThinkingMessage,
             COMPACTION_THINKING_TEXT,
@@ -535,6 +620,26 @@ impl<S: MachineSession, E: CompactionEffect> Operation<S, E> for CompactionOpera
         Ok(vec![compact])
     }
 
+    async fn inference_tools(&self, _session: &S) -> Result<Vec<Tool>> {
+        Ok(self.compact_tool.then(compact_tool).into_iter().collect())
+    }
+
+    async fn moim_parts(&self, session: &S, conversation: &Conversation) -> Result<Vec<String>> {
+        if !self.compact_tool
+            || self.threshold <= 0.0
+            || self.threshold >= 1.0
+            || !replied_since_last_summary(conversation)
+        {
+            return Ok(Vec::new());
+        }
+        let tokens = context_tokens(session, conversation, self.estimator.as_ref()).await?;
+        let warn_at = self.context_limit as f64 * self.threshold * WARNING_FRACTION;
+        Ok((tokens as f64 >= warn_at)
+            .then(|| COMPACTION_WARNING.to_string())
+            .into_iter()
+            .collect())
+    }
+
     async fn run(
         &self,
         session: &S,
@@ -563,7 +668,7 @@ impl<S: MachineSession, E: CompactionEffect> Operation<S, E> for CompactionOpera
             if context_errors > MAX_CONTEXT_ERROR_COMPACTIONS {
                 return not_applicable();
             }
-            self.announce(emit);
+            self.announce_automatic(emit);
             return self
                 .standalone(
                     messages,
@@ -577,22 +682,34 @@ impl<S: MachineSession, E: CompactionEffect> Operation<S, E> for CompactionOpera
                 .await;
         }
 
-        if proactive_compaction_tokens(
-            session,
-            conversation,
-            self.estimator.as_ref(),
-            self.context_limit,
-            self.threshold,
-        )
-        .await?
-        .is_none()
-            || !replied_since_last_summary(conversation)
-            || !has_history_beyond_prompt(messages)
-            || has_outstanding_tool_calls(messages_since_kickoff(conversation)?)
-        {
+        let turn = messages_since_kickoff(conversation)?;
+        if self.compact_tool {
+            if let Some(response) = answer_compact_calls(turn) {
+                return applied([E::from(emit.message(response))]);
+            }
+        }
+        if has_outstanding_tool_calls(turn) {
             return not_applicable();
         }
-        self.announce(emit);
+        if self.compact_tool && compact_tool_requested(turn)? {
+            Self::announce_progress(emit);
+        } else {
+            if proactive_compaction_tokens(
+                session,
+                conversation,
+                self.estimator.as_ref(),
+                self.context_limit,
+                self.threshold,
+            )
+            .await?
+            .is_none()
+                || !replied_since_last_summary(conversation)
+                || !has_history_beyond_prompt(messages)
+            {
+                return not_applicable();
+            }
+            self.announce_automatic(emit);
+        }
         match self.mode {
             CompactionMode::InBand => applied(self.request_effects(messages, false)?),
             CompactionMode::Standalone => {

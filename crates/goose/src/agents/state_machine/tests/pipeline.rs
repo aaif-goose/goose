@@ -26,6 +26,7 @@ use crate::providers::base::Provider;
 use crate::session::extension_data::EnabledExtensionsState;
 use crate::session::{GoalState, Session, SessionManager, SessionType};
 use oi_kit_agent::mcp::client::McpClientTrait;
+use oi_kit_agent::operation::{ConversationEffect, StepResult};
 use oi_kit_providers::model::ModelConfig;
 use oi_kit_providers::thinking::ThinkingEffort;
 
@@ -559,7 +560,7 @@ impl TestPipeline {
             let mut result = machine.step(&session, &emit).await?;
             self.fire_tool_hooks(&session, &mut result.effects, &emit)
                 .await;
-            assert_only_tool_operations_act_on_open_calls(&session, result.applied_step);
+            assert_only_tool_operations_act_on_open_calls(&session, &result);
             machine
                 .apply(
                     self.session_manager.as_ref(),
@@ -774,7 +775,7 @@ impl TestPipeline {
             };
             self.fire_tool_hooks(&session, &mut result.effects, &emit)
                 .await;
-            assert_only_tool_operations_act_on_open_calls(&session, result.applied_step);
+            assert_only_tool_operations_act_on_open_calls(&session, &result);
             machine
                 .apply(
                     self.session_manager.as_ref(),
@@ -1277,8 +1278,11 @@ const TOOL_OPERATIONS: [&str; 8] = [
     "unhandled_tool_calls",
 ];
 
-fn assert_only_tool_operations_act_on_open_calls(session: &Session, applied_step: Option<&str>) {
-    let Some(step) = applied_step else {
+fn assert_only_tool_operations_act_on_open_calls(
+    session: &Session,
+    result: &StepResult<GooseEffect>,
+) {
+    let Some(step) = result.applied_step else {
         return;
     };
     let conversation = session
@@ -1287,9 +1291,23 @@ fn assert_only_tool_operations_act_on_open_calls(session: &Session, applied_step
         .expect("session has a conversation");
     let turn = messages_since_kickoff(conversation).expect("conversation has a turn");
     assert!(
-        TOOL_OPERATIONS.contains(&step) || !has_open_tool_call(turn),
+        TOOL_OPERATIONS.contains(&step)
+            || !has_open_tool_call(turn)
+            || only_answers_tool_calls(&result.effects),
         "{step} acted while a tool call was open"
     );
+}
+
+/// Compaction offers a tool too, but must not touch the history while a call is open.
+fn only_answers_tool_calls(effects: &[GooseEffect]) -> bool {
+    !effects.is_empty()
+        && effects.iter().all(|effect| {
+            matches!(
+                effect,
+                GooseEffect::Conversation(ConversationEffect::AppendMessage(message))
+                    if message.is_tool_response()
+            )
+        })
 }
 
 fn has_open_tool_call(turn: &[Message]) -> bool {
@@ -1328,7 +1346,7 @@ pub(super) async fn run_machine(pipeline: &TestPipeline) -> Result<Vec<AgentEven
         pipeline
             .fire_tool_hooks(&session, &mut result.effects, &emit)
             .await;
-        assert_only_tool_operations_act_on_open_calls(&session, result.applied_step);
+        assert_only_tool_operations_act_on_open_calls(&session, &result);
         machine
             .apply(
                 pipeline.session_manager.as_ref(),

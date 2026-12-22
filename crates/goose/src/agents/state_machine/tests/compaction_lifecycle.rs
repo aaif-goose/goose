@@ -12,7 +12,7 @@ use crate::agents::state_machine;
 use crate::context_mgmt::{compute_tool_call_cutoff, TOOLCALL_SUMMARIZATION_BATCH_SIZE};
 use crate::conversation::message::{Message, MessageErrorKind};
 use crate::conversation::Conversation;
-use oi_kit_agent::compaction::MAX_CONTEXT_ERROR_COMPACTIONS;
+use oi_kit_agent::compaction::{COMPACT_TOOL_NAME, MAX_CONTEXT_ERROR_COMPACTIONS};
 
 /// The in-band request the model answers on the live conversation.
 const WRITE_SUMMARY: &str = "write a structured summary of the conversation so far";
@@ -45,7 +45,7 @@ async fn proactive_and_manual_compaction_continue_with_replaced_usage() -> Resul
     let near_threshold = pipeline.run(["check the budget"]).await?;
     near_threshold.assert_message(-1, Agent, "budget checked");
     assert_eq!(near_threshold.history_replacements(), 0);
-    assert!(!api.calls().last().unwrap().input_contains("<compaction>"));
+    assert!(api.calls().last().unwrap().input_contains("<compaction>"));
 
     let filled_usage = (pipeline.context_limit() as f64 * 0.81) as i64;
     pipeline.set_total_tokens(filled_usage).await;
@@ -229,6 +229,8 @@ async fn context_owning_provider_has_no_compaction_operation() -> Result<()> {
     continued.assert_message(-1, Agent, "continued");
     assert_eq!(continued.history_replacements(), 0);
     assert_eq!(api.calls().len(), 1);
+    assert!(!api.calls()[0].input_contains("<compaction>"));
+    assert!(!api.calls()[0].advertises_tool(COMPACT_TOOL_NAME));
 
     for command in ["clear", "compact"] {
         let input = format!("/{command}");
@@ -238,6 +240,87 @@ async fn context_owning_provider_has_no_compaction_operation() -> Result<()> {
         assert_eq!(handled.history_replacements(), 0);
     }
     assert_eq!(api.calls().len(), 3);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tool_loop_nearing_the_threshold_is_warned_once() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    api.on("hello").reply("hi");
+    pipeline.run(["hello"]).await?;
+    let used = api.calls()[0].input_tokens() as usize;
+    let nearly_full = "x".repeat((pipeline.context_limit() as f64 * 0.75) as usize - used);
+    api.on("keep adding").call(ADD, value(1));
+    api.on("result: 3").reply("added three times");
+
+    let result = pipeline
+        .run([format!("keep adding {nearly_full}").as_str()])
+        .await?;
+
+    result.assert_message(-1, Agent, "added three times");
+    assert_eq!(result.history_replacements(), 0);
+    let warnings = api
+        .calls()
+        .iter()
+        .map(|call| call.input_occurrences("<compaction>"))
+        .collect::<Vec<_>>();
+    assert_eq!(warnings, [0, 0, 1, 1, 1]);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_model_can_compact_in_the_middle_of_a_task() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    api.on("do the work").calls([
+        ("compact", COMPACT_TOOL_NAME, serde_json::json!({})),
+        ("add", ADD, value(1)),
+    ]);
+    api.on(WRITE_SUMMARY).reply("inband-notes");
+    api.on("Your context was compacted").reply("work finished");
+    pipeline
+        .set_total_tokens((pipeline.context_limit() as f64 * 0.75) as i64)
+        .await;
+
+    let result = pipeline.run(["do the work"]).await?;
+
+    result.assert_message(-1, Agent, "work finished");
+    result.assert_not_emitted("Exceeded auto-compact threshold");
+    result.assert_emitted("Compaction complete");
+    assert_eq!(result.history_replacements(), 1);
+    assert_eq!(pipeline.calculator_total(), 1);
+    let calls = api.calls();
+    assert_eq!(calls.len(), 3);
+    assert!(calls.iter().all(|call| call.answers_every_tool_call_next()));
+    assert!(calls[0].input_contains("<compaction>"));
+    assert!(calls[1].input_contains(WRITE_SUMMARY));
+    assert!(calls[1].input_contains("result: 1"));
+    assert!(!calls[2].input_contains("<compaction>"));
+    assert!(calls[2].input_contains("inband-notes"));
+    assert!(calls[2].input_contains("do the work"));
+    assert!(!calls[2].input_contains("result: 1"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_compact_tool_call_is_not_repeated_on_the_next_turn() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    api.on("do the work")
+        .call(COMPACT_TOOL_NAME, serde_json::json!({}));
+    api.on(WRITE_SUMMARY).server_error("summarizer offline");
+
+    let failed = pipeline.run(["do the work"]).await?;
+    failed.assert_message(-1, Error, "summarizer offline");
+    assert_eq!(failed.history_replacements(), 0);
+
+    let calls_before = api.call_count();
+    api.on("still there?").reply("still here");
+    let recovered = pipeline.run(["still there?"]).await?;
+    recovered.assert_message(-1, Agent, "still here");
+    assert_eq!(recovered.history_replacements(), 0);
+    assert_eq!(api.call_count(), calls_before + 1);
 
     Ok(())
 }
