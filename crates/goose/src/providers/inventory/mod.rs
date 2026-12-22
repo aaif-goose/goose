@@ -1176,7 +1176,8 @@ fn configured_models_to_inventory(
     let mut result: Vec<InventoryModel> = Vec::new();
     let mut seen_names: HashSet<String> = HashSet::new();
     for model in models {
-        let enriched = enriched_model(provider_family, &model.name, model.context_limit);
+        let mut enriched = enriched_model(provider_family, &model.name, model.context_limit);
+        enriched.reasoning = enriched.reasoning.or(model.reasoning.then_some(true));
         if seen_names.insert(enriched.name.clone()) {
             result.push(enriched);
         }
@@ -1425,6 +1426,18 @@ mod tests {
 
         assert_eq!(models.len(), 1);
         assert!(models[0].name.contains("Claude"));
+    }
+
+    #[test]
+    fn configured_models_keep_declared_reasoning_without_a_catalog_match() {
+        let mut declared = ModelInfo::new("private-thinker");
+        declared.reasoning = true;
+
+        let models =
+            configured_models_to_inventory("openai", &[declared, ModelInfo::new("private-model")]);
+
+        assert_eq!(models[0].reasoning, Some(true));
+        assert_eq!(models[1].reasoning, None);
     }
 
     #[test]
