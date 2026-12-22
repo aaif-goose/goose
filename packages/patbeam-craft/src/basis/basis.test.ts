@@ -205,6 +205,46 @@ describe('basis check: places', () => {
     }
   });
 
+  describe('the quote for a letter', () => {
+    const readingOf = (claims: string, text: string) => {
+      const [part] = sameWords(itemsOf(check(claims, text))[0]).places[0].parts;
+      return { quote: part.quote, reading: part.reading };
+    };
+
+    it('joins a word that the line end divides, as the claim spells it', () => {
+      expect(readingOf('1. A gripper, wherein {+the pad is made of silicone+}.', 'The pad is made of sili-\ncone.')).toEqual({ quote: 'pad is made of sili- cone', reading: 'pad is made of silicone' });
+      expect(readingOf('1. A gripper, wherein {+the pad is self-adhesive+}.', 'The pad is self-\nadhesive.')).toEqual({ quote: 'pad is self- adhesive', reading: 'pad is self-adhesive' });
+      expect(readingOf('1. A gripper, wherein {+the pad is long+}.', 'The pad is long.').reading).toBeUndefined();
+    });
+
+    it('has no line numbers of the margin', () => {
+      const lines = Array.from({ length: 16 }, (_unused, index) => `word${index + 1} of the text`);
+      lines[8] = 'the pad is made';
+      lines[9] = 'of silicone';
+      const text = lines.map((line, index) => ((index + 1) % 5 === 0 ? `${index + 1} ${line}` : line)).join('\n');
+      expect(readingOf('1. A gripper, wherein {+the pad is made of silicone+}.', text)).toEqual({ quote: 'pad is made 10 of silicone', reading: 'pad is made of silicone' });
+    });
+
+    it('joins a word in a chosen passage only when the application shows its spelling', () => {
+      const chosen = (text: string) => {
+        const claims = '1. A gripper, wherein the pad is {+glued+}.';
+        const [open] = itemsOf(check(claims, text));
+        if (open.result === 'deletion') throw new Error('no addition');
+        const choice = { key: open.key, sha256: 'a', sheet: 1, quote: 'an adhe- sive layer' };
+        const [item] = itemsOf(checkBasis(buildRedlineModel(docx(claims)), { markedSha256: 'a', sha256: 'a', text: pdf(text) }, [choice]));
+        if (item.result !== 'chosen') throw new Error(item.result);
+        return item.place.parts[0].reading;
+      };
+      expect(chosen('The arm has an adhe-\nsive layer. The adhesive is long.')).toBe('an adhesive layer');
+      expect(chosen('The arm has an adhe-\nsive layer.')).toBeUndefined();
+    });
+  });
+
+  it('keeps the unchanged bracket after an addition', () => {
+    const [item] = itemsOf(check('1. A gripper, wherein the pad is on {-an arm (T-}{+a surface (S+}).', 'The pad is on a surface (S).'));
+    expect(item).toMatchObject({ result: 'same-words', text: 'surface (S', before: 'pad is on a ', after: ')', places: [{ parts: [{ quote: 'pad is on a surface (S)' }] }] });
+  });
+
   it('extends a chosen passage to full words', () => {
     const claims = '1. A gripper, wherein the pad is {+glued+}.';
     const text = pdf('[0036] In place of the spring 26, an adhesive layer can hold the pad.');

@@ -33,7 +33,7 @@ export function askAgentAboutBasis(
 ): { quote: string; text: string } {
   const claim = item.claim === undefined ? '' : `Claim ${item.claim}: `;
   const words =
-    item.result === 'deletion' ? item.text : `${item.before} ${item.text} ${item.after}`.trim();
+    item.result === 'deletion' ? item.text : `${item.before}${item.text}${item.after}`;
   const replaces =
     item.result !== 'deletion' && item.replaces.length > 0
       ? [`Replaces: ${item.replaces.join(' … ')}`]

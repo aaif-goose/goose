@@ -1,6 +1,6 @@
 import { extractReferenceNumerals } from '../citations/parseCitations.js';
 import { buildRedlineModel, type RedlineBlock } from '../ooxml/review.js';
-import { BARRIER, tokenize, type BasisLanguage, type Token } from './tokens.js';
+import { BARRIER, joinedSpellings, tokenize, type BasisLanguage, type Token } from './tokens.js';
 
 /** One page of the PDF as filed. `text` has a line feed at each line end, as `patbeam-mcp` builds it. */
 export interface BasisSourcePage {
@@ -23,6 +23,11 @@ export interface BasisPlacePart {
   sheet?: number;
   /** The words of the source, with each run of white space as one space. */
   quote: string;
+  /**
+   * The quote for a letter, when it is different: no margin numbers, and no hyphen where only the
+   * line end divides a word. A word with no proof of its spelling stays as printed.
+   */
+  reading?: string;
   /** The text before and after the quote. With it, a reader finds the correct one of equal quotes. */
   prefix?: string;
   suffix?: string;
@@ -85,7 +90,8 @@ export interface SourceIndex {
   laterClaimsSheet?: number;
   hasOcr: boolean;
   find(phrase: readonly Token[], limit?: number): Match[];
-  placeOf(match: Match): BasisPlace;
+  /** The words of the phrase show how to join a word that a line end divides. */
+  placeOf(match: Match, phrase: readonly Token[]): BasisPlace;
   /** The place of words that the person selected, or `undefined` when they are not in the source. */
   placeOfQuote(selected: { sheet?: number; quote: string }): BasisPlace | undefined;
   /** The parts with a reference sign in the sentence of the match. */
@@ -416,7 +422,29 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
     return mark.number;
   };
 
-  const placeOf = ({ first, last }: Match): BasisPlace => {
+  const certainForms = new Set(tokens.flatMap((token) => (token.kind === 'word' && token.forms.length === 1 ? [token.forms[0].toLowerCase()] : [])));
+
+  const readingOf = (pageIndex: number, start: number, end: number, phrase: readonly Token[]): { reading?: string } => {
+    const page = pages[pageIndex];
+    const phraseForms = new Set(phrase.flatMap((token) => (token.forms.length === 1 ? [token.forms[0].toLowerCase()] : [])));
+    let reading = '';
+    let done = start;
+    tokens.forEach((token, at) => {
+      if (pageOf[at] !== pageIndex || token.start < start || token.end > end || token.forms[0] === BARRIER) return;
+      const spellings = joinedSpellings(page.text.slice(token.start, token.end));
+      const provedBy = (forms: ReadonlySet<string>) => spellings.filter((spelling) => spelling.forms.some((form) => forms.has(form)));
+      const fromPhrase = provedBy(phraseForms);
+      const proved = fromPhrase.length > 0 ? fromPhrase : provedBy(certainForms);
+      const isMargin = page.margin.has(token.start);
+      if (!isMargin && proved.length !== 1) return;
+      reading += page.text.slice(done, token.start) + (isMargin ? '' : proved[0].text);
+      done = token.end;
+    });
+    const text = quoteOf(reading + page.text.slice(done, end));
+    return text === quoteOf(page.text.slice(start, end)) ? {} : { reading: text };
+  };
+
+  const placeOf = ({ first, last }: Match, phrase: readonly Token[]): BasisPlace => {
     const parts: BasisPlacePart[] = [];
     let isFromOcr = false;
     for (let page = pageOf[first]; page <= pageOf[last]; page += 1) {
@@ -430,6 +458,7 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
       parts.push({
         ...(sheet === undefined ? {} : { sheet }),
         quote: quoteOf(text.slice(start, end)),
+        ...readingOf(page, start, end, phrase),
         prefix: oneSpace(text.slice(Math.max(0, start - CONTEXT_CHARS), start)),
         suffix: oneSpace(text.slice(end, end + CONTEXT_CHARS)),
       });
@@ -457,6 +486,7 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
     const offsets: number[] = [];
     const isInWord = (offset: number) => /^[\p{L}\p{N}]{2}$/u.test(page.text.slice(offset - 1, offset + 1));
     let wholeWords = '';
+    let reading: { reading?: string } = {};
     const parts = quoteOf(quote).split(' ').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     for (const match of page.text.matchAll(new RegExp(parts.join('[\\s\u00ad]+'), 'gu'))) {
       if (isInLaterClaims(pageIndex, match.index)) continue;
@@ -465,6 +495,7 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
       let end = start + match[0].length;
       while (isInWord(start)) start -= 1;
       while (isInWord(end)) end += 1;
+      if (!wholeWords) reading = readingOf(pageIndex, start, end, []);
       wholeWords ||= quoteOf(page.text.slice(start, end));
     }
     if (offsets.length === 0) return undefined;
@@ -479,7 +510,7 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
       ...(paragraphs.size === 1 && paragraph !== undefined ? { paragraph } : {}),
       ...(page.printedPage === undefined ? {} : { printedPage: page.printedPage }),
       ...(source.kind === 'docx' ? { documentParagraph: pageIndex + 1 } : {}),
-      parts: [{ ...(page.sheet === undefined ? {} : { sheet: page.sheet }), quote: wholeWords || quoteOf(quote) }],
+      parts: [{ ...(page.sheet === undefined ? {} : { sheet: page.sheet }), quote: wholeWords || quoteOf(quote), ...reading }],
       fromOcr: page.fromOcr,
     };
   };

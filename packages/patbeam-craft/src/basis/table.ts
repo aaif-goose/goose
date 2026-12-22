@@ -29,7 +29,7 @@ export interface BasisTable {
 }
 
 function quoteOfPlace(place: BasisPlace): string {
-  return place.parts.map((part) => part.quote).join(' ');
+  return place.parts.map((part) => part.reading ?? part.quote).join(' ');
 }
 
 function placesOf(item: BasisItem): BasisPlace[] {
@@ -110,7 +110,7 @@ function tableRowXml(cells: string[], isHeader = false): string {
 
 function amendmentXml({ before, added, after, deleted }: BasisTableRow, words: BasisWords): string {
   if (!added) return paragraph(run(`${words.deleted} `), run(deleted.join(' … '), 'strike'));
-  const runs = [...(before ? [run(`${before} `)] : []), run(added, 'underline'), ...(after ? [run(` ${after}`)] : [])];
+  const runs = [...(before ? [run(before)] : []), run(added, 'underline'), ...(after ? [run(after)] : [])];
   return paragraph(...runs) + (deleted.length > 0 ? paragraph(run(`${words.replaces} `), run(deleted.join(' … '), 'strike')) : '');
 }
 

@@ -160,6 +160,18 @@ function contextOf(tokens: readonly Token[], levels: readonly number[], first: n
   return { from: reach(first, -1), to: reach(last, 1) };
 }
 
+/** With "(S" in the phrase, an unchanged ")" directly after it belongs to the phrase too. */
+function withClosingBracket(tokens: readonly Token[], from: number, to: number): number {
+  const next = tokens[to + 1];
+  if (next?.forms[0] !== ')' || next.start !== tokens[to].end) return to;
+  let open = 0;
+  for (const token of tokens.slice(from, to + 1)) {
+    if (token.forms[0] === '(') open += 1;
+    else if (token.forms[0] === ')' && open > 0) open -= 1;
+  }
+  return open > 0 ? to + 1 : to;
+}
+
 /** Each addition and deletion of the tracked changes, in document order. */
 export function readAmendments(model: RedlineModel, language: BasisLanguage): Amendments {
   const paragraphs = paragraphsOf(model.blocks).map((block) => ({ block, ...readParagraph(block) }));
@@ -204,6 +216,7 @@ export function readAmendments(model: RedlineModel, language: BasisLanguage): Am
       if (tokens.slice(from, to + 1).filter(isWord).length < MIN_PHRASE_WORDS) {
         ({ from, to } = contextOf(tokens, levels, first, last, HARD));
       }
+      to = withClosingBracket(tokens, from, to);
       const ranges = [...new Set(addition.flatMap(insertedAt))];
       // Past a comma or "wherein" in the same insertion, a deletion is not at the added words.
       const afterBoundary = tokens[first - 1] && levels[first - 1] !== 0 ? tokens[first - 1].end : 0;
