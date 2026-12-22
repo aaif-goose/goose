@@ -851,9 +851,6 @@
   "defaultProviderSetupForm.showOptions": {
     "defaultMessage": "{count}件のオプションを表示"
   },
-  "diagnosticsModal.attachHint": {
-    "defaultMessage": "バグ報告時は、診断レポートの添付もご検討ください。"
-  },
   "diagnosticsModal.cancel": {
     "defaultMessage": "キャンセル"
   },

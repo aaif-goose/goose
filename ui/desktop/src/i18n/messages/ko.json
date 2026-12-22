@@ -851,9 +851,6 @@
   "defaultProviderSetupForm.showOptions": {
     "defaultMessage": "{count} 옵션 표시"
   },
-  "diagnosticsModal.attachHint": {
-    "defaultMessage": "버그를 신고하는 경우 진단 보고서를 첨부해 보세요."
-  },
   "diagnosticsModal.cancel": {
     "defaultMessage": "취소"
   },

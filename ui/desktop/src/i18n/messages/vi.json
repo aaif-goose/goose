@@ -851,9 +851,6 @@
   "defaultProviderSetupForm.showOptions": {
     "defaultMessage": "Hiện {count} tùy chọn"
   },
-  "diagnosticsModal.attachHint": {
-    "defaultMessage": "Nếu bạn báo lỗi, hãy cân nhắc đính kèm báo cáo chẩn đoán vào đó."
-  },
   "diagnosticsModal.cancel": {
     "defaultMessage": "Hủy"
   },

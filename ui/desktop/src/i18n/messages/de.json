@@ -851,9 +851,6 @@
   "defaultProviderSetupForm.showOptions": {
     "defaultMessage": "{count} Optionen anzeigen"
   },
-  "diagnosticsModal.attachHint": {
-    "defaultMessage": "Wenn Sie einen Fehler melden, sollten Sie den Diagnosebericht anhängen."
-  },
   "diagnosticsModal.cancel": {
     "defaultMessage": "Abbrechen"
   },

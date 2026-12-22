@@ -851,9 +851,6 @@
   "defaultProviderSetupForm.showOptions": {
     "defaultMessage": "Tampilkan {count} opsi"
   },
-  "diagnosticsModal.attachHint": {
-    "defaultMessage": "Jika Anda melaporkan bug, pertimbangkan untuk melampirkan laporan diagnostik ke dalamnya."
-  },
   "diagnosticsModal.cancel": {
     "defaultMessage": "Batal"
   },

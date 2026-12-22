@@ -851,9 +851,6 @@
   "defaultProviderSetupForm.showOptions": {
     "defaultMessage": "Показать {count} параметров"
   },
-  "diagnosticsModal.attachHint": {
-    "defaultMessage": "Если вы создаете отчет об ошибке, приложите к нему диагностический отчет."
-  },
   "diagnosticsModal.cancel": {
     "defaultMessage": "Отмена"
   },

@@ -851,9 +851,6 @@
   "defaultProviderSetupForm.showOptions": {
     "defaultMessage": "显示 {count} 项选项"
   },
-  "diagnosticsModal.attachHint": {
-    "defaultMessage": "如果你要提交 bug，建议将诊断报告一并附上。"
-  },
   "diagnosticsModal.cancel": {
     "defaultMessage": "取消"
   },

@@ -851,9 +851,6 @@
   "defaultProviderSetupForm.showOptions": {
     "defaultMessage": "Mostra {count} opzioni"
   },
-  "diagnosticsModal.attachHint": {
-    "defaultMessage": "Se segnali un bug, valuta di allegarvi il report diagnostico."
-  },
   "diagnosticsModal.cancel": {
     "defaultMessage": "Annulla"
   },
