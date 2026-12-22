@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-REPO="${GOOSE_GITHUB_REPO:-aaif-goose/goose}"
+REPO="${GOOSE_GITHUB_REPO:-flowleap-ai/patbeam}"
 DEST="$HOME/Downloads"
 TMPDIR=$(mktemp -d)
 PLIST=$(mktemp /tmp/entitlements.XXXXXX)
@@ -68,7 +68,7 @@ if [[ -z "$APP" ]]; then
     exit 1
 fi
 
-APP_NAME="Goose ${VERSION}.app"
+APP_NAME="PatBeam ${VERSION}.app"
 rm -rf "$DEST/$APP_NAME"
 cp -R "$APP" "$DEST/$APP_NAME"
 APP_PATH="$DEST/$APP_NAME"

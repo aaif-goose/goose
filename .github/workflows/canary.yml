@@ -153,6 +153,7 @@ jobs:
             goose-*.tar.gz
             goose-*.zip
             Goose*.zip
+            PatBeam*.zip
             *.deb
             *.rpm
             *.flatpak
@@ -170,6 +171,7 @@ jobs:
             goose-*.tar.gz
             goose-*.zip
             Goose*.zip
+            PatBeam*.zip
             *.deb
             *.rpm
             *.flatpak
