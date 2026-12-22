@@ -41,6 +41,7 @@ export interface OverlayCallbacks {
   onOpenAnnotation?: (annotation: AnnotationRecord) => void;
   onComment?: (draft: AnnotationDraft, body: string) => void;
   onAskAgent?: (draft: AnnotationDraft) => void;
+  onUseAsBasis?: (draft: AnnotationDraft) => void;
   onBoxModeChange?: (on: boolean) => void;
 }
 

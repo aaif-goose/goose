@@ -4,7 +4,12 @@ import { type PDFDocumentProxy, whenIdle } from '../pdf/pdfDocument';
 import type { PaneFileAccess } from './PaneContainer';
 import type { PlaceLinkSide } from './PlaceLink';
 import { type PaneTab, type PanesState, activeTabOf } from './paneReducer';
-import { type PdfTextItem, rawTextOfPdfItems, textOfDocxHtml, textOfRedline } from './placeLinkText';
+import {
+  type PdfTextItem,
+  rawTextOfPdfItems,
+  textOfDocxHtml,
+  textOfRedline,
+} from './placeLinkText';
 
 /**
  * The text of the two tabs in front, for the place link.
@@ -130,7 +135,7 @@ export function usePlaceLinkDocuments({
   // A closed tab keeps no text.
   useEffect(() => {
     const open = new Set(state.panes.flatMap((pane) => pane.tabs.map((tab) => tab.id)));
-    const prune = <V,>(previous: ReadonlyMap<string, V>): ReadonlyMap<string, V> =>
+    const prune = <V>(previous: ReadonlyMap<string, V>): ReadonlyMap<string, V> =>
       [...previous.keys()].every((tabId) => open.has(tabId))
         ? previous
         : new Map([...previous].filter(([tabId]) => open.has(tabId)));
@@ -233,9 +238,14 @@ export function usePlaceLinkDocuments({
 /**
  * Shows a quote in a tab that has no pages (Word, Markdown): the paragraph with the quote comes
  * into view and shows for a moment. It changes nothing. A quote that the tab does not show gives
- * false, and the tab does not move.
+ * false, and the tab does not move. `context` is the quote with the text around it: it chooses
+ * between paragraphs that have the same quote.
  */
-export function showQuoteInPaneTab(tabId: string, quote: string | undefined): boolean {
+export function showQuoteInPaneTab(
+  tabId: string,
+  quote: string | undefined,
+  context?: string
+): boolean {
   const needle = normalizeQuoteText(quote ?? '').slice(0, 40);
   if (!needle) return false;
   const panel = Array.from(document.querySelectorAll<HTMLElement>(PANE_TAB_SELECTOR)).find(
@@ -246,8 +256,13 @@ export function showQuoteInPaneTab(tabId: string, quote: string | undefined): bo
     panel.querySelectorAll<HTMLElement>('p, li, td, h1, h2, h3, h4, h5, h6, blockquote, pre')
   ).filter((block) => normalizeQuoteText(block.textContent ?? '').includes(needle));
   if (matches.length === 0) return false;
+  const around = normalizeQuoteText(context ?? '');
+  const best =
+    (around &&
+      matches.find((match) => normalizeQuoteText(match.textContent ?? '').includes(around))) ||
+    matches[0];
   // A paragraph in a table cell, not the cell.
-  const block = matches.filter((match) => matches[0].contains(match)).pop() ?? matches[0];
+  const block = matches.filter((match) => best.contains(match)).pop() ?? best;
 
   const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   block.scrollIntoView?.({ block: 'center', behavior: calm ? 'auto' : 'smooth' });

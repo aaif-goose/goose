@@ -10,7 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { CircleDot, MessageSquare, TriangleAlert } from 'lucide-react';
+import { CircleDot, MessageSquare, Quote, TriangleAlert } from 'lucide-react';
 import { cn } from '../../utils';
 import type { PdfPageOverlayContext } from '../pdf/PdfPage';
 import {
@@ -66,6 +66,8 @@ export interface PdfAnnotationOverlayOptions {
   onComment?: (draft: AnnotationDraft, body: string) => void;
   /** "Ask the agent" on a selection or a box. Make the annotation, then fill the composer. */
   onAskAgent?: (draft: AnnotationDraft) => void;
+  /** Given only while an addition waits for a passage: "Use as basis" then shows on a selection. */
+  onUseAsBasis?: (draft: AnnotationDraft) => void;
 }
 
 export interface PdfAnnotationOverlayApi {
@@ -112,6 +114,7 @@ export function usePdfAnnotationOverlay(
     onOpenAnnotation,
     onComment,
     onAskAgent,
+    onUseAsBasis,
   } = options;
 
   useLayoutEffect(() => {
@@ -120,6 +123,7 @@ export function usePdfAnnotationOverlay(
       onOpenAnnotation,
       onComment,
       onAskAgent,
+      onUseAsBasis,
     };
     store.callbacks = callbacks;
     store.setInputs({
@@ -786,7 +790,7 @@ function SelectionMenu({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const textRef = useRef<HTMLTextAreaElement | null>(null);
   const { bounds, mode } = pending;
-  const { onComment, onAskAgent } = store.callbacks;
+  const { onComment, onAskAgent, onUseAsBasis } = store.callbacks;
 
   const close = useCallback(() => {
     store.setPending(null);
@@ -906,6 +910,19 @@ function SelectionMenu({
       // The selection stays while the pointer is on the menu.
       onMouseDown={(event) => event.preventDefault()}
     >
+      {onUseAsBasis && pending.anchor.kind === 'passage' && (
+        <button
+          type="button"
+          className={cn(menuButtonClass, 'text-text-primary')}
+          onClick={() => {
+            onUseAsBasis(store.draftOf(pending));
+            close();
+          }}
+        >
+          <Quote className="size-3.5 text-text-info" aria-hidden="true" />
+          Use as basis
+        </button>
+      )}
       {onComment && (
         <button
           type="button"

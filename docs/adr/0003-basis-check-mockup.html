@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Basis check mockup</title>
+<style>
+:root{color-scheme:light dark;
+--panel:light-dark(#fdfdfd,#111113);--desk:light-dark(#f3f3f5,#0b0b0c);--paper:light-dark(#fff,#19191c);
+--t1:light-dark(#1b1b20,#f7f7f8);--t2:light-dark(#46464f,#d9d9de);--t3:light-dark(#6a6a75,#a0a0aa);
+--line:light-dark(#e3e3e8,#29292e);--line2:light-dark(#cfcfd6,#3d3d45);--hover:light-dark(#f0f0f4,#202024);--sel:light-dark(#ededf6,#25252d);
+--accent:light-dark(#5548c8,#a9a0ff);--accent-bg:light-dark(#5548c8,#6a5be0);
+--ok:light-dark(#1c7a4a,#6fce9c);--warn:light-dark(#8f5a00,#efb75e);--bad:light-dark(#b3362c,#ff9187);
+--okb:light-dark(#e6f4ec,#17301f);--warnb:light-dark(#fbf0da,#35290f);--badb:light-dark(#fbe9e7,#3a1c19);--find:light-dark(#fbe9a0,#5c4b12)}
+*{box-sizing:border-box}
+body{margin:0;color:var(--t1);font:13px/1.45 Inter,-apple-system,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:left;cursor:pointer}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.demo{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 0;color:var(--t3);font-size:12px}
+.demo button{padding:3px 9px;border:1px solid var(--line2);border-radius:99px;color:var(--t2)}
+.demo button[aria-pressed=true]{background:var(--t1);color:var(--panel);border-color:var(--t1)}
+.app{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.top{display:flex;align-items:center;gap:8px;height:42px;padding:0 14px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+.top b{font-weight:550}.top span{color:var(--t3)}
+.main{display:grid;grid-template-columns:minmax(0,1.05fr) 296px minmax(0,1fr);height:640px}
+.main.off{grid-template-columns:minmax(0,1fr) 0 minmax(0,1fr)}.main.off .list{display:none}
+.pane{display:flex;flex-direction:column;min-width:0;min-height:0}
+.pane+.pane,.list{border-left:1px solid var(--line)}
+.row{display:flex;align-items:center;gap:8px;min-height:40px;padding:5px 12px;border-bottom:1px solid var(--line)}
+.tab{background:var(--sel);border-radius:99px;padding:4px 10px;font-weight:550;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{font-size:11px;color:var(--t3);border:1px solid var(--line2);border-radius:4px;padding:1px 5px;white-space:nowrap}
+.grow{flex:1}
+.btn{display:inline-flex;align-items:center;height:26px;padding:0 10px;border:1px solid var(--line2);border-radius:99px;font-size:12px;font-weight:550;color:var(--t2);white-space:nowrap}
+.btn:hover{color:var(--t1);background:var(--hover)}.btn[aria-pressed=true]{background:var(--t1);color:var(--panel);border-color:var(--t1)}
+.btn.main-b{background:var(--accent-bg);border-color:transparent;color:#fff}.btn:disabled{opacity:.45;cursor:default}
+.scroll{overflow:auto;flex:1;padding:16px;background:var(--desk)}
+.sheet{background:var(--paper);border:1px solid var(--line);border-radius:4px;padding:24px;max-width:620px;margin:auto;font-size:14px;line-height:1.75}
+.serif{font-family:Charter,"Iowan Old Style",Georgia,serif;line-height:1.6}
+.sheet h2{font-size:14px;margin:0 0 12px}.sheet p{margin:0 0 12px}
+.claim{display:grid;grid-template-columns:22px 1fr}
+del{color:var(--t3)}
+ins{text-decoration:none;cursor:pointer;border-radius:2px;padding:1px 0;color:var(--t1);background:var(--okb)}
+.on ins,.on del{cursor:pointer;text-decoration-line:underline;text-decoration-thickness:2px;text-underline-offset:4px}
+.on del{text-decoration-line:line-through}
+.on ins.same{background:var(--okb);text-decoration-color:var(--ok)}
+.on ins.ctx{background:var(--warnb);text-decoration-color:var(--warn);text-decoration-style:dashed}
+.on ins.none{background:var(--badb);text-decoration-color:var(--bad);text-decoration-style:dotted}
+.on ins.mine{background:var(--sel);text-decoration-color:var(--accent)}
+.on .cur{box-shadow:0 0 0 2px var(--accent)}
+.pp{padding:3px 8px;margin:0 -8px 9px!important;border-radius:4px}.pp b{font:600 12px Inter,system-ui;color:var(--t3);margin-right:4px}
+.choose .pp{cursor:pointer}.choose .pp:hover{background:var(--sel);box-shadow:inset 3px 0 var(--accent)}
+mark{background:none;color:inherit}mark.hit{background:var(--find);border-radius:2px}
+mark.part.hit{background:none;box-shadow:inset 0 -2px var(--warn)}
+.pg{text-align:center;color:var(--t3);font:12px Inter,system-ui;margin:16px 0}
+.list .body{overflow:auto;flex:1;padding:6px}
+.item{display:block;width:100%;padding:9px 10px;border-radius:7px;margin-bottom:2px}.item:hover{background:var(--hover)}.item.cur{background:var(--sel)}
+.item .q{display:block;font-weight:500;margin:2px 0 3px;overflow-wrap:anywhere}
+.item small{display:block;font-size:12px;color:var(--t3)}
+.st{font-size:12px;font-weight:600}.st.same{color:var(--ok)}.st.ctx{color:var(--warn)}.st.none{color:var(--bad)}.st.mine{color:var(--accent)}.st.del{color:var(--t3)}
+.act{padding:8px 10px}
+.note{margin:6px;padding:9px 10px;border-radius:7px;background:var(--warnb);color:var(--t1);font-size:12px}
+.foot{border-top:1px solid var(--line);padding:9px 12px}.foot p{margin:0 0 8px;font-size:12px;color:var(--t3)}
+.empty{padding:22px 14px;color:var(--t2)}.empty p{margin:0 0 12px}
+dialog{border:1px solid var(--line2);border-radius:12px;background:var(--panel);color:var(--t1);max-width:640px;width:calc(100% - 24px);padding:18px}
+dialog::backdrop{background:#0006}dialog h2{margin:0 0 2px;font-size:15px}dialog p{color:var(--t3);margin:0 0 12px}
+.tw{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid var(--line2);padding:7px 9px;text-align:left;vertical-align:top}th{background:var(--hover);font-weight:600}
+td.todo{color:var(--bad)}.end{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+@media(max-width:860px){.main,.main.off{display:block;height:auto}.pane+.pane,.list{border-left:0;border-top:1px solid var(--line)}.scroll{max-height:400px}.top span{overflow:hidden;text-overflow:ellipsis}}
+@media(prefers-reduced-motion:no-preference){.pp,.item{transition:background-color .15s}}
+</style>
+</head>
+<body>
+<div class="demo" id="demo"><span>Show:</span>
+<button data-s="ok" aria-pressed="true">Normal</button><button data-s="unmarked">No file marked</button><button data-s="scan">Scanned pages</button><button data-s="changed">File changed</button></div>
+<div class="app">
+<div class="top"><b>EP 21 000 000.0 Gripper</b><span>› Reply to the Art. 94(3) communication</span></div>
+<div class="main" id="main">
+  <section class="pane" aria-label="Claims">
+    <div class="row"><span class="tab">Claims amended.docx</span><span class="grow"></span><button class="btn" id="toggle" aria-pressed="true">Basis</button><button class="btn" disabled>Open in Word</button></div>
+    <div class="scroll"><div class="sheet on" id="claims">
+      <h2>Claims</h2>
+      <div class="claim"><span>1.</span><p>A gripper (10) comprising a finger (12) with a <ins data-i="0">circular </ins>recess (22), and a compliant pad (14) that is <del>clamped</del> <ins data-i="1">glued</ins> in the recess (22)<del data-i="4"> by means of a spring (26)</del>, wherein <ins data-i="2">the compliant pad (14) is made of a silicone elastomer</ins>.</p></div>
+      <div class="claim"><span>2.</span><p>The gripper (10) according to claim 1, wherein <ins data-i="3">the silicone elastomer has a Shore A hardness of 20 to 40</ins>.</p></div>
+    </div></div>
+  </section>
+  <aside class="pane list" aria-label="Basis"><div class="row"><b>Basis</b><span class="grow"></span><span class="tag" id="count"></span></div><div class="body" id="list" aria-live="polite"></div>
+    <div class="foot"><p>Compares words only. It does not decide if an amendment is allowed.</p><button class="btn main-b" id="make">Make basis table</button></div></aside>
+  <section class="pane" aria-label="Application as filed">
+    <div class="row"><span class="tab">Application.pdf</span><span class="tag" id="filed">As filed</span></div>
+    <div class="scroll" id="src"><div class="sheet serif">
+      <p class="pp" data-p="[0021]"><b>[0021]</b>The finger 12 has a <mark data-h="0">recess 22</mark> that holds the compliant pad 14. The pad 14 is clamped in the recess 22 by means of a spring 26.</p>
+      <p class="pp" data-p="[0022]"><b>[0022]</b>The finger 12 ends in a <mark data-h="0">circular flange 24</mark>, with which it is attached to the drive.</p>
+      <p class="pp" data-p="[0027]"><b>[0027]</b>The spring 26 presses the pad 14 against the base of the recess 22, so that the pad 14 can be replaced without a tool.</p>
+      <div class="pg">7</div>
+      <p class="pp" data-p="[0034]"><b>[0034]</b>In one embodiment, <mark data-h="2">the compliant pad 14 is made of a silicone elastomer</mark>. The pad 14 then adapts to the shape of the object.</p>
+      <p class="pp" data-p="[0035]"><b>[0035]</b>Preferably, <mark data-h="3">the silicone elastomer has a Shore A hardness of 20 to 40</mark> and is reinforced by a <mark class="part" data-h="3">fibre layer 18</mark>, which prevents tearing at the edge.</p>
+      <p class="pp" data-p="[0036]"><b>[0036]</b>In place of the spring 26, an adhesive layer can hold the pad 14 in the recess 22.</p>
+      <div class="pg">8</div>
+    </div></div>
+  </section>
+</div></div>
+<dialog id="dlg" aria-labelledby="dt"><h2 id="dt">Basis table</h2><p>PatBeam makes a new Word file, "Basis table.docx", in this job. Source: Application.pdf, as filed.</p><div class="tw"><table><thead><tr><th>Claim</th><th>Amendment</th><th>Basis as filed</th></tr></thead><tbody id="tb"></tbody></table></div><div class="end"><button class="btn" id="close">Close</button><button class="btn main-b" id="ok">Make Word file</button></div></dialog>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const items=[
+ {c:1,q:'circular recess',s:'ctx',w:'[0021] recess, [0022] circular flange'},
+ {c:1,q:'glued',s:'none',w:'',rep:'clamped'},
+ {c:1,q:'the compliant pad (14) is made of a silicone elastomer',s:'same',w:'[0034], page 8'},
+ {c:2,q:'the silicone elastomer has a Shore A hardness of 20 to 40',s:'same',w:'[0035], page 8',also:'fibre layer (18)'},
+ {c:1,q:'by means of a spring (26)',s:'del',w:''}];
+const label={same:'Same words',ctx:'Words found, but not together',none:'No exact words found',mine:'Chosen by you',del:'Deleted. Check by hand.'};
+let cur=2,mode='ok',choosing=false;
+function draw(){
+ const live=mode==='ok'||mode==='scan',on=$('#toggle').getAttribute('aria-pressed')==='true';
+ $('#main').classList.toggle('off',!on);$('#claims').classList.toggle('on',on&&live);$('#src').classList.toggle('choose',choosing);
+ $('#filed').hidden=mode==='unmarked';$('#make').disabled=!live;
+ $$('[data-i]').forEach(e=>{const i=+e.dataset.i;if(e.tagName==='INS')e.className=items[i].s;e.classList.toggle('cur',on&&live&&i===cur)});
+ $$('mark').forEach(m=>m.classList.toggle('hit',on&&live&&+m.dataset.h===cur));
+ const L=$('#list');
+ if(!live){$('#count').textContent='Not checked';
+  L.innerHTML=mode==='unmarked'?'<div class="empty"><p>PatBeam does not know which file is the application as filed.</p><button class="btn main-b" id="fix">Mark Application.pdf as filed</button></div>':'<div class="empty"><p><b>Application.pdf changed after you marked it as filed.</b> The check stopped, because the text can be different.</p><button class="btn" id="fix">Mark this version as filed</button></div>';
+  $('#fix').onclick=()=>set('ok');return}
+ $('#count').textContent='4 additions, 2 deletions';
+ L.innerHTML=(mode==='scan'?'<div class="note">3 pages have no text and were not checked: pages 12 to 14.</div>':'')+items.map((x,i)=>{
+  const st=x.s==='none'&&mode==='scan'?'No exact words found in the text that was read':label[x.s];
+  return `<button class="item ${i===cur?'cur':''}" data-r="${i}"><span class="st ${x.s}">${st}</span><span class="q">${x.q}</span><small>Claim ${x.c}${x.w?' · '+x.w:''}</small>${x.rep?`<small>Replaces: ${x.rep}</small>`:''}${x.also?`<small>Also in this sentence: ${x.also}</small>`:''}</button>`+
+  (i===cur&&(x.s==='none'||x.s==='ctx')?`<div class="act"><button class="btn" id="pick">${choosing?'Click a paragraph in the application':'Choose a passage'}</button></div>`:'')}).join('');
+ $$('[data-r]').forEach(b=>b.onclick=()=>go(+b.dataset.r));
+ const p=$('#pick');if(p)p.onclick=()=>{choosing=!choosing;draw()};
+}
+function go(i){cur=i;choosing=false;draw();const m=$(`mark[data-h="${i}"]`);if(m){const s=$('#src');s.scrollTop+=m.getBoundingClientRect().top-s.getBoundingClientRect().top-120}}
+function set(m){mode=m;choosing=false;$$('#demo button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===m));draw()}
+$$('#demo button').forEach(b=>b.onclick=()=>set(b.dataset.s));
+$$('[data-i]').forEach(e=>e.onclick=()=>go(+e.dataset.i));
+$$('.pp').forEach(p=>p.onclick=()=>{if(!choosing)return;const x=items[cur];x.s='mine';x.w=p.dataset.p;choosing=false;draw()});
+$('#toggle').onclick=e=>{const b=e.currentTarget;b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')!=='true');draw()};
+$('#make').onclick=()=>{$('#tb').innerHTML=items.map(x=>{const done=x.s==='same'||x.s==='mine';return `<tr><td>${x.c}</td><td>${x.s==='del'?'Deleted: ':'Added: '}${x.q}${x.rep?' (replaces: '+x.rep+')':''}</td><td class="${done?'':'todo'}">${done?x.w:'Basis to be added'}</td></tr>`}).join('');$('#dlg').showModal()};
+$('#close').onclick=()=>$('#dlg').close();$('#ok').onclick=()=>$('#dlg').close();
+draw();
+</script>
+</body></html>
