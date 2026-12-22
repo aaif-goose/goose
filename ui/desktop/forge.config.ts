@@ -1,6 +1,7 @@
 const { FusesPlugin } = require('@electron-forge/plugin-fuses');
 const { FuseV1Options, FuseVersion } = require('@electron/fuses');
 const { resolve } = require('path');
+const { execFileSync } = require('node:child_process');
 
 const isLinuxVulkanBuild = process.env.GOOSE_DESKTOP_LINUX_VARIANT === 'vulkan';
 
@@ -61,6 +62,23 @@ module.exports = {
   packagerConfig: cfg,
   rebuildConfig: {},
   hooks: {
+    prePackage: async (_forgeConfig, platform, arch) => {
+      // The Windows app has no patbeam-mcp launcher yet.
+      if (platform === 'win32') return;
+      execFileSync(
+        'node',
+        [
+          resolve(__dirname, '../../packages/patbeam-mcp/scripts/bundle.mjs'),
+          '--out',
+          resolve(__dirname, 'src/bin/patbeam-mcp-dist'),
+          '--platform',
+          platform,
+          '--arch',
+          arch,
+        ],
+        { stdio: 'inherit' }
+      );
+    },
     // Workaround for electron/forge#4444 (q leaves Electron running); remove once Forge releases #4437.
     postStart: async (_forgeConfig, appProcess) => {
       const forwardSigint = () => appProcess.kill('SIGINT');

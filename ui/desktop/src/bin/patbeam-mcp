@@ -2,14 +2,14 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Locate packages/patbeam-mcp/dist/bin.js in dev checkout or packaged resources.
-if [ -f "${SCRIPT_DIR}/../../../../packages/patbeam-mcp/dist/bin.js" ]; then
-  ENTRY="${SCRIPT_DIR}/../../../../packages/patbeam-mcp/dist/bin.js"
-elif [ -f "${SCRIPT_DIR}/patbeam-mcp-dist/bin.js" ]; then
-  ENTRY="${SCRIPT_DIR}/patbeam-mcp-dist/bin.js"
-else
-  echo "patbeam-mcp: could not locate dist/bin.js (run 'npm run build' in packages/patbeam-mcp)" >&2
-  exit 1
+DEV_ENTRY="${SCRIPT_DIR}/../../../../packages/patbeam-mcp/dist/bin.js"
+BUNDLE_DIR="${SCRIPT_DIR}/patbeam-mcp-dist"
+
+if [ -f "${DEV_ENTRY}" ]; then
+  exec node "${DEV_ENTRY}" ${1+"$@"}
+elif [ -x "${BUNDLE_DIR}/node" ]; then
+  exec "${BUNDLE_DIR}/node" "${BUNDLE_DIR}/bin.mjs" ${1+"$@"}
 fi
 
-exec node "${ENTRY}" ${1+"$@"}
+echo "patbeam-mcp: server not found (run 'npm run build' in packages/patbeam-mcp)" >&2
+exit 1

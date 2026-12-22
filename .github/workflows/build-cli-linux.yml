@@ -372,6 +372,7 @@ jobs:
         run: |
           source ./bin/activate-hermit
           cd ui/desktop
+          pnpm run install:patbeam-mcp
           pnpm run make --platform=linux --arch="${ELECTRON_ARCH}"
 
           if [ "${GOOSE_DESKTOP_LINUX_VARIANT}" = "vulkan" ]; then
