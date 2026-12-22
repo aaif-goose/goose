@@ -198,6 +198,7 @@ export default function JsonSchemaForm({
       return (
         <select
           id={key}
+          aria-describedby={prop.description ? `${key}-description` : undefined}
           value={selectedIndex === -1 ? '' : String(selectedIndex)}
           onChange={(e) =>
             handleChange(key, e.target.value === '' ? undefined : options[Number(e.target.value)])
@@ -268,7 +269,9 @@ export default function JsonSchemaForm({
               {isRequired && <span className="text-red-500 ml-1">*</span>}
             </label>
             {prop.description && (
-              <span className="text-xs text-text-secondary">{prop.description}</span>
+              <span id={`${key}-description`} className="text-xs text-text-secondary">
+                {prop.description}
+              </span>
             )}
             {renderField(key, prop)}
             {error && <span className="text-red-500 text-xs">{error}</span>}

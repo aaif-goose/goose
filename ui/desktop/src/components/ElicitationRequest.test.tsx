@@ -77,7 +77,7 @@ describe('ElicitationRequest', () => {
         properties: {
           color: { type: 'string', enum: ['blue', 'green'] },
           count: { type: 'integer', minimum: 0 },
-          compact: { type: 'boolean' },
+          compact: { type: 'boolean', description: 'Use compact layout' },
         },
         required: ['color', 'count', 'compact'],
       },
@@ -93,6 +93,7 @@ describe('ElicitationRequest', () => {
     expect(color).toHaveValue('');
     expect(count).toHaveValue(null);
     expect(compact).toHaveValue('');
+    expect(compact).toHaveAccessibleDescription('Use compact layout');
 
     await userEvent.selectOptions(color, 'green');
     await userEvent.type(count, '0');
