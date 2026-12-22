@@ -5,7 +5,11 @@ import { useMemo, useReducer } from 'react';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildRedlineModel } from '@patbeam/craft';
-import { locateQuoteInSpans, normalizeQuoteText, pageTextOfSpans } from '../annotations/quoteAnchor';
+import {
+  locateQuoteInSpans,
+  normalizeQuoteText,
+  pageTextOfSpans,
+} from '../annotations/quoteAnchor';
 import type { PDFDocumentProxy } from '../pdf/pdfDocument';
 import { PaneContainer, type PaneFileAccess } from './PaneContainer';
 import { PlaceLink } from './PlaceLink';
@@ -98,7 +102,10 @@ describe('a citation goes to the cited passage, and back', () => {
   const d1 = (page: number) => pdf(D1_PATH, D1_PAGES, { page });
 
   it('goes from "D1, [0042]" to the paragraph on page 4 of D1', () => {
-    const link = resolvePlaceLink(pdf('Communication.pdf', COMMUNICATION_PAGES, { page: 2 }), d1(1));
+    const link = resolvePlaceLink(
+      pdf('Communication.pdf', COMMUNICATION_PAGES, { page: 2 }),
+      d1(1)
+    );
     // Calibration: a resolver that takes the first "[0042]" in D1 goes to page 3, where
     // another paragraph only names it. That resolver fails here.
     expect(link).toMatchObject({ kind: 'citation', path: D1_PATH, page: 4, label: '[0042]' });
@@ -143,7 +150,11 @@ describe('a citation goes to the cited passage, and back', () => {
     expect(cites('See D1, Fig. 3.', d1(1))).toMatchObject({ kind: 'figure', page: 5 });
 
     // A US patent prints its column numbers at the top of each page.
-    const us = pdf('D2 US 7 000 000.pdf', ['1\n2\nBACKGROUND', '3\n4\nThe valve opens.', '5\n6\nThe valve shuts.']);
+    const us = pdf('D2 US 7 000 000.pdf', [
+      '1\n2\nBACKGROUND',
+      '3\n4\nThe valve opens.',
+      '5\n6\nThe valve shuts.',
+    ]);
     expect(cites('See D2, col. 4, l. 18–25.', us)).toMatchObject({
       page: 2,
       label: 'col. 4, l. 18–25',
@@ -210,9 +221,9 @@ describe('a reference numeral goes to the numeral in a figure, and back', () => 
     const link = resolvePlaceLink(sheet('Description.docx', text), figures(1));
     expect(link?.note).toBe('Numeral 14 has more than one term here: pad, cushion');
     // "compliant pad" and "pad" are one part: no note.
-    expect(resolvePlaceLink(sheet('Description.docx', DESCRIPTION, 'pad (14)'), figures(1))?.note).toBe(
-      undefined
-    );
+    expect(
+      resolvePlaceLink(sheet('Description.docx', DESCRIPTION, 'pad (14)'), figures(1))?.note
+    ).toBe(undefined);
   });
 });
 
@@ -239,7 +250,10 @@ describe('the resolver never guesses', () => {
     // A page of text, not a drawing: "14" is a number of days here.
     // Calibration: a resolver that looks for the numeral on each page fails here.
     const report = pdf('Test report.pdf', ['Fig. 2 shows the result.\nThe test ran for 14 days.']);
-    expect(resolvePlaceLinks(description, report)).toEqual({ leftToRight: null, rightToLeft: null });
+    expect(resolvePlaceLinks(description, report)).toEqual({
+      leftToRight: null,
+      rightToLeft: null,
+    });
   });
 
   it('gives no link between the application and a prior art document with no citation', () => {
@@ -260,8 +274,16 @@ describe('the resolver never guesses', () => {
   });
 
   it('gives no link while the text of a document is not read', () => {
-    const unread: PlaceLinkDocument = { path: 'Figures.pdf', title: 'Figures.pdf', kind: 'pdf', page: 1 };
-    expect(resolvePlaceLinks(description, unread)).toEqual({ leftToRight: null, rightToLeft: null });
+    const unread: PlaceLinkDocument = {
+      path: 'Figures.pdf',
+      title: 'Figures.pdf',
+      kind: 'pdf',
+      page: 1,
+    };
+    expect(resolvePlaceLinks(description, unread)).toEqual({
+      leftToRight: null,
+      rightToLeft: null,
+    });
   });
 });
 
@@ -317,7 +339,9 @@ describe('a sentence that names a claim goes to the claim, and back', () => {
 
   it('reads "claims 2 and 3" as claim 2 and claim 3', () => {
     const named = communication('The features of claims 2 and 3 are known');
-    expect(resolvePlaceLink(named, sheet('Claims.docx', CLAIMS))).toMatchObject({ label: 'claim 2' });
+    expect(resolvePlaceLink(named, sheet('Claims.docx', CLAIMS))).toMatchObject({
+      label: 'claim 2',
+    });
     // Calibration: a reader that takes "claims 2 and 3" as claim 2 only finds no way back
     // from claim 3.
     const claim3 = sheet('Claims.docx', CLAIMS, 'The gripper of claim 1 or 2, wherein the pad');
@@ -342,7 +366,10 @@ describe('the text of a Word file', () => {
   );
 
   it('keeps the numbers that Word gives to the claims, in English and in German', () => {
-    const english = resolvePlaceLink(sheet('notes.md', 'The subject-matter of claim 4 is not new.'), claims);
+    const english = resolvePlaceLink(
+      sheet('notes.md', 'The subject-matter of claim 4 is not new.'),
+      claims
+    );
     // Calibration: a text with no list numbers has no claims, and this link is null.
     expect(english).toMatchObject({ kind: 'claim', label: 'claim 4' });
     expect(english?.quote).toMatch(/^The sensor assembly \(10\) according to claim 1 or 2/);
@@ -415,7 +442,12 @@ function Divider({ left, right, onShowPlace, onState }: DividerProps) {
       dispatch={dispatch}
       files={FILES}
       dividerSlot={
-        <PlaceLink left={leftSide} right={rightSide} dispatch={dispatch} onShowPlace={onShowPlace} />
+        <PlaceLink
+          left={leftSide}
+          right={rightSide}
+          dispatch={dispatch}
+          onShowPlace={onShowPlace}
+        />
       }
     />
   );
@@ -437,7 +469,12 @@ describe('the two arrows on the divider', () => {
     let state = START;
     const onShowPlace = vi.fn();
     render(
-      <Divider left={left} right={right} onShowPlace={onShowPlace} onState={(next) => (state = next)} />
+      <Divider
+        left={left}
+        right={right}
+        onShowPlace={onShowPlace}
+        onState={(next) => (state = next)}
+      />
     );
     return { state: () => state, onShowPlace };
   }
@@ -487,7 +524,9 @@ describe('the two arrows on the divider', () => {
     const unrelated = pdf('WO 2016-041573 A1.pdf', ['A frame 12 holds a spring 14.'], { page: 1 });
     const { state, onShowPlace } = renderDivider(sheet('Description.docx', DESCRIPTION), unrelated);
     const toTheRight = screen.getByRole('button', { name: `${NO_PLACE_LINK} (to the right)` });
-    expect(screen.getByRole('button', { name: `${NO_PLACE_LINK} (to the left)` })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: `${NO_PLACE_LINK} (to the left)` })
+    ).toBeInTheDocument();
     expect(screen.queryByRole('status')).toBeNull();
 
     fireEvent.click(toTheRight);
@@ -516,6 +555,14 @@ describe('the place of a quote in a sheet', () => {
 
     expect(showQuoteInPaneTab('tab-7', 'The gripper of claim 1, wherein')).toBe(true);
     expect(scrolled).toEqual([screen.getByText(/^2\. The gripper/)]);
+
+    // "gripper" is in both paragraphs: the text around them chooses.
+    expect(showQuoteInPaneTab('tab-7', 'gripper', 'The gripper of claim')).toBe(true);
+    expect(showQuoteInPaneTab('tab-7', 'gripper', 'no such text')).toBe(true);
+    expect(scrolled.splice(1)).toEqual([
+      screen.getByText(/^2\. The gripper/),
+      screen.getByText(/^1\. A gripper/),
+    ]);
 
     expect(showQuoteInPaneTab('tab-7', 'A valve seat that is not in this document')).toBe(false);
     expect(showQuoteInPaneTab('tab-8', 'A gripper (10)')).toBe(false);
@@ -565,7 +612,10 @@ describe('the documents of the two tabs in front', () => {
     expect(result.current.right?.document.page).toBe(1);
     const { left, right } = result.current;
     const links = () =>
-      resolvePlaceLinks(result.current.left?.document ?? null, result.current.right?.document ?? null);
+      resolvePlaceLinks(
+        result.current.left?.document ?? null,
+        result.current.right?.document ?? null
+      );
     expect(links().leftToRight).toMatchObject({ kind: 'numeral', page: 1, quote: '10' });
 
     // A change of the state that is not a place (the width of the panes) gives the same
@@ -584,9 +634,18 @@ describe('the documents of the two tabs in front', () => {
   });
 
   it('reads each of two PDFs one time, and the arrows find the cited page', async () => {
-    const files: PaneFileAccess = { loadDocxHtml: NO_FILE, loadText: NO_FILE, loadImageSrc: NO_FILE };
+    const files: PaneFileAccess = {
+      loadDocxHtml: NO_FILE,
+      loadText: NO_FILE,
+      loadImageSrc: NO_FILE,
+    };
     const start = [
-      paneActions.openTab({ kind: 'pdf', title: 'Communication.pdf', path: 'Communication.pdf', page: 2 }),
+      paneActions.openTab({
+        kind: 'pdf',
+        title: 'Communication.pdf',
+        path: 'Communication.pdf',
+        page: 2,
+      }),
       paneActions.openBeside({ kind: 'pdf', title: 'D1 WO 2016-041573 A1.pdf', path: D1_PATH }),
     ].reduce(paneReducer, initialPanesState);
     const communication = fakePdf(COMMUNICATION_PAGES);
@@ -600,8 +659,10 @@ describe('the documents of the two tabs in front', () => {
     await waitFor(() => expect(result.current.right?.document.pageTexts?.size).toBe(5));
 
     expect(
-      resolvePlaceLinks(result.current.left?.document ?? null, result.current.right?.document ?? null)
-        .leftToRight
+      resolvePlaceLinks(
+        result.current.left?.document ?? null,
+        result.current.right?.document ?? null
+      ).leftToRight
     ).toMatchObject({ kind: 'citation', page: 4, label: '[0042]' });
     // Calibration: a hook that reads the first PDF again when the second PDF opens fails here.
     expect(communication.getTextContent).toHaveBeenCalledTimes(2);
@@ -613,7 +674,11 @@ describe('the documents of the two tabs in front', () => {
       initialPanesState,
       paneActions.openTab({ kind: 'markdown', title: 'Description.md', path: 'Description.md' })
     );
-    const files: PaneFileAccess = { loadDocxHtml: NO_FILE, loadText: vi.fn(NO_FILE), loadImageSrc: NO_FILE };
+    const files: PaneFileAccess = {
+      loadDocxHtml: NO_FILE,
+      loadText: vi.fn(NO_FILE),
+      loadImageSrc: NO_FILE,
+    };
     const { result } = renderHook(() => usePlaceLinkDocuments({ state: one, files }));
     expect(result.current.left).toBeNull();
     expect(result.current.right).toBeNull();

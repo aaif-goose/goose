@@ -15,6 +15,8 @@ export interface BasisAddition {
   changeIds: string[];
   authors: string[];
   text: string;
+  /** `[start, end)` of the added words in the accepted text of the paragraph. */
+  range: { start: number; end: number };
   /** Deleted text directly at the addition. */
   replaces: string[];
   addition: Token[];
@@ -226,6 +228,7 @@ export function readAmendments(model: RedlineModel, language: BasisLanguage): Am
           changeIds: [...new Set([...ranges.map((range) => range.changeId), ...replaced.flatMap((deletion) => deletion.changeIds)])],
           authors: [...new Set(ranges.map((range) => range.author))],
           text: text.slice(addition[0].start, addition[addition.length - 1].end),
+          range: { start: addition[0].start, end: addition[addition.length - 1].end },
           replaces: replaced.map((deletion) => deletion.text.trim()),
           addition,
           before: tokens.slice(from, first),

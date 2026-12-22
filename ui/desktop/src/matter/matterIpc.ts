@@ -16,6 +16,7 @@ import {
 } from '@patbeam/craft';
 import { DEFAULT_JOB_TITLE, MatterStore, isMatterFolder, readMatterFile } from './matterStore';
 import { AnnotationStore, computeMatterFileSha256 } from './annotationStore';
+import { BasisStore } from './basisStore';
 import { PersonStore } from './personStore';
 import {
   authorizeMatterFolder,
@@ -77,6 +78,7 @@ import type {
   InitMatterPayload,
   MakeFilingPairOutcome,
   MatterAnnotationsChangedEvent,
+  MatterBasis,
   MatterChangedEvent,
   MatterFilesChangedEvent,
   MatterFolderCheckResult,
@@ -794,6 +796,25 @@ export function registerMatterIpcHandlers(): void {
       }
     );
   }
+
+  ipcMain.handle('basis:read', (event): Promise<MatterBasis> =>
+    new BasisStore(requireOpenReview(event).folderPath).read()
+  );
+
+  ipcMain.handle('basis:mark-source', (event, relativePath: unknown): Promise<MatterBasis> => {
+    const store = new BasisStore(requireOpenReview(event).folderPath);
+    return relativePath === null ? store.clearSource() : store.markSource(relativePath);
+  });
+
+  ipcMain.handle('basis:save-choice', (event, choice: unknown): Promise<MatterBasis> =>
+    new BasisStore(requireOpenReview(event).folderPath).saveChoice(choice)
+  );
+
+  ipcMain.handle(
+    'basis:remove-choice',
+    (event, document: unknown, key: unknown): Promise<MatterBasis> =>
+      new BasisStore(requireOpenReview(event).folderPath).removeChoice(document, key)
+  );
 
   ipcMain.handle(
     'filing:check-gate',

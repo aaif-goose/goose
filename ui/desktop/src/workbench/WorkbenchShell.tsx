@@ -22,13 +22,17 @@ import {
   PanelLeft,
   PanelRight,
 } from 'lucide-react';
-import { shouldTrackInHistory, type WorkbenchLayout } from '@patbeam/craft';
+import { shouldTrackInHistory, type BasisPlacePart, type WorkbenchLayout } from '@patbeam/craft';
 import type { HistoryVersion } from '../history/historyTypes';
 import type { UserInput } from '../types/message';
 import type { LiveVoiceController } from '../liveVoice/useLiveVoice';
 import type { ChatInputAttachment } from '../components/ChatInput';
 import type { SourceChip } from '../components/workspace/extractMentionedFiles';
-import type { MatterElectronAPI, MatterImportResult, MatterImportSkipReason } from '../matter/types';
+import type {
+  MatterElectronAPI,
+  MatterImportResult,
+  MatterImportSkipReason,
+} from '../matter/types';
 import { AppEvents } from '../constants/events';
 import { toastError, toastSuccess } from '../toasts';
 import { listMcpApps } from '../acp/mcp-apps';
@@ -99,12 +103,7 @@ import {
   useMissingAnnotationIds,
   usePdfAnnotationOverlay,
 } from './annotations';
-import {
-  FilesMenu,
-  type FilesMenuFile,
-  type FilesMenuView,
-  useFilesMenuShortcut,
-} from './files';
+import { FilesMenu, type FilesMenuFile, type FilesMenuView, useFilesMenuShortcut } from './files';
 import {
   PATBEAM_VIEW_OPEN_LINK_EVENT,
   ViewTab,
@@ -116,6 +115,7 @@ import {
   type PatbeamOpenTarget,
   type PatbeamViewOpenLinkDetail,
 } from './views';
+import { BasisContext, type BasisChoosing, type BasisContextValue, useMatterBasis } from './basis';
 import { DEFAULT_PATLEAP_URL, WebPane, normalizeWebUrl } from './web';
 
 export interface WorkbenchShellProps {
@@ -252,6 +252,10 @@ function isOverChatDropZone(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[data-drop-zone="true"]') !== null;
 }
 
+function showBasisError(message: string): void {
+  toastError({ title: 'The basis check could not save this', msg: message });
+}
+
 interface PdfFlashTarget {
   document: string;
   tabId?: string;
@@ -270,6 +274,7 @@ interface PdfTabAnnotationBridgeProps {
   onOpenAnnotation: (tabId: string, annotation: AnnotationRecord) => void;
   onComment: (draft: AnnotationDraft, body: string) => void;
   onAskAgent: (draft: AnnotationDraft) => void;
+  onUseAsBasis?: (draft: AnnotationDraft) => void;
   onRegister: (tabId: string, api: PdfAnnotationOverlayApi | null) => void;
   onMissingIdsChange: (tabId: string, missingIds: ReadonlySet<string>) => void;
 }
@@ -291,6 +296,7 @@ const PdfTabAnnotationBridge = memo(function PdfTabAnnotationBridge({
   onOpenAnnotation,
   onComment,
   onAskAgent,
+  onUseAsBasis,
   onRegister,
   onMissingIdsChange,
 }: PdfTabAnnotationBridgeProps) {
@@ -310,6 +316,7 @@ const PdfTabAnnotationBridge = memo(function PdfTabAnnotationBridge({
     onOpenAnnotation: handleOpenAnnotation,
     onComment,
     onAskAgent,
+    onUseAsBasis,
   });
 
   const missingIds = useMissingAnnotationIds(api.store);
@@ -366,7 +373,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
   // Honor incoming `/pair?resumeSessionId=...` deep links when a matter/job is active
   const resumeSessionId = searchParams.get('resumeSessionId') ?? undefined;
-  const routeState = (location.state as { initialMessage?: UserInput; noAutoSubmit?: boolean } | null) ?? null;
+  const routeState =
+    (location.state as { initialMessage?: UserInput; noAutoSubmit?: boolean } | null) ?? null;
 
   useEffect(() => {
     if (!resumeSessionId) {
@@ -383,7 +391,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         })
       );
     }
-    if (workbench.matter && workbench.activeJob && workbench.activeJobState.activeChatId !== resumeSessionId) {
+    if (
+      workbench.matter &&
+      workbench.activeJob &&
+      workbench.activeJobState.activeChatId !== resumeSessionId
+    ) {
       void workbench.recordJobChat(resumeSessionId);
     }
   }, [
@@ -533,7 +545,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     () =>
       panesState.panes
         .flatMap((pane) => pane.tabs)
-        .filter((tab): tab is PaneTab & { path: string } => tab.kind === 'pdf' && Boolean(tab.path)),
+        .filter(
+          (tab): tab is PaneTab & { path: string } => tab.kind === 'pdf' && Boolean(tab.path)
+        ),
     [panesState.panes]
   );
 
@@ -808,14 +822,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     []
   );
 
-  const handleMissingIdsChange = useCallback(
-    (tabId: string, missingIds: ReadonlySet<string>) => {
-      setMissingIdsByTab((prev) =>
-        prev[tabId] === missingIds ? prev : { ...prev, [tabId]: missingIds }
-      );
-    },
-    []
-  );
+  const handleMissingIdsChange = useCallback((tabId: string, missingIds: ReadonlySet<string>) => {
+    setMissingIdsByTab((prev) =>
+      prev[tabId] === missingIds ? prev : { ...prev, [tabId]: missingIds }
+    );
+  }, []);
 
   const renderPdfPageOverlay = useCallback(
     (tab: PaneTab, page: PdfPageOverlayContext) =>
@@ -980,7 +991,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
   const handleOpenPassageTarget = useCallback(
     (
-      target: Pick<PatbeamOpenTarget, 'doc' | 'page' | 'quote' | 'anchor'>,
+      target: Pick<PatbeamOpenTarget, 'doc' | 'page' | 'quote' | 'anchor'> &
+        Pick<PdfFlashRequest, 'prefix' | 'suffix'>,
       options: { beside: boolean; fromPaneIndex?: number }
     ) => {
       const folder = workbench.folderPath;
@@ -1012,13 +1024,136 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           request: {
             requestId,
             ...(targetPage !== undefined ? { page: targetPage } : {}),
-            ...(target.quote ? { quote: target.quote } : {}),
+            ...(target.quote
+              ? { quote: target.quote, prefix: target.prefix, suffix: target.suffix }
+              : {}),
           },
         });
       }
     },
     [workbench.folderPath, annotations, openMatterFile]
   );
+
+  // ───── The basis check ─────
+
+  const matterBasis = useMatterBasis(workbench.folderPath, window.electron?.matter, showBasisError);
+  const { source: basisSource, saveChoice, removeChoice, markSource } = matterBasis;
+  const basisSourcePath = basisSource?.document;
+  const [basisChoosing, setBasisChoosing] = useState<BasisChoosing | null>(null);
+  useEffect(() => setBasisChoosing(null), [currentJobKey, basisSourcePath]);
+
+  const panesStateRef = useRef(panesState);
+  panesStateRef.current = panesState;
+  const wordPlaceTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (wordPlaceTimerRef.current !== null) window.clearInterval(wordPlaceTimerRef.current);
+    },
+    []
+  );
+
+  const showBasisPlace = useCallback(
+    (part: BasisPlacePart) => {
+      if (!basisSourcePath) return;
+      handleOpenPassageTarget(
+        { ...part, doc: basisSourcePath, page: part.sheet },
+        { beside: true }
+      );
+      if (wordPlaceTimerRef.current !== null) window.clearInterval(wordPlaceTimerRef.current);
+      if (part.sheet !== undefined) return;
+      // A Word file has no pages for the annotation layer, and its tab can still be loading.
+      const context = `${part.prefix ?? ''}${part.quote}${part.suffix ?? ''}`;
+      let triesLeft = 30;
+      wordPlaceTimerRef.current = window.setInterval(() => {
+        triesLeft -= 1;
+        const tab = panesStateRef.current.panes
+          .map((pane) => activeTabOf(pane))
+          .find((candidate) => candidate.path === basisSourcePath);
+        if ((tab && showQuoteInPaneTab(tab.id, part.quote, context)) || triesLeft === 0) {
+          if (wordPlaceTimerRef.current !== null) window.clearInterval(wordPlaceTimerRef.current);
+          wordPlaceTimerRef.current = null;
+        }
+      }, 100);
+    },
+    [basisSourcePath, handleOpenPassageTarget]
+  );
+
+  const chooseBasisQuote = useCallback(
+    (quote: string, sheet?: number) => {
+      if (!basisChoosing || !basisSource) return;
+      setBasisChoosing(null);
+      void saveChoice({
+        ...basisChoosing,
+        sha256: basisSource.sha256,
+        quote,
+        ...(sheet === undefined ? {} : { sheet }),
+      });
+    },
+    [basisChoosing, basisSource, saveChoice]
+  );
+  const handleUseAsBasis = useCallback(
+    (draft: AnnotationDraft) => {
+      if (draft.anchor.quote) chooseBasisQuote(draft.anchor.quote, draft.anchor.page);
+    },
+    [chooseBasisQuote]
+  );
+
+  const handleMarkAsFiled = useCallback(
+    (path: string | null) => void markSource(path),
+    [markSource]
+  );
+
+  const activePaneTabs = panesState.panes.map((pane) => activeTabOf(pane));
+  const basisCandidateTab =
+    activePaneTabs.find(
+      (tab, index) => index !== panesState.activePaneIndex && tab.kind === 'pdf'
+    ) ?? activePaneTabs.find((tab) => tab.kind === 'pdf');
+  const basisCandidatePath = basisCandidateTab?.path;
+  const basisCandidateName = basisCandidateTab?.title;
+
+  const basisContext = useMemo<BasisContextValue | null>(() => {
+    if (!workbench.folderPath || !window.electron?.matter?.readBasis) return null;
+    return {
+      source: basisSource,
+      sourceName: basisSourcePath?.split('/').pop() ?? '',
+      sourceRevision: basisSourcePath ? workbench.fileRevisions[basisSourcePath] : undefined,
+      choices: matterBasis.choices,
+      files: paneFileAccess,
+      candidate:
+        basisCandidatePath && basisCandidatePath !== basisSourcePath
+          ? { path: basisCandidatePath, name: basisCandidateName ?? basisCandidatePath }
+          : null,
+      choosing: basisChoosing,
+      refresh: matterBasis.refresh,
+      markSource: (path) => void markSource(path),
+      chooseFile: () => setFilesMenuOpen(true),
+      showPlace: showBasisPlace,
+      startChoosing: (choosing) => {
+        if (!basisSourcePath) return;
+        setBasisChoosing(choosing);
+        openMatterFile(basisSourcePath, { beside: true });
+      },
+      cancelChoosing: () => setBasisChoosing(null),
+      chooseQuote: chooseBasisQuote,
+      removeChoice: ({ document, key }) => void removeChoice(document, key),
+    };
+  }, [
+    workbench.folderPath,
+    workbench.fileRevisions,
+    basisSource,
+    basisSourcePath,
+    matterBasis.choices,
+    matterBasis.refresh,
+    paneFileAccess,
+    basisCandidatePath,
+    basisCandidateName,
+    basisChoosing,
+    markSource,
+    removeChoice,
+    showBasisPlace,
+    chooseBasisQuote,
+    openMatterFile,
+  ]);
 
   const handleOpenSourceChip = useCallback(
     (chip: SourceChip, options: { beside: boolean }) => {
@@ -1139,7 +1274,15 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   }, []);
 
   const handlePopOutView = useCallback(
-    async (uri: string, fallback: { name: string; extensionName: string; cachedHtml?: string; sessionId?: string | null }) => {
+    async (
+      uri: string,
+      fallback: {
+        name: string;
+        extensionName: string;
+        cachedHtml?: string;
+        sessionId?: string | null;
+      }
+    ) => {
       if (typeof window.electron?.launchApp !== 'function') return;
       const existing = viewMetaByUri[uri]?.gooseApp ?? availableViewsByUri.get(uri)?.gooseApp;
       if (existing) {
@@ -1189,9 +1332,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       const meta = viewMetaByUri[tab.url] ?? availableViewsByUri.get(tab.url);
       const extensionName = meta?.extensionName ?? inferExtensionFromResourceUri(tab.url);
       const sessionId = meta?.sessionId ?? activeChatId ?? null;
-      const appName = tab.url.startsWith('ui://apps/')
-        ? tab.url.slice('ui://apps/'.length)
-        : null;
+      const appName = tab.url.startsWith('ui://apps/') ? tab.url.slice('ui://apps/'.length) : null;
       const isKeepableApp =
         appName !== null &&
         appName.length > 0 &&
@@ -1388,6 +1529,14 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       const isFilingTarget = filingTarget?.path === tabPath;
       return (
         <div className="flex flex-none items-center gap-1">
+          {tabPath === basisSourcePath && (
+            <span
+              className="flex-none rounded-full border border-border-secondary px-1.5 text-[11px] leading-4 text-text-secondary"
+              title="The basis check compares the claims with this file"
+            >
+              As filed
+            </span>
+          )}
           {isDocx && (
             <button
               type="button"
@@ -1444,7 +1593,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         </div>
       );
     },
-    [hasMatter, historyApi, historyTarget?.path, filingTarget?.path]
+    [hasMatter, historyApi, historyTarget?.path, filingTarget?.path, basisSourcePath]
   );
 
   const handleMakeFilingPair = useCallback(
@@ -1655,7 +1804,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         const copiedCount = added.filter((file) => file.copied).length;
         const where =
           copiedCount > 0 ? 'Copied into the matter folder' : 'Already in the matter folder';
-        const linked = activeJobTitle && !result.jobLinkError ? ` and linked to ${activeJobTitle}` : '';
+        const linked =
+          activeJobTitle && !result.jobLinkError ? ` and linked to ${activeJobTitle}` : '';
         toastSuccess({
           title: added.length === 1 ? `${added[0].name} added` : `${added.length} files added`,
           msg: `${where}${linked}.`,
@@ -2322,41 +2472,48 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                         onOpenAnnotation={handleOpenAnnotationFromPage}
                         onComment={handleDraftComment}
                         onAskAgent={handleDraftAskAgent}
+                        onUseAsBasis={
+                          basisChoosing && tab.path === basisSourcePath
+                            ? handleUseAsBasis
+                            : undefined
+                        }
                         onRegister={registerPdfOverlayApi}
                         onMissingIdsChange={handleMissingIdsChange}
                       />
                     ))}
                     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-                      <PaneContainer
-                        state={panesState}
-                        dispatch={dispatchPanes}
-                        files={paneFileAccess}
-                        revisions={workbench.fileRevisions}
-                        renderCustomTab={renderCustomTab}
-                        renderPdfPageOverlay={renderPdfPageOverlay}
-                        onPdfPageTextReady={handlePdfPageTextReady}
-                        onPdfDocumentReady={placeLink.onPdfDocumentReady}
-                        dividerSlot={
-                          panesState.panes.length === 2 ? (
-                            <PlaceLink
-                              left={placeLink.left}
-                              right={placeLink.right}
-                              annotations={annotations}
-                              dispatch={dispatchPanes}
-                              onShowPlace={handleShowLinkedPlace}
-                            />
-                          ) : undefined
-                        }
-                        renderPdfToolbarEnd={renderPdfToolbarEnd}
-                        renderTabStripTrailing={renderTabStripTrailing}
-                        onOpenFilesMenu={handleOpenFilesMenu}
-                        emptyState={documentsEmptyState}
-                        hidden={zoom.agentZoomed}
-                        zoomedPaneIndex={zoom.zoomedPaneIndex}
-                        onToggleZoomPane={
-                          zoom.canZoomDocuments ? zoom.toggleDocumentZoom : undefined
-                        }
-                      />
+                      <BasisContext.Provider value={basisContext}>
+                        <PaneContainer
+                          state={panesState}
+                          dispatch={dispatchPanes}
+                          files={paneFileAccess}
+                          revisions={workbench.fileRevisions}
+                          renderCustomTab={renderCustomTab}
+                          renderPdfPageOverlay={renderPdfPageOverlay}
+                          onPdfPageTextReady={handlePdfPageTextReady}
+                          onPdfDocumentReady={placeLink.onPdfDocumentReady}
+                          dividerSlot={
+                            panesState.panes.length === 2 ? (
+                              <PlaceLink
+                                left={placeLink.left}
+                                right={placeLink.right}
+                                annotations={annotations}
+                                dispatch={dispatchPanes}
+                                onShowPlace={handleShowLinkedPlace}
+                              />
+                            ) : undefined
+                          }
+                          renderPdfToolbarEnd={renderPdfToolbarEnd}
+                          renderTabStripTrailing={renderTabStripTrailing}
+                          onOpenFilesMenu={handleOpenFilesMenu}
+                          emptyState={documentsEmptyState}
+                          hidden={zoom.agentZoomed}
+                          zoomedPaneIndex={zoom.zoomedPaneIndex}
+                          onToggleZoomPane={
+                            zoom.canZoomDocuments ? zoom.toggleDocumentZoom : undefined
+                          }
+                        />
+                      </BasisContext.Provider>
                       {historyTarget?.compareKind && historyCompare && historyCompareLoaders && (
                         <HistoryCompareView
                           className="absolute inset-0 z-20"
@@ -2491,6 +2648,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           onOpenView={handleFilesMenuOpenView}
           onAddToJob={handleAddFileToJob}
           onRemoveFromJob={handleRemoveFileFromJob}
+          filedPath={basisSourcePath}
+          onMarkAsFiled={basisContext ? handleMarkAsFiled : undefined}
           onAddFiles={handleAddFilesFromMenu}
           addingFiles={addingFiles}
         />

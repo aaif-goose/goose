@@ -26,7 +26,7 @@ The check compares words. It never says that an amendment is allowed. That decis
 | Result | When | Text in the UI |
 |---|---|---|
 | **Same words** | The application has the addition together with the words around it | "Same words" and the place |
-| **Different context** | The application has the added words, but not with the words around them | "Words found, but not together" and the places |
+| **Different context** | The application has the added words, but not with the words around them | "Part of the phrase found: …" and the places. If only single words are there: "Words found, but not together" |
 | **Not found** | The application does not have the added words | "No exact words found" |
 | **Chosen by you** | The attorney chose a passage | "Chosen by you" and the place |
 | **Deletion** | Text was removed | "Deleted. Check by hand." |
@@ -58,6 +58,17 @@ The check compares words. It never says that an amendment is allowed. That decis
 - **A line number** is given only when the page prints line numbers and the count between them is correct.
 - **A Word file with tracked changes** cannot be the application as filed: it has no single text.
 
+### Details fixed during the work on the workbench
+
+- **The mark is in `.patbeam/basis/source.json`,** not in `matter.json` as first planned. `matter.json` accepts no unknown field, so an older PatBeam could not open a matter with the mark. Each chosen passage is its own file, so two people in a shared folder do not write over each other.
+- **"Mark as filed" is also in the empty "Basis" list,** for the PDF that is open beside the claims.
+- **A chosen passage belongs to one version of the application.** After the marked file changes, the check stops. After a new mark, the old choices do not show.
+- **While "Basis" is open, "Accept" and "Reject" are hidden,** so that a click on an addition goes only to its passage.
+- **Added text that no row compares** has a neutral grey background, never a result colour.
+- **In a Word application, "Use as basis" is in the list,** because the menu on a selection exists only for PDF files.
+- **OCR starts only with "Read with OCR",** for the pages that have no text.
+- **Not done yet:** the choice of a version to compare with, for a Word file with no tracked changes (rule 8). "Basis" shows only when the file has tracked changes.
+
 ## Basis table
 
 A new `.docx` with three columns: claim, amendment, basis in the application as filed. It names the source file. A row with no passage stays visible with "Basis to be added". Deletions are listed. It never overwrites a file.
@@ -67,7 +78,7 @@ A new `.docx` with three columns: claim, amendment, basis in the application as 
 Three pull requests:
 
 1. **Rules** — `packages/patbeam-craft/src/basis/`: additions from the redline model, normalisation, comparison, places, parts in the same sentence. Pure functions, no UI.
-2. **Workbench** — "Mark as filed" (a new optional field in `.patbeam/matter.json`), the "Basis" button and list in the review pane, the jump, and "Use as basis" (`.patbeam/basis/`).
+2. **Workbench** — "Mark as filed", the "Basis" button and list in the review pane, the jump, and "Use as basis". The data is in `.patbeam/basis/`.
 3. **Table and agent** — "Make basis table", and a read-only tool `check_basis` in `patbeam-mcp`. The skill `amendment-basis-audit` uses the tool and then does the legal part.
 
 **Reused:** `buildRedlineModel`, `extractReferenceNumerals`, `parseClaims`, the text rules of `quoteAnchor.ts`, the OCR cache, and the open-beside route of `patbeam://open`.
