@@ -54,6 +54,7 @@ Fork changes stay isolated to a minimal surface:
 - `ui/desktop/src/main.ts` & `ui/desktop/src/preload.ts` (additive PatBeam matter/job/history IPC registration, main-window `webviewTag: true`, and `registerWebviewSecurityGuards()` in `appMain()`)
 - `ui/desktop/index.html` & `ui/desktop/src/utils/csp.ts` (`patbeam-file:` in `connect-src`/`img-src` and `'wasm-unsafe-eval'` in `script-src` for pdf.js JBIG2 WASM decoding)
 - `ui/desktop/src/workbench/`, `ui/desktop/src/matter/`, `ui/desktop/src/history/`, `packages/patbeam-craft/`, `packages/patbeam-mcp/` (PatBeam-owned modules)
+- `.github/workflows/pr-smoke-test.yml` (the live provider tests run only when the repository has an `ANTHROPIC_API_KEY` secret)
 - `.agents/skills/`, `docs/adr/`, `PATBEAM.md`
 
 ```bash
