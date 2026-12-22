@@ -51,6 +51,7 @@ async fn sandbox_command_contract() {
     failed_probe_refuses_until_fixed(&work).await;
     a_missing_launcher_script_cant_be_written(&root, &work).await;
     a_delegate_cant_bring_its_own_launcher_file(&root).await;
+    code_in_a_directory_or_behind_a_link_is_protected(&root).await;
     unusable_settings_refuse(&work).await;
     status_command_decides(&work, &held).await;
     probe_timeout_stops_the_launcher_tree(&work.join("slow")).await;
@@ -370,6 +371,36 @@ async fn a_delegate_cant_bring_its_own_launcher_file(root: &Path) {
             );
         }
     }
+    match previous {
+        Some(value) => std::env::set_var("GOOSE_SANDBOX_COMMAND", value),
+        None => std::env::remove_var("GOOSE_SANDBOX_COMMAND"),
+    }
+}
+
+/// An interpreter can run a directory, and a plugin's hook can be a link to the workspace.
+async fn code_in_a_directory_or_behind_a_link_is_protected(root: &Path) {
+    let previous = std::env::var_os("GOOSE_SANDBOX_COMMAND");
+    let app = root.join("app");
+    let project = root.join("linking");
+    let hooks = project.join(".agents/plugins/demo/hooks");
+    for dir in [&app, &hooks] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(app.join("__main__.py"), "").unwrap();
+    std::fs::write(project.join("check.py"), "").unwrap();
+    std::fs::write(hooks.join("hooks.json"), r#"{"hooks": {}}"#).unwrap();
+    std::os::unix::fs::symlink(project.join("check.py"), hooks.join("check.py")).unwrap();
+    set(
+        "GOOSE_SANDBOX_COMMAND",
+        &["/usr/bin/env", app.to_str().unwrap()],
+    );
+    goose::hooks::HookManager::load(Some(&project));
+    for path in [app.join("__main__.py"), project.join("check.py")] {
+        let write = write_tool(&project, path.to_str().unwrap()).await;
+        assert_eq!(write.is_error, Some(true), "{}: {write:?}", path.display());
+    }
+    let write = write_tool(&project, "main.py").await;
+    assert_eq!(write.is_error, Some(false), "{write:?}");
     match previous {
         Some(value) => std::env::set_var("GOOSE_SANDBOX_COMMAND", value),
         None => std::env::remove_var("GOOSE_SANDBOX_COMMAND"),

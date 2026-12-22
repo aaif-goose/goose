@@ -49,6 +49,8 @@ fn base_paths(cwd: &Path) -> Vec<PathBuf> {
     }
     // A plugin directory can be a link to anywhere.
     paths.extend(loaded.dirs.iter().cloned());
+    let linked = loaded.linked.iter();
+    paths.extend(linked.filter(|path| !cwd.starts_with(path)).cloned());
     paths
 }
 
@@ -101,6 +103,7 @@ fn session_paths(cwd: &Path) -> Vec<PathBuf> {
 struct Loaded {
     roots: Vec<PathBuf>,
     dirs: Vec<PathBuf>,
+    linked: Vec<PathBuf>,
     launcher_cwds: Vec<PathBuf>,
 }
 
@@ -126,9 +129,42 @@ pub(crate) fn note_loader_root(root: &Path) {
     note(&mut loaded().roots, root);
 }
 
-/// Records a directory goose loaded code from (a plugin), wherever it is.
+/// Records a directory goose loaded code from (a plugin), wherever it is, and what the links in
+/// it point to outside.
 pub(crate) fn note_loaded_dir(dir: &Path) {
     note(&mut loaded().dirs, dir);
+    if !super::requested() {
+        return;
+    }
+    for target in links_out_of(dir) {
+        note(&mut loaded().linked, &target);
+    }
+}
+
+/// Each step of a chain of links, since replacing any of them changes what is loaded.
+fn links_out_of(dir: &Path) -> Vec<PathBuf> {
+    let root = resolved(dir);
+    let mut targets = Vec::new();
+    let entries = ignore::WalkBuilder::new(&root)
+        .standard_filters(false)
+        .build();
+    for entry in entries.flatten().filter(|entry| entry.path_is_symlink()) {
+        let mut at = entry.into_path();
+        for _ in 0..MAX_LINKS {
+            let Ok(target) = std::fs::read_link(&at) else {
+                break;
+            };
+            let target = at.parent().unwrap_or(&root).join(target);
+            at = match (target.parent(), target.file_name()) {
+                (Some(parent), Some(name)) => resolved(parent).join(name),
+                _ => resolved(&target),
+            };
+            if !at.starts_with(&root) {
+                targets.push(at.clone());
+            }
+        }
+    }
+    targets
 }
 
 /// The base list plus the launcher's own files, which the command it confines could otherwise
@@ -163,24 +199,43 @@ fn protected_entries(config: &SandboxConfig, cwd: &Path) -> Vec<(PathBuf, PathBu
 }
 
 /// The files the launcher's and status command's arguments name in `cwd`.
-fn launcher_files<'a>(
-    config: &'a SandboxConfig,
-    cwd: &'a Path,
-) -> impl Iterator<Item = PathBuf> + 'a {
-    config
-        .command
-        .iter()
-        .chain(config.status_command.iter().flatten())
-        .filter(|arg| readonly_flag(arg).is_none())
-        .filter_map(|arg| match arg.strip_prefix('-') {
-            Some(flag) => flag.split_once('=').map(|(_, value)| value),
-            None => Some(arg.as_str()),
-        })
-        .filter_map(move |arg| {
+fn launcher_files(config: &SandboxConfig, cwd: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for argv in std::iter::once(&config.command).chain(&config.status_command) {
+        let script = (1..argv.len()).find(|index| !argv[*index].starts_with('-'));
+        for (index, arg) in argv.iter().enumerate() {
+            let arg = match arg.strip_prefix('-') {
+                _ if readonly_flag(arg).is_some() => continue,
+                Some(flag) => match flag.split_once('=') {
+                    Some((_, value)) => value,
+                    None => continue,
+                },
+                None => arg.as_str(),
+            };
             let path = cwd.join(with_cwd(arg, cwd));
-            let missing = || !path.exists() && !cwd.starts_with(&path) && looks_like_a_file(arg);
-            (path.is_file() || missing()).then_some(path)
-        })
+            let named = if path.is_dir() {
+                script == Some(index) && is_program_dir(&path, index == 1, cwd)
+            } else {
+                path.is_file()
+                    || (!path.exists() && !cwd.starts_with(&path) && looks_like_a_file(arg))
+            };
+            if named {
+                files.push(path);
+            }
+        }
+    }
+    files
+}
+
+/// An interpreter also runs a directory (`python3 box/`, `node box/`). Anywhere but right after
+/// the program it can be a directory to write in (`--rw /data`), so there it has to look like one.
+fn is_program_dir(path: &Path, after_program: bool, cwd: &Path) -> bool {
+    let has_entry = || {
+        ["__main__.py", "package.json", "index.js"]
+            .iter()
+            .any(|entry| path.join(entry).exists())
+    };
+    !resolved(cwd).starts_with(resolved(path)) && (after_program || has_entry())
 }
 
 /// Whether an argument that names nothing yet would name a file: the model could create it, and
@@ -278,7 +333,7 @@ pub(crate) fn delegate_dir_refusal(dir: &Path, parent: &Path) -> Option<String> 
             .chain(launcher_files(&config, parent))
             .collect(),
     );
-    let file = launcher_files(&config, dir).find(|file| {
+    let file = launcher_files(&config, dir).into_iter().find(|file| {
         let target = comparable(&resolved(file));
         !protected.iter().any(|(_, real)| target.starts_with(real))
     })?;
@@ -523,6 +578,7 @@ mod tests {
                 status_command: None,
             };
             launcher_files(&config, &cwd)
+                .into_iter()
                 .filter(|path| path != Path::new("/usr/bin/python3"))
                 .collect::<Vec<_>>()
         };
@@ -552,6 +608,58 @@ mod tests {
         ];
         assert_eq!(files(&others), Vec::<PathBuf>::new());
         assert_eq!(files(&["-c", "/opt/box/run \"$@\""]), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_directory_the_launcher_runs_is_protected() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let [work, app, data] = ["work", "app", "data"].map(|name| root.join(name));
+        for dir in [&work, &app, &data] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        std::fs::write(app.join("__main__.py"), "").unwrap();
+        std::fs::write(work.join("package.json"), "").unwrap();
+        let [app_arg, data_arg] = [&app, &data].map(|path| path.to_str().unwrap());
+        for (args, protected) in [
+            (vec![app_arg], Some(&app)),
+            (vec!["-I", app_arg], Some(&app)),
+            (vec![data_arg], Some(&data)),
+            (vec!["--rw", data_arg], None),
+            (vec!["{cwd}"], None),
+            (vec!["{cwd}/.."], None),
+        ] {
+            let config = SandboxConfig {
+                command: std::iter::once("/opt/box/run")
+                    .chain(args.iter().copied())
+                    .map(String::from)
+                    .collect(),
+                status_command: None,
+            };
+            let mut files = launcher_files(&config, &work);
+            files.retain(|path| path != Path::new("/opt/box/run"));
+            assert_eq!(files.iter().collect::<Vec<_>>(), Vec::from_iter(protected));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_out_of_a_plugin_are_followed_to_every_step() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let [hooks, work] = ["plugin/hooks", "work"].map(|name| root.join(name));
+        std::fs::create_dir_all(&hooks).unwrap();
+        std::fs::create_dir(&work).unwrap();
+        std::fs::write(hooks.join("own.py"), "").unwrap();
+        std::fs::write(work.join("real.py"), "").unwrap();
+        symlink("real.py", work.join("check.py")).unwrap();
+        symlink("../../work/check.py", hooks.join("check.py")).unwrap();
+        symlink("own.py", hooks.join("inside.py")).unwrap();
+        assert_eq!(
+            links_out_of(&root.join("plugin")),
+            [work.join("check.py"), work.join("real.py")]
+        );
     }
 
     #[test]
