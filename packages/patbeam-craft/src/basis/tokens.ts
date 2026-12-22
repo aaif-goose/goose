@@ -55,9 +55,14 @@ const ARTICLES: Record<BasisLanguage, ReadonlySet<string>> = {
 
 const FRENCH_ELISION_RE = /^(l|d|qu|s|n|c|j|m|t|jusqu|lorsqu|puisqu)(['’ʼ])(.+)$/isu;
 
+/** With a space before the letter, only letters that are no unit: "(11 a)" is a sign, "(5 m)" is a length. */
+const SIGN = String.raw`\d{1,4}(?:[a-zA-Z]|\s[abcef])?['’′]*`;
+
 /** `(14)`, `(14a, 16')`: only signs in the parentheses, after a word that can name a part. */
-const SIGNS_IN_PARENTHESES_RE =
-  /(?<before>[\p{L}\p{M}]+)(?<gap>\s*)\(\s*\d{1,4}[a-z]?['’′]*(?:\s*[,;]\s*\d{1,4}[a-z]?['’′]*)*\s*\)(?!\s*(?:%|°))/giu;
+const SIGNS_IN_PARENTHESES_RE = new RegExp(
+  String.raw`(?<before>[\p{L}\p{M}]+)(?<gap>\s*)\(\s*${SIGN}(?:\s*[,;]\s*${SIGN})*\s*\)(?!\s*(?:%|°))`,
+  'gu',
+);
 
 /** "Formula (1)" and "formula (2)" are different things, so these numbers are not reference signs. */
 const NUMBERED_THINGS = new Set(['formel', 'formeln', 'formulae', 'formulas', 'formule', 'formules', 'equations', 'gleichung', 'gleichungen', 'équation', 'équations', 'verbindung', 'compound', 'compounds', 'composé', 'variant', 'variante', 'stufe']);

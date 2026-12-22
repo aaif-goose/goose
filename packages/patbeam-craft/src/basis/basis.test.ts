@@ -182,6 +182,18 @@ describe('basis check: what the comparison ignores', () => {
     expect(results('1. A gripper, wherein the {+compliant pad (14) is fixed+} to the arm (16).', source)).toEqual(['same-words']);
   });
 
+  it('reads "(11 a)" as the reference sign "(11a)"', () => {
+    const claim = '1. Dissipateur, dans lequel {+la patte (11a) est formée sur la surface (S)+} du corps.';
+    const text = (sign: string) => `Le dissipateur est décrit dans la figure. Une patte (${sign}) est formée sur la surface (S) du corps avec les fils.`;
+    expect(results(claim, text('11 a'))).toEqual(['same-words']);
+    expect(results(claim, text('11 a, 11 b'))).toEqual(['same-words']);
+  });
+
+  it.each(['5 m', '5 g', '5 s', '5 h', '5 l', '5 d', '5 A', '5 V', '5 C', '5 mm'])('does not read the measure "(%s)" as a reference sign', (measure) => {
+    const source = `The beam is long. The beam has a certain length (${measure}) between the two walls.`;
+    expect(results(`1. A frame, wherein {+the beam has a certain length (${measure.replace('5', '6')})+} between the two walls.`, source)).not.toEqual(['same-words']);
+  });
+
   it('keeps a word that only looks like an article', () => {
     expect(results('1. A cream, wherein {+the cream holds vitamin A in water+}.', 'The cream holds vitamin in water.')).not.toContain('same-words');
   });
