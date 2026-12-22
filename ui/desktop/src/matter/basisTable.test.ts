@@ -2,11 +2,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { basisTableDocx } from '@patbeam/craft';
+import { basisTableDocx, basisWords } from '@patbeam/craft';
 import { writeBasisTable } from './basisTable';
 
 const TABLE = basisTableDocx(
-  { rows: [], notes: [] },
+  { words: basisWords('en'), rows: [], notes: [] },
   { sourceName: 'Application.pdf', claimsName: 'Claims.docx' }
 );
 

@@ -177,13 +177,14 @@ export type {
 export {
   BASIS_DIR_NAME,
   BASIS_SOURCE_FILE,
-  BASIS_TO_ADD,
   BasisChoiceFileSchema,
   BasisSourceFileSchema,
   basisSourceFromDocx,
   basisTable,
   basisTableDocx,
   laterClaimsNote,
+  basisWords,
+  type BasisWords,
   checkBasis,
   describeBasisPlace,
 } from './basis/index.js';

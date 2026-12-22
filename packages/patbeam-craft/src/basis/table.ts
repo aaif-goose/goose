@@ -1,12 +1,11 @@
 import { encodeXmlPart } from '../ooxml/package.js';
 import { escapeXmlText } from '../ooxml/xml.js';
 import { writeZip } from '../ooxml/zip.js';
-import { describeBasisPlace, type BasisCheckResult, type BasisItem } from './check.js';
+import { describePlaceIn, type BasisCheckResult, type BasisItem } from './check.js';
 import type { BasisPlace } from './source.js';
+import { basisWords, type BasisWords } from './words.js';
 
 const MAX_PLACES = 5;
-
-export const BASIS_TO_ADD = 'Basis to be added';
 
 export interface BasisTableRow {
   claim?: number;
@@ -22,6 +21,8 @@ export interface BasisTableRow {
 type CheckedBasis = Extract<BasisCheckResult, { ok: true }>;
 
 export interface BasisTable {
+  /** In the language of the application. The notes are for the attorney and stay in English. */
+  words: BasisWords;
   rows: BasisTableRow[];
   /** What the attorney must look at before the table goes into a letter. */
   notes: string[];
@@ -36,11 +37,11 @@ function placesOf(item: BasisItem): BasisPlace[] {
   return item.result === 'chosen' ? [item.place] : [];
 }
 
-function tableRow(item: BasisItem): BasisTableRow {
+function tableRow(item: BasisItem, words: BasisWords): BasisTableRow {
   const claim = item.claim === undefined ? {} : { claim: item.claim };
   if (item.result === 'deletion') return { ...claim, before: '', added: '', after: '', deleted: [item.text] };
   const places = placesOf(item);
-  const names = [...new Set(places.map(describeBasisPlace))];
+  const names = [...new Set(places.map((place) => describePlaceIn(words, place)))];
   const more = names.length - MAX_PLACES;
   return {
     ...claim,
@@ -49,7 +50,7 @@ function tableRow(item: BasisItem): BasisTableRow {
     after: item.after,
     deleted: item.replaces,
     ...(places.length > 0
-      ? { basis: { quote: quoteOfPlace(places[0]), place: names.slice(0, MAX_PLACES).join('; ') + (more > 0 ? `; and ${more} more` : '') } }
+      ? { basis: { quote: quoteOfPlace(places[0]), place: names.slice(0, MAX_PLACES).join('; ') + (more > 0 ? `; ${words.more(more)}` : '') } }
       : {}),
   };
 }
@@ -64,7 +65,8 @@ export function laterClaimsNote(sheet: number): string {
 
 /** The rows of the table for the reply letter. Each addition and each deletion has a row. */
 export function basisTable(result: CheckedBasis): BasisTable {
-  const rows = result.items.map(tableRow);
+  const words = basisWords(result.language);
+  const rows = result.items.map((item) => tableRow(item, words));
   const open = rows.filter((row) => !row.basis).length;
   const { unreadSheets, laterClaimsSheet, uncompared } = result;
   const notes = [
@@ -76,7 +78,7 @@ export function basisTable(result: CheckedBasis): BasisTable {
     ...(result.items.some((item) => placesOf(item).some((place) => place.fromOcr)) ? ['Some quotes come from OCR. Compare them with the page.'] : []),
     ...(uncompared.length > 0 ? [`Not compared, because they have no words: ${uncompared.map(({ text }) => `“${text.trim()}”`).join(', ')}.`] : []),
   ];
-  return { rows, notes };
+  return { words, rows, notes };
 }
 
 type RunStyle = 'bold' | 'underline' | 'strike' | 'grey';
@@ -98,44 +100,45 @@ function paragraph(...runs: string[]): string {
   return `<w:p>${runs.join('')}</w:p>`;
 }
 
-const COLUMN_WIDTHS = [900, 4063, 4063];
+/** The first column holds "Revendication" in bold on one line. */
+const COLUMN_WIDTHS = [1700, 3663, 3663];
 
 function tableRowXml(cells: string[], isHeader = false): string {
   const properties = `<w:trPr><w:cantSplit/>${isHeader ? '<w:tblHeader/>' : ''}</w:trPr>`;
   return `<w:tr>${properties}${cells.map((content, index) => `<w:tc><w:tcPr><w:tcW w:w="${COLUMN_WIDTHS[index]}" w:type="dxa"/></w:tcPr>${content}</w:tc>`).join('')}</w:tr>`;
 }
 
-function amendmentXml({ before, added, after, deleted }: BasisTableRow): string {
-  if (!added) return paragraph(run('Deleted: '), run(deleted.join(' … '), 'strike'));
+function amendmentXml({ before, added, after, deleted }: BasisTableRow, words: BasisWords): string {
+  if (!added) return paragraph(run(`${words.deleted} `), run(deleted.join(' … '), 'strike'));
   const runs = [...(before ? [run(`${before} `)] : []), run(added, 'underline'), ...(after ? [run(` ${after}`)] : [])];
-  return paragraph(...runs) + (deleted.length > 0 ? paragraph(run('Replaces: '), run(deleted.join(' … '), 'strike')) : '');
+  return paragraph(...runs) + (deleted.length > 0 ? paragraph(run(`${words.replaces} `), run(deleted.join(' … '), 'strike')) : '');
 }
 
 const MAIN = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 
 /** A new Word file with the table. `sourceName` is the file that is marked as filed. */
-export function basisTableDocx({ rows, notes }: BasisTable, names: { sourceName: string; claimsName: string }): Uint8Array {
+export function basisTableDocx({ words, rows, notes }: BasisTable, names: { sourceName: string; claimsName: string }): Uint8Array {
   const border = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="808080"/>`).join('');
   const table = [
     '<w:tbl><w:tblPr>',
     `<w:tblW w:w="${COLUMN_WIDTHS.reduce((sum, width) => sum + width, 0)}" w:type="dxa"/><w:tblBorders>${border}</w:tblBorders><w:tblLayout w:type="fixed"/>`,
     '<w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr>',
     `<w:tblGrid>${COLUMN_WIDTHS.map((width) => `<w:gridCol w:w="${width}"/>`).join('')}</w:tblGrid>`,
-    tableRowXml(['Claim', 'Amendment', 'Basis in the application as filed'].map((title) => paragraph(run(title, 'bold'))), true),
+    tableRowXml([words.claim, words.amendment, words.basis].map((title) => paragraph(run(title, 'bold'))), true),
     ...rows.map((row) =>
       tableRowXml([
         paragraph(run(row.claim === undefined ? '–' : String(row.claim))),
-        amendmentXml(row),
-        row.basis ? paragraph(run(`“${row.basis.quote}”`)) + paragraph(run(row.basis.place, 'grey')) : paragraph(run(BASIS_TO_ADD, 'bold')),
+        amendmentXml(row, words),
+        row.basis ? paragraph(run(words.quote(row.basis.quote))) + paragraph(run(row.basis.place, 'grey')) : paragraph(run(words.basisToAdd, 'bold')),
       ]),
     ),
     '</w:tbl>',
   ].join('');
   const body = [
-    paragraph(run('Basis of the amendments', 'bold')),
-    paragraph(run(`Claims: ${names.claimsName}`)),
-    paragraph(run(`Application as filed: ${names.sourceName}`)),
+    paragraph(run(words.title, 'bold')),
+    paragraph(run(`${words.claims} ${names.claimsName}`)),
+    paragraph(run(`${words.application} ${names.sourceName}`)),
     table,
     paragraph(),
     ...(notes.length > 0 ? [paragraph(run('Check before you file, then delete these lines:', 'bold')), ...notes.map((note) => paragraph(run(note)))] : []),
