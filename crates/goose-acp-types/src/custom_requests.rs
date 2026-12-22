@@ -584,7 +584,33 @@ pub struct GetConfigExtensionsResponse {
 pub type GetExtensionsRequest = GetConfigExtensionsRequest;
 pub type GetExtensionsResponse = GetConfigExtensionsResponse;
 
-/// Persist a new extension to the user's global goose config.
+/// Test an MCP connection without saving the configuration or starting OAuth.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
+#[request(method = "_goose/unstable/config/extensions/test", response = TestConfigExtensionResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct TestConfigExtensionRequest {
+    pub extension: GooseExtension,
+    /// Original saved configuration when testing edits to an existing extension.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_key: Option<String>,
+    /// Unsaved environment values, used only for this handshake.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub env_overrides: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TestConfigExtensionResponse {
+    Connected { protocol_version: String },
+    SignInRequired,
+    Failed { message: String },
+}
+
+/// Persist an extension to the user's global goose config.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
 #[request(method = "_goose/unstable/config/extensions/add", response = EmptyResponse)]
 #[serde(rename_all = "camelCase")]
@@ -592,6 +618,12 @@ pub struct AddConfigExtensionRequest {
     pub extension: GooseExtension,
     #[serde(default)]
     pub enabled: bool,
+    /// Original saved configuration when updating an existing extension.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_key: Option<String>,
+    /// Environment secret keys updated separately for this edit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub updated_env_keys: Vec<String>,
 }
 
 /// Remove a persisted extension from the user's global goose config.
@@ -1045,7 +1077,6 @@ pub struct ProviderConfigAuthenticateRequest {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderConfigChangeResponse {
     pub status: ProviderConfigStatusDto,
-    pub refresh: RefreshProviderInventoryResponse,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1379,7 +1410,6 @@ pub struct CustomProviderCreateRequest {
 pub struct CustomProviderCreateResponse {
     pub provider_id: String,
     pub status: ProviderConfigStatusDto,
-    pub refresh: RefreshProviderInventoryResponse,
 }
 
 /// Read a declarative provider config. Custom configs are editable; bundled configs are read-only.
@@ -1420,7 +1450,6 @@ pub struct CustomProviderUpdateRequest {
 pub struct CustomProviderUpdateResponse {
     pub provider_id: String,
     pub status: ProviderConfigStatusDto,
-    pub refresh: RefreshProviderInventoryResponse,
 }
 
 /// Delete a custom provider from goose's declarative provider store.
@@ -1438,7 +1467,6 @@ pub struct CustomProviderDeleteRequest {
 #[serde(rename_all = "camelCase")]
 pub struct CustomProviderDeleteResponse {
     pub provider_id: String,
-    pub refresh: RefreshProviderInventoryResponse,
 }
 
 /// The type of source entity.
@@ -1814,7 +1842,9 @@ pub struct ProviderSupportedModelsListResponse {
     pub models: Vec<String>,
 }
 
-/// Trigger a background refresh of provider inventories.
+/// Ask providers for their current models and save them. Responds after the
+/// refreshes finish. A provider that is already refreshing is skipped, not
+/// waited for.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
 #[request(
     method = "_goose/unstable/providers/inventory/refresh",
@@ -1822,18 +1852,18 @@ pub struct ProviderSupportedModelsListResponse {
 )]
 #[serde(rename_all = "camelCase")]
 pub struct RefreshProviderInventoryRequest {
-    /// Which providers to refresh. Empty means all known providers.
+    /// Providers to refresh. Empty means all known providers.
     #[serde(default)]
     pub provider_ids: Vec<String>,
 }
 
-/// Refresh acknowledgement.
+/// The providers refreshed, and the ones skipped.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct RefreshProviderInventoryResponse {
-    /// Which providers will be refreshed.
-    pub started: Vec<String>,
-    /// Which providers were skipped and why.
+    /// Providers that were refreshed, successfully or not.
+    pub refreshed: Vec<String>,
+    /// Providers that were not refreshed, with the reason.
     #[serde(default)]
     pub skipped: Vec<RefreshProviderInventorySkipDto>,
 }
@@ -1887,14 +1917,20 @@ pub struct ProviderInventoryEntryDto {
     pub provider_name: String,
     /// Description of the provider's capabilities.
     pub description: String,
-    /// The default/recommended model for this provider.
-    pub default_model: String,
+    /// Model resolved from configuration or a provider-native token, never a catalog suggestion.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub configured_model: Option<String>,
+    /// Setup suggestion only; not a configured model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested_model: Option<String>,
     /// Whether Goose has enough configuration to use this provider.
     pub configured: bool,
     /// Whether the provider's external runtime or required configuration is available.
     pub available: bool,
-    /// Provider classification such as `Preferred`, `Builtin`, `Declarative`, or `Custom`.
+    /// Where the provider comes from: `Builtin`, `Declarative`, `Custom`, or `Catalog`.
     pub provider_type: String,
+    /// Whether setup UIs list this provider before the user searches.
+    pub featured: bool,
     /// Whether this provider communicates through ACP.
     #[serde(default)]
     pub acp: bool,

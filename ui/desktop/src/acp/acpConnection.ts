@@ -1,5 +1,9 @@
 import { DEFAULT_GOOSE_MCP_HOST_CAPABILITIES } from '@aaif/goose-acp-client';
-import { methods, PROTOCOL_VERSION, type InitializeResponse } from '@agentclientprotocol/sdk';
+import {
+  methods,
+  PROTOCOL_VERSION,
+  type InitializeResponse,
+} from '@agentclientprotocol/sdk/unstable';
 import { createWebSocketStream } from '@agentclientprotocol/sdk/experimental/ws-client';
 import packageJson from '../../package.json';
 import { GOOSE_SERVE_EXITED_USER_MESSAGE } from '../gooseServeLeaseRegistry';
@@ -129,14 +133,14 @@ async function getConnection(): Promise<AcpConnection> {
 }
 
 async function openConnection(generation: number): Promise<AcpConnection> {
-  const wsUrl = await window.electron.getAcpUrl();
-  if (!wsUrl) {
+  const backend = await window.electron.getAcpConnectionInfo();
+  if (!backend) {
     throw new Error('ACP URL is not available');
   }
 
   // Electron treats an explicitly passed undefined protocol as a subprotocol.
-  const stream = createWebSocketStream(wsUrl, { protocols: [] });
-  const client = connectGooseAcpClient(stream, createClientCallbacks());
+  const stream = createWebSocketStream(backend.acpUrl, { protocols: [] });
+  const client = connectGooseAcpClient(stream, createClientCallbacks(backend.isManagedBackend));
 
   try {
     const initializeResponse = await withTimeout(
@@ -212,10 +216,10 @@ function delay(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
 }
 
-function createClientCallbacks(): GooseAcpCallbacks {
+function createClientCallbacks(isManagedBackend: boolean): GooseAcpCallbacks {
   return {
     requestPermission: requestAcpPermission,
-    createElicitation: requestAcpElicitation,
+    createElicitation: (request) => requestAcpElicitation(request, isManagedBackend),
     unstable_sessionRecipeRequestParams: requestAcpRecipeParams,
     sessionUpdate: handleAcpSessionNotification,
     unstable_sessionUpdate: handleAcpGooseSessionNotification,

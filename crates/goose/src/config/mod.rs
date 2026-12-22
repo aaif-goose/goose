@@ -31,6 +31,8 @@ pub use extensions::DEFAULT_EXTENSION;
 pub use extensions::DEFAULT_EXTENSION_DESCRIPTION;
 pub use extensions::DEFAULT_EXTENSION_TIMEOUT;
 pub use providers::{
-    clear_active_provider, get_active_model, get_active_provider, get_provider_entry,
-    set_active_provider, set_provider_entry, ProviderEntry,
+    clear_active_provider, configured_model_for_provider, get_active_model, get_active_provider,
+    get_provider_entry, mark_provider_set_up, model_is_selectable, provider_entry_ids,
+    provider_is_set_up, remove_provider_entry, set_active_provider, set_provider_entry,
+    ProviderEntry,
 };

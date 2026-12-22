@@ -2,7 +2,7 @@ import type {
   ContentBlock as AcpContentBlock,
   ToolCall,
   ToolCallUpdate,
-} from '@agentclientprotocol/sdk';
+} from '@agentclientprotocol/sdk/unstable';
 import type { Message } from '../../types/message';
 import type { ContentBlock as GooseContentBlock } from '../../types/message';
 import { findMessageForChunk } from './messages';
@@ -351,6 +351,17 @@ type ToolResultValue = {
   _meta?: DesktopToolResultMeta;
 };
 
+const RESERVED_TOOL_RESULT_META_KEYS = new Set([
+  'ui',
+  'extensionName',
+  'toolName',
+  'toolNameIsActual',
+  'subagent_session_id',
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
 function toolResultMetadata(update: ToolCallUpdate): DesktopToolResultMeta | undefined {
   if (!isRecord(update._meta)) {
     return undefined;
@@ -362,6 +373,14 @@ function toolResultMetadata(update: ToolCallUpdate): DesktopToolResultMeta | und
   }
 
   const meta: DesktopToolResultMeta = {};
+  if (isRecord(goose.toolResultMeta) && !Array.isArray(goose.toolResultMeta)) {
+    for (const [key, value] of Object.entries(goose.toolResultMeta)) {
+      if (!RESERVED_TOOL_RESULT_META_KEYS.has(key)) {
+        meta[key] = value;
+      }
+    }
+  }
+
   if (typeof goose.subagentSessionId === 'string') {
     meta.subagent_session_id = goose.subagentSessionId;
   }

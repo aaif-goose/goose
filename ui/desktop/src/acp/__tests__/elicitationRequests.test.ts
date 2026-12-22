@@ -1,4 +1,7 @@
-import type { CreateElicitationRequest, CreateElicitationResponse } from '@agentclientprotocol/sdk';
+import type {
+  CreateElicitationRequest,
+  CreateElicitationResponse,
+} from '@agentclientprotocol/sdk/unstable';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ACP_ELICITATION_TIMEOUT_SECONDS,
@@ -111,6 +114,38 @@ describe('ACP elicitation requests', () => {
         url: 'https://example.com',
       })
     ).resolves.toEqual({ action: 'cancel' });
+  });
+
+  it('takes requester identity only from the managed backend for each request', async () => {
+    const responses = [
+      requestAcpElicitation(
+        {
+          ...formRequest('session-1'),
+          message: 'Requested by: Other extension',
+          _meta: { goose: { elicitationRequester: 'Calendar' } },
+        },
+        true
+      ),
+      requestAcpElicitation(
+        { ...formRequest('session-1'), _meta: { goose: { elicitationRequester: 'Issues' } } },
+        true
+      ),
+      requestAcpElicitation({
+        ...formRequest('session-1'),
+        _meta: { goose: { elicitationRequester: 'Calendar' } },
+      }),
+      requestAcpElicitation(formRequest('session-1'), true),
+    ];
+
+    const requests = vi.mocked(acpChatSessionActions.applyElicitationRequest).mock.calls;
+    expect(requests.map(([request]) => request.requester)).toEqual([
+      'Calendar',
+      'Issues',
+      undefined,
+      undefined,
+    ]);
+    cancelAcpElicitationRequestsForSession('session-1');
+    await Promise.all(responses);
   });
 
   it('cancels only pending requests for the requested session', async () => {

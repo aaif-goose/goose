@@ -15,6 +15,7 @@ fs2.workspace = true
 futures = { workspace = true }
 iroh = { workspace = true, features = ["tls-aws-lc-rs"] }
 iroh-relay = { workspace = true }
+rustls.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2.workspace = true
@@ -31,3 +32,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"
 
 [lints]
 workspace = true
+
+[package.metadata.cargo-machete]
+# Applies the workspace rustls features to iroh's TLS stack.
+ignored = ["rustls"]

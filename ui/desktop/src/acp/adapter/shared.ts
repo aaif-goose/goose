@@ -1,6 +1,11 @@
-import type { ToolCall, ToolCallUpdate } from '@agentclientprotocol/sdk';
+import type { ToolCall, ToolCallUpdate } from '@agentclientprotocol/sdk/unstable';
 import type { TokenState } from '../../types/chat';
-import type { InferenceMetadata, Message, NotificationEvent } from '../../types/message';
+import type {
+  InferenceMetadata,
+  Message,
+  NotificationEvent,
+  OutputTokenLimitKind,
+} from '../../types/message';
 
 export type AcpChatStateChange =
   | { type: 'messages'; messages: Message[] }
@@ -17,6 +22,12 @@ export type AcpChatStateChange =
 
 export interface AdapterState {
   messages: Message[];
+  /**
+   * The steer text the server has streamed so far, by message id. Only a server chunk may
+   * put an id here: the next steer chunk is appended to this text and replaces whatever the
+   * message shows, so an id seeded with the text the client drew locally would show that
+   * text twice once the server streams it.
+   */
   localSteerTextByMessageId: Map<string, string>;
   toolCallStatesById: Map<string, ToolCallState>;
 }
@@ -28,6 +39,7 @@ export interface GooseMessageMeta {
   created?: number;
   outputTokenLimitReached?: boolean;
   fallbackContent?: boolean;
+  outputTokenLimitKind?: OutputTokenLimitKind;
   operationLogs?: string[];
   steer?: boolean;
   inference?: InferenceMetadata;
@@ -59,6 +71,8 @@ export function cloneMessage(message: Message): Message {
   };
 }
 
+const OUTPUT_TOKEN_LIMIT_KINDS: readonly OutputTokenLimitKind[] = ['partial', 'empty', 'reasoning'];
+
 export function getGooseMessageMeta(update: { _meta?: unknown }): GooseMessageMeta {
   if (!isRecord(update._meta)) {
     return {};
@@ -79,6 +93,7 @@ export function getGooseMessageMeta(update: { _meta?: unknown }): GooseMessageMe
     messageId: typeof goose.messageId === 'string' ? goose.messageId : undefined,
     outputTokenLimitReached: outputTokenLimitReached ? true : undefined,
     fallbackContent: goose.fallbackContent === true ? true : undefined,
+    outputTokenLimitKind: OUTPUT_TOKEN_LIMIT_KINDS.find((kind) => kind === goose.outputTokenLimitKind),
     operationLogs,
     steer: goose.steer === true ? true : undefined,
     inference: getInferenceMeta(goose.inference),
