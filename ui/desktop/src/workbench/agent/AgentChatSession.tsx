@@ -16,6 +16,7 @@ import {
   extractAgentViewsFromMessages,
   type AgentViewDescriptor,
 } from '../views/agentViewExtractor';
+import { useAiProvider } from '../../components/onboarding/AiProviderContext';
 import MessageList from '../../components/MessageList';
 import ChatInput, { type ChatInputAttachment } from '../../components/ChatInput';
 import { ChatInputCard } from '../../components/ChatInputCard';
@@ -23,6 +24,7 @@ import LoadingGoose from '../../components/LoadingGoose';
 import { ScrollArea, type ScrollAreaHandle } from '../../components/ui/scroll-area';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../utils';
+import { NeedsProviderCard } from './NeedsProviderCard';
 
 const isUserMessage = (message: Message) => message.role === 'user';
 
@@ -65,6 +67,7 @@ export const AgentChatSession: React.FC<AgentChatSessionProps> = ({
   const chatInputRef = useRef<HTMLTextAreaElement>(null);
   const conversationRef = useRef<HTMLDivElement>(null);
   const setView = useNavigation();
+  const aiProvider = useAiProvider();
   const { droppedFiles, setDroppedFiles, handleDrop, handleDragOver } = useFileDrop();
   const [acpRecovering, setAcpRecovering] = useState(isAcpRecovering);
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceDocumentSummary[]>([]);
@@ -323,6 +326,17 @@ export const AgentChatSession: React.FC<AgentChatSessionProps> = ({
       }
     }
   }, [messages, sessionId, sessionLoaded, chatState, isActive, onOpenView]);
+
+  if (sessionLoadError && aiProvider.missing) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-6">
+        <NeedsProviderCard
+          title="This chat needs an AI provider to open"
+          description="The chat is still saved. It opens again when you connect a provider."
+        />
+      </div>
+    );
+  }
 
   if (sessionLoadError) {
     return (

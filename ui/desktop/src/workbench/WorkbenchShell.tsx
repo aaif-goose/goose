@@ -405,20 +405,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         })
       );
     }
-    if (
-      workbench.matter &&
-      workbench.activeJob &&
-      workbench.activeJobState.activeChatId !== resumeSessionId
-    ) {
-      void workbench.recordJobChat(resumeSessionId);
-    }
-  }, [
-    resumeSessionId,
-    activeSessions,
-    routeState?.initialMessage,
-    routeState?.noAutoSubmit,
-    workbench,
-  ]);
+  }, [resumeSessionId, activeSessions, routeState?.initialMessage, routeState?.noAutoSubmit]);
 
   const { arrangement, updateArrangement } = workbench;
   const [{ panes: panesState, zoom: zoomState }, dispatchPanes] = useReducer(
@@ -874,6 +861,27 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       return prev;
     });
   }, [updateArrangement]);
+
+  // Once for each address: the user can then go to another chat while the address stays the same.
+  const openedResumeSessionRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!resumeSessionId) {
+      openedResumeSessionRef.current = undefined;
+      return;
+    }
+    if (
+      !workbench.matter ||
+      !workbench.activeJob ||
+      openedResumeSessionRef.current === resumeSessionId
+    ) {
+      return;
+    }
+    openedResumeSessionRef.current = resumeSessionId;
+    if (workbench.activeJobState.activeChatId !== resumeSessionId) {
+      void workbench.recordJobChat(resumeSessionId);
+    }
+    revealAgentPanel();
+  }, [resumeSessionId, workbench, revealAgentPanel]);
 
   const sendAnnotationToAgent = useCallback(
     (annotation: AnnotationRecord, options?: { cropDataUrl?: string; question?: string }) => {
@@ -2395,10 +2403,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center px-6 py-10">
                 <div className="w-full max-w-md text-center">
                   <h1 className="text-lg font-semibold tracking-tight text-text-primary">
-                    Open a matter folder
+                    {resumeSessionId ? 'Open a matter to see this chat' : 'Open a matter folder'}
                   </h1>
                   <p className="mt-1.5 text-xs leading-relaxed text-text-secondary">
-                    Choose any folder on your computer or shared drive. Your files stay in place.
+                    {resumeSessionId
+                      ? 'A chat opens in the Agent panel of a matter, and is added to its open job.'
+                      : 'Choose any folder on your computer or shared drive. Your files stay in place.'}
                   </p>
 
                   <button
