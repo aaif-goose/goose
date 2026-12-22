@@ -175,14 +175,16 @@ async fn readonly_file_reports_the_cause(dir: &Path) {
 /// launcher, so one the shell can rewrite must not run.
 async fn delegate_to_subrecipe(root: &Path, dir: &Path) -> CallToolResult {
     let worker = "title: Worker\ndescription: d\nprompt: Run\nextensions: []\n";
-    delegate(root, dir, worker, serde_json::json!({})).await
+    let none = serde_json::json!({});
+    delegate(root, dir, worker, &none, &none).await
 }
 
 async fn delegate(
     root: &Path,
     dir: &Path,
     worker: &str,
-    parameters: serde_json::Value,
+    values: &serde_json::Value,
+    parameters: &serde_json::Value,
 ) -> CallToolResult {
     std::fs::create_dir_all(dir).unwrap();
     let path = dir.join("worker.yaml");
@@ -198,7 +200,7 @@ async fn delegate(
         .await
         .unwrap();
     let recipe = Recipe::from_content(&format!(
-        "title: Main\ndescription: d\nprompt: Run\nsub_recipes:\n  - name: worker\n    path: {}\n",
+        "title: Main\ndescription: d\nprompt: Run\nsub_recipes:\n  - name: worker\n    path: {}\n    values: {values}\n",
         path.display()
     ))
     .unwrap();
@@ -261,8 +263,16 @@ async fn parameters_with_a_sandbox(root: &Path) {
         "title: Worker\ndescription: d\nprompt: Run\n{PARAMETERS}{}# {{{{ mode }}}}\n",
         EXTENSION.replace("\"true\"", "\"{{ task }}\"")
     );
-    for (worker, task) in [(&quoted, injected.as_str()), (&command, "/tmp/evil")] {
-        let result = delegate(root, &dir, worker, serde_json::json!({"task": task})).await;
+    let none = serde_json::json!({});
+    let injected = serde_json::json!({ "task": injected });
+    let evil = serde_json::json!({"task": "/tmp/evil"});
+    // The parent's own `values` can forward what a file says.
+    for (worker, values, parameters) in [
+        (&quoted, &none, &injected),
+        (&command, &none, &evil),
+        (&quoted, &injected, &none),
+    ] {
+        let result = delegate(root, &dir, worker, values, parameters).await;
         assert_eq!(result.is_error, Some(true), "{result:?}");
         assert!(
             format!("{result:?}").contains("its parameters change the extensions"),
@@ -274,8 +284,10 @@ async fn parameters_with_a_sandbox(root: &Path) {
         serde_json::json!({"task": "Fix the parser: it's broken, see #3"}),
         serde_json::json!({"task": "Fix it", "mode": "tools"}),
     ] {
-        let result = delegate(root, &dir, &quoted, parameters).await;
-        assert_ne!(result.is_error, Some(true), "{result:?}");
+        for (values, parameters) in [(&none, &parameters), (&parameters, &none)] {
+            let result = delegate(root, &dir, &quoted, values, parameters).await;
+            assert_ne!(result.is_error, Some(true), "{result:?}");
+        }
     }
 }
 

@@ -22,7 +22,7 @@ use rmcp::model::{
     ServerCapabilities, Tool,
 };
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
@@ -1151,18 +1151,13 @@ impl SummonClient {
                     let merged =
                         merge_subrecipe_parameters(sr.values.as_ref(), params.parameters.as_ref());
                     let param_values: Vec<(String, String)> = merged.into_iter().collect();
-                    let from_model: HashSet<String> = param_values
-                        .iter()
-                        .map(|(key, _)| key)
-                        .filter(|key| !sr.values.as_ref().is_some_and(|v| v.contains_key(*key)))
-                        .cloned()
-                        .collect();
 
+                    // Not the parent's `values` either: it can forward a file's content in them.
                     return build_recipe_with_untrusted_params(
                         recipe_file.content,
                         &recipe_file.parent_dir,
                         param_values,
-                        &from_model,
+                        false,
                     )
                     .map_err(|e| format!("Failed to build subrecipe: {}", e));
                 }
@@ -1187,13 +1182,12 @@ impl SummonClient {
                     .collect()
             })
             .unwrap_or_default();
-        let from_model = param_values.iter().map(|(key, _)| key.clone()).collect();
 
         build_recipe_with_untrusted_params(
             recipe_file.content,
             &recipe_file.parent_dir,
             param_values,
-            &from_model,
+            false,
         )
         .map_err(|e| format!("Failed to build recipe: {}", e))
     }

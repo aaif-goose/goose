@@ -874,7 +874,7 @@ async fn execute_job(
         recipe_content,
         recipe_dir,
         job.parameters.clone(),
-        &Default::default(),
+        true,
     )
     .map_err(|e| match &base_refusal {
         Some(refusal) => anyhow!("{e}. Files next to the recipe were not read: {refusal}"),

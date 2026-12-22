@@ -5,7 +5,7 @@ use crate::recipe::{
     BUILT_IN_RECIPE_DIR_PARAM,
 };
 use anyhow::Result;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 #[derive(Debug, thiserror::Error)]
@@ -78,7 +78,7 @@ pub(crate) fn build_recipe_with_untrusted_params(
     recipe_content: String,
     recipe_dir: &Path,
     params: Vec<(String, String)>,
-    from_model: &HashSet<String>,
+    params_are_trusted: bool,
 ) -> Result<Recipe, RecipeError> {
     let recipe = build_recipe_from_template(
         recipe_content.clone(),
@@ -87,7 +87,8 @@ pub(crate) fn build_recipe_with_untrusted_params(
         None::<fn(&str, &str) -> Result<String>>,
     )?;
     if crate::sandbox::requested() {
-        let inert = render_with_inert_values(&recipe_content, recipe_dir, params, from_model);
+        let inert =
+            render_with_inert_values(&recipe_content, recipe_dir, params, params_are_trusted);
         if !inert.is_ok_and(|inert| commands_of(&inert) == commands_of(&recipe)) {
             return Err(RecipeError::Invalid {
                 source: anyhow::anyhow!(
@@ -105,7 +106,7 @@ fn render_with_inert_values(
     recipe_content: &str,
     recipe_dir: &Path,
     params: Vec<(String, String)>,
-    from_model: &HashSet<String>,
+    params_are_trusted: bool,
 ) -> Result<Recipe> {
     let recipe_dir_str = recipe_dir.display().to_string();
     let template = validate_recipe_template(recipe_content, Some(recipe_dir_str.clone()))?;
@@ -122,7 +123,10 @@ fn render_with_inert_values(
             param.is_some_and(|param| matches!(param.input_type, RecipeParameterInputType::File));
         if is_file {
             *value = "x".to_string();
-        } else if from_model.contains(key) && key != BUILT_IN_RECIPE_DIR_PARAM {
+        } else if !params_are_trusted
+            && key != BUILT_IN_RECIPE_DIR_PARAM
+            && params.iter().any(|(given, _)| given == key)
+        {
             *value = inert_value(param, value);
         }
     }
