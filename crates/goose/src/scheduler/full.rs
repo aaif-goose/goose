@@ -668,7 +668,13 @@ impl Scheduler {
             }
         };
 
-        persist_jobs(&self.storage_path, &self.jobs).await?;
+        if let Err(error) = persist_jobs(&self.storage_path, &self.jobs).await {
+            let mut jobs_guard = self.jobs.lock().await;
+            if let Some((_, job)) = jobs_guard.get_mut(sched_id) {
+                clear_running_state(job);
+            }
+            return Err(error);
+        }
 
         let cancel_token = CancellationToken::new();
         {
@@ -927,6 +933,18 @@ fn exit_type(status: ScheduleRunStatus) -> &'static str {
     }
 }
 
+fn setup_failure(
+    cancel_token: &CancellationToken,
+    session_id: Option<String>,
+    error: anyhow::Error,
+) -> JobExecution {
+    if cancel_token.is_cancelled() {
+        JobExecution::cancelled(session_id)
+    } else {
+        JobExecution::failed(session_id, error)
+    }
+}
+
 async fn execute_job(
     job: ScheduledJob,
     jobs: Arc<Mutex<JobsMap>>,
@@ -941,7 +959,7 @@ async fn execute_job(
     let recipe_path = Path::new(&job.source);
     let recipe_content = match fs::read_to_string(recipe_path) {
         Ok(content) => content,
-        Err(error) => return JobExecution::failed(None, error.into()),
+        Err(error) => return setup_failure(&cancel_token, None, error.into()),
     };
     // Use the original recipe directory for path resolution so that relative
     // references (sub-recipes, template includes) survive the copy into scheduled_recipes/.
@@ -960,26 +978,25 @@ async fn execute_job(
         None::<fn(&str, &str) -> anyhow::Result<String>>,
     ) {
         Ok(recipe) => recipe,
-        Err(error) => return JobExecution::failed(None, anyhow!(error.to_string())),
+        Err(error) => return setup_failure(&cancel_token, None, anyhow!(error.to_string())),
     };
 
-    let (provider_name, model_config) =
-        match resolve_provider_and_model_config(
-            Config::global(),
-            None,
-            None,
-            recipe.settings.as_ref(),
-        )
-        .await
-        {
-            Ok(resolved) => resolved,
-            Err(error) => return JobExecution::failed(None, error),
-        };
+    let (provider_name, model_config) = match resolve_provider_and_model_config(
+        Config::global(),
+        None,
+        None,
+        recipe.settings.as_ref(),
+    )
+    .await
+    {
+        Ok(resolved) => resolved,
+        Err(error) => return setup_failure(&cancel_token, None, error),
+    };
     let model_config = model_config.with_cache_ttl_clamped();
 
     let working_dir = match std::env::current_dir() {
         Ok(dir) => dir,
-        Err(error) => return JobExecution::failed(None, error.into()),
+        Err(error) => return setup_failure(&cancel_token, None, error.into()),
     };
     let session = match services
         .session_manager
@@ -992,7 +1009,7 @@ async fn execute_job(
         .await
     {
         Ok(session) => session,
-        Err(error) => return JobExecution::failed(None, error),
+        Err(error) => return setup_failure(&cancel_token, None, error),
     };
     services.touch_session(&session.id).await;
     let result: Result<JobExecution> = async {
@@ -1225,11 +1242,7 @@ async fn execute_job(
         // Nothing is committed on this path yet, so the token decides; a
         // committed outcome on the Ok path is never remapped.
         Err(error) => {
-            let execution = if cancel_token.is_cancelled() {
-                JobExecution::cancelled(Some(session.id.clone()))
-            } else {
-                JobExecution::failed(Some(session.id.clone()), error)
-            };
+            let execution = setup_failure(&cancel_token, Some(session.id.clone()), error);
             if let Err(persist_error) = services
                 .session_manager
                 .set_run_outcome_once(&session.id, execution.status.as_str())
@@ -1846,6 +1859,106 @@ mod tests {
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].run_outcome.as_deref(), Some("cancelled"));
         assert_eq!(sessions[0].schedule_id.as_deref(), Some("killed_job"));
+    }
+
+    #[tokio::test]
+    async fn pre_session_setup_error_after_kill_is_recorded_as_cancelled() {
+        let temp_dir = tempdir().unwrap();
+        let session_manager = Arc::new(SessionManager::new(temp_dir.path().to_path_buf()));
+        let scheduler = Scheduler::new(
+            temp_dir.path().join("schedule.json"),
+            session_manager.clone(),
+        )
+        .await
+        .unwrap();
+        let services =
+            StateMachineServices::with_config(crate::agents::StateMachineServicesConfig::new(
+                session_manager.clone(),
+                crate::config::permission::PermissionManager::instance(),
+                Some(scheduler.clone()),
+                true,
+                crate::agents::GoosePlatform::GooseCli,
+            ));
+        let job = ScheduledJob {
+            id: "killed_before_session".to_string(),
+            source: temp_dir
+                .path()
+                .join("missing-recipe.yaml")
+                .to_string_lossy()
+                .to_string(),
+            cron: "0 0 0 1 1 *".to_string(),
+            last_run: None,
+            last_run_status: None,
+            currently_running: false,
+            paused: false,
+            current_session_id: None,
+            process_start_time: None,
+            parameters: vec![],
+            recipe_base_dir: None,
+        };
+        let cancel_token = CancellationToken::new();
+        cancel_token.cancel();
+
+        let execution = execute_job(
+            job,
+            scheduler.jobs.clone(),
+            "killed_before_session".to_string(),
+            cancel_token,
+            services,
+        )
+        .await;
+
+        assert_eq!(execution.status, ScheduleRunStatus::Cancelled);
+        assert!(execution.error.is_none());
+        assert!(execution.session_id.is_none());
+        let sessions = session_manager
+            .list_sessions_by_types(&[SessionType::Scheduled])
+            .await
+            .unwrap();
+        assert!(sessions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn run_now_rolls_back_running_state_when_initial_save_fails() {
+        let temp_dir = tempdir().unwrap();
+        let storage_path = temp_dir.path().join("schedule.json");
+        let recipe_path = create_test_recipe(temp_dir.path(), "run_now_save");
+        let session_manager = Arc::new(SessionManager::new(temp_dir.path().to_path_buf()));
+        let scheduler = Scheduler::new(storage_path.clone(), session_manager)
+            .await
+            .unwrap();
+        let job = ScheduledJob {
+            id: "run_now_save".to_string(),
+            source: recipe_path.to_string_lossy().to_string(),
+            cron: "0 0 0 1 1 *".to_string(),
+            last_run: None,
+            last_run_status: None,
+            currently_running: false,
+            paused: false,
+            current_session_id: None,
+            process_start_time: None,
+            parameters: vec![],
+            recipe_base_dir: None,
+        };
+        scheduler.add_scheduled_job(job, false).await.unwrap();
+
+        fs::remove_file(&storage_path).unwrap();
+        fs::create_dir(&storage_path).unwrap();
+
+        let error = scheduler.run_now("run_now_save").await.unwrap_err();
+        assert!(
+            !error.to_string().is_empty(),
+            "initial persist failure should surface: {error}"
+        );
+
+        {
+            let mut jobs = scheduler.jobs.lock().await;
+            let (_, job) = jobs.get_mut("run_now_save").unwrap();
+            assert!(!job.currently_running);
+            assert!(job.process_start_time.is_none());
+            assert!(start_cron_run(job, Utc::now()));
+        }
+        assert!(scheduler.running_tasks.lock().await.is_empty());
     }
 
     #[tokio::test]
