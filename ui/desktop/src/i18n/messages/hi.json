@@ -851,9 +851,6 @@
   "defaultProviderSetupForm.showOptions": {
     "defaultMessage": "{count} विकल्प दिखाएँ"
   },
-  "diagnosticsModal.attachHint": {
-    "defaultMessage": "यदि आप कोई बग दर्ज करते हैं, तो उसके साथ निदान रिपोर्ट संलग्न करने पर विचार करें।"
-  },
   "diagnosticsModal.cancel": {
     "defaultMessage": "रद्द करें"
   },

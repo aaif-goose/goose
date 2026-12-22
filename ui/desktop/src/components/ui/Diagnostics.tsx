@@ -4,6 +4,7 @@ import { Button } from './button';
 import { toastError } from '../../toasts';
 import { defineMessages, useIntl } from '../../i18n';
 import { getDiagnosticsReport } from '../../acp/diagnostics';
+import { reportBugUrl } from '../../utils/feedbackLinks';
 
 const i18n = defineMessages({
   reportProblem: {
@@ -35,10 +36,6 @@ const i18n = defineMessages({
     id: 'diagnosticsModal.sensitiveWarning',
     defaultMessage:
       'If your session contains sensitive information, do not share the diagnostics file publicly.',
-  },
-  attachHint: {
-    id: 'diagnosticsModal.attachHint',
-    defaultMessage: 'If you file a bug, consider attaching the diagnostics report to it.',
   },
   cancel: {
     id: 'diagnosticsModal.cancel',
@@ -128,67 +125,13 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
       const report = await getDiagnosticsReport(sessionId, 'summary');
       const info = report.system;
 
-      const providerModel =
-        info.provider && info.model
-          ? `${info.provider} - ${info.model}`
-          : info.provider || info.model || '[e.g. Google – gemini-1.5-pro]';
-
-      const extensions =
-        info.enabled_extensions.length > 0
-          ? info.enabled_extensions.join(', ')
-          : '[e.g. Computer Controller, Figma]';
-
-      const body = `**Describe the bug**
-
-💡 Before filing, please check common issues:  
-https://goose-docs.ai/docs/troubleshooting  
-
-📦 To help us debug faster, attach your **diagnostics JSON report** if possible.  
-👉 How to capture it: https://goose-docs.ai/docs/troubleshooting/diagnostics-and-reporting/
-
-A clear and concise description of what the bug is.
-
----
-
-**To Reproduce**
-Steps to reproduce the behavior:
-1. Go to '...'
-2. Click on '....'
-3. Scroll down to '....'
-4. See error
-
----
-
-**Expected behavior**
-A clear and concise description of what you expected to happen.
-
----
-
-**Screenshots**
-If applicable, add screenshots to help explain your problem.
-
----
-
-**Please provide the following information**
-- **OS & Arch:** ${info.os} ${info.os_version} ${info.architecture}
-- **Interface:** UI
-- **Version:** ${info.app_version}
-- **Extensions enabled:** ${extensions}
-- **Provider & Model:** ${providerModel}
-
----
-
-**Additional context**
-Add any other context about the problem here.
-`;
-
-      const params = new URLSearchParams({
-        template: 'bug_report.md',
-        body: body,
-        labels: 'bug',
+      const url = reportBugUrl({
+        os: `${info.os} ${info.os_version} ${info.architecture}`,
+        version: info.app_version,
+        extensions: info.enabled_extensions.join(', '),
+        model: [info.provider, info.model].filter(Boolean).join(' - '),
       });
-
-      window.open(`https://github.com/aaif-goose/goose/issues/new?${params.toString()}`, '_blank');
+      window.open(url, '_blank');
       onClose();
     } catch {
       toastError({
@@ -220,9 +163,6 @@ Add any other context about the problem here.
             </ul>
             <p className="text-sm text-text-secondary">
               <strong>Warning:</strong> {intl.formatMessage(i18n.sensitiveWarning)}
-            </p>
-            <p className="text-sm text-text-secondary">
-              {intl.formatMessage(i18n.attachHint)}
             </p>
           </div>
         </div>

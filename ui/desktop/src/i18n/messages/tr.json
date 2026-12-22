@@ -851,9 +851,6 @@
   "defaultProviderSetupForm.showOptions": {
     "defaultMessage": "{count} seçeneklerini göster"
   },
-  "diagnosticsModal.attachHint": {
-    "defaultMessage": "Bir hata bildirirseniz, teşhis raporunu buna eklemeyi düşünün."
-  },
   "diagnosticsModal.cancel": {
     "defaultMessage": "İptal"
   },

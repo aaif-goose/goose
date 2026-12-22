@@ -57,6 +57,7 @@ Fork changes stay isolated to a minimal surface:
 - `ui/desktop/index.html` & `ui/desktop/src/utils/csp.ts` (`patbeam-file:` in `connect-src`/`img-src` and `'wasm-unsafe-eval'` in `script-src` for pdf.js JBIG2 WASM decoding)
 - `ui/desktop/src/workbench/`, `ui/desktop/src/matter/`, `ui/desktop/src/history/`, `packages/patbeam-craft/`, `packages/patbeam-mcp/` (PatBeam-owned modules)
 - `.github/workflows/pr-smoke-test.yml` (the live provider tests run only when the repository has an `ANTHROPIC_API_KEY` secret)
+- `ui/desktop/src/utils/feedbackLinks.ts`, `Diagnostics.tsx` & `AppSettingsSection.tsx` (bug and feature links open the PatBeam repository, with a warning that the page is public; the app no longer advises to attach the diagnostics report, because it holds the full chat)
 - `.agents/skills/`, `docs/adr/`, `PATBEAM.md`
 
 ```bash

@@ -19,6 +19,7 @@ import ThemeSelector from '../../GooseSidebar/ThemeSelector';
 import BlockLogoBlack from './icons/block-lockup_black.png';
 import BlockLogoWhite from './icons/block-lockup_white.png';
 import TelemetrySettings from './TelemetrySettings';
+import { reportBugUrl, requestFeatureUrl } from '../../../utils/feedbackLinks';
 import { trackSettingToggled } from '../../../utils/analytics';
 import type { LanguageSetting } from '../../../utils/settings';
 
@@ -512,10 +513,7 @@ export default function AppSettingsSection({ scrollToSection }: AppSettingsSecti
           <div className="flex space-x-4">
             <Button
               onClick={() => {
-                window.open(
-                  'https://github.com/aaif-goose/goose/issues/new?template=bug_report.md',
-                  '_blank'
-                );
+                window.open(reportBugUrl(), '_blank');
               }}
               variant="secondary"
               size="sm"
@@ -524,10 +522,7 @@ export default function AppSettingsSection({ scrollToSection }: AppSettingsSecti
             </Button>
             <Button
               onClick={() => {
-                window.open(
-                  'https://github.com/aaif-goose/goose/issues/new?template=feature_request.md',
-                  '_blank'
-                );
+                window.open(requestFeatureUrl(), '_blank');
               }}
               variant="secondary"
               size="sm"
