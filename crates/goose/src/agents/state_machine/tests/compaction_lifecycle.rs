@@ -1,12 +1,14 @@
 use anyhow::Result;
 use oi_kit_providers::conversation::token_usage::{ProviderUsage, Usage as ProviderTokenUsage};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
+use test_case::test_case;
 
 use super::calculator_extension::{value, ADD};
 use super::dummy_api::ProviderFeatures;
 use super::pipeline::{
     self, test_pipeline,
     MessageKind::{Agent, Error},
+    MAX_TURNS,
 };
 use crate::agents::state_machine;
 use crate::context_mgmt::{compute_tool_call_cutoff, TOOLCALL_SUMMARIZATION_BATCH_SIZE};
@@ -244,28 +246,54 @@ async fn context_owning_provider_has_no_compaction_operation() -> Result<()> {
     Ok(())
 }
 
+#[test_case(MAX_TURNS, 0; "with a constant turn context")]
+#[test_case(6, 3; "while the turn budget changes on every step")]
 #[tokio::test]
-async fn a_tool_loop_nearing_the_threshold_is_warned_once() -> Result<()> {
+async fn a_tool_loop_nearing_the_threshold_is_warned_once(
+    max_turns: u32,
+    budgets: usize,
+) -> Result<()> {
     let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_max_turns(max_turns);
     api.on("hello").reply("hi");
     pipeline.run(["hello"]).await?;
     let used = api.calls()[0].input_tokens() as usize;
     let nearly_full = "x".repeat((pipeline.context_limit() as f64 * 0.75) as usize - used);
     api.on("keep adding").call(ADD, value(1));
-    api.on("result: 3").reply("added three times");
+    api.on("result: 5").reply("added five times");
 
     let result = pipeline
         .run([format!("keep adding {nearly_full}").as_str()])
         .await?;
 
-    result.assert_message(-1, Agent, "added three times");
+    result.assert_message(-1, Agent, "added five times");
     assert_eq!(result.history_replacements(), 0);
-    let warnings = api
-        .calls()
+    let calls = api.calls();
+    let warnings = calls
         .iter()
         .map(|call| call.input_occurrences("<compaction>"))
         .collect::<Vec<_>>();
-    assert_eq!(warnings, [0, 0, 1, 1, 1]);
+    assert_eq!(warnings, [0, 0, 1, 1, 1, 1, 1]);
+    assert_eq!(calls[6].input_occurrences("<turn-budget>"), budgets);
+
+    Ok(())
+}
+
+#[cfg(feature = "code-mode")]
+#[tokio::test]
+async fn the_compact_tool_stays_a_direct_tool_in_code_mode() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    pipeline.add_extension("code_execution").await?;
+    api.on("do the work")
+        .call(COMPACT_TOOL_NAME, serde_json::json!({}));
+    api.on(WRITE_SUMMARY).reply("inband-notes");
+    api.on("Your context was compacted").reply("work finished");
+
+    let result = pipeline.run(["do the work"]).await?;
+
+    assert!(api.calls()[0].advertises_tool(COMPACT_TOOL_NAME));
+    result.assert_message(-1, Agent, "work finished");
+    assert_eq!(result.history_replacements(), 1);
 
     Ok(())
 }

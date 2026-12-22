@@ -212,7 +212,8 @@ pub(crate) fn prepare_inference_tools(
         tools.retain(|tool| {
             let owner = crate::agents::extension_manager::get_tool_owner(tool);
             (owner.is_none()
-                && (tool.name == oi_kit_agent::final_output::FINAL_OUTPUT_TOOL_NAME
+                && (tool.name == oi_kit_agent::compaction::COMPACT_TOOL_NAME
+                    || tool.name == oi_kit_agent::final_output::FINAL_OUTPUT_TOOL_NAME
                     || tool.name == oi_kit_agent::skills::LOAD_SKILL_TOOL_NAME))
                 || owner.is_some_and(|owner| {
                     crate::agents::platform_extensions::is_unprefixed_extension(&owner)

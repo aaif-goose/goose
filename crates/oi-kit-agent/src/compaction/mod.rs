@@ -55,7 +55,7 @@ const COMPACT_TOOL_DESCRIPTION: &str =
      Call it when a unit of work is finished and its details are no longer needed, or when \
      `<compaction>` says the context is nearly full. Finish any edit in progress first.";
 const COMPACT_TOOL_RESULT: &str = "The conversation will be compacted before your next reply.";
-/// Constant, so a turn sees it once instead of watching a countdown.
+/// Constant and given once per turn, so the model does not watch a countdown.
 const COMPACTION_WARNING: &str = "<compaction>The context is nearly full and will soon be \
     compacted automatically. There is room to finish the step you are on. Bring it to a clean \
     stopping point, call `compact_context`, and then carry on with the task.</compaction>";
@@ -172,6 +172,16 @@ fn replied_since_last_summary(conversation: &Conversation) -> bool {
 /// the rest of the requests would orphan their results.
 fn has_outstanding_tool_calls(messages: &[Message]) -> bool {
     unanswered_tool_requests(messages).next().is_some()
+}
+
+/// Other turn-context parts can change on every step, so a warning the model can
+/// still see is not repeated with them.
+fn already_warned(turn: &[Message]) -> bool {
+    turn.iter().any(|message| {
+        message.is_turn_context()
+            && message.is_agent_visible()
+            && message.as_concat_text().contains(COMPACTION_WARNING)
+    })
 }
 
 /// Compaction hides the note from the agent, and a new prompt starts a new turn,
@@ -629,6 +639,7 @@ impl<S: MachineSession, E: CompactionEffect> Operation<S, E> for CompactionOpera
             || self.threshold <= 0.0
             || self.threshold >= 1.0
             || !replied_since_last_summary(conversation)
+            || already_warned(messages_since_kickoff(conversation)?)
         {
             return Ok(Vec::new());
         }
