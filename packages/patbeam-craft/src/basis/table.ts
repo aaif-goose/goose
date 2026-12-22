@@ -58,16 +58,21 @@ function count(number: number, one: string, many: string): string {
   return number === 1 ? `1 ${one}` : `${number} ${many}`;
 }
 
+export function laterClaimsNote(sheet: number): string {
+  return `The PDF also has claims from after the filing. They start on page ${sheet} and are not a basis, so PatBeam did not use them.`;
+}
+
 /** The rows of the table for the reply letter. Each addition and each deletion has a row. */
 export function basisTable(result: CheckedBasis): BasisTable {
   const rows = result.items.map(tableRow);
   const open = rows.filter((row) => !row.basis).length;
-  const { unreadSheets, uncompared } = result;
+  const { unreadSheets, laterClaimsSheet, uncompared } = result;
   const notes = [
     ...(open > 0 ? [`${count(open, 'row has', 'rows have')} no basis yet.`] : []),
     ...(unreadSheets.length > 0
       ? [`${count(unreadSheets.length, 'page has', 'pages have')} no text and ${unreadSheets.length === 1 ? 'was' : 'were'} not checked. In the PDF: ${unreadSheets.join(', ')}.`]
       : []),
+    ...(laterClaimsSheet === undefined ? [] : [laterClaimsNote(laterClaimsSheet)]),
     ...(result.items.some((item) => placesOf(item).some((place) => place.fromOcr)) ? ['Some quotes come from OCR. Compare them with the page.'] : []),
     ...(uncompared.length > 0 ? [`Not compared, because they have no words: ${uncompared.map(({ text }) => `“${text.trim()}”`).join(', ')}.`] : []),
   ];

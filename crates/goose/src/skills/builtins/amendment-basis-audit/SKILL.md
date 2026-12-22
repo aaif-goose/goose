@@ -43,7 +43,7 @@ Load `amendment-basis-audit/references/added-matter-checklist.md`, then test eve
    - If the amended claims are a `.docx` with tracked changes in the matter folder, call `check_basis` on it before any manual search. It uses only the file that the attorney marked as filed, and returns each tracked addition and deletion with exact places and ready `patbeam://open?...` links.
    - `same-words` means **identical wording only**. It is never a `SUPPORTED` verdict on its own: run Traps 2–7 on the surrounding passage, and treat every part in `also_in_sentence` as a possible omitted partner feature (Trap 2).
    - `different-context` and `not-found` mean "no exact wording", not "no basis": search for implicit support, other wording and drawings yourself. `chosen_by_attorney` is the attorney's own basis: test it, never silently replace it.
-   - Report `pages_without_text` as unread coverage. If no file is marked as filed or the file changed, tell the attorney what to do; never pick the baseline for them. Without tracked changes, continue with the manual search.
+   - Report `pages_without_text` as unread coverage, and `later_claims_note` when it is present: claims filed later are not a basis. If no file is marked as filed or the file changed, tell the attorney what to do; never pick the baseline for them. Without tracked changes, continue with the manual search.
 2. **Locate verbatim support**:
    - Search the as-filed claims, description, and drawings for exact phrasing and technical context.
    - For local matter PDFs, verify every quoted passage via `find_passage` and emit its clickable `patbeam://open?...` link. Never paraphrase as if verbatim.

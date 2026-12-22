@@ -183,6 +183,7 @@ export {
   basisSourceFromDocx,
   basisTable,
   basisTableDocx,
+  laterClaimsNote,
   checkBasis,
   describeBasisPlace,
 } from './basis/index.js';

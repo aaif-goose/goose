@@ -87,6 +87,8 @@ export type BasisCheckResult =
       uncompared: BasisUncompared[];
       /** Pages of the source with no text. When there is one, "not found" means "in the text that was read". */
       unreadSheets: number[];
+      /** The first page with claims from after the filing. The check did not use them. */
+      laterClaimsSheet?: number;
       hasOcrText: boolean;
       language: BasisLanguage;
     }
@@ -223,6 +225,7 @@ export function checkBasis(model: RedlineModel, source: BasisSource, choices: re
     }),
     uncompared,
     unreadSheets: index.unreadSheets,
+    ...(index.laterClaimsSheet === undefined ? {} : { laterClaimsSheet: index.laterClaimsSheet }),
     hasOcrText: index.hasOcr,
     language,
   };

@@ -56,6 +56,7 @@ The check compares words. It never says that an amendment is allowed. That decis
 - **"Different context" gives the longest part of the phrase that the application has,** so that the attorney sees how near it is.
 - **An addition with no words** (a reference sign, a comma, "wherein") is listed as "not compared".
 - **A line number** is given only when the page prints line numbers and the count between them is correct.
+- **Claims from after the filing are not a basis.** An A1 can print amended claims (Rule 137(2) EPC) below the claims as filed, and a WO publication can print Article 19 claims. PatBeam leaves them out, from their heading up to the drawings, and says so. The check on five real A1 files found this fault: EP 4 443 632 gave a wrong "Same words".
 - **A Word file with tracked changes** cannot be the application as filed: it has no single text.
 
 ### Details fixed during the work on the workbench
