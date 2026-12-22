@@ -3,6 +3,7 @@ import type { ScheduledJobDto, SessionInfo } from '@aaif/goose-acp-client';
 import { Button } from '../ui/button';
 import { ScrollArea } from '../ui/scroll-area';
 import BackButton from '../ui/BackButton';
+import { useWorkbenchControl } from '../../workbench/WorkbenchControlContext';
 import { useAiProvider } from '../onboarding/AiProviderContext';
 import { ConnectProviderNotice } from '../onboarding/ConnectProviderNotice';
 import { Card } from '../ui/card';
@@ -103,6 +104,7 @@ const ScheduleDetailView: React.FC<ScheduleDetailViewProps> = ({ scheduleId, onN
   const intl = useIntl();
   const aiProvider = useAiProvider();
   const setView = useNavigation();
+  const openInWorkbench = useWorkbenchControl()?.onSessionCreated;
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [isLoadingSessions, setIsLoadingSessions] = useState(false);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
@@ -154,11 +156,15 @@ const ScheduleDetailView: React.FC<ScheduleDetailViewProps> = ({ scheduleId, onN
   }, [scheduleId, fetchSchedule]);
 
   const openSession = useCallback((sessionId: string) => {
+    if (openInWorkbench) {
+      void openInWorkbench(sessionId, scheduleId ?? '');
+      return;
+    }
     setView('pair', {
       disableAnimation: true,
       resumeSessionId: sessionId,
     });
-  }, [setView]);
+  }, [setView, openInWorkbench, scheduleId]);
 
   const handleRunNow = async () => {
     if (!scheduleId) return;
