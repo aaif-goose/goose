@@ -61,6 +61,106 @@ impl AcpConnection {
         })
     }
 
+    #[cfg(feature = "mcp-connection-test")]
+    pub(super) async fn on_test_config_extension(
+        &self,
+        req: TestConfigExtensionRequest,
+    ) -> Result<TestConfigExtensionResponse, agent_client_protocol::Error> {
+        use crate::agents::extension::TransportConfig;
+        use crate::config::extensions::apply_saved_settings_for_edit;
+        use crate::oauth::scope_set;
+        use oi_kit_agent::mcp::ConnectionTestError;
+
+        let mut config = goose_extension_to_config_without_secrets(req.extension)?;
+        let ExtensionConfig::External(transport) = &mut config else {
+            return Err(agent_client_protocol::Error::invalid_params()
+                .data("Only MCP extensions can be tested"));
+        };
+        let saved_transport = req.config_key.as_deref().and_then(|key| {
+            let updated_env_keys: Vec<_> = req.env_overrides.keys().map(String::as_str).collect();
+            apply_saved_settings_for_edit(Config::global(), transport, key, &updated_env_keys)
+        });
+        let mut use_stored_grant = false;
+        let (stored_env, env_keys) = match (transport, saved_transport.as_ref()) {
+            (
+                TransportConfig::StreamableHttp {
+                    name,
+                    uri,
+                    socket,
+                    headers,
+                    env_keys,
+                    envs,
+                    client_id,
+                    client_secret_key,
+                    scopes,
+                    ..
+                },
+                Some(TransportConfig::StreamableHttp {
+                    name: saved_name,
+                    uri: saved_uri,
+                    socket: saved_socket,
+                    headers: saved_headers,
+                    env_keys: saved_keys,
+                    client_id: saved_client_id,
+                    client_secret_key: saved_client_secret_key,
+                    scopes: saved_scopes,
+                    ..
+                }),
+            ) if uri == saved_uri && socket == saved_socket => {
+                use_stored_grant = name == saved_name
+                    && socket.is_none()
+                    && headers == saved_headers
+                    && env_keys == saved_keys
+                    && client_id == saved_client_id
+                    && client_secret_key == saved_client_secret_key
+                    && scope_set(scopes) == scope_set(saved_scopes)
+                    && req.env_overrides.is_empty()
+                    && !headers
+                        .keys()
+                        .any(|h| h.eq_ignore_ascii_case("authorization"));
+                (envs, env_keys)
+            }
+            (
+                TransportConfig::Stdio { envs, env_keys, .. }
+                | TransportConfig::StreamableHttp { envs, env_keys, .. },
+                _,
+            ) => (envs, env_keys),
+        };
+        let mut values = stored_env.get_env();
+        values.extend(req.env_overrides.into_iter().map(|(key, draft)| {
+            // Saved secret references prefer inherited environment values.
+            let value = if env_keys.contains(&key) {
+                std::env::var(key.to_uppercase()).unwrap_or(draft)
+            } else {
+                draft
+            };
+            (key, value)
+        }));
+        *stored_env = Envs::new(values);
+        let client = client_context(
+            &self.services.goose_platform,
+            self.client_mcp_host_info.get().cloned(),
+        );
+        Ok(
+            match self
+                .services
+                .extension_manager
+                .test_connection(&config, &client, use_stored_grant)
+                .await
+            {
+                Ok(version) => TestConfigExtensionResponse::Connected {
+                    protocol_version: version.to_string(),
+                },
+                Err(ConnectionTestError::SignInRequired) => {
+                    TestConfigExtensionResponse::SignInRequired
+                }
+                Err(ConnectionTestError::Failed(message)) => {
+                    TestConfigExtensionResponse::Failed { message }
+                }
+            },
+        )
+    }
+
     pub(super) async fn on_add_config_extension(
         &self,
         req: AddConfigExtensionRequest,
@@ -71,10 +171,26 @@ impl AcpConnection {
             .set_secret_values(&conversion.secret_updates)
             .internal_err_ctx("Failed to save extension env secrets")?;
 
-        crate::config::extensions::set_extension(ExtensionEntry {
-            enabled: req.enabled,
-            config: conversion.config,
-        });
+        let updated_env_keys: Vec<_> = req
+            .updated_env_keys
+            .iter()
+            .map(String::as_str)
+            .chain(
+                conversion
+                    .secret_updates
+                    .iter()
+                    .map(|(key, _)| key.as_str()),
+            )
+            .collect();
+        crate::config::extensions::set_extension_preserving_transport_settings(
+            Config::global(),
+            ExtensionEntry {
+                enabled: req.enabled,
+                config: conversion.config,
+            },
+            req.config_key.as_deref(),
+            &updated_env_keys,
+        );
         Ok(EmptyResponse {})
     }
 

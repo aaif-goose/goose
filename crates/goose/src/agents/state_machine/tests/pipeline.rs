@@ -862,8 +862,7 @@ async fn test_pipeline_with_components(
             GooseMode::Auto,
         )
         .await?;
-    let model_config = ModelConfig::new(oi_kit_providers::openai::OPEN_AI_DEFAULT_MODEL)
-        .with_canonical_limits("openai");
+    let model_config = ModelConfig::new("gpt-6.1-sol").with_canonical_limits("openai");
     session_manager
         .update(&session.id)
         .provider_name("openai")

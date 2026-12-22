@@ -32,13 +32,6 @@ pub const OLLAMA_PROVIDER_NAME: &str = "ollama";
 pub const OLLAMA_HOST: &str = "localhost";
 pub const OLLAMA_TIMEOUT: u64 = 600;
 pub const OLLAMA_DEFAULT_PORT: u16 = 11434;
-pub const OLLAMA_DEFAULT_MODEL: &str = "qwen3";
-pub const OLLAMA_KNOWN_MODELS: &[&str] = &[
-    OLLAMA_DEFAULT_MODEL,
-    "qwen3-vl",
-    "qwen3-coder:30b",
-    "qwen3-coder:480b-cloud",
-];
 pub const OLLAMA_DOC_URL: &str = "https://ollama.com/library";
 
 // Ollama-specific retry config: large models can take 30-120s to load into memory,
@@ -403,14 +396,6 @@ pub fn from_declarative_config(
         None
     };
 
-    if config.dynamic_models == Some(false) && custom_models.is_none() {
-        return Err(anyhow::anyhow!(
-            "Provider '{}' has dynamic_models: false but no static models listed; \
-             at least one entry in `models` is required.",
-            config.name
-        ));
-    }
-
     let timeout = Duration::from_secs(config.timeout_seconds.unwrap_or(OLLAMA_TIMEOUT));
 
     let base_has_scheme =
@@ -489,8 +474,6 @@ impl ProviderDescriptor for OllamaProvider {
             OLLAMA_PROVIDER_NAME,
             "Ollama",
             "Local open source models",
-            OLLAMA_DEFAULT_MODEL,
-            OLLAMA_KNOWN_MODELS.to_vec(),
             OLLAMA_DOC_URL,
             vec![
                 ConfigKey::new("OLLAMA_HOST", true, false, Some(OLLAMA_HOST), true),
@@ -594,32 +577,14 @@ impl Provider for OllamaProvider {
             .await
     }
 
+    fn configured_models(&self) -> &[ModelInfo] {
+        self.custom_models.as_deref().unwrap_or_default()
+    }
+
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        if let Some(custom_models) = &self.custom_models {
-            if self.dynamic_models == Some(false) {
-                return Ok(custom_models
-                    .iter()
-                    .map(|model| model.name.clone())
-                    .collect());
-            }
-
-            match self.fetch_models_from_api().await {
-                Ok(models) => return Ok(models),
-                Err(e) if e.is_endpoint_not_found() => {
-                    tracing::debug!(
-                        "Models endpoint not implemented for provider '{}' ({}), using predefined list",
-                        self.name,
-                        e
-                    );
-                    return Ok(custom_models
-                        .iter()
-                        .map(|model| model.name.clone())
-                        .collect());
-                }
-                Err(e) => return Err(e),
-            }
+        if self.dynamic_models == Some(false) {
+            return Ok(self.fallback_model_names());
         }
-
         self.fetch_models_from_api().await
     }
 
@@ -746,6 +711,7 @@ mod tests {
             setup_steps: vec![],
             toolshim: false,
             preserves_thinking: false,
+            openai_compat: Default::default(),
             emit_clear_thinking: false,
             reasoning_format: Default::default(),
             featured: false,
@@ -795,23 +761,8 @@ mod tests {
         assert!(models[0].reasoning);
     }
 
-    #[test]
-    fn from_custom_config_requires_static_models_when_dynamic_models_false() {
-        let err = from_declarative_config(
-            ollama_config(Some(false), vec![]),
-            None,
-            crate::declarative::EnvKeyResolver,
-        )
-        .err()
-        .expect("expected static models validation error");
-
-        assert!(err
-            .to_string()
-            .contains("dynamic_models: false but no static models listed"));
-    }
-
     #[tokio::test]
-    async fn fetch_supported_models_falls_back_to_static_models_on_404() {
+    async fn fetch_supported_models_does_not_substitute_configured_models_on_404() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/tags"))
@@ -832,10 +783,10 @@ mod tests {
         .unwrap()
         .build();
 
-        assert_eq!(
-            provider.fetch_supported_models().await.unwrap(),
-            vec!["static-model".to_string()]
-        );
+        assert!(matches!(
+            provider.fetch_supported_models().await,
+            Err(ProviderError::EndpointNotFound(_))
+        ));
     }
 
     #[test]

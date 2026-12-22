@@ -43,8 +43,7 @@ const oauthProvider: ProviderDetails = {
     name: 'github_copilot',
     display_name: 'GitHub Copilot',
     description: 'GitHub Copilot models',
-    default_model: 'current',
-    known_models: [],
+    configured_model: 'current',
     model_doc_link: '',
     config_keys: [
       {
@@ -71,7 +70,7 @@ describe('ProviderConfigurationModal', () => {
         ...oauthProvider.metadata,
         name: 'zai_coding_plan',
         display_name: 'Z.AI Coding Plan',
-        default_model: 'glm-5.3',
+        suggested_model: 'glm-5.3',
         config_keys: [
           { name: 'ZAI_CODING_PLAN_API_KEY', required: true, secret: true, oauth_flow: false },
         ],
@@ -155,8 +154,7 @@ describe('ProviderConfigurationModal', () => {
       },
     };
     let finishSecondCheck:
-      | ((value: Awaited<ReturnType<typeof acpRefreshProviderDetails>>) => void)
-      | undefined;
+      ((value: Awaited<ReturnType<typeof acpRefreshProviderDetails>>) => void) | undefined;
     vi.mocked(acpRefreshProviderDetails)
       .mockResolvedValueOnce({
         provider: acpProvider,
@@ -218,10 +216,7 @@ describe('ProviderConfigurationModal', () => {
     const configuredProvider = {
       ...acpProvider,
       is_configured: true,
-      metadata: {
-        ...acpProvider.metadata,
-        known_models: [{ name: 'gpt-5', context_limit: 0 }],
-      },
+      models: [{ id: 'gpt-5', name: 'GPT-5', recommended: false }],
     };
     let finishEnable: ((provider: ProviderDetails) => void) | undefined;
     vi.mocked(acpEnableProvider).mockImplementation(
@@ -250,9 +245,7 @@ describe('ProviderConfigurationModal', () => {
         expect.objectContaining({
           name: 'codex-acp',
           is_configured: true,
-          metadata: expect.objectContaining({
-            known_models: [{ name: 'gpt-5', context_limit: 0 }],
-          }),
+          models: [{ id: 'gpt-5', name: 'GPT-5', recommended: false }],
         })
       )
     );

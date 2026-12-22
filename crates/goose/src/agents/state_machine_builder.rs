@@ -177,8 +177,12 @@ pub(crate) fn build_state_machine(
             .with_unsupported_message(recipe_unsupported_message(provider.get_name())),
         ) as Arc<dyn Operation<_, _>>,
         Arc::new(
-            ToolApprovalOperation::new(Arc::new(GooseToolApproval::new(tool_inspection_manager)))
-                .with_declined_message(DECLINED_RESPONSE),
+            ToolApprovalOperation::new(Arc::new(GooseToolApproval::new(
+                tool_inspection_manager,
+                Arc::clone(&tool_snapshot),
+                Arc::clone(&services),
+            )))
+            .with_declined_message(DECLINED_RESPONSE),
         ),
         Arc::clone(&skills),
         Arc::new(RecipeOperation::new(Arc::clone(&services))),

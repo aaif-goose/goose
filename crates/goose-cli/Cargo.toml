@@ -25,7 +25,7 @@ path = "src/bin/mcp_conformance_driver.rs"
 
 [dependencies]
 clap_mangen = { version = "0.3", default-features = false }
-goose = { path = "../goose", default-features = false }
+goose = { path = "../goose", default-features = false, features = ["mcp-connection-test"] }
 agent-client-protocol = { workspace = true, features = ["unstable"], optional = true }
 goose-mcp = { path = "../goose-mcp", default-features = false, optional = true }
 oi-kit-providers = { path = "../oi-kit-providers", default-features = false }
