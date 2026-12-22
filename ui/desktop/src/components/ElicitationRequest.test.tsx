@@ -176,6 +176,39 @@ describe('ElicitationRequest', () => {
     expect(onSubmit).toHaveBeenCalledWith('elicitation-1', { color: '' });
   });
 
+  it('requires explicit answers for fields with inherited object names', async () => {
+    const onSubmit = vi.fn<SubmitElicitationResponse>().mockResolvedValue(true);
+    renderElicitationRequest(onSubmit, {
+      requested_schema: {
+        type: 'object',
+        properties: {
+          constructor: { type: 'number' },
+          toString: { type: 'string' },
+        },
+        required: ['constructor', 'toString'],
+      },
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getAllByText('This field is required')).toHaveLength(2);
+
+    const count = screen.getByRole('spinbutton', { name: /constructor/i });
+    const note = screen.getByRole('textbox', { name: /toString/i });
+    expect(count).toHaveValue(null);
+    expect(note).toHaveValue('');
+    await userEvent.type(count, '0');
+    await userEvent.type(note, 'Example');
+    await userEvent.clear(count);
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getAllByText('This field is required')).toHaveLength(1);
+
+    await userEvent.type(count, '0');
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(onSubmit).toHaveBeenCalledWith('elicitation-1', { constructor: 0, toString: 'Example' });
+  });
+
   it('keeps the unknown requester visible on a cancelled card', () => {
     renderElicitationRequest(vi.fn<SubmitElicitationResponse>(), {}, true);
 

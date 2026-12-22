@@ -87,17 +87,13 @@ export default function JsonSchemaForm({
   disabled = false,
 }: JsonSchemaFormProps) {
   const intl = useIntl();
-  const [formData, setFormData] = useState<Record<string, unknown>>(() => {
-    const initial: Record<string, unknown> = {};
-    if (schema.properties) {
-      for (const [key, prop] of Object.entries(schema.properties)) {
-        if (prop.default !== undefined) {
-          initial[key] = prop.default;
-        }
-      }
-    }
-    return initial;
-  });
+  const [formData, setFormData] = useState<Record<string, unknown>>(() =>
+    Object.fromEntries(
+      Object.entries(schema.properties ?? {})
+        .filter(([, prop]) => prop.default !== undefined)
+        .map(([key, prop]) => [key, prop.default])
+    )
+  );
 
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -143,11 +139,9 @@ export default function JsonSchemaForm({
   const handleChange = useCallback(
     (key: string, value: unknown) => {
       setFormData((prev) => {
-        const next = { ...prev };
+        const next = { ...prev, [key]: value };
         if (value === undefined) {
           delete next[key];
-        } else {
-          next[key] = value;
         }
         return next;
       });
@@ -169,10 +163,11 @@ export default function JsonSchemaForm({
     (e: React.FormEvent) => {
       e.preventDefault();
 
-      const newErrors: Record<string, string> = {};
+      const newErrors: Record<string, string> = Object.create(null);
       if (schema.properties) {
         for (const key of Object.keys(schema.properties)) {
-          const error = validateField(key, formData[key]);
+          const value = Object.hasOwn(formData, key) ? formData[key] : undefined;
+          const error = validateField(key, value);
           if (error) {
             newErrors[key] = error;
           }
@@ -190,8 +185,8 @@ export default function JsonSchemaForm({
   );
 
   const renderField = (key: string, prop: JsonSchemaProperty) => {
-    const value = formData[key];
-    const error = errors[key];
+    const value = Object.hasOwn(formData, key) ? formData[key] : undefined;
+    const error = Object.hasOwn(errors, key) ? errors[key] : undefined;
     if (prop.enum || prop.type === 'boolean') {
       const options = prop.enum ?? [true, false];
       const selectedIndex = options.findIndex((option) => option === value);
@@ -260,7 +255,7 @@ export default function JsonSchemaForm({
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
       {Object.entries(schema.properties).map(([key, prop]) => {
         const isRequired = schema.required?.includes(key);
-        const error = errors[key];
+        const error = Object.hasOwn(errors, key) ? errors[key] : undefined;
 
         return (
           <div key={key} className="flex flex-col gap-1">
