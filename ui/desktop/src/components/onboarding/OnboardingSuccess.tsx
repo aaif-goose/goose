@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from '../ui/button';
+import { TELEMETRY_UI_ENABLED } from '../../updates';
 import PrivacyInfoModal from './PrivacyInfoModal';
 import { defineMessages, useIntl } from '../../i18n';
 
@@ -48,7 +49,7 @@ interface OnboardingSuccessProps {
 export default function OnboardingSuccess({ providerName, onFinish }: OnboardingSuccessProps) {
   const intl = useIntl();
   const [showPrivacyInfo, setShowPrivacyInfo] = useState(false);
-  const [telemetryOptIn, setTelemetryOptIn] = useState(true);
+  const [telemetryOptIn, setTelemetryOptIn] = useState(TELEMETRY_UI_ENABLED);
 
   return (
     <div className="h-screen w-full bg-background-default overflow-hidden">
@@ -79,27 +80,29 @@ export default function OnboardingSuccess({ providerName, onFinish }: Onboarding
               <p className="text-text-muted text-sm">{intl.formatMessage(i18n.allSet)}</p>
             </div>
 
-            <div className="w-full p-4 bg-transparent border rounded-xl text-left mb-6">
-              <h3 className="font-medium text-text-default text-sm mb-1">{intl.formatMessage(i18n.privacyTitle)}</h3>
-              <p className="text-text-muted text-sm">
-                {intl.formatMessage(i18n.privacyDescription)}{' '}
-                <button
-                  onClick={() => setShowPrivacyInfo(true)}
-                  className="text-blue-600 dark:text-blue-400 hover:underline"
-                >
-                  {intl.formatMessage(i18n.learnMore)}
-                </button>
-              </p>
-              <label className="mt-3 flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={telemetryOptIn}
-                  onChange={(e) => setTelemetryOptIn(e.target.checked)}
-                  className="rounded"
-                />
-                <span className="text-text-muted text-sm">{intl.formatMessage(i18n.shareUsageData)}</span>
-              </label>
-            </div>
+            {TELEMETRY_UI_ENABLED && (
+              <div className="w-full p-4 bg-transparent border rounded-xl text-left mb-6">
+                <h3 className="font-medium text-text-default text-sm mb-1">{intl.formatMessage(i18n.privacyTitle)}</h3>
+                <p className="text-text-muted text-sm">
+                  {intl.formatMessage(i18n.privacyDescription)}{' '}
+                  <button
+                    onClick={() => setShowPrivacyInfo(true)}
+                    className="text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    {intl.formatMessage(i18n.learnMore)}
+                  </button>
+                </p>
+                <label className="mt-3 flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={telemetryOptIn}
+                    onChange={(e) => setTelemetryOptIn(e.target.checked)}
+                    className="rounded"
+                  />
+                  <span className="text-text-muted text-sm">{intl.formatMessage(i18n.shareUsageData)}</span>
+                </label>
+              </div>
+            )}
 
             <Button onClick={() => onFinish(telemetryOptIn)} className="w-full">
               {intl.formatMessage(i18n.getStarted)}
