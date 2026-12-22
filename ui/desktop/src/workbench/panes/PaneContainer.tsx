@@ -296,6 +296,7 @@ function DocxReviewTabBody({
   return (
     <ReviewPane
       title={tab.title}
+      documentPath={path}
       loadRedline={loadRedline}
       revisionKey={revisionKey}
       onAccept={handleAccept}
@@ -496,6 +497,7 @@ const PaneView = memo(function PaneView({
               role="tabpanel"
               aria-label={tab.title}
               data-pane-tab={tab.id}
+              data-pane-path={tab.path}
               inert={!inFront}
               className={cn('absolute inset-0 min-w-0', !inFront && 'invisible')}
             >

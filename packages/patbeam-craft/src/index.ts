@@ -174,5 +174,34 @@ export type {
   PdfVerificationResult,
 } from './filing/index.js';
 
+export {
+  BASIS_DIR_NAME,
+  BASIS_SOURCE_FILE,
+  BasisChoiceFileSchema,
+  BasisSourceFileSchema,
+  basisSourceFromDocx,
+  basisTable,
+  basisTableDocx,
+  laterClaimsNote,
+  basisWords,
+  type BasisWords,
+  checkBasis,
+  describeBasisPlace,
+} from './basis/index.js';
 
-
+export type {
+  BasisCheckRefusal,
+  BasisCheckResult,
+  BasisChoice,
+  BasisItem,
+  BasisLanguage,
+  BasisPartialPhrase,
+  BasisPlace,
+  BasisPlacePart,
+  BasisSource,
+  BasisSourcePage,
+  BasisSourceText,
+  BasisTable,
+  BasisTableRow,
+  BasisUncompared,
+} from './basis/index.js';

@@ -1,0 +1,382 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  acceptDocxChanges,
+  buildRedlineModel,
+  proposeDocxChanges,
+  readDocxParagraphs,
+} from '@patbeam/craft';
+import { docxRedlineOf } from '../../matter/docxReview';
+import type { MatterBasis, MatterBasisChoice, MatterElectronAPI } from '../../matter/types';
+import { ReviewPane } from '../docx/ReviewPane';
+import { FilesMenu } from '../files';
+import { IntlTestWrapper } from '../../i18n/test-utils';
+import { askAgentAboutBasis } from './askAgent';
+import { sheetRanges } from './BasisList';
+import { BasisContext, type BasisContextValue } from './basisContext';
+import { sha256Of } from './basisSource';
+import { useMatterBasis } from './useMatterBasis';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const ORIGINAL = new Uint8Array(
+  fs.readFileSync(
+    path.resolve(here, '../../../../../packages/patbeam-craft/fixtures/claims-with-comments.docx')
+  )
+);
+
+function acceptAll(docx: Uint8Array): Uint8Array {
+  const ids = buildRedlineModel(docx).changes.flatMap((change) => change.revisionIds);
+  const accepted = acceptDocxChanges(docx, ids, { removeAttachedComments: true });
+  if (!accepted.ok) throw new Error(JSON.stringify(accepted.refusals));
+  return accepted.docx;
+}
+
+/** No claim has "wired". */
+const FILED = acceptAll(ORIGINAL);
+
+function stage(
+  edits: { start: string; targetText: string; newText: string; kind: 'insert' | 'replace' }[]
+): Uint8Array {
+  const paragraphs = readDocxParagraphs(ORIGINAL);
+  const staged = proposeDocxChanges(
+    ORIGINAL,
+    edits.map(({ start, ...operation }) => {
+      const found = paragraphs.find((paragraph) => paragraph.baseText.startsWith(start));
+      if (!found) throw new Error(`No paragraph starts with "${start}"`);
+      return { paraId: found.paraId, baseTextHash: found.baseTextHash, operations: [operation] };
+    }),
+    'Claude',
+    '2026-12-20T10:00:00Z'
+  );
+  if (!staged.ok) throw new Error(JSON.stringify(staged.refusals));
+  return staged.docx;
+}
+
+const CLAIMS = stage([
+  {
+    kind: 'insert',
+    start: 'a temperature sensor',
+    targetText: 'a temperature sensor (18)',
+    newText: ' arranged in the housing (12)',
+  },
+  {
+    kind: 'replace',
+    start: 'a wireless transmitter',
+    targetText: 'wireless',
+    newText: 'wired',
+  },
+]);
+
+const SOURCE_PATH = 'filed/application.docx';
+const CLAIMS_PATH = 'claims.docx';
+
+async function makeBasis(changes: Partial<BasisContextValue> = {}): Promise<BasisContextValue> {
+  return {
+    source: {
+      document: SOURCE_PATH,
+      sha256: await sha256Of(FILED),
+      markedAt: '2026-12-20T10:00:00Z',
+    },
+    sourceName: 'application.docx',
+    sourceRevision: 1,
+    choices: [],
+    files: { loadBytes: async () => FILED } as unknown as BasisContextValue['files'],
+    candidate: null,
+    choosing: null,
+    refresh: vi.fn(),
+    markSource: vi.fn(),
+    chooseFile: vi.fn(),
+    showPlace: vi.fn(),
+    startChoosing: vi.fn(),
+    cancelChoosing: vi.fn(),
+    chooseQuote: vi.fn(),
+    removeChoice: vi.fn(),
+    makeTable: vi.fn(async () => true),
+    askAgent: vi.fn(),
+    ...changes,
+  };
+}
+
+const loadRedline = async () => docxRedlineOf(buildRedlineModel(CLAIMS));
+const resolve = vi.fn();
+
+function pane(basis: BasisContextValue | null, documentPath = CLAIMS_PATH) {
+  return (
+    <BasisContext.Provider value={basis}>
+      <div data-pane-path={SOURCE_PATH}>
+        <p>The strain gauge has a cable.</p>
+      </div>
+      <ReviewPane
+        title="Claims.docx"
+        documentPath={documentPath}
+        loadRedline={loadRedline}
+        onAccept={resolve}
+        onReject={resolve}
+      />
+    </BasisContext.Provider>
+  );
+}
+
+async function openList(): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByRole('button', { name: 'Basis' }));
+  return screen.findByRole('complementary', { name: 'Basis' });
+}
+
+const rowsOf = (list: HTMLElement) => within(list).getAllByRole('listitem');
+
+afterEach(() => {
+  vi.clearAllMocks();
+  document.getSelection()?.removeAllRanges();
+});
+
+describe('the "Basis" list of the review pane', () => {
+  it('gives each addition its result, in the list and in the text', async () => {
+    const basis = await makeBasis();
+    render(pane(basis));
+    const list = await openList();
+    await waitFor(() => expect(rowsOf(list)).toHaveLength(3));
+
+    expect(basis.refresh).toHaveBeenCalledTimes(1);
+    expect(within(list).getByText('3 additions, 2 deletions')).toBeInTheDocument();
+    const [housing, wired, configured] = rowsOf(list);
+    // The application has these words for the strain gauge, not for the temperature sensor.
+    expect(housing).toHaveTextContent('Part of the phrase found: “arranged in the housing”');
+    expect(configured).toHaveTextContent('Same words');
+    expect(wired).toHaveTextContent('No exact words found');
+    expect(wired).toHaveTextContent('Replaces: wireless');
+
+    const marks = [...document.querySelectorAll('mark')];
+    expect(marks.map((mark) => mark.textContent?.trim())).toEqual([
+      'arranged in the housing',
+      'wired',
+      'configured',
+    ]);
+    expect(marks[0].className).toContain('decoration-dashed');
+    expect(marks[1].className).toContain('decoration-dotted');
+    expect(marks[2].className).toContain('decoration-solid');
+  });
+
+  it('hides the accept and reject buttons while it is open, and brings them back', async () => {
+    render(pane(await makeBasis()));
+    expect(await screen.findAllByRole('button', { name: /^Accept the change/ })).toHaveLength(3);
+    await openList();
+    expect(screen.queryAllByRole('button', { name: /^(Accept|Reject)/ })).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Basis' }));
+    expect(screen.getAllByRole('button', { name: /^Accept the change/ })).toHaveLength(3);
+    expect(document.querySelector('mark')).toBeNull();
+  });
+
+  it('goes to the place from the list and from the text', async () => {
+    const basis = await makeBasis();
+    render(pane(basis));
+    const list = await openList();
+    await waitFor(() => expect(rowsOf(list)).toHaveLength(3));
+
+    fireEvent.click(within(rowsOf(list)[0]).getAllByRole('button')[0]);
+    expect(basis.showPlace).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(basis.showPlace).mock.calls[0][0].quote).toBe('arranged in the housing');
+
+    fireEvent.click(document.querySelectorAll('mark')[2]);
+    expect(basis.showPlace).toHaveBeenCalledTimes(2);
+    expect(within(rowsOf(list)[2]).getAllByRole('button')[0]).toHaveAttribute(
+      'aria-current',
+      'true'
+    );
+
+    fireEvent.click(document.querySelectorAll('mark')[1]);
+    expect(basis.showPlace).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets the person choose a passage, and shows the choice as theirs', async () => {
+    const basis = await makeBasis();
+    const { rerender } = render(pane(basis));
+    const list = await openList();
+    await waitFor(() => expect(rowsOf(list)).toHaveLength(3));
+
+    fireEvent.click(within(rowsOf(list)[1]).getAllByRole('button')[0]);
+    fireEvent.click(within(rowsOf(list)[1]).getByRole('button', { name: 'Choose a passage' }));
+    const choosing = vi.mocked(basis.startChoosing).mock.calls[0][0];
+    expect(choosing.document).toBe(CLAIMS_PATH);
+
+    rerender(pane({ ...basis, choosing }));
+    const use = within(rowsOf(list)[1]).getByRole('button', { name: 'Use as basis' });
+    expect(use).toBeDisabled();
+    const words = screen.getByText('The strain gauge has a cable.');
+    act(() => {
+      document.getSelection()?.selectAllChildren(words);
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    expect(use).toBeEnabled();
+    fireEvent.click(use);
+    expect(basis.chooseQuote).toHaveBeenCalledWith('The strain gauge has a cable.');
+
+    const choice: MatterBasisChoice = {
+      ...choosing,
+      sha256: basis.source?.sha256 ?? '',
+      quote: 'coupled to the controller (16)',
+      chosenAt: '2026-12-20T10:00:00Z',
+    };
+    rerender(pane({ ...basis, choices: [choice] }));
+    await waitFor(() => expect(rowsOf(list)[1]).toHaveTextContent('Chosen by you'));
+    fireEvent.click(within(rowsOf(list)[1]).getByRole('button', { name: 'Remove' }));
+    expect(basis.removeChoice).toHaveBeenCalledWith(choosing);
+  });
+
+  it('shows the table first, and makes the Word file only on request', async () => {
+    const basis = await makeBasis({ makeTable: vi.fn(async () => false) });
+    render(<IntlTestWrapper>{pane(basis)}</IntlTestWrapper>);
+    const list = await openList();
+    fireEvent.click(await within(list).findByRole('button', { name: 'Make basis table' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Basis table' });
+    expect(within(dialog).getAllByRole('row')).toHaveLength(4);
+    expect(within(dialog).getAllByText('Basis to be added')).toHaveLength(2);
+    expect(within(dialog).getByText('2 rows have no basis yet.')).toBeInTheDocument();
+    expect(basis.makeTable).not.toHaveBeenCalled();
+
+    const make = () =>
+      act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Make Word file' }));
+      });
+    await make();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    vi.mocked(basis.makeTable).mockResolvedValue(true);
+    await make();
+    expect(vi.mocked(basis.makeTable).mock.calls[1][0]).toBe(CLAIMS_PATH);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('gives the row to the agent with the words and the finding', async () => {
+    const basis = await makeBasis();
+    render(pane(basis));
+    const list = await openList();
+    await waitFor(() => expect(rowsOf(list)).toHaveLength(3));
+    expect(within(list).queryByRole('button', { name: 'Ask the agent' })).toBeNull();
+    fireEvent.click(within(rowsOf(list)[1]).getAllByRole('button')[0]);
+    fireEvent.click(within(list).getByRole('button', { name: 'Ask the agent' }));
+    const [document, item] = vi.mocked(basis.askAgent).mock.calls[0];
+    const { quote, text } = askAgentAboutBasis(document, SOURCE_PATH, item);
+    expect(quote.split('\n').slice(-4)).toEqual([
+      'Amendment: wired',
+      'Replaces: wireless',
+      'The application as filed does not have these exact words.',
+      '— Basis check of claims.docx against filed/application.docx',
+    ]);
+    expect(text).toContain('added matter');
+  });
+
+  it('asks for the application when no file is marked', async () => {
+    const basis = await makeBasis({
+      source: null,
+      candidate: { path: 'filed/a.pdf', name: 'a.pdf' },
+    });
+    render(pane(basis));
+    const list = await openList();
+    fireEvent.click(await within(list).findByRole('button', { name: 'Mark a.pdf as filed' }));
+    expect(basis.markSource).toHaveBeenCalledWith('filed/a.pdf');
+  });
+
+  it('stops when the marked file changed, and shows no result', async () => {
+    const basis = await makeBasis();
+    render(pane({ ...basis, source: { ...basis.source!, sha256: '0'.repeat(64) } }));
+    const list = await openList();
+    expect(await within(list).findByText(/changed after you marked it as filed/)).toBeVisible();
+    expect(within(list).queryAllByRole('listitem')).toEqual([]);
+    expect(document.querySelector('mark')).toBeNull();
+  });
+
+  it('has no "Basis" button on the application itself or outside a matter', async () => {
+    const { unmount } = render(pane(await makeBasis(), SOURCE_PATH));
+    await screen.findByText('3 changes · 2 staged');
+    expect(screen.queryByRole('button', { name: 'Basis' })).toBeNull();
+    unmount();
+    render(pane(null));
+    await screen.findByText('3 changes · 2 staged');
+    expect(screen.queryByRole('button', { name: 'Basis' })).toBeNull();
+  });
+});
+
+describe('useMatterBasis', () => {
+  it('never shows the mark of the matter that was open before', async () => {
+    const answers = new Map<string, (basis: MatterBasis) => void>();
+    let folder = '/a';
+    const api = {
+      readBasis: () => new Promise<MatterBasis>((done) => answers.set(folder, done)),
+    } as unknown as MatterElectronAPI;
+    const { result, rerender } = renderHook(({ path }) => useMatterBasis(path, api, vi.fn()), {
+      initialProps: { path: '/a' },
+    });
+    const marked = (document: string): MatterBasis => ({
+      source: { document, sha256: '0'.repeat(64), markedAt: '2026-12-20T10:00:00Z' },
+      choices: [],
+    });
+    folder = '/b';
+    rerender({ path: '/b' });
+    await act(async () => answers.get('/b')?.({ source: null, choices: [] }));
+    await act(async () => answers.get('/a')?.(marked('a.pdf')));
+    expect(result.current.source).toBeNull();
+  });
+
+  it('reports a mark that was not saved', async () => {
+    const onError = vi.fn();
+    const api = {
+      readBasis: async () => ({ source: null, choices: [] }),
+      markBasisSource: async () => {
+        throw new Error('The disk is full.');
+      },
+    } as unknown as MatterElectronAPI;
+    const { result } = renderHook(() => useMatterBasis('/a', api, onError));
+    await act(() => result.current.markSource('a.pdf'));
+    expect(onError).toHaveBeenCalledWith('The disk is full.');
+    expect(result.current.source).toBeNull();
+  });
+});
+
+describe('"Mark as filed" in the files menu', () => {
+  it('marks a PDF or Word file, shows the mark, and takes it away', () => {
+    const onMarkAsFiled = vi.fn();
+    const file = (path: string, kind: 'pdf' | 'markdown') => ({
+      path,
+      name: path,
+      folder: '',
+      kind,
+      inJob: true,
+    });
+    const menu = (filedPath?: string) => (
+      <FilesMenu
+        open
+        onOpenChange={vi.fn()}
+        files={[file('a.pdf', 'pdf'), file('notes.md', 'markdown')]}
+        onOpen={vi.fn()}
+        onOpenBeside={vi.fn()}
+        onAddToJob={vi.fn()}
+        onRemoveFromJob={vi.fn()}
+        filedPath={filedPath}
+        onMarkAsFiled={onMarkAsFiled}
+      />
+    );
+    const { rerender } = render(menu());
+    expect(screen.queryByRole('button', { name: 'Mark as filed: notes.md' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as filed: a.pdf' }));
+    expect(onMarkAsFiled).toHaveBeenLastCalledWith('a.pdf');
+
+    rerender(menu('a.pdf'));
+    expect(screen.getByText('As filed')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the mark “as filed”: a.pdf' }));
+    expect(onMarkAsFiled).toHaveBeenLastCalledWith(null);
+  });
+});
+
+it('writes the sheets of a PDF as ranges', () => {
+  expect(sheetRanges([12, 13, 14, 20])).toBe('12 to 14, 20');
+});

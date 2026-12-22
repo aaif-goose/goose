@@ -20,8 +20,21 @@ jobs:
     runs-on: ubuntu-latest
     # Skip entire workflow for fork PRs and dependabot PRs (they don't have access to secrets)
     if: github.actor != 'dependabot[bot]' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    outputs:
+      has-key: ${{ steps.key.outputs.present }}
     steps:
       - run: echo "Not a fork PR - proceeding with smoke tests"
+
+      # A job-level "if" cannot read secrets.
+      - name: Check for a provider key
+        id: key
+        env:
+          PRESENT: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+        run: |
+          echo "present=$PRESENT" >> "$GITHUB_OUTPUT"
+          if [ "$PRESENT" != "true" ]; then
+            echo "::notice::ANTHROPIC_API_KEY is not set, so the live provider tests are skipped."
+          fi
 
   changes:
     runs-on: ubuntu-latest
@@ -47,8 +60,8 @@ jobs:
   build-binary:
     name: Build Binary
     runs-on: ubuntu-latest
-    needs: changes
-    if: needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
+    needs: [check-fork, changes]
+    if: needs.check-fork.outputs.has-key == 'true' && (needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch')
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

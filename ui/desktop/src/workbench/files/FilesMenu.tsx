@@ -12,6 +12,7 @@ import {
   Minus,
   Plus,
   Search,
+  Stamp,
 } from 'lucide-react';
 import { cn } from '../../utils';
 import { smallIconButtonClass } from '../panes/paneStyles';
@@ -43,6 +44,10 @@ export interface FilesMenuProps {
   onAddToJob: (file: FilesMenuFile) => void;
   /** Removes the pointer of the job. The file stays in the matter. The menu stays open. */
   onRemoveFromJob: (file: FilesMenuFile) => void;
+  /** The file that is marked as the application as filed. */
+  filedPath?: string;
+  /** Marks a PDF or a Word file as filed, or takes the mark away (null). The menu stays open. */
+  onMarkAsFiled?: (path: string | null) => void;
   /**
    * Copies files from the computer into the matter folder and points this job to them.
    * The menu stays open, so the new files show in the list at once.
@@ -90,6 +95,8 @@ export function FilesMenu({
   onOpenView,
   onAddToJob,
   onRemoveFromJob,
+  filedPath,
+  onMarkAsFiled,
   onAddFiles,
   addingFiles = false,
 }: FilesMenuProps) {
@@ -242,6 +249,8 @@ export function FilesMenu({
           >
             {shown.map((file, index) => {
               const isActive = index === activeIndex;
+              const isFiled = file.path === filedPath;
+              const filedAction = isFiled ? 'Remove the mark “as filed”' : 'Mark as filed';
               return (
                 <div
                   key={file.path}
@@ -266,12 +275,32 @@ export function FilesMenu({
                       </span>
                     )}
                   </span>
+                  {isFiled && (
+                    <span className="mt-0.5 flex-none rounded-full border border-border-secondary px-1.5 text-[11px] leading-4 text-text-secondary">
+                      As filed
+                    </span>
+                  )}
                   <span
                     className={cn(
                       'flex flex-none items-center gap-0.5 transition-opacity duration-150',
                       isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                     )}
                   >
+                    {onMarkAsFiled && /\.(pdf|docx)$/i.test(file.path) && (
+                      <button
+                        type="button"
+                        tabIndex={isActive ? 0 : -1}
+                        className={smallIconButtonClass}
+                        title={filedAction}
+                        aria-label={`${filedAction}: ${file.name}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onMarkAsFiled(isFiled ? null : file.path);
+                        }}
+                      >
+                        <Stamp className="size-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       tabIndex={isActive ? 0 : -1}

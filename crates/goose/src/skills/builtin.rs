@@ -462,13 +462,10 @@ mod tests {
             }
 
             for supporting in &skill.supporting_files {
-                let loaded = read_supporting_file(name, Path::new(supporting)).unwrap_or_else(
-                    |err| {
-                        panic!(
-                            "failed to load supporting file '{supporting}' for '{name}': {err}"
-                        )
-                    },
-                );
+                let loaded =
+                    read_supporting_file(name, Path::new(supporting)).unwrap_or_else(|err| {
+                        panic!("failed to load supporting file '{supporting}' for '{name}': {err}")
+                    });
                 assert!(
                     !loaded.trim().is_empty(),
                     "supporting file '{supporting}' for '{name}' must not be empty"

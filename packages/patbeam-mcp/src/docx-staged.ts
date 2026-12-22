@@ -188,7 +188,7 @@ export function summarizeDocxParagraphs(
   };
 }
 
-async function resolveConfinedDocxFile(
+export async function resolveConfinedDocxFile(
   rootDir: string,
   fileInput: string
 ): Promise<ConfinedExistingFileResult> {

@@ -4,6 +4,7 @@ import {
   deleteRecipe,
   listSavedRecipes,
   recipeToYaml,
+  saveRecipe,
   scheduleRecipe,
   setRecipeSlashCommand,
 } from '../../recipe/recipe_management';
@@ -34,7 +35,16 @@ import { createSession } from '../../sessions';
 import { isRecipeDeclined, isRecipeParamsCancelled } from '../../acp/errors';
 import ImportRecipeForm, { ImportRecipeButton } from './ImportRecipeForm';
 import CreateEditRecipeModal from './CreateEditRecipeModal';
-import { generateDeepLink } from '../../recipe';
+import { encodeRecipe, generateDeepLink } from '../../recipe';
+import type { UserInput } from '../../types/message';
+import { useWorkbenchControl } from '../../workbench/WorkbenchControlContext';
+import PatentStarterPlaybooksSection, {
+  filterStarterPlaybooks,
+} from './PatentStarterPlaybooksSection';
+import {
+  PATENT_STARTER_PLAYBOOKS,
+  type PatentStarterPlaybook,
+} from './patentStarterPlaybooks';
 import { useNavigation } from '../../hooks/useNavigation';
 import { CronPicker } from '../schedule/CronPicker';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
@@ -299,9 +309,23 @@ const i18n = defineMessages({
   },
 });
 
-export default function RecipesView() {
+export interface RecipesViewProps {
+  workingDir?: string;
+  onSessionCreated?: (
+    sessionId: string,
+    recipeTitle: string,
+    initialMessage?: UserInput
+  ) => void | Promise<void>;
+}
+
+export default function RecipesView({ workingDir, onSessionCreated }: RecipesViewProps = {}) {
   const intl = useIntl();
   const setView = useNavigation();
+  const workbenchControl = useWorkbenchControl();
+  const effectiveWorkingDir =
+    workingDir || workbenchControl?.workingDir || getInitialWorkingDir();
+  const effectiveOnSessionCreated = onSessionCreated ?? workbenchControl?.onSessionCreated;
+
   const [savedRecipes, setSavedRecipes] = useState<RecipeManifest[]>([]);
   const [loading, setLoading] = useState(true);
   const [showSkeleton, setShowSkeleton] = useState(true);
@@ -309,6 +333,8 @@ export default function RecipesView() {
   const [selectedRecipe, setSelectedRecipe] = useState<RecipeManifest | null>(null);
   const [showEditor, setShowEditor] = useState(false);
   const [showContent, setShowContent] = useState(false);
+  const [runningPlaybookId, setRunningPlaybookId] = useState<string | null>(null);
+  const [savingPlaybookId, setSavingPlaybookId] = useState<string | null>(null);
 
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [showImportDialog, setShowImportDialog] = useState(false);
@@ -342,6 +368,16 @@ export default function RecipesView() {
       );
     });
   }, [savedRecipes, searchTerm]);
+
+  const savedRecipeTitles = useMemo(
+    () => new Set(savedRecipes.map((manifest) => manifest.recipe.title.trim().toLowerCase())),
+    [savedRecipes]
+  );
+
+  const hasMatchingStarterPlaybooks = useMemo(
+    () => filterStarterPlaybooks(PATENT_STARTER_PLAYBOOKS, 'all', searchTerm).length > 0,
+    [searchTerm]
+  );
 
   useEffect(() => {
     loadSavedRecipes();
@@ -379,23 +415,42 @@ export default function RecipesView() {
     }
   };
 
-  const handleStartRecipeChat = async (recipeId: string) => {
+  const openCreatedRecipeSession = async (
+    session: Awaited<ReturnType<typeof createSession>>,
+    fallbackTitle: string
+  ) => {
+    trackRecipeStarted(true, undefined, false);
+    window.dispatchEvent(new CustomEvent(AppEvents.SESSION_CREATED, { detail: { session } }));
+
+    const initialMessage = session.recipe?.prompt
+      ? { msg: session.recipe.prompt, images: [] }
+      : undefined;
+
+    if (effectiveOnSessionCreated) {
+      await effectiveOnSessionCreated(
+        session.id,
+        session.recipe?.title || fallbackTitle,
+        initialMessage
+      );
+      return;
+    }
+
+    setView('pair', {
+      disableAnimation: true,
+      resumeSessionId: session.id,
+      initialMessage,
+    });
+  };
+
+  const handleStartRecipeChat = async (recipeId: string, recipeTitle?: string) => {
     try {
-      const session = await createSession(getInitialWorkingDir(), { recipeId });
-      trackRecipeStarted(true, undefined, false);
-
-      window.dispatchEvent(new CustomEvent(AppEvents.SESSION_CREATED, { detail: { session } }));
-
-      setView('pair', {
-        disableAnimation: true,
-        resumeSessionId: session.id,
-        initialMessage: session.recipe?.prompt
-          ? { msg: session.recipe.prompt, images: [] }
-          : undefined,
-      });
+      const session = await createSession(effectiveWorkingDir, { recipeId });
+      await openCreatedRecipeSession(session, recipeTitle || '');
     } catch (error) {
       if (isRecipeDeclined(error) || isRecipeParamsCancelled(error)) {
-        setView('chat');
+        if (!effectiveOnSessionCreated) {
+          setView('chat');
+        }
         return;
       }
       console.error('Failed to load recipe:', error);
@@ -405,10 +460,62 @@ export default function RecipesView() {
     }
   };
 
+  const handleRunStarterPlaybook = async (playbook: PatentStarterPlaybook) => {
+    if (runningPlaybookId) {
+      return;
+    }
+    setRunningPlaybookId(playbook.id);
+    try {
+      const recipeDeeplink = await encodeRecipe(playbook.recipe);
+      const session = await createSession(effectiveWorkingDir, { recipeDeeplink });
+      await openCreatedRecipeSession(session, playbook.recipe.title);
+    } catch (error) {
+      if (isRecipeDeclined(error) || isRecipeParamsCancelled(error)) {
+        if (!effectiveOnSessionCreated) {
+          setView('chat');
+        }
+        return;
+      }
+      console.error('Failed to start starter playbook:', error);
+      const errorMsg = errorMessage(error, 'Failed to load recipe');
+      trackRecipeStarted(false, getErrorType(error), false);
+      toastError({ title: intl.formatMessage(i18n.errorLoadingRecipes), msg: errorMsg });
+    } finally {
+      setRunningPlaybookId((current) => (current === playbook.id ? null : current));
+    }
+  };
+
+  const handleSaveStarterPlaybook = async (playbook: PatentStarterPlaybook) => {
+    if (
+      savingPlaybookId ||
+      savedRecipeTitles.has(playbook.recipe.title.trim().toLowerCase())
+    ) {
+      return;
+    }
+    setSavingPlaybookId(playbook.id);
+    try {
+      await saveRecipe(playbook.recipe);
+      const refreshed = await listSavedRecipes();
+      setSavedRecipes(refreshed);
+      toastSuccess({
+        title: playbook.recipe.title,
+        msg: 'Saved to your recipes. You can now edit, schedule, or add a slash command.',
+      });
+    } catch (err) {
+      console.error('Failed to save starter playbook:', err);
+      toastError({
+        title: 'Failed to save playbook',
+        msg: errorMessage(err, 'Failed to save playbook'),
+      });
+    } finally {
+      setSavingPlaybookId((current) => (current === playbook.id ? null : current));
+    }
+  };
+
   const handleStartRecipeChatInNewWindow = async (recipeId: string) => {
     try {
       window.electron.createChatWindow({
-        dir: getInitialWorkingDir(),
+        dir: effectiveWorkingDir,
         viewType: 'pair',
         recipeId,
       });
@@ -727,7 +834,10 @@ export default function RecipesView() {
           <Button
             onClick={async (e) => {
               e.stopPropagation();
-              await handleStartRecipeChat(recipeManifestResponse.id);
+              await handleStartRecipeChat(
+                recipeManifestResponse.id,
+                recipeManifestResponse.recipe.title
+              );
             }}
             size="sm"
             className="h-8 w-8 p-0"
@@ -855,31 +965,34 @@ export default function RecipesView() {
       );
     }
 
+    const starterPlaybooksSection = (
+      <PatentStarterPlaybooksSection
+        savedRecipeTitles={savedRecipeTitles}
+        runningPlaybookId={runningPlaybookId}
+        savingPlaybookId={savingPlaybookId}
+        searchTerm={searchTerm}
+        onRunPlaybook={handleRunStarterPlaybook}
+        onSavePlaybook={handleSaveStarterPlaybook}
+      />
+    );
+
     if (error) {
       return (
-        <div className="flex flex-col items-center justify-center h-full text-text-secondary">
-          <AlertCircle className="h-12 w-12 text-red-500 mb-4" />
-          <p className="text-lg mb-2">{intl.formatMessage(i18n.errorLoadingRecipes)}</p>
-          <p className="text-sm text-center mb-4">{error}</p>
-          <Button onClick={loadSavedRecipes} variant="default">
-            {intl.formatMessage(i18n.tryAgain)}
-          </Button>
+        <div className="space-y-8 pb-10">
+          <div className="flex flex-col items-center justify-center py-6 text-text-secondary">
+            <AlertCircle className="h-12 w-12 text-red-500 mb-4" />
+            <p className="text-lg mb-2">{intl.formatMessage(i18n.errorLoadingRecipes)}</p>
+            <p className="text-sm text-center mb-4">{error}</p>
+            <Button onClick={loadSavedRecipes} variant="default">
+              {intl.formatMessage(i18n.tryAgain)}
+            </Button>
+          </div>
+          <div className="border-t border-border-secondary pt-6">{starterPlaybooksSection}</div>
         </div>
       );
     }
 
-    if (savedRecipes.length === 0) {
-      return (
-        <div className="flex flex-col justify-center pt-2 h-full">
-          <p className="text-lg">{intl.formatMessage(i18n.noSavedRecipes)}</p>
-          <p className="text-sm text-text-secondary">
-            {intl.formatMessage(i18n.noSavedRecipesDescription)}
-          </p>
-        </div>
-      );
-    }
-
-    if (filteredRecipes.length === 0 && searchTerm) {
+    if (filteredRecipes.length === 0 && searchTerm && !hasMatchingStarterPlaybooks) {
       return (
         <div className="flex flex-col items-center justify-center h-full text-text-secondary mt-4">
           <FileText className="h-12 w-12 mb-4" />
@@ -890,13 +1003,36 @@ export default function RecipesView() {
     }
 
     return (
-      <div className="space-y-2">
-        {filteredRecipes.map((recipeManifestResponse: RecipeManifest) => (
-          <RecipeItem
-            key={recipeManifestResponse.id}
-            recipeManifestResponse={recipeManifestResponse}
-          />
-        ))}
+      <div className="flex flex-col gap-8 pb-10">
+        {filteredRecipes.length > 0 ? (
+          <section aria-label="Saved recipes" className="order-1 space-y-2">
+            {filteredRecipes.map((recipeManifestResponse: RecipeManifest) => (
+              <RecipeItem
+                key={recipeManifestResponse.id}
+                recipeManifestResponse={recipeManifestResponse}
+              />
+            ))}
+          </section>
+        ) : savedRecipes.length === 0 ? (
+          <div className="order-2 rounded-xl border border-dashed border-border-secondary bg-background-primary px-5 py-4">
+            <p className="text-sm font-medium text-text-primary">
+              {intl.formatMessage(i18n.noSavedRecipes)}
+            </p>
+            <p className="mt-1 text-xs text-text-secondary">
+              {intl.formatMessage(i18n.noSavedRecipesDescription)}
+            </p>
+          </div>
+        ) : null}
+
+        <div
+          className={
+            filteredRecipes.length > 0
+              ? 'order-2 border-t border-border-secondary pt-6'
+              : 'order-1'
+          }
+        >
+          {starterPlaybooksSection}
+        </div>
       </div>
     );
   };
