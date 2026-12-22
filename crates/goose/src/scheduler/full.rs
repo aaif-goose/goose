@@ -18,7 +18,7 @@ use crate::conversation::Conversation;
 use crate::model_config::resolve_provider_and_model_config;
 #[cfg(feature = "telemetry")]
 use crate::posthog;
-use crate::recipe::build_recipe::build_recipe_from_template;
+use crate::recipe::build_recipe::build_recipe_with_untrusted_params;
 use crate::recipe::validate_recipe::{
     recipe_file_format, validate_recipe_for_scheduling, SchedulerRecipeError,
 };
@@ -869,11 +869,12 @@ async fn execute_job(
         .filter(|_| base_refusal.is_none())
         .unwrap_or(source_dir);
 
-    let recipe: Recipe = build_recipe_from_template(
+    // The values are the user's, but a file parameter's content can be the shell's.
+    let recipe: Recipe = build_recipe_with_untrusted_params(
         recipe_content,
         recipe_dir,
         job.parameters.clone(),
-        None::<fn(&str, &str) -> anyhow::Result<String>>,
+        &Default::default(),
     )
     .map_err(|e| match &base_refusal {
         Some(refusal) => anyhow!("{e}. Files next to the recipe were not read: {refusal}"),

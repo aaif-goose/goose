@@ -1,13 +1,17 @@
 #![cfg(all(unix, feature = "scheduler"))]
 
+use goose::agents::platform_extensions::scheduler::SchedulerClient;
+use goose::agents::platform_extensions::{PlatformExtension, PlatformExtensionContext};
 use goose::agents::{
-    GoosePlatform, ScheduleTool, StateMachineServices, StateMachineServicesConfig,
+    GoosePlatform, ScheduleTool, StateMachineServices, StateMachineServicesConfig, ToolCallContext,
 };
 use goose::config::permission::PermissionManager;
 use goose::scheduler::{ScheduledJob, Scheduler};
 use goose::session::SessionManager;
+use rmcp::model::CallToolResult;
 use std::path::Path;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 // The sandbox settings are read from the process environment, so both cases share one test.
 #[tokio::test]
@@ -43,6 +47,7 @@ struct Scheduled {
     scheduler: Arc<Scheduler>,
     _services: Arc<StateMachineServices>,
     tool: ScheduleTool,
+    sessions: Arc<SessionManager>,
 }
 
 impl Scheduled {
@@ -61,7 +66,8 @@ impl Scheduled {
             GoosePlatform::GooseCli,
         ));
         Self {
-            tool: ScheduleTool::new(scheduler.clone(), sessions),
+            tool: ScheduleTool::new(scheduler.clone(), sessions.clone()),
+            sessions,
             scheduler,
             _services: services,
         }
@@ -90,6 +96,30 @@ impl Scheduled {
             .await
             .unwrap();
         format!("{result:?}")
+    }
+
+    /// Schedules `recipe` with the tool call of a session working in `dir`.
+    async fn create_from(&self, dir: &Path, recipe: &Path) -> CallToolResult {
+        let client = SchedulerClient::new(PlatformExtensionContext {
+            providers: Default::default(),
+            session_manager: self.sessions.clone(),
+            scheduler: Some(self.scheduler.clone()),
+        })
+        .unwrap();
+        let arguments = serde_json::json!({
+            "action": "create",
+            "recipe_path": recipe,
+            "cron_expression": "0 0 0 1 1 *",
+        });
+        client
+            .call_tool(
+                &ToolCallContext::new("session".to_owned(), Some(dir.to_path_buf()), None),
+                "manage_schedule",
+                arguments.as_object().cloned(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap()
     }
 
     async fn create(&self, recipe: &Path) -> Result<(), String> {
@@ -157,4 +187,14 @@ async fn with_a_sandbox(root: &Path) {
     std::fs::create_dir_all(&protected).unwrap();
     std::fs::copy(&single, protected.join("single.yaml")).unwrap();
     jobs.create(&protected.join("single.yaml")).await.unwrap();
+
+    // Which directories are protected depends on the session that asks, not on where goose runs.
+    let project = root.join("project");
+    let recipes = project.join(".goose/recipes");
+    std::fs::create_dir_all(&recipes).unwrap();
+    std::fs::copy(&single, recipes.join("single.yaml")).unwrap();
+    for (dir, refused) in [(root.join("elsewhere"), true), (project, false)] {
+        let result = jobs.create_from(&dir, &recipes.join("single.yaml")).await;
+        assert_eq!(result.is_error, Some(refused), "{result:?}");
+    }
 }

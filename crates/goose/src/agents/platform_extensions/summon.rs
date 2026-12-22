@@ -5,7 +5,7 @@ use crate::agents::tool_execution::ToolCallContext;
 use crate::config::paths::SourceDirs;
 use crate::config::{resolve_extensions_for_new_session, Config, GooseMode};
 use crate::conversation::message::Message;
-use crate::recipe::build_recipe::build_recipe_from_template;
+use crate::recipe::build_recipe::build_recipe_with_untrusted_params;
 use crate::recipe::local_recipes::load_local_recipe_file;
 use crate::recipe::{Recipe, RecipeParameter, Response, Settings, RECIPE_FILE_EXTENSIONS};
 use crate::session::extension_data::{EnabledExtensionsState, ExtensionData, ExtensionState};
@@ -22,7 +22,7 @@ use rmcp::model::{
     ServerCapabilities, Tool,
 };
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
@@ -1151,12 +1151,18 @@ impl SummonClient {
                     let merged =
                         merge_subrecipe_parameters(sr.values.as_ref(), params.parameters.as_ref());
                     let param_values: Vec<(String, String)> = merged.into_iter().collect();
+                    let from_model: HashSet<String> = param_values
+                        .iter()
+                        .map(|(key, _)| key)
+                        .filter(|key| !sr.values.as_ref().is_some_and(|v| v.contains_key(*key)))
+                        .cloned()
+                        .collect();
 
-                    return build_recipe_from_template(
+                    return build_recipe_with_untrusted_params(
                         recipe_file.content,
                         &recipe_file.parent_dir,
                         param_values,
-                        None::<fn(&str, &str) -> Result<String, anyhow::Error>>,
+                        &from_model,
                     )
                     .map_err(|e| format!("Failed to build subrecipe: {}", e));
                 }
@@ -1181,12 +1187,13 @@ impl SummonClient {
                     .collect()
             })
             .unwrap_or_default();
+        let from_model = param_values.iter().map(|(key, _)| key.clone()).collect();
 
-        build_recipe_from_template(
+        build_recipe_with_untrusted_params(
             recipe_file.content,
             &recipe_file.parent_dir,
             param_values,
-            None::<fn(&str, &str) -> Result<String, anyhow::Error>>,
+            &from_model,
         )
         .map_err(|e| format!("Failed to build recipe: {}", e))
     }

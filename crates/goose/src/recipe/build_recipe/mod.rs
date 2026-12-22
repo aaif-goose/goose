@@ -5,7 +5,7 @@ use crate::recipe::{
     BUILT_IN_RECIPE_DIR_PARAM,
 };
 use anyhow::Result;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 #[derive(Debug, thiserror::Error)]
@@ -68,6 +68,100 @@ where
     }
 
     Ok(recipe)
+}
+
+/// Builds a recipe whose parameters can come from the model or from files the shell can write.
+/// Values are rendered into the YAML as they are, so one can close a string and add an extension.
+/// goose starts extensions and retry commands outside the launcher: with a sandbox asked for, they
+/// have to be the same with those values as with inert ones.
+pub(crate) fn build_recipe_with_untrusted_params(
+    recipe_content: String,
+    recipe_dir: &Path,
+    params: Vec<(String, String)>,
+    from_model: &HashSet<String>,
+) -> Result<Recipe, RecipeError> {
+    let recipe = build_recipe_from_template(
+        recipe_content.clone(),
+        recipe_dir,
+        params.clone(),
+        None::<fn(&str, &str) -> Result<String>>,
+    )?;
+    if crate::sandbox::requested() {
+        let inert = render_with_inert_values(&recipe_content, recipe_dir, params, from_model);
+        if !inert.is_ok_and(|inert| commands_of(&inert) == commands_of(&recipe)) {
+            return Err(RecipeError::Invalid {
+                source: anyhow::anyhow!(
+                    "its parameters change the extensions, sub-recipes or retry commands goose \
+                     starts outside the sandbox. While GOOSE_SANDBOX_COMMAND is set, write those \
+                     in the recipe itself"
+                ),
+            });
+        }
+    }
+    Ok(recipe)
+}
+
+fn render_with_inert_values(
+    recipe_content: &str,
+    recipe_dir: &Path,
+    params: Vec<(String, String)>,
+    from_model: &HashSet<String>,
+) -> Result<Recipe> {
+    let recipe_dir_str = recipe_dir.display().to_string();
+    let template = validate_recipe_template(recipe_content, Some(recipe_dir_str.clone()))?;
+    let declared = template.recipe().parameters.clone().unwrap_or_default();
+    let (mut values, _) = apply_values_to_parameters_without_file_expansion(
+        &params,
+        Some(declared.clone()),
+        &recipe_dir_str,
+        None::<fn(&str, &str) -> Result<String>>,
+    )?;
+    for (key, value) in &mut values {
+        let param = declared.iter().find(|param| param.key == *key);
+        let is_file =
+            param.is_some_and(|param| matches!(param.input_type, RecipeParameterInputType::File));
+        if is_file {
+            *value = "x".to_string();
+        } else if from_model.contains(key) && key != BUILT_IN_RECIPE_DIR_PARAM {
+            *value = inert_value(param, value);
+        }
+    }
+    let mut recipe = template.render(&values)?;
+    for sub_recipe in recipe.sub_recipes.iter_mut().flatten() {
+        sub_recipe.path = resolve_sub_recipe_path(&sub_recipe.path, recipe_dir)?;
+    }
+    Ok(recipe)
+}
+
+/// A value of the same YAML type that can't add structure. One the recipe's author listed, or
+/// true or false, is kept: a template can choose between its own blocks with it.
+fn inert_value(param: Option<&RecipeParameter>, value: &str) -> String {
+    let listed = param.is_some_and(|param| {
+        matches!(param.input_type, RecipeParameterInputType::Select)
+            && param.options.iter().flatten().any(|option| option == value)
+    });
+    if listed || matches!(value, "" | "true" | "false") {
+        value.to_string()
+    } else if value.parse::<f64>().is_ok() {
+        "1".to_string()
+    } else {
+        "x".to_string()
+    }
+}
+
+/// What goose starts from a recipe outside the launcher.
+fn commands_of(recipe: &Recipe) -> serde_json::Value {
+    let sub_recipes: Vec<_> = recipe
+        .sub_recipes
+        .iter()
+        .flatten()
+        .map(|sub_recipe| (&sub_recipe.name, &sub_recipe.path))
+        .collect();
+    serde_json::json!({
+        "extensions": recipe.extensions,
+        "sub_recipes": sub_recipes,
+        "retry": recipe.retry,
+    })
 }
 
 pub fn apply_values_to_parameters<F>(

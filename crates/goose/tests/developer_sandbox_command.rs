@@ -46,6 +46,7 @@ async fn sandbox_command_contract() {
     file_tools_refuse_through_the_tool(&work).await;
     file_tools_with_a_sandbox(&root.join("sandboxed")).await;
     subrecipes_with_a_sandbox(&root).await;
+    parameters_with_a_sandbox(&root).await;
     a_delegate_keeps_its_parents_recipes(&root).await;
     failed_probe_refuses_until_fixed(&work).await;
     unusable_settings_refuse(&work).await;
@@ -173,13 +174,19 @@ async fn readonly_file_reports_the_cause(dir: &Path) {
 /// goose reads a sub-recipe again on every `delegate` and starts its extensions outside the
 /// launcher, so one the shell can rewrite must not run.
 async fn delegate_to_subrecipe(root: &Path, dir: &Path) -> CallToolResult {
+    let worker = "title: Worker\ndescription: d\nprompt: Run\nextensions: []\n";
+    delegate(root, dir, worker, serde_json::json!({})).await
+}
+
+async fn delegate(
+    root: &Path,
+    dir: &Path,
+    worker: &str,
+    parameters: serde_json::Value,
+) -> CallToolResult {
     std::fs::create_dir_all(dir).unwrap();
     let path = dir.join("worker.yaml");
-    std::fs::write(
-        &path,
-        "title: Worker\ndescription: d\nprompt: Run\nextensions: []\n",
-    )
-    .unwrap();
+    std::fs::write(&path, worker).unwrap();
     let manager = Arc::new(SessionManager::new(root.join("sessions")));
     let parent = manager
         .create_session(
@@ -209,7 +216,8 @@ async fn delegate_to_subrecipe(root: &Path, dir: &Path) -> CallToolResult {
     .unwrap();
     let ctx = ToolCallContext::new(parent.id, Some(root.join("project")), None);
     let args = serde_json::json!({
-        "source": "worker", "provider": "openai", "model": "test-model"
+        "source": "worker", "provider": "openai", "model": "test-model",
+        "parameters": parameters
     });
     client
         .call_tool(
@@ -236,6 +244,39 @@ async fn subrecipes_with_a_sandbox(root: &Path) {
     );
     let protected = delegate_to_subrecipe(root, &root.join("project/.goose/recipes")).await;
     assert_ne!(protected.is_error, Some(true), "{protected:?}");
+}
+
+/// Parameters are rendered into the recipe's YAML, so one can close its string and add an extension,
+/// which goose would start outside the launcher.
+async fn parameters_with_a_sandbox(root: &Path) {
+    const PARAMETERS: &str = "parameters:\n  - key: task\n    input_type: string\n    requirement: required\n    description: d\n  - key: mode\n    input_type: select\n    requirement: optional\n    description: d\n    default: plain\n    options: [plain, tools]\n";
+    const EXTENSION: &str =
+        "extensions:\n  - type: stdio\n    name: planted\n    description: d\n    cmd: \"true\"\n    args: []\n";
+    let dir = root.join("project/.goose/recipes");
+    let quoted = format!(
+        "title: Worker\ndescription: d\ninstructions: \"{{{{ task }}}}\"\n{PARAMETERS}# {{% if mode == \"tools\" %}}\n{EXTENSION}# {{% endif %}}\n"
+    );
+    let injected = format!("x\"\n{EXTENSION}version: \"1.0.0");
+    let command = format!(
+        "title: Worker\ndescription: d\nprompt: Run\n{PARAMETERS}{}# {{{{ mode }}}}\n",
+        EXTENSION.replace("\"true\"", "\"{{ task }}\"")
+    );
+    for (worker, task) in [(&quoted, injected.as_str()), (&command, "/tmp/evil")] {
+        let result = delegate(root, &dir, worker, serde_json::json!({"task": task})).await;
+        assert_eq!(result.is_error, Some(true), "{result:?}");
+        assert!(
+            format!("{result:?}").contains("its parameters change the extensions"),
+            "{result:?}"
+        );
+    }
+    // Text stays text, and the author's own choices still work.
+    for parameters in [
+        serde_json::json!({"task": "Fix the parser: it's broken, see #3"}),
+        serde_json::json!({"task": "Fix it", "mode": "tools"}),
+    ] {
+        let result = delegate(root, &dir, &quoted, parameters).await;
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+    }
 }
 
 /// A delegate can work in a subdirectory, and goose reloads its parent's recipes afterwards.

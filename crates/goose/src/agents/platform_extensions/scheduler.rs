@@ -46,7 +46,7 @@ impl PlatformExtension for SchedulerClient {
 
     async fn call_tool(
         &self,
-        _ctx: &ToolCallContext,
+        ctx: &ToolCallContext,
         name: &str,
         arguments: Option<JsonObject>,
         _cancellation_token: CancellationToken,
@@ -57,7 +57,11 @@ impl PlatformExtension for SchedulerClient {
             ))]));
         }
         let arguments = serde_json::Value::Object(arguments.unwrap_or_default());
-        Ok(match self.schedule_tool.execute(arguments).await {
+        let result = match &ctx.working_dir {
+            Some(dir) => self.schedule_tool.execute_in(dir, arguments).await,
+            None => self.schedule_tool.execute(arguments).await,
+        };
+        Ok(match result {
             Ok(content) => CallToolResult::success(content),
             Err(error) => CallToolResult::error(vec![ContentBlock::text(error.to_string())]),
         })

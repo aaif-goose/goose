@@ -96,6 +96,7 @@ fn base_paths(cwd: &Path) -> Vec<PathBuf> {
 struct Loaded {
     roots: Vec<PathBuf>,
     dirs: Vec<PathBuf>,
+    launcher_files: Vec<PathBuf>,
 }
 
 fn loaded() -> std::sync::MutexGuard<'static, Loaded> {
@@ -142,20 +143,42 @@ fn protected_entries(config: &SandboxConfig, cwd: &Path) -> Vec<(PathBuf, PathBu
     if let Some(status_command) = &config.status_command {
         paths.push(PathBuf::from(&status_command[0]));
     }
+    // An argument can name a different file in each working directory (`{cwd}/adapter.mjs`), and
+    // a delegate's isn't its parent's: every file found so far stays protected.
+    let mut loaded = loaded();
+    let dirs: Vec<PathBuf> = std::iter::once(cwd.to_path_buf())
+        .chain(loaded.roots.iter().cloned())
+        .collect();
+    for file in dirs.iter().flat_map(|dir| launcher_files(config, dir)) {
+        note(&mut loaded.launcher_files, &file);
+    }
     paths.extend(
-        config
-            .command
+        loaded
+            .launcher_files
             .iter()
-            .chain(config.status_command.iter().flatten())
-            .filter(|arg| readonly_flag(arg).is_none())
-            .filter_map(|arg| match arg.strip_prefix('-') {
-                Some(flag) => flag.split_once('=').map(|(_, value)| value),
-                None => Some(arg.as_str()),
-            })
-            .map(|arg| cwd.join(with_cwd(arg, cwd)))
-            .filter(|path| path.is_file()),
+            .filter(|path| path.is_file())
+            .cloned(),
     );
+    drop(loaded);
     unique_resolved(paths)
+}
+
+/// The files the launcher's and status command's arguments name in `cwd`.
+fn launcher_files<'a>(
+    config: &'a SandboxConfig,
+    cwd: &'a Path,
+) -> impl Iterator<Item = PathBuf> + 'a {
+    config
+        .command
+        .iter()
+        .chain(config.status_command.iter().flatten())
+        .filter(|arg| readonly_flag(arg).is_none())
+        .filter_map(|arg| match arg.strip_prefix('-') {
+            Some(flag) => flag.split_once('=').map(|(_, value)| value),
+            None => Some(arg.as_str()),
+        })
+        .map(move |arg| cwd.join(with_cwd(arg, cwd)))
+        .filter(|path| path.is_file())
 }
 
 /// The file tools run inside goose, outside the launcher. With a sandbox asked for they may
@@ -432,6 +455,22 @@ mod tests {
         assert!(paths.contains(&cwd.join("status.mjs")), "{paths:?}");
         assert!(paths.contains(&cwd.join("policy.json")), "{paths:?}");
         assert!(!paths.contains(&cwd), "the workspace itself stays writable");
+    }
+
+    #[test]
+    fn a_parents_launcher_files_stay_protected_from_its_delegate() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(parent.join("src")).unwrap();
+        let adapter = parent.join("adapter.mjs");
+        std::fs::write(&adapter, "").unwrap();
+        let config = SandboxConfig {
+            command: vec!["/usr/bin/node".into(), "{cwd}/adapter.mjs".into()],
+            status_command: None,
+        };
+        assert!(protected_paths(&config, &parent).contains(&adapter));
+        let paths = protected_paths(&config, &parent.join("src"));
+        assert!(paths.contains(&adapter), "{paths:?}");
     }
 
     #[cfg(unix)]
