@@ -215,20 +215,34 @@ fn template_loader_error(error: std::io::Error) -> minijinja::Error {
 // MiniJinja's public undeclared_variables API handles branches and lexical scopes,
 // but sees every block in a source. Walk each inheritance chain from child to base
 // and remove replaced blocks only from the copy used for variable discovery.
-fn discover_template_variables(env: Environment<'_>) -> Result<HashSet<String>> {
+fn discover_template_variables(
+    env: Environment<'_>,
+    include_rendered_templates: bool,
+) -> Result<HashSet<String>> {
     let mut variables = HashSet::new();
     // Retain templates resolved dynamically by the initial render as a fallback.
     let mut loaded: HashSet<_> = env.templates().map(|(name, _)| name.to_owned()).collect();
     let rendered = loaded.clone();
-    let mut pending = vec![(CURRENT_TEMPLATE_NAME.to_owned(), BTreeSet::new())];
+    let mut pending = vec![(
+        CURRENT_TEMPLATE_NAME.to_owned(),
+        BTreeSet::new(),
+        BTreeSet::new(),
+    )];
     let mut visited = HashSet::new();
-    while let Some((name, mut overridden)) = pending.pop().or_else(|| {
-        loaded
-            .iter()
-            .next()
-            .map(|name| (name.clone(), BTreeSet::new()))
-    }) {
-        loaded.remove(&name);
+    loop {
+        let (name, mut overridden, descendants) = if let Some(item) = pending.pop() {
+            // A template reached through a chain may also have been rendered on
+            // its own through a computed name, so keep it for the fallback then.
+            if !include_rendered_templates {
+                loaded.remove(&item.0);
+            }
+            item
+        } else if let Some(name) = loaded.iter().next().cloned() {
+            loaded.remove(&name);
+            (name, BTreeSet::new(), BTreeSet::new())
+        } else {
+            break;
+        };
         // A shared base can be reached with different overrides in each include.
         if !visited.insert((name.clone(), overridden.clone())) {
             continue;
@@ -243,7 +257,12 @@ fn discover_template_variables(env: Environment<'_>) -> Result<HashSet<String>> 
             Err(_) if !rendered.contains(&name) => continue,
             Err(err) => return Err(err.into()),
         };
-        let source = active_template_source(template.source(), &mut overridden, &mut pending);
+        let source = active_template_source(
+            template.source(),
+            &mut overridden,
+            &descendants,
+            &mut pending,
+        );
         if source == template.source() {
             variables.extend(template.undeclared_variables(true));
         } else {
@@ -261,7 +280,8 @@ fn discover_template_variables(env: Environment<'_>) -> Result<HashSet<String>> 
 fn active_template_source(
     source: &str,
     overridden: &mut BTreeSet<String>,
-    dependencies: &mut Vec<(String, BTreeSet<String>)>,
+    descendants: &BTreeSet<String>,
+    dependencies: &mut Vec<(String, BTreeSet<String>, BTreeSet<String>)>,
 ) -> String {
     // Skip comments and raw regions, and consume quoted strings as units so
     // tag delimiters inside expressions cannot change the block structure.
@@ -286,7 +306,11 @@ fn active_template_source(
     });
 
     let mut parents = Vec::new();
-    let mut blocks = Vec::new();
+    let mut blocks: Vec<String> = Vec::new();
+    let mut defined = descendants.clone();
+    // Depths of blocks that were kept inside a skipped overridden block because a
+    // descendant reached them through super().
+    let mut kept_in_skipped: Vec<usize> = Vec::new();
     let mut skipped = None;
     let mut active = String::new();
     let mut start = 0;
@@ -301,7 +325,21 @@ fn active_template_source(
             match words.next() {
                 Some("block") => {
                     let name = words.next().unwrap();
-                    if skipped.is_none() && !overridden.insert(name.to_owned()) {
+                    defined.insert(name.to_owned());
+                    if let Some(depth) = skipped {
+                        // A nested block inside a replaced block can still render
+                        // when a descendant defines it and calls super(). Keep it
+                        // unless a descendant replaced it without super().
+                        if kept_in_skipped.last().is_none_or(|&kept| kept <= depth)
+                            && descendants.contains(name)
+                            && !overridden.contains(name)
+                        {
+                            active.push(' ');
+                            active.push_str(tag.as_str());
+                            start = tag.end();
+                            kept_in_skipped.push(blocks.len());
+                        }
+                    } else if !overridden.insert(name.to_owned()) {
                         active.push_str(
                             source
                                 .get(start..tag.start())
@@ -309,11 +347,21 @@ fn active_template_source(
                         );
                         skipped = Some(blocks.len());
                     }
-                    blocks.push(name);
+                    blocks.push(name.to_owned());
                     continue;
                 }
                 Some("endblock") => {
                     blocks.pop();
+                    if skipped.is_some() && kept_in_skipped.last() == Some(&blocks.len()) {
+                        kept_in_skipped.pop();
+                        active.push_str(
+                            source
+                                .get(start..tag.end())
+                                .expect("ordered tag boundaries"),
+                        );
+                        active.push(' ');
+                        start = tag.end();
+                    }
                     if skipped == Some(blocks.len()) {
                         start = tag.end();
                         skipped = None;
@@ -323,7 +371,7 @@ fn active_template_source(
                 }
                 _ => {}
             }
-            if skipped.is_some() {
+            if skipped.is_some() && kept_in_skipped.is_empty() {
                 continue;
             }
             if let Some(reference) = REFERENCE.captures(body) {
@@ -336,23 +384,59 @@ fn active_template_source(
                     parents.push(name);
                 } else {
                     // Includes and imports have their own block namespaces.
-                    dependencies.push((name, BTreeSet::new()));
+                    dependencies.push((name, BTreeSet::new(), BTreeSet::new()));
                 }
             }
         }
-        if skipped.is_none()
+        if (skipped.is_none() || !kept_in_skipped.is_empty())
             && SUPER
                 .captures_iter(body)
                 .any(|capture| capture.get(1).is_some())
         {
-            if let Some(&name) = blocks.last() {
+            if let Some(name) = blocks.last() {
                 overridden.remove(name);
             }
         }
     }
     active.push_str(source.get(start..).expect("end of block tag"));
-    dependencies.extend(parents.into_iter().map(|name| (name, overridden.clone())));
+    dependencies.extend(
+        parents
+            .into_iter()
+            .map(|name| (name, overridden.clone(), defined.clone())),
+    );
     active
+}
+
+// A dependency tag whose template name is not a plain string literal cannot be
+// resolved statically; rendering still loads whatever it resolves to.
+fn has_dynamic_dependency(env: &Environment<'_>) -> bool {
+    static TAG: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?sx)
+                \{\#.*?\#\}
+                | \{%[-+]?\s*raw\s*[-+]?%\}.*?\{%[-+]?\s*endraw\s*[-+]?%\}
+                | \{% ((?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^"'])*?) %\}"#,
+        )
+        .unwrap()
+    });
+    static LITERAL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?x)^(extends|include|import|from)\s*("[^"]*"|'[^']*')
+                (?:\s+(?:as|import|ignore|with|without)\b|\s*$)"#,
+        )
+        .unwrap()
+    });
+    static KEYWORD: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(extends|include|import|from)\b").unwrap());
+    env.templates().any(|(_, template)| {
+        TAG.captures_iter(template.source()).any(|captures| {
+            let Some(body) = captures.get(1) else {
+                return false;
+            };
+            let body = body.as_str().trim_matches(['-', '+']).trim();
+            KEYWORD.is_match(body) && !LITERAL.is_match(body)
+        })
+    })
 }
 
 fn uses_template_inheritance(content: &str) -> bool {
@@ -381,11 +465,13 @@ fn prepare_recipe_template_with_environment(
     let template = env.get_template(CURRENT_TEMPLATE_NAME)?;
     let rendered = template.render(())?;
     let inheritance = uses_template_inheritance(&preprocessed_content);
-    static IMPORT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\{%[-+]?\s*(import|from)\b").unwrap());
-    let template_variables = if inheritance || IMPORT.is_match(&preprocessed_content) {
+    static DEPENDENCY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\{%[-+]?\s*(extends|include|import|from)\b").unwrap());
+    let template_variables = if inheritance || DEPENDENCY.is_match(&preprocessed_content) {
         // Keep dependencies from untaken branches out of the validated render cache.
-        discover_template_variables(env.clone())?
+        // Templates reached through a computed name (for example a dynamic include)
+        // are only known from rendering, so keep every template rendering loaded.
+        discover_template_variables(env.clone(), has_dynamic_dependency(&env))?
     } else {
         template.undeclared_variables(true)
     };
@@ -718,6 +804,114 @@ instructions: "Return:
                 let recipe = validate_recipe_template_from_content(content, None).unwrap();
 
                 assert_eq!(recipe.instructions, expected.instructions);
+            }
+        }
+
+        #[test]
+        fn nested_block_reached_through_super_keeps_parent_parameters() {
+            let dir = tempfile::tempdir().unwrap();
+            let recipe_dir = Some(dir.path().display().to_string());
+            std::fs::write(
+                dir.path().join("base"),
+                "version: 1.0.0\ntitle: t\ndescription: d\ninstructions: |\n  {% block outer %}A{% block inner %}{{ target }}{% endblock %}{% endblock %}\nparameters:\n- key: target\n  input_type: string\n  requirement: required\n  description: t\n",
+            )
+            .unwrap();
+            let (_, variables) = super::super::prepare_recipe_template(
+                "{% extends 'base' %}{% block outer %}{% block inner %}{{ super() }}{% endblock %}{% endblock %}",
+                recipe_dir.clone(),
+            )
+            .unwrap();
+            assert!(variables.contains("target"), "{variables:?}");
+
+            // Three levels: the grandchild reaches the base's nested block through
+            // the middle template's super().
+            std::fs::write(
+                dir.path().join("gp"),
+                "{% block outer %}{% block mid %}{% block inner %}{{ deep }}{% endblock %}{% endblock %}{% endblock %}",
+            )
+            .unwrap();
+            std::fs::write(
+                dir.path().join("mid"),
+                "{% extends 'gp' %}{% block outer %}{% block mid %}{% block inner %}{{ super() }}{% endblock %}{% endblock %}{% endblock %}",
+            )
+            .unwrap();
+            let (_, variables) = super::super::prepare_recipe_template(
+                "{% extends 'mid' %}{% block outer %}{% block mid %}{% block inner %}{{ super() }}{% endblock %}{% endblock %}{% endblock %}",
+                recipe_dir,
+            )
+            .unwrap();
+            assert!(variables.contains("deep"), "{variables:?}");
+        }
+
+        #[test]
+        fn nested_block_overridden_without_super_stays_excluded() {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(
+                dir.path().join("base"),
+                "{% block outer %}A{% block inner %}{{ target }}{% endblock %}{% endblock %}",
+            )
+            .unwrap();
+            let (_, variables) = super::super::prepare_recipe_template(
+                "{% extends 'base' %}{% block outer %}{% block inner %}{{ replacement }}{% endblock %}{% endblock %}",
+                Some(dir.path().display().to_string()),
+            )
+            .unwrap();
+            assert_eq!(variables, ["replacement".into()].into());
+        }
+
+        #[test]
+        fn dynamic_include_keeps_parameters_of_templates_rendering_loaded() {
+            let dir = tempfile::tempdir().unwrap();
+            let recipe_dir = Some(dir.path().display().to_string());
+            std::fs::write(
+                dir.path().join("base"),
+                "{% block b %}{{ target }}{% endblock %}",
+            )
+            .unwrap();
+            std::fs::write(
+                dir.path().join("child"),
+                "{% extends 'base' %}{% block b %}{{ replacement }}{% endblock %}",
+            )
+            .unwrap();
+            for content in [
+                "{% set common = 'base' %}{% include common %}{% include 'child' %}",
+                "{% include 'child' %}{% set common = 'base' %}{% include common %}",
+                "{% include ['missing', 'base'] %}{% include 'child' %}",
+            ] {
+                let (_, variables) =
+                    super::super::prepare_recipe_template(content, recipe_dir.clone()).unwrap();
+                assert!(variables.contains("target"), "{content}: {variables:?}");
+                assert!(
+                    variables.contains("replacement"),
+                    "{content}: {variables:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn whitespace_preserving_dependency_tags_are_followed() {
+            let dir = tempfile::tempdir().unwrap();
+            let recipe_dir = Some(dir.path().display().to_string());
+            std::fs::write(dir.path().join("notes.txt"), "{{ note }}").unwrap();
+            std::fs::write(
+                dir.path().join("base"),
+                "{% block b %}{{ target }}{% endblock %}",
+            )
+            .unwrap();
+            std::fs::write(dir.path().join("values.j2"), "{% set greeting = name %}").unwrap();
+            for (content, expected) in [
+                ("{%+ include 'notes.txt' %}", "note"),
+                ("{%+ include 'notes.txt' -%}", "note"),
+                ("{%+ extends 'base' %}", "target"),
+                ("{%+ import 'values.j2' as values %}", "name"),
+                ("{%+ from 'values.j2' import greeting %}", "name"),
+            ] {
+                let (prepared, variables) =
+                    super::super::prepare_recipe_template(content, recipe_dir.clone()).unwrap();
+                assert!(variables.contains(expected), "{content}: {variables:?}");
+                // As before the PR, "{%+" does not switch the recipe content to
+                // the rendered form.
+                assert_eq!(prepared, content);
             }
         }
     }
