@@ -639,6 +639,7 @@ impl<S: MachineSession, E: CompactionEffect> Operation<S, E> for CompactionOpera
             || self.threshold <= 0.0
             || self.threshold >= 1.0
             || !replied_since_last_summary(conversation)
+            || awaits_compaction_reply(conversation)
             || already_warned(messages_since_kickoff(conversation)?)
         {
             return Ok(Vec::new());

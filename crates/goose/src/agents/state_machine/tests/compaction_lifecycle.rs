@@ -56,6 +56,16 @@ async fn proactive_and_manual_compaction_continue_with_replaced_usage() -> Resul
     compacted.assert_emitted("Performing auto-compaction");
     compacted.assert_not_emitted("inband-notes");
     assert_eq!(compacted.history_replacements(), 1);
+    let summary_request = api
+        .calls()
+        .into_iter()
+        .find(|call| call.input_contains(WRITE_SUMMARY))
+        .expect("summary request");
+    assert_eq!(
+        summary_request.input_occurrences("<compaction>"),
+        1,
+        "only the earlier turn's warning"
+    );
     let continuation = api
         .calls()
         .into_iter()
