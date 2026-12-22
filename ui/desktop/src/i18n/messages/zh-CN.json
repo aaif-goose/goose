@@ -1559,6 +1559,9 @@
   "jsonSchemaForm.cancel": {
     "defaultMessage": "取消"
   },
+  "jsonSchemaForm.false": {
+    "defaultMessage": "否"
+  },
   "jsonSchemaForm.fieldRequired": {
     "defaultMessage": "此字段为必填项"
   },
@@ -1582,6 +1585,9 @@
   },
   "jsonSchemaForm.submit": {
     "defaultMessage": "提交"
+  },
+  "jsonSchemaForm.true": {
+    "defaultMessage": "是"
   },
   "keyValueEditor.addValue": {
     "defaultMessage": "添加预设值"

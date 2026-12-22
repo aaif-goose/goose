@@ -1559,6 +1559,9 @@
   "jsonSchemaForm.cancel": {
     "defaultMessage": "キャンセル"
   },
+  "jsonSchemaForm.false": {
+    "defaultMessage": "偽"
+  },
   "jsonSchemaForm.fieldRequired": {
     "defaultMessage": "このフィールドは必須です"
   },
@@ -1582,6 +1585,9 @@
   },
   "jsonSchemaForm.submit": {
     "defaultMessage": "送信"
+  },
+  "jsonSchemaForm.true": {
+    "defaultMessage": "真"
   },
   "keyValueEditor.addValue": {
     "defaultMessage": "事前設定値を追加"
