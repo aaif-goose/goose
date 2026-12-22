@@ -3,11 +3,12 @@ use super::{
     PermissionDecision, Session, SessionData, TestConnectionConfig, TestOutput,
 };
 use agent_client_protocol::schema::v1::{
-    CloseSessionRequest, ContentBlock, DeleteSessionRequest, ImageContent, InitializeRequest,
-    ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, McpServer, NewSessionRequest,
-    PromptRequest, RequestPermissionRequest, SessionConfigKind, SessionConfigOptionCategory,
-    SessionConfigOptionValue, SessionId, SessionModeId, SessionNotification, SessionUpdate,
-    SetSessionConfigOptionRequest, SetSessionModeRequest, StopReason, TextContent, ToolCallStatus,
+    AvailableCommand, CloseSessionRequest, ContentBlock, DeleteSessionRequest, ImageContent,
+    InitializeRequest, ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, McpServer,
+    NewSessionRequest, PromptRequest, RequestPermissionRequest, SessionConfigKind,
+    SessionConfigOptionCategory, SessionConfigOptionValue, SessionId, SessionModeId,
+    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest,
+    StopReason, TextContent, ToolCallStatus,
 };
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{Agent, Client, ConnectionTo};
@@ -99,6 +100,33 @@ impl AcpServerConnection {
     #[allow(dead_code)]
     pub fn cx(&self) -> &ConnectionTo<Agent> {
         &self.cx
+    }
+
+    pub async fn initial_commands(&self, session_id: &str) -> Vec<AvailableCommand> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(commands) = self
+                .updates
+                .lock()
+                .unwrap()
+                .iter()
+                .find_map(|notification| match &notification.update {
+                    SessionUpdate::AvailableCommandsUpdate(update)
+                        if notification.session_id.0.as_ref() == session_id =>
+                    {
+                        Some(update.available_commands.clone())
+                    }
+                    _ => None,
+                })
+            {
+                return commands;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for initial available commands"
+            );
+            tokio::task::yield_now().await;
+        }
     }
 }
 
@@ -227,20 +255,7 @@ impl Connection for AcpServerConnection {
             _work_dir: work_dir,
         };
         let models = extract_model_state_from_config_options(response.config_options.as_deref());
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while !self.updates.lock().unwrap().iter().any(|notification| {
-            notification.session_id == response.session_id
-                && matches!(
-                    &notification.update,
-                    SessionUpdate::AvailableCommandsUpdate(_)
-                )
-        }) {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "timed out waiting for initial available commands"
-            );
-            tokio::task::yield_now().await;
-        }
+        self.initial_commands(&response.session_id.0).await;
         self.updates.lock().unwrap().clear();
         Ok(SessionData {
             session,
@@ -513,7 +528,7 @@ impl AcpServerConnection {
         (first, second)
     }
 
-    async fn on_server_with(
+    pub async fn on_server_with(
         config: TestConnectionConfig,
         openai: &Arc<super::OpenAiFixture>,
         server: &super::TestAcpServer,

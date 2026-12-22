@@ -134,15 +134,6 @@ pub fn skills_for_session(working_dir: &Path) -> Result<Vec<Skill>> {
     )
 }
 
-pub fn skill_argument_hint(skill: &SourceEntry) -> Option<String> {
-    skill
-        .properties
-        .get("argument-hint")
-        .and_then(|value| value.as_str())
-        .filter(|hint| !hint.is_empty())
-        .map(str::to_string)
-}
-
 fn canonicalize_or_original(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }

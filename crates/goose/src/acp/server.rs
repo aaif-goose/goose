@@ -931,10 +931,11 @@ impl AcpConnection {
             .unwrap_or(false)
     }
 
-    pub(super) async fn prepare_session_setup_by_id(
+    pub(super) async fn send_session_setup_by_id(
         &self,
+        cx: &ConnectionTo<Client>,
         session_id: &str,
-    ) -> Result<(Session, SessionUsageTotals, usize), agent_client_protocol::Error> {
+    ) -> Result<(), agent_client_protocol::Error> {
         loop {
             let session = self
                 .services
@@ -988,7 +989,25 @@ impl AcpConnection {
                 .get_session_usage_totals(session_id)
                 .await
                 .unwrap_or_default();
-            return Ok((session, totals, context_limit));
+            let commands = match self
+                .services
+                .commands_for_session(&session, Some(context_limit))
+                .await
+            {
+                Ok(commands) => commands,
+                Err(error) => {
+                    tracing::warn!(%session_id, ?error, "Failed to list session commands");
+                    Vec::new()
+                }
+            };
+            return send_session_setup_notifications(
+                cx,
+                &session,
+                &totals,
+                context_limit,
+                commands,
+                self.supports_goose_custom_notifications(),
+            );
         }
     }
 

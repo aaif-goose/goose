@@ -48,17 +48,10 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                                 Ok(response) => {
                                     let session_id = response.session_id.0.to_string();
                                     responder.respond(response)?;
-                                    let session_setup =
-                                        connection.prepare_session_setup_by_id(&session_id).await;
-                                    if let Err(error) = session_setup.and_then(|(session, totals, context_limit)| {
-                                        send_session_setup_notifications(
-                                            &cx_clone,
-                                            &session,
-                                            &totals,
-                                            context_limit,
-                                            connection.supports_goose_custom_notifications(),
-                                        )
-                                    }) {
+                                    if let Err(error) = connection
+                                        .send_session_setup_by_id(&cx_clone, &session_id)
+                                        .await
+                                    {
                                         tracing::warn!(
                                             session_id = %session_id,
                                             error = ?error,
@@ -87,19 +80,10 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                                 Ok(response) => {
                                     responder.respond(response)?;
                                     drop(config);
-                                    let session_setup =
-                                        connection.prepare_session_setup_by_id(&session_id).await;
-                                    if let Err(error) = session_setup.and_then(
-                                        |(session, totals, context_limit)| {
-                                            send_session_setup_notifications(
-                                                &cx_clone,
-                                                &session,
-                                                &totals,
-                                                context_limit,
-                                                connection.supports_goose_custom_notifications(),
-                                            )
-                                        },
-                                    ) {
+                                    if let Err(error) = connection
+                                        .send_session_setup_by_id(&cx_clone, &session_id)
+                                        .await
+                                    {
                                         tracing::warn!(
                                             session_id = %session_id,
                                             error = ?error,
@@ -315,17 +299,10 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                                 Ok(response) => {
                                     let session_id = response.session_id.0.to_string();
                                     responder.respond(response)?;
-                                    let session_setup =
-                                        connection.prepare_session_setup_by_id(&session_id).await;
-                                    if let Err(error) = session_setup.and_then(|(session, totals, context_limit)| {
-                                        send_session_setup_notifications(
-                                            &cx_spawn,
-                                            &session,
-                                            &totals,
-                                            context_limit,
-                                            connection.supports_goose_custom_notifications(),
-                                        )
-                                    }) {
+                                    if let Err(error) = connection
+                                        .send_session_setup_by_id(&cx_spawn, &session_id)
+                                        .await
+                                    {
                                         tracing::warn!(
                                             session_id = %session_id,
                                             error = ?error,

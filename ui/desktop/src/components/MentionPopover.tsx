@@ -537,7 +537,8 @@ const MentionPopover = forwardRef<
         setIsLoading(true);
         try {
           if (isSlashCommand) {
-            const commandItems = await listSlashCommandItems(currentWorkingDir);
+            if (!sessionId) return;
+            const commandItems = await listSlashCommandItems(sessionId);
             if (cancelled) return;
             setItems(commandItems);
           } else {
