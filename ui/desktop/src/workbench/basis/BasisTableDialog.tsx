@@ -19,9 +19,9 @@ function Amendment({ row, words }: { row: BasisTableRow; words: BasisWords }) {
   if (!added) return <>{words.deleted} {struck}</>;
   return (
     <>
-      {before && `${before} `}
+      {before}
       <ins className="underline underline-offset-2">{added}</ins>
-      {after && ` ${after}`}
+      {after}
       {deleted.length > 0 && <span className="mt-1 block">{words.replaces} {struck}</span>}
     </>
   );

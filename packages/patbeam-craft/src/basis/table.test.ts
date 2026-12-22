@@ -5,7 +5,7 @@ const place = (paragraph: string, quote: string, fromOcr = false): BasisPlace =>
 const row = { paraId: 'p', changeIds: ['1'], authors: ['Mara Keller'], key: 'k', range: { start: 0, end: 1 }, replaces: [], phrase: '', before: '', after: '' };
 
 const ITEMS: BasisItem[] = [
-  { ...row, claim: 1, result: 'same-words', text: 'made of <silicone> & more', before: 'pad (14) is', after: 'elastomer', places: ['0034', '0035', '0036', '0037', '0038', '0039', '0040'].map((number) => ({ ...place(number, 'pad 14 is made'), alsoInSentence: [{ term: 'fibre layer', sign: '18' }] })) },
+  { ...row, claim: 1, result: 'same-words', text: 'made of <silicone> & more', before: 'pad (14) is ', after: ' elastomer', places: ['0034', '0035', '0036', '0037', '0038', '0039', '0040'].map((number) => ({ ...place(number, 'pad 14 is made'), alsoInSentence: [{ term: 'fibre layer', sign: '18' }] })) },
   { ...row, claim: 1, result: 'not-found', text: 'glued', replaces: ['clamped'], missingWords: ['glued'] },
   { ...row, claim: 2, result: 'different-context', text: 'circular', longest: { phrase: 'circular', places: [place('0022', 'circular')] } },
   { ...row, claim: 2, result: 'chosen', text: 'bonded', place: place('0036', 'an adhesive layer', true) },

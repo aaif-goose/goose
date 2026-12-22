@@ -78,6 +78,7 @@ A new `.docx` with three columns: claim, amendment, basis in the application as 
 
 - **The table shows first in a window.** "Make Word file" then writes `<claims> - Basis table.docx` beside the claims, adds it to the job and opens it.
 - **Only "Same words" and "Chosen by you" give a basis.** A part of a phrase is not a basis, so its row says "Basis to be added".
+- **A word that the PDF divides at a line end is one word in the table.** The claim shows the spelling: "faisceau", but "semi-conducteur". In a chosen passage, another place in the application must show it, or the word stays as printed. Line numbers of the margin are left out.
 - **The table is in the language of the application** (English, German or French): title, headings, places and quotation marks. The notes below it are for the attorney and stay in English.
 - **The hint "Also in this sentence" is not in the table.** It is for the attorney, not for the examiner.
 - **What is open is below the table:** rows with no basis, pages with no text, quotes from OCR, and additions with no words. The attorney deletes these lines before the filing.

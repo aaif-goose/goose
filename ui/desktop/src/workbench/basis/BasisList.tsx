@@ -184,9 +184,9 @@ function Row({
           {resultText(item, isIncomplete)}
         </span>
         <span className="mt-0.5 block text-[13px] leading-[18px] text-text-secondary [overflow-wrap:anywhere]">
-          {item.result !== 'deletion' && item.before && `${item.before} `}
+          {item.result !== 'deletion' && item.before}
           <span className="font-medium text-text-primary">{item.text}</span>
-          {item.result !== 'deletion' && item.after && ` ${item.after}`}
+          {item.result !== 'deletion' && item.after}
         </span>
       </button>
       <div className="mt-0.5 flex flex-col gap-0.5 text-xs leading-[17px] text-text-secondary">

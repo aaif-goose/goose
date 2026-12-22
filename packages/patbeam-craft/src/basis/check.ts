@@ -38,7 +38,7 @@ interface BasisAdditionRow extends BasisRow {
   replaces: string[];
   /** The addition with the words around it: what the check compared. */
   phrase: string;
-  /** The words of the phrase before and after the addition. */
+  /** The words of the phrase before and after the addition, with the space between them and the addition. */
   before: string;
   after: string;
 }
@@ -100,7 +100,7 @@ function phraseText(paragraph: string, tokens: readonly Token[]): string {
 }
 
 function contextText(paragraph: string, start: number, end: number): string {
-  return paragraph.slice(start, end).replace(/\s+/gu, ' ').trim();
+  return paragraph.slice(start, end).replace(/\s+/gu, ' ');
 }
 
 function longestPart(item: BasisAddition, source: SourceIndex): BasisPartialPhrase | undefined {
@@ -109,7 +109,7 @@ function longestPart(item: BasisAddition, source: SourceIndex): BasisPartialPhra
     for (let right = Math.min(size, after.length); right >= 0 && size - right <= before.length; right -= 1) {
       const phrase = [...before.slice(before.length - (size - right)), ...addition, ...after.slice(0, right)];
       const matches = source.find(phrase, MAX_PLACES);
-      if (matches.length > 0) return { phrase: phraseText(item.paragraphText, phrase), places: matches.map(source.placeOf) };
+      if (matches.length > 0) return { phrase: phraseText(item.paragraphText, phrase), places: matches.map((match) => source.placeOf(match, phrase)) };
     }
   }
   return undefined;
@@ -196,7 +196,7 @@ export function checkBasis(model: RedlineModel, source: BasisSource, choices: re
     const isSingleWord = phrase.filter((token) => token.kind !== 'mark').length < 2;
     const matches = isSingleWord ? [] : index.find(phrase, MAX_PLACES);
     if (matches.length > 0) {
-      return { ...row, result: 'same-words', places: matches.map((match) => ({ ...index.placeOf(match), alsoInSentence: unnamedParts(item, match) })) };
+      return { ...row, result: 'same-words', places: matches.map((match) => ({ ...index.placeOf(match, phrase), alsoInSentence: unnamedParts(item, match) })) };
     }
     const place = chosenPlaces.get(row.key);
     if (place) return { ...row, result: 'chosen', place };
@@ -213,7 +213,7 @@ export function checkBasis(model: RedlineModel, source: BasisSource, choices: re
       words: found
         .sort((a, b) => a.matches.length - b.matches.length)
         .slice(0, MAX_WORD_PLACES)
-        .map(({ word, matches: places }) => ({ word, place: index.placeOf(places[0]) })),
+        .map(({ word, matches: places }) => ({ word, place: index.placeOf(places[0], item.addition) })),
     };
   };
 

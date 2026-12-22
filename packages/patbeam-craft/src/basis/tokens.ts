@@ -89,6 +89,18 @@ function wordForms(raw: string, keepCase: boolean): string[] {
   });
 }
 
+/**
+ * The spellings of a word that a line end divides, each with its forms: "semi-conducteur" and
+ * "semiconducteur". Empty for a word on one line.
+ */
+export function joinedSpellings(raw: string): { text: string; forms: string[] }[] {
+  const parts = raw.split(new RegExp(`([${DASH}])[ \\t]*\\r?\\n[ \\t]*`, 'u'));
+  if (parts.length === 1 || parts.length > 7) return [];
+  let texts = [parts[0]];
+  for (let at = 1; at < parts.length; at += 2) texts = texts.flatMap((text) => [`${text}${parts[at]}${parts[at + 1]}`, `${text}${parts[at + 1]}`]);
+  return texts.map((text) => ({ text, forms: wordForms(text, false) }));
+}
+
 function markForm(raw: string): string {
   if (/["“”„‟«»]/.test(raw)) return '"';
   if (/['‘’‚‛‹›′]/.test(raw)) return "'";
