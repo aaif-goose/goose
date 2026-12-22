@@ -50,6 +50,7 @@ async fn sandbox_command_contract() {
     a_delegate_keeps_its_parents_recipes(&root).await;
     failed_probe_refuses_until_fixed(&work).await;
     a_missing_launcher_script_cant_be_written(&root, &work).await;
+    a_delegate_cant_bring_its_own_launcher_file(&root).await;
     unusable_settings_refuse(&work).await;
     status_command_decides(&work, &held).await;
     probe_timeout_stops_the_launcher_tree(&work.join("slow")).await;
@@ -335,6 +336,77 @@ async fn a_missing_launcher_script_cant_be_written(root: &Path, work: &Path) {
         Some(value) => std::env::set_var("GOOSE_SANDBOX_COMMAND", value),
         None => std::env::remove_var("GOOSE_SANDBOX_COMMAND"),
     }
+}
+
+/// The model picks a delegate's directory and could write the launcher's file there before.
+async fn a_delegate_cant_bring_its_own_launcher_file(root: &Path) {
+    let previous = std::env::var_os("GOOSE_SANDBOX_COMMAND");
+    let project = root.join("delegating");
+    std::fs::create_dir_all(project.join("child")).unwrap();
+    let project = project.as_path();
+    let fixed = root.join("fixed-adapter.sh");
+    std::fs::write(&fixed, "").unwrap();
+    std::fs::write(project.join("adapter.sh"), "").unwrap();
+    for (adapter, planted, refused) in [
+        (fixed.to_str().unwrap(), false, false),
+        ("{cwd}/adapter.sh", false, true),
+        ("{cwd}/adapter.sh", true, true),
+    ] {
+        set("GOOSE_SANDBOX_COMMAND", &["/bin/sh", adapter]);
+        if planted {
+            let write = write_tool(project, "child/adapter.sh").await;
+            assert_eq!(write.is_error, Some(false), "{write:?}");
+        }
+        for (dir, refused) in [("child", refused), (".", false)] {
+            let result = delegate_in(root, project, dir).await;
+            assert_eq!(
+                result.is_error == Some(true),
+                refused,
+                "{adapter} in {dir}: {result:?}"
+            );
+            assert!(
+                !refused || format!("{result:?}").contains("the sandbox launcher would load"),
+                "{result:?}"
+            );
+        }
+    }
+    match previous {
+        Some(value) => std::env::set_var("GOOSE_SANDBOX_COMMAND", value),
+        None => std::env::remove_var("GOOSE_SANDBOX_COMMAND"),
+    }
+}
+
+async fn delegate_in(root: &Path, project: &Path, dir: &str) -> CallToolResult {
+    let manager = Arc::new(SessionManager::new(root.join("sessions")));
+    let parent = manager
+        .create_session(
+            project.to_path_buf(),
+            "Parent".to_string(),
+            SessionType::User,
+            GooseMode::Auto,
+        )
+        .await
+        .unwrap();
+    let client = SummonClient::new(PlatformExtensionContext {
+        providers: Default::default(),
+        session_manager: manager,
+        scheduler: None,
+    })
+    .unwrap();
+    let ctx = ToolCallContext::new(parent.id, Some(project.to_path_buf()), None);
+    let args = serde_json::json!({
+        "instructions": "Run", "provider": "openai", "model": "test-model",
+        "extensions": [], "working_dir": dir
+    });
+    client
+        .call_tool(
+            &ctx,
+            "delegate",
+            args.as_object().cloned(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
 }
 
 async fn write_tool(dir: &Path, path: &str) -> CallToolResult {

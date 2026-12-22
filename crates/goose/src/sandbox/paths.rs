@@ -263,6 +263,33 @@ pub(crate) fn recipe_refusal(dir: &Path, cwd: &Path) -> Option<String> {
     ))
 }
 
+/// The model picks a delegate's directory `dir`, and a launcher argument can name a file that
+/// depends on it (`{cwd}/adapter.mjs`). One the session in `parent` doesn't protect could be the
+/// model's, and the delegate's first check would run it as the launcher.
+pub(crate) fn delegate_dir_refusal(dir: &Path, parent: &Path) -> Option<String> {
+    let config = match configured() {
+        Ok(None) => return None,
+        Ok(Some(config)) => config,
+        Err(error) => return Some(format!("the sandbox settings are unusable ({error})")),
+    };
+    let protected = unique_resolved(
+        session_paths(parent)
+            .into_iter()
+            .chain(launcher_files(&config, parent))
+            .collect(),
+    );
+    let file = launcher_files(&config, dir).find(|file| {
+        let target = comparable(&resolved(file));
+        !protected.iter().any(|(_, real)| target.starts_with(real))
+    })?;
+    Some(format!(
+        "a delegate can't work in {}: the sandbox launcher would load {} there, which this \
+         session doesn't protect. Name the launcher's files by a fixed absolute path",
+        dir.display(),
+        file.display()
+    ))
+}
+
 /// A second name for a file elsewhere (a hard link made from the workspace) can't be told
 /// apart from the path alone, and writing through it changes the protected file.
 #[cfg(unix)]

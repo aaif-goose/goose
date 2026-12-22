@@ -1282,7 +1282,15 @@ impl SummonClient {
         }
 
         let effective_working_dir = match &params.working_dir {
-            Some(dir) => resolve_working_dir(&session.working_dir, dir)?,
+            Some(dir) => {
+                let dir = resolve_working_dir(&session.working_dir, dir)?;
+                if let Some(refusal) =
+                    crate::sandbox::delegate_dir_refusal(&dir, &session.working_dir)
+                {
+                    anyhow::bail!(refusal);
+                }
+                dir
+            }
             None => session.working_dir.clone(),
         };
 
