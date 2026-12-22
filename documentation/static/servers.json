@@ -128,6 +128,18 @@
     ]
   },
   {
+    "id": "call4me",
+    "name": "call4me",
+    "description": "Make real outbound phone calls to businesses: book appointments, get quotes in parallel, check store or pharmacy stock, wait on hold, and call internationally in the local language.",
+    "url": "https://call4.me/mcp",
+    "link": "https://github.com/skeptrunedev/call4me",
+    "installation_notes": "Hosted remote MCP server (Streamable HTTP) with OAuth 2.1 sign-in (Google or X), or Bearer API key from https://call4.me/account. Prepaid credits from $10 ($0.25/min from pickup, half price on hold, unanswered calls free).",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [],
+    "type": "streamable-http"
+  },
+  {
     "id": "chrome-devtools-mcp",
     "name": "Chrome DevTools",
     "description": "Control and inspect a live Chrome browser",
