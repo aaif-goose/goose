@@ -43,6 +43,16 @@ describe('the basis table', () => {
     expect(texts.join('\n')).not.toContain('fibre layer');
   });
 
+  it.each([
+    ['de', ['Grundlage der Änderungen', 'Ursprünglich eingereichte Anmeldung: A.pdf', 'Anspruch', 'Änderung', 'Ersetzt: clamped', 'Gestrichen: by means of a spring (26)', 'Grundlage zu ergänzen', '„pad 14 is made“'], '[0034], Seite 8; [0035], Seite 8; [0036], Seite 8; [0037], Seite 8; [0038], Seite 8; und 2 weitere Stellen'],
+    ['fr', ['Fondement des modifications', 'Demande telle que déposée\u00a0: A.pdf', 'Revendication', 'Modification', 'Remplace\u00a0: clamped', 'Supprimé\u00a0: by means of a spring (26)', 'Fondement à compléter', '«\u00a0pad 14 is made\u00a0»'], '[0034], page 8; [0035], page 8; [0036], page 8; [0037], page 8; [0038], page 8; et 2 autres passages'],
+  ] as const)('is in the language of the application: %s', (language, words, place) => {
+    const table = { ...basisTable(result({ language })), notes: [] };
+    const texts = readDocxParagraphs(basisTableDocx(table, { sourceName: 'A.pdf', claimsName: 'Claims.docx' })).map((paragraph) => paragraph.baseText);
+    expect(texts).toEqual(expect.arrayContaining([...words, place]));
+    expect(texts.join('\n')).not.toMatch(/\b(?:Claim|Amendment|Basis|Deleted|Replaces|Application)\b/);
+  });
+
   it('leaves out characters that Word refuses', () => {
     const item = { ...ITEMS[1], text: 'a\u0001b' } as BasisItem;
     const file = basisTableDocx(basisTable(result({ items: [item] })), { sourceName: 'a', claimsName: 'b' });

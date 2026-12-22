@@ -3,6 +3,7 @@ import { hashDocxText } from '../ooxml/paragraphs.js';
 import type { RedlineModel } from '../ooxml/review.js';
 import { readAmendments, type BasisAddition, type BasisUncompared } from './additions.js';
 import { indexSource, type BasisPlace, type BasisSourceText, type Match, type SourceIndex } from './source.js';
+import { basisWords, type BasisWords } from './words.js';
 import { detectBasisLanguage, tokenize, type BasisLanguage, type Token } from './tokens.js';
 
 const MAX_PLACES = 20;
@@ -245,11 +246,15 @@ function acceptedText(model: RedlineModel): string {
 
 /** The place as the attorney reads it: `[0034], page 8`, `page 8, line 12`, `sheet 7 of the PDF`. */
 export function describeBasisPlace(place: BasisPlace): string {
+  return describePlaceIn(basisWords('en'), place);
+}
+
+export function describePlaceIn(words: BasisWords, place: BasisPlace): string {
   const { paragraph, printedPage, line, documentParagraph } = place;
   const names: string[] = [];
   if (paragraph !== undefined) names.push(`[${paragraph}]`);
-  if (printedPage !== undefined) names.push(`page ${printedPage}`);
-  if (line !== undefined && printedPage !== undefined) names.push(`line ${line}`);
+  if (printedPage !== undefined) names.push(`${words.page} ${printedPage}`);
+  if (line !== undefined && printedPage !== undefined) names.push(`${words.line} ${line}`);
   if (names.length > 0) return names.join(', ');
-  return documentParagraph === undefined ? `sheet ${place.parts[0].sheet} of the PDF` : `paragraph ${documentParagraph} of the Word file`;
+  return documentParagraph === undefined ? words.sheetOfPdf(place.parts[0].sheet) : words.paragraphOfWord(documentParagraph);
 }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BASIS_TO_ADD, type BasisTable, type BasisTableRow } from '@patbeam/craft';
+import type { BasisTable, BasisTableRow, BasisWords } from '@patbeam/craft';
 import { cn } from '../../utils';
 import { Button } from '../../components/ui/button';
 import {
@@ -13,15 +13,16 @@ import {
 
 const cellClass = 'border border-border-secondary px-2.5 py-2 text-left align-top';
 
-function Amendment({ before, added, after, deleted }: BasisTableRow) {
+function Amendment({ row, words }: { row: BasisTableRow; words: BasisWords }) {
+  const { before, added, after, deleted } = row;
   const struck = <del className="text-text-secondary">{deleted.join(' … ')}</del>;
-  if (!added) return <>Deleted: {struck}</>;
+  if (!added) return <>{words.deleted} {struck}</>;
   return (
     <>
       {before && `${before} `}
       <ins className="underline underline-offset-2">{added}</ins>
       {after && ` ${after}`}
-      {deleted.length > 0 && <span className="mt-1 block">Replaces: {struck}</span>}
+      {deleted.length > 0 && <span className="mt-1 block">{words.replaces} {struck}</span>}
     </>
   );
 }
@@ -35,6 +36,7 @@ export interface BasisTableDialogProps {
 
 /** Shows the table before the Word file is made. */
 export function BasisTableDialog({ table, sourceName, onMake, onClose }: BasisTableDialogProps) {
+  const { words } = table;
   const [isMaking, setIsMaking] = useState(false);
   const make = async () => {
     setIsMaking(true);
@@ -54,9 +56,9 @@ export function BasisTableDialog({ table, sourceName, onMake, onClose }: BasisTa
           <table className="w-full border-collapse text-[13px] leading-[19px] text-text-primary [overflow-wrap:anywhere]">
             <thead className="bg-background-secondary">
               <tr>
-                <th className={cn(cellClass, 'whitespace-nowrap')}>Claim</th>
-                <th className={cellClass}>Amendment</th>
-                <th className={cellClass}>Basis in the application as filed</th>
+                <th className={cn(cellClass, 'whitespace-nowrap')}>{words.claim}</th>
+                <th className={cellClass}>{words.amendment}</th>
+                <th className={cellClass}>{words.basis}</th>
               </tr>
             </thead>
             <tbody>
@@ -64,16 +66,16 @@ export function BasisTableDialog({ table, sourceName, onMake, onClose }: BasisTa
                 <tr key={index}>
                   <td className={cellClass}>{row.claim ?? '–'}</td>
                   <td className={cellClass}>
-                    <Amendment {...row} />
+                    <Amendment row={row} words={words} />
                   </td>
                   <td className={cellClass}>
                     {row.basis ? (
                       <>
-                        “{row.basis.quote}”
+                        {words.quote(row.basis.quote)}
                         <span className="mt-0.5 block text-text-secondary">{row.basis.place}</span>
                       </>
                     ) : (
-                      <strong className="font-medium">{BASIS_TO_ADD}</strong>
+                      <strong className="font-medium">{words.basisToAdd}</strong>
                     )}
                   </td>
                 </tr>
