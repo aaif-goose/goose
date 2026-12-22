@@ -21,6 +21,8 @@ import { docxRedlineOf } from '../../matter/docxReview';
 import type { MatterBasis, MatterBasisChoice, MatterElectronAPI } from '../../matter/types';
 import { ReviewPane } from '../docx/ReviewPane';
 import { FilesMenu } from '../files';
+import { IntlTestWrapper } from '../../i18n/test-utils';
+import { askAgentAboutBasis } from './askAgent';
 import { sheetRanges } from './BasisList';
 import { BasisContext, type BasisContextValue } from './basisContext';
 import { sha256Of } from './basisSource';
@@ -100,6 +102,8 @@ async function makeBasis(changes: Partial<BasisContextValue> = {}): Promise<Basi
     cancelChoosing: vi.fn(),
     chooseQuote: vi.fn(),
     removeChoice: vi.fn(),
+    makeTable: vi.fn(async () => true),
+    askAgent: vi.fn(),
     ...changes,
   };
 }
@@ -227,6 +231,48 @@ describe('the "Basis" list of the review pane', () => {
     await waitFor(() => expect(rowsOf(list)[1]).toHaveTextContent('Chosen by you'));
     fireEvent.click(within(rowsOf(list)[1]).getByRole('button', { name: 'Remove' }));
     expect(basis.removeChoice).toHaveBeenCalledWith(choosing);
+  });
+
+  it('shows the table first, and makes the Word file only on request', async () => {
+    const basis = await makeBasis({ makeTable: vi.fn(async () => false) });
+    render(<IntlTestWrapper>{pane(basis)}</IntlTestWrapper>);
+    const list = await openList();
+    fireEvent.click(await within(list).findByRole('button', { name: 'Make basis table' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Basis table' });
+    expect(within(dialog).getAllByRole('row')).toHaveLength(4);
+    expect(within(dialog).getAllByText('Basis to be added')).toHaveLength(2);
+    expect(within(dialog).getByText('2 rows have no basis yet.')).toBeInTheDocument();
+    expect(basis.makeTable).not.toHaveBeenCalled();
+
+    const make = () =>
+      act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Make Word file' }));
+      });
+    await make();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    vi.mocked(basis.makeTable).mockResolvedValue(true);
+    await make();
+    expect(vi.mocked(basis.makeTable).mock.calls[1][0]).toBe(CLAIMS_PATH);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('gives the row to the agent with the words and the finding', async () => {
+    const basis = await makeBasis();
+    render(pane(basis));
+    const list = await openList();
+    await waitFor(() => expect(rowsOf(list)).toHaveLength(3));
+    expect(within(list).queryByRole('button', { name: 'Ask the agent' })).toBeNull();
+    fireEvent.click(within(rowsOf(list)[1]).getAllByRole('button')[0]);
+    fireEvent.click(within(list).getByRole('button', { name: 'Ask the agent' }));
+    const [document, item] = vi.mocked(basis.askAgent).mock.calls[0];
+    const { quote, text } = askAgentAboutBasis(document, SOURCE_PATH, item);
+    expect(quote.split('\n').slice(-4)).toEqual([
+      'Amendment: wired',
+      'Replaces: wireless',
+      'The application as filed does not have these exact words.',
+      '— Basis check of claims.docx against filed/application.docx',
+    ]);
+    expect(text).toContain('added matter');
   });
 
   it('asks for the application when no file is marked', async () => {

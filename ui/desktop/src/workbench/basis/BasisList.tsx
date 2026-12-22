@@ -4,9 +4,12 @@ import {
   type BasisCheckResult,
   type BasisItem,
   type BasisPlace,
+  type BasisTable,
+  basisTable,
   describeBasisPlace,
 } from '@patbeam/craft';
 import { cn } from '../../utils';
+import { BasisTableDialog } from './BasisTableDialog';
 import type { BasisContextValue } from './basisContext';
 import type { BasisCheckState, OcrState } from './useBasisCheck';
 
@@ -197,19 +200,21 @@ function Row({
           </span>
         )}
       </div>
-      {isCurrent && canChoose && (
+      {isCurrent && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           {isChoosing ? (
             <ChoosingNote basis={basis} />
           ) : (
             <>
-              <button
-                type="button"
-                className={actionClass}
-                onClick={() => basis.startChoosing({ document: documentPath, key: item.key })}
-              >
-                {item.result === 'chosen' ? 'Choose another passage' : 'Choose a passage'}
-              </button>
+              {canChoose && (
+                <button
+                  type="button"
+                  className={actionClass}
+                  onClick={() => basis.startChoosing({ document: documentPath, key: item.key })}
+                >
+                  {item.result === 'chosen' ? 'Choose another passage' : 'Choose a passage'}
+                </button>
+              )}
               {item.result === 'chosen' && (
                 <button
                   type="button"
@@ -219,6 +224,13 @@ function Row({
                   Remove
                 </button>
               )}
+              <button
+                type="button"
+                className={actionClass}
+                onClick={() => basis.askAgent(documentPath, item)}
+              >
+                Ask the agent
+              </button>
             </>
           )}
         </div>
@@ -380,6 +392,7 @@ export function BasisList({
 }: BasisListProps) {
   const result = state.status === 'done' && state.result.ok ? state.result : null;
   const { choosing } = basis;
+  const [table, setTable] = useState<BasisTable | null>(null);
   const unread = result?.unreadSheets ?? [];
   return (
     <aside
@@ -473,9 +486,28 @@ export function BasisList({
           </>
         )}
       </div>
-      <p className="flex-none border-t border-border-secondary px-3 py-2 text-xs leading-[17px] text-text-secondary">
-        Compares words only. It does not decide if an amendment is allowed.
-      </p>
+      <div className="flex flex-none flex-col items-start gap-2 border-t border-border-secondary px-3 py-2">
+        <p className="text-xs leading-[17px] text-text-secondary">
+          Compares words only. It does not decide if an amendment is allowed.
+        </p>
+        {result && result.items.length > 0 && (
+          <button
+            type="button"
+            className={actionClass}
+            onClick={() => setTable(basisTable(result))}
+          >
+            Make basis table
+          </button>
+        )}
+      </div>
+      {table && (
+        <BasisTableDialog
+          table={table}
+          sourceName={basis.sourceName}
+          onMake={() => basis.makeTable(documentPath, table)}
+          onClose={() => setTable(null)}
+        />
+      )}
     </aside>
   );
 }

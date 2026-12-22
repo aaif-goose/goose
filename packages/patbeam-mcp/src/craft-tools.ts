@@ -17,6 +17,7 @@ import {
 import mammoth from 'mammoth';
 import { PDFParse } from 'pdf-parse';
 import { z } from 'zod';
+import { BasisReadError, checkBasisInMatter } from './basis-check.js';
 import {
   DocxStageError,
   proposeDocxChangesInMatter,
@@ -354,6 +355,18 @@ const proposeDocxChangesInput = z.object({
     .array(proposedParagraphChangeInput)
     .min(1)
     .describe('Non-empty list of paragraph changes to stage atomically as native Word tracked changes.'),
+});
+
+const checkBasisInput = z.object({
+  file: z
+    .string()
+    .min(1)
+    .describe('The .docx with the amended claims as native Word tracked changes, inside the matter folder.'),
+  root: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Optional matter folder root directory. Defaults to PATBEAM_MATTER_ROOT or current working directory.'),
 });
 
 function resolveMatterRoot(explicitRoot: string | undefined, env: Env): string {
@@ -707,6 +720,29 @@ export function createCraftMcpTools(env: Env = process.env): McpToolEntry[] {
           });
           return textResult(result);
         } catch (err) {
+          return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
+        }
+      },
+    },
+    {
+      name: 'check_basis',
+      description:
+        'Compare each tracked change of a claims .docx, word for word and with its context, with the application that the attorney marked as filed in the workbench. Returns one row for each addition (same-words, different-context, not-found, or chosen by the attorney) and each deletion, with the exact place and a clickable `patbeam://open?...` link. It compares words only: `same-words` is NOT a legal finding under Art. 123(2) EPC. Fails when no file is marked as filed or when that file changed. Read-only.',
+      inputSchema: toSchema(checkBasisInput),
+      annotations: {
+        title: 'Check Basis of Amendments',
+        readOnlyHint: true,
+        destructiveHint: false,
+      },
+      async call(args) {
+        try {
+          const parsed = checkBasisInput.parse(args ?? {});
+          const root = resolveMatterRoot(parsed.root, env);
+          return textResult(await checkBasisInMatter({ root, file: parsed.file }));
+        } catch (err) {
+          if (err instanceof BasisReadError) {
+            return textResult({ error: err.message, code: err.code }, true);
+          }
           return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
         }
       },

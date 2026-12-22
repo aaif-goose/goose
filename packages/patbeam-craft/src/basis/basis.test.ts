@@ -205,6 +205,16 @@ describe('basis check: places', () => {
     }
   });
 
+  it('extends a chosen passage to full words', () => {
+    const claims = '1. A gripper, wherein the pad is {+glued+}.';
+    const text = pdf('[0036] In place of the spring 26, an adhesive layer can hold the pad.');
+    const [open] = itemsOf(check(claims, text));
+    if (open.result === 'deletion') throw new Error('no addition');
+    const choice = { key: open.key, sha256: 'a', sheet: 1, quote: 'n place of the spring 26, an adhes' };
+    const [item] = itemsOf(checkBasis(buildRedlineModel(docx(claims)), { markedSha256: 'a', sha256: 'a', text }, [choice]));
+    expect(item).toMatchObject({ result: 'chosen', place: { paragraph: '0036', parts: [{ quote: 'In place of the spring 26, an adhesive' }] } });
+  });
+
   it('gives the text around each place, so that equal words on one page are not mixed', () => {
     const text = 'The arm has a silicone elastomer. A second arm has a silicone elastomer too.';
     const [item] = itemsOf(check('1. A gripper with {+a silicone elastomer+}.', pdf(text)));

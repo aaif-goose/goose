@@ -22,7 +22,14 @@ import {
   PanelLeft,
   PanelRight,
 } from 'lucide-react';
-import { shouldTrackInHistory, type BasisPlacePart, type WorkbenchLayout } from '@patbeam/craft';
+import {
+  basisTableDocx,
+  shouldTrackInHistory,
+  type BasisItem,
+  type BasisPlacePart,
+  type BasisTable,
+  type WorkbenchLayout,
+} from '@patbeam/craft';
 import type { HistoryVersion } from '../history/historyTypes';
 import type { UserInput } from '../types/message';
 import type { LiveVoiceController } from '../liveVoice/useLiveVoice';
@@ -115,7 +122,13 @@ import {
   type PatbeamOpenTarget,
   type PatbeamViewOpenLinkDetail,
 } from './views';
-import { BasisContext, type BasisChoosing, type BasisContextValue, useMatterBasis } from './basis';
+import {
+  askAgentAboutBasis,
+  BasisContext,
+  type BasisChoosing,
+  type BasisContextValue,
+  useMatterBasis,
+} from './basis';
 import { DEFAULT_PATLEAP_URL, WebPane, normalizeWebUrl } from './web';
 
 export interface WorkbenchShellProps {
@@ -1098,6 +1111,40 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     [chooseBasisQuote]
   );
 
+  const { activeJobId: basisJobId, addJobDocument: addDocumentToJob } = workbench;
+  const makeBasisTable = useCallback(
+    async (claimsPath: string, table: BasisTable): Promise<boolean> => {
+      const matter = window.electron?.matter;
+      if (!matter || !basisSourcePath) return false;
+      const nameOf = (file: string) => file.split('/').pop() ?? file;
+      try {
+        const docx = basisTableDocx(table, {
+          sourceName: nameOf(basisSourcePath),
+          claimsName: nameOf(claimsPath),
+        });
+        const tablePath = await matter.writeBasisTable(claimsPath, docx);
+        if (basisJobId) await addDocumentToJob(basisJobId, tablePath);
+        openMatterFile(tablePath, { beside: true });
+        return true;
+      } catch (error) {
+        showBasisError(error instanceof Error ? error.message : String(error));
+        return false;
+      }
+    },
+    [basisSourcePath, basisJobId, addDocumentToJob, openMatterFile]
+  );
+  const askAgentAboutBasisRow = useCallback(
+    (document: string, item: BasisItem) => {
+      if (!basisSourcePath) return;
+      revealAgentPanel();
+      setPendingComposerAttachment({
+        id: ++composerAttachmentSeqRef.current,
+        ...askAgentAboutBasis(document, basisSourcePath, item),
+      });
+    },
+    [basisSourcePath, revealAgentPanel]
+  );
+
   const handleMarkAsFiled = useCallback(
     (path: string | null) => void markSource(path),
     [markSource]
@@ -1136,6 +1183,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       cancelChoosing: () => setBasisChoosing(null),
       chooseQuote: chooseBasisQuote,
       removeChoice: ({ document, key }) => void removeChoice(document, key),
+      makeTable: makeBasisTable,
+      askAgent: askAgentAboutBasisRow,
     };
   }, [
     workbench.folderPath,
@@ -1152,6 +1201,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     removeChoice,
     showBasisPlace,
     chooseBasisQuote,
+    makeBasisTable,
+    askAgentAboutBasisRow,
     openMatterFile,
   ]);
 

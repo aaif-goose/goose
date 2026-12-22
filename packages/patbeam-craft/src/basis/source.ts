@@ -416,8 +416,17 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
     const pageIndex = pages.indexOf(page);
     // A selection can start or end inside a word, so the first full word gives the paragraph.
     const offsets: number[] = [];
+    const isInWord = (offset: number) => /^[\p{L}\p{N}]{2}$/u.test(page.text.slice(offset - 1, offset + 1));
+    let wholeWords = '';
     const parts = quoteOf(quote).split(' ').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    for (const match of page.text.matchAll(new RegExp(parts.join('[\\s\u00ad]+'), 'gu'))) offsets.push(match.index);
+    for (const match of page.text.matchAll(new RegExp(parts.join('[\\s\u00ad]+'), 'gu'))) {
+      offsets.push(match.index);
+      let start = match.index;
+      let end = start + match[0].length;
+      while (isInWord(start)) start -= 1;
+      while (isInWord(end)) end += 1;
+      wholeWords ||= quoteOf(page.text.slice(start, end));
+    }
     const paragraphs = new Set(
       offsets.map((offset) => {
         const token = tokens.findIndex((candidate, at) => pageOf[at] === pageIndex && candidate.end > offset);
@@ -429,7 +438,7 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
       ...(paragraphs.size === 1 && paragraph !== undefined ? { paragraph } : {}),
       ...(page.printedPage === undefined ? {} : { printedPage: page.printedPage }),
       ...(source.kind === 'docx' ? { documentParagraph: pageIndex + 1 } : {}),
-      parts: [{ ...(page.sheet === undefined ? {} : { sheet: page.sheet }), quote: quoteOf(quote) }],
+      parts: [{ ...(page.sheet === undefined ? {} : { sheet: page.sheet }), quote: wholeWords || quoteOf(quote) }],
       fromOcr: page.fromOcr,
     };
   };

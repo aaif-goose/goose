@@ -1,8 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
-import { IsoTimestampSchema, RelativePathSchema } from '@patbeam/craft';
+import {
+  BASIS_DIR_NAME,
+  BASIS_SOURCE_FILE,
+  BasisChoiceFileSchema,
+  BasisSourceFileSchema,
+  RelativePathSchema,
+} from '@patbeam/craft';
 import { computeMatterFileSha256 } from './annotationStore';
 import { readJsonFile, writeJsonAtomic } from './atomicFile';
 import { PATBEAM_DIR_NAME } from './matterStore';
@@ -14,26 +19,7 @@ import type { MatterBasis, MatterBasisChoice, SaveBasisChoicePayload } from './t
  * shared folder do not write over each other. No document of the matter changes here.
  */
 
-const SOURCE_FILE = 'source.json';
-const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
-const KeySchema = z.string().regex(/^[0-9a-f]{32}$/);
-
-const BasisSourceSchema = z.object({
-  document: RelativePathSchema,
-  sha256: Sha256Schema,
-  markedAt: IsoTimestampSchema,
-});
-
-const BasisChoiceSchema = z.object({
-  document: RelativePathSchema,
-  key: KeySchema,
-  sha256: Sha256Schema,
-  sheet: z.number().int().positive().optional(),
-  quote: z.string().trim().min(1).max(4000),
-  chosenAt: IsoTimestampSchema,
-});
-
-const SaveChoiceSchema = BasisChoiceSchema.omit({ chosenAt: true });
+const SaveChoiceSchema = BasisChoiceFileSchema.omit({ chosenAt: true });
 
 export function canBeMarkedAsFiled(relativePath: string): boolean {
   return /\.(pdf|docx)$/i.test(relativePath);
@@ -43,7 +29,7 @@ export class BasisStore {
   private readonly directory: string;
 
   constructor(private readonly folderPath: string) {
-    this.directory = path.join(path.resolve(folderPath), PATBEAM_DIR_NAME, 'basis');
+    this.directory = path.join(path.resolve(folderPath), PATBEAM_DIR_NAME, BASIS_DIR_NAME);
   }
 
   async read(): Promise<MatterBasis> {
@@ -53,11 +39,14 @@ export class BasisStore {
     });
     const choices = await Promise.all(
       names
-        .filter((name) => name.endsWith('.json') && name !== SOURCE_FILE)
-        .map((name) => readJsonFile(path.join(this.directory, name), BasisChoiceSchema))
+        .filter((name) => name.endsWith('.json') && name !== BASIS_SOURCE_FILE)
+        .map((name) => readJsonFile(path.join(this.directory, name), BasisChoiceFileSchema))
     );
     return {
-      source: await readJsonFile(path.join(this.directory, SOURCE_FILE), BasisSourceSchema),
+      source: await readJsonFile(
+        path.join(this.directory, BASIS_SOURCE_FILE),
+        BasisSourceFileSchema
+      ),
       choices: choices.filter((choice): choice is MatterBasisChoice => choice !== null),
     };
   }
@@ -69,7 +58,7 @@ export class BasisStore {
       throw new Error('Only a PDF or a Word file can be marked as filed.');
     }
     const sha256 = await computeMatterFileSha256(this.folderPath, document);
-    await writeJsonAtomic(path.join(this.directory, SOURCE_FILE), {
+    await writeJsonAtomic(path.join(this.directory, BASIS_SOURCE_FILE), {
       document,
       sha256,
       markedAt: new Date().toISOString(),
@@ -78,7 +67,7 @@ export class BasisStore {
   }
 
   async clearSource(): Promise<MatterBasis> {
-    await fs.rm(path.join(this.directory, SOURCE_FILE), { force: true });
+    await fs.rm(path.join(this.directory, BASIS_SOURCE_FILE), { force: true });
     return this.read();
   }
 
@@ -92,7 +81,10 @@ export class BasisStore {
   }
 
   async removeChoice(document: unknown, key: unknown): Promise<MatterBasis> {
-    const file = this.choicePath(RelativePathSchema.parse(document), KeySchema.parse(key));
+    const file = this.choicePath(
+      RelativePathSchema.parse(document),
+      BasisChoiceFileSchema.shape.key.parse(key)
+    );
     await fs.rm(file, { force: true });
     return this.read();
   }

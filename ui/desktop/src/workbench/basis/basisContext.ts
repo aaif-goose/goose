@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { BasisPlacePart } from '@patbeam/craft';
+import type { BasisItem, BasisPlacePart, BasisTable } from '@patbeam/craft';
 import type { MatterBasisChoice, MatterBasisSource } from '../../matter/types';
 import type { PaneFileAccess } from '../panes/PaneContainer';
 
@@ -35,6 +35,10 @@ export interface BasisContextValue {
   cancelChoosing: () => void;
   chooseQuote: (quote: string, sheet?: number) => void;
   removeChoice: (choosing: BasisChoosing) => void;
+  /** Makes the Word file and opens it. False when it was not made: the person then sees why. */
+  makeTable: (document: string, table: BasisTable) => Promise<boolean>;
+  /** Puts the row in the message to the agent. The person sends it. */
+  askAgent: (document: string, item: BasisItem) => void;
 }
 
 export const BasisContext = createContext<BasisContextValue | null>(null);
