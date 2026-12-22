@@ -421,6 +421,34 @@ export async function getPdfPageText(
   }
 }
 
+/** The text of each page, in order. The file is opened once, and only when a page is not cached. */
+export async function getPdfTexts(
+  realPath: string,
+  bytes: Uint8Array,
+  sha256: string,
+  cache: PdfTextLruCache = defaultPdfTextCache
+): Promise<string[]> {
+  const cached = cache.get(realPath, sha256);
+  if (cached && cached.pages.size === cached.totalPages) {
+    return [...cached.pages].sort(([a], [b]) => a - b).map(([, text]) => text);
+  }
+  const doc = await openPdfDocument(bytes);
+  try {
+    const entry: CachedPdfDocument = cached ?? { totalPages: doc.numPages, pages: new Map() };
+    const texts: string[] = [];
+    for (let page = 1; page <= doc.numPages; page += 1) {
+      const content = await (await doc.getPage(page)).getTextContent();
+      const text = entry.pages.get(page) ?? buildPageTextFromPdfItems(content.items);
+      entry.pages.set(page, text);
+      texts.push(text);
+    }
+    cache.set(realPath, sha256, entry);
+    return texts;
+  } finally {
+    await doc.destroy();
+  }
+}
+
 export interface FindPassageOptions {
   readonly root: string;
   readonly file: string;

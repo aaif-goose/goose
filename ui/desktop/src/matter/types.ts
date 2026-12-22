@@ -395,6 +395,11 @@ export interface MatterElectronAPI {
   saveBasisChoice: (choice: SaveBasisChoicePayload) => Promise<MatterBasis>;
   removeBasisChoice: (document: string, key: string) => Promise<MatterBasis>;
   /**
+   * Writes the basis table as a new Word file beside the claims, and gives its path. It never
+   * writes over a file.
+   */
+  writeBasisTable: (claimsPath: string, docx: Uint8Array) => Promise<string>;
+  /**
    * Staged-change gate, EPO filing pair generation, and PDF verification for the matter
    * currently open in this window. No call takes a folder path from the page.
    */

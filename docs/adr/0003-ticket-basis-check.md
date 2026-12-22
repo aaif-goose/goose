@@ -73,6 +73,16 @@ The check compares words. It never says that an amendment is allowed. That decis
 
 A new `.docx` with three columns: claim, amendment, basis in the application as filed. It names the source file. A row with no passage stays visible with "Basis to be added". Deletions are listed. It never overwrites a file.
 
+### Details fixed during the work on the table and the agent
+
+- **The table shows first in a window.** "Make Word file" then writes `<claims> - Basis table.docx` beside the claims, adds it to the job and opens it.
+- **Only "Same words" and "Chosen by you" give a basis.** A part of a phrase is not a basis, so its row says "Basis to be added".
+- **The hint "Also in this sentence" is not in the table.** It is for the attorney, not for the examiner.
+- **What is open is below the table:** rows with no basis, pages with no text, quotes from OCR, and additions with no words. The attorney deletes these lines before the filing.
+- **A chosen passage is extended to full words.** A selection can start inside a word.
+- **`check_basis` uses only the file that the attorney marked,** and the passages that the attorney chose. It never picks a file. It has no OCR, so it reports pages with no text.
+- **"Ask the agent"** puts the row and its result in the message. The attorney reads it and sends it.
+
 ## Scope
 
 Three pull requests:

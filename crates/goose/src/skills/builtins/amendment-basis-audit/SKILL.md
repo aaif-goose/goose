@@ -39,11 +39,16 @@ Always load the statutory trap checklist before auditing deltas:
 
 Load `amendment-basis-audit/references/added-matter-checklist.md`, then test every atomic delta (`D1..Dn`) sequentially:
 
-1. **Locate verbatim support**:
+1. **Run the word-for-word check first (when it applies)**:
+   - If the amended claims are a `.docx` with tracked changes in the matter folder, call `check_basis` on it before any manual search. It uses only the file that the attorney marked as filed, and returns each tracked addition and deletion with exact places and ready `patbeam://open?...` links.
+   - `same-words` means **identical wording only**. It is never a `SUPPORTED` verdict on its own: run Traps 2–7 on the surrounding passage, and treat every part in `also_in_sentence` as a possible omitted partner feature (Trap 2).
+   - `different-context` and `not-found` mean "no exact wording", not "no basis": search for implicit support, other wording and drawings yourself. `chosen_by_attorney` is the attorney's own basis: test it, never silently replace it.
+   - Report `pages_without_text` as unread coverage. If no file is marked as filed or the file changed, tell the attorney what to do; never pick the baseline for them. Without tracked changes, continue with the manual search.
+2. **Locate verbatim support**:
    - Search the as-filed claims, description, and drawings for exact phrasing and technical context.
    - For local matter PDFs, verify every quoted passage via `find_passage` and emit its clickable `patbeam://open?...` link. Never paraphrase as if verbatim.
    - Distinguish **literal support** from **implicit/synonym support** — flag any terminology shift (`connected` → `coupled`, omitted adjective, singular ↔ plural, `comprising` → `consisting of`) with `[review]`.
-2. **Run the 7 Added-Matter Traps** (strict jurisdiction discipline — never apply looser US written-description latitude to an EP audit!):
+3. **Run the 7 Added-Matter Traps** (strict jurisdiction discipline — never apply looser US written-description latitude to an EP audit!):
    - **Trap 1 — Literal / Implicit Disclosure Gap**: Is the exact subject-matter directly and unambiguously derivable (EPO gold standard) / clearly possessed by the inventor (US §112(a))?
    - **Trap 2 — Intermediate Generalization**: Was the added feature lifted from a specific embodiment/example without structurally or functionally linked partner features (EPO Guidelines H-V, 3.2.1)? Inspect the full surrounding paragraph(s) and figure, not just the matching sentence!
    - **Trap 3 — Unallowable Combination / Two-List Selection**: Does the amendment combine features from distinct embodiments or select from two or more independent lists without an explicit pointer?
@@ -51,7 +56,7 @@ Load `amendment-basis-audit/references/added-matter-checklist.md`, then test eve
    - **Trap 5 — Ranges & Endpoints**: Are newly bounded ranges built only from disclosed range endpoints, or cherry-picked from isolated example values?
    - **Trap 6 — Disclaimers**: Undisclosed disclaimer (G 1/03 & G 1/16 strict triggers only) vs. disclosed disclaimer (G 2/10 remaining subject-matter test) vs. US negative-limitation basis.
    - **Trap 7 — Drawing-Only Features**: If basis relies solely on figures, is the feature unmistakably derivable without reading unstated proportions or schematic artifacts?
-3. **Assign a clear verdict per delta**:
+4. **Assign a clear verdict per delta**:
    - `SUPPORTED` — Verbatim or unambiguously supported with no structural coupling omitted.
    - `BORDERLINE [review]` — Plausible basis, but terminology shift, weak pointer, or potential coupling requires attorney judgment.
    - `HIGH RISK — ADDED MATTER` — Missing basis, clear intermediate generalization, unlinked embodiment merge, or Art. 123(3) broadening.
@@ -77,6 +82,7 @@ Load `amendment-basis-audit/references/added-matter-checklist.md`, then test eve
 - [ ] Every single proposed word addition, deletion, dependency change, and range change has its own atomic delta row.
 - [ ] Surrounding paragraphs of every spec-sourced feature were inspected for linked embodiment features (intermediate generalization check).
 - [ ] Every local PDF citation was verified with `find_passage` and carries a clickable `patbeam://open?...` link.
+- [ ] No `check_basis` result was reported as a legal verdict; every `same-words` row was tested for omitted partner features.
 - [ ] Borderline terminology shifts and omissions are over-flagged with `[review]` rather than silently cleared.
 - [ ] Post-grant Art. 123(3) check was run whenever granted claims are being amended.
 

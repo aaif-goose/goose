@@ -17,6 +17,7 @@ import {
 import { DEFAULT_JOB_TITLE, MatterStore, isMatterFolder, readMatterFile } from './matterStore';
 import { AnnotationStore, computeMatterFileSha256 } from './annotationStore';
 import { BasisStore } from './basisStore';
+import { writeBasisTable } from './basisTable';
 import { PersonStore } from './personStore';
 import {
   authorizeMatterFolder,
@@ -814,6 +815,16 @@ export function registerMatterIpcHandlers(): void {
     'basis:remove-choice',
     (event, document: unknown, key: unknown): Promise<MatterBasis> =>
       new BasisStore(requireOpenReview(event).folderPath).removeChoice(document, key)
+  );
+
+  ipcMain.handle(
+    'basis:write-table',
+    async (event, claimsPath: unknown, docx: unknown): Promise<string> => {
+      const watcher = requireOpenReview(event);
+      const tablePath = await writeBasisTable(watcher.folderPath, claimsPath, docx);
+      await pushImportRefresh(event, watcher, false);
+      return tablePath;
+    }
   );
 
   ipcMain.handle(

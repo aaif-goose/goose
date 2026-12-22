@@ -1,3 +1,4 @@
+export { askAgentAboutBasis } from './askAgent';
 export { BasisContext, type BasisChoosing, type BasisContextValue } from './basisContext';
 export { BasisList, firstPlaceOf } from './BasisList';
 export { type BasisMark, type BasisMarks, cutRun, marksOf } from './basisMarks';
