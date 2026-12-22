@@ -401,6 +401,16 @@ async fn code_in_a_directory_or_behind_a_link_is_protected(root: &Path) {
     }
     let write = write_tool(&project, "main.py").await;
     assert_eq!(write.is_error, Some(false), "{write:?}");
+    // A script imports the modules next to it.
+    let script = root.join("script/adapter.py");
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    std::fs::write(&script, "").unwrap();
+    set(
+        "GOOSE_SANDBOX_COMMAND",
+        &["/usr/bin/env", script.to_str().unwrap()],
+    );
+    let write = write_tool(&project, "../script/helper.py").await;
+    assert_eq!(write.is_error, Some(true), "{write:?}");
     match previous {
         Some(value) => std::env::set_var("GOOSE_SANDBOX_COMMAND", value),
         None => std::env::remove_var("GOOSE_SANDBOX_COMMAND"),
