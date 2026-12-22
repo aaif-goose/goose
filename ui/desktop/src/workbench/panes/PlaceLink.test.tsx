@@ -30,7 +30,7 @@ import {
   resolvePlaceLinks,
 } from './placeLinkResolver';
 import { rawTextOfPdfItems, textOfRedline } from './placeLinkText';
-import { showQuoteInPaneTab, usePlaceLinkDocuments } from './usePlaceLinkDocuments';
+import { showQuoteInPaneTab, usePlaceLinkDocuments, visibleParagraphsOf } from './usePlaceLinkDocuments';
 
 // ───── The documents of the tests ─────
 
@@ -356,6 +356,149 @@ describe('a sentence that names a claim goes to the claim, and back', () => {
   });
 });
 
+describe('a claim number, selected alone, goes to that claim', () => {
+  it.each(['claim 1', 'Claim 1', 'of claim 1'])('goes from "%s" to claim 1', (selected) => {
+    // Calibration: claim 2 also holds "claim 1". A resolver that takes a claim with this text
+    // as the place in front goes to claim 3, which names claim 2.
+    expect(
+      resolvePlaceLink(sheet('Claims.docx', CLAIMS, selected), sheet('Filed.docx', CLAIMS))
+    ).toMatchObject({ kind: 'claim', label: 'claim 1' });
+  });
+
+  it('reads German and French', () => {
+    const german = '1. Greifer mit zwei Fingern.\n2. Greifer nach Anspruch 1, wobei er weich ist.';
+    const french = '1. Pince à deux doigts.\n2. Pince selon la revendication 1, qui est souple.';
+    for (const [claims, selected] of [
+      [german, 'Anspruch 1'],
+      [french, 'revendication 1'],
+      [french, 'la revendication 1'],
+    ]) {
+      expect(
+        resolvePlaceLink(sheet('Claims.docx', claims, selected), sheet('Filed.docx', claims))
+      ).toMatchObject({ kind: 'claim', label: 'claim 1' });
+    }
+  });
+});
+
+describe('the same words in the two documents', () => {
+  const FILED = [
+    'Abstract\nA gripper (10) with two fingers (12).',
+    '[0001] A gripper is known.\n[0002] The pad 14 is made from an elas-\ntomer with small ribs, and it is soft.',
+    'Claims\n1. A gripper (10) comprising two fingers (12).\n2. The gripper of claim 1, wherein the pad (14) has small ribs.',
+  ];
+  const filed = pdf('Filed.pdf', FILED);
+  const amended = (activeText: string) => sheet('Claims, amended.docx', CLAIMS, activeText);
+
+  it('goes to a feature with no reference sign, over a line end', () => {
+    expect(resolvePlaceLink(amended('small ribs'), filed)).toMatchObject({
+      kind: 'words',
+      page: 2,
+      quote: 'small ribs',
+      label: 'the same words',
+      note: 'The first of 2 places',
+    });
+    expect(
+      resolvePlaceLink(amended('a pad (14) is made from the elastomer with small ribs'), filed)
+    ).toMatchObject({ kind: 'words', page: 2 });
+  });
+
+  it('prefers the words of a sentence to the first reference sign in it', () => {
+    // Calibration: the numeral alone goes to page 1.
+    expect(resolvePlaceLink(amended('fingers (12)'), filed)).toMatchObject({
+      kind: 'numeral',
+      page: 1,
+    });
+    expect(
+      resolvePlaceLink(amended('A gripper (10) comprising two fingers (12)'), filed)
+    ).toMatchObject({ kind: 'words', page: 3 });
+  });
+
+  it('names the part that is the same when the full text is not there', () => {
+    const link = resolvePlaceLink(
+      amended('wherein a steel pad is made from an elastomer with small ribs at each end'),
+      filed
+    );
+    expect(link).toMatchObject({
+      kind: 'words',
+      page: 2,
+      label: 'the same words “pad is made from an elastomer with small ribs”',
+    });
+  });
+
+  it('gives no link for different words, or for a prior art document', () => {
+    expect(resolvePlaceLink(amended('large ribs'), filed)).toBeNull();
+    expect(resolvePlaceLink(amended('rib'), filed)).toBeNull();
+    expect(resolvePlaceLink(amended('small ribs'), pdf(D1_PATH, FILED))).toBeNull();
+  });
+
+  it('works from the PDF to the Word file', () => {
+    const link = resolvePlaceLink(
+      pdf('Filed.pdf', FILED, { page: 3, activeText: 'pad (14) is an elastomer' }),
+      sheet('Claims.docx', CLAIMS)
+    );
+    expect(link).toMatchObject({ kind: 'words', quote: 'pad (14) is an elastomer' });
+    expect(link?.page).toBeUndefined();
+  });
+
+  it('takes the paragraph on the screen when nothing is selected', () => {
+    const word = (visibleParagraphs?: string[]) => ({
+      ...sheet('Claims.docx', CLAIMS),
+      ...(visibleParagraphs ? { visibleParagraphs } : {}),
+    });
+    const second = '2. The gripper of claim 1, wherein the pad (14) has small ribs.';
+    expect(resolvePlaceLink(word([second]), filed)).toMatchObject({ kind: 'words', page: 3 });
+    // Calibration: the full document gives the first numeral, on page 1.
+    expect(resolvePlaceLink(word(), filed)).toMatchObject({ kind: 'numeral', page: 1 });
+    // A paragraph with no link: the next ones on the screen are in front too, as on a PDF page.
+    expect(resolvePlaceLink(word(['Heading', second]), filed)).not.toBeNull();
+    expect(resolvePlaceLink(word(['Heading']), filed)).toBeNull();
+    // The selection comes first.
+    expect(
+      resolvePlaceLink({ ...word([second]), activeText: 'fingers (12)' }, filed)
+    ).toMatchObject({ kind: 'numeral' });
+  });
+});
+
+describe('the paragraphs on the screen', () => {
+  const tab = (tops: readonly number[]) => {
+    const { container } = render(
+      <div data-pane-tab="t1">
+        <div role="region">
+          <p>1. First claim.</p>
+          <p>
+            <del>2</del>
+            <ins>3</ins>. Second <del>old</del> claim.
+            <span className="select-none">
+              Mara <button>Accept</button>
+            </span>
+          </p>
+          <p>4. Third claim.</p>
+        </div>
+      </div>
+    );
+    const rect = (top: number, height: number) =>
+      ({ top, height, bottom: top + height }) as ReturnType<Element['getBoundingClientRect']>;
+    container.querySelector<HTMLElement>('[role="region"]')!.getBoundingClientRect = () =>
+      rect(100, 400);
+    container.querySelectorAll('p').forEach((block, index) => {
+      block.getBoundingClientRect = () => rect(tops[index], 300);
+    });
+    return visibleParagraphsOf('t1').map(normalizeQuoteText);
+  };
+
+  it('starts with the first paragraph that starts in the upper half, without deleted words', () => {
+    expect(tab([-150, 150, 450])).toEqual(['3. Second claim.', '4. Third claim.']);
+  });
+
+  it('takes the paragraph that fills the screen when the next one starts lower', () => {
+    expect(tab([50, 350, 650])).toEqual(['1. First claim.', '3. Second claim.']);
+  });
+
+  it('is empty for a tab that shows no text', () => {
+    expect(visibleParagraphsOf('none')).toEqual([]);
+  });
+});
+
 describe('the text of a Word file', () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const fixture = path.resolve(here, '../../../../../packages/patbeam-craft/fixtures/claims.docx');
@@ -540,6 +683,20 @@ describe('the two arrows on the divider', () => {
 });
 
 describe('the place of a quote in a sheet', () => {
+  it('finds a quote in a paragraph with deleted words', () => {
+    const scrolled = vi.fn();
+    render(
+      <div data-pane-tab="t9">
+        <p>
+          <del>2</del>3. The <del>old </del>gripper of claim 1.
+        </p>
+      </div>
+    );
+    document.querySelector<HTMLElement>('[data-pane-tab="t9"] p')!.scrollIntoView = scrolled;
+    expect(showQuoteInPaneTab('t9', 'The gripper of claim 1')).toBe(true);
+    expect(scrolled).toHaveBeenCalledTimes(1);
+  });
+
   it('brings the paragraph with the quote into view, and does not move for another quote', () => {
     // jsdom has no layout, so it has no `scrollIntoView`.
     const scrolled: Element[] = [];

@@ -2,6 +2,10 @@ import {
   type PaneTabKind,
   type PatentCitation,
   type ReferenceNumeralOccurrence,
+  type SameWords,
+  type WordFinder,
+  countWords,
+  createWordFinder,
   extractReferenceNumerals,
   parseClaims,
   parsePatentCitations,
@@ -20,7 +24,8 @@ import { readPageText } from '../pdf/pdfUtils';
  * - an annotation whose thread links to the other document (`patbeam://open`),
  * - a citation with a document (`D1, [0042]`) whose place is in the text of that document,
  * - a figure label or a reference numeral that is in the text of the two documents,
- * - a claim that one text names and the other text holds.
+ * - a claim that one text names and the other text holds,
+ * - the same words in the two documents, with the rules of the basis check.
  *
  * Each other case gives `null`. A numeral that is only pixels is not in the text, so it gives
  * `null`. The claims, citations and numerals come from the parsers of `@patbeam/craft`.
@@ -36,6 +41,11 @@ export interface PlaceLinkDocument {
   page?: number;
   /** The text that the person selected in the pane. It is the place in front when it is set. */
   activeText?: string;
+  /**
+   * The paragraphs on the screen, for a document with no pages. The first one is the paragraph
+   * that the person reads: it is the place in front when nothing is selected.
+   */
+  visibleParagraphs?: readonly string[];
   /** The text of a document with no pages (Word, Markdown), one paragraph on each line. */
   fullText?: string;
   /** The pdf.js text of each page, with a line feed at each line end. A scanned page is empty. */
@@ -50,7 +60,7 @@ export interface PlaceLinkAnnotation {
   thread: readonly { body: string }[];
 }
 
-export type PlaceLinkKind = 'annotation' | 'citation' | 'figure' | 'numeral' | 'claim';
+export type PlaceLinkKind = 'annotation' | 'citation' | 'figure' | 'numeral' | 'claim' | 'words';
 
 /** A place in the target document that the texts state. */
 export interface PlaceLinkTarget {
@@ -238,25 +248,28 @@ interface Front {
   document: PlaceLinkDocument;
   /** The page in front, or the full text. Null while the text is not read. */
   pageUnit: Unit | null;
-  /** The selection when there is one, else `pageUnit`. */
+  /** The selection when there is one, else the paragraph on the screen, else `pageUnit`. */
   passage: Unit | null;
   hasSelection: boolean;
+  /** True when `passage` is only a part of `pageUnit`. */
+  isPart: boolean;
 }
 
-function frontOf(document: PlaceLinkDocument): Front {
+function frontOf(document: PlaceLinkDocument, visible?: string): Front {
   const units = unitsOf(document);
   const pageUnit = document.pageTexts
     ? (units.find((unit) => unit.page === (document.page ?? 1)) ?? null)
     : (units[0] ?? null);
   const selection = document.activeText?.trim();
-  const passage = selection ? unitOfSelection(selection) : pageUnit;
-  return { document, pageUnit, passage, hasSelection: Boolean(selection) };
+  const part = selection || visible;
+  const passage = part ? unitOfSelection(part) : pageUnit;
+  return { document, pageUnit, passage, hasSelection: Boolean(selection), isPart: Boolean(part) };
 }
 
 /** True when a place of the source document is the place in front, or a part of it. */
 function isInFront(front: Front, place: Found): boolean {
   const marker = place.unit.flat.slice(place.start, place.end);
-  const selected = front.hasSelection ? (front.passage?.flat ?? '') : '';
+  const selected = front.isPart ? (front.passage?.flat ?? '') : '';
   if (selected && marker) {
     return selected.includes(marker) || (selected.length >= 3 && marker.includes(selected));
   }
@@ -678,6 +691,20 @@ function claimMentionsOf(unit: Unit, known: readonly number[]): readonly ClaimMe
   return mentions;
 }
 
+/** The words that make "claim 1", selected alone, a phrase that the claim parser reads. */
+const CLAIM_LEADS = ['Device according to ', 'Vorrichtung nach ', 'Dispositif selon '];
+
+function claimMentionsIn(from: Front, passage: Unit, known: readonly number[]) {
+  const mentions = claimMentionsOf(passage, known);
+  if (mentions.length > 0 || !from.hasSelection) return mentions;
+  return (
+    firstOf(CLAIM_LEADS, (lead) => {
+      const found = claimMentionsOf(unitOfSelection(lead + passage.flat), known);
+      return found.length > 0 ? found : null;
+    }) ?? mentions
+  );
+}
+
 function claimLink(from: Front, target: PlaceLinkDocument): PlaceLinkTarget | null {
   const { passage, document: source } = from;
   if (!passage || !sameDocumentByName(source, target)) return null;
@@ -687,7 +714,7 @@ function claimLink(from: Front, target: PlaceLinkDocument): PlaceLinkTarget | nu
 
   // A sentence at the place in front that names a claim of the target.
   const targetClaims = claimsOf(targetUnits);
-  const forward = firstOf(claimMentionsOf(passage, numbersOf(targetClaims)), (mention) =>
+  const forward = firstOf(claimMentionsIn(from, passage, numbersOf(targetClaims)), (mention) =>
     firstOf(mention.claims, (number) => {
       const claim = targetClaims.find((item) => item.number === number);
       if (!claim || (source.path === target.path && isInFront(from, claim))) return null;
@@ -712,24 +739,101 @@ function claimLink(from: Front, target: PlaceLinkDocument): PlaceLinkTarget | nu
   );
 }
 
+// ───── The same words ─────
+
+/** A text with this many words says more than the reference numerals in it. */
+const MIN_WORDS_OF_PASSAGE = 4;
+/** A shorter part of a passage can be in each text by chance: "at least one of the". */
+const MIN_WORDS_OF_PART = 6;
+const SHOWN_WORDS_CHARS = 60;
+
+const finderOfPages = lazy((pages: ReadonlyMap<number, string>) =>
+  createWordFinder({
+    kind: 'pdf',
+    pages: [...pages].map(([page, text]) => ({ sheet: page, text })),
+  })
+);
+const finderOfText = recent(4, (text) =>
+  createWordFinder({ kind: 'docx', paragraphs: text.split('\n') })
+);
+
+function finderOf(document: PlaceLinkDocument): WordFinder | null {
+  if (document.pageTexts) return finderOfPages(document.pageTexts);
+  return document.fullText !== undefined ? finderOfText(document.fullText) : null;
+}
+
+function shorten(text: string): string {
+  if (text.length <= SHOWN_WORDS_CHARS) return text;
+  return `${text.slice(0, text.lastIndexOf(' ', SHOWN_WORDS_CHARS))}…`;
+}
+
+function wordsLink(from: Front, target: PlaceLinkDocument, size: 'long' | 'short') {
+  const { passage, document: source } = from;
+  // A page in front holds many sentences. Only a selection or a paragraph is one place.
+  if (!passage || !from.isPart || !sameDocumentByName(source, target)) return null;
+  if (source.path === target.path && !target.pageTexts) return null;
+  const isLong = countWords(passage.raw) >= MIN_WORDS_OF_PASSAGE;
+  if (isLong !== (size === 'long')) return null;
+  const finder = finderOf(target);
+  if (!finder) return null;
+
+  const link = (found: SameWords | undefined, isPart: boolean): PlaceLinkTarget | null => {
+    const places = (found?.places ?? []).filter(
+      ({ parts }) => source.path !== target.path || parts[0].sheet !== (source.page ?? 1)
+    );
+    if (!found || places.length === 0) return null;
+    const { sheet, quote, prefix, suffix } = places[0].parts[0];
+    return {
+      kind: 'words',
+      path: target.path,
+      ...(sheet === undefined ? {} : { page: sheet }),
+      quote,
+      ...(prefix ? { prefix } : {}),
+      ...(suffix ? { suffix } : {}),
+      label: isPart ? `the same words “${shorten(found.words)}”` : 'the same words',
+      ...(places.length > 1 ? { note: `The first of ${places.length} places` } : {}),
+    };
+  };
+  const all = link(finder.find(passage.raw), false);
+  if (all || !isLong) return all;
+  return link(finder.findLongest(passage.raw, MIN_WORDS_OF_PART), true);
+}
+
 // ───── The resolver ─────
 
 /**
  * The place of `target` that matches the place in front of `source`, or null. The order: an
- * annotation, a citation with a document, a figure, a reference numeral, a claim.
+ * annotation, a citation with a document, a figure, the same words of a sentence, a reference
+ * numeral, a claim, the same words of a short selection.
  */
 export function resolvePlaceLink(
   source: PlaceLinkDocument,
   target: PlaceLinkDocument,
   annotations: readonly PlaceLinkAnnotation[] = []
 ): PlaceLinkTarget | null {
-  const from = frontOf(source);
+  const [paragraph] = source.visibleParagraphs ?? [];
+  if (paragraph && !source.activeText?.trim()) {
+    return (
+      linkFrom(frontOf(source, paragraph), target, annotations) ??
+      linkFrom(frontOf(source, source.visibleParagraphs?.join('\n')), target, annotations)
+    );
+  }
+  return linkFrom(frontOf(source), target, annotations);
+}
+
+function linkFrom(
+  from: Front,
+  target: PlaceLinkDocument,
+  annotations: readonly PlaceLinkAnnotation[]
+): PlaceLinkTarget | null {
   return (
     annotationLink(from, target, annotations) ??
     citationLink(from, target) ??
     figureLink(from, target) ??
+    wordsLink(from, target, 'long') ??
     numeralLink(from, target) ??
-    claimLink(from, target)
+    claimLink(from, target) ??
+    wordsLink(from, target, 'short')
   );
 }
 
