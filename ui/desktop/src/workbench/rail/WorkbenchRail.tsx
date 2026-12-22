@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Blocks,
   BookOpen,
+  Clock,
   FolderOpen,
   Globe,
   KeyRound,
@@ -20,14 +21,21 @@ import { cn } from '../../utils';
 
 /**
  * The control views that open beside the rail, inside the workbench frame.
- * Each one is a real Goose view (`ExtensionsView`, `SkillsView`, `RecipesView`, `SettingsView`).
+ * Each one is a real Goose view (`ExtensionsView`, `SkillsView`, `RecipesView`, `SchedulesView`,
+ * `SettingsView`).
  */
-export type WorkbenchControlSection = 'extensions' | 'skills' | 'recipes' | 'settings';
+export type WorkbenchControlSection =
+  | 'extensions'
+  | 'skills'
+  | 'recipes'
+  | 'schedules'
+  | 'settings';
 
 export const WORKBENCH_CONTROL_TITLES: Record<WorkbenchControlSection, string> = {
   extensions: 'MCP & Extensions',
   skills: 'Skills',
   recipes: 'Playbooks & Recipes',
+  schedules: 'Scheduler',
   settings: 'Settings',
 };
 
@@ -36,6 +44,7 @@ export const WORKBENCH_CONTROL_PATHS: Record<WorkbenchControlSection, string> = 
   extensions: '/extensions',
   skills: '/skills',
   recipes: '/recipes',
+  schedules: '/schedules',
   settings: '/settings',
 };
 
@@ -52,6 +61,7 @@ const CONTROL_ITEMS: Array<{ section: Exclude<WorkbenchControlSection, 'settings
     { section: 'extensions', icon: Blocks },
     { section: 'skills', icon: BookOpen },
     { section: 'recipes', icon: ScrollText },
+    { section: 'schedules', icon: Clock },
   ];
 
 const railButtonClass = 'relative flex h-7 w-7 items-center justify-center rounded-full transition-colors';
@@ -69,7 +79,7 @@ interface WorkbenchRailProps {
   onChooseFolder: () => void;
   onOpenFolderPath: (folderPath: string) => void;
   onOpenSettings: (section?: string) => void;
-  /** The control view in front (MCP, Skills, Playbooks or Settings), or `null` on the workbench. */
+  /** The control view in front (MCP, Skills, Playbooks, Scheduler or Settings), or `null` on the workbench. */
   activeControl?: WorkbenchControlSection | null;
   /** Opens a control view beside the rail. The workbench stays mounted behind it. */
   onOpenControl: (section: WorkbenchControlSection) => void;
@@ -77,7 +87,7 @@ interface WorkbenchRailProps {
 
 /**
  * Compact 44px left rail matching the calm v3 craft workbench proportions.
- * Top: Agent, Matters switcher, Web / PatLeap. Middle: MCP & Extensions, Skills, Playbooks.
+ * Top: Agent, Matters switcher, Web / PatLeap. Middle: MCP & Extensions, Skills, Playbooks, Scheduler.
  * Bottom: Theme, Patent Data Keys, Settings. No developer routes.
  */
 export const WorkbenchRail: React.FC<WorkbenchRailProps> = ({

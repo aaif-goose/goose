@@ -136,8 +136,8 @@ export interface WorkbenchShellProps {
   setActiveSessions?: (sessions: ActiveWorkbenchSession[]) => void;
   liveVoice: LiveVoiceController;
   /**
-   * The control view in front of the workbench (MCP & Extensions, Skills, Playbooks or Settings),
-   * or `null`. The workbench stays mounted behind it: open tabs, scroll places and streaming chats
+   * The control view in front of the workbench (MCP & Extensions, Skills, Playbooks,
+   * Scheduler or Settings), or `null`. The workbench stays mounted behind it: open tabs, scroll places and streaming chats
    * do not reload when the attorney comes back.
    */
   controlSection?: WorkbenchControlSection | null;
@@ -351,9 +351,10 @@ const PdfTabAnnotationBridge = memo(function PdfTabAnnotationBridge({
  *
  * Frame:
  * - 44px top bar (`Matter › Job`, layout segmented toggle `Agent / Both / Documents`)
- * - 44px left rail (Agent, Matters, Web, MCP & Extensions, Skills, Playbooks, Theme, Keys, Settings)
+ * - 44px left rail (Agent, Matters, Web, MCP & Extensions, Skills, Playbooks, Scheduler, Theme, Keys,
+ *   Settings)
  * - Main workspace: Agent panel (home or side panel) + Document panes area
- * - Control views (MCP, Skills, Playbooks, Settings) open on top of the workspace, beside the
+ * - Control views (MCP, Skills, Playbooks, Scheduler, Settings) open on top of the workspace, beside the
  *   same rail. The workspace stays mounted (hidden), so nothing reloads on the way back.
  */
 export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
@@ -2663,7 +2664,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               aria-label={controlSection ? WORKBENCH_CONTROL_TITLES[controlSection] : undefined}
               data-testid="workbench-control-view"
               data-section={controlSection ?? undefined}
-              className="absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col overflow-hidden bg-background-primary [&>.h-dvh]:h-full [&>.h-dvh>div]:pt-0"
+              className="absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col overflow-hidden bg-background-primary [&>.h-dvh]:h-full [&>.h-dvh>div]:pt-0 [&>.h-screen]:h-full"
             >
               <WorkbenchControlProvider value={workbenchControlValue}>
                 {controlContent}

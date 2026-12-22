@@ -47,7 +47,7 @@ Fork changes stay isolated to a minimal surface:
 - `crates/goose/src/skills/builtins/patent_search_method.md`
 - `crates/goose-cli/Cargo.toml` + `crates/goose-cli/src/bin/patbeam.rs`
 - `ui/desktop/` packaging metadata & primary UI strings
-- `ui/desktop/src/App.tsx` (routes `/` and `/pair` to PatBeam's `WorkbenchShell`; `/extensions`, `/skills`, `/recipes` and `/settings` show Goose's real views inside the same workbench frame, beside its rail, while the workbench stays mounted behind them)
+- `ui/desktop/src/App.tsx` (routes `/` and `/pair` to PatBeam's `WorkbenchShell`; `/extensions`, `/skills`, `/recipes`, `/schedules` and `/settings` show Goose's real views inside the same workbench frame, beside its rail, while the workbench stays mounted behind them)
 - `ui/desktop/src/components/ChatInput.tsx` (optional `hideDirectoryAndBranch` prop, default `false`; optional `appendAttachment` / `onAppendAttachmentConsumed` props for annotation quote & figure-crop injection)
 - `ui/desktop/src/components/McpApps/McpAppRenderer.tsx` (`handleOpenLink` classifies links via `classifyAppLink`, dispatching bubbling `PATBEAM_VIEW_OPEN_LINK_EVENT` for `patbeam://open?...` and blocking unsafe schemes while preserving `openExternal` for `http(s)://`)
 - `ui/desktop/src/components/GooseMessage.tsx`, `ui/desktop/src/components/MessageList.tsx`, & `ui/desktop/src/components/ToolCallWithResponse.tsx` (optional `onOpenSourceChip` prop for clickable `patbeam://open?...` source chips and optional `onOpenView` prop for "Open in tab" on inline MCP App / Goose App cards)
@@ -60,7 +60,7 @@ Fork changes stay isolated to a minimal surface:
 - `ui/desktop/src/utils/feedbackLinks.ts`, `Diagnostics.tsx` & `AppSettingsSection.tsx` (bug and feature links open the PatBeam repository, with a warning that the page is public; the app no longer advises to attach the diagnostics report, because it holds the full chat)
 - `crates/goose/Cargo.toml` & `crates/goose-cli/Cargo.toml` (the `telemetry` feature is not in the defaults, so usage data cannot go to the Goose project), with `TELEMETRY_UI_ENABLED = false` in `ui/desktop/src/updates.ts` and no usage-data question in `OnboardingSuccess.tsx`
 - `ui/desktop/src/components/onboarding/OnboardingGuard.tsx` & `AiProviderContext.tsx` (a third choice on the first page opens the workbench without an AI provider; the Agent panel then shows "Connect a provider" in place of the chat box)
-- `ui/desktop/src/components/recipes/RecipesView.tsx`, `ui/desktop/src/components/schedule/SchedulesView.tsx` & `ScheduleDetailView.tsx` (`<ConnectProviderNotice />` and no run buttons when there is no AI provider)
+- `ui/desktop/src/components/recipes/RecipesView.tsx`, `ui/desktop/src/components/schedule/SchedulesView.tsx` & `ScheduleDetailView.tsx` (`<ConnectProviderNotice />` and no run buttons when there is no AI provider; a run of a schedule opens in the Agent panel of the open job)
 - `.agents/skills/`, `docs/adr/`, `PATBEAM.md`
 
 ```bash

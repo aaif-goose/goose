@@ -91,8 +91,8 @@ const RootLayout = ({
   liveVoice: LiveVoiceController;
 }) => {
   const location = useLocation();
-  // MCP & Extensions, Skills, Playbooks (recipes) and Settings open inside the workbench frame,
-  // beside its rail. The workbench stays mounted behind them, so open documents and chats survive.
+  // MCP & Extensions, Skills, Playbooks (recipes), Scheduler and Settings open inside the
+  // workbench frame, beside its rail. The workbench stays mounted behind them, so open documents and chats survive.
   const controlSection = workbenchControlSectionForPath(location.pathname);
   const isWorkbenchRoute =
     location.pathname === '/' || location.pathname === '/pair' || controlSection !== null;

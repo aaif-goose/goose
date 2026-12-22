@@ -96,7 +96,7 @@ All paths are relative to the repository root and were read on 2026-12-19.
 |---|---|
 | `components/GitBranchIndicator.tsx` (rendered in `ChatInput.tsx`, line 1689) and the working-folder picker beside it | The **Matter › Job** selector in the top bar. A prop on `ChatInput` turns the branch and folder row off, which is one small upstream edit. The IPC `get-git-branch-info`, `list-git-branches`, `switch-git-branch`, `list-git-worktree-dirs` stay in `main.ts`, unused |
 | `components/context_xray/`, `SessionIndicators.tsx`, `MessageUsageStats.tsx`, the raw tool-call JSON of `ToolCallArguments.tsx` | Under Settings › Advanced, off by default |
-| The routes `launcher`, `schedules`, `skills`, `permission` and the Hub (`Hub.tsx`) | Reached from Settings or ⌘ K, not from the left bar (as ADR 0001 already said for Skills and the Scheduler) |
+| The routes `launcher`, `permission` and the Hub (`Hub.tsx`) | Reached from Settings or ⌘ K, not from the left bar. Changed on 2026-12-22: Skills and the Scheduler have a button in the left bar and open inside the workbench |
 
 ## The local storage model
 
