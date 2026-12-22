@@ -177,6 +177,12 @@ impl ScheduleTool {
             .unwrap_or("background");
 
         let (content, canonical_recipe_path) = read_schedule_recipe(Path::new(recipe_path))?;
+        if let Some(refusal) = canonical_recipe_path.parent().and_then(|dir| {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            crate::sandbox::recipe_refusal(dir, &cwd)
+        }) {
+            return Err(recipe_file_error(&refusal));
+        }
         let recipe_dir = canonical_recipe_path
             .parent()
             .map(|path| path.to_string_lossy().into_owned());

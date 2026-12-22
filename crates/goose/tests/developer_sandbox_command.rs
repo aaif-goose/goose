@@ -46,6 +46,7 @@ async fn sandbox_command_contract() {
     file_tools_refuse_through_the_tool(&work).await;
     file_tools_with_a_sandbox(&root.join("sandboxed")).await;
     subrecipes_with_a_sandbox(&root).await;
+    a_delegate_keeps_its_parents_recipes(&root).await;
     failed_probe_refuses_until_fixed(&work).await;
     unusable_settings_refuse(&work).await;
     status_command_decides(&work, &held).await;
@@ -235,6 +236,34 @@ async fn subrecipes_with_a_sandbox(root: &Path) {
     );
     let protected = delegate_to_subrecipe(root, &root.join("project/.goose/recipes")).await;
     assert_ne!(protected.is_error, Some(true), "{protected:?}");
+}
+
+/// A delegate can work in a subdirectory, and goose reloads its parent's recipes afterwards.
+async fn a_delegate_keeps_its_parents_recipes(root: &Path) {
+    let project = root.join("parent-project");
+    let recipe = project.join(".goose/recipes/task.yaml");
+    std::fs::create_dir_all(recipe.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(&recipe, "title: Task\ndescription: d\nprompt: Run\n").unwrap();
+    let client = SummonClient::new(PlatformExtensionContext {
+        providers: Default::default(),
+        session_manager: Arc::new(SessionManager::new(root.join("sessions"))),
+        scheduler: None,
+    })
+    .unwrap();
+    let ctx = ToolCallContext::new("parent".to_owned(), Some(project.clone()), None);
+    let listed = client
+        .call_tool(&ctx, "load", None, CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(format!("{listed:?}").contains("task"), "{listed:?}");
+
+    for path in [&recipe, &project.join(".claude/agents/reviewer.md")] {
+        let write = write_tool(&project.join("src"), path.to_str().unwrap()).await;
+        assert_eq!(write.is_error, Some(true), "{write:?}");
+    }
+    let write = write_tool(&project.join("src"), "main.rs").await;
+    assert_eq!(write.is_error, Some(false), "{write:?}");
 }
 
 async fn write_tool(dir: &Path, path: &str) -> CallToolResult {
@@ -476,9 +505,17 @@ async fn status_command_decides(work: &Path, held: &str) {
     set("GOOSE_SANDBOX_STATUS_COMMAND", &[&costly]);
     let confinement = shell_confinement(Some(work)).await;
     assert!(confinement.active, "{confinement:?}");
-    assert_eq!(
-        confinement.notes,
-        vec![format!("{hooks}: no new entries in its parent")]
+    // The workspaces of the earlier cases are still protected, so each one's hooks are named too.
+    let cost = "/.git/hooks: no new entries in its parent";
+    assert!(
+        confinement
+            .notes
+            .contains(&format!("{hooks}: no new entries in its parent")),
+        "{confinement:?}"
+    );
+    assert!(
+        confinement.notes.iter().all(|note| note.ends_with(cost)),
+        "{confinement:?}"
     );
     assert!(confinement
         .summary()

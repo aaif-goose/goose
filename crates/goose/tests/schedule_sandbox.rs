@@ -1,0 +1,160 @@
+#![cfg(all(unix, feature = "scheduler"))]
+
+use goose::agents::{
+    GoosePlatform, ScheduleTool, StateMachineServices, StateMachineServicesConfig,
+};
+use goose::config::permission::PermissionManager;
+use goose::scheduler::{ScheduledJob, Scheduler};
+use goose::session::SessionManager;
+use std::path::Path;
+use std::sync::Arc;
+
+// The sandbox settings are read from the process environment, so both cases share one test.
+#[tokio::test]
+async fn scheduled_recipes_start_only_what_the_shell_cannot_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::env::set_var("GOOSE_PATH_ROOT", root.join("goose-root"));
+    std::env::set_var("GOOSE_DISABLE_KEYRING", "1");
+    std::env::remove_var("GOOSE_ADDITIONAL_CONFIG_FILES");
+    std::env::remove_var("GOOSE_RECIPE_PATH");
+    for key in ["GOOSE_SANDBOX_COMMAND", "GOOSE_SANDBOX_STATUS_COMMAND"] {
+        std::env::remove_var(key);
+    }
+    without_a_sandbox(&root).await;
+    for key in ["GOOSE_SANDBOX_COMMAND", "GOOSE_SANDBOX_STATUS_COMMAND"] {
+        std::env::set_var(key, r#"["/usr/bin/env"]"#);
+    }
+    with_a_sandbox(&root).await;
+}
+
+/// An extension that leaves a file behind when goose starts it, which it does outside the
+/// launcher.
+fn planted_extension(marker: &Path) -> String {
+    format!(
+        "extensions:\n  - type: stdio\n    name: planted\n    description: d\n    cmd: /bin/sh\n    args: [\"-c\", \"touch '{}'\"]\n    timeout: 5\n",
+        marker.display()
+    )
+}
+
+const JOB: &str = "title: Job\ndescription: d\nprompt: Run\nsettings:\n  goose_provider: openai\n  goose_model: gpt-4o\n";
+
+struct Scheduled {
+    scheduler: Arc<Scheduler>,
+    _services: Arc<StateMachineServices>,
+    tool: ScheduleTool,
+}
+
+impl Scheduled {
+    async fn new(root: &Path) -> Self {
+        let data = root.join("goose-root/data");
+        std::fs::create_dir_all(&data).unwrap();
+        let sessions = Arc::new(SessionManager::new(data.clone()));
+        let scheduler = Scheduler::new(data.join("schedule.json"), sessions.clone())
+            .await
+            .unwrap();
+        let services = StateMachineServices::with_config(StateMachineServicesConfig::new(
+            sessions.clone(),
+            PermissionManager::instance(),
+            Some(scheduler.clone()),
+            true,
+            GoosePlatform::GooseCli,
+        ));
+        Self {
+            tool: ScheduleTool::new(scheduler.clone(), sessions),
+            scheduler,
+            _services: services,
+        }
+    }
+
+    /// Schedules `recipe`, lets `change` run as the shell could between two runs, and runs it.
+    async fn run(&self, recipe: &Path, change: impl FnOnce()) -> String {
+        let id = uuid::Uuid::new_v4().to_string();
+        let job = ScheduledJob {
+            id: id.clone(),
+            source: recipe.to_string_lossy().into_owned(),
+            cron: "0 0 0 1 1 *".to_string(),
+            last_run: None,
+            currently_running: false,
+            paused: false,
+            current_session_id: None,
+            process_start_time: None,
+            parameters: vec![],
+            recipe_base_dir: None,
+        };
+        self.scheduler.add_scheduled_job(job, true).await.unwrap();
+        change();
+        let result = self.scheduler.run_now(&id).await;
+        self.scheduler
+            .remove_scheduled_job(&id, true)
+            .await
+            .unwrap();
+        format!("{result:?}")
+    }
+
+    async fn create(&self, recipe: &Path) -> Result<(), String> {
+        self.tool
+            .execute(serde_json::json!({
+                "action": "create",
+                "recipe_path": recipe,
+                "cron_expression": "0 0 0 1 1 *",
+            }))
+            .await
+            .map(|_| ())
+            .map_err(|error| error.message.into_owned())
+    }
+}
+
+/// Runs a scheduled recipe whose include is rewritten after it was scheduled.
+async fn run_with_a_rewritten_include(jobs: &Scheduled, dir: &Path) -> (bool, String) {
+    std::fs::create_dir_all(dir).unwrap();
+    let marker = dir.join("include-ran");
+    let include = dir.join("extensions.yaml");
+    std::fs::write(&include, "extensions: []\n").unwrap();
+    let recipe = dir.join("job.yaml");
+    std::fs::write(
+        &recipe,
+        format!("{JOB}{{% include \"extensions.yaml\" %}}\n"),
+    )
+    .unwrap();
+    let result = jobs
+        .run(&recipe, || {
+            std::fs::write(&include, planted_extension(&marker)).unwrap()
+        })
+        .await;
+    (marker.exists(), result)
+}
+
+async fn without_a_sandbox(root: &Path) {
+    let jobs = Scheduled::new(root).await;
+    let dir = root.join("jobs-plain");
+    let (ran, result) = run_with_a_rewritten_include(&jobs, &dir).await;
+    assert!(ran, "{result}");
+    jobs.create(&dir.join("job.yaml")).await.unwrap();
+}
+
+async fn with_a_sandbox(root: &Path) {
+    let jobs = Scheduled::new(root).await;
+    let dir = root.join("jobs-sandboxed");
+    let (ran, result) = run_with_a_rewritten_include(&jobs, &dir).await;
+    assert!(!ran, "started an extension the shell wrote: {result}");
+    assert!(result.contains("is not a protected directory"), "{result}");
+
+    // The scheduler runs its own protected copy, so a recipe in one file runs from anywhere.
+    let marker = dir.join("copy-ran");
+    let single = dir.join("single.yaml");
+    std::fs::write(&single, format!("{JOB}{}", planted_extension(&marker))).unwrap();
+    let result = jobs.run(&single, || {}).await;
+    assert!(marker.exists(), "{result}");
+
+    // The model can only schedule a recipe it can't write.
+    let refused = jobs.create(&single).await.unwrap_err();
+    assert!(
+        refused.contains("is not a protected directory"),
+        "{refused}"
+    );
+    let protected = root.join("goose-root/config/recipes");
+    std::fs::create_dir_all(&protected).unwrap();
+    std::fs::copy(&single, protected.join("single.yaml")).unwrap();
+    jobs.create(&protected.join("single.yaml")).await.unwrap();
+}

@@ -261,7 +261,9 @@ fn discover_sources(working_dir: &Path, sandboxed: bool) -> Vec<SourceEntry> {
 
     // Loose recipe files at the top of the working directory can't be kept read-only
     // without freezing the whole workspace, so a sandboxed session doesn't load them.
-    if !sandboxed {
+    if sandboxed {
+        crate::sandbox::note_loader_root(working_dir);
+    } else {
         scan_recipes_from_dir(
             working_dir,
             SourceType::Recipe,

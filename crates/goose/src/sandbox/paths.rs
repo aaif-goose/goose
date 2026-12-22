@@ -75,10 +75,17 @@ fn base_paths(cwd: &Path) -> Vec<PathBuf> {
         }
     }
     let loaded = loaded();
-    // Plugin hooks were loaded from the directory goose started in, which a resumed session
-    // can leave different from its own (the CLI changes into the session's directory later).
-    for root in &loaded.roots {
+    // Another session's workspace, such as a delegate's parent, or the directory goose started
+    // in, which a resumed session can leave different from its own (the CLI changes into the
+    // session's directory later). A deleted one has nothing left to load.
+    for root in loaded.roots.iter().filter(|root| root.is_dir()) {
         paths.extend(WORKSPACE_READONLY.iter().map(|rel| root.join(rel)));
+        let SourceDirs {
+            local_recipes,
+            local_agents,
+            ..
+        } = SourceDirs::for_working_dir(root);
+        paths.extend(local_recipes.into_iter().chain(local_agents));
     }
     // A plugin directory can be a link to anywhere.
     paths.extend(loaded.dirs.iter().cloned());
@@ -106,8 +113,9 @@ fn note(list: &mut Vec<PathBuf>, path: &Path) {
     }
 }
 
-/// Records a workspace goose loaded code from at startup (plugin hooks), so its loaders stay
-/// protected for the rest of the process whatever directory a session runs in.
+/// Records a workspace goose loaded code from (plugin hooks at startup, recipes and agents in a
+/// session), so its loaders stay protected for the rest of the process whatever directory a
+/// session runs in.
 pub(crate) fn note_loader_root(root: &Path) {
     note(&mut loaded().roots, root);
 }
