@@ -21,10 +21,11 @@ describe('the basis table', () => {
   });
 
   it('tells the attorney what is open', () => {
-    const { notes } = basisTable(result({ unreadSheets: [12, 13], uncompared: [{ paraId: 'p', changeIds: ['3'], authors: [], text: '(26)' }] as never }));
+    const { notes } = basisTable(result({ unreadSheets: [12, 13], laterClaimsSheet: 7, uncompared: [{ paraId: 'p', changeIds: ['3'], authors: [], text: '(26)' }] as never }));
     expect(notes).toEqual([
       '3 rows have no basis yet.',
       '2 pages have no text and were not checked. In the PDF: 12, 13.',
+      'The PDF also has claims from after the filing. They start on page 7 and are not a basis, so PatBeam did not use them.',
       'Some quotes come from OCR. Compare them with the page.',
       'Not compared, because they have no words: “(26)”.',
     ]);

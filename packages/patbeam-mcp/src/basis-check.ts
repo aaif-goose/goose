@@ -9,6 +9,7 @@ import {
   buildRedlineModel,
   checkBasis,
   describeBasisPlace,
+  laterClaimsNote,
   type BasisCheckRefusal,
   type BasisItem,
   type BasisPlace,
@@ -164,6 +165,7 @@ export async function checkBasisInMatter({ root, file }: { root: string; file: s
           pages_without_text_note: 'These pages were not checked. "not-found" is not reliable until they are read.',
         }
       : {}),
+    ...(result.laterClaimsSheet === undefined ? {} : { later_claims_note: laterClaimsNote(result.laterClaimsSheet) }),
     notice: WORDS_ONLY_NOTICE,
     untrusted_content: UNTRUSTED_CONTENT_NOTICE,
   };

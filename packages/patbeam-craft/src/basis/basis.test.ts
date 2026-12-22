@@ -284,6 +284,55 @@ describe('basis check: the source', () => {
     expect(check('1. A gripper.', APPLICATION)).toEqual({ ok: false, reason: 'no-tracked-changes' });
   });
 
+  describe('claims from after the filing in the same PDF', () => {
+    const CLAIM = '1. A gripper, wherein {+the pad is made of silicone+}.';
+    const filed = 'The motor turns.\n1. A gripper with a pad of the gripper.';
+    const later = '1. A gripper, wherein the pad is made of silicone.';
+
+    it.each([
+      'Amended claims in accordance with Rule 137(2)\nEPC.',
+      'Amended claims in accordance with Rule 86(2) EPC.',
+      'Geänderte Patentansprüche gemäss Regel 137(2) EPÜ.',
+      'Revendications modifiées conformément à la règle 137(2) CBE.',
+      'AMENDED CLAIMS\nreceived by the International Bureau on 3 May 2021 (03.05.2021)',
+    ])('are not a basis: %s', (heading) => {
+      const result = check(CLAIM, pdf(filed, `The arm is long.\n${heading}\n${later}`, later, '', 'The pad 14 is long.'));
+      expect(result).toMatchObject({ ok: true, laterClaimsSheet: 2, unreadSheets: [4] });
+      expect(itemsOf(result)[0]).toMatchObject({ result: 'not-found', missingWords: ['made', 'silicone'] });
+    });
+
+    it('do not hide the same words in the text as filed or in the drawings after them', () => {
+      const heading = `Amended claims in accordance with Rule 137(2) EPC.\n${later}`;
+      const sheets = (source: BasisSourceText) => sameWords(itemsOf(check(CLAIM, source))[0]).places.map((place) => place.parts[0].sheet);
+      expect(sheets(pdf(later, heading))).toEqual([1]);
+      expect(sheets(pdf(filed, heading, later, { text: 'The pad is made of silicone.', fromOcr: true }))).toEqual([4]);
+    });
+
+    it('do not start at the remark on the cover page', () => {
+      const remark = 'Remarks:\nAmended claims in accordance with Rule 137(2)\nEPC.';
+      expect(check(CLAIM, pdf(remark, later, `The end.\n${remark.slice(9)}\n1. A motor.`))).toMatchObject({ laterClaimsSheet: 3, items: [{ result: 'same-words', places: [{ parts: [{ sheet: 2 }] }] }] });
+    });
+
+    it('are left out to the end of a scan', () => {
+      const scan = [filed, `Amended claims in accordance with Rule 137(2) EPC.\n${later}`, later].map((text) => ({ text, fromOcr: true }));
+      expect(results(CLAIM, pdf(...scan))).toEqual(['not-found']);
+    });
+
+    it('cannot be chosen by hand', () => {
+      const text = pdf(filed, `Amended claims in accordance with Rule 137(2) EPC.\n${later}`);
+      const [open] = itemsOf(check(CLAIM, text));
+      if (open.result === 'deletion') throw new Error('no addition');
+      const choice = { key: open.key, sha256: 'a', sheet: 2, quote: 'made of silicone' };
+      expect(itemsOf(checkBasis(buildRedlineModel(docx(CLAIM)), { markedSha256: 'a', sha256: 'a', text }, [choice]))[0].result).toBe('not-found');
+    });
+
+    it('are not assumed from a sentence of the description', () => {
+      const text = 'The motor turns.\nThe amended claims are long. The pad is made of silicone.';
+      expect(check(CLAIM, text)).not.toHaveProperty('laterClaimsSheet');
+      expect(results(CLAIM, text)).toEqual(['same-words']);
+    });
+  });
+
   it('reads a Word file as filed, and refuses one with tracked changes', () => {
     const source = basisSourceFromDocx(docx('Description\n[0001] The motor turns.\n[0002] The pad is made of silicone.'));
     expect(source).toBeDefined();

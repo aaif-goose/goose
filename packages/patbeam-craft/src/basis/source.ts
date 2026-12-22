@@ -81,6 +81,8 @@ export interface SourceIndex {
   tokens: Token[];
   language: BasisLanguage;
   unreadSheets: number[];
+  /** The first page with claims from after the filing, when the file has them. They are not in the index. */
+  laterClaimsSheet?: number;
   hasOcr: boolean;
   find(phrase: readonly Token[], limit?: number): Match[];
   placeOf(match: Match): BasisPlace;
@@ -93,6 +95,12 @@ export interface SourceIndex {
 const PAGE_NUMBER_RE = /^[\s\-–—]*(?:(?:page|seite|p\.|s\.)\s*)?(\d{1,4})(?:\s*(?:\/|of|von|sur)\s*\d{1,4})?[\s\-–—]*$/i;
 const PART_HEADING_RE =
   /^\s*(?:(?:what|that which) is claimed(?: is)?|we claim|i claim|claims?|(?:patent)?ansprüche|(?:patent)?anspruch|revendications?|abstract|zusammenfassung|abrégé)\s*[.:]?\s*$/i;
+/**
+ * An A1 or a WO publication can print claims from after the filing (Rule 137(2) EPC, Article 19
+ * PCT) below the claims as filed. They are not a basis. The heading can go over a line end.
+ */
+const LATER_CLAIMS_RE =
+  /^[ \t]*(?:(?:Amended|AMENDED)\s+(?:claims|CLAIMS)|(?:Geänderte|GEÄNDERTE)\s+(?:(?:Patent)?[Aa]nsprüche|(?:PATENT)?ANSPRÜCHE)|(?:Revendications|REVENDICATIONS)\s+(?:modifiées|MODIFIÉES))\s+(?:[^.]{0,60}?\b(?:[Rr]ule|[Rr]egel|[Rr]ègle)\s+(?:137|86)\b|received\s+by\s+the\s+International\s+Bureau|beim\s+Internationalen\s+Büro\s+eingegangen|reçues\s+par\s+le\s+Bureau\s+international)/mu;
 const PARAGRAPH_AT_LINE_START_RE = /^\s*\[(\d{3,5})\]/;
 
 /** After a number, these words show that the number is complete, and is not "20 to 40" or "20 kg". */
@@ -223,6 +231,29 @@ function certainMarks(candidates: ParagraphCandidate[]): (ParagraphCandidate & {
   return marks;
 }
 
+interface LaterClaims {
+  page: number;
+  offset: number;
+  /** The first page after them. The drawings follow the claims, and they are part of the filing. */
+  endPage: number;
+}
+
+function hasOwnText(page: IndexedPage): boolean {
+  return page.lines.some((line, index) => !page.furniture.has(index) && /\p{L}/u.test(line.text));
+}
+
+function findLaterClaims(pages: IndexedPage[]): LaterClaims | undefined {
+  for (const [page, { text, fromOcr }] of pages.entries()) {
+    const heading = LATER_CLAIMS_RE.exec(text);
+    // The cover page of an A1 has the same sentence as a remark. No claims start there.
+    if (!heading || page === 0) continue;
+    // In a scan each page is from OCR, so nothing shows where the drawings start.
+    const drawings = fromOcr ? -1 : pages.findIndex((other, index) => index > page && (other.fromOcr || !hasOwnText(other)));
+    return { page, offset: heading.index, endPage: drawings === -1 ? pages.length : drawings };
+  }
+  return undefined;
+}
+
 export function indexSource(source: BasisSourceText, language: BasisLanguage): SourceIndex {
   const pages: IndexedPage[] = (
     source.kind === 'pdf'
@@ -241,6 +272,10 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
     findFurniture(pages);
     pages.forEach(findMarginNumbers);
   }
+
+  const laterClaims = source.kind === 'pdf' ? findLaterClaims(pages) : undefined;
+  const isInLaterClaims = (page: number, offset: number) =>
+    laterClaims !== undefined && page < laterClaims.endPage && (page > laterClaims.page || (page === laterClaims.page && offset >= laterClaims.offset));
 
   const candidates: ParagraphCandidate[] = [];
   pages.forEach((page, pageIndex) => {
@@ -265,8 +300,7 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
     const previous = pages[pageIndex - 1];
     const isJoined = source.kind === 'pdf' && previous?.sheet !== undefined && page.sheet === previous.sheet + 1;
     if (previous && !isJoined) push({ kind: 'mark', forms: [BARRIER], start: 0, end: 0 }, pageIndex);
-    const hasText = page.lines.some((line, index) => !page.furniture.has(index) && /\p{L}/u.test(line.text));
-    if (!hasText) {
+    if (!hasOwnText(page)) {
       if (page.sheet !== undefined) unreadSheets.push(page.sheet);
       push({ kind: 'mark', forms: [BARRIER], start: 0, end: 0 }, pageIndex);
       return;
@@ -274,12 +308,17 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
     const signAt = new Map<number, { term: string; sign: string }[]>();
     for (const { end, numeral, term, style } of extractReferenceNumerals(page.text.replace(/\n/g, ' ')).occurrences) {
       const at = style === 'bare' ? end - numeral.length : end;
+      if (isInLaterClaims(pageIndex, at)) continue;
       signAt.set(at, [...(signAt.get(at) ?? []), { term, sign: numeral }]);
     }
     const parenthesized = [...signAt.keys()].filter((at) => page.text[at - 1] === ')').sort((a, b) => a - b);
     let nextParenthesized = 0;
 
     for (const token of tokenize(page.text, language)) {
+      if (isInLaterClaims(pageIndex, token.start)) {
+        push({ kind: 'mark', forms: [BARRIER], start: token.start, end: token.start }, pageIndex);
+        break;
+      }
       while (nextParenthesized < parenthesized.length && parenthesized[nextParenthesized] <= token.start) {
         for (const sign of signAt.get(parenthesized[nextParenthesized]) ?? []) signs.push({ token: tokens.length - 1, ...sign });
         nextParenthesized += 1;
@@ -420,6 +459,7 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
     let wholeWords = '';
     const parts = quoteOf(quote).split(' ').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     for (const match of page.text.matchAll(new RegExp(parts.join('[\\s\u00ad]+'), 'gu'))) {
+      if (isInLaterClaims(pageIndex, match.index)) continue;
       offsets.push(match.index);
       let start = match.index;
       let end = start + match[0].length;
@@ -427,6 +467,7 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
       while (isInWord(end)) end += 1;
       wholeWords ||= quoteOf(page.text.slice(start, end));
     }
+    if (offsets.length === 0) return undefined;
     const paragraphs = new Set(
       offsets.map((offset) => {
         const token = tokens.findIndex((candidate, at) => pageOf[at] === pageIndex && candidate.end > offset);
@@ -463,7 +504,17 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
     return [...parts.values()];
   };
 
-  return { tokens, language, unreadSheets, hasOcr: pages.some((page) => page.fromOcr), find, placeOf, placeOfQuote, partsInSentence };
+  return {
+    tokens,
+    language,
+    unreadSheets,
+    ...(laterClaims ? { laterClaimsSheet: pages[laterClaims.page].sheet } : {}),
+    hasOcr: pages.some((page) => page.fromOcr),
+    find,
+    placeOf,
+    placeOfQuote,
+    partsInSentence,
+  };
 }
 
 /** The text of a Word file as filed, or `undefined` when it holds tracked changes and so has no single text. */
