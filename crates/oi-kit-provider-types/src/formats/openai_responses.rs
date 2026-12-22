@@ -1252,6 +1252,7 @@ pub fn get_responses_usage(response: &ResponsesApiResponse) -> Usage {
 fn process_streaming_output_items(
     output_items: Vec<ResponseOutputItemInfo>,
     is_text_response: bool,
+    output_token_limit_reached: bool,
 ) -> anyhow::Result<Vec<MessageContentBlock>> {
     let mut content = Vec::new();
     let mut tool_request_ids = HashSet::new();
@@ -1296,7 +1297,12 @@ fn process_streaming_output_items(
                             arguments,
                         } => {
                             let id = sanitize_tool_request_id(&id, &mut tool_request_ids)?;
-                            let block = tool_request_from_arguments(id, &name, &arguments, false)?;
+                            let block = tool_request_from_arguments(
+                                id,
+                                &name,
+                                &arguments,
+                                output_token_limit_reached,
+                            )?;
                             content.push(block);
                         }
                     }
@@ -1313,7 +1319,12 @@ fn process_streaming_output_items(
                     anyhow!("Responses function_call output missing call_id and id")
                 })?;
                 let request_id = sanitize_tool_request_id(&request_id, &mut tool_request_ids)?;
-                let block = tool_request_from_arguments(request_id, &name, &arguments, false)?;
+                let block = tool_request_from_arguments(
+                    request_id,
+                    &name,
+                    &arguments,
+                    output_token_limit_reached,
+                )?;
                 content.push(block);
             }
         }
@@ -1560,7 +1571,11 @@ where
         let final_usage = final_usage.map(|usage| usage.with_first_token_at(first_token_at));
 
         // Process final output items and yield usage data
-        let content = process_streaming_output_items(output_items, is_text_response)?;
+        let content = process_streaming_output_items(
+            output_items,
+            is_text_response,
+            output_token_limit_reached,
+        )?;
 
         if !content.is_empty() {
             let mut message = Message::new(Role::Assistant, chrono::Utc::now().timestamp(), content);
@@ -3352,7 +3367,7 @@ mod tests {
         }))
         .unwrap();
 
-        let content = process_streaming_output_items(vec![item], false).unwrap();
+        let content = process_streaming_output_items(vec![item], false, false).unwrap();
         let text = content
             .iter()
             .filter_map(MessageContentBlock::as_text)
@@ -3485,7 +3500,7 @@ mod tests {
         }"#;
 
         let item: ResponseOutputItemInfo = serde_json::from_str(json).unwrap();
-        let content = process_streaming_output_items(vec![item], false)?;
+        let content = process_streaming_output_items(vec![item], false, false)?;
         assert_eq!(content.len(), 1);
         if let MessageContentBlock::Text(t) = &content[0] {
             assert_eq!(t.text, "I'm unable to assist.");
@@ -3520,13 +3535,13 @@ mod tests {
             }],
         }];
 
-        let content = process_streaming_output_items(output_items.clone(), true)?;
+        let content = process_streaming_output_items(output_items.clone(), true, false)?;
         assert!(
             content.is_empty(),
             "refusal should be suppressed when already streamed"
         );
 
-        let content = process_streaming_output_items(output_items, false)?;
+        let content = process_streaming_output_items(output_items, false, false)?;
         assert_eq!(
             content.len(),
             1,
@@ -3563,7 +3578,7 @@ mod tests {
             }],
         }];
 
-        let content = process_streaming_output_items(output_items, true)?;
+        let content = process_streaming_output_items(output_items, true, false)?;
         assert_eq!(content.len(), 1, "reasoning text should be kept");
         assert!(
             matches!(content[0], MessageContentBlock::Thinking(_)),
@@ -3583,7 +3598,7 @@ mod tests {
             arguments: "{}".to_string(),
         }];
 
-        let error = process_streaming_output_items(output_items, false).unwrap_err();
+        let error = process_streaming_output_items(output_items, false, false).unwrap_err();
         assert!(
             error.to_string().contains("missing call_id and id"),
             "unexpected error: {error}"
@@ -3616,7 +3631,7 @@ mod tests {
             },
         ];
 
-        let content = process_streaming_output_items(output_items, false)?;
+        let content = process_streaming_output_items(output_items, false, false)?;
         for (content, expected_id) in content.into_iter().zip(["call_1", "call_2"]) {
             let MessageContentBlock::ToolRequest(tool_request) = content else {
                 panic!("expected tool request content");
@@ -3659,7 +3674,7 @@ mod tests {
             },
         ];
 
-        let error = process_streaming_output_items(output_items, false).unwrap_err();
+        let error = process_streaming_output_items(output_items, false, false).unwrap_err();
         assert!(
             error
                 .to_string()
@@ -3698,7 +3713,8 @@ mod tests {
         ];
 
         for output_item in output_items {
-            let error = process_streaming_output_items(vec![output_item], false).unwrap_err();
+            let error =
+                process_streaming_output_items(vec![output_item], false, false).unwrap_err();
             assert!(
                 error
                     .to_string()
@@ -4060,7 +4076,7 @@ mod tests {
             },
         ];
 
-        let content = process_streaming_output_items(output_items, false)?;
+        let content = process_streaming_output_items(output_items, false, false)?;
         assert_eq!(content.len(), 2);
 
         for (block, expected_id) in content.iter().zip(["call_bad", "call_null"]) {
@@ -4161,7 +4177,7 @@ mod tests {
             },
         ];
 
-        let content = process_streaming_output_items(output_items, false)?;
+        let content = process_streaming_output_items(output_items, false, false)?;
         assert_eq!(content.len(), 2);
 
         let MessageContentBlock::ToolRequest(malformed_req) = &content[0] else {
