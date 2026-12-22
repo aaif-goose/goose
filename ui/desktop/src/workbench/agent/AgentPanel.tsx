@@ -28,11 +28,11 @@ import type { SourceChip } from '../../components/workspace/extractMentionedFile
 import type { AgentViewDescriptor } from '../views/agentViewExtractor';
 import { ChatInputCard } from '../../components/ChatInputCard';
 import { useAiProvider } from '../../components/onboarding/AiProviderContext';
-import { Button } from '../../components/ui/button';
 import LoadingGoose from '../../components/LoadingGoose';
 import { cn } from '../../utils';
 import { ZoomButton } from '../panes/ZoomButton';
 import { AgentChatSession } from './AgentChatSession';
+import { NeedsProviderCard } from './NeedsProviderCard';
 
 export interface ActiveWorkbenchSession {
   sessionId: string;
@@ -555,17 +555,10 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
             </div>
 
             {aiProvider.missing ? (
-              <div className="rounded-xl border border-border-primary px-4 py-4">
-                <p className="text-[13px] font-medium text-text-primary">
-                  The chat needs an AI provider
-                </p>
-                <p className="mb-3 mt-0.5 text-xs leading-relaxed text-text-tertiary">
-                  You can open documents and check the basis of claims without it.
-                </p>
-                <Button size="sm" onClick={aiProvider.connect}>
-                  Connect a provider
-                </Button>
-              </div>
+              <NeedsProviderCard
+                title="The chat needs an AI provider"
+                description="You can open documents and check the basis of claims without it."
+              />
             ) : (
               <ChatInputCard>
                 <ChatInput
