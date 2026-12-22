@@ -335,6 +335,21 @@
   "confirmationModal.processing": {
     "defaultMessage": "Wird verarbeitet..."
   },
+  "connectProviderNotice.connect": {
+    "defaultMessage": "Anbieter verbinden"
+  },
+  "connectProviderNotice.recipesDescription": {
+    "defaultMessage": "Sie können sie auch ohne Anbieter lesen, speichern und bearbeiten."
+  },
+  "connectProviderNotice.recipesTitle": {
+    "defaultMessage": "Rezepte brauchen zum Ausführen einen KI-Anbieter"
+  },
+  "connectProviderNotice.schedulesDescription": {
+    "defaultMessage": "Sie können sie ohne Anbieter erstellen und bearbeiten, aber jede Ausführung schlägt fehl, bis Sie einen verbinden."
+  },
+  "connectProviderNotice.schedulesTitle": {
+    "defaultMessage": "Zeitpläne brauchen zum Ausführen einen KI-Anbieter"
+  },
   "contextWindowIndicator.open": {
     "defaultMessage": "{used} von {limit} Tokens belegt. Anzeigen, was im Kontextfenster ist"
   },

@@ -335,6 +335,21 @@
   "confirmationModal.processing": {
     "defaultMessage": "处理中…"
   },
+  "connectProviderNotice.connect": {
+    "defaultMessage": "连接提供商"
+  },
+  "connectProviderNotice.recipesDescription": {
+    "defaultMessage": "没有提供商时，您仍可以阅读、保存和编辑。"
+  },
+  "connectProviderNotice.recipesTitle": {
+    "defaultMessage": "运行配方需要 AI 提供商"
+  },
+  "connectProviderNotice.schedulesDescription": {
+    "defaultMessage": "没有提供商时，您仍可以创建和编辑，但在连接之前每次运行都会失败。"
+  },
+  "connectProviderNotice.schedulesTitle": {
+    "defaultMessage": "运行计划需要 AI 提供商"
+  },
   "contextWindowIndicator.open": {
     "defaultMessage": "已使用 {used} / {limit} 个词元。查看上下文窗口内容"
   },

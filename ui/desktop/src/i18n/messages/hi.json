@@ -335,6 +335,21 @@
   "confirmationModal.processing": {
     "defaultMessage": "प्रसंस्करण..."
   },
+  "connectProviderNotice.connect": {
+    "defaultMessage": "प्रदाता जोड़ें"
+  },
+  "connectProviderNotice.recipesDescription": {
+    "defaultMessage": "आप इसके बिना भी उन्हें पढ़, सहेज और संपादित कर सकते हैं।"
+  },
+  "connectProviderNotice.recipesTitle": {
+    "defaultMessage": "रेसिपी चलाने के लिए AI प्रदाता चाहिए"
+  },
+  "connectProviderNotice.schedulesDescription": {
+    "defaultMessage": "आप इसके बिना भी उन्हें बना और संपादित कर सकते हैं, लेकिन प्रदाता जोड़ने तक हर रन विफल होगा।"
+  },
+  "connectProviderNotice.schedulesTitle": {
+    "defaultMessage": "शेड्यूल चलाने के लिए AI प्रदाता चाहिए"
+  },
   "contextWindowIndicator.open": {
     "defaultMessage": "{limit} में से {used} टोकन उपयोग में। कॉन्टेक्स्ट विंडो में क्या है, दिखाएँ"
   },

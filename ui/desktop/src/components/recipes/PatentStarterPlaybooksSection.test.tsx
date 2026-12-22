@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { IntlTestWrapper } from '../../i18n/test-utils';
 import { WorkbenchControlProvider } from '../../workbench/WorkbenchControlContext';
 import { RecipeDeclinedError } from '../../acp/errors';
+import { AiProviderContext } from '../onboarding/AiProviderContext';
 import PatentStarterPlaybooksSection from './PatentStarterPlaybooksSection';
 import { PATENT_PLAYBOOK_CATEGORIES, PATENT_STARTER_PLAYBOOKS } from './patentStarterPlaybooks';
 import RecipesView from './RecipesView';
@@ -320,8 +321,12 @@ describe('RecipesView starter playbooks & workbench launch', () => {
       </IntlTestWrapper>
     );
 
-    const useSavedBtn = await screen.findByTitle('Use recipe', {}, { timeout: 2000 });
-    fireEvent.click(useSavedBtn);
+    // The list mounts again when the page fades in, so a button from before that is stale.
+    await waitFor(
+      () => expect(screen.getByTitle('Use recipe').closest('.opacity-100')).not.toBeNull(),
+      { timeout: 2000 }
+    );
+    fireEvent.click(screen.getByTitle('Use recipe'));
 
     await waitFor(() => {
       expect(mocks.createSession).toHaveBeenCalledWith(matterDir, { recipeId: 'saved-custom-1' });
@@ -420,5 +425,31 @@ describe('RecipesView starter playbooks & workbench launch', () => {
         },
       });
     });
+  });
+
+  it('without an AI provider, says so first, blocks each run and still lets the user save', async () => {
+    const connect = vi.fn();
+    mocks.listSavedRecipes.mockResolvedValue([
+      {
+        id: 'saved-1',
+        recipe: { title: 'My recipe', description: 'Mine' },
+        last_modified: '2026-01-01T00:00:00.000Z',
+      } as RecipeManifest,
+    ]);
+    render(
+      <AiProviderContext.Provider value={{ missing: true, connect }}>
+        <RecipesView workingDir="/matters/idf" />
+      </AiProviderContext.Provider>,
+      { wrapper: IntlTestWrapper }
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect a provider' }));
+    expect(connect).toHaveBeenCalledTimes(1);
+
+    const playbook = PATENT_STARTER_PLAYBOOKS[0];
+    expect(await screen.findByTitle(`Run ${playbook.recipe.title}`)).toBeDisabled();
+    expect(screen.getByTitle('Use recipe')).toBeDisabled();
+    expect(screen.getByTitle('Open in new window')).toBeDisabled();
+    expect(screen.getByTitle(`Save ${playbook.recipe.title} to your recipes`)).toBeEnabled();
   });
 });

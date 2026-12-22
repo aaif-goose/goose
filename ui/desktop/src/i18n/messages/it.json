@@ -335,6 +335,21 @@
   "confirmationModal.processing": {
     "defaultMessage": "Elaborazione in corso..."
   },
+  "connectProviderNotice.connect": {
+    "defaultMessage": "Collega un fornitore"
+  },
+  "connectProviderNotice.recipesDescription": {
+    "defaultMessage": "Puoi leggerle, salvarle e modificarle anche senza."
+  },
+  "connectProviderNotice.recipesTitle": {
+    "defaultMessage": "Le ricette richiedono un fornitore di IA per essere eseguite"
+  },
+  "connectProviderNotice.schedulesDescription": {
+    "defaultMessage": "Puoi crearle e modificarle anche senza, ma ogni esecuzione non riesce finché non ne colleghi uno."
+  },
+  "connectProviderNotice.schedulesTitle": {
+    "defaultMessage": "Le pianificazioni richiedono un fornitore di IA per essere eseguite"
+  },
   "contextWindowIndicator.open": {
     "defaultMessage": "{used} di {limit} token usati. Mostra cosa c'è nella finestra di contesto"
   },

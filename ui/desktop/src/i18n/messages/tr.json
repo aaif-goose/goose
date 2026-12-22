@@ -335,6 +335,21 @@
   "confirmationModal.processing": {
     "defaultMessage": "İşleniyor..."
   },
+  "connectProviderNotice.connect": {
+    "defaultMessage": "Sağlayıcı bağla"
+  },
+  "connectProviderNotice.recipesDescription": {
+    "defaultMessage": "Sağlayıcı olmadan da okuyabilir, kaydedebilir ve düzenleyebilirsiniz."
+  },
+  "connectProviderNotice.recipesTitle": {
+    "defaultMessage": "Tariflerin çalışması için bir yapay zekâ sağlayıcısı gerekir"
+  },
+  "connectProviderNotice.schedulesDescription": {
+    "defaultMessage": "Sağlayıcı olmadan da oluşturup düzenleyebilirsiniz, ancak bir sağlayıcı bağlayana kadar her çalıştırma başarısız olur."
+  },
+  "connectProviderNotice.schedulesTitle": {
+    "defaultMessage": "Programların çalışması için bir yapay zekâ sağlayıcısı gerekir"
+  },
   "contextWindowIndicator.open": {
     "defaultMessage": "{limit} jetonun {used} kadarı kullanıldı. Bağlam penceresindekileri göster"
   },

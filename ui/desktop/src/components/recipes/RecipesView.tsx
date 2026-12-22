@@ -46,6 +46,8 @@ import {
   type PatentStarterPlaybook,
 } from './patentStarterPlaybooks';
 import { useNavigation } from '../../hooks/useNavigation';
+import { useAiProvider } from '../onboarding/AiProviderContext';
+import { ConnectProviderNotice } from '../onboarding/ConnectProviderNotice';
 import { CronPicker } from '../schedule/CronPicker';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
 import { SearchView } from '../conversation/SearchView';
@@ -322,6 +324,7 @@ export default function RecipesView({ workingDir, onSessionCreated }: RecipesVie
   const intl = useIntl();
   const setView = useNavigation();
   const workbenchControl = useWorkbenchControl();
+  const aiProvider = useAiProvider();
   const effectiveWorkingDir =
     workingDir || workbenchControl?.workingDir || getInitialWorkingDir();
   const effectiveOnSessionCreated = onSessionCreated ?? workbenchControl?.onSessionCreated;
@@ -839,6 +842,7 @@ export default function RecipesView({ workingDir, onSessionCreated }: RecipesVie
                 recipeManifestResponse.recipe.title
               );
             }}
+            disabled={aiProvider.missing}
             size="sm"
             className="h-8 w-8 p-0"
             title={intl.formatMessage(i18n.useRecipe)}
@@ -850,6 +854,7 @@ export default function RecipesView({ workingDir, onSessionCreated }: RecipesVie
               e.stopPropagation();
               await handleStartRecipeChatInNewWindow(recipeManifestResponse.id);
             }}
+            disabled={aiProvider.missing}
             variant="outline"
             size="sm"
             className="h-8 w-8 p-0"
@@ -971,6 +976,7 @@ export default function RecipesView({ workingDir, onSessionCreated }: RecipesVie
         runningPlaybookId={runningPlaybookId}
         savingPlaybookId={savingPlaybookId}
         searchTerm={searchTerm}
+        canRun={!aiProvider.missing}
         onRunPlaybook={handleRunStarterPlaybook}
         onSavePlaybook={handleSaveStarterPlaybook}
       />
@@ -1061,6 +1067,7 @@ export default function RecipesView({ workingDir, onSessionCreated }: RecipesVie
               <p className="text-sm text-text-secondary mb-1">
                 {intl.formatMessage(i18n.recipesDescription, { shortcut: getSearchShortcutText() })}
               </p>
+              <ConnectProviderNotice subject="recipes" />
             </div>
           </div>
 
