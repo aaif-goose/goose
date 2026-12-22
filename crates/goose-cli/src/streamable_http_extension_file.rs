@@ -37,11 +37,20 @@ pub fn load_streamable_http_extension_file(path: &Path) -> Result<ExtensionConfi
         );
     }
 
-    let timeout = descriptor
-        .timeout
-        .unwrap_or(goose::config::DEFAULT_EXTENSION_TIMEOUT);
-    let config =
-        crate::session::CliSession::parse_streamable_http_extension(&descriptor.url, timeout);
+    let mut config = crate::session::CliSession::parse_streamable_http_extension(
+        &descriptor.url,
+        descriptor
+            .timeout
+            .unwrap_or(goose::config::DEFAULT_EXTENSION_TIMEOUT),
+    );
+    if descriptor.timeout.is_none() {
+        if let ExtensionConfig::External(
+            oi_kit_agent::extension::ExtensionConfig::StreamableHttp { timeout, .. },
+        ) = &mut config
+        {
+            *timeout = None;
+        }
+    }
     let descriptor_dir = path.parent().unwrap_or_else(|| Path::new("."));
 
     let mut headers = HashMap::new();
@@ -230,7 +239,7 @@ mod tests {
             panic!("expected streamable http");
         };
         assert_eq!(uri, "http://127.0.0.1:9/mcp");
-        assert_eq!(timeout, Some(goose::config::DEFAULT_EXTENSION_TIMEOUT));
+        assert_eq!(timeout, None);
         assert!(
             headers.is_empty(),
             "resolved header values must stay out of the extension config"
