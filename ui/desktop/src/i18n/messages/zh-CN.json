@@ -2531,6 +2531,12 @@
   "onboardingGuard.welcomeTitle": {
     "defaultMessage": "欢迎使用 goose"
   },
+  "onboardingGuard.withoutAi": {
+    "defaultMessage": "不使用 AI 打开案件"
+  },
+  "onboardingGuard.withoutAiDescription": {
+    "defaultMessage": "您可以阅读文件并检查权利要求的依据。聊天需要提供商，您可以稍后连接。"
+  },
   "onboardingSuccess.allSet": {
     "defaultMessage": "一切就绪，可以开始使用 goose 了。"
   },

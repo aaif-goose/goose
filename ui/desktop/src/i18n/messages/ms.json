@@ -2531,6 +2531,12 @@
   "onboardingGuard.welcomeTitle": {
     "defaultMessage": "Selamat datang ke goose"
   },
+  "onboardingGuard.withoutAi": {
+    "defaultMessage": "Buka kes tanpa AI"
+  },
+  "onboardingGuard.withoutAiDescription": {
+    "defaultMessage": "Anda boleh membaca dokumen dan menyemak asas tuntutan. Sembang memerlukan pembekal, yang boleh anda sambungkan kemudian."
+  },
   "onboardingSuccess.allSet": {
     "defaultMessage": "Anda sudah bersedia untuk mula menggunakan goose."
   },

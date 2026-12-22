@@ -2531,6 +2531,12 @@
   "onboardingGuard.welcomeTitle": {
     "defaultMessage": "Bem-vindo ao goose"
   },
+  "onboardingGuard.withoutAi": {
+    "defaultMessage": "Abrir um processo sem IA"
+  },
+  "onboardingGuard.withoutAiDescription": {
+    "defaultMessage": "Você pode ler documentos e verificar a base das reivindicações. O chat precisa de um provedor, que você pode conectar mais tarde."
+  },
   "onboardingSuccess.allSet": {
     "defaultMessage": "Está tudo pronto para começar a usar o goose."
   },

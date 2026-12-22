@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useConfig } from '../ConfigContext';
 import { modelAndProviderMessages, useModelAndProvider } from '../ModelAndProviderContext';
@@ -20,6 +20,7 @@ import {
   setTelemetryEnabled as setAnalyticsTelemetryEnabled,
 } from '../../utils/analytics';
 import { defineMessages, useIntl } from '../../i18n';
+import { AiProviderContext } from './AiProviderContext';
 
 const i18n = defineMessages({
   welcomeTitle: {
@@ -42,9 +43,19 @@ const i18n = defineMessages({
     id: 'onboardingGuard.retry',
     defaultMessage: 'Retry',
   },
+  withoutAi: {
+    id: 'onboardingGuard.withoutAi',
+    defaultMessage: 'Open a matter without AI',
+  },
+  withoutAiDescription: {
+    id: 'onboardingGuard.withoutAiDescription',
+    defaultMessage:
+      'You can read documents and check the basis of claims. The chat needs a provider, and you can connect one later.',
+  },
 });
 
 const TELEMETRY_CONFIG_KEY = 'GOOSE_TELEMETRY_ENABLED';
+const WITHOUT_AI_STORAGE_KEY = 'patbeam_without_ai';
 
 interface OnboardingGuardProps {
   children: React.ReactNode;
@@ -54,10 +65,14 @@ export default function OnboardingGuard({ children }: OnboardingGuardProps) {
   const intl = useIntl();
   const navigate = useNavigate();
   const { upsert } = useConfig();
-  const { getFallbackModelAndProvider, refreshCurrentModelAndProvider } = useModelAndProvider();
+  const { currentProvider, getFallbackModelAndProvider, refreshCurrentModelAndProvider } =
+    useModelAndProvider();
 
   const [isCheckingProvider, setIsCheckingProvider] = useState(true);
   const [hasProvider, setHasProvider] = useState(false);
+  const [withoutAi, setWithoutAi] = useState(
+    () => localStorage.getItem(WITHOUT_AI_STORAGE_KEY) === 'true'
+  );
   const [checkProviderError, setCheckProviderError] = useState(false);
   const [hasSelection, setHasSelection] = useState(false);
   const [configuredProvider, setConfiguredProvider] = useState<string | null>(null);
@@ -162,6 +177,22 @@ export default function OnboardingGuard({ children }: OnboardingGuardProps) {
     setHasProvider(true);
   };
 
+  const openWithoutAi = () => {
+    localStorage.setItem(WITHOUT_AI_STORAGE_KEY, 'true');
+    setWithoutAi(true);
+  };
+
+  const connectProvider = useCallback(() => {
+    localStorage.removeItem(WITHOUT_AI_STORAGE_KEY);
+    setWithoutAi(false);
+  }, []);
+
+  // The provider can also come from Settings, while the workbench is open.
+  const aiProvider = useMemo(
+    () => ({ missing: !hasProvider && !currentProvider, connect: connectProvider }),
+    [hasProvider, currentProvider, connectProvider]
+  );
+
   if (isCheckingProvider) {
     return null;
   }
@@ -185,8 +216,8 @@ export default function OnboardingGuard({ children }: OnboardingGuardProps) {
     );
   }
 
-  if (hasProvider) {
-    return <>{children}</>;
+  if (hasProvider || withoutAi) {
+    return <AiProviderContext.Provider value={aiProvider}>{children}</AiProviderContext.Provider>;
   }
 
   if (configuredProviderDisplayName) {
@@ -269,6 +300,13 @@ export default function OnboardingGuard({ children }: OnboardingGuardProps) {
               onConfigured={handleConfigured}
               onFirstSelection={() => setHasSelection(true)}
             />
+
+            <Button variant="outline" onClick={openWithoutAi}>
+              {intl.formatMessage(i18n.withoutAi)}
+            </Button>
+            <p className="mt-2 text-sm text-text-muted">
+              {intl.formatMessage(i18n.withoutAiDescription)}
+            </p>
           </div>
         </div>
       </div>

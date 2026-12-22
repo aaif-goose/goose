@@ -2531,6 +2531,12 @@
   "onboardingGuard.welcomeTitle": {
     "defaultMessage": "gooseへようこそ"
   },
+  "onboardingGuard.withoutAi": {
+    "defaultMessage": "AI なしで案件を開く"
+  },
+  "onboardingGuard.withoutAiDescription": {
+    "defaultMessage": "文書を読み、請求項の根拠を確認できます。チャットにはプロバイダーが必要です。後で接続できます。"
+  },
   "onboardingSuccess.allSet": {
     "defaultMessage": "gooseを使い始める準備ができました。"
   },

@@ -2531,6 +2531,12 @@
   "onboardingGuard.welcomeTitle": {
     "defaultMessage": "Chào mừng đến với goose"
   },
+  "onboardingGuard.withoutAi": {
+    "defaultMessage": "Mở hồ sơ không cần AI"
+  },
+  "onboardingGuard.withoutAiDescription": {
+    "defaultMessage": "Bạn có thể đọc tài liệu và kiểm tra cơ sở của các yêu cầu bảo hộ. Trò chuyện cần nhà cung cấp, bạn có thể kết nối sau."
+  },
   "onboardingSuccess.allSet": {
     "defaultMessage": "Bạn đã sẵn sàng bắt đầu sử dụng goose."
   },

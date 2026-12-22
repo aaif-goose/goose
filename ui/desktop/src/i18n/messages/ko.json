@@ -2531,6 +2531,12 @@
   "onboardingGuard.welcomeTitle": {
     "defaultMessage": "goose에 오신 것을 환영합니다"
   },
+  "onboardingGuard.withoutAi": {
+    "defaultMessage": "AI 없이 사건 열기"
+  },
+  "onboardingGuard.withoutAiDescription": {
+    "defaultMessage": "문서를 읽고 청구항의 근거를 확인할 수 있습니다. 채팅에는 제공자가 필요하며 나중에 연결할 수 있습니다."
+  },
   "onboardingSuccess.allSet": {
     "defaultMessage": "goose를 사용할 준비가 모두 완료되었습니다."
   },
