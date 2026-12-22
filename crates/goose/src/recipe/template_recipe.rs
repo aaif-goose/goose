@@ -1,12 +1,12 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::{Component, Path},
-    sync::{Arc, Mutex},
+    sync::LazyLock,
 };
 
 use crate::recipe::{Recipe, BUILT_IN_RECIPE_DIR_PARAM};
 use anyhow::Result;
-use minijinja::{Environment, UndefinedBehavior, Value};
+use minijinja::{Environment, UndefinedBehavior};
 use regex::Regex;
 
 const CURRENT_TEMPLATE_NAME: &str = "recipe";
@@ -212,23 +212,147 @@ fn template_loader_error(error: std::io::Error) -> minijinja::Error {
     .with_source(error)
 }
 
-fn render_with_template_variables(
-    template: &minijinja::Template<'_, '_>,
-) -> Result<(String, HashSet<String>)> {
-    // Observe lookups during inheritance so overridden blocks contribute only via super().
-    // Returning None preserves MiniJinja's normal lookup and undefined behavior.
-    let variables = Arc::new(Mutex::new(HashSet::new()));
-    let context = Value::make_object_map(
-        variables.clone(),
-        |_| Box::new(std::iter::empty()),
-        |variables, key| {
-            variables.lock().unwrap().insert(key.as_str()?.to_owned());
-            None
-        },
-    );
-    let rendered = template.render(context)?;
-    let variables = variables.lock().unwrap().clone();
-    Ok((rendered, variables))
+// MiniJinja's public undeclared_variables API handles branches and lexical scopes,
+// but sees every block in a source. Walk each inheritance chain from child to base
+// and remove replaced blocks only from the copy used for variable discovery.
+fn discover_template_variables(env: Environment<'_>) -> Result<HashSet<String>> {
+    let mut variables = HashSet::new();
+    // Retain templates resolved dynamically by the initial render as a fallback.
+    let mut loaded: HashSet<_> = env.templates().map(|(name, _)| name.to_owned()).collect();
+    let rendered = loaded.clone();
+    let mut pending = vec![(CURRENT_TEMPLATE_NAME.to_owned(), BTreeSet::new())];
+    let mut visited = HashSet::new();
+    while let Some((name, mut overridden)) = pending.pop().or_else(|| {
+        loaded
+            .iter()
+            .next()
+            .map(|name| (name.clone(), BTreeSet::new()))
+    }) {
+        loaded.remove(&name);
+        // A shared base can be reached with different overrides in each include.
+        if !visited.insert((name.clone(), overridden.clone())) {
+            continue;
+        }
+        let template = match env.get_template(&name) {
+            Ok(template) => template,
+            // Rendering checks required dependencies. A reference here may
+            // also be in an untaken branch or use "ignore missing".
+            Err(err) if err.kind() == minijinja::ErrorKind::TemplateNotFound => continue,
+            // A template that rendering never loaded (for example an include in
+            // an untaken branch) must not make discovery fail if it is invalid.
+            Err(_) if !rendered.contains(&name) => continue,
+            Err(err) => return Err(err.into()),
+        };
+        let source = active_template_source(template.source(), &mut overridden, &mut pending);
+        if source == template.source() {
+            variables.extend(template.undeclared_variables(true));
+        } else {
+            let analysis = Environment::new();
+            variables.extend(
+                analysis
+                    .template_from_str(&source)?
+                    .undeclared_variables(true),
+            );
+        }
+    }
+    Ok(variables)
+}
+
+fn active_template_source(
+    source: &str,
+    overridden: &mut BTreeSet<String>,
+    dependencies: &mut Vec<(String, BTreeSet<String>)>,
+) -> String {
+    // Skip comments and raw regions, and consume quoted strings as units so
+    // tag delimiters inside expressions cannot change the block structure.
+    static TAG: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?sx)
+                \{\#.*?\#\}
+                | \{%[-+]?\s*raw\s*[-+]?%\}.*?\{%[-+]?\s*endraw\s*[-+]?%\}
+                | \{(?:%|\{) ((?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^"'])*?) (?:%\}|\}\})"#,
+        )
+        .unwrap()
+    });
+    static SUPER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?s)"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(\bsuper\s*\()"#).unwrap()
+    });
+    static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?x)^(extends|include|import|from)\s*("[^"]*"|'[^']*')
+                (?:\s+(?:as|import|ignore|with|without)\b|\s*$)"#,
+        )
+        .unwrap()
+    });
+
+    let mut parents = Vec::new();
+    let mut blocks = Vec::new();
+    let mut skipped = None;
+    let mut active = String::new();
+    let mut start = 0;
+    for captures in TAG.captures_iter(source) {
+        let Some(body) = captures.get(1) else {
+            continue;
+        };
+        let tag = captures.get(0).unwrap();
+        let body = body.as_str().trim_matches(['-', '+']).trim();
+        if tag.as_str().starts_with("{%") {
+            let mut words = body.split_whitespace();
+            match words.next() {
+                Some("block") => {
+                    let name = words.next().unwrap();
+                    if skipped.is_none() && !overridden.insert(name.to_owned()) {
+                        active.push_str(
+                            source
+                                .get(start..tag.start())
+                                .expect("ordered tag boundaries"),
+                        );
+                        skipped = Some(blocks.len());
+                    }
+                    blocks.push(name);
+                    continue;
+                }
+                Some("endblock") => {
+                    blocks.pop();
+                    if skipped == Some(blocks.len()) {
+                        start = tag.end();
+                        skipped = None;
+                        active.push(' ');
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            if skipped.is_some() {
+                continue;
+            }
+            if let Some(reference) = REFERENCE.captures(body) {
+                let literal = &reference[2];
+                let name = literal
+                    .get(1..literal.len() - 1)
+                    .expect("quoted template name")
+                    .to_owned();
+                if &reference[1] == "extends" {
+                    parents.push(name);
+                } else {
+                    // Includes and imports have their own block namespaces.
+                    dependencies.push((name, BTreeSet::new()));
+                }
+            }
+        }
+        if skipped.is_none()
+            && SUPER
+                .captures_iter(body)
+                .any(|capture| capture.get(1).is_some())
+        {
+            if let Some(&name) = blocks.last() {
+                overridden.remove(name);
+            }
+        }
+    }
+    active.push_str(source.get(start..).expect("end of block tag"));
+    dependencies.extend(parents.into_iter().map(|name| (name, overridden.clone())));
+    active
 }
 
 fn uses_template_inheritance(content: &str) -> bool {
@@ -255,11 +379,20 @@ fn prepare_recipe_template_with_environment(
         UndefinedBehavior::Lenient,
     )?;
     let template = env.get_template(CURRENT_TEMPLATE_NAME)?;
-    let (recipe_content, template_variables) = if uses_template_inheritance(&preprocessed_content) {
-        render_with_template_variables(&template)?
+    let rendered = template.render(())?;
+    let inheritance = uses_template_inheritance(&preprocessed_content);
+    static IMPORT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\{%[-+]?\s*(import|from)\b").unwrap());
+    let template_variables = if inheritance || IMPORT.is_match(&preprocessed_content) {
+        // Keep dependencies from untaken branches out of the validated render cache.
+        discover_template_variables(env.clone())?
     } else {
-        template.render(())?;
-        (preprocessed_content, template.undeclared_variables(true))
+        template.undeclared_variables(true)
+    };
+    let recipe_content = if inheritance {
+        rendered
+    } else {
+        preprocessed_content
     };
     Ok((recipe_content, template_variables, env))
 }
@@ -309,6 +442,187 @@ mod tests {
             )
             .unwrap();
             assert_eq!(variables, ["reviewer".into(), "notes".into()].into());
+        }
+
+        #[test]
+        fn inherited_conditional_parameters_validate() {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(
+                dir.path().join("base.yaml"),
+                r#"version: 1.0.0
+title: Conditional
+description: Conditional instructions
+instructions: |
+  Start {% block details %}{% if enabled %}{{ target }}{% endif %}{% endblock %}
+parameters:
+- key: enabled
+  input_type: string
+  requirement: required
+  description: Enable details
+- key: target
+  input_type: string
+  requirement: required
+  description: Target
+"#,
+            )
+            .unwrap();
+            let child = "{% extends \"base.yaml\" %}\nplain";
+            validate_recipe_template_from_content(child, Some(dir.path().display().to_string()))
+                .unwrap();
+        }
+
+        #[test]
+        fn imports_contribute_parameters_without_rendering_recipe_content() {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("values.j2"), "{% set greeting = name %}").unwrap();
+            let recipe_dir = Some(dir.path().display().to_string());
+            for context in ["", " with context", " without context"] {
+                for (statement, expression) in [
+                    (r#"import "values.j2" as values"#, "values.greeting"),
+                    (r#"from "values.j2" import greeting"#, "greeting"),
+                ] {
+                    let content = format!(
+                        r#"version: 1.0.0
+title: Greeting
+description: Greet someone
+instructions: |
+  {{% {statement}{context} %}}Hello {{{{ {expression} }}}}
+parameters:
+- key: name
+  input_type: string
+  requirement: required
+  description: Name
+"#
+                    );
+                    validate_recipe_template_from_content(&content, recipe_dir.clone()).unwrap();
+                    let (prepared, variables) =
+                        super::super::prepare_recipe_template(&content, recipe_dir.clone())
+                            .unwrap();
+                    assert_eq!(prepared, content);
+                    assert_eq!(variables, ["name".into()].into());
+                }
+            }
+            let (_, variables) = super::super::prepare_recipe_template(
+                r#"{% import "values.j2" as values %}{{ greeting }}"#,
+                recipe_dir,
+            )
+            .unwrap();
+            assert_eq!(variables, ["name".into(), "greeting".into()].into());
+        }
+
+        #[test]
+        fn inherited_loops_and_conditionals_track_all_branches_and_respect_scope() {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(
+                dir.path().join("base"),
+                r#"{% block details %}
+{% for item in items %}{{ item }}{{ target }}{% else %}{{ empty }}{% endfor %}
+{% if true %}{{ first }}{% elif other %}{{ second }}{% else %}{{ last }}{% endif %}
+{% with local = value %}{{ local if flag else fallback }}{% endwith %}
+{% endblock %}"#,
+            )
+            .unwrap();
+            let (_, variables) = super::super::prepare_recipe_template(
+                r#"{% extends "base" %}"#,
+                Some(dir.path().display().to_string()),
+            )
+            .unwrap();
+            assert_eq!(
+                variables,
+                [
+                    "items", "target", "empty", "first", "other", "second", "last", "value",
+                    "flag", "fallback"
+                ]
+                .map(String::from)
+                .into()
+            );
+        }
+
+        #[test]
+        fn multilevel_super_and_nested_dependencies_follow_active_blocks() {
+            let dir = tempfile::tempdir().unwrap();
+            for (name, source) in [
+                ("base", r#"{% block details %}{% if enabled %}{{ target }}{% endif %}{% endblock %}
+{%- block replaced -%}
+{% if hidden %}{{ unused }}{% endif %}
+{% block nested %}{% include "unused" %}{% endblock %}
+{%- endblock replaced -%}"#),
+                ("middle", r#"{% extends 'base' %}
+{% block details %}{% if show %}{{ super() }}{% endif %}{% endblock %}"#),
+                ("unused", "{{ excluded }}"),
+                ("outer", "{% include 'inner' %}"),
+                ("inner", "{% block replaced %}{% from 'values' import greeting %}{{ greeting }}{{ notes }}{% endblock %}"),
+                ("values", "{% set greeting = name %}"),
+            ] {
+                std::fs::write(dir.path().join(name), source).unwrap();
+            }
+            let child = r#"{% extends "middle" %}
+{% block details %}{{ super() }}{% endblock %}
+{% block replaced %}
+{# {{ super() }} {% endblock %} #}
+{% raw %}{{ super() }}{% endblock %}{% endraw %}
+{{ "super() {% endblock %}" }}
+{% if visible %}{% include "outer" %}{% endif %}
+{% endblock %}"#;
+            let (_, variables) = super::super::prepare_recipe_template(
+                child,
+                Some(dir.path().display().to_string()),
+            )
+            .unwrap();
+            assert_eq!(
+                variables,
+                ["show", "enabled", "target", "visible", "notes", "name"]
+                    .map(String::from)
+                    .into()
+            );
+        }
+
+        #[test]
+        fn includes_can_share_a_base_with_different_overrides() {
+            let dir = tempfile::tempdir().unwrap();
+            for (name, source) in [
+                ("base", "{% block details %}{{ original }}{% endblock %}"),
+                ("first", "{% extends 'base' %}"),
+                (
+                    "second",
+                    "{% extends 'base' %}{% block details %}{{ replacement }}{% endblock %}",
+                ),
+            ] {
+                std::fs::write(dir.path().join(name), source).unwrap();
+            }
+            let (_, variables) = super::super::prepare_recipe_template(
+                "{% include 'first' %}{% include 'second' %}",
+                Some(dir.path().display().to_string()),
+            )
+            .unwrap();
+            assert_eq!(variables, ["original".into(), "replacement".into()].into());
+        }
+
+        #[test]
+        fn invalid_templates_rendering_never_loaded_keep_pre_pr_behaviour() {
+            let dir = tempfile::tempdir().unwrap();
+            let recipe_dir = Some(dir.path().display().to_string());
+            std::fs::write(dir.path().join("bad"), "{% if unfinished %}").unwrap();
+            // An include in an untaken branch is never loaded, so its syntax error
+            // is not reported, as before #13971.
+            for content in [
+                "{% if enabled %}{% include 'bad' %}{% endif %}",
+                "{% if enabled %}{% import 'bad' as b %}{% endif %}",
+            ] {
+                let (_, variables) =
+                    super::super::prepare_recipe_template(content, recipe_dir.clone()).unwrap();
+                assert_eq!(variables, ["enabled".into()].into());
+            }
+            // "ignore missing" only ignores missing templates: rendering loads an
+            // existing invalid template and reports its syntax error.
+            for content in ["{% include 'bad' ignore missing %}", "{% include 'bad' %}"] {
+                let error =
+                    super::super::prepare_recipe_template(content, recipe_dir.clone()).unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<minijinja::Error>().unwrap().kind(),
+                    minijinja::ErrorKind::SyntaxError
+                );
+            }
         }
 
         #[test]
