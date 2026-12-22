@@ -186,6 +186,8 @@ export {
   basisWords,
   type BasisWords,
   checkBasis,
+  countWords,
+  createWordFinder,
   describeBasisPlace,
 } from './basis/index.js';
 
@@ -204,4 +206,6 @@ export type {
   BasisTable,
   BasisTableRow,
   BasisUncompared,
+  SameWords,
+  WordFinder,
 } from './basis/index.js';

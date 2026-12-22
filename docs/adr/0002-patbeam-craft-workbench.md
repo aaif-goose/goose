@@ -206,6 +206,7 @@ Each snapshot is one commit with the label as its first line and two trailers: `
 - Two arrows on the divider go from the place in front in one pane to the matching place in the other.
 - **Claim feature ↔ cited passage:** the claim tree comes from `patbeam-craft` (EN, DE and FR reference patterns, `02-architecture.md`, section 8.1). The cited passage is an anchor or a paragraph number (`[0042]`, `col. 4, l. 18–25`).
 - **Numeral ↔ figure:** the parser finds "term + numeral" in the description and the numerals in the text of the drawing pages. A numeral that only exists as pixels (a scanned drawing) has no link, and the arrow says "No linked place here". The app never guesses.
+- **Claims ↔ application as filed:** the same words in the two documents, with the rules of the basis check (no articles, no reference signs, no claims from after the filing). The arrow names the words when only a part of the text is there. With no selection, the place in front of a Word file is the paragraph on the screen.
 - **Our own application ↔ D1:** links only through features and numerals that the person or the agent mapped (an annotation with two anchors). There is no automatic matching of parts between two different documents.
 
 ### Staged-change gate, filing pair, signing

@@ -751,7 +751,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const handleShowLinkedPlace = useCallback((tabId: string, link: PlaceLinkTarget) => {
     // Only a PDF has pages: its annotation layer shows the place. A sheet shows its paragraph.
     if (link.page === undefined) {
-      showQuoteInPaneTab(tabId, link.quote);
+      showQuoteInPaneTab(
+        tabId,
+        link.quote,
+        `${link.prefix ?? ''}${link.quote ?? ''}${link.suffix ?? ''}`
+      );
       return;
     }
     const requestId = ++flashSeqRef.current;

@@ -50,6 +50,47 @@ export interface PlaceLinkDocuments {
 const SELECTION_SETTLE_MS = 200;
 const MAX_SELECTION_CHARS = 4000;
 const PANE_TAB_SELECTOR = '[data-pane-tab]';
+const BLOCK_SELECTOR = 'p, li, td, h1, h2, h3, h4, h5, h6, blockquote, pre';
+const SCROLL_SETTLE_MS = 200;
+/** A pane draws its document some time after its text is read. */
+const MAX_READS_OF_SCREEN = 10;
+
+function panelOf(tabId: string): HTMLElement | undefined {
+  return Array.from(document.querySelectorAll<HTMLElement>(PANE_TAB_SELECTOR)).find(
+    (element) => element.dataset.paneTab === tabId
+  );
+}
+
+/** The text of a block as the resolver has it: no deleted words, and no controls of a change. */
+function textOfBlock(block: HTMLElement): string {
+  if (!block.querySelector('del, button, .select-none, .sr-only')) return block.textContent ?? '';
+  const copy = block.cloneNode(true) as HTMLElement;
+  for (const element of copy.querySelectorAll('del, button, .select-none, .sr-only')) {
+    element.remove();
+  }
+  return copy.textContent ?? '';
+}
+
+/**
+ * The paragraphs on the screen. The first one is the one that the person reads: the first that
+ * starts in the upper half, else the one that fills it.
+ */
+export function visibleParagraphsOf(tabId: string): string[] {
+  const panel = panelOf(tabId);
+  const blocks = Array.from(panel?.querySelectorAll<HTMLElement>(BLOCK_SELECTOR) ?? []).filter(
+    (block) => !block.querySelector(BLOCK_SELECTOR)
+  );
+  const scroller = blocks[0]?.closest<HTMLElement>('[role="region"]');
+  if (!scroller) return [];
+  const view = scroller.getBoundingClientRect();
+  const shown = blocks
+    .map((block) => ({ rect: block.getBoundingClientRect(), text: textOfBlock(block).trim() }))
+    .filter(({ rect, text }) => text && rect.bottom > view.top && rect.top < view.bottom);
+  const front = shown.findIndex(
+    ({ rect }) => rect.top >= view.top && rect.top < view.top + view.height / 2
+  );
+  return shown.slice(Math.max(0, front)).map(({ text }) => text);
+}
 
 async function readPdfPageTexts(pdfDoc: PDFDocumentProxy): Promise<Map<number, string>> {
   const pages = new Map<number, string>();
@@ -75,7 +116,8 @@ async function readFileText(tab: PaneTab, path: string, files: PaneFileAccess): 
 function useSide(
   tab: PaneTab | null,
   text: DocumentText | undefined,
-  selected: string | undefined
+  selected: string | undefined,
+  visible: readonly string[] | undefined
 ): PlaceLinkSide | null {
   const { id, path, title, kind, page } = tab ?? {};
   return useMemo(() => {
@@ -88,10 +130,11 @@ function useSide(
         kind,
         ...(kind === 'pdf' ? { page: page ?? 1 } : {}),
         ...(selected ? { activeText: selected } : {}),
+        ...(visible?.length ? { visibleParagraphs: visible } : {}),
         ...text,
       },
     };
-  }, [id, path, title, kind, page, text, selected]);
+  }, [id, path, title, kind, page, text, selected, visible]);
 }
 
 export function usePlaceLinkDocuments({
@@ -220,6 +263,43 @@ export function usePlaceLinkDocuments({
     };
   }, [showsTwo]);
 
+  // ───── The paragraphs on the screen, for a document with no pages ─────
+
+  const [visible, setVisible] = useState<Readonly<Record<string, readonly string[]>>>({});
+  const leftSheet = leftKey ? leftTab?.id : undefined;
+  const rightSheet = rightKey ? rightTab?.id : undefined;
+
+  useEffect(() => {
+    const tabIds = [leftSheet, rightSheet].filter((tabId) => tabId !== undefined);
+    if (tabIds.length === 0) return undefined;
+    let timer: number | null = null;
+    let reads = 0;
+    const read = () => {
+      timer = null;
+      reads += 1;
+      const next = tabIds.map((tabId) => [tabId, visibleParagraphsOf(tabId)] as const);
+      setVisible((previous) =>
+        next.every(([tabId, texts]) => previous[tabId]?.join('\n') === texts.join('\n'))
+          ? previous
+          : Object.fromEntries(next)
+      );
+      if (reads < MAX_READS_OF_SCREEN && next.some(([, texts]) => texts.length === 0)) schedule();
+    };
+    const schedule = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(read, SCROLL_SETTLE_MS);
+    };
+    schedule();
+    // A scroll event does not go up, so the document takes it on its way down.
+    document.addEventListener('scroll', schedule, true);
+    window.addEventListener('resize', schedule);
+    return () => {
+      document.removeEventListener('scroll', schedule, true);
+      window.removeEventListener('resize', schedule);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [leftSheet, rightSheet, leftKey, rightKey, state.split]);
+
   const textOf = (tab: PaneTab | null, key: string | undefined): DocumentText | undefined => {
     if (!tab) return undefined;
     if (tab.kind !== 'pdf') return key ? fileTexts[key] : undefined;
@@ -229,8 +309,8 @@ export function usePlaceLinkDocuments({
   const selectedIn = (tab: PaneTab | null) =>
     tab && selected?.tabId === tab.id ? selected.text : undefined;
 
-  const left = useSide(leftTab, textOf(leftTab, leftKey), selectedIn(leftTab));
-  const right = useSide(rightTab, textOf(rightTab, rightKey), selectedIn(rightTab));
+  const left = useSide(leftTab, textOf(leftTab, leftKey), selectedIn(leftTab), visible[leftTab?.id ?? '']);
+  const right = useSide(rightTab, textOf(rightTab, rightKey), selectedIn(rightTab), visible[rightTab?.id ?? '']);
 
   return { left, right, onPdfDocumentReady };
 }
@@ -248,18 +328,17 @@ export function showQuoteInPaneTab(
 ): boolean {
   const needle = normalizeQuoteText(quote ?? '').slice(0, 40);
   if (!needle) return false;
-  const panel = Array.from(document.querySelectorAll<HTMLElement>(PANE_TAB_SELECTOR)).find(
-    (element) => element.dataset.paneTab === tabId
-  );
+  const panel = panelOf(tabId);
   if (!panel) return false;
-  const matches = Array.from(
-    panel.querySelectorAll<HTMLElement>('p, li, td, h1, h2, h3, h4, h5, h6, blockquote, pre')
-  ).filter((block) => normalizeQuoteText(block.textContent ?? '').includes(needle));
+  const textIn = (block: HTMLElement) => normalizeQuoteText(textOfBlock(block));
+  const matches = Array.from(panel.querySelectorAll<HTMLElement>(BLOCK_SELECTOR)).filter((block) =>
+    textIn(block).includes(needle)
+  );
   if (matches.length === 0) return false;
   const around = normalizeQuoteText(context ?? '');
   const best =
     (around &&
-      matches.find((match) => normalizeQuoteText(match.textContent ?? '').includes(around))) ||
+      matches.find((match) => textIn(match).includes(around))) ||
     matches[0];
   // A paragraph in a table cell, not the cell.
   const block = matches.filter((match) => best.contains(match)).pop() ?? best;
