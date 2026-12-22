@@ -23,7 +23,12 @@ export interface BasisPlacePart {
   sheet?: number;
   /** The words of the source, with each run of white space as one space. */
   quote: string;
+  /** The text before and after the quote. With it, a reader finds the correct one of equal quotes. */
+  prefix?: string;
+  suffix?: string;
 }
+
+const CONTEXT_CHARS = 64;
 
 /** Where a passage is. A number that is not certain is absent. */
 export interface BasisPlace {
@@ -79,6 +84,8 @@ export interface SourceIndex {
   hasOcr: boolean;
   find(phrase: readonly Token[], limit?: number): Match[];
   placeOf(match: Match): BasisPlace;
+  /** The place of words that the person selected, or `undefined` when they are not in the source. */
+  placeOfQuote(selected: { sheet?: number; quote: string }): BasisPlace | undefined;
   /** The parts with a reference sign in the sentence of the match. */
   partsInSentence(match: Match): { term: string; sign: string }[];
 }
@@ -184,8 +191,12 @@ function sameForm(a: Token, b: Token): boolean {
   return a.forms.some((form) => b.forms.includes(form));
 }
 
+function oneSpace(text: string): string {
+  return text.replace(/\u00ad/g, '').replace(/\s+/gu, ' ');
+}
+
 function quoteOf(text: string): string {
-  return text.replace(/\u00ad/g, '').replace(/\s+/gu, ' ').trim();
+  return oneSpace(text).trim();
 }
 
 interface ParagraphCandidate {
@@ -375,7 +386,14 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
       let to = last;
       while (pageOf[to] > page) to -= 1;
       const { sheet, text, fromOcr } = pages[page];
-      parts.push({ ...(sheet === undefined ? {} : { sheet }), quote: quoteOf(text.slice(tokens[from].start, tokens[to].end)) });
+      const { start } = tokens[from];
+      const { end } = tokens[to];
+      parts.push({
+        ...(sheet === undefined ? {} : { sheet }),
+        quote: quoteOf(text.slice(start, end)),
+        prefix: oneSpace(text.slice(Math.max(0, start - CONTEXT_CHARS), start)),
+        suffix: oneSpace(text.slice(end, end + CONTEXT_CHARS)),
+      });
       isFromOcr ||= fromOcr;
     }
     const page = pages[pageOf[first]];
@@ -388,6 +406,31 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
       ...(source.kind === 'docx' ? { documentParagraph: pageOf[first] + 1 } : {}),
       parts,
       fromOcr: isFromOcr,
+    };
+  };
+
+  const placeOfQuote = ({ sheet, quote }: { sheet?: number; quote: string }): BasisPlace | undefined => {
+    const found = pages.filter((page) => (sheet === undefined || page.sheet === sheet) && quoteOf(page.text).includes(quoteOf(quote)));
+    if (!quoteOf(quote) || found.length === 0 || (sheet === undefined && found.length > 1)) return undefined;
+    const [page] = found;
+    const pageIndex = pages.indexOf(page);
+    // A selection can start or end inside a word, so the first full word gives the paragraph.
+    const offsets: number[] = [];
+    const parts = quoteOf(quote).split(' ').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    for (const match of page.text.matchAll(new RegExp(parts.join('[\\s\u00ad]+'), 'gu'))) offsets.push(match.index);
+    const paragraphs = new Set(
+      offsets.map((offset) => {
+        const token = tokens.findIndex((candidate, at) => pageOf[at] === pageIndex && candidate.end > offset);
+        return token === -1 ? undefined : paragraphAt(token);
+      }),
+    );
+    const [paragraph] = paragraphs;
+    return {
+      ...(paragraphs.size === 1 && paragraph !== undefined ? { paragraph } : {}),
+      ...(page.printedPage === undefined ? {} : { printedPage: page.printedPage }),
+      ...(source.kind === 'docx' ? { documentParagraph: pageIndex + 1 } : {}),
+      parts: [{ ...(page.sheet === undefined ? {} : { sheet: page.sheet }), quote: quoteOf(quote) }],
+      fromOcr: page.fromOcr,
     };
   };
 
@@ -411,7 +454,7 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
     return [...parts.values()];
   };
 
-  return { tokens, language, unreadSheets, hasOcr: pages.some((page) => page.fromOcr), find, placeOf, partsInSentence };
+  return { tokens, language, unreadSheets, hasOcr: pages.some((page) => page.fromOcr), find, placeOf, placeOfQuote, partsInSentence };
 }
 
 /** The text of a Word file as filed, or `undefined` when it holds tracked changes and so has no single text. */

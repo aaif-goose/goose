@@ -200,6 +200,33 @@ export interface DocxReviewOptions {
 export type DocxReviewOutcome =
   { ok: true; resolvedCount: number; redline: DocxRedline } | { ok: false; message: string };
 
+/** The file that the person marked as the application as filed. */
+export interface MatterBasisSource {
+  document: string;
+  /** SHA-256 of the file when it was marked. */
+  sha256: string;
+  markedAt: string;
+}
+
+/** A passage that the person chose as basis for an addition of `document`. */
+export interface MatterBasisChoice {
+  document: string;
+  /** The `key` of the addition from `checkBasis`. */
+  key: string;
+  /** SHA-256 of the application that holds the passage. */
+  sha256: string;
+  sheet?: number;
+  quote: string;
+  chosenAt: string;
+}
+
+export type SaveBasisChoicePayload = Omit<MatterBasisChoice, 'chosenAt'>;
+
+export interface MatterBasis {
+  source: MatterBasisSource | null;
+  choices: MatterBasisChoice[];
+}
+
 export interface FilingPairStatsSummary {
   changedParagraphs: number;
   insertedRuns: number;
@@ -358,6 +385,15 @@ export interface MatterElectronAPI {
     revisionIds: string[] | 'all',
     options?: DocxReviewOptions
   ) => Promise<DocxReviewOutcome>;
+  /**
+   * What the basis check keeps for the matter that this window has open. No call takes a folder,
+   * and no call changes a document.
+   */
+  readBasis: () => Promise<MatterBasis>;
+  /** Null takes the mark away. */
+  markBasisSource: (relativePath: string | null) => Promise<MatterBasis>;
+  saveBasisChoice: (choice: SaveBasisChoicePayload) => Promise<MatterBasis>;
+  removeBasisChoice: (document: string, key: string) => Promise<MatterBasis>;
   /**
    * Staged-change gate, EPO filing pair generation, and PDF verification for the matter
    * currently open in this window. No call takes a folder path from the page.

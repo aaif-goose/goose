@@ -179,6 +179,7 @@ export { checkBasis, describeBasisPlace, basisSourceFromDocx } from './basis/ind
 export type {
   BasisCheckRefusal,
   BasisCheckResult,
+  BasisChoice,
   BasisItem,
   BasisLanguage,
   BasisPartialPhrase,

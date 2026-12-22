@@ -483,6 +483,10 @@ const electronAPI: ElectronAPI = {
         ipcRenderer.removeListener('history:changed', listener);
       };
     },
+    readBasis: () => ipcRenderer.invoke('basis:read'),
+    markBasisSource: (relativePath) => ipcRenderer.invoke('basis:mark-source', relativePath),
+    saveBasisChoice: (choice) => ipcRenderer.invoke('basis:save-choice', choice),
+    removeBasisChoice: (document, key) => ipcRenderer.invoke('basis:remove-choice', document, key),
     readDocxRedline: (relativePath) => ipcRenderer.invoke('docx:read-redline', relativePath),
     acceptDocxChanges: (relativePath, revisionIds, options) =>
       ipcRenderer.invoke('docx:accept-changes', relativePath, revisionIds, options),

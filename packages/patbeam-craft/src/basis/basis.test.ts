@@ -205,6 +205,16 @@ describe('basis check: places', () => {
     }
   });
 
+  it('gives the text around each place, so that equal words on one page are not mixed', () => {
+    const text = 'The arm has a silicone elastomer. A second arm has a silicone elastomer too.';
+    const [item] = itemsOf(check('1. A gripper with {+a silicone elastomer+}.', pdf(text)));
+    if (item.result !== 'different-context') throw new Error(item.result);
+    const parts = (item.longest?.places ?? []).flatMap((place) => place.parts);
+    expect(parts).toHaveLength(2);
+    expect(parts.map(({ prefix, quote, suffix }) => `${prefix}${quote}${suffix}`)).toEqual([text, text]);
+    expect(parts[0].prefix).toBe('The arm has ');
+  });
+
   it('finds a passage that goes on to the next page, past the page number and the running title', () => {
     const page = (text: string, number: number) => `WO 2021/000000 PCT/EP2020/000000\n${text}\n${number}`;
     const [item] = itemsOf(check('1. A gripper, wherein {+the pad is made of a silicone elastomer+}.', pdf(page('The motor turns.', 1), page('The pad is made of', 2), page('a silicone elastomer. The arm is long.', 3))));
@@ -283,6 +293,57 @@ describe('basis check: the source', () => {
     const before = [claims.slice(), source.slice()];
     checkBasis(buildRedlineModel(claims), { markedSha256: 'a', sha256: 'a', text: basisSourceFromDocx(source)! });
     expect([claims, source]).toEqual(before);
+  });
+});
+
+describe('basis check: a passage that the person chose', () => {
+  const choose = (claims: string, source: BasisSourceText, quote: string, extra: { sheet?: number; sha256?: string } = {}) => {
+    const model = buildRedlineModel(docx(claims));
+    const input = { markedSha256: 'a', sha256: 'a', text: source };
+    const first = itemsOf(checkBasis(model, input)).find((item) => 'key' in item);
+    if (!first || !('key' in first)) throw new Error('no addition');
+    return { key: first.key, items: (changed = claims) => itemsOf(checkBasis(buildRedlineModel(docx(changed)), input, [{ key: first.key, sha256: 'a', quote, ...extra }])) };
+  };
+  const GLUED = '1. A gripper, wherein the pad is {-clamped-}{+glued+} in the recess.';
+
+  it('gives its place, and does not call it the same words', () => {
+    const { items } = choose(GLUED, APPLICATION, 'pad 14 then adapts to the shape', { sheet: 10 });
+    expect(items()).toMatchObject([{ result: 'chosen', text: 'glued', replaces: ['clamped'], place: { paragraph: '0023', printedPage: 8 } }]);
+  });
+
+  it('takes a selection that starts inside a word and goes over a line end', () => {
+    const { items } = choose(GLUED, APPLICATION, 'licone elastomer has a Sho', { sheet: 10 });
+    expect(items()).toMatchObject([{ result: 'chosen', place: { paragraph: '0024' } }]);
+    expect(choose(GLUED, APPLICATION, 'made of a sili- cone', { sheet: 10 }).items()[0].result).toBe('chosen');
+  });
+
+  it('does not count when the words, the file or the passage are different', () => {
+    expect(choose(GLUED, APPLICATION, 'pad 14 then adapts', { sheet: 10 }).items(GLUED.replace('glued', 'bonded'))[0].result).toBe('not-found');
+    expect(choose(GLUED, APPLICATION, 'pad 14 then adapts', { sheet: 10, sha256: 'b' }).items()[0].result).toBe('not-found');
+    expect(choose(GLUED, APPLICATION, 'pad 14 then adapts', { sheet: 9 }).items()[0].result).toBe('not-found');
+    expect(choose(GLUED, APPLICATION, 'an adhesive', { sheet: 10 }).items()[0].result).toBe('not-found');
+  });
+
+  it('stays when the attorney changes another claim, and never hides "Same words"', () => {
+    const { items } = choose(GLUED, APPLICATION, 'pad 14 then adapts', { sheet: 10 });
+    expect(items(`${GLUED}\n{+2. A drive.+}`)[0].result).toBe('chosen');
+    const same = choose('1. A gripper, wherein {+the pad is made of silicone+}.', pdf('The pad is made of silicone.'), 'pad is', { sheet: 1 });
+    expect(same.items()[0].result).toBe('same-words');
+  });
+
+  it('gives two equal additions their own keys', () => {
+    const items = itemsOf(check('1. A pad; {+a glued pad+}; a finger; {+a glued pad+}.', APPLICATION));
+    expect(new Set(items.map((item) => 'key' in item && item.key)).size).toBe(2);
+  });
+});
+
+describe('basis check: the position of an addition', () => {
+  it('is in the accepted text of its paragraph', () => {
+    const model = buildRedlineModel(docx(CLAIMS));
+    const accepted = new Map(model.blocks.flatMap((block) => (block.kind === 'paragraph' ? [[block.paraId, block.runs.filter((run) => run.state !== 'del').map((run) => run.text).join('')]] : [])));
+    for (const item of itemsOf(check(CLAIMS, APPLICATION))) {
+      if ('range' in item) expect(accepted.get(item.paraId)?.slice(item.range.start, item.range.end)).toBe(item.text);
+    }
   });
 });
 

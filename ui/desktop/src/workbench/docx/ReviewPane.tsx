@@ -4,6 +4,7 @@ import {
   createElement,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -22,6 +23,16 @@ import type { DocxInlineRun, UnsupportedReason } from '@patbeam/craft';
 import { AGENT_CHANGE_AUTHOR, isAgentChangeAuthor } from '../../history/docxStagedChanges';
 import type { DocxRedline, DocxReviewOutcome } from '../../matter/types';
 import { cn } from '../../utils';
+import {
+  BasisContext,
+  BasisList,
+  type BasisMark,
+  type BasisMarks,
+  cutRun,
+  firstPlaceOf,
+  marksOf,
+  useBasisCheck,
+} from '../basis';
 import {
   deskClass,
   pillButtonClass,
@@ -42,6 +53,8 @@ import './docxSheet.css';
 export interface ReviewPaneProps {
   /** The name of the document, for assistive technology. */
   title: string;
+  /** The path in the matter. With it and a `BasisContext`, the "Basis" button shows. */
+  documentPath?: string;
   /**
    * Reads the tracked changes of the .docx (IPC `docx:read-redline`). Keep its identity stable
    * (`useCallback`): a new function loads again.
@@ -61,6 +74,7 @@ type Resolve = (mode: ReviewMode, target: ReviewChange | 'all') => void;
 
 const UPDATED_NOTE_MS = 6000;
 const NO_CHANGES: readonly ReviewChange[] = [];
+const NO_MARKS: BasisMarks = new Map();
 const ACT_FAILED = 'That did not work. The document shows as it is on disk now.';
 
 const WORD_ONLY_NOTE: Record<UnsupportedReason, string> = {
@@ -89,7 +103,51 @@ function counterLabel(total: number, staged: number): string {
   return `${total} changes · ${staged} staged`;
 }
 
-function Run({ run }: { run: DocxInlineRun }) {
+interface BasisView {
+  marks: BasisMarks;
+  currentIndex: number | null;
+  onSelect: (index: number) => void;
+}
+
+/** Each result has its own line, so that the colour is never the only sign. */
+const BASIS_MARK_CLASS: Record<BasisMark['result'], string> = {
+  'same-words': 'bg-background-success/20 decoration-text-success decoration-solid',
+  'different-context': 'bg-background-warning/20 decoration-text-warning decoration-dashed',
+  'not-found': 'bg-background-danger/20 decoration-text-danger decoration-dotted',
+  chosen: 'bg-background-info/20 decoration-text-info decoration-double',
+  deletion: '',
+};
+
+function basisMarkedText(
+  run: DocxInlineRun,
+  offset: number,
+  marks: readonly BasisMark[],
+  basis: BasisView
+): ReactNode {
+  return cutRun(run, offset, marks).map(({ text, mark }, index) =>
+    mark ? (
+      // The list has the same place as a button, for the keyboard and assistive technology.
+      <mark
+        key={index}
+        data-basis-mark={mark.index}
+        className={cn(
+          'cursor-pointer rounded-sm py-0.5 text-inherit underline decoration-2 underline-offset-4',
+          BASIS_MARK_CLASS[mark.result],
+          mark.index === basis.currentIndex && 'ring-1 ring-ring-info ring-offset-1'
+        )}
+        onClick={() => basis.onSelect(mark.index)}
+      >
+        {text}
+      </mark>
+    ) : (
+      <span key={index} className="rounded-sm bg-background-tertiary py-0.5">
+        {text}
+      </span>
+    )
+  );
+}
+
+function Run({ run, marked }: { run: DocxInlineRun; marked?: ReactNode }) {
   const lines = [
     run.underline ? 'underline' : null,
     run.strike || run.state === 'del' ? 'line-through' : null,
@@ -97,7 +155,7 @@ function Run({ run }: { run: DocxInlineRun }) {
   const style: CSSProperties | undefined =
     lines.length > 0 ? { textDecorationLine: lines.join(' ') } : undefined;
   const weight = cn(run.bold && 'font-semibold', run.italic && 'italic');
-  let content: ReactNode = run.text;
+  let content: ReactNode = marked ?? run.text;
   if (run.verticalAlign === 'superscript') content = <sup>{content}</sup>;
   if (run.verticalAlign === 'subscript') content = <sub>{content}</sub>;
 
@@ -105,7 +163,8 @@ function Run({ run }: { run: DocxInlineRun }) {
     return (
       <ins
         className={cn(
-          'rounded-sm bg-background-success/20 py-0.5 text-text-primary',
+          'rounded-sm py-0.5 text-text-primary',
+          marked === undefined && 'bg-background-success/20',
           !run.underline && 'no-underline',
           weight
         )}
@@ -208,6 +267,8 @@ interface ParagraphProps {
   disabled: boolean;
   canResolve: boolean;
   onResolve: Resolve;
+  /** Set while the "Basis" list is open: the additions then show their result. */
+  basis: BasisView | null;
 }
 
 const Paragraph = memo(function Paragraph({
@@ -216,9 +277,18 @@ const Paragraph = memo(function Paragraph({
   disabled,
   canResolve,
   onResolve,
+  basis,
 }: ParagraphProps) {
   const { block, pieces, changesWithoutText, notes } = paragraph;
   if (pieces.length === 0 && changesWithoutText.length === 0) return null;
+
+  const marks = basis?.marks.get(block.paraId);
+  const offsets = new Map<DocxInlineRun, number>();
+  let length = 0;
+  for (const run of block.runs) {
+    offsets.set(run, length);
+    if (run.state !== 'del') length += run.text.length;
+  }
 
   const controls = (entry: ReviewChange) => (
     <ChangeControls
@@ -232,7 +302,15 @@ const Paragraph = memo(function Paragraph({
   const text = (
     <>
       {pieces.map((piece, index) => {
-        const runs = piece.runs.map((run, runIndex) => <Run key={runIndex} run={run} />);
+        const runs = piece.runs.map((run, runIndex) => (
+          <Run
+            key={runIndex}
+            run={run}
+            {...(basis && run.state === 'ins'
+              ? { marked: basisMarkedText(run, offsets.get(run) ?? 0, marks ?? [], basis) }
+              : {})}
+          />
+        ));
         if (!piece.change) return <span key={index}>{runs}</span>;
         return (
           <span key={index}>
@@ -245,11 +323,11 @@ const Paragraph = memo(function Paragraph({
             >
               {runs}
             </span>
-            {piece.endsChange && controls(piece.change)}
+            {piece.endsChange && !basis && controls(piece.change)}
           </span>
         );
       })}
-      {changesWithoutText.map((entry) => (
+      {(basis ? [] : changesWithoutText).map((entry) => (
         <span key={entry.key} data-change-key={entry.key}>
           {controls(entry)}
         </span>
@@ -303,6 +381,7 @@ interface BlocksProps {
   disabled: boolean;
   canResolve: boolean;
   onResolve: Resolve;
+  basis: BasisView | null;
 }
 
 function Blocks({ blocks, currentKey, ...rest }: BlocksProps) {
@@ -353,6 +432,7 @@ function hasText(blocks: readonly ReviewBlock[]): boolean {
  */
 export const ReviewPane = memo(function ReviewPane({
   title,
+  documentPath,
   loadRedline,
   revisionKey,
   onAccept,
@@ -453,6 +533,51 @@ export const ReviewPane = memo(function ReviewPane({
     [onAccept, onReject, replace, reload]
   );
 
+  const basis = useContext(BasisContext);
+  const [basisOn, setBasisOn] = useState(false);
+  const [basisIndex, setBasisIndex] = useState<number | null>(null);
+  const canCheckBasis = Boolean(
+    basis && documentPath && changes.length > 0 && basis.source?.document !== documentPath
+  );
+  const showsBasis = canCheckBasis && basisOn;
+  const check = useBasisCheck(basis, documentPath, redline?.model ?? null, showsBasis);
+  const basisItems =
+    check.state.status === 'done' && check.state.result.ok ? check.state.result.items : null;
+  const marks = useMemo(() => (basisItems ? marksOf(basisItems) : null), [basisItems]);
+  const showPlace = basis?.showPlace;
+
+  // The rows are in reading order, so another number of rows means that the place is not the same.
+  // A new check has no rows for a moment: the row stays selected, for example after a choice.
+  const rowCount = basisItems?.length;
+  const lastRowCountRef = useRef(rowCount);
+  useEffect(() => {
+    if (rowCount === undefined || rowCount === lastRowCountRef.current) return;
+    lastRowCountRef.current = rowCount;
+    setBasisIndex(null);
+  }, [rowCount]);
+
+  const selectFromList = useCallback((index: number) => {
+    setBasisIndex(index);
+    scrollerRef.current
+      ?.querySelector(`[data-basis-mark="${index}"]`)
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
+  const selectFromText = useCallback(
+    (index: number) => {
+      setBasisIndex(index);
+      const place = basisItems ? firstPlaceOf(basisItems[index]) : undefined;
+      if (place) showPlace?.(place.parts[0]);
+    },
+    [basisItems, showPlace]
+  );
+  const basisView = useMemo<BasisView | null>(
+    () =>
+      showsBasis
+        ? { marks: marks ?? NO_MARKS, currentIndex: basisIndex, onSelect: selectFromText }
+        : null,
+    [showsBasis, marks, basisIndex, selectFromText]
+  );
+
   const total = changes.length;
   const currentAt =
     currentKey === null ? -1 : changes.findIndex((entry) => entry.key === currentKey);
@@ -512,7 +637,7 @@ export const ReviewPane = memo(function ReviewPane({
           )}
         </span>
         <div className="min-w-0 flex-1" />
-        {canResolve && confirmingAll ? (
+        {canResolve && confirmingAll && !showsBasis ? (
           <span role="group" aria-label="Confirm" className="flex min-w-0 items-center gap-1.5">
             <span className="min-w-0 truncate text-text-primary">
               {confirmingAll === 'accept' ? 'Accept' : 'Reject'} all {total} changes?
@@ -531,6 +656,7 @@ export const ReviewPane = memo(function ReviewPane({
           </span>
         ) : (
           canResolve &&
+          !showsBasis &&
           total > 1 && (
             <>
               <button
@@ -551,6 +677,24 @@ export const ReviewPane = memo(function ReviewPane({
               </button>
             </>
           )
+        )}
+        {canCheckBasis && (
+          <button
+            type="button"
+            className={cn(
+              toolPillClass,
+              showsBasis && 'bg-background-inverse text-text-inverse hover:text-text-inverse'
+            )}
+            aria-pressed={showsBasis}
+            title="Compare each addition with the application as filed"
+            onClick={() => {
+              setConfirmingAll(null);
+              if (!basisOn) basis?.refresh();
+              setBasisOn(!basisOn);
+            }}
+          >
+            Basis
+          </button>
         )}
         {onOpenInWord && (
           <button
@@ -584,46 +728,65 @@ export const ReviewPane = memo(function ReviewPane({
         </div>
       )}
 
-      <div
-        ref={scrollerRef}
-        tabIndex={0}
-        role="region"
-        aria-label={title}
-        aria-busy={busy}
-        className={cn('@container min-h-0 flex-1 overflow-auto outline-none', deskClass)}
-      >
-        {state.status === 'loading' ? (
-          <div className="flex h-full items-center justify-center gap-2 text-xs text-text-secondary">
-            <LoaderCircle className="size-3.5 animate-spin" />
-            Opening…
-          </div>
-        ) : !view ? (
-          <div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
-            <p className="text-sm font-medium text-text-primary">This document cannot show here</p>
-            <p className="max-w-xs text-xs leading-relaxed text-text-secondary">
-              Word can have it open and locked, or the file is damaged or not a Word document.
-              {onOpenInWord ? ' Open it in Word to check it.' : ''}
-            </p>
-          </div>
-        ) : (
-          <div className="p-5 @max-[520px]:p-2.5">
-            {hasText(view.blocks) ? (
-              <article className="pb-docx-sheet mx-auto max-w-[680px] rounded-[4px] border-[0.5px] border-border-primary bg-background-primary px-9 pb-10 pt-8 text-text-primary shadow-sm @max-[520px]:px-5 @max-[520px]:pt-6">
-                <Blocks
-                  blocks={view.blocks}
-                  currentKey={currentKey}
-                  disabled={busy}
-                  canResolve={canResolve}
-                  onResolve={resolve}
-                />
-              </article>
+      <div className="@container flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-row @max-[560px]:flex-col">
+          <div
+            ref={scrollerRef}
+            tabIndex={0}
+            role="region"
+            aria-label={title}
+            aria-busy={busy}
+            className={cn('@container min-h-0 flex-1 overflow-auto outline-none', deskClass)}
+          >
+            {state.status === 'loading' ? (
+              <div className="flex h-full items-center justify-center gap-2 text-xs text-text-secondary">
+                <LoaderCircle className="size-3.5 animate-spin" />
+                Opening…
+              </div>
+            ) : !view ? (
+              <div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
+                <p className="text-sm font-medium text-text-primary">
+                  This document cannot show here
+                </p>
+                <p className="max-w-xs text-xs leading-relaxed text-text-secondary">
+                  Word can have it open and locked, or the file is damaged or not a Word document.
+                  {onOpenInWord ? ' Open it in Word to check it.' : ''}
+                </p>
+              </div>
             ) : (
-              <p className="py-10 text-center text-xs text-text-secondary">
-                This document has no text yet.
-              </p>
+              <div className="p-5 @max-[520px]:p-2.5">
+                {hasText(view.blocks) ? (
+                  <article className="pb-docx-sheet mx-auto max-w-[680px] rounded-[4px] border-[0.5px] border-border-primary bg-background-primary px-9 pb-10 pt-8 text-text-primary shadow-sm @max-[520px]:px-5 @max-[520px]:pt-6">
+                    <Blocks
+                      blocks={view.blocks}
+                      currentKey={currentKey}
+                      disabled={busy}
+                      canResolve={canResolve}
+                      onResolve={resolve}
+                      basis={basisView}
+                    />
+                  </article>
+                ) : (
+                  <p className="py-10 text-center text-xs text-text-secondary">
+                    This document has no text yet.
+                  </p>
+                )}
+              </div>
             )}
           </div>
-        )}
+          {showsBasis && basis && documentPath && (
+            <BasisList
+              basis={basis}
+              documentPath={documentPath}
+              state={check.state}
+              ocr={check.ocr}
+              readWithOcr={check.readWithOcr}
+              currentIndex={basisIndex}
+              onSelect={selectFromList}
+              className="w-[272px] flex-none border-l border-border-secondary @max-[560px]:h-1/2 @max-[560px]:w-full @max-[560px]:border-l-0 @max-[560px]:border-t"
+            />
+          )}
+        </div>
       </div>
     </div>
   );

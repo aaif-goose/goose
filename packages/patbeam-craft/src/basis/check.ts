@@ -1,4 +1,5 @@
 import { parseClaims } from '../claims/parseClaims.js';
+import { hashDocxText } from '../ooxml/paragraphs.js';
 import type { RedlineModel } from '../ooxml/review.js';
 import { readAmendments, type BasisAddition, type BasisUncompared } from './additions.js';
 import { indexSource, type BasisPlace, type BasisSourceText, type Match, type SourceIndex } from './source.js';
@@ -25,10 +26,30 @@ interface BasisRow {
 }
 
 interface BasisAdditionRow extends BasisRow {
+  /**
+   * The identity of the addition for a passage that the person chose. It is made from the claim
+   * and the compared words, so a choice does not stay when the attorney changes the words.
+   */
+  key: string;
+  /** `[start, end)` of the added words in the paragraph with each change accepted. */
+  range: { start: number; end: number };
   /** Deleted text directly at the addition. */
   replaces: string[];
   /** The addition with the words around it: what the check compared. */
   phrase: string;
+  /** The words of the phrase before and after the addition. */
+  before: string;
+  after: string;
+}
+
+/** A passage that the person chose for an addition with no exact words. */
+export interface BasisChoice {
+  key: string;
+  /** SHA-256 of the source that holds the passage. For another version of the file it does not count. */
+  sha256: string;
+  /** The page of the file. Absent for a Word file. */
+  sheet?: number;
+  quote: string;
 }
 
 /** The addition with a part of the words around it, for a phrase that is only partly in the source. */
@@ -53,6 +74,7 @@ export type BasisItem =
       words?: { word: string; place: BasisPlace }[];
     })
   | (BasisAdditionRow & { result: 'not-found'; missingWords: string[] })
+  | (BasisAdditionRow & { result: 'chosen'; place: BasisPlace })
   | (BasisRow & { result: 'deletion' });
 
 export type BasisCheckRefusal = 'source-changed' | 'source-has-no-text' | 'different-languages' | 'no-tracked-changes';
@@ -72,6 +94,10 @@ export type BasisCheckResult =
 
 function phraseText(paragraph: string, tokens: readonly Token[]): string {
   return paragraph.slice(tokens[0].start, tokens[tokens.length - 1].end).replace(/\s+/gu, ' ');
+}
+
+function contextText(paragraph: string, start: number, end: number): string {
+  return paragraph.slice(start, end).replace(/\s+/gu, ' ').trim();
 }
 
 function longestPart(item: BasisAddition, source: SourceIndex): BasisPartialPhrase | undefined {
@@ -110,7 +136,7 @@ function claimWithParents(claims: ReadonlyMap<number, string>): (claim: number) 
  * Compares each tracked addition with the application as filed. It compares words only. It does
  * not say that an amendment is allowed, and it changes nothing.
  */
-export function checkBasis(model: RedlineModel, source: BasisSource): BasisCheckResult {
+export function checkBasis(model: RedlineModel, source: BasisSource, choices: readonly BasisChoice[] = []): BasisCheckResult {
   if (source.sha256 !== source.markedSha256) return { ok: false, reason: 'source-changed' };
   const sourceText = source.text.kind === 'pdf' ? source.text.pages.map((page) => page.text).join('\n') : source.text.paragraphs.join('\n');
   if (!/\p{L}/u.test(sourceText)) return { ok: false, reason: 'source-has-no-text' };
@@ -134,6 +160,21 @@ export function checkBasis(model: RedlineModel, source: BasisSource): BasisCheck
     return index.partsInSentence(match).filter(({ term, sign }) => !claimSigns.has(sign) && !holdsTerm(claimTokens, tokenize(term, language)));
   };
 
+  const keys = new Map<string, number>();
+  const keyOf = (item: BasisAddition): string => {
+    const words = (tokens: readonly Token[]) => tokens.map((token) => token.forms[0]).join(' ');
+    const identity = [item.claim ?? '', words(item.before), words(item.addition), words(item.after)].join('\n');
+    const count = keys.get(identity) ?? 0;
+    keys.set(identity, count + 1);
+    return hashDocxText(`${identity}\n${count}`).slice(0, 32);
+  };
+  const chosenPlaces = new Map(
+    choices.flatMap((choice) => {
+      const place = choice.sha256 === source.sha256 ? index.placeOfQuote(choice) : undefined;
+      return place ? [[choice.key, place] as const] : [];
+    }),
+  );
+
   const compare = (item: BasisAddition): BasisItem => {
     const phrase = [...item.before, ...item.addition, ...item.after];
     const row: BasisAdditionRow = {
@@ -142,14 +183,20 @@ export function checkBasis(model: RedlineModel, source: BasisSource): BasisCheck
       changeIds: item.changeIds,
       authors: item.authors,
       text: item.text.replace(/\s+/gu, ' '),
+      key: keyOf(item),
+      range: item.range,
       replaces: item.replaces,
       phrase: phraseText(item.paragraphText, phrase),
+      before: contextText(item.paragraphText, phrase[0].start, item.range.start),
+      after: contextText(item.paragraphText, item.range.end, phrase[phrase.length - 1].end),
     };
     const isSingleWord = phrase.filter((token) => token.kind !== 'mark').length < 2;
     const matches = isSingleWord ? [] : index.find(phrase, MAX_PLACES);
     if (matches.length > 0) {
       return { ...row, result: 'same-words', places: matches.map((match) => ({ ...index.placeOf(match), alsoInSentence: unnamedParts(item, match) })) };
     }
+    const place = chosenPlaces.get(row.key);
+    if (place) return { ...row, result: 'chosen', place };
     const longest = longestPart(item, index);
     if (longest) return { ...row, result: 'different-context', longest };
 
