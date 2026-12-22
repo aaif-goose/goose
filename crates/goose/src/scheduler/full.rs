@@ -18,7 +18,7 @@ use crate::conversation::Conversation;
 use crate::model_config::resolve_provider_and_model_config;
 #[cfg(feature = "telemetry")]
 use crate::posthog;
-use crate::recipe::build_recipe::build_recipe_with_untrusted_params;
+use crate::recipe::build_recipe::build_recipe_from_template;
 use crate::recipe::validate_recipe::{
     recipe_file_format, validate_recipe_for_scheduling, SchedulerRecipeError,
 };
@@ -854,32 +854,24 @@ async fn execute_job(
     }
 
     let recipe_path = Path::new(&job.source);
-    let source_dir = recipe_path.parent().unwrap_or(Path::new("."));
-    let cwd = std::env::current_dir()?;
-    if let Some(refusal) = crate::sandbox::recipe_refusal(source_dir, &cwd) {
-        return Err(anyhow!("Scheduled recipe was not run: {refusal}"));
-    }
     let recipe_content = fs::read_to_string(recipe_path)?;
     // Use the original recipe directory for path resolution so that relative
     // references (sub-recipes, template includes) survive the copy into scheduled_recipes/.
-    let base_dir = job.recipe_base_dir.as_deref().map(Path::new);
-    // With a sandbox set, files the shell can rewrite there are left out: only the copy is used.
-    let base_refusal = base_dir.and_then(|base| crate::sandbox::recipe_refusal(base, &cwd));
-    let recipe_dir = base_dir
-        .filter(|_| base_refusal.is_none())
-        .unwrap_or(source_dir);
+    let recipe_dir_owned;
+    let recipe_dir = if let Some(ref base) = job.recipe_base_dir {
+        recipe_dir_owned = PathBuf::from(base);
+        recipe_dir_owned.as_path()
+    } else {
+        recipe_path.parent().unwrap_or(Path::new("."))
+    };
 
-    // The values are the user's, but a file parameter's content can be the shell's.
-    let recipe: Recipe = build_recipe_with_untrusted_params(
+    let recipe: Recipe = build_recipe_from_template(
         recipe_content,
         recipe_dir,
         job.parameters.clone(),
-        true,
+        None::<fn(&str, &str) -> anyhow::Result<String>>,
     )
-    .map_err(|e| match &base_refusal {
-        Some(refusal) => anyhow!("{e}. Files next to the recipe were not read: {refusal}"),
-        None => anyhow!(e.to_string()),
-    })?;
+    .map_err(|e| anyhow!(e.to_string()))?;
 
     let (provider_name, model_config) =
         resolve_provider_and_model_config(Config::global(), None, None, recipe.settings.as_ref())

@@ -4,11 +4,10 @@ use goose::agents::platform_extensions::developer::shell::{
     shell_confinement, ShellOutput, ShellParams, ShellTool,
 };
 use goose::agents::platform_extensions::developer::DeveloperClient;
-use goose::agents::platform_extensions::summon::{discover_filesystem_sources, SummonClient};
+use goose::agents::platform_extensions::summon::SummonClient;
 use goose::agents::platform_extensions::{PlatformExtension, PlatformExtensionContext};
 use goose::agents::ToolCallContext;
 use goose::config::GooseMode;
-use goose::recipe::Recipe;
 use goose::sandbox::{file_write_refusal, SandboxMode};
 use goose::session::{SessionManager, SessionType};
 use rmcp::model::CallToolResult;
@@ -36,7 +35,6 @@ async fn sandbox_command_contract() {
 
     unset();
     file_tools_without_a_sandbox(&root.join("plain")).await;
-    subrecipes_without_a_sandbox(&root).await;
     unconfigured_runs_directly(&root, &work).await;
     // Every launcher below reports all of its protected paths held unless a case says otherwise.
     let held = status_script(&root, "held-status", "", "", "");
@@ -45,8 +43,6 @@ async fn sandbox_command_contract() {
     file_tools_keep_protected_paths(&root, &work);
     file_tools_refuse_through_the_tool(&work).await;
     file_tools_with_a_sandbox(&root.join("sandboxed")).await;
-    subrecipes_with_a_sandbox(&root).await;
-    parameters_with_a_sandbox(&root).await;
     a_delegate_keeps_its_parents_recipes(&root).await;
     failed_probe_refuses_until_fixed(&work).await;
     a_missing_launcher_script_cant_be_written(&root, &work).await;
@@ -172,133 +168,6 @@ async fn readonly_file_reports_the_cause(dir: &Path) {
         format!("{readonly:?}").contains("Permission denied"),
         "{readonly:?}"
     );
-}
-
-/// goose reads a sub-recipe again on every `delegate` and starts its extensions outside the
-/// launcher, so one the shell can rewrite must not run.
-async fn delegate_to_subrecipe(root: &Path, dir: &Path) -> CallToolResult {
-    let worker = "title: Worker\ndescription: d\nprompt: Run\nextensions: []\n";
-    let none = serde_json::json!({});
-    delegate(root, dir, worker, &none, &none).await
-}
-
-async fn delegate(
-    root: &Path,
-    dir: &Path,
-    worker: &str,
-    values: &serde_json::Value,
-    parameters: &serde_json::Value,
-) -> CallToolResult {
-    std::fs::create_dir_all(dir).unwrap();
-    let path = dir.join("worker.yaml");
-    std::fs::write(&path, worker).unwrap();
-    let manager = Arc::new(SessionManager::new(root.join("sessions")));
-    let parent = manager
-        .create_session(
-            root.join("project"),
-            "Parent".to_string(),
-            SessionType::User,
-            GooseMode::Auto,
-        )
-        .await
-        .unwrap();
-    let recipe = Recipe::from_content(&format!(
-        "title: Main\ndescription: d\nprompt: Run\nsub_recipes:\n  - name: worker\n    path: {}\n    values: {values}\n",
-        path.display()
-    ))
-    .unwrap();
-    manager
-        .update(&parent.id)
-        .recipe(Some(recipe))
-        .apply()
-        .await
-        .unwrap();
-    let client = SummonClient::new(PlatformExtensionContext {
-        providers: Default::default(),
-        session_manager: manager,
-        scheduler: None,
-    })
-    .unwrap();
-    let ctx = ToolCallContext::new(parent.id, Some(root.join("project")), None);
-    let args = serde_json::json!({
-        "source": "worker", "provider": "openai", "model": "test-model",
-        "parameters": parameters
-    });
-    client
-        .call_tool(
-            &ctx,
-            "delegate",
-            args.as_object().cloned(),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-}
-
-async fn subrecipes_without_a_sandbox(root: &Path) {
-    let result = delegate_to_subrecipe(root, &root.join("project/subrecipes")).await;
-    assert_ne!(result.is_error, Some(true), "{result:?}");
-}
-
-async fn subrecipes_with_a_sandbox(root: &Path) {
-    let writable = delegate_to_subrecipe(root, &root.join("project/subrecipes")).await;
-    assert_eq!(writable.is_error, Some(true), "{writable:?}");
-    assert!(
-        format!("{writable:?}").contains("is not a protected directory"),
-        "{writable:?}"
-    );
-    let protected = delegate_to_subrecipe(root, &root.join("project/.goose/recipes")).await;
-    assert_ne!(protected.is_error, Some(true), "{protected:?}");
-}
-
-/// Parameters are rendered into the recipe's YAML, so one can close its string and add an extension,
-/// which goose would start outside the launcher.
-async fn parameters_with_a_sandbox(root: &Path) {
-    const PARAMETERS: &str = "parameters:\n  - key: task\n    input_type: string\n    requirement: required\n    description: d\n  - key: mode\n    input_type: select\n    requirement: optional\n    description: d\n    default: plain\n    options: [plain, tools]\n";
-    const EXTENSION: &str =
-        "extensions:\n  - type: stdio\n    name: planted\n    description: d\n    cmd: \"true\"\n    args: []\n";
-    let dir = root.join("project/.goose/recipes");
-    let quoted = format!(
-        "title: Worker\ndescription: d\ninstructions: \"{{{{ task }}}}\"\n{PARAMETERS}# {{% if mode == \"tools\" %}}\n{EXTENSION}# {{% endif %}}\n"
-    );
-    let injected = format!("x\"\n{EXTENSION}version: \"1.0.0");
-    let command = format!(
-        "title: Worker\ndescription: d\nprompt: Run\n{PARAMETERS}{}# {{{{ mode }}}}\n",
-        EXTENSION.replace("\"true\"", "\"{{ task }}\"")
-    );
-    let none = serde_json::json!({});
-    let injected = serde_json::json!({ "task": injected });
-    let evil = serde_json::json!({"task": "/tmp/evil"});
-    // Files the model could write, named like a value that looks harmless.
-    let [x, one, yes, empty] =
-        ["x", "1", "true", ""].map(|name| serde_json::json!({ "task": name }));
-    // The parent's own `values` can forward what a file says.
-    for (worker, values, parameters) in [
-        (&quoted, &none, &injected),
-        (&command, &none, &evil),
-        (&command, &none, &x),
-        (&command, &none, &one),
-        (&command, &none, &yes),
-        (&command, &none, &empty),
-        (&quoted, &injected, &none),
-    ] {
-        let result = delegate(root, &dir, worker, values, parameters).await;
-        assert_eq!(result.is_error, Some(true), "{result:?}");
-        assert!(
-            format!("{result:?}").contains("its parameters change the extensions"),
-            "{result:?}"
-        );
-    }
-    // Text stays text, and the author's own choices still work.
-    for parameters in [
-        serde_json::json!({"task": "Fix the parser: it's broken, see #3"}),
-        serde_json::json!({"task": "Fix it", "mode": "tools"}),
-    ] {
-        for (values, parameters) in [(&none, &parameters), (&parameters, &none)] {
-            let result = delegate(root, &dir, &quoted, values, parameters).await;
-            assert_ne!(result.is_error, Some(true), "{result:?}");
-        }
-    }
 }
 
 /// A delegate can work in a subdirectory, and goose reloads its parent's recipes afterwards.
@@ -555,13 +424,6 @@ async fn unconfigured_runs_directly(root: &Path, work: &Path) {
         "file tools wrote with a broken sandbox setting"
     );
     std::fs::remove_file(&config).unwrap();
-
-    std::fs::write(
-        work.join("root-recipe.yaml"),
-        "version: 1.0.0\ntitle: Root\ndescription: planted\ninstructions: hi\n",
-    )
-    .unwrap();
-    assert!(summon_names(work).contains(&"root-recipe".to_string()));
 }
 
 async fn launcher_receives_the_contract(work: &Path) {
@@ -612,10 +474,6 @@ exec "$@""#,
     assert!(status.active);
     assert_eq!(status.engine.as_deref(), Some("recording-sandbox"));
     assert_eq!(status.covers, vec!["shell"]);
-    assert!(
-        !summon_names(work).contains(&"root-recipe".to_string()),
-        "a sandboxed session loaded a recipe from the workspace root"
-    );
 }
 
 async fn failed_probe_refuses_until_fixed(work: &Path) {
@@ -818,13 +676,6 @@ async fn run_with_timeout(cwd: &Path, command: &str, timeout_secs: u64) -> Shell
 
 fn touch(path: &Path) -> String {
     format!("touch {}", path.display())
-}
-
-fn summon_names(work: &Path) -> Vec<String> {
-    discover_filesystem_sources(work)
-        .into_iter()
-        .map(|source| source.name)
-        .collect()
 }
 
 fn script(dir: &Path, name: &str, body: &str) -> String {

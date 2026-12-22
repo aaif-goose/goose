@@ -320,28 +320,6 @@ pub fn file_write_refusal(path: &Path, cwd: &Path) -> Option<String> {
     hard_link_refusal(&path)
 }
 
-/// goose starts a recipe's extensions outside the launcher, so with a sandbox asked for it only
-/// runs recipes the shell can't rewrite. `dir` is the recipe's directory, all of which has to be
-/// protected: a template can include the files next to it. Directories protected only since
-/// another session loaded from them don't count: the model may have written there before.
-pub(crate) fn recipe_refusal(dir: &Path, cwd: &Path) -> Option<String> {
-    let protected = match configured() {
-        Ok(None) => return None,
-        Ok(Some(_)) => unique_resolved(session_paths(cwd)),
-        Err(error) => return Some(format!("the sandbox settings are unusable ({error})")),
-    };
-    let target = comparable(&resolved(dir));
-    if protected.iter().any(|(_, real)| target.starts_with(real)) {
-        return None;
-    }
-    Some(format!(
-        "{} is not a protected directory, and goose starts a recipe's extensions outside the \
-         sandbox. While {SANDBOX_COMMAND_KEY} is set, keep recipes in a recipe directory such \
-         as .goose/recipes",
-        dir.display()
-    ))
-}
-
 /// The model picks a delegate's directory `dir`, and a launcher argument can name a file that
 /// depends on it (`{cwd}/adapter.mjs`). One the session in `parent` doesn't protect could be the
 /// model's, and the delegate's first check would run it as the launcher.

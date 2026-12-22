@@ -74,16 +74,6 @@ impl ScheduleTool {
     }
 
     pub async fn execute(&self, arguments: serde_json::Value) -> ToolResult<Vec<ContentBlock>> {
-        let cwd = std::env::current_dir().unwrap_or_default();
-        self.execute_in(&cwd, arguments).await
-    }
-
-    /// `working_dir` decides which recipe directories the sandbox trusts.
-    pub async fn execute_in(
-        &self,
-        working_dir: &Path,
-        arguments: serde_json::Value,
-    ) -> ToolResult<Vec<ContentBlock>> {
         let action = arguments
             .get("action")
             .and_then(|v| v.as_str())
@@ -98,7 +88,7 @@ impl ScheduleTool {
         match action {
             "list" => self.handle_list_jobs(self.scheduler.clone()).await,
             "create" => {
-                self.handle_create_job(self.scheduler.clone(), working_dir, arguments)
+                self.handle_create_job(self.scheduler.clone(), arguments)
                     .await
             }
             "run_now" => self.handle_run_now(self.scheduler.clone(), arguments).await,
@@ -156,7 +146,6 @@ impl ScheduleTool {
     async fn handle_create_job(
         &self,
         scheduler: Arc<dyn SchedulerTrait>,
-        working_dir: &Path,
         arguments: serde_json::Value,
     ) -> ToolResult<Vec<ContentBlock>> {
         let recipe_path = arguments
@@ -188,12 +177,6 @@ impl ScheduleTool {
             .unwrap_or("background");
 
         let (content, canonical_recipe_path) = read_schedule_recipe(Path::new(recipe_path))?;
-        if let Some(refusal) = canonical_recipe_path
-            .parent()
-            .and_then(|dir| crate::sandbox::recipe_refusal(dir, working_dir))
-        {
-            return Err(recipe_file_error(&refusal));
-        }
         let recipe_dir = canonical_recipe_path
             .parent()
             .map(|path| path.to_string_lossy().into_owned());
