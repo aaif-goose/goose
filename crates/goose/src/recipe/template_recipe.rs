@@ -244,7 +244,9 @@ fn discover_template_variables(
             break;
         };
         // A shared base can be reached with different overrides in each include.
-        if !visited.insert((name.clone(), overridden.clone())) {
+        // The same base can be reached with the same overrides but different
+        // descendant block definitions, which change which nested blocks are kept.
+        if !visited.insert((name.clone(), overridden.clone(), descendants.clone())) {
             continue;
         }
         let template = match env.get_template(&name) {
@@ -295,7 +297,7 @@ fn active_template_source(
         .unwrap()
     });
     static SUPER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?s)"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(\bsuper\s*\()"#).unwrap()
+        Regex::new(r#"(?s)"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(\bsuper\b)"#).unwrap()
     });
     static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -912,6 +914,75 @@ instructions: "Return:
                 // As before the PR, "{%+" does not switch the recipe content to
                 // the rendered form.
                 assert_eq!(prepared, content);
+            }
+        }
+
+        #[test]
+        fn shared_base_keeps_nested_block_reached_through_super_in_any_include() {
+            let dir = tempfile::tempdir().unwrap();
+            for (name, source) in [
+                (
+                    "base",
+                    "{% block outer %}A{% block inner %}{{ target }}{% endblock %}B{% endblock %}",
+                ),
+                (
+                    "c1",
+                    "{% extends 'base' %}{% block outer %}{% block inner %}{{ super() }}{% endblock %}{% endblock %}",
+                ),
+                ("c2", "{% extends 'base' %}{% block outer %}X{% endblock %}"),
+                ("wrapper", "{% include 'c1' %}"),
+            ] {
+                std::fs::write(dir.path().join(name), source).unwrap();
+            }
+            for content in [
+                "{% include 'c1' %}{% include 'c2' %}",
+                "{% include 'c2' %}{% include 'c1' %}",
+                "{% include 'wrapper' %}{% include 'c2' %}",
+                "{% include 'c2' %}{% include 'wrapper' %}",
+            ] {
+                let (_, variables) = super::super::prepare_recipe_template(
+                    content,
+                    Some(dir.path().display().to_string()),
+                )
+                .unwrap();
+                assert!(variables.contains("target"), "{content}: {variables:?}");
+            }
+        }
+
+        #[test]
+        fn grouped_super_calls_keep_parent_block_parameters() {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(
+                dir.path().join("base"),
+                "{% block details %}P{{ target }}{% endblock %}",
+            )
+            .unwrap();
+            for content in [
+                "{% extends 'base' %}{% block details %}{{ (super)() }}{% endblock %}",
+                "{% extends 'base' %}{% block details %}{{ ( super )() }}{% endblock %}",
+                "{% extends 'base' %}{% block details %}{{ super() }}{% endblock %}",
+            ] {
+                let (_, variables) = super::super::prepare_recipe_template(
+                    content,
+                    Some(dir.path().display().to_string()),
+                )
+                .unwrap();
+                assert!(variables.contains("target"), "{content}: {variables:?}");
+            }
+            // Mentions of super() in strings, comments and raw sections do not
+            // use the parent block, which stays excluded.
+            for content in [
+                "{% extends 'base' %}{% block details %}{{ 'super()' }}{% endblock %}",
+                "{% extends 'base' %}{% block details %}{# super() #}X{% endblock %}",
+                "{% extends 'base' %}{% block details %}{% raw %}{{ super() }}{% endraw %}{% endblock %}",
+                "{% extends 'base' %}{% block details %}X{% endblock %}",
+            ] {
+                let (_, variables) = super::super::prepare_recipe_template(
+                    content,
+                    Some(dir.path().display().to_string()),
+                )
+                .unwrap();
+                assert!(!variables.contains("target"), "{content}: {variables:?}");
             }
         }
     }
