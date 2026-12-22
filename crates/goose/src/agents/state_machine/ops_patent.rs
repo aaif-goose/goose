@@ -226,10 +226,8 @@ impl Operation<Session, GooseEffect> for PatentOperation {
         if session.system_prompt_override.is_some() {
             return Ok(Vec::new());
         }
-        let doctrine = prompt_template::render_template(
-            PATENT_DOCTRINE_TEMPLATE,
-            &serde_json::json!({}),
-        )?;
+        let doctrine =
+            prompt_template::render_template(PATENT_DOCTRINE_TEMPLATE, &serde_json::json!({}))?;
         let mut parts = vec![(PATENT_DOCTRINE_PROMPT_KEY.to_string(), doctrine)];
 
         // Append firm_style.md whenever it contains real rules beyond a bare heading/HTML

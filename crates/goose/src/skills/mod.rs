@@ -1138,7 +1138,11 @@ mod tests {
         assert!(!entry.path.starts_with(builtin::BUILTIN_SKILL_PATH_PREFIX));
         assert_eq!(
             entry.supporting_files,
-            vec![user_ref.canonicalize().unwrap().to_string_lossy().into_owned()]
+            vec![user_ref
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()]
         );
     }
 }

@@ -45,6 +45,10 @@ import {
   WorkbenchRail,
   type WorkbenchControlSection,
 } from './rail/WorkbenchRail';
+import {
+  WorkbenchControlProvider,
+  type WorkbenchControlContextValue,
+} from './WorkbenchControlContext';
 import { AgentPanel, type ActiveWorkbenchSession } from './agent/AgentPanel';
 import {
   DEFAULT_SPLIT,
@@ -1897,7 +1901,33 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     handleOpenWebTab();
   }, [leaveControlView, handleOpenWebTab]);
 
-  const { chooseFolderAndOpen, openFolderPath } = workbench;
+  const { chooseFolderAndOpen, openFolderPath, recordJobChat } = workbench;
+  const hasActiveMatterJob = Boolean(workbench.matter && workbench.activeJob);
+
+  const handleControlSessionCreated = useCallback(
+    async (sessionId: string, _recipeTitle: string, initialMessage?: UserInput) => {
+      window.dispatchEvent(
+        new CustomEvent(AppEvents.ADD_ACTIVE_SESSION, {
+          detail: {
+            sessionId,
+            initialMessage,
+          },
+        })
+      );
+      await recordJobChat(sessionId);
+      focusAgent();
+      navigate('/');
+    },
+    [recordJobChat, focusAgent, navigate]
+  );
+
+  const workbenchControlValue = useMemo<WorkbenchControlContextValue>(
+    () => ({
+      workingDir: workbench.folderPath ?? undefined,
+      onSessionCreated: hasActiveMatterJob ? handleControlSessionCreated : undefined,
+    }),
+    [workbench.folderPath, hasActiveMatterJob, handleControlSessionCreated]
+  );
 
   const handleRailChooseFolder = useCallback(() => {
     leaveControlView();
@@ -2423,7 +2453,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               data-section={controlSection ?? undefined}
               className="absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col overflow-hidden bg-background-primary [&>.h-dvh]:h-full [&>.h-dvh>div]:pt-0"
             >
-              {controlContent}
+              <WorkbenchControlProvider value={workbenchControlValue}>
+                {controlContent}
+              </WorkbenchControlProvider>
             </section>
           )}
         </div>
