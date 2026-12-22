@@ -2531,6 +2531,12 @@
   "onboardingGuard.welcomeTitle": {
     "defaultMessage": "Welcome to PatBeam"
   },
+  "onboardingGuard.withoutAi": {
+    "defaultMessage": "Open a matter without AI"
+  },
+  "onboardingGuard.withoutAiDescription": {
+    "defaultMessage": "You can read documents and check the basis of claims. The chat needs a provider, and you can connect one later."
+  },
   "onboardingSuccess.allSet": {
     "defaultMessage": "You're all set to start using goose."
   },

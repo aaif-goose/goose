@@ -2531,6 +2531,12 @@
   "onboardingGuard.welcomeTitle": {
     "defaultMessage": "goose में आपका स्वागत है"
   },
+  "onboardingGuard.withoutAi": {
+    "defaultMessage": "AI के बिना मामला खोलें"
+  },
+  "onboardingGuard.withoutAiDescription": {
+    "defaultMessage": "आप दस्तावेज़ पढ़ सकते हैं और दावों का आधार जाँच सकते हैं। चैट के लिए प्रदाता चाहिए, जिसे आप बाद में जोड़ सकते हैं।"
+  },
   "onboardingSuccess.allSet": {
     "defaultMessage": "आप goose का उपयोग शुरू करने के लिए पूरी तरह तैयार हैं।"
   },

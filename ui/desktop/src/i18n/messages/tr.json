@@ -2531,6 +2531,12 @@
   "onboardingGuard.welcomeTitle": {
     "defaultMessage": "goose'a hoş geldiniz"
   },
+  "onboardingGuard.withoutAi": {
+    "defaultMessage": "Yapay zekâ olmadan dosya aç"
+  },
+  "onboardingGuard.withoutAiDescription": {
+    "defaultMessage": "Belgeleri okuyabilir ve istemlerin dayanağını kontrol edebilirsiniz. Sohbet için bir sağlayıcı gerekir; daha sonra bağlayabilirsiniz."
+  },
   "onboardingSuccess.allSet": {
     "defaultMessage": "goose'yi kullanmaya başlamaya hazırsınız."
   },

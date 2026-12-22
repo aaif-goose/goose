@@ -2531,6 +2531,12 @@
   "onboardingGuard.welcomeTitle": {
     "defaultMessage": "Добро пожаловать в goose"
   },
+  "onboardingGuard.withoutAi": {
+    "defaultMessage": "Открыть дело без ИИ"
+  },
+  "onboardingGuard.withoutAiDescription": {
+    "defaultMessage": "Вы можете читать документы и проверять основу пунктов формулы. Для чата нужен провайдер, его можно подключить позже."
+  },
   "onboardingSuccess.allSet": {
     "defaultMessage": "Все готово для начала работы с goose."
   },

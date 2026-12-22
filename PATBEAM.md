@@ -59,6 +59,7 @@ Fork changes stay isolated to a minimal surface:
 - `.github/workflows/pr-smoke-test.yml` (the live provider tests run only when the repository has an `ANTHROPIC_API_KEY` secret)
 - `ui/desktop/src/utils/feedbackLinks.ts`, `Diagnostics.tsx` & `AppSettingsSection.tsx` (bug and feature links open the PatBeam repository, with a warning that the page is public; the app no longer advises to attach the diagnostics report, because it holds the full chat)
 - `crates/goose/Cargo.toml` & `crates/goose-cli/Cargo.toml` (the `telemetry` feature is not in the defaults, so usage data cannot go to the Goose project), with `TELEMETRY_UI_ENABLED = false` in `ui/desktop/src/updates.ts` and no usage-data question in `OnboardingSuccess.tsx`
+- `ui/desktop/src/components/onboarding/OnboardingGuard.tsx` & `AiProviderContext.tsx` (a third choice on the first page opens the workbench without an AI provider; the Agent panel then shows "Connect a provider" in place of the chat box)
 - `.agents/skills/`, `docs/adr/`, `PATBEAM.md`
 
 ```bash

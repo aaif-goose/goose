@@ -27,6 +27,8 @@ import ChatInput, { type ChatInputAttachment } from '../../components/ChatInput'
 import type { SourceChip } from '../../components/workspace/extractMentionedFiles';
 import type { AgentViewDescriptor } from '../views/agentViewExtractor';
 import { ChatInputCard } from '../../components/ChatInputCard';
+import { useAiProvider } from '../../components/onboarding/AiProviderContext';
+import { Button } from '../../components/ui/button';
 import LoadingGoose from '../../components/LoadingGoose';
 import { cn } from '../../utils';
 import { ZoomButton } from '../panes/ZoomButton';
@@ -135,6 +137,7 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
 }) => {
   const { extensionsList } = useConfig();
   const setView = useNavigation();
+  const aiProvider = useAiProvider();
   const [isCreatingChat, setIsCreatingChat] = useState(false);
   const [chatsMenuOpen, setChatsMenuOpen] = useState(false);
   const [sessionTitles, setSessionTitles] = useState<Record<string, string>>({});
@@ -551,30 +554,44 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
               </p>
             </div>
 
-            <ChatInputCard>
-              <ChatInput
-                inputRef={newChatInputRef}
-                sessionId={null}
-                handleSubmit={handleStartNewChatSubmit}
-                chatState={isCreatingChat ? ChatState.LoadingConversation : ChatState.Idle}
-                hasActiveRun={false}
-                onStop={() => {}}
-                initialValue=""
-                setView={setView}
-                totalTokens={0}
-                accumulatedInputTokens={0}
-                accumulatedOutputTokens={0}
-                droppedFiles={[]}
-                onFilesProcessed={() => {}}
-                messages={[]}
-                disableAnimation={true}
-                workingDir={matterFolder}
-                onWorkingDirChange={noopWorkingDirChange}
-                hideDirectoryAndBranch={true}
-                appendAttachment={appendAttachment}
-                onAppendAttachmentConsumed={onAppendAttachmentConsumed}
-              />
-            </ChatInputCard>
+            {aiProvider.missing ? (
+              <div className="rounded-xl border border-border-primary px-4 py-4">
+                <p className="text-[13px] font-medium text-text-primary">
+                  The chat needs an AI provider
+                </p>
+                <p className="mb-3 mt-0.5 text-xs leading-relaxed text-text-tertiary">
+                  You can open documents and check the basis of claims without it.
+                </p>
+                <Button size="sm" onClick={aiProvider.connect}>
+                  Connect a provider
+                </Button>
+              </div>
+            ) : (
+              <ChatInputCard>
+                <ChatInput
+                  inputRef={newChatInputRef}
+                  sessionId={null}
+                  handleSubmit={handleStartNewChatSubmit}
+                  chatState={isCreatingChat ? ChatState.LoadingConversation : ChatState.Idle}
+                  hasActiveRun={false}
+                  onStop={() => {}}
+                  initialValue=""
+                  setView={setView}
+                  totalTokens={0}
+                  accumulatedInputTokens={0}
+                  accumulatedOutputTokens={0}
+                  droppedFiles={[]}
+                  onFilesProcessed={() => {}}
+                  messages={[]}
+                  disableAnimation={true}
+                  workingDir={matterFolder}
+                  onWorkingDirChange={noopWorkingDirChange}
+                  hideDirectoryAndBranch={true}
+                  appendAttachment={appendAttachment}
+                  onAppendAttachmentConsumed={onAppendAttachmentConsumed}
+                />
+              </ChatInputCard>
+            )}
 
             {isCreatingChat && (
               <div className="mt-3 px-2">
