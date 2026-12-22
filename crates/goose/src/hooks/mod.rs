@@ -237,6 +237,9 @@ pub struct HookContext {
     pub tool_input: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_output: Option<Value>,
+    /// `PostToolUseFailure` only: why the call failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -268,6 +271,7 @@ impl HookContext {
             tool_name: None,
             tool_input: None,
             tool_output: None,
+            error: None,
             message: None,
             last_assistant_message: None,
             working_dir: None,
@@ -288,6 +292,11 @@ impl HookContext {
 
     pub fn with_tool_output(mut self, output: Value) -> Self {
         self.tool_output = Some(output);
+        self
+    }
+
+    pub fn with_error(mut self, error: impl Into<String>) -> Self {
+        self.error = Some(error.into());
         self
     }
 
@@ -1063,27 +1072,43 @@ async fn run_command_hook_inner(
     let child = process
         .spawn()
         .with_context(|| format!("spawning hook `{command}`"))?;
-    // `hook` owns the process group. Dropping this future on timeout or
-    // cancellation kills that group before `kill_on_drop` reaps the leader.
     let mut hook = HookChild::new(child);
 
-    let mut stdin_delivered = true;
-    if let Some(mut stdin) = hook.child.stdin.take() {
+    // The payload is written while the output is read. A hook that prints as it
+    // reads would otherwise fill its stdout pipe and stop reading stdin, and both
+    // sides would wait on each other until the timeout.
+    let stdin = hook.child.stdin.take();
+    let deliver = async {
+        let Some(mut stdin) = stdin else {
+            return true;
+        };
         if let Err(err) = stdin.write_all(payload.as_bytes()).await {
-            stdin_delivered = false;
             warn!(command = %command, error = %err, "Could not deliver the hook payload");
-        } else if let Err(err) = stdin.shutdown().await {
-            stdin_delivered = false;
-            warn!(command = %command, error = %err, "Could not close the hook stdin pipe");
+            return false;
         }
-    }
-
-    let output = hook
-        .wait_with_output()
+        if let Err(err) = stdin.shutdown().await {
+            warn!(command = %command, error = %err, "Could not close the hook stdin pipe");
+            return false;
+        }
+        true
+    };
+    // Descendants can hold any of the three pipes open after the shell exits.
+    // Keep the leader unreaped until all three finish so its group ID cannot be reused.
+    let (stdin_delivered, pipes) = tokio::join!(deliver, hook.drain_output());
+    let (stdout, stderr) =
+        pipes.with_context(|| format!("reading output from hook `{command}`"))?;
+    let status = hook
+        .child
+        .wait()
         .await
         .with_context(|| format!("waiting on hook `{command}`"))?;
+    hook.group.disarm();
     Ok(HookRun {
-        output,
+        output: std::process::Output {
+            status,
+            stdout,
+            stderr,
+        },
         stdin_delivered,
     })
 }
@@ -1135,31 +1160,13 @@ impl HookChild {
         Self { group, child }
     }
 
-    async fn wait_with_output(&mut self) -> std::io::Result<std::process::Output> {
-        let mut stdout_pipe = self.child.stdout.take();
-        let mut stderr_pipe = self.child.stderr.take();
-        // Drain first. A descendant that inherited the pipes (for example
-        // `subprocess.Popen`) keeps them open after the leader exits. The
-        // leader stays an unreaped zombie until `wait` below, so its pid and
-        // process-group id cannot be reused while we are blocked here. The
-        // guard is still armed: dropping this future SIGKILLs that group.
-        let (stdout, stderr) = tokio::try_join!(
-            read_optional_pipe(&mut stdout_pipe),
-            read_optional_pipe(&mut stderr_pipe),
-        )?;
-        // tokio-rs/tokio#4309: drop the pipes ourselves after `try_join`.
-        drop(stdout_pipe);
-        drop(stderr_pipe);
-
-        let status = self.child.wait().await?;
-        // Both pipes hit EOF and the leader is reaped. Disarm before returning
-        // so a later drop cannot signal a recycled process-group id.
-        self.group.disarm();
-        Ok(std::process::Output {
-            status,
-            stdout,
-            stderr,
-        })
+    async fn drain_output(&mut self) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
+        let mut stdout = self.child.stdout.take();
+        let mut stderr = self.child.stderr.take();
+        tokio::try_join!(
+            read_optional_pipe(&mut stdout),
+            read_optional_pipe(&mut stderr),
+        )
     }
 }
 
@@ -1236,6 +1243,20 @@ fn expand_plugin_root(command: &str, plugin_root: &Path) -> String {
 mod tests {
     use super::*;
     use crate::plugins::discovery::{DiscoveredPlugin, PluginScope};
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_hook_that_echoes_a_large_payload_does_not_stall() {
+        let tmp = tempfile::tempdir().unwrap();
+        let payload = "x".repeat(1024 * 1024);
+
+        let hook = run_command_hook("cat", tmp.path(), &payload, Duration::from_secs(10))
+            .await
+            .unwrap();
+
+        assert!(hook.stdin_delivered);
+        assert_eq!(hook.output.stdout.len(), payload.len());
+    }
 
     fn write_plugin(root: &Path, name: &str, hooks_json: &str) -> PathBuf {
         let plugin = root.join(name);
@@ -2231,7 +2252,6 @@ mod tests {
         );
 
         let shell = ShellTool::new()
-            .unwrap()
             .shell(ShellParams {
                 command: "path-probe".to_string(),
                 timeout_secs: None,

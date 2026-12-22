@@ -9,8 +9,8 @@ use tokio::sync::watch;
 
 use crate::{
     canonical::{
-        catalog::ProviderSetupMetadata, map_to_canonical_model, recommended_models_from_registry,
-        CanonicalModelRegistry,
+        catalog::ProviderSetupMetadata, catalog_model_names, is_chat_recommendation,
+        map_to_canonical_model, CanonicalModelRegistry,
     },
     conversation::{
         message::{Message, MessageContentBlock},
@@ -34,10 +34,6 @@ pub struct ProviderMetadata {
     pub display_name: String,
     /// Description of the provider's capabilities
     pub description: String,
-    /// The default/recommended model for this provider
-    pub default_model: String,
-    /// A list of currently known models with their capabilities
-    pub known_models: Vec<ModelInfo>,
     /// Link to the docs where models can be found
     pub model_doc_link: String,
     /// Required configuration keys
@@ -51,6 +47,12 @@ pub struct ProviderMetadata {
     /// Structured deprecation information for providers kept for compatibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deprecated: Option<ProviderDeprecation>,
+    /// The models.dev provider this provider is, when its name differs from that id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_provider_id: Option<String>,
+    /// Listed before the user searches for a provider.
+    #[serde(default)]
+    pub featured: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,8 +65,6 @@ impl ProviderMetadata {
         name: &str,
         display_name: &str,
         description: &str,
-        default_model: &str,
-        model_names: Vec<&str>,
         model_doc_link: &str,
         config_keys: Vec<ConfigKey>,
     ) -> Self {
@@ -72,39 +72,13 @@ impl ProviderMetadata {
             name: name.to_string(),
             display_name: display_name.to_string(),
             description: description.to_string(),
-            default_model: default_model.to_string(),
-            known_models: model_names
-                .iter()
-                .map(|&model_name| model_info_for_provider_model(name, model_name))
-                .collect(),
             model_doc_link: model_doc_link.to_string(),
             config_keys,
             setup_steps: vec![],
             setup: None,
             deprecated: None,
-        }
-    }
-
-    pub fn with_models(
-        name: &str,
-        display_name: &str,
-        description: &str,
-        default_model: &str,
-        models: Vec<ModelInfo>,
-        model_doc_link: &str,
-        config_keys: Vec<ConfigKey>,
-    ) -> Self {
-        Self {
-            name: name.to_string(),
-            display_name: display_name.to_string(),
-            description: description.to_string(),
-            default_model: default_model.to_string(),
-            known_models: models,
-            model_doc_link: model_doc_link.to_string(),
-            config_keys,
-            setup_steps: vec![],
-            setup: None,
-            deprecated: None,
+            catalog_provider_id: None,
+            featured: false,
         }
     }
 
@@ -113,13 +87,13 @@ impl ProviderMetadata {
             name: "".to_string(),
             display_name: "".to_string(),
             description: "".to_string(),
-            default_model: "".to_string(),
-            known_models: vec![],
             model_doc_link: "".to_string(),
             config_keys: vec![],
             setup_steps: vec![],
             setup: None,
             deprecated: None,
+            catalog_provider_id: None,
+            featured: false,
         }
     }
 
@@ -130,6 +104,11 @@ impl ProviderMetadata {
 
     pub fn with_setup(mut self, setup: ProviderSetupMetadata) -> Self {
         self.setup = Some(setup);
+        self
+    }
+
+    pub fn with_catalog_provider_id(mut self, catalog_provider_id: &str) -> Self {
+        self.catalog_provider_id = Some(catalog_provider_id.to_string());
         self
     }
 
@@ -230,10 +209,20 @@ impl ConfigKey {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningFormat {
+    /// Reasoning models get a reasoning effort. Only OpenAI's own models get
+    /// the rest of OpenAI's reasoning request shape.
+    #[default]
+    Effort,
+    /// Every reasoning model gets OpenAI's reasoning request shape: a
+    /// `developer` prompt, `max_completion_tokens` and no `temperature`.
+    #[serde(rename = "openai")]
+    OpenAi,
+}
+
 /// How a model's thinking is replayed back to the provider on subsequent turns.
-///
-/// Cerebras rejects requests that replay `messages[].reasoning_content`, so such models
-/// declare an inline `content` form instead.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum ThinkingPreservationFormat {
@@ -243,6 +232,8 @@ pub enum ThinkingPreservationFormat {
     ContentXml,
     /// Replay in the separate `reasoning_content` field, the OpenAI-compatible default.
     ReasoningContent,
+    /// Replay in the separate `reasoning` field.
+    Reasoning,
 }
 
 /// Information about a model's capabilities
@@ -421,11 +412,95 @@ pub fn merge_configured_model_info(
         .collect()
 }
 
-pub fn known_models_from_registry(provider: &str) -> Vec<ModelInfo> {
-    recommended_models_from_registry(provider)
+pub fn catalog_model_info(catalog_provider_id: &str) -> Vec<ModelInfo> {
+    catalog_model_names(catalog_provider_id)
         .into_iter()
-        .map(|name| model_info_for_provider_model(provider, &name))
+        .map(|name| model_info_for_provider_model(catalog_provider_id, &name))
         .collect()
+}
+
+fn configured_names(models: &[ModelInfo]) -> Vec<String> {
+    models.iter().map(|m| m.name.clone()).collect()
+}
+
+/// A successful inventory (even an empty one) outranks user declarations and the catalog.
+pub fn resolve_model_inventory<T>(
+    discovered: Option<Vec<T>>,
+    configured: &[ModelInfo],
+    from_config: impl FnOnce(&[ModelInfo]) -> Vec<T>,
+    from_catalog: impl FnOnce() -> Vec<T>,
+) -> Vec<T> {
+    discovered.unwrap_or_else(|| {
+        if configured.is_empty() {
+            from_catalog()
+        } else {
+            from_config(configured)
+        }
+    })
+}
+
+/// Apply catalog eligibility and ordering after provider-specific discovery filtering.
+pub fn recommended_model_ids(
+    provider_name: &str,
+    mut all_models: Vec<String>,
+    skip_canonical_filtering: bool,
+    toolshim: bool,
+) -> Result<Vec<String>, ProviderError> {
+    if skip_canonical_filtering {
+        all_models.retain(|model| is_chat_recommendation(provider_name, model, None, toolshim));
+        return Ok(all_models);
+    }
+
+    let registry = CanonicalModelRegistry::bundled().map_err(|e| {
+        ProviderError::ExecutionError(format!("Failed to load canonical registry: {}", e))
+    })?;
+
+    let mut models_with_dates: Vec<(String, Option<String>)> = all_models
+        .into_iter()
+        .filter_map(|model| {
+            let canonical_model = map_to_canonical_model(provider_name, &model, &registry)
+                .and_then(|canonical_id| {
+                    let (provider, model_name) = canonical_id.split_once('/')?;
+                    registry.get(provider, model_name)
+                });
+            is_chat_recommendation(provider_name, &model, canonical_model, toolshim)
+                .then(|| (model, canonical_model.and_then(|m| m.release_date.clone())))
+        })
+        .collect();
+
+    // Sort by release date (most recent first), then alphabetically for models without dates
+    models_with_dates.sort_by(|a, b| match (&a.1, &b.1) {
+        (Some(date_a), Some(date_b)) => date_b.cmp(date_a),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => a.0.cmp(&b.0),
+    });
+
+    Ok(models_with_dates
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect())
+}
+
+/// Keep authentication errors visible rather than treating them as unsupported discovery.
+pub fn with_catalog_fallback<T>(
+    discovered: Result<Vec<T>, ProviderError>,
+    fallback: impl FnOnce() -> Vec<T>,
+) -> Result<Vec<T>, ProviderError> {
+    match discovered {
+        Ok(models) => Ok(models),
+        Err(error @ (ProviderError::Authentication(_) | ProviderError::NotConfigured)) => {
+            Err(error)
+        }
+        Err(error) => {
+            let models = fallback();
+            if models.is_empty() && !error.is_endpoint_not_found() {
+                Err(error)
+            } else {
+                Ok(models)
+            }
+        }
+    }
 }
 
 /// Collect all chunks from a MessageStream into a single Message and ProviderUsage
@@ -443,6 +518,8 @@ pub async fn collect_stream(
         if let Some(msg) = msg_opt {
             final_message = Some(match final_message {
                 Some(mut prev) => {
+                    prev.metadata.output_token_limit_reached |=
+                        msg.metadata.output_token_limit_reached;
                     // A multi-block message is a complete unit from the
                     // provider (e.g. a closing Thinking block bundled with the
                     // start of subsequent content), not a raw incremental
@@ -453,7 +530,6 @@ pub async fn collect_stream(
                     let is_single_block_delta = msg.content.len() == 1;
                     for new_content in msg.content {
                         match (&mut prev.content.last_mut(), &new_content) {
-                            // Coalesce consecutive text blocks
                             (
                                 Some(MessageContentBlock::Text(last_text)),
                                 MessageContentBlock::Text(new_text),
@@ -468,11 +544,6 @@ pub async fn collect_stream(
                             {
                                 last_text.text.push_str(&new_text.text);
                             }
-                            // Coalesce consecutive thinking blocks, mirroring
-                            // Conversation::push's signature rules: append while
-                            // the previous block is unsigned or the incoming
-                            // delta shares its signature; a signed block never
-                            // absorbs a differently-signed delta.
                             (
                                 Some(MessageContentBlock::Thinking(last_thinking)),
                                 MessageContentBlock::Thinking(new_thinking),
@@ -533,6 +604,11 @@ pub trait Provider: MaybeSend + MaybeSync {
     /// Get the name of this provider instance
     fn get_name(&self) -> &str;
 
+    /// The models.dev provider whose model data describes this provider.
+    fn catalog_provider_id(&self) -> &str {
+        self.get_name()
+    }
+
     fn provider_session_id(&self) -> Option<String> {
         None
     }
@@ -567,7 +643,7 @@ pub trait Provider: MaybeSend + MaybeSync {
     /// configuration and discovery. The method is infallible because providers
     /// fall through to canonical metadata and the global default.
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
-        crate::context_limit::ContextLimitResolver::new(self.get_name())
+        crate::context_limit::ContextLimitResolver::new(self.catalog_provider_id())
             .resolve(model, override_limit, || async { Ok(None) })
             .await
     }
@@ -576,8 +652,24 @@ pub trait Provider: MaybeSend + MaybeSync {
         RetryConfig::default()
     }
 
+    fn configured_models(&self) -> &[ModelInfo] {
+        &[]
+    }
+
+    fn fallback_model_names(&self) -> Vec<String> {
+        resolve_model_inventory(None, self.configured_models(), configured_names, || {
+            catalog_model_names(self.catalog_provider_id())
+        })
+    }
+
+    fn fallback_chat_models(&self, toolshim: bool) -> Vec<String> {
+        resolve_model_inventory(None, self.configured_models(), configured_names, || {
+            crate::canonical::recommended_models_from_catalog(self.catalog_provider_id(), toolshim)
+        })
+    }
+
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        Ok(vec![])
+        Ok(self.fallback_model_names())
     }
 
     async fn fetch_supported_model_info(&self) -> Result<Vec<ModelInfo>, ProviderError> {
@@ -585,12 +677,15 @@ pub trait Provider: MaybeSend + MaybeSync {
             .fetch_supported_models()
             .await?
             .iter()
-            .map(|model_name| model_info_for_provider_model(self.get_name(), model_name))
+            .map(|model_name| model_info_for_provider_model(self.catalog_provider_id(), model_name))
             .collect())
     }
 
     async fn fetch_model_info(&self, model_name: &str) -> Result<ModelInfo, ProviderError> {
-        Ok(model_info_for_provider_model(self.get_name(), model_name))
+        Ok(model_info_for_provider_model(
+            self.catalog_provider_id(),
+            model_name,
+        ))
     }
 
     fn skip_canonical_filtering(&self) -> bool {
@@ -602,67 +697,12 @@ pub trait Provider: MaybeSend + MaybeSync {
     /// When `toolshim` is true, models that lack native tool-call support are
     /// retained because the toolshim layer emulates tool calling.
     async fn fetch_recommended_models(&self, toolshim: bool) -> Result<Vec<String>, ProviderError> {
-        let all_models = self.fetch_supported_models().await?;
-
-        if self.skip_canonical_filtering() {
-            return Ok(all_models);
-        }
-
-        let registry = CanonicalModelRegistry::bundled().map_err(|e| {
-            ProviderError::ExecutionError(format!("Failed to load canonical registry: {}", e))
-        })?;
-
-        let provider_name = self.get_name();
-
-        // Get all text-capable models with their release dates
-        let mut models_with_dates: Vec<(String, Option<String>)> = all_models
-            .iter()
-            .filter_map(|model| {
-                let canonical_model = map_to_canonical_model(provider_name, model, &registry)
-                    .and_then(|canonical_id| {
-                        let (provider, model_name) = canonical_id.split_once('/')?;
-                        registry.get(provider, model_name)
-                    });
-                let Some(canonical_model) = canonical_model else {
-                    return Some((model.clone(), None));
-                };
-
-                if !canonical_model
-                    .modalities
-                    .input
-                    .contains(&crate::canonical::Modality::Text)
-                {
-                    return None;
-                }
-
-                if !canonical_model.tool_call && !toolshim {
-                    return None;
-                }
-
-                let release_date = canonical_model.release_date.clone();
-
-                Some((model.clone(), release_date))
-            })
-            .collect();
-
-        // Sort by release date (most recent first), then alphabetically for models without dates
-        models_with_dates.sort_by(|a, b| match (&a.1, &b.1) {
-            (Some(date_a), Some(date_b)) => date_b.cmp(date_a),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => a.0.cmp(&b.0),
-        });
-
-        let inventory_models: Vec<String> = models_with_dates
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect();
-
-        if inventory_models.is_empty() {
-            Ok(all_models)
-        } else {
-            Ok(inventory_models)
-        }
+        recommended_model_ids(
+            self.catalog_provider_id(),
+            self.fetch_supported_models().await?,
+            self.skip_canonical_filtering(),
+            toolshim,
+        )
     }
 
     async fn fetch_recommended_model_info(
@@ -673,7 +713,7 @@ pub trait Provider: MaybeSend + MaybeSync {
             .fetch_recommended_models(toolshim)
             .await?
             .iter()
-            .map(|model_name| model_info_for_provider_model(self.get_name(), model_name))
+            .map(|model_name| model_info_for_provider_model(self.catalog_provider_id(), model_name))
             .collect())
     }
 
@@ -686,7 +726,7 @@ pub trait Provider: MaybeSend + MaybeSync {
         })?;
 
         Ok(map_to_canonical_model(
-            self.get_name(),
+            self.catalog_provider_id(),
             provider_model,
             &registry,
         ))
@@ -810,6 +850,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn catalog_fallback_does_not_replace_a_successful_empty_list_or_auth_error() {
+        let no_fallback = || -> Vec<String> { panic!("catalog fallback should not run") };
+        assert_eq!(with_catalog_fallback(Ok(vec![]), no_fallback), Ok(vec![]));
+        let error = ProviderError::Authentication("expired key".into());
+        assert_eq!(
+            with_catalog_fallback(Err(error.clone()), no_fallback),
+            Err(error)
+        );
+    }
+
+    #[test]
+    fn catalog_fallback_uses_catalog_after_discovery_failure() {
+        let error = ProviderError::RequestFailed("model discovery failed".into());
+        assert_eq!(
+            with_catalog_fallback(Err(error.clone()), || vec!["catalog-model"]),
+            Ok(vec!["catalog-model"])
+        );
+        assert_eq!(
+            with_catalog_fallback::<String>(Err(error.clone()), Vec::new),
+            Err(error)
+        );
+    }
+
     struct ModelInventoryProvider {
         models: Vec<String>,
     }
@@ -916,6 +980,24 @@ mod tests {
         let (msg, usage) = collect_stream(Box::pin(stream)).await.unwrap();
         assert_eq!(content_to_strings(&msg), vec!["Hello"]);
         assert_eq!(usage.model, "unknown");
+    }
+
+    #[tokio::test]
+    async fn test_collect_stream_preserves_trailing_output_limit() {
+        let mut marker = Message::assistant();
+        marker.metadata.output_token_limit_reached = true;
+        let stream = futures::stream::iter([
+            Ok((
+                Some(Message::assistant().with_text("Partial summary")),
+                None,
+            )),
+            Ok((Some(marker), None)),
+        ]);
+
+        let (message, _) = collect_stream(Box::pin(stream)).await.unwrap();
+
+        assert_eq!(message.as_concat_text(), "Partial summary");
+        assert!(message.metadata.output_token_limit_reached);
     }
 
     #[tokio::test]

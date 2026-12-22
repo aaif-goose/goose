@@ -133,6 +133,48 @@ let turn_limit = MaxTurnsOperation::new(3);
 
 At exhaustion, it appends a user-visible `ResourceExhausted` error and yields. Your inference request preparer must render `moim_parts` for budget reminders to reach the model.
 
+## Handle unclaimed tool calls {#unclaimed-tool-calls}
+
+`InferenceRunner` answers calls to tools that were absent from the inference
+request. A call can still reach the local handlers and go unanswered. For
+example, `ToolOperation` skips a tool that was advertised but became unavailable
+before execution. Without a fallback, the machine may yield with the call
+unanswered or reach inference with only part of a batch answered.
+
+If your application wants the model to recover from unclaimed local calls, add
+`UnhandledToolCallsOperation` after every operation that can handle them and
+before inference. This is the same order used by
+[Hello World](/docs/oi-kit/hello-world):
+
+```rust
+use std::sync::Arc;
+
+use oi_kit_agent::machine::{StateMachine, Step};
+use oi_kit_agent::unhandled_tool_calls::UnhandledToolCallsOperation;
+
+let machine = StateMachine::new(
+    vec![
+        Step::Operation(Arc::new(tools)),
+        Step::Operation(Arc::new(UnhandledToolCallsOperation::new())),
+        Step::Inference(Arc::new(inference)),
+    ],
+    cancel,
+);
+```
+
+For example, if request `call_42` asks for `lookup_invoice` and no handler
+answers it, the fallback saves an error tool response with ID `call_42` and text
+`Tool 'lookup_invoice' is not available.` It leaves existing tool results
+intact, so the next inference sees a response for each local call in the batch.
+
+Put approval gates before the tool handlers and any external dispatch step
+before the fallback. An operation that is waiting for approval or an external
+result should yield so the fallback does not answer the pending call. The
+fallback skips calls marked as already executed externally. Use the state
+machine's cancellation token to stop the run and let it finalize interrupted
+calls. If your host treats an unclaimed local call as a configuration error,
+report that error from a host-specific operation in the fallback's place.
+
 ## Operations available today
 
 ### Reusable oi-kit components {#reusable-gdk-components}
@@ -143,6 +185,7 @@ tools, provider, or subagent runner:
 | Component                                                                                                    | Purpose                                                                                                                        |
 | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
 | [`ToolOperation`](https://docs.rs/oi-kit-agent/latest/oi_kit_agent/tool/struct.ToolOperation.html)             | Advertise and execute typed synchronous or asynchronous tools, or tools supplied dynamically by a `ToolProvider`.              |
+| [`UnhandledToolCallsOperation`](#unclaimed-tool-calls)                                                        | Return an error for each unanswered local tool call after all eligible handlers run.                                           |
 | [`SubagentOperation`](https://docs.rs/oi-kit-agent/latest/oi_kit_agent/subagent/struct.SubagentOperation.html) | Run requested subagent sessions through your `SubagentRunner`, deliver their updates, and handle concurrency and cancellation. |
 | [`MaxTurnsOperation`](https://docs.rs/oi-kit-agent/latest/oi_kit_agent/max_turns/struct.MaxTurnsOperation.html) | Limit autonomous turns and contribute remaining-budget context. |
 | [`ExitOnErrorOperation`](https://docs.rs/oi-kit-agent/latest/oi_kit_agent/exit_on_error/struct.ExitOnErrorOperation.html) | Mark the boundary after error recovery operations and yield when an unresolved error remains. |
@@ -165,7 +208,6 @@ your application.
 | ----------------------------- | ------------------------------------------------------------------------------------------------- |
 | `ToolApprovalOperation`       | Inspect pending tool requests and record whether they can execute or need approval.               |
 | `ToolExecutionOperation`      | Execute eligible extension tool calls, including tool hooks and streamed output.                  |
-| `RemainingToolCallsOperation` | Answer declined, invalid, or unhandled calls, and yield while approval is pending.                |
 | `SkillOperation`              | Discover and load skills, contribute their context, and handle skill commands.                    |
 | `RecipeOperation`             | Apply recipe instructions and handle recipe commands.                                             |
 | `CompactionOperation`         | Compact conversation history automatically or through a command.                                  |

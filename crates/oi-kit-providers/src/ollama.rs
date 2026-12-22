@@ -32,13 +32,6 @@ pub const OLLAMA_PROVIDER_NAME: &str = "ollama";
 pub const OLLAMA_HOST: &str = "localhost";
 pub const OLLAMA_TIMEOUT: u64 = 600;
 pub const OLLAMA_DEFAULT_PORT: u16 = 11434;
-pub const OLLAMA_DEFAULT_MODEL: &str = "qwen3";
-pub const OLLAMA_KNOWN_MODELS: &[&str] = &[
-    OLLAMA_DEFAULT_MODEL,
-    "qwen3-vl",
-    "qwen3-coder:30b",
-    "qwen3-coder:480b-cloud",
-];
 pub const OLLAMA_DOC_URL: &str = "https://ollama.com/library";
 
 // Ollama-specific retry config: large models can take 30-120s to load into memory,
@@ -92,6 +85,7 @@ pub struct OllamaProvider {
     #[serde(skip)]
     api_client: ApiClient,
     name: String,
+    catalog_provider_id: Option<String>,
     custom_models: Option<Vec<ModelInfo>>,
     dynamic_models: Option<bool>,
     skip_canonical_filtering: bool,
@@ -105,6 +99,7 @@ pub struct OllamaProvider {
 pub struct OllamaProviderBuilder {
     api_client: ApiClient,
     name: String,
+    catalog_provider_id: Option<String>,
     custom_models: Option<Vec<ModelInfo>>,
     dynamic_models: Option<bool>,
     skip_canonical_filtering: bool,
@@ -116,6 +111,7 @@ impl OllamaProviderBuilder {
         Self {
             api_client,
             name: OLLAMA_PROVIDER_NAME.to_string(),
+            catalog_provider_id: None,
             custom_models: None,
             dynamic_models: None,
             skip_canonical_filtering: false,
@@ -146,6 +142,11 @@ impl OllamaProviderBuilder {
         self
     }
 
+    pub fn catalog_provider_id(mut self, catalog_provider_id: impl Into<String>) -> Self {
+        self.catalog_provider_id = Some(catalog_provider_id.into());
+        self
+    }
+
     pub fn custom_models(mut self, custom_models: Option<Vec<ModelInfo>>) -> Self {
         self.custom_models = custom_models;
         self
@@ -170,6 +171,7 @@ impl OllamaProviderBuilder {
         OllamaProvider {
             api_client: self.api_client,
             name: self.name,
+            catalog_provider_id: self.catalog_provider_id,
             custom_models: self.custom_models,
             dynamic_models: self.dynamic_models,
             skip_canonical_filtering: self.skip_canonical_filtering,
@@ -387,19 +389,12 @@ pub fn from_declarative_config(
     tls_config: Option<TlsConfig>,
     key_resolver: impl KeyResolver,
 ) -> Result<OllamaProviderBuilder> {
+    let catalog_provider_id = config.catalog_id().to_string();
     let custom_models = if !config.models.is_empty() {
         Some(config.models.clone())
     } else {
         None
     };
-
-    if config.dynamic_models == Some(false) && custom_models.is_none() {
-        return Err(anyhow::anyhow!(
-            "Provider '{}' has dynamic_models: false but no static models listed; \
-             at least one entry in `models` is required.",
-            config.name
-        ));
-    }
 
     let timeout = Duration::from_secs(config.timeout_seconds.unwrap_or(OLLAMA_TIMEOUT));
 
@@ -466,6 +461,7 @@ pub fn from_declarative_config(
     }
 
     Ok(OllamaProviderBuilder::new(api_client)
+        .catalog_provider_id(catalog_provider_id)
         .name(config.name.clone())
         .custom_models(custom_models)
         .dynamic_models(config.dynamic_models)
@@ -478,8 +474,6 @@ impl ProviderDescriptor for OllamaProvider {
             OLLAMA_PROVIDER_NAME,
             "Ollama",
             "Local open source models",
-            OLLAMA_DEFAULT_MODEL,
-            OLLAMA_KNOWN_MODELS.to_vec(),
             OLLAMA_DOC_URL,
             vec![
                 ConfigKey::new("OLLAMA_HOST", true, false, Some(OLLAMA_HOST), true),
@@ -499,6 +493,10 @@ impl ProviderDescriptor for OllamaProvider {
 impl Provider for OllamaProvider {
     fn get_name(&self) -> &str {
         &self.name
+    }
+
+    fn catalog_provider_id(&self) -> &str {
+        self.catalog_provider_id.as_deref().unwrap_or(&self.name)
     }
 
     fn skip_canonical_filtering(&self) -> bool {
@@ -563,7 +561,7 @@ impl Provider for OllamaProvider {
             .iter()
             .flatten()
             .filter_map(|model| model.context_limit.map(|limit| (model.name.clone(), limit)));
-        crate::context_limit::ContextLimitResolver::new(&self.name)
+        crate::context_limit::ContextLimitResolver::new(self.catalog_provider_id())
             .with_configured_limits(configured_limits)
             .resolve(model, override_limit, || async {
                 if let Some(limit) = self.options.input_limit {
@@ -579,39 +577,21 @@ impl Provider for OllamaProvider {
             .await
     }
 
+    fn configured_models(&self) -> &[ModelInfo] {
+        self.custom_models.as_deref().unwrap_or_default()
+    }
+
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        if let Some(custom_models) = &self.custom_models {
-            if self.dynamic_models == Some(false) {
-                return Ok(custom_models
-                    .iter()
-                    .map(|model| model.name.clone())
-                    .collect());
-            }
-
-            match self.fetch_models_from_api().await {
-                Ok(models) => return Ok(models),
-                Err(e) if e.is_endpoint_not_found() => {
-                    tracing::debug!(
-                        "Models endpoint not implemented for provider '{}' ({}), using predefined list",
-                        self.name,
-                        e
-                    );
-                    return Ok(custom_models
-                        .iter()
-                        .map(|model| model.name.clone())
-                        .collect());
-                }
-                Err(e) => return Err(e),
-            }
+        if self.dynamic_models == Some(false) {
+            return Ok(self.fallback_model_names());
         }
-
         self.fetch_models_from_api().await
     }
 
     async fn fetch_supported_model_info(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         let names = self.fetch_supported_models().await?;
         Ok(crate::base::merge_configured_model_info(
-            &self.name,
+            self.catalog_provider_id(),
             &names,
             self.custom_models.as_deref().unwrap_or_default(),
         ))
@@ -731,7 +711,10 @@ mod tests {
             setup_steps: vec![],
             toolshim: false,
             preserves_thinking: false,
+            openai_compat: Default::default(),
             emit_clear_thinking: false,
+            reasoning_format: Default::default(),
+            featured: false,
             setup: None,
         }
     }
@@ -778,23 +761,8 @@ mod tests {
         assert!(models[0].reasoning);
     }
 
-    #[test]
-    fn from_custom_config_requires_static_models_when_dynamic_models_false() {
-        let err = from_declarative_config(
-            ollama_config(Some(false), vec![]),
-            None,
-            crate::declarative::EnvKeyResolver,
-        )
-        .err()
-        .expect("expected static models validation error");
-
-        assert!(err
-            .to_string()
-            .contains("dynamic_models: false but no static models listed"));
-    }
-
     #[tokio::test]
-    async fn fetch_supported_models_falls_back_to_static_models_on_404() {
+    async fn fetch_supported_models_does_not_substitute_configured_models_on_404() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/tags"))
@@ -815,10 +783,10 @@ mod tests {
         .unwrap()
         .build();
 
-        assert_eq!(
-            provider.fetch_supported_models().await.unwrap(),
-            vec!["static-model".to_string()]
-        );
+        assert!(matches!(
+            provider.fetch_supported_models().await,
+            Err(ProviderError::EndpointNotFound(_))
+        ));
     }
 
     #[test]

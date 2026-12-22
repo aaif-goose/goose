@@ -43,13 +43,18 @@ fn provider_secret_to_dto(secret: provider_secrets::ProviderSecret) -> ProviderS
 fn inventory_entry_to_dto(entry: ProviderInventoryEntry) -> ProviderInventoryEntryDto {
     let stale = ProviderInventoryService::is_stale(&entry);
     ProviderInventoryEntryDto {
+        configured_model: crate::config::configured_model_for_provider(
+            Config::global(),
+            &entry.provider_id,
+        ),
         provider_id: entry.provider_id,
         provider_name: entry.provider_name,
         description: entry.description,
-        default_model: entry.default_model,
+        suggested_model: entry.suggested_model,
         configured: entry.configured,
         available: entry.available,
         provider_type: format!("{:?}", entry.provider_type),
+        featured: entry.featured,
         acp: entry.acp,
         visible_in_setup: entry.visible_in_setup,
         deprecated: entry.deprecated,
@@ -213,10 +218,10 @@ fn provider_setup_entry_to_dto(
     entry: crate::providers::catalog::ProviderSetupCatalogEntry,
 ) -> ProviderSetupCatalogEntryDto {
     ProviderSetupCatalogEntryDto {
+        acp: crate::providers::is_acp_provider(&entry.provider_id),
         provider_id: entry.provider_id,
         name: entry.display_name,
         category: provider_setup_category_to_dto(entry.category),
-        acp: entry.acp,
         description: entry.description,
         setup_method: provider_setup_method_to_dto(entry.setup_method),
         native_connect_query: entry.native_connect_query,
@@ -533,7 +538,11 @@ impl AcpConnection {
             .create_provider(&req.provider_id)
             .await
             .internal_err_ctx("Failed to initialize provider")?;
-        let models = match provider.fetch_supported_models().await {
+        let discovered = oi_kit_providers::base::with_catalog_fallback(
+            provider.fetch_supported_models().await,
+            || provider.fallback_model_names(),
+        );
+        let models = match discovered {
             Ok(models) => models,
             Err(oi_kit_providers::errors::ProviderError::Authentication(error)) => {
                 return Err(agent_client_protocol::Error::auth_required().data(error));
@@ -599,31 +608,21 @@ impl AcpConnection {
         &self,
         req: ProviderCatalogListRequest,
     ) -> Result<ProviderCatalogListResponse, agent_client_protocol::Error> {
-        let formats = match req.format {
-            Some(format) => vec![format
-                .parse::<crate::providers::catalog::ProviderFormat>()
-                .map_err(|error| agent_client_protocol::Error::invalid_params().data(error))?],
-            None => vec![
-                crate::providers::catalog::ProviderFormat::OpenAI,
-                crate::providers::catalog::ProviderFormat::Anthropic,
-                crate::providers::catalog::ProviderFormat::Ollama,
-            ],
-        };
-
-        let mut providers = Vec::new();
-        for format in formats {
-            providers.extend(
-                crate::providers::catalog::get_providers_by_format(format)
-                    .await
-                    .into_iter()
-                    .map(provider_catalog_entry_to_dto),
-            );
-        }
-        providers.sort_by(|a, b| {
-            a.name
-                .cmp(&b.name)
-                .then_with(|| a.provider_id.cmp(&b.provider_id))
-        });
+        let format = req
+            .format
+            .map(|format| format.parse::<crate::providers::catalog::ProviderFormat>())
+            .transpose()
+            .map_err(|error| agent_client_protocol::Error::invalid_params().data(error))?;
+        let providers = crate::providers::catalog::catalog_directory()
+            .await
+            .into_iter()
+            .filter(|entry| {
+                format
+                    .as_ref()
+                    .is_none_or(|format| entry.format == format.as_str())
+            })
+            .map(provider_catalog_entry_to_dto)
+            .collect();
 
         Ok(ProviderCatalogListResponse { providers })
     }
@@ -689,6 +688,8 @@ impl AcpConnection {
             .internal_err_ctx("Failed to refresh custom providers")?;
 
         let provider_id = config.name;
+        crate::config::mark_provider_set_up(Config::global(), &provider_id)
+            .internal_err_ctx("Failed to record provider setup")?;
         let provider_ids = [provider_id.clone()];
         let status = Self::provider_config_status(provider_id.clone()).await;
         self.start_provider_inventory_refresh(&provider_ids).await?;
@@ -802,6 +803,8 @@ impl AcpConnection {
 
         declarative_providers::remove_custom_provider(&req.provider_id)
             .internal_err_ctx("Failed to delete custom provider")?;
+        crate::config::remove_provider_entry(Config::global(), &req.provider_id)
+            .internal_err_ctx("Failed to delete custom provider")?;
 
         Config::global().invalidate_secrets_cache();
         crate::providers::refresh_custom_providers()
@@ -816,22 +819,11 @@ impl AcpConnection {
     pub(super) async fn provider_config_status(provider_id: String) -> ProviderConfigStatusDto {
         let is_configured = match crate::providers::get_from_registry(&provider_id).await {
             Ok(entry) => {
-                if entry
-                    .metadata()
-                    .setup
-                    .as_ref()
-                    .is_some_and(|setup| setup.acp)
+                match tokio::task::spawn_blocking(move || {
+                    entry.is_configured(entry.inventory_configured())
+                })
+                .await
                 {
-                    return ProviderConfigStatusDto {
-                        provider_id: provider_id.clone(),
-                        is_configured: crate::config::get_provider_entry(
-                            Config::global(),
-                            &provider_id,
-                        )
-                        .is_some_and(|entry| entry.enabled && entry.configured),
-                    };
-                }
-                match tokio::task::spawn_blocking(move || entry.inventory_configured()).await {
                     Ok(is_configured) => is_configured,
                     Err(error) => {
                         warn!(
@@ -874,6 +866,33 @@ impl AcpConnection {
             .await;
         statuses.sort_by(|a, b| a.provider_id.cmp(&b.provider_id));
         statuses
+    }
+
+    pub(super) async fn refresh_session_models(
+        &self,
+        cx: &ConnectionTo<Client>,
+        session_id: &SessionId,
+        provider: &str,
+    ) {
+        let Ok(plan) = self
+            .provider_inventory
+            .plan_refresh_jobs(&[provider.to_owned()])
+            .await
+        else {
+            return;
+        };
+        if !plan.started.is_empty() {
+            join_all(self.spawn_provider_inventory_refresh_jobs(&plan)).await;
+        } else if let Some(mut refresh) = plan.in_flight.into_iter().next() {
+            let _ = refresh.changed().await;
+        } else {
+            return;
+        }
+
+        let _config = self.lock_config(&session_id.0).await;
+        if let Ok((update, _)) = self.build_config_update(session_id).await {
+            let _ = cx.send_notification(update);
+        }
     }
 
     pub(super) fn spawn_provider_inventory_refresh_jobs(
@@ -1048,21 +1067,8 @@ impl AcpConnection {
             .set_secret_values(&secret_updates)
             .internal_err_ctx("Failed to save provider secret fields")?;
 
-        if metadata.setup.as_ref().is_some_and(|setup| setup.acp) {
-            let model = crate::config::get_provider_entry(config, &req.provider_id)
-                .map(|entry| entry.model)
-                .unwrap_or_else(|| metadata.default_model.clone());
-            crate::config::set_provider_entry(
-                config,
-                &req.provider_id,
-                &crate::config::ProviderEntry {
-                    enabled: true,
-                    model,
-                    configured: true,
-                },
-            )
-            .internal_err_ctx("Failed to enable ACP provider")?;
-        }
+        crate::config::mark_provider_set_up(config, &req.provider_id)
+            .internal_err_ctx("Failed to record provider setup")?;
 
         let provider_ids = [req.provider_id.clone()];
         let status = Self::provider_config_status(req.provider_id.clone()).await;
@@ -1094,14 +1100,15 @@ impl AcpConnection {
         config
             .delete_secret_values(&secret_keys)
             .internal_err_ctx("Failed to delete provider secret fields")?;
-        if metadata.setup.as_ref().is_some_and(|setup| setup.acp) {
-            if let Some(mut provider) = crate::config::get_provider_entry(config, &req.provider_id)
-            {
-                provider.enabled = false;
-                provider.configured = false;
-                crate::config::set_provider_entry(config, &req.provider_id, &provider)
-                    .internal_err_ctx("Failed to disable ACP provider")?;
-            }
+        if let Some(mut provider) = crate::config::get_provider_entry(config, &req.provider_id) {
+            provider.enabled = false;
+            provider.configured = false;
+            crate::config::set_provider_entry(config, &req.provider_id, &provider)
+                .internal_err_ctx("Failed to disable provider")?;
+        }
+        if entry.provider_type() == crate::providers::base::ProviderType::Catalog {
+            crate::providers::catalog::remove_catalog_provider(config, &req.provider_id)
+                .internal_err_ctx("Failed to remove catalog provider")?;
         }
         crate::providers::cleanup_provider(&req.provider_id)
             .await
@@ -1176,6 +1183,8 @@ impl AcpConnection {
             }
         }
         Config::global().invalidate_secrets_cache();
+        crate::config::mark_provider_set_up(Config::global(), &req.provider_id)
+            .internal_err_ctx("Failed to record provider setup")?;
 
         let provider_ids = [req.provider_id.clone()];
         let status = Self::provider_config_status(req.provider_id.clone()).await;
@@ -1221,52 +1230,53 @@ impl AcpConnection {
         // Config-declared prices carry the config's currency; without them the
         // response reports registry rates, which are USD.
         let currency = crate::providers::canonical_cost::display_currency(config_info.as_ref());
-        let model_info =
-            crate::providers::canonical::maybe_get_canonical_model(&req.provider, &req.model)
-                .map(|canonical_model| {
-                    let pricing = crate::providers::canonical_cost::resolve_pricing(
-                        &req.provider,
-                        &req.model,
-                    )
+        let model_info = crate::providers::canonical::maybe_get_canonical_model(
+            &crate::providers::catalog_provider_id(&req.provider),
+            &req.model,
+        )
+        .map(|canonical_model| {
+            let pricing =
+                crate::providers::canonical_cost::resolve_pricing(&req.provider, &req.model)
                     .unwrap_or_else(|| canonical_model.cost.clone());
-                    CanonicalModelInfoDto {
+            CanonicalModelInfoDto {
+                provider: req.provider.clone(),
+                model: req.model.clone(),
+                context_limit: canonical_model.limit.context,
+                max_output_tokens: canonical_model.limit.output,
+                reasoning: canonical_model
+                    .reasoning
+                    .unwrap_or_else(|| ModelConfig::new(&req.model).is_reasoning_model()),
+                input_token_cost: pricing.input,
+                output_token_cost: pricing.output,
+                cache_read_token_cost: pricing.cache_read,
+                cache_write_token_cost: pricing.cache_write,
+                currency: currency.clone(),
+            }
+        })
+        .or_else(|| {
+            crate::providers::canonical_cost::resolve_pricing(&req.provider, &req.model).and_then(
+                |pricing| {
+                    config_info.map(|info| CanonicalModelInfoDto {
                         provider: req.provider.clone(),
                         model: req.model.clone(),
-                        context_limit: canonical_model.limit.context,
-                        max_output_tokens: canonical_model.limit.output,
-                        reasoning: canonical_model
-                            .reasoning
-                            .unwrap_or_else(|| ModelConfig::new(&req.model).is_reasoning_model()),
+                        context_limit: info
+                            .context_limit
+                            .unwrap_or_else(|| ModelConfig::new(&req.model).context_limit()),
+                        // ModelInfo carries no max-output limit.
+                        max_output_tokens: None,
+                        // Configs deserialize a missing `reasoning` as false; keep
+                        // name-based detection for accustomed reasoning models.
+                        reasoning: info.reasoning
+                            || ModelConfig::new(&req.model).is_reasoning_model(),
                         input_token_cost: pricing.input,
                         output_token_cost: pricing.output,
                         cache_read_token_cost: pricing.cache_read,
                         cache_write_token_cost: pricing.cache_write,
                         currency: currency.clone(),
-                    }
-                })
-                .or_else(|| {
-                    crate::providers::canonical_cost::resolve_pricing(&req.provider, &req.model)
-                        .and_then(|pricing| {
-                            config_info.map(|info| CanonicalModelInfoDto {
-                                provider: req.provider.clone(),
-                                model: req.model.clone(),
-                                context_limit: info.context_limit.unwrap_or_else(|| {
-                                    ModelConfig::new(&req.model).context_limit()
-                                }),
-                                // ModelInfo carries no max-output limit.
-                                max_output_tokens: None,
-                                // Configs deserialize a missing `reasoning` as false; keep
-                                // name-based detection for accustomed reasoning models.
-                                reasoning: info.reasoning
-                                    || ModelConfig::new(&req.model).is_reasoning_model(),
-                                input_token_cost: pricing.input,
-                                output_token_cost: pricing.output,
-                                cache_read_token_cost: pricing.cache_read,
-                                cache_write_token_cost: pricing.cache_write,
-                                currency: currency.clone(),
-                            })
-                        })
-                });
+                    })
+                },
+            )
+        });
 
         Ok(CanonicalModelInfoResponse { model_info })
     }

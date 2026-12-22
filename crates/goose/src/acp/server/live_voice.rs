@@ -62,6 +62,7 @@ impl AcpConnection {
         cx: &ConnectionTo<Client>,
         req: LiveVoiceStartRequest,
     ) -> Result<LiveVoiceStartResponse, agent_client_protocol::Error> {
+        self.require_selected_model(&req.session_id).await?;
         let offer = WebRtcOffer::new(req.offer_sdp)
             .ok_or_else(agent_client_protocol::Error::invalid_params)?;
         let session_id = req.session_id.clone();
@@ -233,6 +234,9 @@ impl AcpConnection {
         cx: ConnectionTo<Client>,
         run_id: String,
     ) -> String {
+        if let Err(error) = self.require_selected_model(&session_id).await {
+            return error.to_string();
+        }
         let acp_session_id = SessionId::new(session_id.clone());
         let _ = Self::send_active_run_update(&cx, &acp_session_id, Some(&run_id));
 
