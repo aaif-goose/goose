@@ -651,9 +651,9 @@ impl Config {
         let mut unreadable = Vec::new();
 
         for path in &self.config_paths {
-            match path.try_exists() {
-                Ok(true) => {}
-                Ok(false) => continue,
+            match Self::is_absent(path) {
+                Ok(false) => {}
+                Ok(true) => continue,
                 // A file whose directory can't be searched may exist: it isn't absent.
                 Err(e) => {
                     tracing::warn!("Failed to load config {:?}: {}. Skipping.", path, e);
@@ -705,26 +705,33 @@ impl Config {
         (merged, unreadable)
     }
 
+    /// Whether there is nothing at `path`. A broken symlink, there or in a parent directory,
+    /// isn't absence: what it points to may only be unavailable.
+    fn is_absent(path: &Path) -> std::io::Result<bool> {
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => return Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        for ancestor in path.ancestors().skip(1) {
+            match std::fs::symlink_metadata(ancestor) {
+                Ok(metadata) if metadata_is_symlink_or_reparse_point(&metadata) => {
+                    std::fs::metadata(ancestor)?;
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(true)
+    }
+
     fn load_strict(&self) -> Result<Mapping, ConfigError> {
         let mut merged = Mapping::new();
 
         for path in &self.config_paths {
-            match std::fs::symlink_metadata(path) {
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    for ancestor in path.ancestors().skip(1) {
-                        match std::fs::symlink_metadata(ancestor) {
-                            Ok(metadata) if metadata_is_symlink_or_reparse_point(&metadata) => {
-                                std::fs::metadata(ancestor)?;
-                            }
-                            Ok(_) => {}
-                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                            Err(error) => return Err(error.into()),
-                        }
-                    }
-                    continue;
-                }
-                Err(error) => return Err(error.into()),
+            if Self::is_absent(path)? {
+                continue;
             }
             let content = std::fs::read_to_string(path)?;
             let layer = parse_yaml_content(&content)?;
@@ -2280,6 +2287,29 @@ mod tests {
         assert!(unreadable[0].was_read() && unreadable[0].may_set("[unclosed"));
         assert!(!unreadable[1].may_set("unreadable_files_test_key"));
         assert_eq!(paths(config.unreadable_files()), vec![bad, binary]);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_behind_a_broken_symlink_is_unreadable_not_absent() -> Result<(), ConfigError> {
+        let dir = TempDir::new().unwrap();
+        let [link, mount, good, secrets] =
+            ["link.yaml", "mount", "good", "secrets"].map(|name| dir.path().join(name));
+        std::os::unix::fs::symlink(dir.path().join("gone.yaml"), &link)?;
+        std::os::unix::fs::symlink(dir.path().join("gone"), &mount)?;
+        std::fs::write(&good, "other: value\n")?;
+        let behind = mount.join("config.yaml");
+        let config =
+            Config::new_with_config_paths(vec![link.clone(), behind.clone(), good], &secrets)?;
+
+        let (_, unreadable) =
+            config.get_param_reporting_unreadable::<String>("broken_symlink_test_key");
+        let paths: Vec<_> = unreadable.iter().map(|file| file.path.clone()).collect();
+        assert_eq!(paths, vec![link, behind]);
+        assert!(unreadable
+            .iter()
+            .all(|file| file.may_set("broken_symlink_test_key")));
         Ok(())
     }
 
