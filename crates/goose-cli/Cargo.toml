@@ -109,7 +109,6 @@ default = [
     "tree-sitter",
     "local-inference",
     "aws-providers",
-    "telemetry",
     "otel",
     "rustls-tls",
     "live-voice",
@@ -133,6 +132,7 @@ aws-providers = ["goose/aws-providers"]
 cuda = ["goose/cuda", "local-inference"]
 vulkan = ["goose/vulkan", "local-inference"]
 mlx = ["goose/mlx", "local-inference"]
+# Reports to the upstream Goose project, so PatBeam must never enable it by default.
 telemetry = ["goose/telemetry"]
 otel = ["goose/otel"]
 system-keyring = ["goose/system-keyring"]
@@ -148,7 +148,6 @@ portable-default = [
     "tree-sitter",
     "live-voice",
     "aws-providers",
-    "telemetry",
     "otel",
     "bundled-mcp",
     "scheduler",

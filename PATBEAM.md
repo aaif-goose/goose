@@ -58,6 +58,7 @@ Fork changes stay isolated to a minimal surface:
 - `ui/desktop/src/workbench/`, `ui/desktop/src/matter/`, `ui/desktop/src/history/`, `packages/patbeam-craft/`, `packages/patbeam-mcp/` (PatBeam-owned modules)
 - `.github/workflows/pr-smoke-test.yml` (the live provider tests run only when the repository has an `ANTHROPIC_API_KEY` secret)
 - `ui/desktop/src/utils/feedbackLinks.ts`, `Diagnostics.tsx` & `AppSettingsSection.tsx` (bug and feature links open the PatBeam repository, with a warning that the page is public; the app no longer advises to attach the diagnostics report, because it holds the full chat)
+- `crates/goose/Cargo.toml` & `crates/goose-cli/Cargo.toml` (the `telemetry` feature is not in the defaults, so usage data cannot go to the Goose project), with `TELEMETRY_UI_ENABLED = false` in `ui/desktop/src/updates.ts` and no usage-data question in `OnboardingSuccess.tsx`
 - `.agents/skills/`, `docs/adr/`, `PATBEAM.md`
 
 ```bash
