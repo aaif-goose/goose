@@ -6711,7 +6711,7 @@ dependencies = [
  "oi-kit-context-management",
  "oi-kit-provider-types",
  "once_cell",
- "process-wrap 10.0.0",
+ "process-wrap 11.1.0",
  "regex",
  "reqwest",
  "rmcp",
@@ -7576,19 +7576,6 @@ checksum = "2e842efad9119158434d193c6682e2ebee4b44d6ad801d7b349623b3f57cdf55"
 dependencies = [
  "indexmap 2.14.2",
  "nix 0.31.3",
-]
-
-[[package]]
-name = "process-wrap"
-version = "10.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e3f4237d0e4741eb50bc5584db701f1299c85fa31ff0274dd6445e79dc42d12"
-dependencies = [
- "futures",
- "indexmap 2.14.2",
- "nix 0.31.3",
- "tokio",
- "windows 0.62.2",
 ]
 
 [[package]]
