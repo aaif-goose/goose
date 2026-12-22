@@ -122,7 +122,7 @@ fn render_with_inert_values(
         let is_file =
             param.is_some_and(|param| matches!(param.input_type, RecipeParameterInputType::File));
         if is_file {
-            *value = "x".to_string();
+            *value = unguessable();
         } else if !params_are_trusted
             && key != BUILT_IN_RECIPE_DIR_PARAM
             && params.iter().any(|(given, _)| given == key)
@@ -137,20 +137,30 @@ fn render_with_inert_values(
     Ok(recipe)
 }
 
-/// A value of the same YAML type that can't add structure. One the recipe's author listed, or
-/// true or false, is kept: a template can choose between its own blocks with it.
+/// A value of the same YAML type that can't add structure and isn't the one given, which could
+/// name a file the model wrote. One the recipe's author chose (a `select` option, the default, the
+/// two of a `boolean`) is kept: a template can choose between its own blocks with it.
 fn inert_value(param: Option<&RecipeParameter>, value: &str) -> String {
-    let listed = param.is_some_and(|param| {
-        matches!(param.input_type, RecipeParameterInputType::Select)
-            && param.options.iter().flatten().any(|option| option == value)
+    let authors = param.is_some_and(|param| {
+        param.default.as_deref() == Some(value)
+            || match param.input_type {
+                RecipeParameterInputType::Select => {
+                    param.options.iter().flatten().any(|option| option == value)
+                }
+                RecipeParameterInputType::Boolean => matches!(value, "true" | "false"),
+                _ => false,
+            }
     });
-    if listed || matches!(value, "" | "true" | "false") {
-        value.to_string()
-    } else if value.parse::<f64>().is_ok() {
-        "1".to_string()
-    } else {
-        "x".to_string()
+    match value.parse::<f64>() {
+        _ if authors => value.to_string(),
+        Ok(1.0) => "2".to_string(),
+        Ok(_) => "1".to_string(),
+        Err(_) => unguessable(),
     }
+}
+
+fn unguessable() -> String {
+    format!("x{}", uuid::Uuid::new_v4().simple())
 }
 
 /// What goose starts from a recipe outside the launcher.

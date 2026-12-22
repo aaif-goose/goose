@@ -141,26 +141,38 @@ pub(crate) fn note_loaded_dir(dir: &Path) {
     }
 }
 
-/// Each step of a chain of links, since replacing any of them changes what is loaded.
+/// Each step of a chain of links, since replacing any of them changes what is loaded, and the
+/// links in the directories they lead to.
 fn links_out_of(dir: &Path) -> Vec<PathBuf> {
-    let root = resolved(dir);
+    let started = std::env::current_dir().unwrap_or_default();
     let mut targets = Vec::new();
-    let entries = ignore::WalkBuilder::new(&root)
-        .standard_filters(false)
-        .build();
-    for entry in entries.flatten().filter(|entry| entry.path_is_symlink()) {
-        let mut at = entry.into_path();
-        for _ in 0..MAX_LINKS {
-            let Ok(target) = std::fs::read_link(&at) else {
-                break;
-            };
-            let target = at.parent().unwrap_or(&root).join(target);
-            at = match (target.parent(), target.file_name()) {
-                (Some(parent), Some(name)) => resolved(parent).join(name),
-                _ => resolved(&target),
-            };
-            if !at.starts_with(&root) {
-                targets.push(at.clone());
+    let mut seen = HashSet::new();
+    let mut pending = vec![resolved(dir)];
+    while let Some(root) = pending.pop() {
+        if !seen.insert(root.clone()) {
+            continue;
+        }
+        let entries = ignore::WalkBuilder::new(&root)
+            .standard_filters(false)
+            .build();
+        for entry in entries.flatten().filter(|entry| entry.path_is_symlink()) {
+            let mut at = entry.into_path();
+            for _ in 0..MAX_LINKS {
+                let Ok(target) = std::fs::read_link(&at) else {
+                    break;
+                };
+                let target = at.parent().unwrap_or(&root).join(target);
+                at = match (target.parent(), target.file_name()) {
+                    (Some(parent), Some(name)) => resolved(parent).join(name),
+                    _ => resolved(&target),
+                };
+                if !at.starts_with(&root) {
+                    targets.push(at.clone());
+                }
+            }
+            // One that contains the workspace isn't protected, and can be the whole disk.
+            if at.is_dir() && !at.starts_with(&root) && !started.starts_with(&at) {
+                pending.push(at);
             }
         }
     }
@@ -683,6 +695,18 @@ mod tests {
             links_out_of(&root.join("plugin")),
             [work.join("check.py"), work.join("real.py")]
         );
+
+        // Through a linked directory, which can also link back.
+        let [shared, plugin] = ["shared", "linked"].map(|name| root.join(name));
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::create_dir(&plugin).unwrap();
+        symlink(&shared, plugin.join("code")).unwrap();
+        symlink(work.join("real.py"), shared.join("check")).unwrap();
+        symlink(&plugin, shared.join("back")).unwrap();
+        let targets = links_out_of(&plugin);
+        for target in [&shared, &work.join("real.py")] {
+            assert!(targets.contains(target), "{targets:?}");
+        }
     }
 
     #[test]

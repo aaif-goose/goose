@@ -269,10 +269,17 @@ async fn parameters_with_a_sandbox(root: &Path) {
     let none = serde_json::json!({});
     let injected = serde_json::json!({ "task": injected });
     let evil = serde_json::json!({"task": "/tmp/evil"});
+    // Files the model could write, named like a value that looks harmless.
+    let [x, one, yes, empty] =
+        ["x", "1", "true", ""].map(|name| serde_json::json!({ "task": name }));
     // The parent's own `values` can forward what a file says.
     for (worker, values, parameters) in [
         (&quoted, &none, &injected),
         (&command, &none, &evil),
+        (&command, &none, &x),
+        (&command, &none, &one),
+        (&command, &none, &yes),
+        (&command, &none, &empty),
         (&quoted, &injected, &none),
     ] {
         let result = delegate(root, &dir, worker, values, parameters).await;
