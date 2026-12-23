@@ -187,6 +187,7 @@ fn inferred_discoverable_skill_root(path: &Path, config: &Config) -> Option<Path
     let canonical_path = canonicalize_or_original(path);
 
     let mut global_roots = configured_skill_dirs(config).unwrap_or_default();
+    global_roots.retain(|root| !is_lexical_project_plugin_path(root));
     if let Some(global_root) = global_skills_dir() {
         global_roots.push(global_root);
     }
@@ -357,10 +358,10 @@ fn all_skill_dirs_with_config(working_dir: Option<&Path>, config: &Config) -> Ve
         return paths
             .into_iter()
             .map(|path| SkillDirectory {
-                path,
                 is_global: true,
-                writable: true,
+                writable: !is_lexical_project_plugin_path(&path),
                 preserve_path: false,
+                path,
             })
             .collect();
     }
@@ -1294,6 +1295,30 @@ mod tests {
                 &skill.name,
                 &plugin_skills.join("from-project-plugin"),
             );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn listed_symlinked_project_plugin_skills_stay_read_only() {
+        let fixture = SkillsPathFixture::new();
+        let external = tempfile::tempdir().unwrap();
+        let skill_dir = external.path().join("skills/linked");
+        write_test_skill(&skill_dir, "linked", "plugin");
+        let plugins_dir = fixture.project.path().join(".agents/plugins");
+        let plugin_link = plugins_dir.join("linked-plugin");
+        std::os::unix::fs::symlink(external.path(), &plugin_link).unwrap();
+
+        for listed in [&plugin_link.join("skills"), &plugin_link, &plugins_dir] {
+            let _guard = fixture.lock_env(listed.to_str());
+            let skill = fixture
+                .discover()
+                .into_iter()
+                .find(|skill| skill.name == "linked")
+                .unwrap();
+
+            assert!(!skill.writable, "{}", listed.display());
+            assert_path_rejected_by_source_crud(&skill.path, &skill.name, &skill_dir);
         }
     }
 }
