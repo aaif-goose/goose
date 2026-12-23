@@ -79,29 +79,19 @@ impl McpSkillsHost<Session, ExtensionConfig> for GooseMcpSkills {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::extension_manager::tests::{fixture_config, session_selecting};
+    use crate::agents::extension_manager::tests::{
+        fixture_config, serve_skills_fixture, session_selecting,
+    };
     use crate::conversation::message::Message;
     use crate::conversation::Conversation;
-    use goose_test_support::mcp::McpFixtureServer;
     use oi_kit_agent::operation::{ConversationEffect, Emitter, Operation, OperationResult};
     use oi_kit_agent::skills::mcp::McpSkillsOperation;
     use oi_kit_agent::skills::{SkillKind, SkillOperation, LOAD_SKILL_TOOL_NAME};
     use rmcp::model::CallToolRequestParams;
-    use rmcp::{object, ServiceExt};
+    use rmcp::object;
     use std::collections::HashMap;
     use tokio::sync::mpsc;
     use tokio_util::sync::CancellationToken;
-
-    fn serve_skills_fixture(read: tokio::io::DuplexStream, write: tokio::io::DuplexStream) {
-        tokio::spawn(async move {
-            let running = McpFixtureServer::new()
-                .serving_skills()
-                .serve((read, write))
-                .await
-                .unwrap();
-            let _ = running.waiting().await;
-        });
-    }
 
     #[tokio::test]
     async fn serves_skills_from_the_extensions_the_session_selected() {

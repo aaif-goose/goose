@@ -36,6 +36,8 @@ struct FakeApproval {
     replies: Vec<(&'static str, Reply)>,
     checked: Mutex<Vec<Vec<String>>>,
     told: Mutex<Vec<(String, Permission)>>,
+    prepared: Mutex<Vec<String>>,
+    unpreparable: Vec<&'static str>,
 }
 
 impl FakeApproval {
@@ -88,6 +90,18 @@ impl ToolApproval<()> for FakeApproval {
                 }
             })
             .collect()
+    }
+
+    async fn prepare_confirmation(
+        &self,
+        _session: &(),
+        request: &ToolRequest,
+    ) -> Result<Option<String>> {
+        self.prepared.lock().unwrap().push(request.id.clone());
+        Ok(self
+            .unpreparable
+            .contains(&request.id.as_str())
+            .then(|| "cannot prepare".to_string()))
     }
 
     async fn on_confirmation(
@@ -629,6 +643,31 @@ async fn always_allowing_an_ungated_confirmation_still_reaches_the_host() -> Res
     assert_eq!(
         approval.told(),
         vec![("c".to_string(), Permission::AlwaysAllow)]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_host_prepares_only_calls_a_gate_asks_about_after_it_allowed_them() -> Result<()> {
+    let approval = Arc::new(FakeApproval {
+        replies: vec![("asked", Reply::Ask(None))],
+        unpreparable: vec!["broken"],
+        ..Default::default()
+    });
+    let operation = ToolApprovalOperation::new(approval.clone())
+        .with_gate(Arc::new(FakeGate(&["gated", "asked", "broken"])));
+
+    let outcome = run(
+        &operation,
+        vec![kickoff(), calls(&["gated", "asked", "broken", "free"])],
+    )
+    .await?;
+
+    assert_eq!(*approval.prepared.lock().unwrap(), ["gated", "broken"]);
+    assert_eq!(outcome.confirmation_requests().len(), 2);
+    assert_eq!(
+        outcome.responses(),
+        vec![("broken".to_string(), "cannot prepare".to_string())]
     );
     Ok(())
 }

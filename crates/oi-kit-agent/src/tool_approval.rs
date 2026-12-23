@@ -58,6 +58,17 @@ pub trait ToolApproval<S>: MaybeSend + MaybeSync {
         call.arguments.clone().unwrap_or_default()
     }
 
+    /// Called when a gate asks about a call `check` allowed, so a host that
+    /// sets something up before its own confirmations does it for this one
+    /// too. Returns the reason to deny the call when that fails.
+    async fn prepare_confirmation(
+        &self,
+        _session: &S,
+        _request: &ToolRequest,
+    ) -> Result<Option<String>> {
+        Ok(None)
+    }
+
     async fn on_confirmation(
         &self,
         _session: &S,
@@ -211,7 +222,15 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
                     seen.push(request.id.as_str());
                     continue;
                 }
-                (ApprovalDecision::Allow, Some(gated)) => (Some(gated.clone()), None),
+                (ApprovalDecision::Allow, Some(gated)) => {
+                    if let Some(reason) =
+                        self.approval.prepare_confirmation(session, request).await?
+                    {
+                        add_error_response(&mut tool_responses, request, &reason);
+                        continue;
+                    }
+                    (Some(gated.clone()), None)
+                }
                 (ApprovalDecision::Ask { prompt, metadata }, None) => (prompt, metadata),
                 (ApprovalDecision::Ask { prompt, metadata }, Some(gated)) => (
                     Some(match prompt {

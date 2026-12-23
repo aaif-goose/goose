@@ -815,6 +815,17 @@ fn serve_fixture(read: tokio::io::DuplexStream, write: tokio::io::DuplexStream) 
     });
 }
 
+pub(crate) fn serve_skills_fixture(read: tokio::io::DuplexStream, write: tokio::io::DuplexStream) {
+    tokio::spawn(async move {
+        let running = McpFixtureServer::new()
+            .serving_skills()
+            .serve((read, write))
+            .await
+            .unwrap();
+        let _ = running.waiting().await;
+    });
+}
+
 static COUNTED_FIXTURE_STARTS: AtomicUsize = AtomicUsize::new(0);
 
 fn serve_counted_fixture(read: tokio::io::DuplexStream, write: tokio::io::DuplexStream) {
