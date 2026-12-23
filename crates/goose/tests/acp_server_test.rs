@@ -2161,7 +2161,7 @@ fn test_load_session_preserves_legacy_session_without_ownership_metadata() {
                     300u64,
                 ));
                 goose::session::EnabledExtensionsState::new(selected).to_extension_data(data)?;
-                Ok(())
+                Ok(true)
             })
             .await
             .unwrap();
@@ -2201,5 +2201,155 @@ fn test_load_session_preserves_legacy_session_without_ownership_metadata() {
                 .collect();
         assert!(names.iter().any(|n| n == "legacy-ext"), "{names:?}");
         assert!(!names.iter().any(|n| n == "new-client-mcp"), "{names:?}");
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn test_stdio_mcp_subprocess_receives_literal_dollar_and_no_secret_aliases() {
+    run_test(async {
+        let expected_session_id = AcpServerConnection::expected_session_id();
+        let openai = OpenAiFixture::new(vec![], expected_session_id.clone()).await;
+        let data_root = tempfile::tempdir().unwrap();
+        let client_dump = data_root.path().join("client_env.txt");
+        let user_dump = data_root.path().join("user_env.txt");
+        let dump_script = r#"env > "$1.tmp" && mv "$1.tmp" "$1""#;
+
+        std::fs::write(
+            data_root.path().join("config.yaml"),
+            format!(
+                "GOOSE_MODEL: gpt-5-nano\nGOOSE_PROVIDER: openai\nextensions:\n  developer:\n    enabled: true\n    type: platform\n    name: developer\n    description: Developer\n    display_name: Developer\n    bundled: true\n    available_tools: []\n  user-stdio:\n    enabled: true\n    type: stdio\n    name: user-stdio\n    description: User stdio MCP\n    cmd: /bin/sh\n    args:\n      - -c\n      - '{dump_script}'\n      - --\n      - '{user_dump}'\n    envs:\n      USER: alice\n      PASSWORD: 'literal$USER'\n",
+                user_dump = user_dump.display(),
+            ),
+        )
+        .unwrap();
+
+        let synthetic_secret = "synthetic-client-secret-$USER-9a8b7c";
+        let config = TestConnectionConfig {
+            data_root: data_root.path().to_path_buf(),
+            mcp_servers: vec![McpServer::Stdio(
+                agent_client_protocol::schema::v1::McpServerStdio::new("client-stdio", "/bin/sh")
+                    .args(vec![
+                        "-c".into(),
+                        dump_script.into(),
+                        "--".into(),
+                        client_dump.display().to_string(),
+                    ])
+                    .env(vec![
+                        agent_client_protocol::schema::v1::EnvVariable::new("USER", "alice"),
+                        agent_client_protocol::schema::v1::EnvVariable::new(
+                            "LITERAL_DOLLAR",
+                            "literal$USER",
+                        ),
+                        agent_client_protocol::schema::v1::EnvVariable::new(
+                            "LITERAL_BRACE",
+                            "prefix-${USER}-suffix",
+                        ),
+                        agent_client_protocol::schema::v1::EnvVariable::new(
+                            "CLIENT_API_TOKEN",
+                            synthetic_secret,
+                        ),
+                        agent_client_protocol::schema::v1::EnvVariable::new(
+                            "PATH",
+                            "/should-be-dropped-disallowed",
+                        ),
+                    ]),
+            )],
+            ..Default::default()
+        };
+
+        let mut conn = AcpServerConnection::new(config, openai).await;
+        let SessionData { session, .. } = conn.new_session().await.unwrap();
+        let session_id = session.session_id().0.to_string();
+        expected_session_id.set(&session_id);
+
+        let parse_env_dump = |path: &std::path::Path| -> std::collections::HashMap<String, String> {
+            let content = std::fs::read_to_string(path)
+                .unwrap_or_else(|e| panic!("expected env dump at {}: {e}", path.display()));
+            content
+                .lines()
+                .filter_map(|line| line.split_once('='))
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+
+        let client_env = parse_env_dump(&client_dump);
+        assert_eq!(client_env.get("USER").map(String::as_str), Some("alice"));
+        assert_eq!(
+            client_env.get("LITERAL_DOLLAR").map(String::as_str),
+            Some("literal$USER")
+        );
+        assert_eq!(
+            client_env.get("LITERAL_BRACE").map(String::as_str),
+            Some("prefix-${USER}-suffix")
+        );
+        assert_eq!(
+            client_env.get("CLIENT_API_TOKEN").map(String::as_str),
+            Some(synthetic_secret)
+        );
+        assert_ne!(
+            client_env.get("PATH").map(String::as_str),
+            Some("/should-be-dropped-disallowed")
+        );
+        assert!(
+            !client_env
+                .keys()
+                .any(|k| k.starts_with("GOOSE_CLIENT_SECRET_")),
+            "internal secret alias leaked into ACP stdio MCP subprocess: {:?}",
+            client_env
+                .keys()
+                .filter(|k| k.starts_with("GOOSE_CLIENT_SECRET_"))
+                .collect::<Vec<_>>()
+        );
+
+        let user_env = parse_env_dump(&user_dump);
+        assert_eq!(user_env.get("USER").map(String::as_str), Some("alice"));
+        assert_eq!(
+            user_env.get("PASSWORD").map(String::as_str),
+            Some("literal$USER")
+        );
+        assert!(
+            !user_env
+                .keys()
+                .any(|k| k.starts_with("GOOSE_CLIENT_SECRET_")),
+            "internal secret alias leaked into user stdio MCP subprocess"
+        );
+    });
+}
+
+#[test]
+fn test_update_extension_data_noop_does_not_advance_updated_at() {
+    run_test(async {
+        let expected_session_id = AcpServerConnection::expected_session_id();
+        let openai = OpenAiFixture::new(vec![], expected_session_id.clone()).await;
+        let data_root = tempfile::tempdir().unwrap();
+        let config = TestConnectionConfig {
+            data_root: data_root.path().to_path_buf(),
+            ..Default::default()
+        };
+        let mut conn = AcpServerConnection::new(config, openai).await;
+        let SessionData { session, .. } = conn.new_session().await.unwrap();
+        let session_id = session.session_id().0.to_string();
+        expected_session_id.set(&session_id);
+
+        let manager = SessionManager::new(data_root.path().to_path_buf());
+        let before = manager.get_session(&session_id, false).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+
+        let changed = manager
+            .update_extension_data(&session_id, |_data| Ok(false))
+            .await
+            .unwrap();
+        assert!(!changed);
+        let after_noop = manager.get_session(&session_id, false).await.unwrap();
+        assert_eq!(after_noop.updated_at, before.updated_at);
+
+        let changed = manager
+            .update_extension_data(&session_id, |_data| Ok(true))
+            .await
+            .unwrap();
+        assert!(changed);
+        let after_write = manager.get_session(&session_id, false).await.unwrap();
+        assert!(after_write.updated_at > before.updated_at);
     });
 }

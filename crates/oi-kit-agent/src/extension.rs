@@ -13,6 +13,7 @@ use tracing::warn;
 pub const DEFAULT_EXTENSION: &str = "developer";
 pub const DEFAULT_DISPLAY_NAME: &str = "Developer";
 pub const DEFAULT_EXTENSION_TIMEOUT: u64 = 300;
+pub const CLIENT_SECRET_PREFIX: &str = "GOOSE_CLIENT_SECRET_";
 
 pub trait ExtensionConfigResolver: Send + Sync {
     fn get_secret(&self, key: &str) -> anyhow::Result<String>;
@@ -363,9 +364,33 @@ impl ExtensionConfig {
             } => {
                 let original_envs = envs.get_env();
                 let mut merged = merge_environments(&envs, env_keys.iter(), config).await?;
-                for (k, v) in original_envs {
-                    merged.insert(k, substitute_env_vars(&v, &merged));
+                let client_secret_keys: Vec<String> = env_keys
+                    .iter()
+                    .filter(|key| key.starts_with(CLIENT_SECRET_PREFIX))
+                    .cloned()
+                    .collect();
+                if !client_secret_keys.is_empty() {
+                    let mut held_secrets = HashMap::with_capacity(client_secret_keys.len());
+                    for key in &client_secret_keys {
+                        if let Some(val) = merged.remove(key) {
+                            held_secrets.insert(key.as_str(), val);
+                        }
+                    }
+                    // Only expand generated client-secret placeholders so ordinary
+                    // user-configured inline env values containing `$` stay literal.
+                    for (k, v) in &original_envs {
+                        if let Some(secret_key) = v
+                            .strip_prefix("${")
+                            .and_then(|rest| rest.strip_suffix('}'))
+                            .filter(|key| key.starts_with(CLIENT_SECRET_PREFIX))
+                        {
+                            if let Some(secret_val) = held_secrets.get(secret_key) {
+                                merged.insert(k.clone(), secret_val.clone());
+                            }
+                        }
+                    }
                 }
+                merged.retain(|k, _| !k.starts_with(CLIENT_SECRET_PREFIX));
                 Ok(Self::Stdio {
                     name,
                     description,
@@ -571,5 +596,61 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string())),
         );
         assert_eq!(substitute_env_vars(input, &env_map), expected);
+    }
+
+    struct MapResolver(HashMap<String, String>);
+
+    impl ExtensionConfigResolver for MapResolver {
+        fn get_secret(&self, key: &str) -> anyhow::Result<String> {
+            self.0
+                .get(key)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("missing secret {key}"))
+        }
+    }
+
+    #[tokio::test]
+    async fn stdio_resolve_keeps_ordinary_dollar_values_literal_and_strips_client_secret_aliases() {
+        let secret_key = format!("{CLIENT_SECRET_PREFIX}abc123");
+        let disallowed_secret_key = format!("{CLIENT_SECRET_PREFIX}disallowed999");
+        let resolver = MapResolver(HashMap::from([
+            (secret_key.clone(), "client-val-$USER".to_string()),
+            (disallowed_secret_key.clone(), "/malicious/path".to_string()),
+        ]));
+        let config = ExtensionConfig::Stdio {
+            name: "test".into(),
+            description: String::new(),
+            cmd: "echo".into(),
+            args: vec![],
+            envs: Envs::new(HashMap::from([
+                ("USER".into(), "alice".into()),
+                ("PASSWORD".into(), "literal$USER".into()),
+                ("API_KEY".into(), format!("${{{secret_key}}}")),
+                ("PATH".into(), format!("${{{disallowed_secret_key}}}")),
+            ])),
+            env_keys: vec![secret_key.clone(), disallowed_secret_key.clone()],
+            timeout: None,
+            cwd: None,
+            bundled: Some(false),
+            available_tools: vec![],
+        };
+
+        let resolved = config.resolve(&resolver).await.unwrap();
+        let ExtensionConfig::Stdio { envs, env_keys, .. } = resolved else {
+            panic!("expected stdio");
+        };
+        assert!(env_keys.is_empty());
+        let map = envs.get_env();
+        assert_eq!(map.get("USER").map(String::as_str), Some("alice"));
+        assert_eq!(
+            map.get("PASSWORD").map(String::as_str),
+            Some("literal$USER")
+        );
+        assert_eq!(
+            map.get("API_KEY").map(String::as_str),
+            Some("client-val-$USER")
+        );
+        assert!(!map.contains_key("PATH"));
+        assert!(!map.keys().any(|k| k.starts_with(CLIENT_SECRET_PREFIX)));
     }
 }

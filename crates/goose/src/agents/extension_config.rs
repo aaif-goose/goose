@@ -2,7 +2,7 @@
 pub use oi_kit_agent::extension::ExtensionConfig as TransportConfig;
 pub use oi_kit_agent::extension::{
     name_to_key, Envs, ExtensionConfigResolver, ExtensionError, ExtensionInfo, ExtensionResult,
-    ProcessExit, DEFAULT_EXTENSION_TIMEOUT,
+    ProcessExit, CLIENT_SECRET_PREFIX, DEFAULT_EXTENSION_TIMEOUT,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
@@ -10,8 +10,6 @@ use std::sync::{LazyLock, Mutex};
 
 pub const DEFAULT_EXTENSION: &str = "developer";
 pub const DEFAULT_DISPLAY_NAME: &str = "Developer";
-
-const CLIENT_SECRET_PREFIX: &str = "GOOSE_CLIENT_SECRET_";
 
 static CLIENT_SECRETS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 
@@ -153,18 +151,7 @@ impl ExtensionConfig {
     }
     pub async fn resolve(self, resolver: &impl ExtensionConfigResolver) -> ExtensionResult<Self> {
         match self {
-            Self::External(config) => {
-                let mut resolved = config.resolve(resolver).await?;
-                if let TransportConfig::Stdio { envs, .. } = &mut resolved {
-                    let filtered = envs
-                        .get_env()
-                        .into_iter()
-                        .filter(|(k, _)| !k.starts_with(CLIENT_SECRET_PREFIX))
-                        .collect();
-                    *envs = Envs::new(filtered);
-                }
-                Ok(Self::External(resolved))
-            }
+            Self::External(config) => Ok(Self::External(config.resolve(resolver).await?)),
             other => Ok(other),
         }
     }
