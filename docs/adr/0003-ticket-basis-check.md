@@ -26,7 +26,7 @@ The check compares words. It never says that an amendment is allowed. That decis
 | Result | When | Text in the UI |
 |---|---|---|
 | **Same words** | The application has the addition together with the words around it | "Same words" and the place |
-| **Different context** | The application has the added words, but not with the words around them | "Part of the phrase found: …" and the places. If only single words are there: "Words found, but not together" |
+| **Different context** | The application has the added words, but not with the words around them | "Part of the phrase found: …" and the places. If the addition itself is there only in parts: "Parts found, but not together" and the places. If only single words are there: "Words found, but not together" |
 | **Not found** | The application does not have the added words | "No exact words found" |
 | **Chosen by you** | The attorney chose a passage | "Chosen by you" and the place |
 | **Deletion** | Text was removed | "Deleted. Check by hand." |
@@ -54,6 +54,9 @@ The check compares words. It never says that an amendment is allowed. That decis
 - **Letter case counts for units and for single letters:** "5 MPa" is not "5 mPa".
 - **A value is compared as a whole.** "5 mm" is not in "1.5 mm", and "of 20" is not in "of 20 to 40".
 - **"Different context" gives the longest part of the phrase that the application has,** so that the attorney sees how near it is.
+- **If the addition itself is not there as a whole, the row gives its longest parts** (three words or more), then the words that are in no part. The check on real files showed that single words alone hide the original claim that is nearly the same.
+- **A claim that is deleted in full keeps its own number,** with "(deleted)". The amended claims can use the same number again.
+- **The codes of the cover page, such as "(43)", are not reference signs.** Each code starts a new field, and no phrase goes from one field to the next.
 - **An addition with no words** (a reference sign, a comma, "wherein") is listed as "not compared".
 - **A line number** is given only when the page prints line numbers and the count between them is correct.
 - **Claims from after the filing are not a basis.** An A1 can print amended claims (Rule 137(2) EPC) below the claims as filed, and a WO publication can print Article 19 claims. PatBeam leaves them out, from their heading up to the drawings, and says so. The check on five real A1 files found this fault: EP 4 443 632 gave a wrong "Same words".

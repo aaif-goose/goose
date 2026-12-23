@@ -32,6 +32,15 @@ describe('the basis table', () => {
     expect(basisTable(result({ items: [ITEMS[0]] })).notes).toEqual([]);
   });
 
+  it.each([
+    ['en', '2 (deleted)'],
+    ['de', '2 (gestrichen)'],
+    ['fr', '2 (supprimée)'],
+  ] as const)('shows in %s that the number is of a deleted claim', (language, claim) => {
+    const deleted: BasisItem = { claim: 2, isClaimDeleted: true, paraId: 'p', changeIds: ['9'], authors: ['Mara Keller'], text: '2. The gripper with a spring.', result: 'deletion' };
+    expect(basisTable(result({ items: [ITEMS[0], deleted], language })).rows.map((row) => row.claim)).toEqual(['1', claim]);
+  });
+
   it('writes each row to a Word file that opens again, with no hint of the check in it', () => {
     const file = basisTableDocx(basisTable(result()), { sourceName: 'A & B.pdf', claimsName: 'Claims.docx' });
     const texts = readDocxParagraphs(file).map((paragraph) => paragraph.baseText);

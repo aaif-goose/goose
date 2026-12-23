@@ -106,7 +106,60 @@ describe('basis check: the example of the ticket', () => {
 
   it('gives the place of each word when the addition is not there as a phrase', () => {
     const [item] = itemsOf(check('1. A gripper with {+an elastomer spring+}.', APPLICATION));
-    expect(item).toMatchObject({ result: 'different-context', words: [{ word: 'spring' }, { word: 'elastomer' }] });
+    expect(item).toMatchObject({ result: 'different-context', parts: [{ text: 'spring' }, { text: 'elastomer' }] });
+  });
+
+  it('gives the longest parts of a long addition, then the words that are in no part', () => {
+    const source = pdf('The coating layer is formed on a surface of the body facing a metal electrode. It has a hardness of 20 to 40. It goes with the arm for a motor.');
+    const [item] = itemsOf(check('1. A gripper, wherein {+a coating layer (33) is formed on a surface of the body (31) for facing a metal electrode with a hardness of 20 to 40+}.', source));
+    if (item.result !== 'different-context') throw new Error(item.result);
+    expect(item.longest).toBeUndefined();
+    expect(item.parts?.map(({ text }) => text)).toEqual(['coating layer (33) is formed on a surface of the body', 'hardness of 20 to 40', 'facing a metal electrode', 'for', 'with']);
+  });
+});
+
+describe('basis check: parts of an addition', () => {
+  it('gives a part one time when the addition has it two times', () => {
+    const [item] = itemsOf(check('1. A gripper, wherein {+the other pads are placed below and the other pads are placed above+}.', 'The other pads are placed here. Below and above it is the arm.'));
+    expect(item).toMatchObject({ result: 'different-context', parts: [{ text: 'other pads are placed' }, { text: 'below' }, { text: 'and' }, { text: 'above' }] });
+  });
+});
+
+describe('basis check: deleted claims', () => {
+  it('gives a deleted claim its own number, and not the number of the claim before it', () => {
+    const claims = ['1. A gripper with {+a pad+}.', '{-2. The gripper of claim 1 with a spring,-}', '{-wherein the spring is long.-}', '{-3-}{+2+}. The gripper of claim 1 with {-an arm-}.'].join('\n');
+    const items = itemsOf(check(claims, 'The gripper has a pad.')).flatMap((item) => (item.result === 'deletion' ? [item] : []));
+    expect(items.map(({ claim, isClaimDeleted, text }) => [claim, isClaimDeleted ?? false, text])).toEqual([
+      [2, true, '2. The gripper of claim 1 with a spring,'],
+      [2, true, 'wherein the spring is long.'],
+      [2, false, '3'],
+      [2, false, 'an arm'],
+    ]);
+  });
+
+  it('keeps the number of the claim for a deleted paragraph inside it', () => {
+    const [item] = itemsOf(check('1. A gripper with a pad,\n{-and with a spring,-}\nand with an arm.', 'The gripper has a pad.'));
+    expect(item).toMatchObject({ claim: 1, result: 'deletion' });
+    expect(item).not.toHaveProperty('isClaimDeleted');
+  });
+});
+
+describe('basis check: the cover page', () => {
+  const COVER = pdf(
+    ['(19)', '(11) EP 3 002 511 A1', '(12) EUROPEAN PATENT APPLICATION', '(43) Date of publication:', '30.03.2016', '(84) Designated Contracting States:', 'AL MA', '(30) Priority: 30.09.2014', '(54) GRIPPER DEVICE', '(57) A gripper has a pad and an electrode assembly', '(22) with an arm made of soft silicone and a spring (26).'].join('\n'),
+  );
+
+  it('does not take the codes of the fields for reference signs', () => {
+    const [item] = itemsOf(check('1. A gripper, wherein {+an arm made of soft silicone+}.', COVER));
+    // "(22)" starts a line of the abstract too, and there it is the sign of a part.
+    expect(sameWords(item).places[0].alsoInSentence).toEqual([
+      { term: 'electrode assembly', sign: '22' },
+      { term: 'spring', sign: '26' },
+    ]);
+  });
+
+  it('does not join the words of two fields', () => {
+    expect(results('1. A gripper, wherein {+a patent application date of publication+}.', COVER)).toEqual(['different-context']);
   });
 });
 

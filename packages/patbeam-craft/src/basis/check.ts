@@ -2,12 +2,15 @@ import { parseClaims } from '../claims/parseClaims.js';
 import { hashDocxText } from '../ooxml/paragraphs.js';
 import type { RedlineModel } from '../ooxml/review.js';
 import { readAmendments, type BasisAddition, type BasisUncompared } from './additions.js';
+import { longestFound } from './find.js';
 import { indexSource, type BasisPlace, type BasisSourceText, type Match, type SourceIndex } from './source.js';
 import { basisWords, type BasisWords } from './words.js';
 import { detectBasisLanguage, tokenize, type BasisLanguage, type Token } from './tokens.js';
 
 const MAX_PLACES = 20;
-const MAX_WORD_PLACES = 6;
+const MAX_PARTS = 6;
+/** A shorter part, such as "of the", shows nothing. */
+const MIN_PART_WORDS = 3;
 
 export interface BasisSource {
   /** SHA-256 of the file when the person marked it as filed. */
@@ -71,12 +74,19 @@ export type BasisItem =
       result: 'different-context';
       /** Present when the addition itself is in the source: the longest part of the phrase that is there. */
       longest?: BasisPartialPhrase;
-      /** Present when only the single words are in the source, the rarest first. */
-      words?: { word: string; place: BasisPlace }[];
+      /**
+       * Present when the addition is in the source only in parts: the longest parts first, then
+       * the words that are in no part, the rarest first.
+       */
+      parts?: { text: string; place: BasisPlace }[];
     })
   | (BasisAdditionRow & { result: 'not-found'; missingWords: string[] })
   | (BasisAdditionRow & { result: 'chosen'; place: BasisPlace })
-  | (BasisRow & { result: 'deletion' });
+  | (BasisRow & {
+      result: 'deletion';
+      /** The full claim is deleted, so `claim` is its number before the amendment. */
+      isClaimDeleted?: true;
+    });
 
 export type BasisCheckRefusal = 'source-changed' | 'source-has-no-text' | 'different-languages' | 'no-tracked-changes';
 
@@ -113,6 +123,18 @@ function longestPart(item: BasisAddition, source: SourceIndex): BasisPartialPhra
     }
   }
   return undefined;
+}
+
+const wordCount = (tokens: readonly Token[]) => tokens.filter((token) => token.kind !== 'mark').length;
+
+/** Divides the tokens into the longest parts that the source has, and the words between them. */
+function divide(tokens: readonly Token[], source: SourceIndex): { parts: Token[][]; words: Token[] } {
+  const { start, end } = longestFound(source, tokens);
+  const part = tokens.slice(start, end);
+  if (wordCount(part) < MIN_PART_WORDS) return { parts: [], words: tokens.filter((token) => token.kind !== 'mark') };
+  const left = divide(tokens.slice(0, start), source);
+  const right = divide(tokens.slice(end), source);
+  return { parts: [...left.parts, part, ...right.parts], words: [...left.words, ...right.words] };
 }
 
 function holdsTerm(text: readonly Token[], term: readonly Token[]): boolean {
@@ -203,17 +225,21 @@ export function checkBasis(model: RedlineModel, source: BasisSource, choices: re
     const longest = longestPart(item, index);
     if (longest) return { ...row, result: 'different-context', longest };
 
-    const words = new Map(item.addition.filter((token) => token.kind !== 'mark').map((token) => [token.forms[0], token]));
-    const found = [...words.values()].map((token) => ({ word: item.paragraphText.slice(token.start, token.end), matches: index.find([token], 1000) }));
+    const { parts, words } = divide(item.addition, index);
+    const found = [...new Map(words.map((token) => [token.forms[0], token])).values()].map((token) => ({ word: item.paragraphText.slice(token.start, token.end), matches: index.find([token], 1000) }));
     const missing = found.filter(({ matches: places }) => places.length === 0);
     if (missing.length > 0) return { ...row, result: 'not-found', missingWords: missing.map(({ word }) => word) };
     return {
       ...row,
       result: 'different-context',
-      words: found
-        .sort((a, b) => a.matches.length - b.matches.length)
-        .slice(0, MAX_WORD_PLACES)
-        .map(({ word, matches: places }) => ({ word, place: index.placeOf(places[0], item.addition) })),
+      parts: [
+        ...[...new Map(parts.map((part) => [part.map((token) => token.forms[0]).join(' '), part])).values()]
+          .sort((a, b) => wordCount(b) - wordCount(a))
+          .map((part) => ({ text: phraseText(item.paragraphText, part), place: index.placeOf(index.find(part, 1)[0], part) })),
+        ...found
+          .sort((a, b) => a.matches.length - b.matches.length)
+          .map(({ word, matches: places }) => ({ text: word, place: index.placeOf(places[0], item.addition) })),
+      ].slice(0, MAX_PARTS),
     };
   };
 

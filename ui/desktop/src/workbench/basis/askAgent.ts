@@ -19,6 +19,10 @@ function finding(item: BasisItem): string {
     const { phrase, places } = item.longest;
     return `${FINDINGS[item.result]} Part: “${phrase}”, ${describeBasisPlace(places[0])}.`;
   }
+  if (item.result === 'different-context' && item.parts) {
+    const parts = item.parts.map(({ text, place }) => `“${text}”, ${describeBasisPlace(place)}`);
+    return `The application as filed has this addition only in parts: ${parts.join('; ')}.`;
+  }
   if (item.result === 'chosen') {
     return `${FINDINGS[item.result]} Place: ${describeBasisPlace(item.place)}.`;
   }
@@ -31,9 +35,10 @@ export function askAgentAboutBasis(
   sourcePath: string,
   item: BasisItem
 ): { quote: string; text: string } {
-  const claim = item.claim === undefined ? '' : `Claim ${item.claim}: `;
-  const words =
-    item.result === 'deletion' ? item.text : `${item.before}${item.text}${item.after}`;
+  const isClaimDeleted = item.result === 'deletion' && item.isClaimDeleted;
+  const claim =
+    item.claim === undefined ? '' : `Claim ${item.claim}${isClaimDeleted ? ' (deleted)' : ''}: `;
+  const words = item.result === 'deletion' ? item.text : `${item.before}${item.text}${item.after}`;
   const replaces =
     item.result !== 'deletion' && item.replaces.length > 0
       ? [`Replaces: ${item.replaces.join(' … ')}`]

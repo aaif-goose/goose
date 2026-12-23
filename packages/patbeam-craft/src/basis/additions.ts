@@ -29,6 +29,8 @@ export interface BasisAddition {
 export interface BasisDeletion {
   kind: 'deletion';
   claim?: number;
+  /** The full claim is deleted, so `claim` is its number before the amendment. */
+  isClaimDeleted?: true;
   paraId: string;
   changeIds: string[];
   authors: string[];
@@ -180,12 +182,16 @@ export function readAmendments(model: RedlineModel, language: BasisLanguage): Am
   const uncompared: BasisUncompared[] = [];
   const claims = new Map<number, string>();
   let claim: number | undefined;
+  let deletedClaim: number | undefined;
 
   paragraphs.forEach(({ block, text, inserted, deleted }, paragraphIndex) => {
+    const isDeleted = !text.trim() && deleted.length > 0;
+    if (text.trim()) deletedClaim = undefined;
     if (paragraphIndex >= heading) {
       const label = block.list?.level === 0 ? LIST_CLAIM_NUMBER_RE.exec(block.list.label ?? '') : null;
-      const number = label ?? CLAIM_NUMBER_RE.exec(text);
-      if (number) claim = Number(number[1]);
+      const number = label ?? CLAIM_NUMBER_RE.exec(isDeleted ? deleted.map((deletion) => deletion.text).join('') : text);
+      if (number && isDeleted) deletedClaim = Number(number[1]);
+      else if (number) claim = Number(number[1]);
     }
     if (claim !== undefined) claims.set(claim, `${claims.get(claim) ?? ''}${text}\n`);
     const at = { ...(claim === undefined ? {} : { claim }), paraId: block.paraId };
@@ -251,11 +257,12 @@ export function readAmendments(model: RedlineModel, language: BasisLanguage): Am
       });
     }
 
+    const ofDeletedClaim = isDeleted && deletedClaim !== undefined ? { claim: deletedClaim, isClaimDeleted: true as const } : {};
     for (const deletion of deleted) {
       if (usedDeletions.has(deletion)) continue;
       found.push({
         order: deletion.at,
-        item: { kind: 'deletion', ...at, changeIds: deletion.changeIds, authors: deletion.authors, text: deletion.text.trim() },
+        item: { kind: 'deletion', ...at, ...ofDeletedClaim, changeIds: deletion.changeIds, authors: deletion.authors, text: deletion.text.trim() },
       });
     }
     items.push(...found.sort((a, b) => a.order - b.order).map(({ item }) => item));

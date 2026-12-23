@@ -107,6 +107,14 @@ const PART_HEADING_RE =
  */
 const LATER_CLAIMS_RE =
   /^[ \t]*(?:(?:Amended|AMENDED)\s+(?:claims|CLAIMS)|(?:Geänderte|GEÄNDERTE)\s+(?:(?:Patent)?[Aa]nsprüche|(?:PATENT)?ANSPRÜCHE)|(?:Revendications|REVENDICATIONS)\s+(?:modifiées|MODIFIÉES))\s+(?:[^.]{0,60}?\b(?:[Rr]ule|[Rr]egel|[Rr]ègle)\s+(?:137|86)\b|received\s+by\s+the\s+International\s+Bureau|beim\s+Internationalen\s+Büro\s+eingegangen|reçues\s+par\s+le\s+Bureau\s+international)/mu;
+/**
+ * The cover page gives each field a code, for example "(43) Date of publication". It looks like a
+ * reference sign after the last word of the field before it. The abstract is the last field, and
+ * a number in parentheses at the start of its lines can be a real reference sign.
+ */
+const FIELD_CODE_RE = /^[ \t]*\(\d{2}\)/gm;
+const ABSTRACT_CODE_RE = /^[ \t]*\(57\)/m;
+const MIN_FIELD_CODES = 4;
 const PARAGRAPH_AT_LINE_START_RE = /^\s*\[(\d{3,5})\]/;
 
 /** After a number, these words show that the number is complete, and is not "20 to 40" or "20 kg". */
@@ -116,6 +124,16 @@ const AFTER_NUMBER = new Set([
   ...['et', 'ou', 'est', 'sont', 'par', 'dans', 'sur', 'avec', 'pour', 'qui', 'de', 'du', 'peut'],
 ]);
 const NUMBER_PREFIXES = new Set(['-', '±', '+', '<', '>', '≤', '≥', '~', '≈', '/']);
+
+/** The text with a paragraph end in place of each field code. The length stays, so each offset is correct. */
+function withoutFieldCodes(text: string): string {
+  const abstract = ABSTRACT_CODE_RE.exec(text);
+  if (!abstract) return text;
+  const end = abstract.index + abstract[0].length;
+  const fields = text.slice(0, end);
+  if ((fields.match(FIELD_CODE_RE) ?? []).length < MIN_FIELD_CODES) return text;
+  return fields.replace(FIELD_CODE_RE, (code) => '\n\n'.padEnd(code.length)) + text.slice(end);
+}
 
 function linesOf(text: string): Line[] {
   const lines: Line[] = [];
@@ -311,16 +329,17 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
       push({ kind: 'mark', forms: [BARRIER], start: 0, end: 0 }, pageIndex);
       return;
     }
+    const text = source.kind === 'pdf' && pageIndex === 0 ? withoutFieldCodes(page.text) : page.text;
     const signAt = new Map<number, { term: string; sign: string }[]>();
-    for (const { end, numeral, term, style } of extractReferenceNumerals(page.text.replace(/\n/g, ' ')).occurrences) {
+    for (const { end, numeral, term, style } of extractReferenceNumerals(text.replace(/\n/g, ' ')).occurrences) {
       const at = style === 'bare' ? end - numeral.length : end;
       if (isInLaterClaims(pageIndex, at)) continue;
       signAt.set(at, [...(signAt.get(at) ?? []), { term, sign: numeral }]);
     }
-    const parenthesized = [...signAt.keys()].filter((at) => page.text[at - 1] === ')').sort((a, b) => a - b);
+    const parenthesized = [...signAt.keys()].filter((at) => text[at - 1] === ')').sort((a, b) => a - b);
     let nextParenthesized = 0;
 
-    for (const token of tokenize(page.text, language)) {
+    for (const token of tokenize(text, language)) {
       if (isInLaterClaims(pageIndex, token.start)) {
         push({ kind: 'mark', forms: [BARRIER], start: token.start, end: token.start }, pageIndex);
         break;
