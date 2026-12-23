@@ -14,7 +14,7 @@ use super::tool_confirmation_coordinator::{ActiveTurnGuard, ConfirmationAnswer};
 use crate::action_required_manager::ElicitationOutcome;
 use crate::agents::extension::{ExtensionConfig, ExtensionError, ExtensionResult};
 use crate::agents::extension_manager::{
-    client_context, ExtensionManager, ExtensionMutation, ExtensionSet,
+    client_context, ExtensionManager, ExtensionMutation, ExtensionSet, McpLease,
 };
 use crate::agents::platform_extensions::{PlatformExtensionContext, PlatformExtensions};
 use crate::agents::provider_manager::{provider_name_for, ProviderManager};
@@ -382,18 +382,27 @@ impl StateMachineServices {
         }
     }
 
+    #[cfg(test)]
     pub async fn resolve_tools(&self, set: &ExtensionSet) -> ToolSnapshot {
+        let mcp = self.extension_manager.resolve(&Self::mcp_set(set)).await;
+        self.tool_snapshot(set, mcp)
+    }
+
+    fn mcp_set(set: &ExtensionSet) -> ExtensionSet {
         let configs = set
             .extensions()
             .iter()
             .filter(|config| !crate::agents::platform_extensions::is_platform(config))
             .cloned()
             .collect();
-        let mcp = ExtensionSet::new(set.scope_id(), set.working_dir().map(Into::into), configs)
+        ExtensionSet::new(set.scope_id(), set.working_dir().map(Into::into), configs)
             .expect("selection already validated")
-            .with_container(set.container().cloned());
+            .with_container(set.container().cloned())
+    }
+
+    fn tool_snapshot(&self, set: &ExtensionSet, mcp: McpLease) -> ToolSnapshot {
         ToolSnapshot::new(
-            self.extension_manager.resolve(&mcp).await,
+            mcp,
             self.platform_extensions.select(
                 set.scope_id(),
                 set.working_dir().map(Into::into),
@@ -426,20 +435,35 @@ impl StateMachineServices {
     }
 
     pub async fn current_tools(&self, session_id: &str) -> Result<ToolSnapshot> {
-        let session = self.session_manager.get_session(session_id, false).await?;
-        self.session_tools(&session).await
+        let (_, tools) = self.load_tool_snapshot(session_id, false).await?;
+        Ok(tools)
     }
 
     pub async fn current_session_snapshot(
         &self,
         session: &Session,
     ) -> Result<(Session, ToolSnapshot)> {
-        let session = self
-            .session_manager
-            .get_session(&session.id, session.conversation.is_some())
+        self.load_tool_snapshot(&session.id, session.conversation.is_some())
+            .await
+    }
+
+    async fn load_tool_snapshot(
+        &self,
+        session_id: &str,
+        include_conversation: bool,
+    ) -> Result<(Session, ToolSnapshot)> {
+        let (mcp, (session, set)) = self
+            .extension_manager
+            .resolve_selected(session_id, || async {
+                let session = self
+                    .session_manager
+                    .get_session(session_id, include_conversation)
+                    .await?;
+                let set = self.session_extension_set(&session).await?;
+                Ok((Self::mcp_set(&set), (session, set)))
+            })
             .await?;
-        let lease = self.session_tools(&session).await?;
-        Ok((session, lease))
+        Ok((session, self.tool_snapshot(&set, mcp)))
     }
 
     #[cfg(test)]
@@ -461,7 +485,7 @@ impl StateMachineServices {
         )
     }
 
-    async fn session_tools(&self, session: &Session) -> Result<ToolSnapshot> {
+    async fn session_extension_set(&self, session: &Session) -> Result<ExtensionSet> {
         // A pinned provider may not be in the registry at all, so it answers
         // for itself when there is one.
         let provider_runs_tool_loop = match self.providers.pinned(session).await {
@@ -488,9 +512,10 @@ impl StateMachineServices {
                     ))
             })
             .collect();
-        let set = ExtensionSet::new(&session.id, Some(session.working_dir.clone()), extensions)?
-            .with_container(session.container.clone());
-        Ok(self.resolve_tools(&set).await)
+        Ok(
+            ExtensionSet::new(&session.id, Some(session.working_dir.clone()), extensions)?
+                .with_container(session.container.clone()),
+        )
     }
 
     pub async fn apply_extension_mutation(
