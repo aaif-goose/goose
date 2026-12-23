@@ -776,16 +776,10 @@ impl OidcSignIn {
         self.token_cache().save_token(&token)
     }
 
-    pub(crate) async fn access_token(&self) -> Result<String, ProviderError> {
-        let mut seen_refreshes = OAUTH_MUTEX.lock().await;
-        let token_cache = self.token_cache();
-        let forced_refreshes = FORCED_REFRESHES.load(Ordering::SeqCst);
-        let force_refresh = seen_refreshes
-            .get(&token_cache.cache_path)
-            .is_some_and(|&seen| seen < forced_refreshes);
-        let token = self.cached_or_refreshed(&token_cache, force_refresh).await;
-        seen_refreshes.insert(token_cache.cache_path.clone(), forced_refreshes);
-        token
+    async fn access_token(&self, force_refresh: bool) -> Result<String, ProviderError> {
+        let _lock = OAUTH_MUTEX.lock().await;
+        self.cached_or_refreshed(&self.token_cache(), force_refresh)
+            .await
     }
 
     async fn cached_or_refreshed(
@@ -862,24 +856,44 @@ fn cache_dir_name(provider_name: &str) -> String {
 
 /// Sends the signed-in token of a declarative provider as `Authorization: Bearer`.
 pub(crate) fn oidc_auth(provider_name: &str, config: &OAuthConfig) -> AuthMethod {
-    AuthMethod::Custom(Box::new(OidcAuthProvider {
-        sign_in: OidcSignIn::new(provider_name, config),
-    }))
+    AuthMethod::Custom(Box::new(OidcAuthProvider::new(OidcSignIn::new(
+        provider_name,
+        config,
+    ))))
 }
 
+/// Counts rejected tokens per provider, unlike the process-wide Databricks counter, so a 401 from
+/// one provider doesn't refresh or sign out another. A rejection counts as handled only once a
+/// token is retrieved, so a refresh that failed is tried again on the next request.
 struct OidcAuthProvider {
     sign_in: OidcSignIn,
+    rejections: AtomicU64,
+    handled_rejections: AtomicU64,
+}
+
+impl OidcAuthProvider {
+    fn new(sign_in: OidcSignIn) -> Self {
+        Self {
+            sign_in,
+            rejections: AtomicU64::new(0),
+            handled_rejections: AtomicU64::new(0),
+        }
+    }
 }
 
 #[async_trait]
 impl AuthProvider for OidcAuthProvider {
     async fn get_auth_header(&self) -> Result<(String, String)> {
-        let token = self.sign_in.access_token().await?;
+        let rejections = self.rejections.load(Ordering::SeqCst);
+        let force_refresh = rejections > self.handled_rejections.load(Ordering::SeqCst);
+        let token = self.sign_in.access_token(force_refresh).await?;
+        self.handled_rejections
+            .fetch_max(rejections, Ordering::SeqCst);
         Ok(("Authorization".to_string(), format!("Bearer {token}")))
     }
 
     async fn refresh_credentials(&self) -> Result<()> {
-        force_oauth_token_refresh();
+        self.rejections.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 }
@@ -1716,6 +1730,103 @@ mod tests {
 
         assert!(!sign_in.is_signed_in());
         sign_in.sign_out().unwrap();
+    }
+
+    fn auth_provider(
+        directory: &tempfile::TempDir,
+        name: &str,
+        issuer: &str,
+        token: &str,
+        refresh_token: Option<&str>,
+    ) -> OidcAuthProvider {
+        let sign_in = OidcSignIn::with_cache_dir(directory.path().join(name), &oidc_config(issuer));
+        sign_in
+            .token_cache()
+            .save_token(&TokenData {
+                access_token: token.to_string(),
+                refresh_token: refresh_token.map(str::to_string),
+                expires_at: Some(Utc::now() + chrono::TimeDelta::hours(1)),
+            })
+            .unwrap();
+        OidcAuthProvider::new(sign_in)
+    }
+
+    #[tokio::test]
+    async fn oidc_rejected_token_of_one_provider_does_not_sign_out_another() {
+        let directory = tempfile::tempdir().unwrap();
+        let rejected = auth_provider(
+            &directory,
+            "rejected",
+            "https://idp.example",
+            "rejected-token",
+            Some("refresh-token"),
+        );
+        let other = auth_provider(
+            &directory,
+            "other",
+            "https://idp.example",
+            "other-token",
+            None,
+        );
+        other.get_auth_header().await.unwrap();
+
+        rejected.refresh_credentials().await.unwrap();
+
+        let (_, header) = other.get_auth_header().await.unwrap();
+        assert_eq!(header, "Bearer other-token");
+        assert!(other.sign_in.is_signed_in());
+    }
+
+    #[tokio::test]
+    async fn oidc_forced_refresh_that_failed_is_tried_again() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/.well-known/openid-configuration"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "issuer": server.uri(),
+                "authorization_endpoint": format!("{}/authorize", server.uri()),
+                "token_endpoint": format!("{}/token", server.uri())
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "new-token",
+                "expires_in": 3600
+            })))
+            .mount(&server)
+            .await;
+        let directory = tempfile::tempdir().unwrap();
+        let provider = auth_provider(
+            &directory,
+            "gateway",
+            &server.uri(),
+            "rejected-token",
+            Some("refresh-token"),
+        );
+
+        provider.get_auth_header().await.unwrap();
+        provider.refresh_credentials().await.unwrap();
+        let unavailable = provider.get_auth_header().await.unwrap_err();
+        let (_, header) = provider.get_auth_header().await.unwrap();
+
+        assert!(
+            matches!(
+                ProviderError::from(unavailable),
+                ProviderError::ServerError(_)
+            ),
+            "the first refresh hit the 503"
+        );
+        assert_eq!(header, "Bearer new-token");
+        assert_eq!(token_requests(&server).await, 2);
     }
 
     #[test]
