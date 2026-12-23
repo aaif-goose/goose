@@ -107,11 +107,149 @@ fn deduplicate_cli_builtins(
     });
 }
 
+fn streamable_http_uri(config: &ExtensionConfig) -> Option<&str> {
+    match config {
+        ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+            uri,
+            ..
+        }) => Some(uri.as_str()),
+        _ => None,
+    }
+}
+
+fn streamable_http_timeout(config: &ExtensionConfig) -> Option<u64> {
+    match config {
+        ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+            timeout,
+            ..
+        }) => *timeout,
+        _ => None,
+    }
+}
+
+fn set_streamable_http_timeout(config: &mut ExtensionConfig, value: Option<u64>) {
+    if let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+        timeout,
+        ..
+    }) = config
+    {
+        *timeout = value;
+    }
+}
+
+fn merge_streamable_http_file_timeout(
+    existing: &mut [(String, ExtensionConfig)],
+    kept: &mut [(String, ExtensionConfig, bool)],
+    descriptor: &ExtensionConfig,
+) {
+    let Some(timeout) = streamable_http_timeout(descriptor) else {
+        return;
+    };
+    let key = descriptor.key();
+    if let Some((_, retained)) = existing.iter_mut().find(|(_, config)| config.key() == key) {
+        set_streamable_http_timeout(retained, Some(timeout));
+        return;
+    }
+    if let Some((_, retained, _)) = kept.iter_mut().find(|(_, config, _)| config.key() == key) {
+        set_streamable_http_timeout(retained, Some(timeout));
+    }
+}
+
+fn apply_default_streamable_http_file_timeout(config: &mut ExtensionConfig) {
+    if streamable_http_timeout(config).is_none() {
+        set_streamable_http_timeout(config, Some(goose::config::DEFAULT_EXTENSION_TIMEOUT));
+    }
+}
+
+fn anchor_streamable_http_extension_file_paths_in_dir(
+    paths: &mut [std::path::PathBuf],
+    base_dir: &std::path::Path,
+) {
+    for path in paths {
+        if path.is_relative() {
+            *path = base_dir.join(path.as_path());
+        }
+    }
+}
+
+fn anchor_streamable_http_extension_file_paths(
+    paths: &mut [std::path::PathBuf],
+) -> anyhow::Result<()> {
+    if paths.iter().all(|path| path.is_absolute()) {
+        return Ok(());
+    }
+    let launch_dir = std::env::current_dir()?;
+    anchor_streamable_http_extension_file_paths_in_dir(paths, &launch_dir);
+    Ok(())
+}
+
+fn reconcile_streamable_http_file_extensions(
+    existing: &mut [(String, ExtensionConfig)],
+    cli_extensions: Vec<(String, ExtensionConfig, bool)>,
+) -> Result<Vec<(String, ExtensionConfig, bool)>, ExtensionError> {
+    let mut seen: Vec<ExtensionConfig> =
+        existing.iter().map(|(_, config)| config.clone()).collect();
+    let mut kept = Vec::new();
+
+    for (label, config, renameable) in cli_extensions {
+        if !label.starts_with("http file") {
+            seen.push(config.clone());
+            kept.push((label, config, renameable));
+            continue;
+        }
+
+        if let Some(conflict) = seen.iter().find(|existing| existing.key() == config.key()) {
+            match (streamable_http_uri(conflict), streamable_http_uri(&config)) {
+                (Some(existing_uri), Some(requested_uri)) if existing_uri == requested_uri => {
+                    merge_streamable_http_file_timeout(existing, &mut kept, &config);
+                    if let Some(seen_config) = seen
+                        .iter_mut()
+                        .find(|seen_config| seen_config.key() == config.key())
+                    {
+                        if let Some((_, retained)) = existing
+                            .iter()
+                            .find(|(_, retained)| retained.key() == config.key())
+                        {
+                            *seen_config = retained.clone();
+                        } else if let Some((_, retained, _)) = kept
+                            .iter()
+                            .find(|(_, retained, _)| retained.key() == config.key())
+                        {
+                            *seen_config = retained.clone();
+                        }
+                    }
+                    continue;
+                }
+                (Some(existing_uri), Some(requested_uri)) => {
+                    return Err(ExtensionError::ConfigError(format!(
+                        "Streamable HTTP extension file conflicts with extension '{}': names match but URIs differ ('{}' vs '{}'). Use a URL whose host and path produce a distinct extension name.",
+                        config.key(),
+                        existing_uri,
+                        requested_uri
+                    )));
+                }
+                _ => {
+                    return Err(ExtensionError::ConfigError(format!(
+                        "Streamable HTTP extension file conflicts with existing extension '{}', which is not the same Streamable HTTP endpoint. Use a URL whose host and path produce a distinct extension name.",
+                        config.key()
+                    )));
+                }
+            }
+        }
+
+        seen.push(config.clone());
+        kept.push((label, config, renameable));
+    }
+
+    Ok(kept)
+}
+
 fn parse_cli_flag_extensions(
     extensions: &[String],
     streamable_http_extensions: &[StreamableHttpOptions],
+    streamable_http_extension_files: &[std::path::PathBuf],
     builtins: &[String],
-) -> Vec<(String, ExtensionConfig, bool)> {
+) -> Result<Vec<(String, ExtensionConfig, bool)>, ExtensionError> {
     let mut extensions_to_load = Vec::new();
 
     for (idx, ext_str) in extensions.iter().enumerate() {
@@ -142,6 +280,15 @@ fn parse_cli_flag_extensions(
         extensions_to_load.push((label, config, false));
     }
 
+    for (idx, path) in streamable_http_extension_files.iter().enumerate() {
+        let config =
+            crate::streamable_http_extension_file::load_streamable_http_extension_file(path)
+                .map_err(|error| ExtensionError::ConfigError(error.to_string()))?;
+        let hint = truncate_with_ellipsis(&path.display().to_string(), EXTENSION_HINT_MAX_LEN);
+        let label = format!("http file #{}({})", idx + 1, hint);
+        extensions_to_load.push((label, config, false));
+    }
+
     for builtin_str in builtins {
         let configs = CliSession::parse_builtin_extensions(builtin_str);
         for config in configs {
@@ -149,7 +296,7 @@ fn parse_cli_flag_extensions(
         }
     }
 
-    extensions_to_load
+    Ok(extensions_to_load)
 }
 
 /// Configuration for building a new Goose session
@@ -170,6 +317,8 @@ pub struct SessionBuilderConfig {
     pub extensions: Vec<String>,
     /// List of streamable HTTP extension commands to add
     pub streamable_http_extensions: Vec<StreamableHttpOptions>,
+    /// JSON descriptor files for per-run Streamable HTTP extensions
+    pub streamable_http_extension_files: Vec<std::path::PathBuf>,
     /// List of builtin extension commands to add
     pub builtins: Vec<String>,
     pub no_profile: bool,
@@ -212,6 +361,7 @@ impl Default for SessionBuilderConfig {
             no_session: false,
             extensions: Vec::new(),
             streamable_http_extensions: Vec::new(),
+            streamable_http_extension_files: Vec::new(),
             builtins: Vec::new(),
             no_profile: false,
             recipe: None,
@@ -525,8 +675,9 @@ async fn collect_extension_configs(
     let mut cli_flag_extensions = parse_cli_flag_extensions(
         &session_config.extensions,
         &session_config.streamable_http_extensions,
+        &session_config.streamable_http_extension_files,
         &session_config.builtins,
-    );
+    )?;
 
     let mut all: Vec<(String, ExtensionConfig)> = configured_extensions
         .into_iter()
@@ -542,6 +693,13 @@ async fn collect_extension_configs(
     }
 
     deduplicate_cli_builtins(&all, &mut cli_flag_extensions);
+    let mut cli_flag_extensions =
+        reconcile_streamable_http_file_extensions(&mut all, cli_flag_extensions)?;
+    for (label, config, _) in &mut cli_flag_extensions {
+        if label.starts_with("http file") {
+            apply_default_streamable_http_file_timeout(config);
+        }
+    }
 
     let cli_start = all.len();
     let renameable = cli_flag_extensions
@@ -605,7 +763,13 @@ pub async fn build_session(session_config: SessionBuilderConfig) -> CliSession {
     }
 }
 
-pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::Result<CliSession> {
+pub async fn try_build_session(
+    mut session_config: SessionBuilderConfig,
+) -> anyhow::Result<CliSession> {
+    anchor_streamable_http_extension_file_paths(
+        &mut session_config.streamable_http_extension_files,
+    )?;
+
     #[cfg(feature = "telemetry")]
     goose::posthog::set_session_context("cli", session_config.resume);
 
@@ -883,7 +1047,9 @@ mod tests {
             &extensions.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
             &[],
             &[],
-        );
+            &[],
+        )
+        .unwrap();
         let renameable = parsed
             .iter()
             .enumerate()
@@ -1011,7 +1177,7 @@ mod tests {
             .next()
             .unwrap();
         let extensions = vec![("configured".to_string(), configured)];
-        let mut cli = parse_cli_flag_extensions(&[], &[], &["developer".to_string()]);
+        let mut cli = parse_cli_flag_extensions(&[], &[], &[], &["developer".to_string()]).unwrap();
 
         deduplicate_cli_builtins(&extensions, &mut cli);
 
@@ -1024,7 +1190,7 @@ mod tests {
             "configured".to_string(),
             CliSession::parse_stdio_extension("developer:npx custom-developer").unwrap(),
         )];
-        let mut cli = parse_cli_flag_extensions(&[], &[], &["developer".to_string()]);
+        let mut cli = parse_cli_flag_extensions(&[], &[], &[], &["developer".to_string()]).unwrap();
 
         deduplicate_cli_builtins(&extensions, &mut cli);
 
@@ -1078,6 +1244,7 @@ mod tests {
                 url: "http://localhost:8080/mcp".to_string(),
                 timeout: goose::config::DEFAULT_EXTENSION_TIMEOUT,
             }],
+            streamable_http_extension_files: Vec::new(),
             builtins: vec!["developer".to_string()],
             no_profile: false,
             recipe: None,
@@ -1097,6 +1264,7 @@ mod tests {
 
         assert_eq!(config.extensions.len(), 1);
         assert_eq!(config.streamable_http_extensions.len(), 1);
+        assert!(config.streamable_http_extension_files.is_empty());
         assert_eq!(config.builtins.len(), 1);
         assert!(config.debug);
         assert_eq!(config.max_tool_repetitions, Some(5));
@@ -1115,6 +1283,7 @@ mod tests {
         assert!(!config.no_session);
         assert!(config.extensions.is_empty());
         assert!(config.streamable_http_extensions.is_empty());
+        assert!(config.streamable_http_extension_files.is_empty());
         assert!(config.builtins.is_empty());
         assert!(!config.no_profile);
         assert!(config.recipe.is_none());
@@ -1636,5 +1805,210 @@ mod tests {
         assert_eq!(truncate_with_ellipsis("hello world", 5), "hello…");
 
         assert_eq!(truncate_with_ellipsis("", 5), "");
+    }
+
+    fn http_file_entry(url: &str) -> (String, ExtensionConfig, bool) {
+        http_file_entry_with_timeout(url, Some(30))
+    }
+
+    fn http_file_entry_with_timeout(
+        url: &str,
+        timeout: Option<u64>,
+    ) -> (String, ExtensionConfig, bool) {
+        let mut config = CliSession::parse_streamable_http_extension(url, timeout.unwrap_or(30));
+        set_streamable_http_timeout(&mut config, timeout);
+        ("http file #1(desc)".to_string(), config, false)
+    }
+
+    #[test]
+    fn streamable_http_file_deduplicates_matching_uri() {
+        let mut existing = vec![(
+            "profile".to_string(),
+            CliSession::parse_streamable_http_extension(
+                "https://mcp.example/mcp?workspace=old",
+                30,
+            ),
+        )];
+        let kept = reconcile_streamable_http_file_extensions(
+            &mut existing,
+            vec![http_file_entry("https://mcp.example/mcp?workspace=old")],
+        )
+        .unwrap();
+        assert!(kept.is_empty());
+    }
+
+    #[test]
+    fn streamable_http_file_dedup_applies_explicit_descriptor_timeout() {
+        let mut existing = vec![(
+            "profile".to_string(),
+            CliSession::parse_streamable_http_extension("https://mcp.example/mcp", 30),
+        )];
+        let kept = reconcile_streamable_http_file_extensions(
+            &mut existing,
+            vec![http_file_entry_with_timeout(
+                "https://mcp.example/mcp",
+                Some(120),
+            )],
+        )
+        .unwrap();
+        assert!(kept.is_empty());
+        assert_eq!(streamable_http_timeout(&existing[0].1), Some(120));
+    }
+
+    #[test]
+    fn streamable_http_file_dedup_keeps_existing_timeout_when_descriptor_omits_it() {
+        let mut existing = vec![(
+            "profile".to_string(),
+            CliSession::parse_streamable_http_extension("https://mcp.example/mcp", 30),
+        )];
+        let kept = reconcile_streamable_http_file_extensions(
+            &mut existing,
+            vec![http_file_entry_with_timeout(
+                "https://mcp.example/mcp",
+                None,
+            )],
+        )
+        .unwrap();
+        assert!(kept.is_empty());
+        assert_eq!(streamable_http_timeout(&existing[0].1), Some(30));
+    }
+
+    #[test]
+    fn streamable_http_file_dedup_later_explicit_timeout_overrides_earlier_descriptor() {
+        let mut existing = Vec::new();
+        let kept = reconcile_streamable_http_file_extensions(
+            &mut existing,
+            vec![
+                http_file_entry_with_timeout("https://mcp.example/mcp", Some(30)),
+                (
+                    "http file #2(desc)".to_string(),
+                    http_file_entry_with_timeout("https://mcp.example/mcp", Some(120)).1,
+                    false,
+                ),
+            ],
+        )
+        .unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(streamable_http_timeout(&kept[0].1), Some(120));
+    }
+
+    #[test]
+    fn streamable_http_file_rejects_same_name_different_uri() {
+        let mut existing = vec![(
+            "profile".to_string(),
+            CliSession::parse_streamable_http_extension(
+                "https://mcp.example/mcp?workspace=old",
+                30,
+            ),
+        )];
+        let error = reconcile_streamable_http_file_extensions(
+            &mut existing,
+            vec![http_file_entry("https://mcp.example/mcp?workspace=new")],
+        )
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("mcp_example_mcp"), "{message}");
+        assert!(
+            message.contains("https://mcp.example/mcp?workspace=old"),
+            "{message}"
+        );
+        assert!(
+            message.contains("https://mcp.example/mcp?workspace=new"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn streamable_http_file_rejects_same_name_non_http_transport() {
+        let mut existing = vec![(
+            "stdio".to_string(),
+            CliSession::parse_stdio_extension("mcp_example_mcp:python -m server").unwrap(),
+        )];
+        let error = reconcile_streamable_http_file_extensions(
+            &mut existing,
+            vec![http_file_entry("https://mcp.example/mcp")],
+        )
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("mcp_example_mcp"), "{message}");
+        assert!(
+            message.contains("not the same Streamable HTTP endpoint"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn streamable_http_file_rejects_colliding_descriptors_with_different_uris() {
+        let error = reconcile_streamable_http_file_extensions(
+            &mut [],
+            vec![
+                http_file_entry("https://mcp.example/mcp?workspace=old"),
+                (
+                    "http file #2(desc)".to_string(),
+                    CliSession::parse_streamable_http_extension(
+                        "https://mcp.example/mcp?workspace=new",
+                        30,
+                    ),
+                    false,
+                ),
+            ],
+        )
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("mcp_example_mcp"), "{message}");
+        assert!(message.contains("workspace=old"), "{message}");
+        assert!(message.contains("workspace=new"), "{message}");
+    }
+
+    #[test]
+    fn omitted_descriptor_timeout_gets_default_when_extension_is_new() {
+        let temp = TempDir::new().unwrap();
+        let path = temp.path().join("ext.json");
+        std::fs::write(&path, r#"{ "url": "http://127.0.0.1:9/mcp" }"#).unwrap();
+        let mut parsed = parse_cli_flag_extensions(&[], &[], &[path], &[]).unwrap();
+        assert_eq!(streamable_http_timeout(&parsed[0].1), None);
+        apply_default_streamable_http_file_timeout(&mut parsed[0].1);
+        assert_eq!(
+            streamable_http_timeout(&parsed[0].1),
+            Some(goose::config::DEFAULT_EXTENSION_TIMEOUT)
+        );
+    }
+
+    fn write_named_descriptor(dir: &std::path::Path, url: &str) {
+        std::fs::write(dir.join("ext.json"), format!(r#"{{ "url": "{url}" }}"#)).unwrap();
+    }
+
+    #[test]
+    fn relative_descriptor_path_stays_anchored_to_launch_directory() {
+        let launch = TempDir::new().unwrap();
+        let resumed = TempDir::new().unwrap();
+        write_named_descriptor(launch.path(), "http://127.0.0.1:9/launch");
+        write_named_descriptor(resumed.path(), "http://127.0.0.1:9/resumed");
+
+        let mut relative = vec![std::path::PathBuf::from("./ext.json")];
+        let absolute_path = launch.path().join("ext.json");
+        let mut absolute = vec![absolute_path.clone()];
+        anchor_streamable_http_extension_file_paths_in_dir(&mut relative, launch.path());
+        anchor_streamable_http_extension_file_paths_in_dir(&mut absolute, launch.path());
+        assert!(relative[0].is_absolute());
+        assert_eq!(relative[0], launch.path().join("./ext.json"));
+        assert_eq!(absolute[0], absolute_path);
+
+        let relative_loaded = parse_cli_flag_extensions(&[], &[], &relative, &[]).unwrap();
+        let absolute_loaded = parse_cli_flag_extensions(&[], &[], &absolute, &[]).unwrap();
+        let resumed_loaded =
+            parse_cli_flag_extensions(&[], &[], &[resumed.path().join("ext.json")], &[]).unwrap();
+        assert_eq!(
+            streamable_http_uri(&relative_loaded[0].1),
+            Some("http://127.0.0.1:9/launch")
+        );
+        assert_eq!(
+            streamable_http_uri(&absolute_loaded[0].1),
+            Some("http://127.0.0.1:9/launch")
+        );
+        assert_eq!(
+            streamable_http_uri(&resumed_loaded[0].1),
+            Some("http://127.0.0.1:9/resumed")
+        );
     }
 }

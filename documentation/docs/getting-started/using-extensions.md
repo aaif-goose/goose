@@ -706,6 +706,21 @@ For example, to start a session with a Streamable HTTP extension, you'd run:
 goose session --with-streamable-http-extension "https://example.com/streamable"
 ```
 
+To attach HTTP headers from files for a single run, pass a JSON descriptor instead of putting the header value on the command line:
+
+```json
+{
+  "url": "https://mcp.example/mcp",
+  "header_files": { "Authorization": "./seat-token" }
+}
+```
+
+```bash
+goose session --with-streamable-http-extension-file "./extension file.json"
+```
+
+The Codex CLI provider cannot use these file-backed headers, because it would place the header values on the process command line. Use a provider that keeps header values out of process arguments.
+
 ### Extensions in Containers
 
 goose can use the `--container` flag to run extensions inside your Docker containers for devcontainer workflows. See [Running Extensions in Docker Containers](/docs/tutorials/goose-in-docker#running-extensions-in-docker-containers) for details.

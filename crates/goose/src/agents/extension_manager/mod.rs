@@ -130,6 +130,11 @@ impl ExtensionSpec for ExtensionConfig {
     fn transport(&self) -> Option<&TransportConfig> {
         self.external()
     }
+
+    fn finalize_resolved_transport(&self, mut resolved: TransportConfig) -> TransportConfig {
+        crate::agents::run_headers::apply_run_headers_to_transport(&mut resolved);
+        resolved
+    }
 }
 
 struct GooseExtensionHost;
@@ -331,10 +336,12 @@ impl ExtensionManager {
     /// the selection is only changed when it starts.
     pub async fn enable(&self, session_id: &str, config: ExtensionConfig) -> ExtensionResult<()> {
         let session = self.session(session_id).await?;
+        let mut connect_config = config.clone();
+        crate::agents::run_headers::apply_run_headers(&mut connect_config);
         self.runtime
             .enable(
                 session_id,
-                config.clone(),
+                connect_config,
                 &session.working_dir,
                 session.container.as_ref(),
                 self.select(session_id, config),

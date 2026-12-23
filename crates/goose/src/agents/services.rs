@@ -473,7 +473,7 @@ impl StateMachineServices {
                 Err(_) => false,
             },
         };
-        let extensions = selection(session)
+        let mut extensions: Vec<_> = selection(session)
             .into_iter()
             .filter(|config| !self.is_extension_disabled(config))
             .filter(|config| {
@@ -488,6 +488,7 @@ impl StateMachineServices {
                     ))
             })
             .collect();
+        crate::agents::run_headers::apply_run_headers_to_all(&mut extensions);
         let set = ExtensionSet::new(&session.id, Some(session.working_dir.clone()), extensions)?
             .with_container(session.container.clone());
         Ok(self.resolve_tools(&set).await)

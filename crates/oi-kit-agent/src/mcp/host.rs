@@ -27,6 +27,11 @@ pub trait ExtensionSpec: Clone + PartialEq + std::fmt::Debug + Send + Sync + 'st
     /// Configs the runtime connects itself. Any other config is connected by
     /// [`ExtensionHost::connect`].
     fn transport(&self) -> Option<&TransportConfig>;
+
+    /// Called after env-placeholder resolution. The default returns `resolved` unchanged.
+    fn finalize_resolved_transport(&self, resolved: TransportConfig) -> TransportConfig {
+        resolved
+    }
 }
 
 impl ExtensionSpec for TransportConfig {
