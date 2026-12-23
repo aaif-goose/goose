@@ -657,7 +657,7 @@ Add an `oauth` object to the provider's JSON configuration. It can't be combined
 
 - **`issuer`**: The issuer URL. goose reads the endpoints from `<issuer>/.well-known/openid-configuration` and checks that the document names the same issuer.
 - **`client_id`**: A public client registered with the issuer. goose doesn't use a client secret.
-- **`scopes`** (optional): The scopes to request. Include `offline_access`, or whatever your issuer uses to grant a refresh token, so goose can renew the access token without opening the browser again.
+- **`scopes`** (optional, defaults to `["openid", "offline_access"]`): The scopes to request. Keep `offline_access`, or whatever your issuer uses to grant a refresh token, so goose can renew the access token without opening the browser again.
 - **`redirect_port`** (optional): The port of the redirect URI registered for the client, `http://localhost:<redirect_port>`. Without it, goose listens on any free port, which only works with issuers that accept any loopback port.
 
 goose signs in only when you start it from `goose configure` or goose Desktop, never in the middle of a request. It refreshes the access token a minute before it expires and after the provider's API rejects it. Without a token, or after the issuer rejects the refresh token, the provider reports that it isn't configured until you sign in again. Tokens are kept in a file that only your user can read, and removing the provider or changing its `oauth` settings deletes them.

@@ -217,6 +217,10 @@ fn default_refresh_interval() -> u64 {
     3600
 }
 
+fn default_oauth_scopes() -> Vec<String> {
+    vec!["openid".to_string(), "offline_access".to_string()]
+}
+
 /// Sign-in with an OpenID Connect issuer, an alternative to `api_key_env` and `auth`.
 /// The provider sends the access token as `Authorization: Bearer <token>`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -225,7 +229,8 @@ pub struct OAuthConfig {
     pub issuer: String,
     /// A public client registered with the issuer; no client secret is used.
     pub client_id: String,
-    #[serde(default)]
+    /// Defaults to `openid` and `offline_access`, which asks for a refresh token.
+    #[serde(default = "default_oauth_scopes")]
     pub scopes: Vec<String>,
     /// Port of the loopback redirect URI registered for the client
     /// (`http://localhost:<port>`). Without it, sign-in uses any free port.
@@ -952,6 +957,23 @@ mod tests {
             })
         );
         config.validate_auth().unwrap();
+    }
+
+    #[test]
+    fn oauth_asks_for_a_refresh_token_by_default() {
+        let json = json!({
+            "name": "custom_oidc",
+            "engine": "openai",
+            "display_name": "OIDC Provider",
+            "base_url": "https://gateway.example.com/v1",
+            "oauth": {"issuer": "https://idp.example.com", "client_id": "goose"}
+        });
+
+        let config = deserialize_provider_config(&json.to_string()).unwrap();
+
+        let oauth = config.oauth.unwrap();
+        assert_eq!(oauth.scopes, ["openid", "offline_access"]);
+        assert_eq!(oauth.redirect_port, None);
     }
 
     #[test]
