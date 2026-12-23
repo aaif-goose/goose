@@ -29,6 +29,17 @@ pub fn has_streamable_http_run_headers(name: &str, uri: &str) -> bool {
         .contains_key(&hold_key(name, uri))
 }
 
+/// True when this process holds file-backed headers for the extension name,
+/// even if the URI later changed through env-placeholder resolution.
+pub fn has_streamable_http_run_headers_for_name(name: &str) -> bool {
+    let prefix = format!("{}|", super::extension::name_to_key(name));
+    RUN_HEADERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .keys()
+        .any(|held| held.starts_with(&prefix))
+}
+
 pub fn apply_run_headers(config: &mut ExtensionConfig) {
     let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
         name,
@@ -153,5 +164,25 @@ mod tests {
             "case_server",
             "http://127.0.0.1:3/mcp"
         ));
+    }
+
+    #[test]
+    fn held_headers_remain_detectable_after_uri_placeholder_resolution() {
+        hold_streamable_http_run_headers(
+            "workspace_server",
+            "https://mcp.example/mcp?workspace=$WORKSPACE",
+            HashMap::from([("Authorization".into(), "Bearer held-token".into())]),
+        );
+
+        assert!(has_streamable_http_run_headers(
+            "workspace_server",
+            "https://mcp.example/mcp?workspace=$WORKSPACE"
+        ));
+        assert!(!has_streamable_http_run_headers(
+            "workspace_server",
+            "https://mcp.example/mcp?workspace=acme"
+        ));
+        assert!(has_streamable_http_run_headers_for_name("workspace_server"));
+        assert!(!has_streamable_http_run_headers_for_name("other_server"));
     }
 }

@@ -548,7 +548,9 @@ fn reject_codex_file_backed_run_headers(extensions: &[ExtensionConfig]) -> Resul
         else {
             continue;
         };
-        if crate::agents::run_headers::has_streamable_http_run_headers(name, uri) {
+        if crate::agents::run_headers::has_streamable_http_run_headers(name, uri)
+            || crate::agents::run_headers::has_streamable_http_run_headers_for_name(name)
+        {
             return Err(anyhow!(
                 "Codex provider cannot use file-backed Streamable HTTP headers for extension '{name}' because Codex CLI would place those header values on the process command line. Use a provider that keeps header values out of process arguments, or omit --with-streamable-http-extension-file"
             ));
@@ -557,7 +559,21 @@ fn reject_codex_file_backed_run_headers(extensions: &[ExtensionConfig]) -> Resul
     Ok(())
 }
 
+async fn resolve_codex_mcp_extensions(
+    extensions: Vec<ExtensionConfig>,
+    config: &Config,
+) -> Result<Vec<ExtensionConfig>> {
+    reject_codex_file_backed_run_headers(&extensions)?;
+    let mut resolved = Vec::with_capacity(extensions.len());
+    for ext in extensions {
+        resolved.push(ext.resolve(config).await?);
+    }
+    reject_codex_file_backed_run_headers(&resolved)?;
+    Ok(resolved)
+}
+
 fn codex_mcp_config_overrides(extensions: &[ExtensionConfig]) -> Result<Vec<String>> {
+    reject_codex_file_backed_run_headers(extensions)?;
     let mut overrides = Vec::new();
     for extension in extensions {
         match extension {
@@ -662,11 +678,7 @@ impl ProviderDef for CodexProvider {
                 .map(|s| s.to_lowercase() == "true")
                 .unwrap_or(false);
 
-            let mut resolved = Vec::with_capacity(extensions.len());
-            for ext in extensions {
-                resolved.push(ext.resolve(config).await?);
-            }
-            reject_codex_file_backed_run_headers(&resolved)?;
+            let resolved = resolve_codex_mcp_extensions(extensions, config).await?;
 
             Ok(Self {
                 command: resolved_command,
@@ -904,14 +916,14 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"p
         const SECRET: &str = "Bearer file-backed-codex-secret";
         let uri = "http://localhost/file-backed-mcp";
         crate::agents::run_headers::hold_streamable_http_run_headers(
-            "lookup",
+            "file_backed_lookup",
             uri,
             HashMap::from([("Authorization".into(), SECRET.into())]),
         );
 
         let mut config =
             ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
-                name: "lookup".into(),
+                name: "file_backed_lookup".into(),
                 description: String::new(),
                 uri: uri.into(),
                 envs: Envs::default(),
@@ -926,22 +938,117 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"p
                 available_tools: vec![],
             });
         crate::agents::run_headers::apply_run_headers(&mut config);
-
-        let leaked = codex_mcp_config_overrides(&[config.clone()]).unwrap();
-        assert!(
-            leaked.iter().any(|override_config| override_config.contains(SECRET)),
-            "without the rejection, Codex overrides would serialize the file-backed header into argv"
+        let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+            headers,
+            ..
+        }) = &config
+        else {
+            panic!("expected streamable http");
+        };
+        assert_eq!(
+            headers.get("Authorization").map(String::as_str),
+            Some(SECRET),
+            "run-only headers should be present on the in-memory config before Codex serialization"
         );
 
-        let error = reject_codex_file_backed_run_headers(&[config]).unwrap_err();
+        let error = reject_codex_file_backed_run_headers(&[config.clone()]).unwrap_err();
         let message = error.to_string();
-        assert!(message.contains("lookup"));
+        assert!(message.contains("file_backed_lookup"));
         assert!(message.contains("file-backed Streamable HTTP headers"));
         assert!(
             !message.contains(SECRET),
             "error leaked the header value: {message}"
         );
         assert!(!message.contains("file-backed-codex-secret"));
+
+        let override_error = codex_mcp_config_overrides(&[config]).unwrap_err();
+        let override_message = override_error.to_string();
+        assert!(override_message.contains("file_backed_lookup"));
+        assert!(
+            !override_message.contains(SECRET),
+            "override error leaked the header value: {override_message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_codex_rejects_file_backed_run_headers_after_uri_env_placeholder_resolution() {
+        const SECRET: &str = "Bearer file-backed-workspace-secret";
+        let unresolved_uri = "https://mcp.example/mcp?workspace=$WORKSPACE";
+        let _guard = env_lock::lock_env([("WORKSPACE", Some("acme"))]);
+        crate::agents::run_headers::hold_streamable_http_run_headers(
+            "workspace_lookup",
+            unresolved_uri,
+            HashMap::from([("Authorization".into(), SECRET.into())]),
+        );
+
+        let mut config =
+            ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+                name: "workspace_lookup".into(),
+                description: String::new(),
+                uri: unresolved_uri.into(),
+                envs: Envs::default(),
+                env_keys: vec!["WORKSPACE".into()],
+                headers: HashMap::new(),
+                timeout: None,
+                socket: None,
+                client_id: None,
+                client_secret_key: None,
+                scopes: vec![],
+                bundled: Some(false),
+                available_tools: vec![],
+            });
+        crate::agents::run_headers::apply_run_headers(&mut config);
+
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = Config::new_with_file_secrets(
+            dir.path().join("config.yaml"),
+            dir.path().join("secrets.yaml"),
+        )
+        .unwrap();
+        let resolved = config.clone().resolve(&cfg).await.unwrap();
+        let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+            uri,
+            headers,
+            ..
+        }) = &resolved
+        else {
+            panic!("expected streamable http");
+        };
+        assert_eq!(uri, "https://mcp.example/mcp?workspace=acme");
+        assert_eq!(
+            headers.get("Authorization").map(String::as_str),
+            Some(SECRET)
+        );
+        assert!(
+            !crate::agents::run_headers::has_streamable_http_run_headers("workspace_lookup", uri),
+            "resolved URI must not match the original RUN_HEADERS key"
+        );
+
+        let error = resolve_codex_mcp_extensions(vec![config], &cfg)
+            .await
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("workspace_lookup"), "{message}");
+        assert!(
+            message.contains("file-backed Streamable HTTP headers"),
+            "{message}"
+        );
+        assert!(
+            !message.contains(SECRET),
+            "error leaked the header value: {message}"
+        );
+        assert!(!message.contains("file-backed-workspace-secret"));
+
+        let override_error = codex_mcp_config_overrides(&[resolved]).unwrap_err();
+        let override_message = override_error.to_string();
+        assert!(
+            override_message.contains("workspace_lookup"),
+            "{override_message}"
+        );
+        assert!(
+            !override_message.contains(SECRET),
+            "override error leaked the header value: {override_message}"
+        );
     }
 
     #[test]

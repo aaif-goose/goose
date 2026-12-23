@@ -161,6 +161,17 @@ fn apply_default_streamable_http_file_timeout(config: &mut ExtensionConfig) {
     }
 }
 
+fn anchor_streamable_http_extension_file_paths_in_dir(
+    paths: &mut [std::path::PathBuf],
+    base_dir: &std::path::Path,
+) {
+    for path in paths {
+        if path.is_relative() {
+            *path = base_dir.join(path.as_path());
+        }
+    }
+}
+
 fn anchor_streamable_http_extension_file_paths(
     paths: &mut [std::path::PathBuf],
 ) -> anyhow::Result<()> {
@@ -168,11 +179,7 @@ fn anchor_streamable_http_extension_file_paths(
         return Ok(());
     }
     let launch_dir = std::env::current_dir()?;
-    for path in paths {
-        if path.is_relative() {
-            *path = launch_dir.join(path.as_path());
-        }
-    }
+    anchor_streamable_http_extension_file_paths_in_dir(paths, &launch_dir);
     Ok(())
 }
 
@@ -1967,45 +1974,30 @@ mod tests {
         );
     }
 
-    static CWD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    struct RestoreCwd(std::path::PathBuf);
-
-    impl Drop for RestoreCwd {
-        fn drop(&mut self) {
-            let _ = std::env::set_current_dir(&self.0);
-        }
-    }
-
     fn write_named_descriptor(dir: &std::path::Path, url: &str) {
         std::fs::write(dir.join("ext.json"), format!(r#"{{ "url": "{url}" }}"#)).unwrap();
     }
 
     #[test]
     fn relative_descriptor_path_stays_anchored_to_launch_directory() {
-        let _lock = CWD_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let original = std::env::current_dir().unwrap();
         let launch = TempDir::new().unwrap();
         let resumed = TempDir::new().unwrap();
-        let _restore = RestoreCwd(original);
         write_named_descriptor(launch.path(), "http://127.0.0.1:9/launch");
         write_named_descriptor(resumed.path(), "http://127.0.0.1:9/resumed");
 
-        std::env::set_current_dir(launch.path()).unwrap();
         let mut relative = vec![std::path::PathBuf::from("./ext.json")];
         let absolute_path = launch.path().join("ext.json");
         let mut absolute = vec![absolute_path.clone()];
-        anchor_streamable_http_extension_file_paths(&mut relative).unwrap();
-        anchor_streamable_http_extension_file_paths(&mut absolute).unwrap();
+        anchor_streamable_http_extension_file_paths_in_dir(&mut relative, launch.path());
+        anchor_streamable_http_extension_file_paths_in_dir(&mut absolute, launch.path());
         assert!(relative[0].is_absolute());
+        assert_eq!(relative[0], launch.path().join("./ext.json"));
         assert_eq!(absolute[0], absolute_path);
-
-        std::env::set_current_dir(resumed.path()).unwrap();
 
         let relative_loaded = parse_cli_flag_extensions(&[], &[], &relative, &[]).unwrap();
         let absolute_loaded = parse_cli_flag_extensions(&[], &[], &absolute, &[]).unwrap();
+        let resumed_loaded =
+            parse_cli_flag_extensions(&[], &[], &[resumed.path().join("ext.json")], &[]).unwrap();
         assert_eq!(
             streamable_http_uri(&relative_loaded[0].1),
             Some("http://127.0.0.1:9/launch")
@@ -2013,6 +2005,10 @@ mod tests {
         assert_eq!(
             streamable_http_uri(&absolute_loaded[0].1),
             Some("http://127.0.0.1:9/launch")
+        );
+        assert_eq!(
+            streamable_http_uri(&resumed_loaded[0].1),
+            Some("http://127.0.0.1:9/resumed")
         );
     }
 }
