@@ -5,6 +5,7 @@ import ProviderConfigurationModal from './modal/ProviderConfigurationModal';
 import type { CustomProviderConfigDto } from '@aaif/goose-acp-client';
 import type { ProviderDetails, UpdateCustomProviderRequest } from '../../../types/providers';
 import {
+  acpAuthenticateProvider,
   acpCreateCustomProviderFromRequest,
   acpGetCustomProvider,
   acpGetProviderDetails,
@@ -112,6 +113,7 @@ function ProviderCards({
     config: CustomProviderConfigDto;
     isEditable: boolean;
     providerType: string;
+    signsIn: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -139,6 +141,7 @@ function ProviderCards({
             config: result.provider,
             isEditable: result.editable,
             providerType: provider.provider_type,
+            signsIn: provider.metadata.config_keys.some((key) => key.oauth_flow),
           });
 
           // Check if this is the active provider
@@ -174,6 +177,18 @@ function ProviderCards({
     },
     [editingProvider, refreshProviders]
   );
+
+  const handleSignInCustomProvider = useCallback(async () => {
+    if (!editingProvider) return;
+
+    const providerId = editingProvider.id;
+    await acpAuthenticateProvider(providerId);
+    setShowCustomProviderModal(false);
+    setEditingProvider(null);
+    await refreshProviders();
+    setSwitchModelProvider(providerId);
+    setShowSwitchModelModal(true);
+  }, [editingProvider, refreshProviders]);
 
   const handleDeleteCustomProvider = useCallback(async () => {
     if (!editingProvider) return;
@@ -335,6 +350,7 @@ function ProviderCards({
               editingProvider?.providerType === 'Custom' ? handleDeleteCustomProvider : undefined
             }
             isActiveProvider={isActiveProvider}
+            onSignIn={editingProvider?.signsIn ? handleSignInCustomProvider : undefined}
           />
         </DialogContent>
       </Dialog>

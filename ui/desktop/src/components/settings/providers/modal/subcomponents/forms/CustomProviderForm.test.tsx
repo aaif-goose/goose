@@ -39,4 +39,51 @@ describe('CustomProviderForm', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ engine: expectedEngine }));
   });
+
+  const existingProvider = {
+    engine: 'openai',
+    display_name: 'Gateway',
+    api_url: 'https://gateway.example.com/v1',
+    api_key: '',
+    models: ['model-a'],
+    supports_streaming: true,
+    requires_auth: true,
+    toolshim: false,
+  };
+
+  it('offers sign-in instead of an API key and shows why sign-in failed', async () => {
+    const user = userEvent.setup();
+    const onSignIn = vi.fn().mockRejectedValue(new Error('issuer unreachable'));
+    render(
+      <CustomProviderForm
+        initialData={existingProvider}
+        isEditable
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+        onSignIn={onSignIn}
+      />,
+      { wrapper: IntlTestWrapper }
+    );
+
+    expect(document.getElementById('api-key')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(onSignIn).toHaveBeenCalledOnce();
+    expect(await screen.findByText('Sign-in failed: issuer unreachable')).toBeInTheDocument();
+  });
+
+  it('asks for an API key when the provider does not sign in', () => {
+    render(
+      <CustomProviderForm
+        initialData={existingProvider}
+        isEditable
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+      { wrapper: IntlTestWrapper }
+    );
+
+    expect(document.getElementById('api-key')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument();
+  });
 });

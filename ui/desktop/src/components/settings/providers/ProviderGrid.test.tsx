@@ -27,6 +27,8 @@ const provider = (name: string, displayName: string, overrides = {}): ProviderDe
 const acp = vi.hoisted(() => ({
   acpListCatalogProviderDetails: vi.fn(),
   acpGetProviderDetails: vi.fn(),
+  acpGetCustomProvider: vi.fn(),
+  acpAuthenticateProvider: vi.fn(),
 }));
 
 vi.mock('../../../acp/providers', () => acp);
@@ -85,5 +87,44 @@ describe('ProviderGrid', () => {
     await user.click(await screen.findByTestId('provider-card-catalog_acme'));
     expect(await screen.findByText('Configuring catalog_acme with 1 key')).toBeInTheDocument();
     expect(acp.acpGetProviderDetails).toHaveBeenCalledWith('catalog_acme');
+  });
+
+  it('signs a custom provider in from its form when it uses OpenID Connect', async () => {
+    acp.acpListCatalogProviderDetails.mockResolvedValue([]);
+    acp.acpGetCustomProvider.mockResolvedValue({
+      provider: {
+        engine: 'openai',
+        displayName: 'Gateway',
+        apiUrl: 'https://gateway.example.com/v1',
+        models: ['model-a'],
+        supportsStreaming: true,
+        requiresAuth: true,
+        toolshim: false,
+      },
+      editable: true,
+    });
+    acp.acpAuthenticateProvider.mockResolvedValue(undefined);
+    const gateway = provider('custom_gateway', 'Gateway', { provider_type: 'Custom' });
+    gateway.metadata.config_keys = [
+      { name: 'CUSTOM_GATEWAY_OAUTH_TOKEN', required: true, secret: true, oauth_flow: true },
+    ];
+    const refreshProviders = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <ProviderGrid
+        providers={[gateway]}
+        isOnboarding={false}
+        refreshProviders={refreshProviders}
+        setView={vi.fn()}
+      />,
+      { wrapper: IntlTestWrapper }
+    );
+
+    await user.type(screen.getByTestId('provider-search-input'), 'gateway');
+    await user.click(await screen.findByTestId('provider-card-custom_gateway'));
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }));
+
+    expect(acp.acpAuthenticateProvider).toHaveBeenCalledWith('custom_gateway');
+    await vi.waitFor(() => expect(refreshProviders).toHaveBeenCalled());
   });
 });

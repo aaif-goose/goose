@@ -7,6 +7,7 @@ use goose::agents::{extension::Envs, ExtensionConfig};
 use goose::agents::{StateMachineServices, StateMachineServicesConfig};
 use goose::config::declarative_providers::{
     create_custom_provider, remove_custom_provider, AuthConfig, CreateCustomProviderParams,
+    OAuthConfig,
 };
 use goose::config::extensions::{
     get_all_extension_names, get_all_extensions, get_enabled_extensions, get_extension_by_name,
@@ -459,24 +460,29 @@ async fn handle_existing_config() -> anyhow::Result<()> {
 
 /// Helper function to handle OAuth configuration for a provider
 async fn handle_oauth_configuration(provider_name: &str, key_name: &str) -> anyhow::Result<()> {
-    let _ = cliclack::log::info(format!(
-        "Configuring {} using OAuth device code flow...",
-        key_name
-    ));
-
     let result = match get_from_registry(provider_name).await?.sign_in() {
-        Some(sign_in) => sign_in.await,
-        // Create a temporary provider instance to handle OAuth
-        None => match create(provider_name, Vec::new()).await {
-            Ok(provider) => provider.configure_oauth().await.map_err(Into::into),
-            Err(e) => {
-                let _ = cliclack::log::error(format!("Failed to create provider for OAuth: {}", e));
-                return Err(anyhow::anyhow!(
-                    "Failed to create provider for OAuth: {}",
-                    e
-                ));
+        Some(sign_in) => {
+            let _ = cliclack::log::info("Signing in with OpenID Connect in the browser...");
+            sign_in.await
+        }
+        None => {
+            let _ = cliclack::log::info(format!(
+                "Configuring {} using OAuth device code flow...",
+                key_name
+            ));
+            // Create a temporary provider instance to handle OAuth
+            match create(provider_name, Vec::new()).await {
+                Ok(provider) => provider.configure_oauth().await.map_err(Into::into),
+                Err(e) => {
+                    let _ =
+                        cliclack::log::error(format!("Failed to create provider for OAuth: {}", e));
+                    return Err(anyhow::anyhow!(
+                        "Failed to create provider for OAuth: {}",
+                        e
+                    ));
+                }
             }
-        },
+        }
     };
     match result {
         Ok(()) => {
@@ -2212,7 +2218,7 @@ fn collect_custom_headers() -> anyhow::Result<Option<std::collections::HashMap<S
     }
 }
 
-fn add_provider() -> anyhow::Result<()> {
+async fn add_provider() -> anyhow::Result<()> {
     let config = Config::global();
     let provider_type = cliclack::select("What type of API is this?")
         .item(
@@ -2260,6 +2266,7 @@ fn add_provider() -> anyhow::Result<()> {
 
     let mut api_key = String::new();
     let mut auth: Option<AuthConfig> = None;
+    let mut oauth: Option<OAuthConfig> = None;
 
     if requires_auth {
         let auth_mode = cliclack::select("How should goose obtain credentials for this provider?")
@@ -2268,6 +2275,11 @@ fn add_provider() -> anyhow::Result<()> {
                 "command",
                 "Command (refreshable)",
                 "Run a command to fetch/refresh a short-lived credential",
+            )
+            .item(
+                "oauth",
+                "Sign in (OpenID Connect)",
+                "Sign in with your identity provider in the browser",
             )
             .interact()?;
 
@@ -2318,6 +2330,8 @@ fn add_provider() -> anyhow::Result<()> {
                 header_name: None,
                 header_value_prefix: None,
             });
+        } else if auth_mode == "oauth" {
+            oauth = Some(prompt_oauth_config()?);
         } else {
             api_key = cliclack::password("API key:").mask('▪').interact()?;
         }
@@ -2372,8 +2386,24 @@ fn add_provider() -> anyhow::Result<()> {
         toolshim: false,
         preserves_thinking: None,
         auth,
-        oauth: None,
+        oauth,
     })?;
+
+    if provider_config.oauth.is_some()
+        && cliclack::confirm("Sign in now?")
+            .initial_value(true)
+            .interact()?
+    {
+        goose::providers::refresh_custom_providers().await?;
+        if handle_oauth_configuration(&provider_config.name, &display_name)
+            .await
+            .is_err()
+        {
+            let _ = cliclack::log::info(
+                "You can sign in later from `goose configure` > Configure Providers.",
+            );
+        }
+    }
 
     if !provider_config.models.is_empty() {
         let model_items: Vec<_> = provider_config
@@ -2392,6 +2422,55 @@ fn add_provider() -> anyhow::Result<()> {
 
     cliclack::outro(format!("Custom provider added: {}", display_name))?;
     Ok(())
+}
+
+fn prompt_oauth_config() -> anyhow::Result<OAuthConfig> {
+    let issuer: String = cliclack::input("Issuer URL:")
+        .placeholder("https://idp.example.com/realms/name")
+        .validate(|input: &String| {
+            if !input.starts_with("http://") && !input.starts_with("https://") {
+                Err("URL must start with either http:// or https://")
+            } else {
+                Ok(())
+            }
+        })
+        .interact()?;
+
+    let client_id: String = cliclack::input("Client ID:")
+        .validate(|input: &String| {
+            if input.trim().is_empty() {
+                Err("Please enter a client ID")
+            } else {
+                Ok(())
+            }
+        })
+        .interact()?;
+
+    let scopes: String = cliclack::input("Scopes (separate with spaces):")
+        .default_input("openid offline_access")
+        .interact()?;
+
+    let redirect_port: String = cliclack::input(
+        "Redirect port registered for the client (optional, press Enter for any free port):",
+    )
+    .placeholder("8765")
+    .required(false)
+    .validate(|input: &String| {
+        let input = input.trim();
+        if input.is_empty() || input.parse::<u16>().is_ok_and(|port| port > 0) {
+            Ok(())
+        } else {
+            Err("Please enter a port number")
+        }
+    })
+    .interact()?;
+
+    Ok(OAuthConfig {
+        issuer: issuer.trim().to_string(),
+        client_id: client_id.trim().to_string(),
+        scopes: scopes.split_whitespace().map(str::to_string).collect(),
+        redirect_port: redirect_port.trim().parse().ok(),
+    })
 }
 
 async fn remove_provider() -> anyhow::Result<()> {
@@ -2459,7 +2538,7 @@ pub async fn configure_custom_provider_dialog() -> anyhow::Result<()> {
         .interact()?;
 
     match action {
-        "add" => add_provider(),
+        "add" => add_provider().await,
         "remove" => remove_provider().await,
         _ => unreachable!(),
     }?;

@@ -4,8 +4,9 @@ import { Select } from '../../../../../ui/Select';
 import { Button } from '../../../../../ui/button';
 import { SecureStorageNotice } from '../SecureStorageNotice';
 import type { UpdateCustomProviderRequest } from '../../../../../../types/providers';
-import { Plus, X, Trash2, AlertTriangle } from 'lucide-react';
+import { Plus, X, Trash2, AlertTriangle, LogIn } from 'lucide-react';
 import { cn } from '../../../../../../utils';
+import { errorMessage } from '../../../../../../utils/conversionUtils';
 import { defineMessages, useIntl } from '../../../../../../i18n';
 
 const i18n = defineMessages({
@@ -69,6 +70,22 @@ const i18n = defineMessages({
   requiresApiKey: {
     id: 'customProviderForm.requiresApiKey',
     defaultMessage: 'This provider requires an API key',
+  },
+  signIn: {
+    id: 'customProviderForm.signIn',
+    defaultMessage: 'Sign in',
+  },
+  signingIn: {
+    id: 'customProviderForm.signingIn',
+    defaultMessage: 'Signing in...',
+  },
+  signInHint: {
+    id: 'customProviderForm.signInHint',
+    defaultMessage: 'A browser window will open for you to sign in with your identity provider.',
+  },
+  signInFailed: {
+    id: 'customProviderForm.signInFailed',
+    defaultMessage: 'Sign-in failed: {error}',
   },
   apiKey: {
     id: 'customProviderForm.apiKey',
@@ -200,6 +217,8 @@ interface CustomProviderFormProps {
   isActiveProvider?: boolean;
   initialData: UpdateCustomProviderRequest | null;
   isEditable: boolean;
+  /** Set for a provider that signs in with an OpenID Connect issuer instead of an API key. */
+  onSignIn?: () => Promise<void>;
 }
 
 export default function CustomProviderForm({
@@ -209,6 +228,7 @@ export default function CustomProviderForm({
   isActiveProvider = false,
   initialData,
   isEditable,
+  onSignIn,
 }: CustomProviderFormProps) {
   const intl = useIntl();
   const engineOptions: { value: ProviderEngine; label: string }[] = [
@@ -236,6 +256,8 @@ export default function CustomProviderForm({
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [signInError, setSignInError] = useState<string | null>(null);
   const contextVersionRef = useRef(0);
 
   const clearSensitiveState = () => {
@@ -274,6 +296,19 @@ export default function CustomProviderForm({
   const handleCancel = () => {
     clearSensitiveState();
     onCancel();
+  };
+
+  const handleSignIn = async () => {
+    if (!onSignIn) return;
+    setIsSigningIn(true);
+    setSignInError(null);
+    try {
+      await onSignIn();
+    } catch (error) {
+      setSignInError(intl.formatMessage(i18n.signInFailed, { error: errorMessage(error) }));
+    } finally {
+      setIsSigningIn(false);
+    }
   };
 
   const handleRequiresAuthChange = (checked: boolean) => {
@@ -540,7 +575,23 @@ export default function CustomProviderForm({
           </label>
         </div>
 
-        {requiresAuth && (
+        {requiresAuth && onSignIn && (
+          <div className="mt-3 flex flex-col items-start gap-2">
+            <Button
+              type="button"
+              onClick={handleSignIn}
+              disabled={isSigningIn}
+              className="flex items-center gap-2"
+            >
+              <LogIn size={16} />
+              {isSigningIn ? intl.formatMessage(i18n.signingIn) : intl.formatMessage(i18n.signIn)}
+            </Button>
+            <p className="text-xs text-text-secondary">{intl.formatMessage(i18n.signInHint)}</p>
+            {signInError && <p className="text-red-500 text-sm">{signInError}</p>}
+          </div>
+        )}
+
+        {requiresAuth && !onSignIn && (
           <div className="mt-3">
             <label
               htmlFor="api-key"
