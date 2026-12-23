@@ -68,6 +68,8 @@ export GOOSE_SKILLS_PATH="$HOME/team-skills:/opt/company/skills"
 
 Separate directories with `:` on macOS and Linux, or `;` on Windows. Use absolute paths or paths starting with `~/`. If two directories contain a skill with the same name, the first one listed wins.
 
+New global skills are saved in the first listed directory that isn't part of a project plugin. Project skills can't be created or imported while this is set, because goose wouldn't load them.
+
 You can also set it in [`config.yaml`](/docs/guides/config-files):
 
 ```yaml
