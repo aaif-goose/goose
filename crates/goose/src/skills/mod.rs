@@ -162,6 +162,27 @@ fn is_lexical_project_plugin_path(path: &Path) -> bool {
     })
 }
 
+fn canonical_project_plugin_skill_roots(config: &Config) -> Vec<PathBuf> {
+    configured_project_plugin_skill_dirs(config)
+        .iter()
+        .map(|root| canonicalize_or_original(root))
+        .collect()
+}
+
+fn is_project_plugin_skill(path: &Path, project_plugin_roots: &[PathBuf]) -> bool {
+    if is_lexical_project_plugin_path(path) {
+        return true;
+    }
+    if path.starts_with(Paths::plugins_dir()) {
+        return false;
+    }
+
+    let canonical_path = canonicalize_or_original(path);
+    project_plugin_roots
+        .iter()
+        .any(|root| canonical_path.starts_with(root))
+}
+
 fn inferred_discoverable_skill_root(path: &Path, config: &Config) -> Option<PathBuf> {
     let canonical_path = canonicalize_or_original(path);
 
@@ -203,22 +224,14 @@ fn resolve_discoverable_skill_dir_with_config(
         return Err(Error::invalid_params().data("Source path must not be empty"));
     }
 
-    if is_lexical_project_plugin_path(Path::new(path)) {
-        return Err(Error::invalid_params().data(format!("Source \"{}\" not found", path)));
-    }
-
     let canonical_dir = Path::new(path)
         .canonicalize()
         .map_err(|_| Error::invalid_params().data(format!("Source \"{}\" not found", path)))?;
 
-    let configured_project_plugin_path = !Path::new(path).starts_with(Paths::plugins_dir())
-        && configured_project_plugin_skill_dirs(config)
-            .into_iter()
-            .map(|root| canonicalize_or_original(&root))
-            .any(|root| canonical_dir.starts_with(root));
-
-    if configured_project_plugin_path
-        || inferred_discoverable_skill_root(&canonical_dir, config).is_none()
+    if is_project_plugin_skill(
+        Path::new(path),
+        &canonical_project_plugin_skill_roots(config),
+    ) || inferred_discoverable_skill_root(&canonical_dir, config).is_none()
         || !canonical_dir.is_dir()
         || !canonical_dir.join("SKILL.md").is_file()
     {
@@ -237,9 +250,11 @@ pub(crate) fn resolve_skill_dir(path: &str) -> Result<PathBuf, Error> {
 }
 
 pub(crate) fn is_global_skill_dir(path: &Path) -> bool {
-    global_skills_dir().as_deref().is_some_and(|root| {
-        canonicalize_or_original(path).starts_with(canonicalize_or_original(root))
-    })
+    let canonical_path = canonicalize_or_original(path);
+    global_skills_dir()
+        .into_iter()
+        .chain(configured_skill_dirs(Config::global()).unwrap_or_default())
+        .any(|root| canonical_path.starts_with(canonicalize_or_original(&root)))
 }
 
 pub(crate) fn infer_skill_name(dir: &Path) -> String {
@@ -496,6 +511,13 @@ fn discover_skills_with_config(working_dir: Option<&Path>, config: &Config) -> V
             preserve_path: dir.preserve_path,
         });
     let mut sources = oi_kit_agent::skills::discover_skills(roots);
+    if configured_skill_dirs(config).is_some() {
+        let project_plugin_roots = canonical_project_plugin_skill_roots(config);
+        for skill in &mut sources {
+            skill.writable &=
+                !is_project_plugin_skill(Path::new(&skill.path), &project_plugin_roots);
+        }
+    }
     let mut seen: HashSet<_> = sources.iter().map(|source| source.name.clone()).collect();
 
     for content in builtin::get_all() {
@@ -1247,8 +1269,31 @@ mod tests {
         )
         .unwrap();
         assert_eq!(updated.content, "updated body");
+        assert!(updated.global);
 
         crate::sources::delete_source(SourceType::Skill, &skill.path).unwrap();
         assert!(!fixture.second.path().join("extra").exists());
+    }
+
+    #[test]
+    fn listed_project_plugin_skills_stay_read_only() {
+        let fixture = SkillsPathFixture::new();
+        let plugins_dir = fixture.project.path().join(".agents/plugins");
+        let plugin_skills = plugins_dir.join("project-plugin/skills");
+        for listed in [&plugin_skills, &plugins_dir] {
+            let _guard = fixture.lock_env(listed.to_str());
+            let skill = fixture
+                .discover()
+                .into_iter()
+                .find(|skill| skill.name == "from-project-plugin")
+                .unwrap();
+
+            assert!(!skill.writable);
+            assert_path_rejected_by_source_crud(
+                &skill.path,
+                &skill.name,
+                &plugin_skills.join("from-project-plugin"),
+            );
+        }
     }
 }
