@@ -31,7 +31,7 @@ use crate::formats::anthropic;
 use crate::formats::openai_responses;
 use crate::model::ModelConfig;
 use crate::openai_compatible::{handle_status, stream_openai_compat, stream_responses_compat};
-use crate::request_log::{start_log, LoggerHandleExt};
+use crate::request_log::{start_log, LoggerHandleExt, RequestLogHandle};
 use crate::retry::ProviderRetry;
 use crate::retry::{
     RetryConfig, DEFAULT_BACKOFF_MULTIPLIER, DEFAULT_INITIAL_RETRY_INTERVAL_MS,
@@ -115,6 +115,9 @@ pub struct DatabricksV2Provider {
     /// reject the field itself.
     #[serde(skip)]
     binding_models: Arc<Mutex<HashSet<String>>>,
+    /// Models that rejected replayed `reasoning_content` and take it as `reasoning`.
+    #[serde(skip)]
+    renamed_reasoning_models: Arc<Mutex<HashSet<String>>>,
 }
 
 impl DatabricksV2Provider {
@@ -164,6 +167,7 @@ impl DatabricksV2Provider {
             prompt_cache_key_provider: None,
             gateway_path: DATABRICKS_V2_DEFAULT_GATEWAY_PATH.to_string(),
             binding_models: Arc::default(),
+            renamed_reasoning_models: Arc::default(),
         })
     }
 
@@ -446,6 +450,68 @@ impl DatabricksV2Provider {
         stream_responses_compat(response, log)
     }
 
+    async fn post_mlflow_chat_completions(
+        &self,
+        model_config: &ModelConfig,
+        payload: &Value,
+    ) -> Result<reqwest::Response, ProviderError> {
+        self.with_retry(|| async {
+            let resp = self
+                .api_client
+                .request(&self.route_path(DatabricksV2Route::MlflowChatCompletions))
+                .model_headers(model_config)?
+                .streaming(true)
+                .response_post(payload)
+                .await?;
+            handle_status(resp).await
+        })
+        .await
+    }
+
+    async fn send_mlflow_chat_completions(
+        &self,
+        model_config: &ModelConfig,
+        mut payload: Value,
+    ) -> Result<(reqwest::Response, Option<Box<dyn RequestLogHandle>>), ProviderError> {
+        let model = &model_config.model_name;
+        if self
+            .renamed_reasoning_models
+            .lock()
+            .unwrap()
+            .contains(model)
+        {
+            openai::rename_reasoning_content(&mut payload);
+        }
+        let mut log = start_log(model_config, &payload)?;
+
+        let response = match self
+            .post_mlflow_chat_completions(model_config, &payload)
+            .await
+        {
+            Err(ProviderError::RequestFailed(message))
+                if openai::is_unsupported_reasoning_content_error(&message) =>
+            {
+                let _ = log.error(&message);
+                openai::rename_reasoning_content(&mut payload);
+                log = start_log(model_config, &payload)?;
+                self.post_mlflow_chat_completions(model_config, &payload)
+                    .await
+                    .inspect(|_| {
+                        self.renamed_reasoning_models
+                            .lock()
+                            .unwrap()
+                            .insert(model.clone());
+                    })
+            }
+            other => other,
+        }
+        .inspect_err(|e| {
+            let _ = log.error(e);
+        })?;
+
+        Ok((response, log))
+    }
+
     async fn stream_mlflow_chat_completions(
         &self,
         model_config: &ModelConfig,
@@ -511,23 +577,9 @@ impl DatabricksV2Provider {
         if payload.get("max_tokens").is_none() {
             payload["max_tokens"] = Value::from(model_config.max_output_tokens());
         }
-        let mut log = start_log(model_config, &payload)?;
-
-        let response = self
-            .with_retry(|| async {
-                let resp = self
-                    .api_client
-                    .request(&self.route_path(DatabricksV2Route::MlflowChatCompletions))
-                    .model_headers(model_config)?
-                    .streaming(true)
-                    .response_post(&payload)
-                    .await?;
-                handle_status(resp).await
-            })
-            .await
-            .inspect_err(|e| {
-                let _ = log.error(e);
-            })?;
+        let (response, log) = self
+            .send_mlflow_chat_completions(model_config, payload)
+            .await?;
 
         let stream = stream_openai_compat(response, log)?;
         if Self::is_gemini_model(&model_config.model_name) {
@@ -1562,6 +1614,122 @@ mod tests {
                 .complete(&ModelConfig::new(model), "system", &[], &[])
                 .await
                 .expect("non-Gemini model service should keep stream_options");
+        }
+
+        const REASONING_CONTENT_ERROR: &str = r#"{"error_code":"BAD_REQUEST","message":"Model Service returned error with status code 400: messages.2.assistant.reasoning_content: property 'messages.2.assistant.reasoning_content' is unsupported."}"#;
+        const CHAT_COMPLETION: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+
+        fn chat_completion_response() -> ResponseTemplate {
+            ResponseTemplate::new(200)
+                .set_body_string(CHAT_COMPLETION)
+                .append_header("content-type", "text/event-stream")
+        }
+
+        fn replays(request: &wiremock::Request, field: &str) -> bool {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|message| message.get(field).is_some())
+        }
+
+        async fn complete_after_reasoning_and_tool_call(
+            provider: &DatabricksV2Provider,
+        ) -> Result<(), ProviderError> {
+            let tool_call = rmcp::model::CallToolRequestParams::new("shell");
+            let tool_result = rmcp::model::CallToolResult::success(vec![]);
+            provider
+                .complete(
+                    &ModelConfig::new("catalog.schema.kimi-k3"),
+                    "system",
+                    &[
+                        Message::user().with_text("list files"),
+                        Message::assistant()
+                            .with_thinking("I should run ls", "")
+                            .with_tool_request("call_1", Ok(tool_call)),
+                        Message::user().with_tool_response("call_1", Ok(tool_result)),
+                    ],
+                    &[],
+                )
+                .await
+                .map(|_| ())
+        }
+
+        #[tokio::test]
+        async fn chat_completions_renames_rejected_reasoning_content_and_remembers_the_model() {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/ai-gateway/mlflow/v1/chat/completions"))
+                .and(|request: &wiremock::Request| replays(request, "reasoning_content"))
+                .respond_with(ResponseTemplate::new(400).set_body_string(REASONING_CONTENT_ERROR))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/ai-gateway/mlflow/v1/chat/completions"))
+                .and(body_partial_json(json!({
+                    "model": "catalog.schema.kimi-k3",
+                    "messages": [
+                        {"role": "system"},
+                        {"role": "user"},
+                        {"role": "assistant", "reasoning": "I should run ls", "tool_calls": [{"id": "call_1"}]},
+                        {"role": "tool", "tool_call_id": "call_1"}
+                    ]
+                })))
+                .respond_with(chat_completion_response())
+                .expect(2)
+                .mount(&server)
+                .await;
+
+            let mut provider = provider(server.uri());
+            provider.retry_config = RetryConfig::new(3, 0, 1.0, 0);
+            complete_after_reasoning_and_tool_call(&provider)
+                .await
+                .expect("the rejected field should be retried as reasoning");
+            complete_after_reasoning_and_tool_call(&provider)
+                .await
+                .expect("later requests should send reasoning up front");
+        }
+
+        #[tokio::test]
+        async fn chat_completions_keeps_reasoning_content_when_accepted() {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/ai-gateway/mlflow/v1/chat/completions"))
+                .and(|request: &wiremock::Request| {
+                    replays(request, "reasoning_content") && !replays(request, "reasoning")
+                })
+                .respond_with(chat_completion_response())
+                .expect(2)
+                .mount(&server)
+                .await;
+
+            let provider = provider(server.uri());
+            complete_after_reasoning_and_tool_call(&provider)
+                .await
+                .unwrap();
+            complete_after_reasoning_and_tool_call(&provider)
+                .await
+                .unwrap();
+        }
+
+        #[tokio::test]
+        async fn chat_completions_does_not_rename_reasoning_on_other_bad_requests() {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/ai-gateway/mlflow/v1/chat/completions"))
+                .respond_with(ResponseTemplate::new(400).set_body_string(
+                    r#"{"message":"messages.2.assistant.reasoning_content: must be a string"}"#,
+                ))
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            let error = complete_after_reasoning_and_tool_call(&provider(server.uri()))
+                .await
+                .unwrap_err();
+            assert!(matches!(error, ProviderError::RequestFailed(_)), "{error}");
         }
 
         #[tokio::test]

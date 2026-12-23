@@ -583,6 +583,18 @@ pub fn format_messages_with_options(
     messages_spec
 }
 
+/// Cerebras accepts replayed reasoning only as `reasoning` and rejects the whole
+/// request when it is sent as `reasoning_content`.
+pub fn is_unsupported_reasoning_content_error(message: &str) -> bool {
+    message.contains("reasoning_content' is unsupported")
+}
+
+pub fn rename_reasoning_content(payload: &mut Value) {
+    if let Some(messages) = payload.get_mut("messages").and_then(Value::as_array_mut) {
+        format_reasoning_content(messages, ThinkingPreservationFormat::Reasoning);
+    }
+}
+
 /// Must run after `merge_split_tool_call_messages`, which relies on `reasoning_content`
 /// to identify messages split from the same assistant turn.
 fn format_reasoning_content(messages: &mut [Value], format: ThinkingPreservationFormat) {

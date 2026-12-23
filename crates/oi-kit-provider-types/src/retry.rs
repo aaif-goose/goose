@@ -104,6 +104,7 @@ fn is_permanent_request_failure(message: &str) -> bool {
         || crate::formats::anthropic::is_thinking_signature_error(message)
         || crate::formats::anthropic::is_unsupported_thinking_config_error(message)
         || crate::formats::openai_responses::is_encrypted_reasoning_error(message)
+        || crate::formats::openai::is_unsupported_reasoning_content_error(message)
 }
 
 pub fn should_retry(error: &ProviderError, config: &RetryConfig) -> bool {
@@ -312,6 +313,10 @@ mod tests {
         ));
         assert!(is_permanent_request_failure(
             "To turn thinking off on this model, send \"thinking\": {\"type\": \"between_tools\"}"
+        ));
+        assert!(is_permanent_request_failure(
+            "messages.3.assistant.reasoning_content: property \
+             'messages.3.assistant.reasoning_content' is unsupported."
         ));
         assert!(!is_permanent_request_failure(
             "Bad request (400): model not found"
