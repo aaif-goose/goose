@@ -60,9 +60,24 @@ struct Activation {
     skill: SkillRecord,
 }
 
+/// Adds `activation`, replacing an earlier one of the same skill under the
+/// same name: a reload brings the manifest its files are now checked against.
+/// Returns whether the skill is new to `active`.
+fn remember(active: &mut Vec<Activation>, activation: Activation) -> bool {
+    let known = active.len();
+    active.retain(|existing| {
+        existing.published_name != activation.published_name
+            || existing.skill.uri != activation.skill.uri
+    });
+    let is_new = active.len() == known;
+    active.push(activation);
+    is_new
+}
+
 /// The MCP skills whose instructions the model can still see.
 fn activations(conversation: &Conversation) -> Vec<Activation> {
-    conversation
+    let mut active = Vec::new();
+    let recorded = conversation
         .messages()
         .iter()
         .filter(|message| message.is_agent_visible())
@@ -72,8 +87,11 @@ fn activations(conversation: &Conversation) -> Vec<Activation> {
                 .operation_note(MCP_SKILLS_OPERATION, ACTIVATED)
         })
         .filter_map(|note| serde_json::from_value::<Vec<Activation>>(note.clone()).ok())
-        .flatten()
-        .collect()
+        .flatten();
+    for activation in recorded {
+        remember(&mut active, activation);
+    }
+    active
 }
 
 fn load_params(request: &ToolRequest) -> Option<LoadSkillParams> {
@@ -100,6 +118,29 @@ fn names_file_of<'n>(name: &'n str, skill: &str) -> Option<&'n str> {
     name.strip_prefix(skill)?
         .strip_prefix('/')
         .filter(|path| !path.is_empty())
+}
+
+/// The active skill whose file `name` reads, and that file's path. Active
+/// skills keep the name their files were linked under, even when a later
+/// listing publishes them differently. A name that could be a skill URI of its
+/// own reads a file only if the active skill's manifest lists that file.
+fn active_file<'a, 'n>(
+    active: &'a [Activation],
+    name: &'n str,
+) -> Option<(&'a Activation, &'n str)> {
+    let lists = |activation: &Activation, path: &str| {
+        resolve_relative_uri(&activation.skill, path)
+            .is_ok_and(|uri| listed_file(&activation.skill, &uri).is_ok())
+    };
+    active
+        .iter()
+        .filter_map(|activation| {
+            names_file_of(name, &activation.published_name).map(|path| (activation, path))
+        })
+        .filter(|(activation, path)| {
+            direct_skill_reference(name).is_none() || lists(activation, path)
+        })
+        .max_by_key(|(activation, _)| activation.published_name.len())
 }
 
 fn reserved_activation_names(activations: &[Activation]) -> Vec<(String, String)> {
@@ -192,15 +233,7 @@ where
         params: &LoadSkillParams,
     ) -> Result<(Vec<ContentBlock>, Option<Activation>)> {
         let name = params.name.as_str();
-        // Files of an active skill keep the name they were linked under, even
-        // when a later listing publishes the skill differently.
-        if let Some((activation, path)) = activations
-            .iter()
-            .filter_map(|activation| {
-                names_file_of(name, &activation.published_name).map(|path| (activation, path))
-            })
-            .max_by_key(|(activation, _)| activation.published_name.len())
-        {
+        if let Some((activation, path)) = active_file(activations, name) {
             return Ok((
                 read_file(lease, &activation.skill, path).await?,
                 Some(activation.clone()),
@@ -314,20 +347,15 @@ where
             let result = match loaded {
                 Ok((content, activation)) => {
                     if let Some(activation) = activation {
-                        let already_active = active.iter().any(|existing| {
-                            existing.published_name == activation.published_name
-                                && existing.skill.uri == activation.skill.uri
-                        });
-                        if !already_active {
+                        if remember(&mut active, activation.clone()) {
                             // Later loads in the batch are named against this one,
                             // so two skills never publish the same file links.
                             catalog.push(published_skill(
                                 &activation.skill,
                                 &activation.published_name,
                             ));
-                            active.push(activation.clone());
                         }
-                        activated.push(activation);
+                        remember(&mut activated, activation);
                     }
                     CallToolResult::success(content)
                 }
@@ -468,11 +496,7 @@ where
         requests: &[&ToolRequest],
     ) -> Result<Vec<Option<String>>> {
         let active = activations(conversation);
-        let reads_active_file = |name: &str| {
-            active
-                .iter()
-                .any(|activation| names_file_of(name, &activation.published_name).is_some())
-        };
+        let reads_active_file = |name: &str| active_file(&active, name).is_some();
         let candidates: Vec<String> = requests
             .iter()
             .filter_map(|request| mcp_load_name(request))

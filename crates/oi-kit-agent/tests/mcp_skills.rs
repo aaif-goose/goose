@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -63,8 +63,8 @@ impl ExtensionSpec for Config {
     }
 }
 
-/// A server that serves `billing` (with a `notes.md` beside it) at any
-/// `SKILL.md` URI it is asked for.
+/// A server that serves `billing` (with a `notes.md` beside it) at any URI
+/// it is asked for.
 #[derive(Clone)]
 struct SkillClient {
     info: InitializeResult,
@@ -72,7 +72,8 @@ struct SkillClient {
     as_blob: bool,
     listing_description: Option<&'static str>,
     pages_forever: bool,
-    lists_nothing: bool,
+    listed: Vec<&'static str>,
+    notes: Arc<Mutex<&'static str>>,
     list_gate: Option<Arc<Barrier>>,
     list_calls: Arc<AtomicUsize>,
     reads: Arc<AtomicUsize>,
@@ -91,7 +92,8 @@ impl SkillClient {
             as_blob: false,
             listing_description: None,
             pages_forever: false,
-            lists_nothing: false,
+            listed: vec![SKILL_URI],
+            notes: Arc::new(Mutex::new(NOTES)),
             list_gate: None,
             list_calls: Arc::new(AtomicUsize::new(0)),
             reads: Arc::new(AtomicUsize::new(0)),
@@ -123,9 +125,9 @@ impl SkillClient {
         self
     }
 
-    /// Lists no skills, while still serving any it is asked for by URI.
-    fn listing_nothing(mut self) -> Self {
-        self.lists_nothing = true;
+    /// Lists skills at `uris`, while still serving any it is asked for.
+    fn listing(mut self, uris: &[&'static str]) -> Self {
+        self.listed = uris.to_vec();
         self
     }
 
@@ -145,7 +147,10 @@ impl SkillClient {
             SkillFrontmatter::new("billing", description),
             SkillResources::Files(vec![
                 SkillResource::from_bytes(uri, MARKDOWN.as_bytes()),
-                SkillResource::from_bytes(uri.replace("SKILL.md", "notes.md"), NOTES.as_bytes()),
+                SkillResource::from_bytes(
+                    format!("{}/notes.md", uri.rsplit_once('/').unwrap().0),
+                    self.notes.lock().unwrap().as_bytes(),
+                ),
             ]),
         )
     }
@@ -190,10 +195,13 @@ impl McpClientTrait for SkillClient {
         Ok(ListSkillsResult {
             result_type: Some(ResultType::COMPLETE),
             ttl_ms: Some(300_000),
-            skills: if self.pages_forever || self.lists_nothing {
+            skills: if self.pages_forever {
                 Vec::new()
             } else {
-                vec![self.manifest(SKILL_URI, description)]
+                self.listed
+                    .iter()
+                    .map(|uri| self.manifest(uri, description))
+                    .collect()
             },
             next_cursor: self.pages_forever.then(|| format!("page-{page}")),
             ..Default::default()
@@ -217,7 +225,7 @@ impl McpClientTrait for SkillClient {
     ) -> Result<ReadResourceResult, rmcp::ServiceError> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         let text = if uri.ends_with("/notes.md") {
-            NOTES
+            *self.notes.lock().unwrap()
         } else {
             self.served.unwrap_or(MARKDOWN)
         };
@@ -673,7 +681,7 @@ async fn file_links_keep_working_after_a_name_collision_renames_the_skill() {
 
 #[tokio::test]
 async fn same_named_skills_loaded_by_uri_in_one_batch_get_distinct_names() {
-    let operation = operation(SkillClient::new().listing_nothing());
+    let operation = operation(SkillClient::new().listing(&[]));
 
     let response = step(
         &operation,
@@ -697,6 +705,77 @@ async fn same_named_skills_loaded_by_uri_in_one_batch_get_distinct_names() {
         "{}",
         texts[1]
     );
+}
+
+#[tokio::test]
+async fn a_skill_whose_uri_extends_an_active_one_still_loads() {
+    const PARENT: &str = "acme::https://host/root";
+    const CHILD: &str = "acme::https://host/root/child";
+    let operation =
+        operation(SkillClient::new().listing(&["https://host/root", "https://host/root/child"]));
+    let loads_child = |result: &(String, bool, String)| {
+        assert!(!result.1, "{}", result.2);
+        assert!(result.2.contains("Resource: `https://host/root/child`"));
+    };
+
+    let batched = step(
+        &operation,
+        &conversation([batch(&[load("parent", PARENT), load("child", CHILD)])]),
+    )
+    .await;
+    loads_child(&responses(&batched)[1]);
+
+    let (messages, _) = loaded(&operation, vec![], "parent", PARENT).await;
+    let mut next = messages.clone();
+    next.push(batch(&[
+        load("child", CHILD),
+        load("notes", &format!("{PARENT}/notes.md")),
+    ]));
+    let gated = gate(&operation, next).await;
+    assert!(gated[0].is_some(), "loading another skill needs approval");
+    assert!(
+        gated[1].is_none(),
+        "reading the active skill's file does not"
+    );
+    let (_, result) = loaded(&operation, messages, "child", CHILD).await;
+    loads_child(&result);
+}
+
+#[tokio::test]
+async fn reloading_a_skill_reads_its_files_against_the_new_manifest() {
+    const UPDATED: &str = "Refunds need two receipts.";
+    let client = SkillClient::new();
+    let operation = operation(client.clone());
+    let (mut messages, _) = loaded(&operation, vec![], "load", "acme::billing").await;
+    *client.notes.lock().unwrap() = UPDATED;
+
+    messages.push(batch(&[
+        load("reload", "acme::billing"),
+        load("notes", "acme::billing/notes.md"),
+    ]));
+    let response = step(&operation, &conversation(messages.clone())).await;
+    let (_, is_error, text) = responses(&response).remove(1);
+    assert!(!is_error, "{text}");
+    assert!(text.contains(UPDATED));
+
+    messages.push(response);
+    let (_, (_, is_error, text)) =
+        loaded(&operation, messages, "later", "acme::billing/notes.md").await;
+    assert!(!is_error, "{text}");
+}
+
+#[tokio::test]
+async fn a_skill_is_named_once_however_often_its_files_are_read() {
+    let operation = operation(SkillClient::new());
+    let (messages, _) = loaded(&operation, vec![], "load", "acme::billing").await;
+    let (messages, _) = loaded(&operation, messages, "one", "acme::billing/notes.md").await;
+    let (mut messages, _) = loaded(&operation, messages, "two", "acme::billing/notes.md").await;
+    messages.push(tool("shell", "shell"));
+
+    let gated = gate(&operation, messages).await;
+
+    let prompt = gated[0].as_ref().unwrap();
+    assert_eq!(prompt.matches("`acme::billing`").count(), 1, "{prompt}");
 }
 
 #[tokio::test]
@@ -810,7 +889,7 @@ async fn a_skill_hidden_from_the_model_no_longer_gates() {
 /// Allows everything, the way a standing allow or an autonomous mode would.
 #[derive(Default)]
 struct AllowAll {
-    told: std::sync::Mutex<Vec<Permission>>,
+    told: Mutex<Vec<Permission>>,
 }
 
 #[async_trait]
