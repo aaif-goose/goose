@@ -416,7 +416,7 @@ pub async fn serve_agent_in_process(
 /// clients to see the same server starts one of these instead of one server per
 /// client.
 pub struct TestAcpServer {
-    services: Arc<goose::agents::StateMachineServices>,
+    pub services: Arc<goose::agents::StateMachineServices>,
     provider_factory: AcpProviderFactory,
     builtins: Vec<String>,
     config_dir: PathBuf,

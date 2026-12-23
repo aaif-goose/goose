@@ -5,8 +5,6 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use super::slash_command::is_builtin_command;
-use super::types::{SlashCommandEntry, SlashCommandSource};
 use super::util::normalize_command_name;
 use crate::config::Config;
 use crate::recipe::build_recipe::{build_recipe_from_template, RecipeError};
@@ -62,30 +60,7 @@ pub fn runnable_recipes() -> Vec<(String, PathBuf)> {
         .filter_map(|mapping| {
             let name = normalize_command_name(&mapping.command);
             let recipe_path = PathBuf::from(mapping.recipe_path);
-            (!name.is_empty() && !is_builtin_command(&name) && recipe_path.exists())
-                .then_some((name, recipe_path))
-        })
-        .collect()
-}
-
-pub(super) fn commands_from_mappings(mappings: Vec<SlashCommandMapping>) -> Vec<SlashCommandEntry> {
-    mappings
-        .into_iter()
-        .filter_map(|mapping| {
-            let name = normalize_command_name(&mapping.command);
-            if name.is_empty() {
-                return None;
-            }
-
-            let metadata = recipe_entry(Path::new(&mapping.recipe_path))?;
-
-            Some(SlashCommandEntry {
-                name,
-                description: metadata.description,
-                source: SlashCommandSource::Recipe,
-                source_path: Some(mapping.recipe_path),
-                input_hint: metadata.input_hint,
-            })
+            (!name.is_empty() && recipe_path.exists()).then_some((name, recipe_path))
         })
         .collect()
 }
@@ -491,7 +466,7 @@ mod tests {
     }
 
     #[test]
-    fn commands_from_mappings_use_recipe_description() {
+    fn recipe_entry_use_recipe_description() {
         let tmp = TempDir::new().unwrap();
         let recipe_path = tmp.path().join("review.yaml");
         std::fs::write(
@@ -500,19 +475,12 @@ mod tests {
         )
         .unwrap();
 
-        let commands = commands_from_mappings(vec![SlashCommandMapping {
-            command: "/review".to_string(),
-            recipe_path: recipe_path.to_string_lossy().to_string(),
-        }]);
-
-        assert_eq!(commands.len(), 1);
-        assert_eq!(commands[0].name, "review");
-        assert_eq!(commands[0].description, "Review with a recipe");
-        assert_eq!(commands[0].source, SlashCommandSource::Recipe);
+        let metadata = recipe_entry(&recipe_path).unwrap();
+        assert_eq!(metadata.description, "Review with a recipe");
     }
 
     #[test]
-    fn commands_from_mappings_omit_hint_for_no_param_recipe() {
+    fn recipe_entry_omit_hint_for_no_param_recipe() {
         let tmp = TempDir::new().unwrap();
         let recipe_path = tmp.path().join("status.yaml");
         std::fs::write(
@@ -521,17 +489,12 @@ mod tests {
         )
         .unwrap();
 
-        let commands = commands_from_mappings(vec![SlashCommandMapping {
-            command: "status".to_string(),
-            recipe_path: recipe_path.to_string_lossy().to_string(),
-        }]);
-
-        assert_eq!(commands.len(), 1);
-        assert_eq!(commands[0].input_hint, None);
+        let metadata = recipe_entry(&recipe_path).unwrap();
+        assert_eq!(metadata.input_hint, None);
     }
 
     #[test]
-    fn commands_from_mappings_render_one_required_param_hint() {
+    fn recipe_entry_render_one_required_param_hint() {
         let tmp = TempDir::new().unwrap();
         let recipe_path = tmp.path().join("review.yaml");
         std::fs::write(
@@ -540,17 +503,12 @@ mod tests {
         )
         .unwrap();
 
-        let commands = commands_from_mappings(vec![SlashCommandMapping {
-            command: "review".to_string(),
-            recipe_path: recipe_path.to_string_lossy().to_string(),
-        }]);
-
-        assert_eq!(commands.len(), 1);
-        assert_eq!(commands[0].input_hint.as_deref(), Some("<target>"));
+        let metadata = recipe_entry(&recipe_path).unwrap();
+        assert_eq!(metadata.input_hint.as_deref(), Some("<target>"));
     }
 
     #[test]
-    fn commands_from_mappings_do_not_special_case_args_hint() {
+    fn recipe_entry_do_not_special_case_args_hint() {
         let tmp = TempDir::new().unwrap();
         let recipe_path = tmp.path().join("deploy.yaml");
         std::fs::write(
@@ -559,44 +517,25 @@ mod tests {
         )
         .unwrap();
 
-        let commands = commands_from_mappings(vec![SlashCommandMapping {
-            command: "deploy".to_string(),
-            recipe_path: recipe_path.to_string_lossy().to_string(),
-        }]);
-
-        assert_eq!(commands.len(), 1);
+        let metadata = recipe_entry(&recipe_path).unwrap();
         assert_eq!(
-            commands[0].input_hint.as_deref(),
+            metadata.input_hint.as_deref(),
             Some("<component> [--args <args>]")
         );
     }
 
     #[test]
-    fn commands_from_mappings_skip_missing_and_invalid_recipes() {
+    fn recipe_entry_skip_missing_and_invalid_recipes() {
         let tmp = TempDir::new().unwrap();
         let invalid_recipe_path = tmp.path().join("invalid.yaml");
         std::fs::write(&invalid_recipe_path, "not: a recipe").unwrap();
 
-        let commands = commands_from_mappings(vec![
-            SlashCommandMapping {
-                command: "missing".to_string(),
-                recipe_path: tmp
-                    .path()
-                    .join("missing.yaml")
-                    .to_string_lossy()
-                    .to_string(),
-            },
-            SlashCommandMapping {
-                command: "invalid".to_string(),
-                recipe_path: invalid_recipe_path.to_string_lossy().to_string(),
-            },
-        ]);
-
-        assert!(commands.is_empty());
+        assert!(recipe_entry(&tmp.path().join("missing.yaml")).is_none());
+        assert!(recipe_entry(&invalid_recipe_path).is_none());
     }
 
     #[test]
-    fn commands_from_mappings_render_multi_param_hint() {
+    fn recipe_entry_render_multi_param_hint() {
         let tmp = TempDir::new().unwrap();
         let recipe_path = tmp.path().join("deploy.yaml");
         std::fs::write(
@@ -605,14 +544,9 @@ mod tests {
         )
         .unwrap();
 
-        let commands = commands_from_mappings(vec![SlashCommandMapping {
-            command: "deploy".to_string(),
-            recipe_path: recipe_path.to_string_lossy().to_string(),
-        }]);
-
-        assert_eq!(commands.len(), 1);
+        let metadata = recipe_entry(&recipe_path).unwrap();
         assert_eq!(
-            commands[0].input_hint.as_deref(),
+            metadata.input_hint.as_deref(),
             Some("<component> <from> [--to <to>] [--scope <scope>]")
         );
     }

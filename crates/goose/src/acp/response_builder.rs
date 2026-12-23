@@ -4,7 +4,7 @@ use crate::providers::inventory::{ProviderInventoryEntry, ProviderInventoryServi
 use crate::providers::maps_all_responses_efforts;
 use crate::session::session_manager::SessionUsageTotals;
 use crate::session::Session;
-use crate::slash_commands::types::{SlashCommandEntry, SlashCommandSource};
+use crate::slash_commands::types::SlashCommandEntry;
 use agent_client_protocol::schema::v1::{
     AvailableCommand, AvailableCommandInput, AvailableCommandsUpdate, SessionConfigOption,
     SessionConfigOptionCategory, SessionConfigSelectOption, SessionId, SessionInfo, SessionMode,
@@ -483,58 +483,18 @@ fn model_effort_choices(
     )
 }
 
-fn slash_command_meta(entry: &SlashCommandEntry) -> serde_json::Map<String, serde_json::Value> {
-    let mut meta = serde_json::Map::new();
-    let command_type = match entry.source {
-        SlashCommandSource::Builtin => "Builtin",
-        SlashCommandSource::Recipe => "Recipe",
-        SlashCommandSource::Skill => "Skill",
-    };
-    meta.insert(
-        "commandType".to_string(),
-        serde_json::Value::String(command_type.to_string()),
-    );
-    if let Some(source_path) = &entry.source_path {
-        meta.insert(
-            "sourcePath".to_string(),
-            serde_json::Value::String(source_path.clone()),
-        );
-    }
-    meta
-}
-
-fn slash_command_to_available_command(entry: SlashCommandEntry) -> AvailableCommand {
-    let meta = slash_command_meta(&entry);
+pub(super) fn slash_command_to_available_command(mut entry: SlashCommandEntry) -> AvailableCommand {
+    entry
+        .meta
+        .entry("commandType")
+        .or_insert_with(|| "Builtin".into());
     let mut command = AvailableCommand::new(entry.name, entry.description);
     if let Some(input_hint) = entry.input_hint {
         command = command.input(AvailableCommandInput::Unstructured(
             UnstructuredCommandInput::new(input_hint),
         ));
     }
-    command.meta(meta)
-}
-
-pub(super) fn available_commands_for_working_dir(
-    working_dir: &std::path::Path,
-) -> Vec<AvailableCommand> {
-    available_commands_for_optional_working_dir(Some(working_dir))
-}
-
-pub(super) fn available_commands_for_optional_working_dir(
-    working_dir: Option<&std::path::Path>,
-) -> Vec<AvailableCommand> {
-    if !crate::agents::execute_commands::slash_commands_enabled() {
-        return Vec::new();
-    }
-
-    crate::slash_commands::slash_command::list_acp_commands(working_dir)
-        .into_iter()
-        .map(slash_command_to_available_command)
-        .collect()
-}
-
-fn available_commands_update(working_dir: &std::path::Path) -> AvailableCommandsUpdate {
-    AvailableCommandsUpdate::new(available_commands_for_working_dir(working_dir))
+    command.meta(entry.meta)
 }
 
 pub(super) fn send_session_setup_notifications(
@@ -542,6 +502,7 @@ pub(super) fn send_session_setup_notifications(
     session: &Session,
     totals: &SessionUsageTotals,
     context_limit: usize,
+    commands: Vec<SlashCommandEntry>,
     supports_goose_custom_notifications: bool,
 ) -> Result<(), agent_client_protocol::Error> {
     let session_id = SessionId::new(session.id.clone());
@@ -555,7 +516,12 @@ pub(super) fn send_session_setup_notifications(
     ))?;
     cx.send_notification(SessionNotification::new(
         session_id,
-        SessionUpdate::AvailableCommandsUpdate(available_commands_update(&session.working_dir)),
+        SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(
+            commands
+                .into_iter()
+                .map(slash_command_to_available_command)
+                .collect(),
+        )),
     ))
 }
 
@@ -665,22 +631,24 @@ mod tests {
     #[test]
     fn test_slash_command_to_available_command_maps_core_fields_to_acp() {
         let cases = [
-            (SlashCommandSource::Builtin, "Builtin", None),
-            (
-                SlashCommandSource::Recipe,
-                "Recipe",
-                Some("/tmp/release.yaml".to_string()),
-            ),
-            (SlashCommandSource::Skill, "Skill", None),
+            (None, "Builtin", None),
+            (Some("Recipe"), "Recipe", Some("/tmp/release.yaml")),
+            (Some("Skill"), "Skill", None),
         ];
 
         for (source, expected_command_type, expected_source_path) in cases {
+            let mut meta = serde_json::Map::new();
+            if let Some(source) = source {
+                meta.insert("commandType".into(), source.into());
+            }
+            if let Some(path) = expected_source_path {
+                meta.insert("sourcePath".into(), path.into());
+            }
             let command = slash_command_to_available_command(SlashCommandEntry {
                 name: "release".to_string(),
                 description: "Run release workflow".to_string(),
-                source,
-                source_path: expected_source_path.clone(),
                 input_hint: Some("[task]".to_string()),
+                meta,
             });
 
             assert_eq!(command.name, "release");

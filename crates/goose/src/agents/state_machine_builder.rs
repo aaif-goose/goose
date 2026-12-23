@@ -36,6 +36,7 @@ use crate::context_mgmt::{compaction_templates, GooseCompactionModel, GooseToken
 use crate::hooks::HookManager;
 use crate::providers::base::Provider;
 use crate::session::{Session, SessionManager};
+use crate::slash_commands::slash_command::resolve_commands;
 use crate::tool_inspection::ToolInspectionManager;
 
 pub(crate) struct StateMachineConfig<'a> {
@@ -184,7 +185,7 @@ pub(crate) fn build_state_machine(
             )))
             .with_declined_message(DECLINED_RESPONSE),
         ),
-        Arc::clone(&skills),
+        skills,
         Arc::new(RecipeOperation::new(Arc::clone(&services))),
         Arc::new(PlatformExtensionOperation::new(
             Arc::clone(&services),
@@ -245,15 +246,9 @@ pub(crate) fn build_state_machine(
     );
     let mut steps = Vec::new();
     if crate::agents::execute_commands::slash_commands_enabled() {
-        let mut command_operations: Vec<_> = operations
-            .iter()
-            .filter(|operation| !Arc::ptr_eq(operation, &skills))
-            .cloned()
-            .collect();
-        command_operations.push(Arc::clone(&skills));
-        steps.push(Step::Operation(Arc::new(SlashCommandOperation::new(
-            command_operations,
-        ))));
+        let dispatcher = SlashCommandOperation::new(operations.clone())
+            .with_resolver(move |commands| resolve_commands(commands, manages_own_context));
+        steps.push(Step::Operation(Arc::new(dispatcher)));
     }
     steps.extend(operations.into_iter().map(Step::Operation));
     steps.push(Step::Inference(inference));
