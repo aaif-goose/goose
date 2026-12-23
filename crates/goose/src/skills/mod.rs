@@ -9,7 +9,7 @@ pub(crate) use supporting_files::{
     create_source_file, load_supporting_file, read_source_file, write_source_file,
 };
 
-use crate::config::{paths::Paths, Config};
+use crate::config::{paths::Paths, Config, ConfigError};
 use crate::plugins::discovery::PluginScope;
 use crate::plugins::{
     configured_project_plugin_skill_dirs, enabled_plugin_skill_dirs_with_config,
@@ -162,10 +162,10 @@ fn is_lexical_project_plugin_path(path: &Path) -> bool {
     })
 }
 
-fn inferred_discoverable_skill_root(path: &Path) -> Option<PathBuf> {
+fn inferred_discoverable_skill_root(path: &Path, config: &Config) -> Option<PathBuf> {
     let canonical_path = canonicalize_or_original(path);
 
-    let mut global_roots = Vec::new();
+    let mut global_roots = configured_skill_dirs(config).unwrap_or_default();
     if let Some(global_root) = global_skills_dir() {
         global_roots.push(global_root);
     }
@@ -218,7 +218,7 @@ fn resolve_discoverable_skill_dir_with_config(
             .any(|root| canonical_dir.starts_with(root));
 
     if configured_project_plugin_path
-        || inferred_discoverable_skill_root(&canonical_dir).is_none()
+        || inferred_discoverable_skill_root(&canonical_dir, config).is_none()
         || !canonical_dir.is_dir()
         || !canonical_dir.join("SKILL.md").is_file()
     {
@@ -302,7 +302,7 @@ pub(crate) fn parse_skill_frontmatter(raw: &str) -> (String, String) {
 
 /// Every directory the agent reads skills from, paired with whether each is a
 /// global (home-rooted) location. Order matches discovery precedence: project
-/// dirs first, then global dirs.
+/// dirs first, then global dirs. `GOOSE_SKILLS_PATH` replaces the whole list.
 pub fn all_skill_dirs(working_dir: Option<&Path>) -> Vec<(PathBuf, bool)> {
     all_skill_dirs_with_config(working_dir, Config::global())
         .into_iter()
@@ -317,7 +317,39 @@ struct SkillDirectory {
     preserve_path: bool,
 }
 
+/// The directories listed in `GOOSE_SKILLS_PATH`, or `None` when it is unset.
+/// An invalid value yields an empty list so that a broken restriction does not
+/// silently re-enable every default directory.
+fn configured_skill_dirs(config: &Config) -> Option<Vec<PathBuf>> {
+    match config.get_goose_skills_path() {
+        Ok(paths) if paths.trim().is_empty() => None,
+        Ok(paths) => Some(
+            std::env::split_paths(&paths)
+                .filter(|path| !path.as_os_str().is_empty())
+                .map(|path| PathBuf::from(&*shellexpand::tilde(&path.to_string_lossy())))
+                .collect(),
+        ),
+        Err(ConfigError::NotFound(_)) => None,
+        Err(e) => {
+            warn!("Invalid GOOSE_SKILLS_PATH, loading only built-in skills: {e}");
+            Some(Vec::new())
+        }
+    }
+}
+
 fn all_skill_dirs_with_config(working_dir: Option<&Path>, config: &Config) -> Vec<SkillDirectory> {
+    if let Some(paths) = configured_skill_dirs(config) {
+        return paths
+            .into_iter()
+            .map(|path| SkillDirectory {
+                path,
+                is_global: true,
+                writable: true,
+                preserve_path: false,
+            })
+            .collect();
+    }
+
     let mut dirs = Vec::new();
     let plugin_dirs = enabled_plugin_skill_dirs_with_config(working_dir, config);
 
@@ -1025,5 +1057,198 @@ mod tests {
 
         crate::sources::delete_source(SourceType::Skill, &skill.path).unwrap();
         assert!(!skill_dir.exists());
+    }
+
+    struct SkillsPathFixture {
+        project: tempfile::TempDir,
+        path_root: tempfile::TempDir,
+        first: tempfile::TempDir,
+        second: tempfile::TempDir,
+        config: Config,
+    }
+
+    impl SkillsPathFixture {
+        fn new() -> Self {
+            let project = tempfile::tempdir().unwrap();
+            let path_root = tempfile::tempdir().unwrap();
+            let first = tempfile::tempdir().unwrap();
+            let second = tempfile::tempdir().unwrap();
+            let project_plugin = project.path().join(".agents/plugins/project-plugin");
+            let user_plugin = path_root.path().join(".agents/plugins/user-plugin");
+
+            for (dir, name, body) in [
+                (first.path().join("shared"), "shared", "first"),
+                (second.path().join("shared"), "shared", "second"),
+                (second.path().join("extra"), "extra", "second"),
+                (
+                    project.path().join(".agents/skills/shared"),
+                    "shared",
+                    "project",
+                ),
+                (
+                    project_plugin.join("skills/from-project-plugin"),
+                    "from-project-plugin",
+                    "plugin",
+                ),
+                (
+                    user_plugin.join("skills/from-user-plugin"),
+                    "from-user-plugin",
+                    "plugin",
+                ),
+                (
+                    path_root.path().join("config/skills/from-config"),
+                    "from-config",
+                    "config",
+                ),
+            ] {
+                write_test_skill(&dir, name, body);
+            }
+
+            let config =
+                Config::new(path_root.path().join("test-config.yaml"), "skills-test").unwrap();
+            config
+                .set_param(
+                    "plugins",
+                    HashMap::from([project_plugin, user_plugin].map(|root| {
+                        (
+                            root.to_string_lossy().into_owned(),
+                            HashMap::from([("enabled", true)]),
+                        )
+                    })),
+                )
+                .unwrap();
+
+            Self {
+                project,
+                path_root,
+                first,
+                second,
+                config,
+            }
+        }
+
+        fn joined_paths(&self) -> String {
+            std::env::join_paths([self.first.path(), self.second.path()])
+                .unwrap()
+                .into_string()
+                .unwrap()
+        }
+
+        fn lock_env(&self, skills_path: Option<&str>) -> env_lock::EnvGuard<'static> {
+            env_lock::lock_env([
+                ("GOOSE_PATH_ROOT", self.path_root.path().to_str()),
+                ("PLUGINS", None),
+                ("GOOSE_SKILLS_PATH", skills_path),
+            ])
+        }
+
+        fn discover(&self) -> Vec<Skill> {
+            discover_skills_with_config(Some(self.project.path()), &self.config)
+        }
+
+        fn assert_only_listed_dirs_and_builtins(&self) {
+            let skills = self.discover();
+            let mut from_disk: Vec<_> = skills
+                .iter()
+                .filter(|skill| skill.kind == SkillKind::Filesystem)
+                .map(|skill| (skill.name.as_str(), skill.content.trim()))
+                .collect();
+            from_disk.sort();
+            assert_eq!(from_disk, [("extra", "second"), ("shared", "first")]);
+            assert!(skills.iter().any(|skill| skill.kind == SkillKind::Builtin));
+        }
+
+        fn assert_default_dirs(&self) {
+            let skills = self.discover();
+            for name in ["from-config", "from-project-plugin", "from-user-plugin"] {
+                assert!(skills.iter().any(|skill| skill.name == name), "{name}");
+            }
+            let shared = skills.iter().find(|skill| skill.name == "shared").unwrap();
+            assert_eq!(shared.content.trim(), "project");
+            assert!(!skills.iter().any(|skill| skill.name == "extra"));
+        }
+    }
+
+    #[test]
+    fn skills_path_env_replaces_default_dirs_in_order() {
+        let fixture = SkillsPathFixture::new();
+        let _guard = fixture.lock_env(Some(&fixture.joined_paths()));
+
+        fixture.assert_only_listed_dirs_and_builtins();
+    }
+
+    #[test]
+    fn skills_path_is_read_from_config() {
+        let fixture = SkillsPathFixture::new();
+        let _guard = fixture.lock_env(None);
+        fixture
+            .config
+            .set_goose_skills_path(fixture.joined_paths())
+            .unwrap();
+
+        fixture.assert_only_listed_dirs_and_builtins();
+    }
+
+    #[test]
+    fn unset_or_blank_skills_path_keeps_default_dirs() {
+        let fixture = SkillsPathFixture::new();
+        for value in [None, Some(""), Some("  ")] {
+            let _guard = fixture.lock_env(value);
+            fixture.assert_default_dirs();
+        }
+    }
+
+    #[test]
+    fn invalid_skills_path_loads_only_builtins() {
+        let fixture = SkillsPathFixture::new();
+        let _guard = fixture.lock_env(None);
+        fixture
+            .config
+            .set_param("GOOSE_SKILLS_PATH", ["/not", "/a", "/string"])
+            .unwrap();
+
+        let skills = fixture.discover();
+        assert!(!skills.is_empty());
+        assert!(skills.iter().all(|skill| skill.kind == SkillKind::Builtin));
+    }
+
+    #[test]
+    fn skills_path_expands_home_dir() {
+        let fixture = SkillsPathFixture::new();
+        let _guard = fixture.lock_env(Some("~/my-skills"));
+
+        assert_eq!(
+            configured_skill_dirs(&fixture.config),
+            Some(vec![dirs::home_dir().unwrap().join("my-skills")])
+        );
+    }
+
+    #[test]
+    fn skills_in_listed_dirs_can_be_edited_and_deleted() {
+        let fixture = SkillsPathFixture::new();
+        let _guard = fixture.lock_env(Some(&fixture.joined_paths()));
+        let skill = fixture
+            .discover()
+            .into_iter()
+            .find(|skill| skill.name == "extra")
+            .unwrap();
+        assert!(skill.global && skill.writable);
+
+        let updated = crate::sources::update_source_with_roots(
+            SourceType::Skill,
+            &skill.path,
+            "extra",
+            "updated",
+            "updated body",
+            crate::sources::UpdateSourceOptions {
+                properties: None,
+                additional_roots: &[],
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.content, "updated body");
+
+        crate::sources::delete_source(SourceType::Skill, &skill.path).unwrap();
+        assert!(!fixture.second.path().join("extra").exists());
     }
 }
