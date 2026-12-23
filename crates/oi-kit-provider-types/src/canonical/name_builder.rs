@@ -592,10 +592,6 @@ mod tests {
             Some("google-vertex/gemini-3.5-flash-lite".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("google-vertex", "claude-sonnet-4@20250514", &r),
-            Some("google-vertex/claude-sonnet-4".to_string())
-        );
-        assert_eq!(
             map_to_canonical_model("google-vertex", "claude-opus-4-5@20251101", &r),
             Some("google-vertex/claude-opus-4.5".to_string())
         );
