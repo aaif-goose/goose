@@ -38,6 +38,9 @@ static FORCED_REFRESHES: AtomicU64 = AtomicU64::new(0);
 // `expires_at` is computed from when the token response arrived, which is later than when the
 // server issued the token, so refresh early rather than send a token the server already rejects.
 const TOKEN_EXPIRY_MARGIN: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
+/// Shorter than the Databricks margin: Keycloak issues five-minute access tokens by default,
+/// which the Databricks margin would refresh before every request.
+const OIDC_TOKEN_EXPIRY_MARGIN: chrono::TimeDelta = chrono::TimeDelta::minutes(1);
 
 // Token requests run while `OAUTH_MUTEX` is held, and every provider request waits on that lock.
 // Without a limit, one stalled OIDC or token request blocks every model call in the process.
@@ -120,8 +123,12 @@ struct TokenData {
 
 impl TokenData {
     fn needs_refresh(&self, now: DateTime<Utc>) -> bool {
+        self.expires_within(TOKEN_EXPIRY_MARGIN, now)
+    }
+
+    fn expires_within(&self, margin: chrono::TimeDelta, now: DateTime<Utc>) -> bool {
         self.expires_at
-            .is_some_and(|expires_at| expires_at - TOKEN_EXPIRY_MARGIN <= now)
+            .is_some_and(|expires_at| expires_at - margin <= now)
     }
 }
 
@@ -790,7 +797,7 @@ impl OidcSignIn {
             return Err(ProviderError::NotConfigured);
         };
         let now = Utc::now();
-        if !force_refresh && !token.needs_refresh(now) {
+        if !force_refresh && !token.expires_within(OIDC_TOKEN_EXPIRY_MARGIN, now) {
             return Ok(token.access_token);
         }
         // A token the server rejected is not used again, even if it has not expired.
@@ -1517,19 +1524,42 @@ mod tests {
 
     #[tokio::test]
     async fn oidc_uses_a_valid_token_without_requests() {
-        let server = mock_issuer(ResponseTemplate::new(500)).await;
+        // Keycloak issues five-minute access tokens by default.
+        for expires_in in [chrono::TimeDelta::hours(1), chrono::TimeDelta::minutes(4)] {
+            let server = mock_issuer(ResponseTemplate::new(500)).await;
+            let directory = tempfile::tempdir().unwrap();
+            let (sign_in, cache) =
+                signed_in(&directory, &server.uri(), expires_in, Some("refresh-token"));
+
+            let token = sign_in.cached_or_refreshed(&cache, false).await.unwrap();
+
+            assert_eq!(token, "cached-token", "{expires_in}");
+            assert!(
+                server.received_requests().await.unwrap().is_empty(),
+                "{expires_in}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn oidc_refreshes_a_token_about_to_expire() {
+        let server = mock_issuer(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "new-token",
+            "expires_in": 300
+        })))
+        .await;
         let directory = tempfile::tempdir().unwrap();
         let (sign_in, cache) = signed_in(
             &directory,
             &server.uri(),
-            chrono::TimeDelta::hours(1),
+            chrono::TimeDelta::seconds(30),
             Some("refresh-token"),
         );
 
         let token = sign_in.cached_or_refreshed(&cache, false).await.unwrap();
 
-        assert_eq!(token, "cached-token");
-        assert!(server.received_requests().await.unwrap().is_empty());
+        assert_eq!(token, "new-token");
+        assert_eq!(token_requests(&server).await, 1);
     }
 
     #[tokio::test]
