@@ -218,7 +218,7 @@ async fn auto_effort_is_scoped_to_each_turn_and_reused_across_inferences() -> Re
     use wiremock::matchers::{body_partial_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    use crate::agents::services::available_auto_efforts;
+    use crate::agents::services::{available_auto_efforts, ConfiguredDecisionModel};
     use crate::agents::state_machine::AutoEffortOperation;
 
     let (pipeline, api) = test_pipeline().await?;
@@ -241,8 +241,14 @@ async fn auto_effort_is_scoped_to_each_turn_and_reused_across_inferences() -> Re
         ("add one", "high"),
         (expanded_skill_prompt.as_str(), "high"),
         ("hello", "off"),
+        ("slow", "high"),
     ] {
         let probabilities = std::collections::HashMap::from([(effort, 0.9)]);
+        let delay = if request == "slow" {
+            std::time::Duration::from_secs(5)
+        } else {
+            std::time::Duration::ZERO
+        };
         Mock::given(method("POST"))
             .and(path("/v1/systemone"))
             .and(header("authorization", "Bearer test-key"))
@@ -250,18 +256,22 @@ async fn auto_effort_is_scoped_to_each_turn_and_reused_across_inferences() -> Re
                 "model": "test-effort-model",
                 "state": request
             })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "model": "jev-latest",
-                "answers": {
-                    "effort": {
-                        "type": "choice",
-                        "choice": effort,
-                        "confidence": 0.9,
-                        "probabilities": probabilities
-                    }
-                },
-                "usage": {"input_tokens": 12, "output_tokens": 3}
-            })))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(delay)
+                    .set_body_json(json!({
+                        "model": "jev-latest",
+                        "answers": {
+                            "effort": {
+                                "type": "choice",
+                                "choice": effort,
+                                "confidence": 0.9,
+                                "probabilities": probabilities
+                            }
+                        },
+                        "usage": {"input_tokens": 12, "output_tokens": 3}
+                    })),
+            )
             .expect(1)
             .mount(&jev)
             .await;
@@ -344,8 +354,11 @@ async fn auto_effort_is_scoped_to_each_turn_and_reused_across_inferences() -> Re
         .await
         .record_model_configs()
         .with_auto_effort(Arc::new(AutoEffortOperation::new(
-            Arc::new(decision_provider),
-            "test-effort-model".to_string(),
+            ConfiguredDecisionModel {
+                provider: Arc::new(decision_provider),
+                name: "test-effort-model".to_string(),
+                timeout: std::time::Duration::from_secs(1),
+            },
             efforts,
         )));
     api.on("add one").call(ADD, value(1));
@@ -354,16 +367,24 @@ async fn auto_effort_is_scoped_to_each_turn_and_reused_across_inferences() -> Re
         .reply("reviewed");
     api.on("hello").reply("hi there!");
     api.on("fallback").reply("using configured effort");
+    api.on("slow")
+        .reply("using configured effort after timeout");
 
     let result = pipeline
-        .run(["add one", "/auto-effort-review", "hello", "fallback"])
+        .run([
+            "add one",
+            "/auto-effort-review",
+            "hello",
+            "fallback",
+            "slow",
+        ])
         .await?;
 
     let requests = jev
         .received_requests()
         .await
         .expect("requests should be recorded");
-    assert_eq!(requests.len(), 4);
+    assert_eq!(requests.len(), 5);
     for request in requests {
         let body: serde_json::Value = serde_json::from_slice(&request.body)?;
         let criteria = body["questions"]["effort"]["criteria"]
@@ -382,7 +403,7 @@ async fn auto_effort_is_scoped_to_each_turn_and_reused_across_inferences() -> Re
         .collect();
     assert_eq!(
         events.len(),
-        4,
+        5,
         "one turn-context event per turn; the turn's second inference reuses it"
     );
     assert!(events.iter().all(|event| !event.is_user_visible()));
@@ -398,6 +419,7 @@ async fn auto_effort_is_scoped_to_each_turn_and_reused_across_inferences() -> Re
             Some(ThinkingEffort::High),
             Some(ThinkingEffort::Off),
             Some(ThinkingEffort::Low),
+            Some(ThinkingEffort::Low),
         ]
     );
 
@@ -406,12 +428,13 @@ async fn auto_effort_is_scoped_to_each_turn_and_reused_across_inferences() -> Re
         .iter()
         .filter_map(|message| message.metadata.operation_note("auto_effort", "decision"))
         .collect();
-    assert_eq!(decisions.len(), 4);
+    assert_eq!(decisions.len(), 5);
     assert_eq!(decisions[0]["effort"], "high");
     assert_eq!(decisions[0]["probabilities"]["high"], 0.9);
     assert_eq!(decisions[1]["effort"], "high");
     assert_eq!(decisions[2]["effort"], "off");
     assert!(decisions[3]["effort"].is_null());
+    assert!(decisions[4]["effort"].is_null());
 
     let logged_messages: Vec<_> = conversation
         .messages()

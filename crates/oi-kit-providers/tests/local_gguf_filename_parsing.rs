@@ -1,9 +1,11 @@
 //! Filename shapes captured from real HuggingFace repos, to keep GGUF discovery
 //! working across publishers that disagree about where the quantization tag goes.
 
-#![cfg(feature = "hf-hub")]
+#![cfg(feature = "local-inference-hf-hub")]
 
-use oi_kit_local_inference::hf_models::{is_auxiliary_gguf_file, parse_quantization_from_filename};
+use oi_kit_providers::local_inference::hf_models::{
+    is_auxiliary_gguf_file, parse_quantization_from_filename,
+};
 
 fn quant(filename: &str) -> String {
     parse_quantization_from_filename(filename)

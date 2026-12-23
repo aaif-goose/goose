@@ -197,18 +197,4 @@ impl AcpConnection {
             Err(local_inference_unavailable())
         }
     }
-
-    pub(super) async fn on_local_inference_builtin_chat_templates_list(
-        &self,
-        _req: LocalInferenceBuiltinChatTemplatesListRequest,
-    ) -> Result<LocalInferenceBuiltinChatTemplatesListResponse, agent_client_protocol::Error> {
-        #[cfg(feature = "local-inference")]
-        {
-            crate::providers::local_inference::configure_huggingface_auth();
-            Ok(crate::providers::local_inference::management::list_builtin_chat_templates())
-        }
-
-        #[cfg(not(feature = "local-inference"))]
-        Err(local_inference_unavailable())
-    }
 }
