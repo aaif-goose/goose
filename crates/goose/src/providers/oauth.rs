@@ -855,15 +855,14 @@ impl OidcSignIn {
 
 /// The name in a hand-written provider file is not validated, and signing out deletes
 /// this directory, so the name must not be able to point outside `oauth/`.
+// Percent-encodes every byte outside `[a-z0-9_-]`, so distinct provider names never share a
+// directory, also on case-insensitive file systems, and no name can leave the oauth directory.
 fn cache_dir_name(provider_name: &str) -> String {
     provider_name
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
-                ch
-            } else {
-                '_'
-            }
+        .bytes()
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' => char::from(byte).to_string(),
+            _ => format!("%{byte:02X}"),
         })
         .collect()
 }
@@ -1875,15 +1874,20 @@ mod tests {
     }
 
     #[test]
-    fn oidc_tokens_of_any_provider_name_stay_in_the_oauth_dir() {
+    fn oidc_tokens_of_each_provider_name_get_their_own_dir_in_the_oauth_dir() {
         let _root = crate::config::paths::IsolatedPathRoot::new();
         let oauth_dir = Paths::in_config_dir("oauth");
 
         for (name, directory) in [
             ("custom_gateway", "custom_gateway"),
-            ("..", "__"),
-            ("../../outside", "______outside"),
-            ("a/b\\c", "a_b_c"),
+            ("custom_z_ai", "custom_z_ai"),
+            ("custom_z.ai", "custom_z%2Eai"),
+            ("custom_Gateway", "custom_%47ateway"),
+            ("100%", "100%25"),
+            ("custom_ü", "custom_%C3%BC"),
+            ("..", "%2E%2E"),
+            ("../../outside", "%2E%2E%2F%2E%2E%2Foutside"),
+            ("a/b\\c", "a%2Fb%5Cc"),
         ] {
             let sign_in = OidcSignIn::new(name, &oidc_config("https://idp.example"));
             assert_eq!(sign_in.cache_dir, oauth_dir.join(directory), "{name}");
