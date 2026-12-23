@@ -39,6 +39,7 @@ pub struct ProviderEntry {
     session_bound: bool,
     runs_own_tool_loop: bool,
     has_custom_config_check: bool,
+    from_acp_agents_config: bool,
 }
 
 impl ProviderEntry {
@@ -64,6 +65,10 @@ impl ProviderEntry {
 
     pub fn catalog_provider_id(&self) -> &str {
         &self.catalog_provider_id
+    }
+
+    pub fn is_acp_agent(&self) -> bool {
+        self.from_acp_agents_config
     }
 
     pub fn supports_inventory_refresh(&self) -> bool {
@@ -221,6 +226,7 @@ impl ProviderRegistry {
                 toolshim: false,
                 session_bound: F::SESSION_BOUND,
                 runs_own_tool_loop: F::RUNS_OWN_TOOL_LOOP,
+                from_acp_agents_config: false,
             },
         );
     }
@@ -381,6 +387,7 @@ impl ProviderRegistry {
                 toolshim: config.toolshim,
                 session_bound: false,
                 runs_own_tool_loop: false,
+                from_acp_agents_config: false,
             },
         );
     }
@@ -427,7 +434,44 @@ impl ProviderRegistry {
     }
 
     pub fn remove_custom_providers(&mut self) {
-        self.entries.retain(|name, _| !name.starts_with("custom_"));
+        self.entries
+            .retain(|name, entry| !name.starts_with("custom_") && !entry.from_acp_agents_config);
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.entries.contains_key(name)
+    }
+
+    /// Registers a config-declared ACP agent: session bound, running its own tool loop.
+    pub(crate) fn register_own_loop_agent(
+        &mut self,
+        metadata: ProviderMetadata,
+        inventory_registration: InventoryRegistration,
+        constructor: ProviderConstructor,
+    ) {
+        let has_custom_config_check = inventory_registration.configured.is_some();
+        let inventory = InventoryResolvers::for_metadata(&metadata, Some(inventory_registration));
+        self.entries.insert(
+            metadata.name.clone(),
+            ProviderEntry {
+                catalog_provider_id: metadata.name.clone(),
+                metadata,
+                configured_model_list: vec![],
+                maps_all_responses_efforts: false,
+                constructor,
+                inventory_identity: inventory.identity,
+                has_custom_config_check,
+                inventory_configured: inventory.configured,
+                cleanup: None,
+                provider_type: ProviderType::Builtin,
+                supports_inventory_refresh: inventory.supports_refresh,
+                tls_config: self.tls_config.clone(),
+                toolshim: false,
+                session_bound: true,
+                runs_own_tool_loop: true,
+                from_acp_agents_config: true,
+            },
+        );
     }
 }
 
