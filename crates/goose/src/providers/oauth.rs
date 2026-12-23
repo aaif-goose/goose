@@ -35,6 +35,11 @@ static OAUTH_MUTEX: Lazy<TokioMutex<HashMap<PathBuf, u64>>> =
 /// Increased each time a server rejects a request as unauthenticated.
 static FORCED_REFRESHES: AtomicU64 = AtomicU64::new(0);
 
+/// Signing out doesn't wait for `OAUTH_MUTEX`, which a refresh holds while the issuer answers.
+/// Both take this lock, and the refresh saves only if the token it refreshed is still there,
+/// so a sign-out during a refresh is not undone.
+static OIDC_TOKEN_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 // `expires_at` is computed from when the token response arrived, which is later than when the
 // server issued the token, so refresh early rather than send a token the server already rejects.
 const TOKEN_EXPIRY_MARGIN: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
@@ -812,6 +817,12 @@ impl OidcSignIn {
         };
         match refreshed {
             Ok(new_token) => {
+                let _files = OIDC_TOKEN_FILES
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if token_cache.read_token().is_none() {
+                    return Err(ProviderError::NotConfigured);
+                }
                 token_cache
                     .save_token(&new_token)
                     .map_err(|error| ProviderError::ExecutionError(error.to_string()))?;
@@ -831,6 +842,9 @@ impl OidcSignIn {
     }
 
     pub(crate) fn sign_out(&self) -> Result<()> {
+        let _files = OIDC_TOKEN_FILES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match fs::remove_dir_all(&self.cache_dir) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -1827,6 +1841,37 @@ mod tests {
         );
         assert_eq!(header, "Bearer new-token");
         assert_eq!(token_requests(&server).await, 2);
+    }
+
+    #[tokio::test]
+    async fn oidc_sign_out_during_a_refresh_is_not_undone() {
+        let server = mock_issuer(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({
+                    "access_token": "new-token",
+                    "refresh_token": "new-refresh-token",
+                    "expires_in": 3600
+                }))
+                .set_delay(std::time::Duration::from_millis(800)),
+        )
+        .await;
+        let directory = tempfile::tempdir().unwrap();
+        let (sign_in, cache) = signed_in(
+            &directory,
+            &server.uri(),
+            chrono::TimeDelta::minutes(-1),
+            Some("refresh-token"),
+        );
+        let refreshing = sign_in.clone();
+        let refresh = tokio::spawn(async move { refreshing.access_token(false).await });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+        sign_in.sign_out().unwrap();
+        let result = refresh.await.unwrap();
+
+        assert_eq!(result, Err(ProviderError::NotConfigured));
+        assert!(cache.read_token().is_none());
+        assert!(!sign_in.is_signed_in());
     }
 
     #[test]
