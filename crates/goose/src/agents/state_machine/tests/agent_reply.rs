@@ -1695,3 +1695,119 @@ async fn a_finished_turn_gives_its_place_to_the_session_opened_meanwhile() -> Re
     assert!(!services.runtime.is_attached(&session_id, 1));
     Ok(())
 }
+
+#[tokio::test]
+#[expect(deprecated)]
+async fn subagent_emits_tool_request_notifications_for_its_tool_calls() -> Result<()> {
+    let (services, api, session_id, _temp_dir) = agent_with_dummy_api().await?;
+    let _guard = openai_env_for(&api);
+    enable_developer(&services, &session_id).await?;
+    enable_summon(&services, &session_id).await?;
+
+    api.on("hand this off").calls([(
+        "delegate-call-1",
+        "delegate",
+        json!({ "instructions": "check the repo", "max_turns": 3 }),
+    )]);
+    api.on("check the repo")
+        .call("shell", json!({ "command": "echo hi-from-subagent" }));
+    api.on("hi-from-subagent").call(
+        oi_kit_agent::final_output::FINAL_OUTPUT_TOOL_NAME,
+        json!({ "summary": "checked" }),
+    );
+    api.on("checked").reply("done");
+
+    let mut stream = services
+        .reply(
+            Message::user().with_text("hand this off"),
+            SessionConfig {
+                id: session_id.clone(),
+                schedule_id: None,
+                max_turns: Some(3),
+            },
+            None,
+        )
+        .await?;
+    let mut notifications = Vec::new();
+    while let Some(event) = stream.next().await {
+        if let AgentEvent::McpNotification((
+            request_id,
+            rmcp::model::ServerNotification::LoggingMessageNotification(log_notif),
+        )) = event?
+        {
+            notifications.push((request_id, log_notif));
+        }
+    }
+
+    let subagent_id = delegated_subagent_id(&services, &session_id).await?;
+    assert_eq!(notifications.len(), 1);
+    let (request_id, log_notif) = &notifications[0];
+    assert_eq!(request_id, "delegate-call-1");
+    assert_eq!(
+        log_notif.params.logger.as_deref(),
+        Some(format!("subagent:{subagent_id}").as_str())
+    );
+    assert_eq!(
+        log_notif.params.data,
+        json!({
+            "type": crate::agents::SUBAGENT_TOOL_REQUEST_TYPE,
+            "subagent_id": subagent_id,
+            "tool_call": {
+                "name": "shell",
+                "arguments": { "command": "echo hi-from-subagent" }
+            }
+        })
+    );
+
+    api.on("follow up").calls([(
+        "delegate-call-2",
+        "delegate",
+        json!({ "resume": subagent_id, "instructions": "run second command" }),
+    )]);
+    api.on("run second command")
+        .call("shell", json!({ "command": "echo second-from-subagent" }));
+    api.on("second-from-subagent").call(
+        oi_kit_agent::final_output::FINAL_OUTPUT_TOOL_NAME,
+        json!({ "summary": "second done" }),
+    );
+    api.on("second done").reply("all finished");
+
+    let mut stream = services
+        .reply(
+            Message::user().with_text("follow up"),
+            SessionConfig {
+                id: session_id.clone(),
+                schedule_id: None,
+                max_turns: Some(3),
+            },
+            None,
+        )
+        .await?;
+    let mut resume_notifications = Vec::new();
+    while let Some(event) = stream.next().await {
+        if let AgentEvent::McpNotification((
+            request_id,
+            rmcp::model::ServerNotification::LoggingMessageNotification(log_notif),
+        )) = event?
+        {
+            resume_notifications.push((request_id, log_notif));
+        }
+    }
+
+    assert_eq!(resume_notifications.len(), 1);
+    let (resume_request_id, resume_log_notif) = &resume_notifications[0];
+    assert_eq!(resume_request_id, "delegate-call-2");
+    assert_eq!(
+        resume_log_notif.params.data,
+        json!({
+            "type": crate::agents::SUBAGENT_TOOL_REQUEST_TYPE,
+            "subagent_id": subagent_id,
+            "tool_call": {
+                "name": "shell",
+                "arguments": { "command": "echo second-from-subagent" }
+            }
+        })
+    );
+
+    Ok(())
+}

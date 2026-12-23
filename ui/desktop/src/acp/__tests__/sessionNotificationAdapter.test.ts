@@ -5,6 +5,8 @@ import type {
 } from '@agentclientprotocol/sdk/unstable';
 import { describe, expect, it } from 'vitest';
 import { getToolResponses, type Message, type NotificationEvent } from '../../types/message';
+import type { AdapterState } from '../adapter/shared';
+import { applyToolCall, applyToolCallUpdate } from '../adapter/tools';
 import {
   createAcpSessionNotificationAdapter,
   type AcpChatStateChange,
@@ -1209,6 +1211,95 @@ describe('createAcpSessionNotificationAdapter', () => {
             },
           },
         });
+      });
+
+      it('maps post-completion tool message notifications without status or duplicate responses', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+
+        adapter.apply(acpUpdate(DEFAULT_TOOL_CALL));
+        adapter.apply(acpUpdate({ ...DEFAULT_TOOL_CALL_UPDATE, status: 'completed' }));
+
+        const notificationStateChanges = adapter.apply(
+          acpUpdate({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'tool-1',
+            _meta: {
+              toolNotification: {
+                type: 'message',
+                params: {
+                  level: 'info',
+                  logger: 'subagent:session-1',
+                  data: {
+                    type: 'subagent_tool_request',
+                    subagent_id: 'session-1',
+                    tool_call: {
+                      name: 'developer__shell',
+                    },
+                  },
+                },
+              },
+            },
+          })
+        );
+        const notification = expectOnlyNotificationChange(notificationStateChanges);
+
+        expect(notification).toMatchObject({
+          type: 'Notification',
+          request_id: 'tool-1',
+          message: {
+            method: 'notifications/message',
+            params: {
+              level: 'info',
+              logger: 'subagent:session-1',
+              data: {
+                type: 'subagent_tool_request',
+                subagent_id: 'session-1',
+                tool_call: {
+                  name: 'developer__shell',
+                },
+              },
+            },
+          },
+        });
+
+        const messages = expectOnlyMessagesChange(
+          adapter.apply(acpUpdate({ ...DEFAULT_TOOL_CALL_UPDATE, status: 'completed' }))
+        );
+        const responses = messages
+          .flatMap(getToolResponses)
+          .filter((response) => response.id === 'tool-1');
+        expect(responses).toHaveLength(1);
+
+        const state: AdapterState = {
+          messages: [],
+          localSteerTextByMessageId: new Map(),
+          toolCallStatesById: new Map(),
+        };
+        applyToolCall(state, { ...DEFAULT_TOOL_CALL });
+        applyToolCallUpdate(state, { ...DEFAULT_TOOL_CALL_UPDATE, status: 'completed' });
+        expect(state.toolCallStatesById.size).toBe(0);
+
+        const directChanges = applyToolCallUpdate(state, {
+          ...DEFAULT_TOOL_CALL_UPDATE,
+          _meta: {
+            toolNotification: {
+              type: 'message',
+              params: {
+                level: 'info',
+                logger: 'subagent:session-1',
+                data: {
+                  type: 'subagent_tool_request',
+                  subagent_id: 'session-1',
+                  tool_call: {
+                    name: 'developer__shell',
+                  },
+                },
+              },
+            },
+          },
+        });
+        expectOnlyNotificationChange(directChanges);
+        expect(state.toolCallStatesById.size).toBe(0);
       });
 
       it('maps in-progress tool progress notifications', () => {

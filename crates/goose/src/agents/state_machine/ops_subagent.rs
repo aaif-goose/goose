@@ -74,7 +74,7 @@ fn ended(outcome: SubagentOutcome) -> BoxStream<'static, SubagentUpdate> {
     ))))
 }
 
-fn delegated_subagent_ids(content: &[MessageContent]) -> impl Iterator<Item = &str> {
+fn delegated_subagents(content: &[MessageContent]) -> impl Iterator<Item = (&str, &str)> {
     content.iter().filter_map(|content| {
         let MessageContent::ToolResponse(response) = content else {
             return None;
@@ -86,8 +86,24 @@ fn delegated_subagent_ids(content: &[MessageContent]) -> impl Iterator<Item = &s
         {
             return None;
         }
-        meta.0.get("subagent_session_id")?.as_str()
+        let subagent_id = meta.0.get("subagent_session_id")?.as_str()?;
+        Some((response.id.as_str(), subagent_id))
     })
+}
+
+fn delegated_tool_call_id(parent_session: &Session, subagent_session_id: &str) -> String {
+    parent_session
+        .conversation
+        .as_ref()
+        .and_then(|conversation| {
+            conversation.messages().iter().rev().find_map(|message| {
+                delegated_subagents(&message.content)
+                    .filter(|(_, id)| *id == subagent_session_id)
+                    .map(|(tool_call_id, _)| tool_call_id.to_owned())
+                    .last()
+            })
+        })
+        .unwrap_or_else(|| subagent_session_id.to_string())
 }
 
 fn readable_output(output: &str) -> String {
@@ -110,8 +126,8 @@ impl SubagentRunner<Session> for ForegroundSubagentRunner {
         if parent_session.session_type == SessionType::SubAgent {
             return Vec::new();
         }
-        delegated_subagent_ids(&message.content)
-            .map(str::to_owned)
+        delegated_subagents(&message.content)
+            .map(|(_, id)| id.to_owned())
             .collect()
     }
 
@@ -149,7 +165,12 @@ impl SubagentRunner<Session> for ForegroundSubagentRunner {
             start_notice(subagent_session_id, task)
         };
         let notice = SubagentUpdate::ToParent(inline_notice(notice));
-        Box::pin(stream::once(future::ready(notice)).chain(self.spawn(subagent, cancel)))
+        let tool_call_id = delegated_tool_call_id(parent_session, subagent_session_id);
+        Box::pin(stream::once(future::ready(notice)).chain(self.spawn(
+            subagent,
+            tool_call_id,
+            cancel,
+        )))
     }
 
     fn on_subagent_finished(
@@ -621,5 +642,38 @@ mod tests {
             ),
             "Running subagent s1 (Review the auth changes in the login flow and report back)"
         );
+    }
+
+    #[tokio::test]
+    async fn delegated_tool_call_id_tracks_the_latest_delegate_call() -> Result<()> {
+        let fixture = fixture().await?;
+        let parent = fixture
+            .manager
+            .get_session(&fixture.parent_id, true)
+            .await?;
+        assert_eq!(
+            delegated_tool_call_id(&parent, &fixture.subagent_id),
+            format!("delegate-{}", fixture.subagent_id)
+        );
+
+        fixture
+            .manager
+            .add_message(
+                &fixture.parent_id,
+                &Message::user().with_tool_response(
+                    "delegate-resumed",
+                    Ok(delegate_result(&fixture.subagent_id, true)),
+                ),
+            )
+            .await?;
+        let parent = fixture
+            .manager
+            .get_session(&fixture.parent_id, true)
+            .await?;
+        assert_eq!(
+            delegated_tool_call_id(&parent, &fixture.subagent_id),
+            "delegate-resumed"
+        );
+        Ok(())
     }
 }

@@ -61,6 +61,12 @@ export function applyToolCallUpdate(
   state: AdapterState,
   update: ToolCallUpdate
 ): AcpChatStateChange[] {
+  const isUpdateFinished = update.status === 'completed' || update.status === 'failed';
+  if (!isUpdateFinished && hasToolResponse(state, update.toolCallId)) {
+    const notificationChange = toolNotificationChange(update);
+    return notificationChange ? [notificationChange] : [];
+  }
+
   const toolCallState = updateToolCallState(state, update);
   const isFinished = toolCallState.status === 'completed' || toolCallState.status === 'failed';
 
