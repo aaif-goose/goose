@@ -486,6 +486,7 @@ Custom providers must use OpenAI, Anthropic, or Ollama compatible API formats. T
          - If Yes: Choose how goose should obtain the credential:
            - **Static API key**: You'll be prompted to enter your **API Key** (stored securely in the keychain, or in `secrets.yaml` if the keyring is disabled or cannot be accessed)
            - **Command (refreshable)**: You'll be prompted for a **command** (and optional arguments) that goose runs to fetch the credential, plus a **refresh interval** in seconds. Use this for short-lived credentials issued by an IdP or key vault, so goose can refresh them automatically instead of requiring a restart when they expire. See [Command-Based Authentication](#command-based-authentication) below.
+           - **Sign in (OpenID Connect)**: You'll be prompted for the **issuer URL**, **client ID**, **scopes** and an optional **redirect port**, then asked whether to sign in now. See [OpenID Connect Sign-In](#openid-connect-sign-in) below.
          - If No: The API key prompt is skipped
        - **Available Models**: Comma-separated list of available model names
        - **Streaming Support**: Whether the API supports streaming responses
@@ -627,6 +628,54 @@ When `header_name` is set, goose only follows redirects to the configured origin
   <TabItem value="config" label="Config File">
 
     Add the `auth` object shown above to the provider's JSON file instead of setting `api_key_env`.
+
+  </TabItem>
+</Tabs>
+
+### OpenID Connect Sign-In
+
+A custom provider can sign in with an OpenID Connect issuer, such as Keycloak, Okta or Microsoft Entra ID, instead of using an API key or a command. goose signs in with the authorization code flow and PKCE in your browser, saves the tokens for that provider, and sends the access token as `Authorization: Bearer <token>`.
+
+Add an `oauth` object to the provider's JSON configuration. It can't be combined with `api_key_env` or `auth`:
+
+```json
+{
+  "name": "custom_corp_gateway",
+  "engine": "openai",
+  "display_name": "Corporate Gateway",
+  "base_url": "https://llm.company.com/v1/chat/completions",
+  "models": [{ "name": "gpt-4o", "context_limit": 128000 }],
+  "requires_auth": true,
+  "oauth": {
+    "issuer": "https://sso.company.com/realms/engineering",
+    "client_id": "goose",
+    "scopes": ["openid", "offline_access"],
+    "redirect_port": 8765
+  }
+}
+```
+
+- **`issuer`**: The issuer URL. goose reads the endpoints from `<issuer>/.well-known/openid-configuration` and checks that the document names the same issuer.
+- **`client_id`**: A public client registered with the issuer. goose doesn't use a client secret.
+- **`scopes`** (optional): The scopes to request. Include `offline_access`, or whatever your issuer uses to grant a refresh token, so goose can renew the access token without opening the browser again.
+- **`redirect_port`** (optional): The port of the redirect URI registered for the client, `http://localhost:<redirect_port>`. Without it, goose listens on any free port, which only works with issuers that accept any loopback port.
+
+goose signs in only when you start it from `goose configure` or goose Desktop, never in the middle of a request. It refreshes the access token a minute before it expires and after the provider's API rejects it. Without a token, or after the issuer rejects the refresh token, the provider reports that it isn't configured until you sign in again. Tokens are kept in a file that only your user can read, and removing the provider or changing its `oauth` settings deletes them.
+
+<Tabs groupId="interface">
+  <TabItem value="ui" label="goose Desktop" default>
+
+    Open `Configure providers`, type the provider's name in the search box and click it, then click `Sign in`. A provider you haven't signed in to yet only shows up in the search results. goose Desktop can't create a provider with `oauth` yet; add it with the CLI or the config file.
+
+  </TabItem>
+  <TabItem value="cli" label="goose CLI">
+
+    In `goose configure`, choose **Sign in (OpenID Connect)** when prompted for how to obtain credentials for a custom provider (see [above](#configure-custom-provider)) and answer `Yes` to **Sign in now?**. To sign in again later, run `goose configure`, select `Configure Providers` and choose the provider.
+
+  </TabItem>
+  <TabItem value="config" label="Config File">
+
+    Add the `oauth` object shown above to the provider's JSON file instead of setting `api_key_env`, then sign in from goose Desktop or `goose configure`.
 
   </TabItem>
 </Tabs>
