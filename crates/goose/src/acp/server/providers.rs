@@ -678,6 +678,7 @@ impl AcpConnection {
                 toolshim,
                 preserves_thinking: provider.preserves_thinking,
                 auth: None,
+                oauth: None,
             },
         )
         .internal_err_ctx("Failed to create custom provider")?;
@@ -723,7 +724,8 @@ impl AcpConnection {
         }
 
         let provider = normalize_custom_provider_upsert(req.provider, false)?;
-        if provider.requires_auth && provider.api_key.is_none() && loaded.config.auth.is_none() {
+        let has_other_credential = loaded.config.auth.is_some() || loaded.config.oauth.is_some();
+        if provider.requires_auth && provider.api_key.is_none() && !has_other_credential {
             let api_key_env = if loaded.config.api_key_env.is_empty() {
                 declarative_providers::generate_api_key_name(&req.provider_id)
             } else {
@@ -740,7 +742,7 @@ impl AcpConnection {
                 engine: provider.engine,
                 display_name: provider.display_name,
                 api_url: provider.api_url,
-                api_key: if loaded.config.auth.is_some() {
+                api_key: if has_other_credential {
                     None
                 } else {
                     provider.api_key
@@ -758,11 +760,16 @@ impl AcpConnection {
                 toolshim: req.toolshim,
                 preserves_thinking: provider.preserves_thinking,
                 // The desktop/ACP form doesn't yet support editing command-based
-                // auth, so carry the existing setting forward unchanged rather
-                // than silently clearing it — but only while auth stays enabled;
-                // disabling auth must actually stop the credential command.
+                // auth or OIDC sign-in, so carry the existing setting forward
+                // unchanged rather than silently clearing it — but only while auth
+                // stays enabled; disabling auth must actually stop using it.
                 auth: if provider.requires_auth {
                     loaded.config.auth.clone()
+                } else {
+                    None
+                },
+                oauth: if provider.requires_auth {
+                    loaded.config.oauth.clone()
                 } else {
                     None
                 },
@@ -1130,6 +1137,10 @@ impl AcpConnection {
 
         if req.provider_id == crate::providers::huggingface_auth::HUGGINGFACE_PROVIDER_NAME {
             crate::providers::huggingface_auth::configure_oauth()
+                .await
+                .internal_err_ctx("Failed to authenticate provider")?;
+        } else if let Some(sign_in) = entry.sign_in() {
+            sign_in
                 .await
                 .internal_err_ctx("Failed to authenticate provider")?;
         } else {

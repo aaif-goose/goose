@@ -1,7 +1,9 @@
 use crate::config::paths::Paths;
+use crate::providers::api_client::{AuthMethod, AuthProvider};
 use crate::providers::private_file::write_private_file;
 use crate::utils::bytes_to_hex;
 use anyhow::Result;
+use async_trait::async_trait;
 use axum::{extract::Query, response::Html, routing::get, Router};
 use base64::Engine;
 use chrono::{DateTime, Utc};
@@ -710,7 +712,7 @@ pub(crate) struct OidcSignIn {
 impl OidcSignIn {
     pub(crate) fn new(provider_name: &str, config: &OAuthConfig) -> Self {
         Self::with_cache_dir(
-            Paths::in_config_dir(&format!("oauth/{provider_name}")),
+            Paths::in_config_dir("oauth").join(cache_dir_name(provider_name)),
             config,
         )
     }
@@ -836,9 +838,49 @@ impl OidcSignIn {
     }
 }
 
+/// The name in a hand-written provider file is not validated, and signing out deletes
+/// this directory, so the name must not be able to point outside `oauth/`.
+fn cache_dir_name(provider_name: &str) -> String {
+    provider_name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// Sends the signed-in token of a declarative provider as `Authorization: Bearer`.
+pub(crate) fn oidc_auth(provider_name: &str, config: &OAuthConfig) -> AuthMethod {
+    AuthMethod::Custom(Box::new(OidcAuthProvider {
+        sign_in: OidcSignIn::new(provider_name, config),
+    }))
+}
+
+struct OidcAuthProvider {
+    sign_in: OidcSignIn,
+}
+
+#[async_trait]
+impl AuthProvider for OidcAuthProvider {
+    async fn get_auth_header(&self) -> Result<(String, String)> {
+        let token = self.sign_in.access_token().await?;
+        Ok(("Authorization".to_string(), format!("Bearer {token}")))
+    }
+
+    async fn refresh_credentials(&self) -> Result<()> {
+        force_oauth_token_refresh();
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oi_kit_providers::declarative::DeclarativeProviderConfig;
     use wiremock::{
         matchers::{method, path},
         Mock, MockServer, ResponseTemplate,
@@ -1644,5 +1686,245 @@ mod tests {
 
         assert!(!sign_in.is_signed_in());
         sign_in.sign_out().unwrap();
+    }
+
+    #[test]
+    fn oidc_tokens_of_any_provider_name_stay_in_the_oauth_dir() {
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let oauth_dir = Paths::in_config_dir("oauth");
+
+        for (name, directory) in [
+            ("custom_gateway", "custom_gateway"),
+            ("..", "__"),
+            ("../../outside", "______outside"),
+            ("a/b\\c", "a_b_c"),
+        ] {
+            let sign_in = OidcSignIn::new(name, &oidc_config("https://idp.example"));
+            assert_eq!(sign_in.cache_dir, oauth_dir.join(directory), "{name}");
+        }
+    }
+
+    fn oidc_provider(engine: &str, base_url: &str, issuer: &str) -> DeclarativeProviderConfig {
+        oi_kit_providers::declarative::deserialize_provider_config(
+            &serde_json::json!({
+                "name": format!("custom_{engine}_gateway"),
+                "engine": engine,
+                "display_name": "Gateway",
+                "base_url": base_url,
+                "supports_streaming": true,
+                "oauth": {
+                    "issuer": issuer,
+                    "client_id": "goose-gateway",
+                    "scopes": ["openid", "offline_access"]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap()
+    }
+
+    fn save_token(config: &DeclarativeProviderConfig, access_token: &str) -> TokenCache {
+        let cache = OidcSignIn::new(&config.name, config.oauth.as_ref().unwrap()).token_cache();
+        cache
+            .save_token(&TokenData {
+                access_token: access_token.to_string(),
+                refresh_token: Some("refresh-token".to_string()),
+                expires_at: Some(Utc::now() + chrono::TimeDelta::hours(1)),
+            })
+            .unwrap();
+        cache
+    }
+
+    fn authorization_headers(requests: &[wiremock::Request]) -> Vec<(String, Option<String>)> {
+        requests
+            .iter()
+            .map(|request| {
+                let header = |name: &str| {
+                    request
+                        .headers
+                        .get(name)
+                        .map(|value| value.to_str().unwrap().to_string())
+                };
+                (
+                    header("authorization").unwrap_or_default(),
+                    header("x-api-key"),
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn oidc_provider_entry_signs_in_and_out_through_goose() {
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let config = oidc_provider(
+            "openai",
+            "https://gateway.example/v1",
+            "https://idp.example",
+        );
+        let mut plain = config.clone();
+        plain.name = "custom_plain".to_string();
+        plain.oauth = None;
+        let mut registry = crate::providers::provider_registry::ProviderRegistry::new(None);
+        for config in [config.clone(), plain] {
+            crate::config::declarative_providers::register_declarative_provider(
+                &mut registry,
+                config,
+                crate::providers::base::ProviderType::Custom,
+            );
+        }
+        let entry = &registry.entries[&config.name];
+
+        let keys = &entry.metadata().config_keys;
+        assert!(keys.iter().any(|key| key.oauth_flow), "{keys:?}");
+        assert!(
+            !keys.iter().any(|key| key.name == "OPENAI_API_KEY"),
+            "{keys:?}"
+        );
+        assert!(entry.sign_in().is_some());
+        assert!(registry.entries["custom_plain"].sign_in().is_none());
+        assert!(!entry.inventory_configured());
+
+        save_token(&config, "cached-token");
+        assert!(entry.inventory_configured());
+
+        (entry.cleanup.clone().unwrap())().await.unwrap();
+        assert!(!entry.inventory_configured());
+    }
+
+    #[tokio::test]
+    async fn oidc_providers_send_the_token_as_bearer() {
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let gateway = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"data": [], "models": []})),
+            )
+            .mount(&gateway)
+            .await;
+
+        for engine in ["openai", "anthropic", "ollama"] {
+            let config = oidc_provider(engine, &gateway.uri(), "https://idp.example");
+            let token = format!("{engine}-token");
+            save_token(&config, &token);
+            let provider: Box<dyn crate::providers::base::Provider> = match engine {
+                "openai" => Box::new(
+                    crate::providers::openai_def::from_custom_config(config, None).unwrap(),
+                ),
+                "anthropic" => Box::new(
+                    crate::providers::anthropic_def::from_custom_config(config, None).unwrap(),
+                ),
+                _ => Box::new(
+                    crate::providers::ollama_def::from_custom_config(config, None).unwrap(),
+                ),
+            };
+            let _ = provider.fetch_supported_models().await;
+
+            let requests = gateway.received_requests().await.unwrap();
+            gateway.reset().await;
+            Mock::given(method("GET"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"data": [], "models": []})),
+                )
+                .mount(&gateway)
+                .await;
+            let headers = authorization_headers(&requests);
+            assert!(!headers.is_empty(), "{engine}");
+            for header in headers {
+                assert_eq!(header, (format!("Bearer {token}"), None), "{engine}");
+            }
+        }
+    }
+
+    fn chat_completion_stream() -> String {
+        format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            serde_json::json!({
+                "choices": [{"delta": {"content": "hi", "role": "assistant"}, "index": 0}],
+                "created": 1755133833,
+                "id": "chatcmpl-test",
+                "model": "test-model"
+            })
+        )
+    }
+
+    async fn complete(
+        provider: &dyn crate::providers::base::Provider,
+    ) -> Result<(), ProviderError> {
+        provider
+            .complete(
+                &oi_kit_providers::model::ModelConfig::new("test-model"),
+                "system",
+                &[crate::conversation::message::Message::user().with_text("hello")],
+                &[],
+            )
+            .await
+            .map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn oidc_provider_refreshes_the_token_the_gateway_rejects() {
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let issuer = mock_issuer(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "fresh-token",
+            "refresh_token": "fresh-refresh-token",
+            "expires_in": 3600
+        })))
+        .await;
+        let gateway = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(wiremock::matchers::header(
+                "authorization",
+                "Bearer fresh-token",
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(chat_completion_stream())
+                    .insert_header("content-type", "text/event-stream"),
+            )
+            .with_priority(1)
+            .mount(&gateway)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(401)
+                    .set_body_json(serde_json::json!({"error": {"message": "invalid token"}})),
+            )
+            .mount(&gateway)
+            .await;
+        let config = oidc_provider("openai", &format!("{}/v1", gateway.uri()), &issuer.uri());
+        let cache = save_token(&config, "cached-token");
+        let provider = crate::providers::openai_def::from_custom_config(config, None).unwrap();
+
+        complete(&provider).await.unwrap();
+
+        let requests = gateway.received_requests().await.unwrap();
+        let headers: Vec<String> = authorization_headers(&requests)
+            .into_iter()
+            .map(|(authorization, _)| authorization)
+            .collect();
+        assert_eq!(headers, ["Bearer cached-token", "Bearer fresh-token"]);
+        assert_eq!(token_requests(&issuer).await, 1);
+        assert_eq!(cache.read_token().unwrap().access_token, "fresh-token");
+    }
+
+    #[tokio::test]
+    async fn oidc_provider_without_sign_in_is_not_configured() {
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let gateway = MockServer::start().await;
+        let config = oidc_provider(
+            "openai",
+            &format!("{}/v1", gateway.uri()),
+            "https://idp.example",
+        );
+        let provider = crate::providers::openai_def::from_custom_config(config, None).unwrap();
+
+        let error = complete(&provider).await.unwrap_err();
+
+        assert_eq!(error, ProviderError::NotConfigured);
+        assert!(gateway.received_requests().await.unwrap().is_empty());
     }
 }

@@ -464,26 +464,30 @@ async fn handle_oauth_configuration(provider_name: &str, key_name: &str) -> anyh
         key_name
     ));
 
-    // Create a temporary provider instance to handle OAuth
-    match create(provider_name, Vec::new()).await {
-        Ok(provider) => match provider.configure_oauth().await {
-            Ok(_) => {
-                let _ = cliclack::log::success("OAuth authentication completed successfully!");
-                Ok(())
-            }
+    let result = match get_from_registry(provider_name).await?.sign_in() {
+        Some(sign_in) => sign_in.await,
+        // Create a temporary provider instance to handle OAuth
+        None => match create(provider_name, Vec::new()).await {
+            Ok(provider) => provider.configure_oauth().await.map_err(Into::into),
             Err(e) => {
-                let _ = cliclack::log::error(format!("Failed to authenticate: {}", e));
-                Err(anyhow::anyhow!(
-                    "OAuth authentication failed for {}: {}",
-                    key_name,
+                let _ = cliclack::log::error(format!("Failed to create provider for OAuth: {}", e));
+                return Err(anyhow::anyhow!(
+                    "Failed to create provider for OAuth: {}",
                     e
-                ))
+                ));
             }
         },
+    };
+    match result {
+        Ok(()) => {
+            let _ = cliclack::log::success("OAuth authentication completed successfully!");
+            Ok(())
+        }
         Err(e) => {
-            let _ = cliclack::log::error(format!("Failed to create provider for OAuth: {}", e));
+            let _ = cliclack::log::error(format!("Failed to authenticate: {}", e));
             Err(anyhow::anyhow!(
-                "Failed to create provider for OAuth: {}",
+                "OAuth authentication failed for {}: {}",
+                key_name,
                 e
             ))
         }
@@ -2368,6 +2372,7 @@ fn add_provider() -> anyhow::Result<()> {
         toolshim: false,
         preserves_thinking: None,
         auth,
+        oauth: None,
     })?;
 
     if !provider_config.models.is_empty() {

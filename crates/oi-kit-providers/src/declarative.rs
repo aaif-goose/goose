@@ -262,6 +262,9 @@ pub struct DeclarativeProviderConfig {
     /// instead of reading a static secret. Mutually exclusive with `api_key_env`.
     #[serde(default)]
     pub auth: Option<AuthConfig>,
+    /// Alternative to `api_key_env` and `auth`: sign in with an OpenID Connect issuer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<OAuthConfig>,
     /// When false, skip provider discovery and use the explicitly declared models
     /// or the models.dev catalog. Otherwise, discover models from the provider.
     #[serde(default)]
@@ -320,12 +323,18 @@ impl DeclarativeProviderConfig {
         &self.models
     }
 
-    /// Errors if both `api_key_env` and `auth.command` are set; they're
-    /// alternative ways to authenticate and mutually exclusive.
+    /// Errors if more than one of `api_key_env`, `auth.command` and `oauth` is set;
+    /// they're alternative ways to authenticate and mutually exclusive.
     pub fn validate_auth(&self) -> anyhow::Result<()> {
         if self.auth.is_some() && !self.api_key_env.is_empty() {
             anyhow::bail!(
                 "Provider '{}' sets both `api_key_env` and `auth.command`; these are mutually exclusive.",
+                self.name
+            );
+        }
+        if self.oauth.is_some() && (self.auth.is_some() || !self.api_key_env.is_empty()) {
+            anyhow::bail!(
+                "Provider '{}' sets `oauth` together with `api_key_env` or `auth.command`; these are mutually exclusive.",
                 self.name
             );
         }
@@ -518,6 +527,7 @@ pub fn catalog_provider_config(provider_id: &str) -> Option<DeclarativeProviderC
         base_path: None,
         env_vars: None,
         auth: None,
+        oauth: None,
         dynamic_models: Some(false),
         skip_canonical_filtering: false,
         model_doc_link: Some(template.doc_url).filter(|url| !url.is_empty()),
@@ -906,5 +916,53 @@ mod tests {
         assert!(err
             .to_string()
             .contains("Required environment variable TEST_PROVIDER_REQUIRED_HOST is not set"));
+    }
+
+    fn oauth_provider_json(extra: serde_json::Value) -> String {
+        let mut provider = json!({
+            "name": "custom_oidc",
+            "engine": "openai",
+            "display_name": "OIDC Provider",
+            "base_url": "https://gateway.example.com/v1",
+            "oauth": {
+                "issuer": "https://idp.example.com/realms/goose",
+                "client_id": "goose",
+                "scopes": ["openid", "offline_access"],
+                "redirect_port": 8765
+            }
+        });
+        provider
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        provider.to_string()
+    }
+
+    #[test]
+    fn oauth_is_read_from_the_provider_json() {
+        let config = deserialize_provider_config(&oauth_provider_json(json!({}))).unwrap();
+
+        assert_eq!(
+            config.oauth,
+            Some(OAuthConfig {
+                issuer: "https://idp.example.com/realms/goose".to_string(),
+                client_id: "goose".to_string(),
+                scopes: vec!["openid".to_string(), "offline_access".to_string()],
+                redirect_port: Some(8765),
+            })
+        );
+        config.validate_auth().unwrap();
+    }
+
+    #[test]
+    fn oauth_cannot_be_combined_with_another_credential() {
+        for extra in [
+            json!({"api_key_env": "OIDC_PROVIDER_API_KEY"}),
+            json!({"auth": {"command": "print-token"}}),
+        ] {
+            let config = deserialize_provider_config(&oauth_provider_json(extra.clone())).unwrap();
+            let error = config.validate_auth().unwrap_err().to_string();
+            assert!(error.contains("mutually exclusive"), "{extra}: {error}");
+        }
     }
 }

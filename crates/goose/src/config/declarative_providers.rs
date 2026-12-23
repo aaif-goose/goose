@@ -156,6 +156,8 @@ pub struct CreateCustomProviderParams {
     pub preserves_thinking: Option<bool>,
     /// Alternative to `api_key`; mutually exclusive with it.
     pub auth: Option<AuthConfig>,
+    /// Alternative to `api_key` and `auth`; mutually exclusive with both.
+    pub oauth: Option<OAuthConfig>,
 }
 
 #[derive(Debug, Clone)]
@@ -175,6 +177,8 @@ pub struct UpdateCustomProviderParams {
     pub preserves_thinking: Option<bool>,
     /// Alternative to `api_key`; mutually exclusive with it.
     pub auth: Option<AuthConfig>,
+    /// Alternative to `api_key` and `auth`; mutually exclusive with both.
+    pub oauth: Option<OAuthConfig>,
 }
 
 pub fn create_custom_provider(
@@ -191,8 +195,9 @@ pub fn create_custom_provider(
     {
         anyhow::bail!("cannot set both apiKey and auth.command");
     }
+    validate_oauth_params(&params.oauth, &params.auth, params.api_key.as_deref())?;
 
-    let api_key_env = if params.auth.is_some() {
+    let api_key_env = if params.auth.is_some() || params.oauth.is_some() {
         String::new()
     } else if params.requires_auth {
         let api_key = params
@@ -232,6 +237,7 @@ pub fn create_custom_provider(
         base_path: params.base_path,
         env_vars: None,
         auth: params.auth,
+        oauth: params.oauth,
         dynamic_models: None,
         skip_canonical_filtering: false,
         model_doc_link: None,
@@ -263,9 +269,10 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()> 
     {
         anyhow::bail!("cannot set both apiKey and auth.command");
     }
+    validate_oauth_params(&params.oauth, &params.auth, params.api_key.as_deref())?;
 
     let config = Config::global();
-    let api_key_env = if params.auth.is_some() {
+    let api_key_env = if params.auth.is_some() || params.oauth.is_some() {
         if existing_config.api_key_env == generate_api_key_name(&params.id) {
             config.delete_secret(&existing_config.api_key_env)?;
         }
@@ -357,6 +364,7 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()> 
             base_path: params.base_path,
             env_vars: existing_config.env_vars,
             auth: params.auth,
+            oauth: params.oauth.clone(),
             dynamic_models: existing_config.dynamic_models,
             skip_canonical_filtering: existing_config.skip_canonical_filtering,
             model_doc_link: existing_config.model_doc_link,
@@ -371,13 +379,35 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()> 
         };
 
         persist_custom_provider(&updated_config)?;
+        if existing_config.oauth != params.oauth {
+            sign_out_oauth(&params.id, existing_config.oauth.as_ref())?;
+        }
     }
     Ok(())
+}
+
+fn validate_oauth_params(
+    oauth: &Option<OAuthConfig>,
+    auth: &Option<AuthConfig>,
+    api_key: Option<&str>,
+) -> Result<()> {
+    if oauth.is_some() && (auth.is_some() || api_key.is_some_and(|key| !key.trim().is_empty())) {
+        anyhow::bail!("cannot set oauth together with apiKey or auth.command");
+    }
+    Ok(())
+}
+
+fn sign_out_oauth(id: &str, oauth: Option<&OAuthConfig>) -> Result<()> {
+    match oauth {
+        Some(oauth) => crate::providers::oauth::OidcSignIn::new(id, oauth).sign_out(),
+        None => Ok(()),
+    }
 }
 
 pub fn remove_custom_provider(id: &str) -> Result<()> {
     let config = Config::global();
     let loaded_provider = load_provider(id)?;
+    sign_out_oauth(id, loaded_provider.config.oauth.as_ref())?;
     let api_key_env = loaded_provider.config.api_key_env;
     if api_key_env == generate_api_key_name(id) {
         let _ = config.delete_secret(&api_key_env);
@@ -696,6 +726,7 @@ mod tests {
             base_path: None,
             env_vars: None,
             auth: None,
+            oauth: None,
             dynamic_models: Some(false),
             skip_canonical_filtering: false,
             model_doc_link: None,
@@ -1176,6 +1207,7 @@ mod tests {
             toolshim: false,
             preserves_thinking: None,
             auth: None,
+            oauth: None,
         })
         .unwrap();
 
@@ -1202,6 +1234,7 @@ mod tests {
                 toolshim: false,
                 preserves_thinking: None,
                 auth: None,
+                oauth: None,
             })
             .unwrap();
 
@@ -1326,6 +1359,7 @@ mod tests {
             toolshim: false,
             preserves_thinking: None,
             auth: None,
+            oauth: None,
         })
         .unwrap();
 
@@ -1436,5 +1470,110 @@ mod tests {
 
         let result = expand_env_vars("${TEST_EXPAND_OVERRIDE}/path", &env_vars).unwrap();
         assert_eq!(result, "https://from-env.com/path");
+    }
+
+    fn oauth_config(client_id: &str) -> OAuthConfig {
+        OAuthConfig {
+            issuer: "https://idp.example/realms/goose".to_string(),
+            client_id: client_id.to_string(),
+            scopes: vec!["openid".to_string()],
+            redirect_port: None,
+        }
+    }
+
+    fn oauth_provider_params(
+        oauth: Option<OAuthConfig>,
+        api_key: Option<&str>,
+        auth: Option<AuthConfig>,
+    ) -> CreateCustomProviderParams {
+        CreateCustomProviderParams {
+            engine: "openai".to_string(),
+            display_name: "Gateway".to_string(),
+            api_url: "https://gateway.example/v1".to_string(),
+            api_key: api_key.map(str::to_string),
+            models: vec![ModelInfo::new("test-model")],
+            supports_streaming: Some(true),
+            headers: None,
+            requires_auth: true,
+            catalog_provider_id: None,
+            base_path: None,
+            toolshim: false,
+            preserves_thinking: None,
+            auth,
+            oauth,
+        }
+    }
+
+    fn update_oauth(id: &str, oauth: OAuthConfig) {
+        let params = oauth_provider_params(Some(oauth), None, None);
+        update_custom_provider(UpdateCustomProviderParams {
+            id: id.to_string(),
+            engine: params.engine,
+            display_name: params.display_name,
+            api_url: params.api_url,
+            api_key: params.api_key,
+            models: params.models,
+            supports_streaming: params.supports_streaming,
+            headers: params.headers,
+            requires_auth: params.requires_auth,
+            catalog_provider_id: params.catalog_provider_id,
+            base_path: params.base_path,
+            toolshim: params.toolshim,
+            preserves_thinking: params.preserves_thinking,
+            auth: params.auth,
+            oauth: params.oauth,
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn oauth_provider_tokens_are_removed_with_its_sign_in_settings() {
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let created = create_custom_provider(oauth_provider_params(
+            Some(oauth_config("goose")),
+            None,
+            None,
+        ))
+        .unwrap();
+        assert!(created.api_key_env.is_empty());
+        assert_eq!(created.oauth, Some(oauth_config("goose")));
+        let tokens = Paths::in_config_dir("oauth").join(&created.name);
+        let sign_in = || {
+            std::fs::create_dir_all(&tokens).unwrap();
+            std::fs::write(tokens.join("token.json"), "{}").unwrap();
+        };
+
+        sign_in();
+        update_oauth(&created.name, oauth_config("goose"));
+        assert!(tokens.exists(), "unchanged settings keep the sign-in");
+
+        update_oauth(&created.name, oauth_config("another-client"));
+        assert!(!tokens.exists(), "another client needs a new sign-in");
+
+        sign_in();
+        remove_custom_provider(&created.name).unwrap();
+        assert!(!tokens.exists(), "removing the provider removes its tokens");
+    }
+
+    #[test]
+    fn oauth_cannot_be_combined_with_an_api_key_or_auth_command() {
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let command = AuthConfig {
+            command: "print-token".to_string(),
+            args: vec![],
+            refresh_interval: 3600,
+            timeout_seconds: None,
+            cwd: None,
+            header_name: None,
+            header_value_prefix: None,
+        };
+
+        for params in [
+            oauth_provider_params(Some(oauth_config("goose")), Some("secret"), None),
+            oauth_provider_params(Some(oauth_config("goose")), None, Some(command)),
+        ] {
+            let error = create_custom_provider(params).unwrap_err().to_string();
+            assert!(error.contains("cannot set oauth together"), "{error}");
+        }
     }
 }

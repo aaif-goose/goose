@@ -1044,6 +1044,18 @@ pub fn declarative_inventory_identity(
             );
         }
     }
+    if let Some(oauth) = &config.oauth {
+        identity
+            .public_inputs
+            .insert("oauth_issuer".to_string(), oauth.issuer.clone());
+        identity
+            .public_inputs
+            .insert("oauth_client_id".to_string(), oauth.client_id.clone());
+        identity.public_inputs.insert(
+            "oauth_scopes".to_string(),
+            serde_json::to_string(&oauth.scopes)?,
+        );
+    }
 
     Ok(identity)
 }

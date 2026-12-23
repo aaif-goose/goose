@@ -2404,6 +2404,7 @@ mod tests {
                 toolshim: true,
                 preserves_thinking: None,
                 auth: None,
+                oauth: None,
             },
         )
         .unwrap();
@@ -2452,6 +2453,7 @@ mod tests {
                 toolshim: false,
                 preserves_thinking: None,
                 auth: None,
+                oauth: None,
             },
         )
         .unwrap();
