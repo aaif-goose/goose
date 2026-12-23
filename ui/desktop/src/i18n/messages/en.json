@@ -801,10 +801,10 @@
     "defaultMessage": "Sign in"
   },
   "customProviderForm.signInFailed": {
-    "defaultMessage": "Sign-in failed: {error}"
+    "defaultMessage": "OAuth login failed: {error}"
   },
   "customProviderForm.signInHint": {
-    "defaultMessage": "A browser window will open for you to sign in with your identity provider."
+    "defaultMessage": "A browser window will open for you to complete the login."
   },
   "customProviderForm.signingIn": {
     "defaultMessage": "Signing in..."

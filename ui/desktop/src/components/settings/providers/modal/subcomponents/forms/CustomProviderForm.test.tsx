@@ -69,7 +69,7 @@ describe('CustomProviderForm', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
 
     expect(onSignIn).toHaveBeenCalledOnce();
-    expect(await screen.findByText('Sign-in failed: issuer unreachable')).toBeInTheDocument();
+    expect(await screen.findByText('OAuth login failed: issuer unreachable')).toBeInTheDocument();
   });
 
   it('asks for an API key when the provider does not sign in', () => {

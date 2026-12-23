@@ -719,6 +719,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Nhà cung cấp này yêu cầu khóa API"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "Đăng nhập"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "Đăng nhập OAuth thất bại: {error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "Một cửa sổ trình duyệt sẽ mở ra để bạn hoàn tất đăng nhập."
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "Đang đăng nhập..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "Không thể lưu nhà cung cấp. Vui lòng kiểm tra cấu hình của bạn và thử lại."
   },

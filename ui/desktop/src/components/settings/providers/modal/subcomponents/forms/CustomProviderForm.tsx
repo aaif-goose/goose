@@ -81,11 +81,11 @@ const i18n = defineMessages({
   },
   signInHint: {
     id: 'customProviderForm.signInHint',
-    defaultMessage: 'A browser window will open for you to sign in with your identity provider.',
+    defaultMessage: 'A browser window will open for you to complete the login.',
   },
   signInFailed: {
     id: 'customProviderForm.signInFailed',
-    defaultMessage: 'Sign-in failed: {error}',
+    defaultMessage: 'OAuth login failed: {error}',
   },
   apiKey: {
     id: 'customProviderForm.apiKey',
