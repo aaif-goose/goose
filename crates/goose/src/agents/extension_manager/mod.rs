@@ -130,6 +130,11 @@ impl ExtensionSpec for ExtensionConfig {
     fn transport(&self) -> Option<&TransportConfig> {
         self.external()
     }
+
+    fn finalize_resolved_transport(&self, mut resolved: TransportConfig) -> TransportConfig {
+        crate::agents::run_headers::apply_run_headers_to_transport(&mut resolved);
+        resolved
+    }
 }
 
 struct GooseExtensionHost;

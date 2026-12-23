@@ -653,12 +653,13 @@ impl<C: ExtensionSpec> ExtensionManager<C> {
 
     async fn resolve_transport(&self, config: &C) -> ExtensionResult<Option<TransportConfig>> {
         match config.transport() {
-            Some(transport) => Ok(Some(
-                transport
+            Some(transport) => {
+                let resolved = transport
                     .clone()
                     .resolve(&host::Secrets(self.host.as_ref()))
-                    .await?,
-            )),
+                    .await?;
+                Ok(Some(config.finalize_resolved_transport(resolved)))
+            }
             None => Ok(None),
         }
     }

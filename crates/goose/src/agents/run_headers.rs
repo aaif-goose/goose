@@ -40,26 +40,49 @@ pub fn has_streamable_http_run_headers_for_name(name: &str) -> bool {
         .any(|held| held.starts_with(&prefix))
 }
 
-pub fn apply_run_headers(config: &mut ExtensionConfig) {
-    let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
-        name,
-        uri,
-        headers,
-        ..
-    }) = config
+fn held_run_headers(name: &str, uri: &str) -> Option<HashMap<String, String>> {
+    let held = RUN_HEADERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(headers) = held.get(&hold_key(name, uri)) {
+        return Some(headers.clone());
+    }
+    // After env-placeholder resolution the URI may no longer match the hold key.
+    let prefix = format!("{}|", super::extension::name_to_key(name));
+    let mut matched = None;
+    for (key, headers) in held.iter() {
+        if key.starts_with(&prefix) {
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some(headers.clone());
+        }
+    }
+    matched
+}
+
+fn merge_held_headers(headers: &mut HashMap<String, String>, held: HashMap<String, String>) {
+    for (key, value) in held {
+        headers.retain(|existing, _| !existing.eq_ignore_ascii_case(&key));
+        headers.insert(key, value);
+    }
+}
+
+pub fn apply_run_headers_to_transport(config: &mut oi_kit_agent::extension::ExtensionConfig) {
+    let oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+        name, uri, headers, ..
+    } = config
     else {
         return;
     };
-    let held = RUN_HEADERS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(&hold_key(name, uri))
-        .cloned();
-    if let Some(held) = held {
-        for (key, value) in held {
-            headers.retain(|existing, _| !existing.eq_ignore_ascii_case(&key));
-            headers.insert(key, value);
-        }
+    if let Some(held) = held_run_headers(name, uri) {
+        merge_held_headers(headers, held);
+    }
+}
+
+pub fn apply_run_headers(config: &mut ExtensionConfig) {
+    if let ExtensionConfig::External(transport) = config {
+        apply_run_headers_to_transport(transport);
     }
 }
 
@@ -184,5 +207,137 @@ mod tests {
         ));
         assert!(has_streamable_http_run_headers_for_name("workspace_server"));
         assert!(!has_streamable_http_run_headers_for_name("other_server"));
+    }
+
+    fn http_config_with_envs(
+        name: &str,
+        uri: &str,
+        envs: HashMap<String, String>,
+        headers: HashMap<String, String>,
+    ) -> ExtensionConfig {
+        ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+            name: name.into(),
+            description: String::new(),
+            uri: uri.into(),
+            envs: Envs::new(envs),
+            env_keys: vec![],
+            headers,
+            timeout: Some(30),
+            socket: None,
+            client_id: None,
+            client_secret_key: None,
+            scopes: vec![],
+            bundled: None,
+            available_tools: vec![],
+        })
+    }
+
+    #[tokio::test]
+    async fn file_backed_headers_stay_literal_while_other_placeholders_resolve() {
+        let unresolved_uri = "https://mcp.example/mcp?tenant=$TENANT";
+        hold_streamable_http_run_headers(
+            "tenant_server",
+            unresolved_uri,
+            HashMap::from([
+                ("X-Api-Key".into(), "key-$TENANT".into()),
+                ("X-Braced-Key".into(), "key-${TENANT}".into()),
+            ]),
+        );
+
+        let mut config = http_config_with_envs(
+            "tenant_server",
+            unresolved_uri,
+            HashMap::from([("TENANT".into(), "acme".into())]),
+            HashMap::from([
+                ("x-api-key".into(), "profile-$TENANT".into()),
+                ("X-Profile".into(), "profile-$TENANT".into()),
+                ("X-Braced-Profile".into(), "profile-${TENANT}".into()),
+            ]),
+        );
+        apply_run_headers(&mut config);
+
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = crate::config::Config::new_with_file_secrets(
+            dir.path().join("config.yaml"),
+            dir.path().join("secrets.yaml"),
+        )
+        .unwrap();
+        let resolved = config.resolve(&cfg).await.unwrap();
+        let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+            uri,
+            headers,
+            ..
+        }) = resolved
+        else {
+            panic!("expected streamable http");
+        };
+
+        assert_eq!(uri, "https://mcp.example/mcp?tenant=acme");
+        assert_eq!(
+            headers.get("X-Api-Key").map(String::as_str),
+            Some("key-$TENANT")
+        );
+        assert!(!headers.contains_key("x-api-key"));
+        assert_eq!(
+            headers.get("X-Braced-Key").map(String::as_str),
+            Some("key-${TENANT}")
+        );
+        assert_eq!(
+            headers.get("X-Profile").map(String::as_str),
+            Some("profile-acme")
+        );
+        assert_eq!(
+            headers.get("X-Braced-Profile").map(String::as_str),
+            Some("profile-acme")
+        );
+    }
+
+    #[tokio::test]
+    async fn resolved_transport_restores_literal_file_backed_headers() {
+        use crate::agents::extension_runtime::ExtensionSpec;
+
+        let unresolved_uri = "https://mcp.example/mcp?tenant=$TENANT";
+        hold_streamable_http_run_headers(
+            "tenant_transport",
+            unresolved_uri,
+            HashMap::from([("X-Api-Key".into(), "key-$TENANT".into())]),
+        );
+
+        let mut config = http_config_with_envs(
+            "tenant_transport",
+            unresolved_uri,
+            HashMap::from([("TENANT".into(), "acme".into())]),
+            HashMap::from([("X-Profile".into(), "profile-$TENANT".into())]),
+        );
+        apply_run_headers(&mut config);
+
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = crate::config::Config::new_with_file_secrets(
+            dir.path().join("config.yaml"),
+            dir.path().join("secrets.yaml"),
+        )
+        .unwrap();
+        let inner = config
+            .external()
+            .unwrap()
+            .clone()
+            .resolve(&cfg)
+            .await
+            .unwrap();
+        let finalized = config.finalize_resolved_transport(inner);
+        let oi_kit_agent::extension::ExtensionConfig::StreamableHttp { uri, headers, .. } =
+            finalized
+        else {
+            panic!("expected streamable http");
+        };
+        assert_eq!(uri, "https://mcp.example/mcp?tenant=acme");
+        assert_eq!(
+            headers.get("X-Api-Key").map(String::as_str),
+            Some("key-$TENANT")
+        );
+        assert_eq!(
+            headers.get("X-Profile").map(String::as_str),
+            Some("profile-acme")
+        );
     }
 }
