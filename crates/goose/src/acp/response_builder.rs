@@ -279,10 +279,17 @@ pub(super) fn build_mode_state(
 /// live provider keeps the model-name based path.
 pub(super) async fn agent_thinking_effort_support(
     services: &StateMachineServices,
-    session_id: &str,
+    session: &Session,
 ) -> ThinkingEffortSupport {
-    match services.provider(session_id).await {
-        Ok(provider) => provider.thinking_effort_support(),
+    let Some(model) = &session.model_config else {
+        return ThinkingEffortSupport::Unspecified;
+    };
+    match services.provider(&session.id).await {
+        Ok(provider) => {
+            provider
+                .thinking_effort_support_for_model(&model.model_name)
+                .await
+        }
         Err(_) => ThinkingEffortSupport::Unspecified,
     }
 }
@@ -1006,6 +1013,8 @@ mod tests {
     }
 
     #[test]
+    // The app and hints tests also change GOOSE_PATH_ROOT under serial_test.
+    #[serial_test::serial]
     fn test_build_config_options_ignores_catalog_reasoning_the_provider_does_not_send() {
         // Catalogued with reasoning only under fireworks-ai, and not inferable
         // from the name.
@@ -1013,6 +1022,8 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
         let temp_root = temp_dir.path().display().to_string();
         let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(temp_root.as_str()))]);
+        let providers_dir = temp_dir.path().join("config").join("custom_providers");
+        std::fs::create_dir_all(&providers_dir).expect("create isolated provider directory");
         let provider = crate::config::declarative_providers::create_custom_provider(
             crate::config::declarative_providers::CreateCustomProviderParams {
                 engine: "openai".to_string(),
@@ -1030,7 +1041,10 @@ mod tests {
                 auth: None,
             },
         )
-        .unwrap();
+        .expect("persist the catalog test provider");
+        assert!(providers_dir
+            .join(format!("{}.json", provider.name))
+            .is_file());
 
         let options = build_config_options(
             &build_mode_state(GooseMode::Auto).unwrap(),

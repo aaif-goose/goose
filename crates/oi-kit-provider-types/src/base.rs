@@ -782,6 +782,11 @@ pub trait Provider: MaybeSend + MaybeSync {
         ThinkingEffortSupport::Unspecified
     }
 
+    /// Resolve the ACP menu for providers whose effort levels depend on live model metadata.
+    async fn thinking_effort_support_for_model(&self, _model: &str) -> ThinkingEffortSupport {
+        self.thinking_effort_support()
+    }
+
     /// Subscribe to provider-managed thinking-effort capability changes.
     /// Providers without an asynchronous capability source return `None`.
     fn subscribe_thinking_effort_support(&self) -> Option<watch::Receiver<ThinkingEffortSupport>> {

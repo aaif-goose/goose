@@ -2506,6 +2506,13 @@ impl AcpConnection {
         let model_state = build_model_state(current_model, &inventory);
         let mode_state = build_mode_state(session.goose_mode)?;
         let provider_options = build_provider_options(Some(provider_name)).await;
+        let effort_support = if pending.is_some() {
+            provider.thinking_effort_support()
+        } else {
+            provider
+                .thinking_effort_support_for_model(current_model)
+                .await
+        };
         let config_options = build_config_options(
             &mode_state,
             &model_state,
@@ -2514,7 +2521,7 @@ impl AcpConnection {
                 .as_deref()
                 .unwrap_or_else(|| session_provider_selection(&session)),
             provider_options,
-            &provider.thinking_effort_support(),
+            &effort_support,
         );
         let notification = SessionNotification::new(
             session_id.clone(),

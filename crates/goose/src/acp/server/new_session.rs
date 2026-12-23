@@ -98,7 +98,7 @@ impl AcpConnection {
             .build_new_session_response(
                 &reloaded_session,
                 &extension_results,
-                &super::agent_thinking_effort_support(&self.services, &reloaded_session.id).await,
+                &super::agent_thinking_effort_support(&self.services, &reloaded_session).await,
             )
             .await?;
         Ok(response)
