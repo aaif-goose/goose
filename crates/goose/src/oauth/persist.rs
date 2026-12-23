@@ -489,6 +489,57 @@ mod tests {
         assert_eq!(refresh_token_of(&stored), Some("refresh-2b"));
     }
 
+    fn bound_store(directory: &TempDir, url: &str) -> GooseCredentialStore {
+        GooseCredentialStore {
+            resource_url: Some(url.to_string()),
+            ..test_store(directory, "ext")
+        }
+    }
+
+    fn stored_resource_url(store: &GooseCredentialStore) -> Option<String> {
+        store.load_persisted().unwrap().unwrap().resource_url
+    }
+
+    #[tokio::test]
+    async fn every_update_of_an_authorized_grant_keeps_its_resource() {
+        const URL: &str = "https://example.com/mcp";
+        let directory = TempDir::new().unwrap();
+        let store = bound_store(&directory, URL);
+
+        store
+            .save_authorized_grant(grant("access-1", "refresh-1"), None)
+            .await
+            .unwrap();
+        assert_eq!(stored_resource_url(&store).as_deref(), Some(URL));
+
+        store.save(grant("access-2", "refresh-2")).await.unwrap();
+        assert_eq!(stored_resource_url(&store).as_deref(), Some(URL));
+
+        store
+            .record_missing_requested_scopes(vec!["scope.read".to_string()])
+            .unwrap();
+        assert_eq!(stored_resource_url(&store).as_deref(), Some(URL));
+
+        let mut current = grant("access-2", "refresh-2").token_response.unwrap();
+        current.set_refresh_token(Some(RefreshToken::new("refresh-2b".to_string())));
+        store.replace_token_response(current).unwrap();
+        assert_eq!(stored_resource_url(&store).as_deref(), Some(URL));
+    }
+
+    #[tokio::test]
+    async fn refreshing_for_another_resource_drops_the_binding() {
+        let directory = TempDir::new().unwrap();
+        bound_store(&directory, "https://example.com/mcp")
+            .save_authorized_grant(grant("access-1", "refresh-1"), None)
+            .await
+            .unwrap();
+
+        let moved = bound_store(&directory, "https://other.example/mcp");
+        moved.save(grant("access-2", "refresh-2")).await.unwrap();
+
+        assert_eq!(stored_resource_url(&moved), None);
+    }
+
     #[tokio::test]
     async fn lock_sees_credentials_another_process_saved() {
         let directory = TempDir::new().unwrap();
