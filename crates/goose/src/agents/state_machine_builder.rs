@@ -210,7 +210,7 @@ pub(crate) fn build_state_machine(
                     .unwrap_or(NonZeroUsize::new(5).unwrap()),
             ),
         ),
-        Arc::new(SteerOperation::new(steer_queue)),
+        Arc::new(SteerOperation::new(Arc::clone(&steer_queue))),
         Arc::new(ToolPairCompactionOperation::new(
             provider.clone(),
             model_config.clone(),
@@ -237,7 +237,8 @@ pub(crate) fn build_state_machine(
     let inference_provider = Arc::new(GooseInferenceProvider::new(provider));
     let inference = Arc::new(
         InferenceRunner::new(inference_provider, model_config)
-            .with_request_preparer(Arc::new(request_preparer)),
+            .with_request_preparer(Arc::new(request_preparer))
+            .with_steer_queue(steer_queue),
     );
     let mut steps = Vec::new();
     if crate::agents::execute_commands::slash_commands_enabled() {

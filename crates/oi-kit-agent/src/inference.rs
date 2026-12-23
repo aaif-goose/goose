@@ -25,6 +25,7 @@ use crate::operation::{
     Inference, InferenceInput, Operation, OperationResult, CLIENT_LOG,
 };
 use crate::repetition::{RepetitionGuard, REPETITION_STOP_MESSAGE};
+use crate::steer::{drain_steers, SteerQueue};
 use crate::tool_call_state::add_error_response;
 use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
 
@@ -275,6 +276,7 @@ pub struct InferenceRunner<'a, S, E> {
     provider: Arc<dyn Provider>,
     model_config: ModelConfig,
     request_preparer: Arc<dyn InferenceRequestPreparer<S> + 'a>,
+    steer_queue: Option<SteerQueue>,
     output: Mutex<InferenceOutput>,
     effect: std::marker::PhantomData<fn() -> E>,
 }
@@ -391,6 +393,7 @@ impl<'a, S: MaybeSync, E: InferenceEffect> InferenceRunner<'a, S, E> {
             provider,
             model_config,
             request_preparer: Arc::new(IdentityInferenceRequestPreparer),
+            steer_queue: None,
             output: Mutex::new(InferenceOutput::default()),
             effect: std::marker::PhantomData,
         }
@@ -401,6 +404,14 @@ impl<'a, S: MaybeSync, E: InferenceEffect> InferenceRunner<'a, S, E> {
         request_preparer: Arc<dyn InferenceRequestPreparer<S> + 'a>,
     ) -> Self {
         self.request_preparer = request_preparer;
+        self
+    }
+
+    /// The queue shared with [`SteerOperation`](crate::steer::SteerOperation). A response
+    /// stopped for repeating itself ends the turn before that operation runs again, so the
+    /// messages still queued are saved with it.
+    pub fn with_steer_queue(mut self, steer_queue: SteerQueue) -> Self {
+        self.steer_queue = Some(steer_queue);
         self
     }
 
@@ -461,7 +472,8 @@ impl<'a, S: MaybeSync, E: InferenceEffect> InferenceRunner<'a, S, E> {
 
     /// Ends a response that was stopped for repeating itself. The output already
     /// produced is kept and the turn yields, so no other step resumes inference.
-    fn repetition_outcome(
+    /// Queued steering is saved after the notice for the next turn to pick up.
+    async fn repetition_outcome(
         &self,
         operation_logs: &mut Vec<String>,
         emit: &Emitter,
@@ -472,6 +484,11 @@ impl<'a, S: MaybeSync, E: InferenceEffect> InferenceRunner<'a, S, E> {
         );
         attach_operation_logs(&mut notice, operation_logs);
         self.emit_message(notice, emit);
+        if let Some(queue) = &self.steer_queue {
+            for message in drain_steers(queue).await {
+                self.emit_message(message, emit);
+            }
+        }
         yielded_with(self.take_output())
     }
 }
@@ -665,7 +682,7 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
             if repetition_stopped {
                 // Stop reading; for streaming HTTP providers this also closes the request.
                 drop(stream);
-                return self.repetition_outcome(&mut operation_logs, emit);
+                return self.repetition_outcome(&mut operation_logs, emit).await;
             }
 
             let empty_output = self.output().accumulator.iter().all(is_empty_response);

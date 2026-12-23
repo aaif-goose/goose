@@ -17,6 +17,16 @@ use crate::operation::{
 
 pub type SteerQueue = Arc<Mutex<VecDeque<Message>>>;
 
+/// Takes every queued message, oldest first, marked as steering.
+pub(crate) async fn drain_steers(queue: &SteerQueue) -> Vec<Message> {
+    queue
+        .lock()
+        .await
+        .drain(..)
+        .map(Message::with_steer)
+        .collect()
+}
+
 pub struct SteerOperation {
     queue: SteerQueue,
     drained: std::sync::Mutex<Vec<Message>>,
@@ -74,13 +84,7 @@ where
             return not_applicable();
         }
 
-        let pending: Vec<_> = self
-            .queue
-            .lock()
-            .await
-            .drain(..)
-            .map(Message::with_steer)
-            .collect();
+        let pending = drain_steers(&self.queue).await;
         if pending.is_empty() {
             return not_applicable();
         }
