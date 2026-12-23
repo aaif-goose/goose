@@ -1471,7 +1471,7 @@ pub fn remove_extension_dialog() -> anyhow::Result<()> {
 
     for name in selected {
         remove_extension(&name_to_key(name));
-        PermissionManager::instance().remove_extension(&name_to_key(name));
+        PermissionManager::instance().remove_extension(&name_to_key(name))?;
         cliclack::outro(format!("Removed {} extension", style(name).green()))?;
     }
 
@@ -1935,7 +1935,7 @@ pub async fn configure_tool_permissions_dialog() -> anyhow::Result<()> {
         _ => unreachable!(),
     };
 
-    permission_manager.update_user_permission(&tool.name, new_permission);
+    permission_manager.update_user_permission(&tool.name, new_permission)?;
 
     cliclack::outro(format!(
         "Updated permission level for tool {} to {}.",

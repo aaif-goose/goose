@@ -261,9 +261,12 @@ impl ToolSnapshot {
                     let result = approval.destination.call(arguments, directory.as_deref());
                     if result.is_error != Some(true) {
                         if let Some(allow) = approval.always_allow {
-                            services
+                            if let Err(error) = services
                                 .permission_manager
-                                .commit_user_allow("write", allow);
+                                .commit_user_allow("write", allow)
+                            {
+                                tracing::warn!("Failed to save permission for write: {error:#}");
+                            }
                         }
                     }
                     Ok(result)

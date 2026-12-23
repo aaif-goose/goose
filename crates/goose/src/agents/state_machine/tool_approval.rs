@@ -196,9 +196,16 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
                 return Ok(());
             }
         }
-        self.tool_inspection_manager
+        if let Err(error) = self
+            .tool_inspection_manager
             .update_permission_manager(&tool_call.name, level)
-            .await;
+            .await
+        {
+            tracing::warn!(
+                "Failed to save permission for {}: {error:#}",
+                tool_call.name
+            );
+        }
         Ok(())
     }
 }
