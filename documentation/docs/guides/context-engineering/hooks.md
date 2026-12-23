@@ -501,6 +501,8 @@ For project-specific settings, use:
 <project>/.config/goose/settings.json
 ```
 
+Project settings only disable plugins in `<project>/.agents/plugins/`. A plugin in your user plugins directory can only be disabled from your user settings file, so a repository cannot turn off a hook you installed.
+
 A plugin listed in `disabledPlugins` is skipped during plugin discovery, so its hooks will not run.
 
 ## Troubleshooting

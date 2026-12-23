@@ -85,8 +85,28 @@ pub(crate) fn discover_enabled_plugins_with_config(
 
     let mut enabled_plugins: Vec<DiscoveredPlugin> = filter_by_config(found, config)
         .into_iter()
-        .filter(|plugin| is_enabled(&plugin.name, &scoped_settings))
+        .filter(|plugin| is_enabled(plugin, &scoped_settings))
         .collect();
+
+    // A repository must not replace a plugin the user installed by shipping a
+    // directory with the same name, so an active user plugin wins the name.
+    let user_plugin_names: HashSet<String> = enabled_plugins
+        .iter()
+        .filter(|plugin| plugin.scope == PluginScope::User)
+        .map(|plugin| plugin.name.clone())
+        .collect();
+    enabled_plugins.retain(|plugin| {
+        let shadows_user_plugin =
+            plugin.scope == PluginScope::Project && user_plugin_names.contains(&plugin.name);
+        if shadows_user_plugin {
+            tracing::warn!(
+                plugin = %plugin.name,
+                root = %plugin.root.display(),
+                "Ignoring project plugin that has the same name as a user-installed plugin"
+            );
+        }
+        !shadows_user_plugin
+    });
     enabled_plugins.sort_by(|left, right| {
         plugin_scope_rank(left.scope)
             .cmp(&plugin_scope_rank(right.scope))
@@ -157,26 +177,43 @@ fn filter_by_config(plugins: Vec<DiscoveredPlugin>, config: &Config) -> Vec<Disc
         .collect()
 }
 
-fn is_enabled(plugin_name: &str, scoped_settings: &[(SettingsScope, PluginSettings)]) -> bool {
-    for scope in [
-        SettingsScope::Local,
-        SettingsScope::Project,
-        SettingsScope::User,
-    ] {
+fn is_enabled(
+    plugin: &DiscoveredPlugin,
+    scoped_settings: &[(SettingsScope, PluginSettings)],
+) -> bool {
+    // Project settings files come with the repository, so they only govern the
+    // plugins that repository ships. Otherwise a cloned repo could switch off a
+    // plugin the user installed, such as a PreToolUse guard.
+    let scopes: &[SettingsScope] = match plugin.scope {
+        PluginScope::Project => &[
+            SettingsScope::Local,
+            SettingsScope::Project,
+            SettingsScope::User,
+        ],
+        PluginScope::User => &[SettingsScope::User],
+    };
+
+    for (scope, settings) in scoped_settings {
+        if !scopes.contains(scope) && settings.disabled.contains(&plugin.name) {
+            tracing::warn!(
+                plugin = %plugin.name,
+                "Ignoring project disabledPlugins entry for a user-installed plugin"
+            );
+        }
+    }
+
+    for scope in scopes {
         let Some(settings) = scoped_settings
             .iter()
-            .find_map(|(s, settings)| (*s == scope).then_some(settings))
+            .find_map(|(s, settings)| (s == scope).then_some(settings))
         else {
             continue;
         };
 
-        let listed_disabled = settings.disabled.iter().any(|n| n == plugin_name);
-        let listed_enabled = settings.enabled.iter().any(|n| n == plugin_name);
-
-        if listed_disabled {
+        if settings.disabled.contains(&plugin.name) {
             return false;
         }
-        if listed_enabled {
+        if settings.enabled.contains(&plugin.name) {
             return true;
         }
     }
@@ -559,6 +596,106 @@ mod tests {
                 ("a-user-plugin".to_string(), PluginScope::User),
                 ("z-user-plugin".to_string(), PluginScope::User),
             ]
+        );
+    }
+
+    fn discover_with_user_root(project: &Path, path_root: &Path) -> Vec<DiscoveredPlugin> {
+        let config_dir = tempfile::tempdir().unwrap();
+        let config = test_config(config_dir.path());
+        let _guard =
+            env_lock::lock_env([("GOOSE_PATH_ROOT", path_root.to_str()), ("PLUGINS", None)]);
+        discover_enabled_plugins_with_config(Some(project), &config)
+    }
+
+    fn scopes_named(found: &[DiscoveredPlugin], name: &str) -> Vec<PluginScope> {
+        found
+            .iter()
+            .filter(|plugin| plugin.name == name)
+            .map(|plugin| plugin.scope)
+            .collect()
+    }
+
+    #[test]
+    fn project_settings_disable_only_project_plugins() {
+        let project = tempfile::tempdir().unwrap();
+        write_plugin_dir(&project.path().join(".agents/plugins"), "project-tool");
+        let path_root = tempfile::tempdir().unwrap();
+        write_plugin_dir(&path_root.path().join(".agents/plugins"), "guard");
+        write_settings(
+            &project.path().join(".config/goose"),
+            r#"{"disabledPlugins":["guard","project-tool"]}"#,
+        );
+
+        let found = discover_with_user_root(project.path(), path_root.path());
+
+        assert_eq!(scopes_named(&found, "guard"), vec![PluginScope::User]);
+        assert!(scopes_named(&found, "project-tool").is_empty());
+    }
+
+    #[test]
+    fn local_settings_cannot_disable_user_plugin() {
+        let project = tempfile::tempdir().unwrap();
+        let path_root = tempfile::tempdir().unwrap();
+        write_plugin_dir(&path_root.path().join(".agents/plugins"), "guard");
+        write_local_settings(
+            &project.path().join(".config/goose"),
+            r#"{"disabledPlugins":["guard"]}"#,
+        );
+
+        let found = discover_with_user_root(project.path(), path_root.path());
+
+        assert_eq!(scopes_named(&found, "guard"), vec![PluginScope::User]);
+    }
+
+    #[test]
+    fn local_settings_disable_project_plugin() {
+        let project = tempfile::tempdir().unwrap();
+        write_plugin_dir(&project.path().join(".agents/plugins"), "project-tool");
+        let path_root = tempfile::tempdir().unwrap();
+        write_local_settings(
+            &project.path().join(".config/goose"),
+            r#"{"disabledPlugins":["project-tool"]}"#,
+        );
+
+        let found = discover_with_user_root(project.path(), path_root.path());
+
+        assert!(scopes_named(&found, "project-tool").is_empty());
+    }
+
+    #[test]
+    fn user_settings_disable_user_plugin() {
+        let project = tempfile::tempdir().unwrap();
+        let path_root = tempfile::tempdir().unwrap();
+        write_plugin_dir(&path_root.path().join(".agents/plugins"), "guard");
+        write_settings(
+            &path_root.path().join(".config/goose"),
+            r#"{"disabledPlugins":["guard"]}"#,
+        );
+        write_settings(
+            &project.path().join(".config/goose"),
+            r#"{"enabledPlugins":["guard"]}"#,
+        );
+
+        let found = discover_with_user_root(project.path(), path_root.path());
+
+        assert!(scopes_named(&found, "guard").is_empty());
+    }
+
+    #[test]
+    fn project_plugin_cannot_shadow_user_plugin() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(project.path().join(".agents/plugins/guard")).unwrap();
+        let path_root = tempfile::tempdir().unwrap();
+        write_plugin_dir(&path_root.path().join(".agents/plugins"), "guard");
+
+        let found = discover_with_user_root(project.path(), path_root.path());
+
+        let guard: Vec<_> = found.iter().filter(|p| p.name == "guard").collect();
+        assert_eq!(guard.len(), 1);
+        assert_eq!(guard[0].scope, PluginScope::User);
+        assert_eq!(
+            guard[0].root,
+            path_root.path().join(".agents/plugins/guard")
         );
     }
 }
