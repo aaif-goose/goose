@@ -428,6 +428,12 @@ fn help_text() -> String {
     } else {
         format!("{additional_builtin_help}\n")
     };
+    let custom_commands_help = custom_commands_help();
+    let custom_commands_help = if custom_commands_help.is_empty() {
+        String::new()
+    } else {
+        format!("{custom_commands_help}\n")
+    };
 
     format!(
         "Available commands:
@@ -451,7 +457,7 @@ fn help_text() -> String {
 /clear - Clears the current chat history
 /new - Start a fresh session in this process, keeping the current provider, model and extensions
 /rename <name> - Rename the current session
-
+{custom_commands_help}
 Navigation:
 Enter - Send message
 Ctrl+{newline_key} - Add a newline (configurable via GOOSE_CLI_NEWLINE_KEY)
@@ -471,6 +477,50 @@ fn additional_builtin_help() -> String {
         .map(|command| format!("/{} - {}", command.name, command.description))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Lists the config-defined recipe commands and installed skills that run as
+/// slash commands, matching what tab completion suggests.
+fn custom_commands_help() -> String {
+    if !goose::agents::execute_commands::slash_commands_enabled() {
+        return String::new();
+    }
+
+    let mut lines = Vec::new();
+    for (name, recipe_path) in goose::slash_commands::recipe_slash_command::runnable_recipes() {
+        let description = goose::slash_commands::recipe_slash_command::recipe_entry(&recipe_path)
+            .map(|metadata| metadata.description)
+            .unwrap_or_default();
+        lines.push(format_custom_command(&name, &description));
+    }
+    let working_dir = std::env::current_dir().ok();
+    for (name, skill) in
+        goose::slash_commands::skill_slash_command::runnable_skills(working_dir.as_deref())
+    {
+        lines.push(format_custom_command(&name, &skill.description));
+    }
+
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("Custom commands:\n{}\n", lines.join("\n"))
+}
+
+fn format_custom_command(name: &str, description: &str) -> String {
+    const MAX_DESCRIPTION_LEN: usize = 100;
+    let first_line = description.lines().next().unwrap_or("").trim();
+    let description = if first_line.chars().count() > MAX_DESCRIPTION_LEN {
+        let truncated: String = first_line.chars().take(MAX_DESCRIPTION_LEN - 3).collect();
+        format!("{truncated}...")
+    } else {
+        first_line.to_string()
+    };
+
+    if description.is_empty() {
+        format!("/{}", name)
+    } else {
+        format!("/{} - {}", name, description)
+    }
 }
 
 fn print_help() {
@@ -663,6 +713,29 @@ mod tests {
                 command.name
             );
         }
+    }
+
+    #[test]
+    fn help_lists_custom_recipe_commands() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let recipe_path = tmp.path().join("zzz-help-command.yaml");
+        std::fs::write(
+            &recipe_path,
+            "version: 1.0.0\ntitle: Zzz Help\ndescription: A custom recipe command\nprompt: Do the thing\n",
+        )
+        .unwrap();
+        let mappings = serde_json::to_string(&[serde_json::json!({
+            "command": "zzz-help-command",
+            "recipe_path": recipe_path.to_string_lossy(),
+        })])
+        .unwrap();
+        let _guard = env_lock::lock_env([
+            ("SLASH_COMMANDS", Some(mappings.as_str())),
+            ("GOOSE_SLASH_COMMANDS_ENABLED", Some("true")),
+        ]);
+
+        let help = help_text();
+        assert!(help.contains("/zzz-help-command - A custom recipe command"));
     }
 
     #[test]

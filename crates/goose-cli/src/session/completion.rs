@@ -1,5 +1,8 @@
-use goose::agents::execute_commands::list_commands;
+use goose::agents::execute_commands::{list_commands, slash_commands_enabled};
 use goose::config::{Config, GooseMode};
+use goose::slash_commands::{
+    recipe_slash_command::runnable_recipes, skill_slash_command::runnable_skills,
+};
 use rustyline::completion::{Completer, FilenameCompleter, Pair};
 use rustyline::highlight::{CmdKind, Highlighter};
 use rustyline::hint::Hinter;
@@ -251,6 +254,21 @@ impl GooseCompleter {
                 .iter()
                 .map(|command| format!("/{}", command.name)),
         );
+        // Complete the same commands the runtime dispatches: config-defined
+        // recipe commands and installed skills.
+        if slash_commands_enabled() {
+            let working_dir = std::env::current_dir().ok();
+            commands.extend(
+                runnable_recipes()
+                    .into_iter()
+                    .map(|(name, _)| format!("/{}", name)),
+            );
+            commands.extend(
+                runnable_skills(working_dir.as_deref())
+                    .into_iter()
+                    .map(|(name, _)| format!("/{}", name)),
+            );
+        }
         commands.sort();
         commands.dedup();
 
@@ -582,6 +600,7 @@ mod tests {
     use super::*;
     use crate::session::output;
     use std::sync::{Arc, RwLock};
+    use tempfile::TempDir;
 
     // Helper function to create a test completion cache
     fn create_test_cache() -> Arc<RwLock<CompletionCache>> {
@@ -717,6 +736,52 @@ mod tests {
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].display, "/rename");
         assert_eq!(candidates[0].replacement, "/rename ");
+    }
+
+    #[test]
+    fn test_complete_slash_commands_includes_configured_recipe() {
+        let tmp = TempDir::new().unwrap();
+        let recipe_path = tmp.path().join("zzz-custom-command.yaml");
+        std::fs::write(
+            &recipe_path,
+            "version: 1.0.0\ntitle: Zzz Custom\ndescription: A custom recipe command\nprompt: Do the thing\n",
+        )
+        .unwrap();
+        let mappings = serde_json::to_string(&[serde_json::json!({
+            "command": "zzz-custom-command",
+            "recipe_path": recipe_path.to_string_lossy(),
+        })])
+        .unwrap();
+        let _guard = env_lock::lock_env([
+            ("SLASH_COMMANDS", Some(mappings.as_str())),
+            ("GOOSE_SLASH_COMMANDS_ENABLED", Some("true")),
+        ]);
+
+        let completer = GooseCompleter::new(create_test_cache());
+
+        let (pos, candidates) = completer.complete_slash_commands("/zzz-custom").unwrap();
+        assert_eq!(pos, 0);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].display, "/zzz-custom-command");
+        assert_eq!(candidates[0].replacement, "/zzz-custom-command ");
+    }
+
+    #[test]
+    fn test_complete_slash_commands_omits_missing_recipe_file() {
+        let mappings = serde_json::to_string(&[serde_json::json!({
+            "command": "zzz-missing-command",
+            "recipe_path": "/nonexistent/zzz-missing-command.yaml",
+        })])
+        .unwrap();
+        let _guard = env_lock::lock_env([
+            ("SLASH_COMMANDS", Some(mappings.as_str())),
+            ("GOOSE_SLASH_COMMANDS_ENABLED", Some("true")),
+        ]);
+
+        let completer = GooseCompleter::new(create_test_cache());
+
+        let (_pos, candidates) = completer.complete_slash_commands("/zzz-missing").unwrap();
+        assert!(candidates.is_empty());
     }
 
     #[test]
