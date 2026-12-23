@@ -272,6 +272,7 @@ impl oi_kit_providers::base::ProviderDescriptor for LiteLLMProvider {
 
 impl ProviderDef for LiteLLMProvider {
     type Provider = Self;
+    const SKIP_CANONICAL_FILTERING: bool = true;
 
     fn from_env(
         _extensions: Vec<crate::config::ExtensionConfig>,

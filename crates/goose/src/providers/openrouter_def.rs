@@ -36,6 +36,7 @@ impl ProviderDescriptor for OpenRouterProviderDef {
 
 impl ProviderDef for OpenRouterProviderDef {
     type Provider = OpenRouterProvider;
+    const SKIP_CANONICAL_FILTERING: bool = true;
 
     fn from_env(
         _extensions: Vec<ExtensionConfig>,

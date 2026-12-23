@@ -1092,9 +1092,12 @@ impl AcpConnection {
                 }
             };
             inventory_service
-                .refresh_with(&provider_name, "session init", |toolshim| {
-                    backend.recommended_models(toolshim)
-                })
+                .refresh_with(
+                    &provider_name,
+                    "session init",
+                    backend.skip_canonical_filtering(),
+                    |toolshim| backend.recommended_models(toolshim),
+                )
                 .await;
         });
     }
