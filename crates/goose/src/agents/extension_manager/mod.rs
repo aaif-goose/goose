@@ -276,7 +276,6 @@ impl ExtensionManager {
         self.runtime.client(session_id)
     }
 
-    #[cfg(test)]
     pub async fn resolve(&self, set: &ExtensionSet) -> McpLease {
         self.runtime.resolve(set).await
     }

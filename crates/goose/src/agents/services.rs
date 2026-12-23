@@ -382,7 +382,6 @@ impl StateMachineServices {
         }
     }
 
-    #[cfg(test)]
     pub async fn resolve_tools(&self, set: &ExtensionSet) -> ToolSnapshot {
         let mcp = self.extension_manager.resolve(&Self::mcp_set(set)).await;
         self.tool_snapshot(set, mcp)
