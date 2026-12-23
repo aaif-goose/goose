@@ -217,6 +217,22 @@ fn default_refresh_interval() -> u64 {
     3600
 }
 
+/// Sign-in with an OpenID Connect issuer, an alternative to `api_key_env` and `auth`.
+/// The provider sends the access token as `Authorization: Bearer <token>`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OAuthConfig {
+    /// Endpoints come from the issuer's `/.well-known/openid-configuration`.
+    pub issuer: String,
+    /// A public client registered with the issuer; no client secret is used.
+    pub client_id: String,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    /// Port of the loopback redirect URI registered for the client
+    /// (`http://localhost:<port>`). Without it, sign-in uses any free port.
+    #[serde(default)]
+    pub redirect_port: Option<u16>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeclarativeProviderConfig {
     pub name: String,

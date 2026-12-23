@@ -5,6 +5,8 @@ use anyhow::Result;
 use axum::{extract::Query, response::Html, routing::get, Router};
 use base64::Engine;
 use chrono::{DateTime, Utc};
+use oi_kit_providers::declarative::OAuthConfig;
+use oi_kit_providers::errors::ProviderError;
 use once_cell::sync::Lazy;
 use reqwest::{redirect::Policy, Client};
 use serde::{Deserialize, Serialize};
@@ -189,6 +191,19 @@ impl TokenCache {
         write_private_file(&self.cache_path, &contents)?;
         Ok(())
     }
+
+    fn read_token(&self) -> Option<TokenData> {
+        let contents = fs::read_to_string(&self.cache_path).ok()?;
+        serde_json::from_str(&contents).ok()
+    }
+
+    fn clear(&self) {
+        if let Err(error) = fs::remove_file(&self.cache_path) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!("Failed to remove OAuth token cache: {}", error);
+            }
+        }
+    }
 }
 
 async fn get_workspace_endpoints(host: &str) -> Result<OidcEndpoints> {
@@ -196,8 +211,14 @@ async fn get_workspace_endpoints(host: &str) -> Result<OidcEndpoints> {
     let oidc_url = base_url
         .join("oidc/.well-known/oauth-authorization-server")
         .map_err(|error| anyhow::anyhow!("Invalid OIDC URL: {error}"))?;
+    discover_endpoints(&oidc_url, None).await
+}
 
-    let client = secure_client_for_endpoint(&oidc_url)?;
+async fn discover_endpoints(
+    oidc_url: &Url,
+    expected_issuer: Option<&str>,
+) -> Result<OidcEndpoints> {
+    let client = secure_client_for_endpoint(oidc_url)?;
     let resp = client.get(oidc_url.clone()).send().await?;
 
     if !resp.status().is_success() {
@@ -208,6 +229,20 @@ async fn get_workspace_endpoints(host: &str) -> Result<OidcEndpoints> {
     }
 
     let oidc_config: Value = resp.json().await?;
+
+    if let Some(expected_issuer) = expected_issuer {
+        let issuer = oidc_config.get("issuer").and_then(|v| v.as_str());
+        if issuer.map(|issuer| issuer.trim_end_matches('/'))
+            != Some(expected_issuer.trim_end_matches('/'))
+        {
+            anyhow::bail!(
+                "OIDC configuration at {} names issuer {:?}, expected {}",
+                oidc_url,
+                issuer,
+                expected_issuer
+            );
+        }
+    }
 
     let authorization_endpoint = oidc_config
         .get("authorization_endpoint")
@@ -228,6 +263,10 @@ async fn get_workspace_endpoints(host: &str) -> Result<OidcEndpoints> {
     })
 }
 
+const DATABRICKS_CALLBACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+// An explicit sign-in can include a password manager or MFA prompt, so it waits as long as MCP OAuth does.
+const OIDC_CALLBACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
 struct OAuthFlow {
     endpoints: OidcEndpoints,
     client_id: String,
@@ -235,6 +274,7 @@ struct OAuthFlow {
     scopes: Vec<String>,
     state: String,
     verifier: String,
+    callback_timeout: std::time::Duration,
 }
 
 impl OAuthFlow {
@@ -251,6 +291,7 @@ impl OAuthFlow {
             scopes,
             state: nanoid::nanoid!(16),
             verifier: nanoid::nanoid!(64),
+            callback_timeout: DATABRICKS_CALLBACK_TIMEOUT,
         }
     }
 
@@ -367,6 +408,14 @@ impl OAuthFlow {
     }
 
     async fn refresh_token(&self, refresh_token: &str) -> Result<TokenData> {
+        self.refresh(refresh_token)
+            .await
+            .map_err(|error| anyhow::anyhow!("Failed to refresh token: {}", error))
+    }
+
+    /// Refreshes the token, telling a rejected refresh token (`Authentication`) apart from
+    /// failures that are worth retrying.
+    async fn refresh(&self, refresh_token: &str) -> Result<TokenData, ProviderError> {
         let params = [
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh_token),
@@ -375,21 +424,28 @@ impl OAuthFlow {
 
         tracing::debug!("Refreshing token using refresh_token");
 
-        let (token_endpoint, client) = secure_endpoint(&self.endpoints.token_endpoint)?;
+        let (token_endpoint, client) = secure_endpoint(&self.endpoints.token_endpoint)
+            .map_err(|error| ProviderError::RequestFailed(error.to_string()))?;
         let resp = client
             .post(token_endpoint)
             .header("Content-Type", "application/x-www-form-urlencoded")
             .form(&params)
             .send()
-            .await?;
+            .await
+            .map_err(ProviderError::from)?;
 
         if !resp.status().is_success() {
-            let err_text = resp.text().await?;
-            return Err(anyhow::anyhow!("Failed to refresh token: {}", err_text));
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(token_refresh_error(status, body));
         }
 
-        let token_response: Value = resp.json().await?;
+        let token_response: Value = resp
+            .json()
+            .await
+            .map_err(|error| ProviderError::RequestFailed(error.to_string()))?;
         self.extract_token_data(&token_response, Some(refresh_token))
+            .map_err(|error| ProviderError::RequestFailed(error.to_string()))
     }
 
     async fn execute(&self) -> Result<TokenData> {
@@ -463,12 +519,9 @@ impl OAuthFlow {
         }
 
         // Wait for the authorization code with a timeout
-        let code = tokio::time::timeout(
-            std::time::Duration::from_secs(60), // 1 minute timeout
-            rx,
-        )
-        .await
-        .map_err(|_| anyhow::anyhow!("Authentication timed out"))??;
+        let code = tokio::time::timeout(self.callback_timeout, rx)
+            .await
+            .map_err(|_| anyhow::anyhow!("Authentication timed out"))??;
 
         // Stop the server
         server_handle.abort();
@@ -622,6 +675,165 @@ async fn get_oauth_token_with_cache(
     // Cache and return
     token_cache.save_token(&token)?;
     Ok(token.access_token)
+}
+
+fn token_refresh_error(status: reqwest::StatusCode, body: String) -> ProviderError {
+    let details = format!("OAuth token refresh failed ({status}): {body}");
+    let oauth_error = serde_json::from_str::<Value>(&body)
+        .ok()
+        .and_then(|value| value.get("error")?.as_str().map(str::to_owned));
+
+    if oauth_error.as_deref() == Some("invalid_grant") {
+        return ProviderError::Authentication(details);
+    }
+
+    match status {
+        reqwest::StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimitExceeded {
+            details,
+            retry_delay: None,
+        },
+        _ if status.is_server_error() => ProviderError::ServerError(details),
+        _ => ProviderError::RequestFailed(details),
+    }
+}
+
+/// Signs a declarative provider in with an OpenID Connect issuer and keeps its tokens.
+///
+/// Getting a token never opens a browser: without a usable token the provider is not
+/// configured, and the user signs in again from `goose configure` or the desktop app.
+#[derive(Debug, Clone)]
+pub(crate) struct OidcSignIn {
+    config: OAuthConfig,
+    cache_dir: PathBuf,
+}
+
+impl OidcSignIn {
+    pub(crate) fn new(provider_name: &str, config: &OAuthConfig) -> Self {
+        Self::with_cache_dir(
+            Paths::in_config_dir(&format!("oauth/{provider_name}")),
+            config,
+        )
+    }
+
+    fn with_cache_dir(cache_dir: PathBuf, config: &OAuthConfig) -> Self {
+        Self {
+            config: config.clone(),
+            cache_dir,
+        }
+    }
+
+    /// Keyed by the settings, so changing the issuer, client or scopes needs a new sign-in.
+    fn token_cache(&self) -> TokenCache {
+        let mut hasher = sha2::Sha256::new();
+        hasher.update(self.config.issuer.as_bytes());
+        hasher.update(self.config.client_id.as_bytes());
+        hasher.update(self.config.scopes.join(",").as_bytes());
+        let hash = bytes_to_hex(hasher.finalize());
+        TokenCache {
+            cache_path: self.cache_dir.join(format!("{}.json", hash)),
+        }
+    }
+
+    fn discovery_url(&self) -> Result<Url> {
+        // The issuer can have a path (`/realms/name` in Keycloak), so append to it.
+        let mut issuer = Url::parse(&self.config.issuer)?;
+        if !issuer.path().ends_with('/') {
+            issuer.set_path(&format!("{}/", issuer.path()));
+        }
+        Ok(issuer.join(".well-known/openid-configuration")?)
+    }
+
+    async fn flow(&self) -> Result<OAuthFlow> {
+        let endpoints =
+            discover_endpoints(&self.discovery_url()?, Some(&self.config.issuer)).await?;
+        let redirect_url = format!(
+            "http://localhost:{}",
+            self.config.redirect_port.unwrap_or(0)
+        );
+        let mut flow = OAuthFlow::new(
+            endpoints,
+            self.config.client_id.clone(),
+            redirect_url,
+            self.config.scopes.clone(),
+        );
+        flow.callback_timeout = OIDC_CALLBACK_TIMEOUT;
+        Ok(flow)
+    }
+
+    /// Runs the browser sign-in and saves the tokens.
+    pub(crate) async fn sign_in(&self) -> Result<()> {
+        let token = self.flow().await?.execute().await?;
+        let _lock = OAUTH_MUTEX.lock().await;
+        self.token_cache().save_token(&token)
+    }
+
+    pub(crate) async fn access_token(&self) -> Result<String, ProviderError> {
+        let mut seen_refreshes = OAUTH_MUTEX.lock().await;
+        let token_cache = self.token_cache();
+        let forced_refreshes = FORCED_REFRESHES.load(Ordering::SeqCst);
+        let force_refresh = seen_refreshes
+            .get(&token_cache.cache_path)
+            .is_some_and(|&seen| seen < forced_refreshes);
+        let token = self.cached_or_refreshed(&token_cache, force_refresh).await;
+        seen_refreshes.insert(token_cache.cache_path.clone(), forced_refreshes);
+        token
+    }
+
+    async fn cached_or_refreshed(
+        &self,
+        token_cache: &TokenCache,
+        force_refresh: bool,
+    ) -> Result<String, ProviderError> {
+        let Some(token) = token_cache.read_token() else {
+            return Err(ProviderError::NotConfigured);
+        };
+        let now = Utc::now();
+        if !force_refresh && !token.needs_refresh(now) {
+            return Ok(token.access_token);
+        }
+        // A token the server rejected is not used again, even if it has not expired.
+        let still_valid = !force_refresh && token.expires_at.is_some_and(|expires| expires > now);
+        let Some(refresh_token) = token.refresh_token.as_deref() else {
+            if still_valid {
+                return Ok(token.access_token);
+            }
+            token_cache.clear();
+            return Err(ProviderError::NotConfigured);
+        };
+
+        let refreshed = match self.flow().await {
+            Ok(flow) => flow.refresh(refresh_token).await,
+            Err(error) => Err(ProviderError::RequestFailed(format!(
+                "Failed to read the OIDC configuration: {error}"
+            ))),
+        };
+        match refreshed {
+            Ok(new_token) => {
+                token_cache
+                    .save_token(&new_token)
+                    .map_err(|error| ProviderError::ExecutionError(error.to_string()))?;
+                Ok(new_token.access_token)
+            }
+            Err(error @ ProviderError::Authentication(_)) => {
+                token_cache.clear();
+                Err(error)
+            }
+            Err(_) if still_valid => Ok(token.access_token),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn is_signed_in(&self) -> bool {
+        self.token_cache().read_token().is_some()
+    }
+
+    pub(crate) fn sign_out(&self) -> Result<()> {
+        match fs::remove_dir_all(&self.cache_dir) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1160,5 +1372,277 @@ mod tests {
             assert!(result.is_err(), "remote plaintext redirect was followed");
             assert_eq!(server.received_requests().await.unwrap().len(), 1);
         }
+    }
+
+    fn oidc_config(issuer: &str) -> OAuthConfig {
+        OAuthConfig {
+            issuer: issuer.to_string(),
+            client_id: "goose-gateway".to_string(),
+            scopes: vec!["openid".to_string(), "offline_access".to_string()],
+            redirect_port: None,
+        }
+    }
+
+    async fn mock_issuer(token_response: ResponseTemplate) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/.well-known/openid-configuration"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "issuer": server.uri(),
+                "authorization_endpoint": format!("{}/authorize", server.uri()),
+                "token_endpoint": format!("{}/token", server.uri())
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(token_response)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn signed_in(
+        directory: &tempfile::TempDir,
+        issuer: &str,
+        expires_in: chrono::TimeDelta,
+        refresh_token: Option<&str>,
+    ) -> (OidcSignIn, TokenCache) {
+        let sign_in =
+            OidcSignIn::with_cache_dir(directory.path().join("oauth"), &oidc_config(issuer));
+        let cache = sign_in.token_cache();
+        cache
+            .save_token(&TokenData {
+                access_token: "cached-token".to_string(),
+                refresh_token: refresh_token.map(str::to_string),
+                expires_at: Some(Utc::now() + expires_in),
+            })
+            .unwrap();
+        (sign_in, cache)
+    }
+
+    #[test]
+    fn oidc_discovery_url_keeps_the_issuer_path() {
+        for issuer in [
+            "https://idp.example/realms/goose",
+            "https://idp.example/realms/goose/",
+        ] {
+            let sign_in = OidcSignIn::with_cache_dir(PathBuf::new(), &oidc_config(issuer));
+            assert_eq!(
+                sign_in.discovery_url().unwrap().as_str(),
+                "https://idp.example/realms/goose/.well-known/openid-configuration"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn oidc_discovery_rejects_another_issuer() {
+        let server = mock_issuer(ResponseTemplate::new(500)).await;
+        let url = Url::parse(&format!(
+            "{}/.well-known/openid-configuration",
+            server.uri()
+        ))
+        .unwrap();
+
+        let error = discover_endpoints(&url, Some("https://idp.example/realms/goose"))
+            .await
+            .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("expected https://idp.example/realms/goose"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn oidc_without_a_saved_token_is_not_configured() {
+        let directory = tempfile::tempdir().unwrap();
+        let sign_in = OidcSignIn::with_cache_dir(
+            directory.path().join("oauth"),
+            &oidc_config("https://idp.example"),
+        );
+
+        let error = sign_in
+            .cached_or_refreshed(&sign_in.token_cache(), false)
+            .await
+            .unwrap_err();
+
+        assert_eq!(error, ProviderError::NotConfigured);
+        assert!(!sign_in.is_signed_in());
+    }
+
+    #[tokio::test]
+    async fn oidc_uses_a_valid_token_without_requests() {
+        let server = mock_issuer(ResponseTemplate::new(500)).await;
+        let directory = tempfile::tempdir().unwrap();
+        let (sign_in, cache) = signed_in(
+            &directory,
+            &server.uri(),
+            chrono::TimeDelta::hours(1),
+            Some("refresh-token"),
+        );
+
+        let token = sign_in.cached_or_refreshed(&cache, false).await.unwrap();
+
+        assert_eq!(token, "cached-token");
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn oidc_refreshes_an_expired_token() {
+        let server = mock_issuer(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "new-token",
+            "refresh_token": "new-refresh-token",
+            "expires_in": 3600
+        })))
+        .await;
+        let directory = tempfile::tempdir().unwrap();
+        let (sign_in, cache) = signed_in(
+            &directory,
+            &server.uri(),
+            chrono::TimeDelta::minutes(-1),
+            Some("refresh-token"),
+        );
+
+        let token = sign_in.cached_or_refreshed(&cache, false).await.unwrap();
+
+        assert_eq!(token, "new-token");
+        let saved = cache.read_token().unwrap();
+        assert_eq!(saved.access_token, "new-token");
+        assert_eq!(saved.refresh_token.as_deref(), Some("new-refresh-token"));
+        let requests = server.received_requests().await.unwrap();
+        let refresh = requests
+            .iter()
+            .find(|request| request.url.path() == "/token")
+            .unwrap();
+        let body = String::from_utf8_lossy(&refresh.body);
+        assert!(body.contains("grant_type=refresh_token"), "{body}");
+        assert!(body.contains("refresh_token=refresh-token"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn oidc_rejected_refresh_signs_out() {
+        let server = mock_issuer(
+            ResponseTemplate::new(400).set_body_json(serde_json::json!({"error": "invalid_grant"})),
+        )
+        .await;
+        let directory = tempfile::tempdir().unwrap();
+        let (sign_in, cache) = signed_in(
+            &directory,
+            &server.uri(),
+            chrono::TimeDelta::minutes(-1),
+            Some("refresh-token"),
+        );
+
+        let error = sign_in
+            .cached_or_refreshed(&cache, false)
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(error, ProviderError::Authentication(_)),
+            "{error:?}"
+        );
+        assert!(!sign_in.is_signed_in());
+        assert_eq!(
+            sign_in
+                .cached_or_refreshed(&cache, false)
+                .await
+                .unwrap_err(),
+            ProviderError::NotConfigured
+        );
+    }
+
+    #[tokio::test]
+    async fn oidc_keeps_a_valid_token_when_refresh_fails() {
+        let server = mock_issuer(ResponseTemplate::new(503)).await;
+        let directory = tempfile::tempdir().unwrap();
+        let (sign_in, cache) = signed_in(
+            &directory,
+            &server.uri(),
+            chrono::TimeDelta::minutes(1),
+            Some("refresh-token"),
+        );
+
+        let token = sign_in.cached_or_refreshed(&cache, false).await.unwrap();
+
+        assert_eq!(token, "cached-token");
+        assert_eq!(token_requests(&server).await, 1);
+        assert!(sign_in.is_signed_in());
+    }
+
+    #[tokio::test]
+    async fn oidc_expired_token_with_failing_refresh_is_retryable() {
+        let server = mock_issuer(ResponseTemplate::new(503)).await;
+        let directory = tempfile::tempdir().unwrap();
+        let (sign_in, cache) = signed_in(
+            &directory,
+            &server.uri(),
+            chrono::TimeDelta::minutes(-1),
+            Some("refresh-token"),
+        );
+
+        let error = sign_in
+            .cached_or_refreshed(&cache, false)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ProviderError::ServerError(_)), "{error:?}");
+        assert!(sign_in.is_signed_in());
+    }
+
+    #[tokio::test]
+    async fn oidc_forced_refresh_does_not_reuse_the_rejected_token() {
+        let server = mock_issuer(ResponseTemplate::new(503)).await;
+        let directory = tempfile::tempdir().unwrap();
+        let (sign_in, cache) = signed_in(
+            &directory,
+            &server.uri(),
+            chrono::TimeDelta::hours(1),
+            Some("refresh-token"),
+        );
+
+        let error = sign_in.cached_or_refreshed(&cache, true).await.unwrap_err();
+
+        assert!(matches!(error, ProviderError::ServerError(_)), "{error:?}");
+        assert_eq!(token_requests(&server).await, 1);
+    }
+
+    #[tokio::test]
+    async fn oidc_expired_token_without_refresh_token_is_not_configured() {
+        let directory = tempfile::tempdir().unwrap();
+        let (sign_in, cache) = signed_in(
+            &directory,
+            "https://idp.example",
+            chrono::TimeDelta::minutes(-1),
+            None,
+        );
+
+        let error = sign_in
+            .cached_or_refreshed(&cache, false)
+            .await
+            .unwrap_err();
+
+        assert_eq!(error, ProviderError::NotConfigured);
+        assert!(!sign_in.is_signed_in());
+    }
+
+    #[test]
+    fn oidc_sign_out_removes_the_tokens() {
+        let directory = tempfile::tempdir().unwrap();
+        let (sign_in, _cache) = signed_in(
+            &directory,
+            "https://idp.example",
+            chrono::TimeDelta::hours(1),
+            Some("refresh-token"),
+        );
+        assert!(sign_in.is_signed_in());
+
+        sign_in.sign_out().unwrap();
+
+        assert!(!sign_in.is_signed_in());
+        sign_in.sign_out().unwrap();
     }
 }
