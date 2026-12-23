@@ -102,6 +102,18 @@ fn names_file_of<'n>(name: &'n str, skill: &str) -> Option<&'n str> {
         .filter(|path| !path.is_empty())
 }
 
+fn reserved_activation_names(activations: &[Activation]) -> Vec<(String, String)> {
+    activations
+        .iter()
+        .map(|activation| {
+            (
+                activation.published_name.clone(),
+                activation.skill.uri.clone(),
+            )
+        })
+        .collect()
+}
+
 fn origin_list(activations: &[Activation], loads: &[String]) -> String {
     activations
         .iter()
@@ -159,7 +171,11 @@ where
                 .filter(|activation| lease.is_enabled(&activation.skill.extension_name))
                 .map(|activation| activation.skill.clone()),
         );
-        Ok(sorted(merge_skill_entries(local, remote)))
+        Ok(sorted(merge_skill_entries(
+            local,
+            remote,
+            &reserved_activation_names(activations),
+        )))
     }
 
     async fn listing(&self, session: &S, conversation: &Conversation) -> Result<Vec<Skill>> {
@@ -185,7 +201,10 @@ where
             })
             .max_by_key(|(activation, _)| activation.published_name.len())
         {
-            return Ok((read_file(lease, &activation.skill, path).await?, None));
+            return Ok((
+                read_file(lease, &activation.skill, path).await?,
+                Some(activation.clone()),
+            ));
         }
         match requested_skill(catalog, name) {
             Some((skill, None)) if is_mcp_skill(skill) => {
@@ -204,7 +223,10 @@ where
                     .ok_or_else(|| {
                         anyhow!("Load '{}' before reading its supporting files.", skill.name)
                     })?;
-                Ok((read_file(lease, &activation.skill, path).await?, None))
+                Ok((
+                    read_file(lease, &activation.skill, path).await?,
+                    Some(activation.clone()),
+                ))
             }
             _ => {
                 let (extension, uri) = direct_skill_reference(name)
@@ -213,7 +235,8 @@ where
                     .configured_name(extension)
                     .unwrap_or_else(|| extension.to_string());
                 let manifest = fetch_manifest(lease, &extension, uri).await?;
-                let name = published_name(catalog, &manifest);
+                let reserved = reserved_activation_names(activations);
+                let name = published_name(catalog, &manifest, &reserved);
                 self.activate(lease, manifest, &name, params.args.as_deref())
                     .await
             }
@@ -291,13 +314,19 @@ where
             let result = match loaded {
                 Ok((content, activation)) => {
                     if let Some(activation) = activation {
-                        // Later loads in the batch are named against this one,
-                        // so two skills never publish the same file links.
-                        catalog.push(published_skill(
-                            &activation.skill,
-                            &activation.published_name,
-                        ));
-                        active.push(activation.clone());
+                        let already_active = active.iter().any(|existing| {
+                            existing.published_name == activation.published_name
+                                && existing.skill.uri == activation.skill.uri
+                        });
+                        if !already_active {
+                            // Later loads in the batch are named against this one,
+                            // so two skills never publish the same file links.
+                            catalog.push(published_skill(
+                                &activation.skill,
+                                &activation.published_name,
+                            ));
+                            active.push(activation.clone());
+                        }
                         activated.push(activation);
                     }
                     CallToolResult::success(content)
@@ -500,5 +529,6 @@ pub async fn listed_skills<C: ExtensionSpec>(
     sorted(merge_skill_entries(
         local,
         listed_skill_records(lease.skills().await),
+        &[],
     ))
 }
