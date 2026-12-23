@@ -1,4 +1,5 @@
 mod common;
+pub(crate) mod goose_mcp;
 mod handoff;
 #[cfg(feature = "acp-http")]
 mod mcp_app_proxy;

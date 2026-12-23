@@ -609,6 +609,7 @@ impl StateMachineServices {
             .runtime
             .runs
             .set_services(Arc::downgrade(&services));
+        crate::acp::goose_mcp::attach_services(Arc::downgrade(&services));
         if let Some(scheduler) = &services.scheduler {
             scheduler.run_jobs_on(&services);
         }

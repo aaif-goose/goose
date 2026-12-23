@@ -113,10 +113,12 @@ lru = { workspace = true }
 rmcp = { workspace = true, features = [
     "auth",
     "client",
+    "server",
     "transport-child-process",
     "transport-streamable-http-client",
     "transport-streamable-http-client-reqwest",
     "transport-streamable-http-client-unix-socket",
+    "transport-streamable-http-server",
 ] }
 oauth2 = { version = "5.0", default-features = false }
 arboard = { workspace = true }
