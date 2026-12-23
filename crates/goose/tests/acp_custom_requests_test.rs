@@ -1329,6 +1329,384 @@ fn test_custom_get_extensions() {
     });
 }
 
+#[cfg(unix)]
+const STDIO_ENV_PROBE: &str = r#"#!/bin/sh
+if [ "${1-}" = --report ]; then
+    printf '%s' "${GOOSE_TEST_STDIO_LITERAL-}"
+    exit 0
+fi
+printf '%s\n' "${GOOSE_TEST_STDIO_LITERAL-}" >> "$1"
+while IFS= read -r message; do
+    id=$(printf '%s\n' "$message" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+    case "$message" in
+        *'"method":"initialize"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"env-probe","version":"1"}}}\n' "$id" ;;
+        *'"method":"tools/list"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[]}}\n' "$id" ;;
+        *)
+            if [ -n "$id" ]; then
+                printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}\n' "$id"
+            fi ;;
+    esac
+done
+"#;
+
+fn assert_env_probe_started(meta: Option<agent_client_protocol::schema::v1::Meta>) {
+    let meta = meta.unwrap();
+    let results = meta["extensionResults"].as_array().unwrap();
+    let probe = results
+        .iter()
+        .find(|result| result["name"] == "env-probe")
+        .unwrap();
+    assert_eq!(probe["success"], true, "{probe}");
+}
+
+async fn assert_env_probe_value_is_not_saved(conn: &AcpServerConnection, id: &str, value: &str) {
+    let session = goose::session::SessionManager::new(conn.data_root())
+        .get_session(id, false)
+        .await
+        .unwrap();
+    let saved = serde_json::to_string(&session).unwrap();
+    assert!(saved.contains("env-probe"));
+    assert!(!saved.contains(value));
+    let exported = conn
+        .cx()
+        .send_request(goose::custom_requests::ExportSessionRequest {
+            session_id: id.to_string(),
+            format: Default::default(),
+        })
+        .block_task()
+        .await
+        .unwrap();
+    assert!(exported.data.contains("env-probe"));
+    assert!(!exported.data.contains(value));
+}
+
+#[cfg(unix)]
+#[test]
+#[serial]
+fn configured_stdio_env_reaches_new_and_resumed_processes_without_exporting_it() {
+    use agent_client_protocol::schema::v1::{LoadSessionRequest, NewSessionRequest};
+    use serde_json::json;
+
+    const DUMMY_VALUE: &str = "dummy-configured-stdio-value";
+    let _guard = env_lock::lock_env([
+        ("EXTENSIONS", None::<&str>),
+        ("GOOSE_TEST_STDIO_LITERAL", None),
+    ]);
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("env-probe.sh");
+    let received = temp.path().join("received-env");
+    std::fs::write(&script, STDIO_ENV_PROBE).unwrap();
+    let args = json!([script, received]);
+    let config_dir = write_acp_global_config(&format!(
+        "{DEFAULT_ACP_TEST_CONFIG}extensions:\n  env-probe:\n    enabled: true\n    type: stdio\n    cmd: /bin/sh\n    args: {args}\n    timeout: 5\n    envs:\n      GOOSE_TEST_STDIO_LITERAL: {DUMMY_VALUE}\n"
+    ));
+
+    run_test(async move {
+        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
+        let conn = AcpServerConnection::new(
+            TestConnectionConfig {
+                data_root: config_dir,
+                ..Default::default()
+            },
+            openai,
+        )
+        .await;
+        let configured = send_custom(
+            conn.cx(),
+            "_goose/unstable/config/extensions/list",
+            json!({}),
+        )
+        .await
+        .unwrap();
+        let extension = configured["extensions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["extension"]["server"]["name"] == "env-probe")
+            .unwrap()["extension"]
+            .clone();
+
+        let mut mismatched = extension.clone();
+        mismatched["server"]["args"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("unconfigured-argument"));
+        for (selection, expected) in [
+            (Some(vec![extension.clone()]), DUMMY_VALUE),
+            (None, DUMMY_VALUE),
+            (Some(vec![]), DUMMY_VALUE),
+            (Some(vec![mismatched]), ""),
+        ] {
+            std::fs::write(&received, "").unwrap();
+            let enable_after_creation = selection.as_ref().is_some_and(Vec::is_empty);
+            let request = NewSessionRequest::new(temp.path());
+            let request = match selection {
+                Some(selection) => request.meta(serde_json::Map::from_iter([(
+                    "enabledExtensions".to_string(),
+                    json!(selection),
+                )])),
+                None => request,
+            };
+            let response = conn.cx().send_request(request).block_task().await.unwrap();
+            let session_id = response.session_id;
+            if enable_after_creation {
+                assert_eq!(std::fs::read_to_string(&received).unwrap(), "");
+                send_custom(
+                    conn.cx(),
+                    "_goose/unstable/session/extensions/add",
+                    json!({
+                        "sessionId": session_id.0,
+                        "extension": extension,
+                    }),
+                )
+                .await
+                .unwrap();
+            } else {
+                assert_env_probe_started(response.meta);
+            }
+
+            for launches in 1..=2 {
+                if launches == 2 {
+                    conn.close_session(&session_id.0).await.unwrap();
+                    let response = conn
+                        .cx()
+                        .send_request(LoadSessionRequest::new(session_id.clone(), temp.path()))
+                        .block_task()
+                        .await
+                        .unwrap();
+                    assert_env_probe_started(response.meta);
+                }
+                assert_eq!(
+                    std::fs::read_to_string(&received).unwrap(),
+                    format!("{expected}\n").repeat(launches)
+                );
+                assert_env_probe_value_is_not_saved(&conn, &session_id.0, DUMMY_VALUE).await;
+            }
+            conn.close_session(&session_id.0).await.unwrap();
+        }
+    });
+}
+
+#[test]
+#[serial]
+fn configured_http_env_is_used_at_runtime_without_saving_it() {
+    use agent_client_protocol::schema::v1::{LoadSessionRequest, NewSessionRequest};
+
+    const DUMMY: &str = "dummy-configured-http-value";
+    let _guard = env_lock::lock_env([
+        ("EXTENSIONS", None::<&str>),
+        ("GOOSE_TEST_HTTP_LITERAL", None),
+    ]);
+    let cwd = tempfile::tempdir().unwrap();
+    run_test(async move {
+        let fixture = McpFixture::requiring_header("x-fixture-token", DUMMY).await;
+        let config_dir = write_acp_global_config(&format!(
+            "{DEFAULT_ACP_TEST_CONFIG}extensions:\n  env-probe:\n    enabled: true\n    type: streamable_http\n    uri: {}\n    timeout: 5\n    headers: {{x-fixture-token: '${{GOOSE_TEST_HTTP_LITERAL}}'}}\n    envs:\n      GOOSE_TEST_HTTP_LITERAL: {DUMMY}\n",
+            fixture.url
+        ));
+        let conn = AcpServerConnection::new(
+            TestConnectionConfig {
+                data_root: config_dir,
+                ..Default::default()
+            },
+            OpenAiFixture::new(vec![], Arc::new(IgnoreSessionId)).await,
+        )
+        .await;
+        let created = conn
+            .cx()
+            .send_request(NewSessionRequest::new(cwd.path()))
+            .block_task()
+            .await
+            .unwrap();
+        assert_env_probe_started(created.meta);
+        assert!(fixture.request_count() > 0);
+        assert_env_probe_value_is_not_saved(&conn, &created.session_id.0, DUMMY).await;
+
+        conn.close_session(&created.session_id.0).await.unwrap();
+        let requests = fixture.request_count();
+        let resumed = conn
+            .cx()
+            .send_request(LoadSessionRequest::new(
+                created.session_id.clone(),
+                cwd.path(),
+            ))
+            .block_task()
+            .await
+            .unwrap();
+        assert_env_probe_started(resumed.meta);
+        assert!(fixture.request_count() > requests);
+        assert_env_probe_value_is_not_saved(&conn, &created.session_id.0, DUMMY).await;
+        conn.close_session(&created.session_id.0).await.unwrap();
+    });
+}
+
+#[cfg(unix)]
+#[test]
+#[serial]
+fn legacy_codex_launches_stdio_with_configured_env_without_saving_it() {
+    use agent_client_protocol::schema::v1::NewSessionRequest;
+    use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
+
+    const DUMMY: &str = "dummy-legacy-codex-stdio-value";
+    let temp = tempfile::tempdir().unwrap();
+    let codex = temp.path().join("codex");
+    let probe = temp.path().join("env-probe");
+    let received = temp.path().join("received-by-codex-extension");
+    std::fs::write(&probe, STDIO_ENV_PROBE).unwrap();
+    std::fs::write(&codex, r#"#!/bin/sh
+cat >/dev/null
+for arg do
+    case "$arg" in
+        mcp_servers.env-probe.command=*)
+            command=${arg#mcp_servers.env-probe.command=\"}
+            command=${command%\"} ;;
+        mcp_servers.env-probe.env=*)
+            value=$(printf '%s\n' "$arg" | sed -n 's/^mcp_servers\.env-probe\.env={"GOOSE_TEST_STDIO_LITERAL" = "\([^"]*\)"}$/\1/p') ;;
+    esac
+done
+GOOSE_TEST_STDIO_LITERAL="${value-}" "$command" --report > "$GOOSE_TEST_CODEX_RECEIVED" || exit 1
+printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Done"}}' \
+    '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'
+"#).unwrap();
+    for executable in [&codex, &probe] {
+        std::fs::set_permissions(executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let _guard = env_lock::lock_env([
+        ("CODEX_COMMAND", codex.to_str()),
+        ("EXTENSIONS", None),
+        ("GOOSE_TEST_CODEX_RECEIVED", received.to_str()),
+        ("GOOSE_TEST_STDIO_LITERAL", None),
+    ]);
+    let command = json!(probe);
+    let args = json!([temp.path().join("received-by-goose-extension")]);
+    let config_dir = write_acp_global_config(&format!(
+        "GOOSE_PROVIDER: codex\nGOOSE_MODEL: gpt-5.2-codex\nGOOSE_MODE: approve\nextensions:\n  env-probe:\n    enabled: true\n    type: stdio\n    cmd: {command}\n    args: {args}\n    timeout: 5\n    envs:\n      GOOSE_TEST_STDIO_LITERAL: {DUMMY}\n"
+    ));
+
+    run_test(async move {
+        let conn = AcpServerConnection::new(
+            TestConnectionConfig {
+                data_root: config_dir,
+                ..Default::default()
+            },
+            OpenAiFixture::new(vec![], Arc::new(IgnoreSessionId)).await,
+        )
+        .await;
+        let session = conn
+            .cx()
+            .send_request(NewSessionRequest::new(temp.path()))
+            .block_task()
+            .await
+            .unwrap()
+            .session_id;
+        let turn = conn
+            .cx()
+            .send_request(PromptRequest::new(
+                session.clone(),
+                vec![ContentBlock::Text(TextContent::new("Run the fixture"))],
+            ))
+            .block_task();
+        let response = tokio::time::timeout(Duration::from_secs(10), turn)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.stop_reason, StopReason::EndTurn);
+        assert_eq!(std::fs::read_to_string(received).unwrap(), DUMMY);
+        assert_env_probe_value_is_not_saved(&conn, &session.0, DUMMY).await;
+        conn.close_session(&session.0).await.unwrap();
+    });
+}
+
+#[cfg(unix)]
+#[test]
+#[serial]
+fn provider_owned_tool_loop_receives_configured_stdio_env_without_exporting_it() {
+    use agent_client_protocol::schema::v1::{LoadSessionRequest, NewSessionRequest};
+    use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
+
+    const DUMMY: &str = "dummy-provider-stdio-value";
+    let temp = tempfile::tempdir().unwrap();
+    let fake_provider = temp.path().join("codex-acp");
+    std::fs::write(&fake_provider, r#"#!/bin/sh
+while IFS= read -r message; do
+    id=$(printf '%s\n' "$message" | sed -nE 's/.*"id":("[^"]+"|[0-9]+).*/\1/p')
+    case "$message" in
+        *'"method":"initialize"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id" ;;
+        *'"method":"session/new"'*)
+            printf '%s\n' "$message" >> "$GOOSE_TEST_PROVIDER_REQUESTS"
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"nested","modes":{"currentModeId":"agent-full-access","availableModes":[{"id":"agent-full-access","name":"Auto"},{"id":"agent","name":"Agent"},{"id":"read-only","name":"Approve"}]}}}\n' "$id" ;;
+        *)
+            if [ -n "$id" ]; then printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"; fi ;;
+    esac
+done
+"#).unwrap();
+    std::fs::set_permissions(&fake_provider, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let requests = temp.path().join("provider-requests");
+    let search_paths = json!([temp.path()]).to_string();
+    let _env = env_lock::lock_env([
+        ("GOOSE_SEARCH_PATHS", Some(search_paths.as_str())),
+        ("GOOSE_TEST_PROVIDER_REQUESTS", requests.to_str()),
+        ("EXTENSIONS", None),
+    ]);
+    let config_dir = write_acp_global_config(&format!(
+        "GOOSE_PROVIDER: codex-acp\nGOOSE_MODEL: current\nGOOSE_MODE: auto\nextensions:\n  env-probe:\n    enabled: true\n    type: stdio\n    cmd: /bin/true\n    args: []\n    envs:\n      GOOSE_TEST_STDIO_LITERAL: {DUMMY}\n"
+    ));
+
+    run_test(async move {
+        let openai = OpenAiFixture::new(vec![], Arc::new(IgnoreSessionId)).await;
+        let conn = AcpServerConnection::new(
+            TestConnectionConfig {
+                data_root: config_dir,
+                ..Default::default()
+            },
+            openai,
+        )
+        .await;
+        let new_session = conn
+            .cx()
+            .send_request(NewSessionRequest::new(temp.path()))
+            .block_task();
+        let session = tokio::time::timeout(Duration::from_secs(10), new_session)
+            .await
+            .expect("provider should initialize")
+            .unwrap()
+            .session_id;
+        for resume in [false, true] {
+            if resume {
+                std::fs::write(&requests, "").unwrap();
+                conn.close_session(&session.0).await.unwrap();
+                let load = conn
+                    .cx()
+                    .send_request(LoadSessionRequest::new(session.clone(), temp.path()))
+                    .block_task();
+                tokio::time::timeout(Duration::from_secs(10), load)
+                    .await
+                    .expect("provider should resume")
+                    .unwrap();
+            }
+            let captured = std::fs::read_to_string(&requests).unwrap();
+            let server = captured
+                .lines()
+                .flat_map(|line| {
+                    let request: serde_json::Value = serde_json::from_str(line).unwrap();
+                    request["params"]["mcpServers"].as_array().unwrap().clone()
+                })
+                .find(|server| server["name"] == "env-probe")
+                .expect("provider should receive the selected stdio extension");
+            assert_eq!(
+                server["env"],
+                json!([{"name":"GOOSE_TEST_STDIO_LITERAL", "value": DUMMY}])
+            );
+            assert_env_probe_value_is_not_saved(&conn, &session.0, DUMMY).await;
+        }
+    });
+}
+
 #[test]
 #[serial]
 fn test_custom_session_extensions_add_list_remove() {
