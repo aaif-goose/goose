@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useMemo, useCallback, useState } from 'react';
+import React, { memo, useEffect, useMemo, useCallback, useRef, useState } from 'react';
 import { ProviderCard } from './subcomponents/ProviderCard';
 import CardContainer from './subcomponents/CardContainer';
 import ProviderConfigurationModal from './modal/ProviderConfigurationModal';
@@ -104,6 +104,8 @@ function ProviderCards({
   const [catalogProviders, setCatalogProviders] = useState<ProviderDetails[]>([]);
   const [configuringProvider, setConfiguringProvider] = useState<ProviderDetails | null>(null);
   const [showCustomProviderModal, setShowCustomProviderModal] = useState(false);
+  // The browser sign-in can outlast the form it started from, which the user may close.
+  const customProviderFormCloses = useRef(0);
   const [showSwitchModelModal, setShowSwitchModelModal] = useState(false);
   const [switchModelProvider, setSwitchModelProvider] = useState<string | null>(null);
   const [isActiveProvider, setIsActiveProvider] = useState(false);
@@ -182,7 +184,12 @@ function ProviderCards({
     if (!editingProvider) return;
 
     const providerId = editingProvider.id;
+    const formCloses = customProviderFormCloses.current;
     await acpAuthenticateProvider(providerId);
+    if (formCloses !== customProviderFormCloses.current) {
+      refreshProviders();
+      return;
+    }
     setShowCustomProviderModal(false);
     setEditingProvider(null);
     await refreshProviders();
@@ -201,6 +208,7 @@ function ProviderCards({
   }, [editingProvider, refreshProviders]);
 
   const handleCloseModal = useCallback(() => {
+    customProviderFormCloses.current += 1;
     setShowCustomProviderModal(false);
     setEditingProvider(null);
     setIsActiveProvider(false);
