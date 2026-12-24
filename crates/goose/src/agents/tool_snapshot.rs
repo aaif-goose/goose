@@ -2,9 +2,11 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use base64::Engine;
 use futures::FutureExt;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResult, ContentBlock, ErrorCode, ErrorData, MetaObject, Tool,
+    CallToolRequestParams, CallToolResult, ContentBlock, ErrorCode, ErrorData, MetaObject,
+    ResourceContents, Tool,
 };
 use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
@@ -501,12 +503,7 @@ impl ToolSnapshot {
             .await?
             .contents
             .into_iter()
-            .filter_map(|content| match content {
-                rmcp::model::ResourceContents::TextResourceContents { text, .. } => {
-                    Some(rmcp::model::ContentBlock::text(format!("{uri}\n\n{text}")))
-                }
-                _ => None,
-            })
+            .filter_map(|content| resource_content_block(uri, content))
             .collect())
     }
 
@@ -569,6 +566,69 @@ impl ToolSnapshot {
             }
         }
         resources
+    }
+}
+
+// Same limit as the developer read_image tool.
+const MAX_RESOURCE_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+
+fn resource_content_block(requested_uri: &str, content: ResourceContents) -> Option<ContentBlock> {
+    match content {
+        ResourceContents::TextResourceContents { text, .. } => {
+            Some(ContentBlock::text(format!("{requested_uri}\n\n{text}")))
+        }
+        ResourceContents::BlobResourceContents {
+            uri,
+            mime_type,
+            blob,
+            ..
+        } => Some(blob_content_block(
+            &uri,
+            mime_type.as_deref().unwrap_or("application/octet-stream"),
+            blob,
+        )),
+        _ => None,
+    }
+}
+
+fn blob_content_block(uri: &str, mime: &str, blob: String) -> ContentBlock {
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&blob) else {
+        return ContentBlock::text(format!("{uri}\n\n[Invalid base64 blob ({mime})]"));
+    };
+    let declared = mime
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+        .replace("image/jpg", "image/jpeg");
+    // Trust the bytes, not the declared type: a mislabeled or broken image makes the provider reject every
+    // later request. The format sniffed from the bytes must match the declared type and its header must decode.
+    let image_mime = image::guess_format(&bytes)
+        .ok()
+        .filter(|format| {
+            matches!(
+                format,
+                image::ImageFormat::Png
+                    | image::ImageFormat::Jpeg
+                    | image::ImageFormat::Gif
+                    | image::ImageFormat::WebP
+            ) && format.to_mime_type() == declared
+                && image::io::Reader::with_format(std::io::Cursor::new(&bytes), *format)
+                    .into_dimensions()
+                    .is_ok()
+        })
+        .map(|format| format.to_mime_type());
+    match image_mime {
+        Some(detected) if bytes.len() > MAX_RESOURCE_IMAGE_BYTES => ContentBlock::text(format!(
+            "{uri}\n\n[Image omitted ({detected}): {} bytes exceeds {MAX_RESOURCE_IMAGE_BYTES} byte limit]",
+            bytes.len()
+        )),
+        Some(detected) => ContentBlock::image(blob, detected),
+        None => ContentBlock::text(format!(
+            "{uri}\n\n[Binary content ({mime}) - {} bytes]",
+            bytes.len()
+        )),
     }
 }
 
@@ -728,5 +788,107 @@ impl PlatformTools {
                 Some((request, services.applying_mutation(result, &session.id)))
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use test_case::test_case;
+
+    const SMALL_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+    fn encoded(format: image::ImageFormat) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::DynamicImage::new_rgb8(1, 1)
+            .write_to(&mut std::io::Cursor::new(&mut bytes), format)
+            .unwrap();
+        bytes
+    }
+
+    fn blob(mime_type: Option<&str>, bytes: &[u8]) -> ResourceContents {
+        ResourceContents::BlobResourceContents {
+            uri: "lab://item".to_string(),
+            mime_type: mime_type.map(str::to_string),
+            blob: base64::engine::general_purpose::STANDARD.encode(bytes),
+            meta: None,
+        }
+    }
+
+    fn text_of(content: ResourceContents) -> String {
+        resource_content_block("lab://read", content)
+            .unwrap()
+            .as_text()
+            .expect("text block")
+            .text
+            .clone()
+    }
+
+    #[test_case(image::ImageFormat::Png, "image/png" ; "png")]
+    #[test_case(image::ImageFormat::Jpeg, "image/jpeg" ; "jpeg")]
+    #[test_case(image::ImageFormat::Gif, "image/gif" ; "gif")]
+    #[test_case(image::ImageFormat::WebP, "image/webp" ; "webp")]
+    #[test_case(image::ImageFormat::Png, "IMAGE/PNG" ; "uppercase")]
+    #[test_case(image::ImageFormat::Png, "image/png; charset=binary" ; "with parameters")]
+    #[test_case(image::ImageFormat::Jpeg, "image/jpg" ; "jpg alias")]
+    fn supported_image_becomes_image_block(format: image::ImageFormat, mime: &str) {
+        let bytes = encoded(format);
+        let block = resource_content_block("lab://read", blob(Some(mime), &bytes)).unwrap();
+        let image = block.as_image().expect("image block");
+        assert_eq!(image.mime_type, format.to_mime_type());
+        assert_eq!(
+            image.data,
+            base64::engine::general_purpose::STANDARD.encode(&bytes)
+        );
+    }
+
+    #[test_case("image/png", b"%PDF-1.4" ; "other format")]
+    #[test_case("image/webp", b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0" ; "riff that is not webp")]
+    #[test_case("image/png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" ; "truncated png")]
+    fn mislabeled_or_broken_image_becomes_placeholder(mime: &str, bytes: &[u8]) {
+        assert_eq!(
+            text_of(blob(Some(mime), bytes)),
+            format!(
+                "lab://item\n\n[Binary content ({mime}) - {} bytes]",
+                bytes.len()
+            )
+        );
+    }
+
+    #[test]
+    fn blob_without_mime_type_uses_octet_stream() {
+        assert_eq!(
+            text_of(blob(None, &[1, 2, 3])),
+            "lab://item\n\n[Binary content (application/octet-stream) - 3 bytes]"
+        );
+    }
+
+    #[test]
+    fn malformed_base64_becomes_placeholder() {
+        let content = ResourceContents::BlobResourceContents {
+            uri: "lab://item".to_string(),
+            mime_type: Some("image/png".to_string()),
+            blob: "not base64!!".to_string(),
+            meta: None,
+        };
+        assert_eq!(
+            text_of(content),
+            "lab://item\n\n[Invalid base64 blob (image/png)]"
+        );
+    }
+
+    #[test]
+    fn image_over_size_limit_becomes_placeholder() {
+        let mut bytes = base64::engine::general_purpose::STANDARD
+            .decode(SMALL_PNG)
+            .unwrap();
+        bytes.resize(MAX_RESOURCE_IMAGE_BYTES + 1, 0);
+        assert_eq!(
+            text_of(blob(Some("image/png"), &bytes)),
+            format!(
+                "lab://item\n\n[Image omitted (image/png): {} bytes exceeds {MAX_RESOURCE_IMAGE_BYTES} byte limit]",
+                MAX_RESOURCE_IMAGE_BYTES + 1
+            )
+        );
     }
 }

@@ -13,6 +13,7 @@ use rmcp::model::ReadResourceResult;
 use rmcp::model::ServerNotification;
 
 use super::super::tool_execution::ToolCallNotificationEmitter;
+use base64::Engine;
 use futures::StreamExt;
 use goose_test_support::mcp::{McpFixtureServer, FAKE_CODE};
 use rmcp::model::ServerConfig;
@@ -200,6 +201,62 @@ impl McpClientTrait for ResourceClient {
     ) -> Result<ReadResourceResult, Error> {
         Ok(ReadResourceResult::new(vec![
             rmcp::model::ResourceContents::text(self.label, uri),
+        ]))
+    }
+
+    async fn list_tools(
+        &self,
+        _session_id: &str,
+        _next_cursor: Option<String>,
+        _cancellation_token: CancellationToken,
+    ) -> Result<ListToolsResult, Error> {
+        Ok(ListToolsResult::default())
+    }
+
+    async fn call_tool(
+        &self,
+        _ctx: &ToolCallContext,
+        _name: &str,
+        _arguments: Option<JsonObject>,
+        _cancellation_token: CancellationToken,
+    ) -> Result<CallToolResult, Error> {
+        Err(Error::TransportClosed)
+    }
+
+    fn get_info(&self) -> Option<&InitializeResult> {
+        None
+    }
+}
+
+struct MixedResourceClient;
+
+#[async_trait::async_trait]
+impl McpClientTrait for MixedResourceClient {
+    async fn read_resource(
+        &self,
+        _session_id: &str,
+        uri: &str,
+        _cancellation_token: CancellationToken,
+    ) -> Result<ReadResourceResult, Error> {
+        let blob = |name: &str, mime: &str, bytes: &[u8]| {
+            rmcp::model::ResourceContents::BlobResourceContents {
+                uri: format!("{uri}/{name}"),
+                mime_type: Some(mime.to_string()),
+                blob: base64::engine::general_purpose::STANDARD.encode(bytes),
+                meta: None,
+            }
+        };
+        Ok(ReadResourceResult::new(vec![
+            rmcp::model::ResourceContents::text("first", uri),
+            blob(
+                "image",
+                "image/png",
+                &base64::engine::general_purpose::STANDARD
+                    .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+                    .unwrap(),
+            ),
+            blob("doc", "application/pdf", b"%PDF-1.4"),
+            rmcp::model::ResourceContents::text("last", uri),
         ]))
     }
 
@@ -1549,6 +1606,75 @@ async fn extension_manager_resource_tools_use_the_calling_lease() {
     assert!(read.content.iter().any(|content| content
         .as_text()
         .is_some_and(|text| text.text.ends_with("\n\nold"))));
+}
+
+#[tokio::test]
+async fn read_resource_returns_text_and_blob_items_in_order() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let extension_manager = StateMachineServices::for_tool_tests(temp_dir.path().to_path_buf());
+    let session = session_selecting(&extension_manager, temp_dir.path(), vec![]).await;
+    extension_manager
+        .enable_extension(
+            &session.id,
+            ExtensionConfig::Platform {
+                name: "extensionmanager".to_string(),
+                display_name: None,
+                description: String::new(),
+                bundled: None,
+                available_tools: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    extension_manager
+        .extension_manager
+        .add_test_client(
+            &session.id,
+            builtin_config("mixed", vec![]),
+            Arc::new(MixedResourceClient),
+            Some(InitializeResult::new(
+                rmcp::model::ServerCapabilities::builder()
+                    .enable_resources()
+                    .build(),
+            )),
+        )
+        .await;
+    let lease = extension_manager.current_tools(&session.id).await.unwrap();
+
+    let read = lease
+        .call(
+            CallToolRequestParams::new("extensionmanager__read_resource").with_arguments(object!({
+                "extension_name": "mixed",
+                "uri": "lab://mixed"
+            })),
+            CallRequest::default(),
+            CancellationToken::default(),
+            &extension_manager,
+        )
+        .await
+        .unwrap()
+        .result
+        .await
+        .unwrap();
+
+    let blocks: Vec<String> = read
+        .content
+        .iter()
+        .map(|content| match (content.as_text(), content.as_image()) {
+            (Some(text), _) => text.text.clone(),
+            (_, Some(image)) => format!("image {}", image.mime_type),
+            _ => panic!("unexpected content block"),
+        })
+        .collect();
+    assert_eq!(
+        blocks,
+        [
+            "lab://mixed\n\nfirst",
+            "image image/png",
+            "lab://mixed/doc\n\n[Binary content (application/pdf) - 8 bytes]",
+            "lab://mixed\n\nlast",
+        ]
+    );
 }
 
 #[tokio::test]
