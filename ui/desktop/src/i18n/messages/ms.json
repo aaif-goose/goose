@@ -1559,6 +1559,9 @@
   "jsonSchemaForm.cancel": {
     "defaultMessage": "Batal"
   },
+  "jsonSchemaForm.false": {
+    "defaultMessage": "Salah"
+  },
   "jsonSchemaForm.fieldRequired": {
     "defaultMessage": "Medan ini diperlukan"
   },
@@ -1582,6 +1585,9 @@
   },
   "jsonSchemaForm.submit": {
     "defaultMessage": "Hantar"
+  },
+  "jsonSchemaForm.true": {
+    "defaultMessage": "Benar"
   },
   "keyValueEditor.addValue": {
     "defaultMessage": "Tambah nilai prakonfigurasi"

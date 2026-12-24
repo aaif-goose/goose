@@ -69,6 +69,146 @@ describe('ElicitationRequest', () => {
     expect(screen.getByText('Requested by:')).toHaveTextContent('Requested by: Calendar');
   });
 
+  it('requires explicit choices for required fields without defaults', async () => {
+    const onSubmit = vi.fn<SubmitElicitationResponse>().mockResolvedValue(true);
+    renderElicitationRequest(onSubmit, {
+      requested_schema: {
+        type: 'object',
+        properties: {
+          color: { type: 'string', enum: ['blue', 'green'] },
+          count: { type: 'integer', minimum: 0 },
+          compact: { type: 'boolean', description: 'Use compact layout' },
+        },
+        required: ['color', 'count', 'compact'],
+      },
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getAllByText('This field is required')).toHaveLength(3);
+
+    const color = screen.getByRole('combobox', { name: /color/i });
+    const count = screen.getByRole('spinbutton', { name: /count/i });
+    const compact = screen.getByRole('combobox', { name: /compact/i });
+    expect(color).toHaveValue('');
+    expect(count).toHaveValue(null);
+    expect(compact).toHaveValue('');
+    expect(compact).toHaveAccessibleDescription('Use compact layout');
+
+    await userEvent.selectOptions(color, 'green');
+    await userEvent.type(count, '0');
+    await userEvent.selectOptions(compact, 'False');
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(onSubmit).toHaveBeenCalledWith('elicitation-1', {
+      color: 'green',
+      count: 0,
+      compact: false,
+    });
+  });
+
+  it('omits unanswered optional fields and preserves explicit defaults', async () => {
+    const onSubmit = vi.fn<SubmitElicitationResponse>().mockResolvedValue(true);
+    renderElicitationRequest(onSubmit, {
+      requested_schema: {
+        type: 'object',
+        properties: {
+          note: { type: 'string' },
+          amount: { type: 'number' },
+          compact: { type: 'boolean' },
+          color: { type: 'string', enum: ['blue', 'green'] },
+          defaultCount: { type: 'integer', default: 0 },
+          defaultCompact: { type: 'boolean', default: false },
+          defaultColor: { type: 'string', enum: ['blue', 'green'], default: 'blue' },
+        },
+        required: ['defaultCount', 'defaultCompact', 'defaultColor'],
+      },
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(onSubmit).toHaveBeenCalledWith('elicitation-1', {
+      defaultCount: 0,
+      defaultCompact: false,
+      defaultColor: 'blue',
+    });
+  });
+
+  it('omits optional selections that the user clears', async () => {
+    const onSubmit = vi.fn<SubmitElicitationResponse>().mockResolvedValue(true);
+    renderElicitationRequest(onSubmit, {
+      requested_schema: {
+        type: 'object',
+        properties: {
+          amount: { type: 'number' },
+          compact: { type: 'boolean' },
+          color: { type: 'string', enum: ['blue', 'green'] },
+        },
+      },
+    });
+
+    const amount = screen.getByRole('spinbutton', { name: 'amount' });
+    const compact = screen.getByRole('combobox', { name: 'compact' });
+    const color = screen.getByRole('combobox', { name: 'color' });
+    await userEvent.type(amount, '2.5');
+    await userEvent.selectOptions(compact, 'True');
+    await userEvent.selectOptions(color, 'blue');
+    await userEvent.clear(amount);
+    await userEvent.selectOptions(compact, '');
+    await userEvent.selectOptions(color, '');
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(onSubmit).toHaveBeenCalledWith('elicitation-1', {});
+  });
+
+  it('distinguishes an empty enum value from an unanswered required field', async () => {
+    const onSubmit = vi.fn<SubmitElicitationResponse>().mockResolvedValue(true);
+    renderElicitationRequest(onSubmit, {
+      requested_schema: {
+        type: 'object',
+        properties: { color: { type: 'string', enum: ['', 'blue'] } },
+        required: ['color'],
+      },
+    });
+
+    const color = screen.getByRole('combobox', { name: /color/i });
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(onSubmit).not.toHaveBeenCalled();
+    await userEvent.selectOptions(color, screen.getByRole('option', { name: '' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(onSubmit).toHaveBeenCalledWith('elicitation-1', { color: '' });
+  });
+
+  it('requires explicit answers for fields with inherited object names', async () => {
+    const onSubmit = vi.fn<SubmitElicitationResponse>().mockResolvedValue(true);
+    renderElicitationRequest(onSubmit, {
+      requested_schema: {
+        type: 'object',
+        properties: {
+          constructor: { type: 'number' },
+          toString: { type: 'string' },
+        },
+        required: ['constructor', 'toString'],
+      },
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getAllByText('This field is required')).toHaveLength(2);
+
+    const count = screen.getByRole('spinbutton', { name: /constructor/i });
+    const note = screen.getByRole('textbox', { name: /toString/i });
+    expect(count).toHaveValue(null);
+    expect(note).toHaveValue('');
+    await userEvent.type(count, '0');
+    await userEvent.type(note, 'Example');
+    await userEvent.clear(count);
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getAllByText('This field is required')).toHaveLength(1);
+
+    await userEvent.type(count, '0');
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(onSubmit).toHaveBeenCalledWith('elicitation-1', { constructor: 0, toString: 'Example' });
+  });
+
   it('keeps the unknown requester visible on a cancelled card', () => {
     renderElicitationRequest(vi.fn<SubmitElicitationResponse>(), {}, true);
 

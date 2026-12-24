@@ -36,6 +36,14 @@ const i18n = defineMessages({
     id: 'jsonSchemaForm.selectPlaceholder',
     defaultMessage: 'Select...',
   },
+  true: {
+    id: 'jsonSchemaForm.true',
+    defaultMessage: 'True',
+  },
+  false: {
+    id: 'jsonSchemaForm.false',
+    defaultMessage: 'False',
+  },
   noFields: {
     id: 'jsonSchemaForm.noFields',
     defaultMessage: 'No fields to display',
@@ -79,26 +87,13 @@ export default function JsonSchemaForm({
   disabled = false,
 }: JsonSchemaFormProps) {
   const intl = useIntl();
-  const [formData, setFormData] = useState<Record<string, unknown>>(() => {
-    const initial: Record<string, unknown> = {};
-    if (schema.properties) {
-      const isRequired = (key: string) => schema.required?.includes(key) ?? false;
-      for (const [key, prop] of Object.entries(schema.properties)) {
-        if (prop.default !== undefined) {
-          initial[key] = prop.default;
-        } else if (prop.type === 'boolean') {
-          initial[key] = false;
-        } else if (prop.type === 'number' || prop.type === 'integer') {
-          initial[key] = prop.minimum ?? 0;
-        } else if (prop.enum && prop.enum.length > 0 && isRequired(key)) {
-          initial[key] = prop.enum[0];
-        } else {
-          initial[key] = '';
-        }
-      }
-    }
-    return initial;
-  });
+  const [formData, setFormData] = useState<Record<string, unknown>>(() =>
+    Object.fromEntries(
+      Object.entries(schema.properties ?? {})
+        .filter(([, prop]) => prop.default !== undefined)
+        .map(([key, prop]) => [key, prop.default])
+    )
+  );
 
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -109,7 +104,10 @@ export default function JsonSchemaForm({
 
       const isRequired = schema.required?.includes(key);
 
-      if (isRequired && (value === '' || value === null || value === undefined)) {
+      if (
+        isRequired &&
+        (value === null || value === undefined || (value === '' && !prop.enum?.includes('')))
+      ) {
         return intl.formatMessage(i18n.fieldRequired);
       }
 
@@ -140,7 +138,13 @@ export default function JsonSchemaForm({
 
   const handleChange = useCallback(
     (key: string, value: unknown) => {
-      setFormData((prev) => ({ ...prev, [key]: value }));
+      setFormData((prev) => {
+        const next = { ...prev, [key]: value };
+        if (value === undefined) {
+          delete next[key];
+        }
+        return next;
+      });
 
       const error = validateField(key, value);
       setErrors((prev) => {
@@ -159,10 +163,11 @@ export default function JsonSchemaForm({
     (e: React.FormEvent) => {
       e.preventDefault();
 
-      const newErrors: Record<string, string> = {};
+      const newErrors: Record<string, string> = Object.create(null);
       if (schema.properties) {
         for (const key of Object.keys(schema.properties)) {
-          const error = validateField(key, formData[key]);
+          const value = Object.hasOwn(formData, key) ? formData[key] : undefined;
+          const error = validateField(key, value);
           if (error) {
             newErrors[key] = error;
           }
@@ -180,42 +185,31 @@ export default function JsonSchemaForm({
   );
 
   const renderField = (key: string, prop: JsonSchemaProperty) => {
-    const value = formData[key];
-    const error = errors[key];
-    const isRequired = schema.required?.includes(key);
-
-    if (prop.enum) {
+    const value = Object.hasOwn(formData, key) ? formData[key] : undefined;
+    const error = Object.hasOwn(errors, key) ? errors[key] : undefined;
+    if (prop.enum || prop.type === 'boolean') {
+      const options = prop.enum ?? [true, false];
+      const selectedIndex = options.findIndex((option) => option === value);
       return (
         <select
           id={key}
-          value={String(value ?? '')}
-          onChange={(e) => handleChange(key, e.target.value)}
+          aria-describedby={prop.description ? `${key}-description` : undefined}
+          value={selectedIndex === -1 ? '' : String(selectedIndex)}
+          onChange={(e) =>
+            handleChange(key, e.target.value === '' ? undefined : options[Number(e.target.value)])
+          }
           disabled={disabled}
           className="flex h-9 w-full rounded-md border focus:border-border-secondary hover:border-border-secondary bg-background-primary px-3 py-1 text-base transition-colors focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
         >
-          {!isRequired && <option value="">{intl.formatMessage(i18n.selectPlaceholder)}</option>}
-          {prop.enum.map((option) => (
-            <option key={option} value={option}>
-              {option}
+          <option value="">{intl.formatMessage(i18n.selectPlaceholder)}</option>
+          {options.map((option, index) => (
+            <option key={String(option)} value={String(index)}>
+              {typeof option === 'boolean'
+                ? intl.formatMessage(option ? i18n.true : i18n.false)
+                : option}
             </option>
           ))}
         </select>
-      );
-    }
-
-    if (prop.type === 'boolean') {
-      return (
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            id={key}
-            checked={Boolean(value)}
-            onChange={(e) => handleChange(key, e.target.checked)}
-            disabled={disabled}
-            className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-          />
-          <span className="text-sm text-text-primary">{prop.description || key}</span>
-        </label>
       );
     }
 
@@ -228,7 +222,7 @@ export default function JsonSchemaForm({
           onChange={(e) => {
             const numValue =
               prop.type === 'integer' ? parseInt(e.target.value, 10) : parseFloat(e.target.value);
-            handleChange(key, isNaN(numValue) ? '' : numValue);
+            handleChange(key, isNaN(numValue) ? undefined : numValue);
           }}
           min={prop.minimum}
           max={prop.maximum}
@@ -261,16 +255,7 @@ export default function JsonSchemaForm({
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
       {Object.entries(schema.properties).map(([key, prop]) => {
         const isRequired = schema.required?.includes(key);
-        const error = errors[key];
-
-        if (prop.type === 'boolean') {
-          return (
-            <div key={key} className="flex flex-col gap-1">
-              {renderField(key, prop)}
-              {error && <span className="text-red-500 text-xs">{error}</span>}
-            </div>
-          );
-        }
+        const error = Object.hasOwn(errors, key) ? errors[key] : undefined;
 
         return (
           <div key={key} className="flex flex-col gap-1">
@@ -278,8 +263,10 @@ export default function JsonSchemaForm({
               {key}
               {isRequired && <span className="text-red-500 ml-1">*</span>}
             </label>
-            {prop.description && prop.type !== 'boolean' && (
-              <span className="text-xs text-text-secondary">{prop.description}</span>
+            {prop.description && (
+              <span id={`${key}-description`} className="text-xs text-text-secondary">
+                {prop.description}
+              </span>
             )}
             {renderField(key, prop)}
             {error && <span className="text-red-500 text-xs">{error}</span>}
