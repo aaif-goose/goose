@@ -345,6 +345,63 @@ describe('HistoryEngine', () => {
     expect(stats.bytesOnDisk).toBeLessThan(MAX_HISTORY_FILE_SIZE_BYTES / 100);
   });
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'keeps every version when the history cannot be read during a save',
+    async () => {
+      const { engine, matterFolder } = await makeHarness();
+      const file = path.join(matterFolder, 'notes.md');
+      for (const text of ['one', 'two', 'three']) {
+        await fsp.writeFile(file, text);
+        await engine.takeSnapshot({ kind: 'saved' });
+      }
+      const before = await engine.listFileHistory('notes.md');
+      expect(before).toHaveLength(3);
+
+      const ref = path.join(engine.gitdir, 'refs/heads/main');
+      await fsp.writeFile(file, 'four');
+      const other = new HistoryEngine({
+        matterId: generateUlid(),
+        matterFolder,
+        userDataDir: await makeTempDir('patbeam-userdata-'),
+      });
+      await fsp.cp(engine.gitdir, other.gitdir, { recursive: true });
+      for (const [reader, blocked] of [
+        [engine, ref],
+        [engine, engine.gitdir],
+        [other, path.join(other.gitdir, 'refs/heads/main')],
+      ] as const) {
+        const { mode } = await fsp.stat(blocked);
+        await fsp.chmod(blocked, 0o000);
+        try {
+          await expect(reader.listFileHistory('notes.md')).rejects.toThrow('cannot be read');
+          await expect(reader.takeSnapshot({ kind: 'saved' })).rejects.toThrow('cannot be read');
+        } finally {
+          await fsp.chmod(blocked, mode);
+        }
+      }
+
+      for (const reader of [engine, other]) {
+        await reader.takeSnapshot({ kind: 'saved' });
+        const after = await reader.listFileHistory('notes.md');
+        expect(after.slice(1)).toEqual(before);
+        expect(after).toHaveLength(4);
+      }
+    }
+  );
+
+  it('does not start again over a damaged history, and leaves no temporary file', async () => {
+    const { engine, matterFolder } = await makeHarness();
+    await fsp.writeFile(path.join(matterFolder, 'notes.md'), 'one');
+    await engine.takeSnapshot({ kind: 'saved' });
+    expect((await fsp.readdir(engine.gitdir)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+
+    const ref = path.join(engine.gitdir, 'refs/heads/main');
+    await fsp.writeFile(ref, '');
+    await fsp.writeFile(path.join(matterFolder, 'notes.md'), 'two');
+    await expect(engine.takeSnapshot({ kind: 'saved' })).rejects.toThrow('cannot be read');
+    expect(await fsp.readFile(ref, 'utf8')).toBe('');
+  });
+
   it('adds no version when nothing changed', async () => {
     const { engine } = await makeHarness(HistoryEngine, async (folder) => {
       await fsp.writeFile(path.join(folder, 'notes.md'), '# Notes\n');

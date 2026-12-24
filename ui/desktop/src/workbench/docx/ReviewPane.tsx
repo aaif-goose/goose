@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -567,7 +568,7 @@ export const ReviewPane = memo(function ReviewPane({
   // A new check has no rows for a moment: the row stays selected, for example after a choice.
   const rowCount = basisItems?.length;
   const lastRowCountRef = useRef(rowCount);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (rowCount === undefined || rowCount === lastRowCountRef.current) return;
     lastRowCountRef.current = rowCount;
     setBasisIndex(null);
