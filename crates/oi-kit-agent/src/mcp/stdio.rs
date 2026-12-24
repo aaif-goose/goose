@@ -12,7 +12,7 @@ use crate::extension::{ExtensionError, ExtensionResult, ProcessExit};
 use crate::mcp::client::{ConnectContext, McpClient};
 use crate::mcp::container::Container;
 use crate::mcp::malware_check;
-use crate::subprocess::spawn_long_lived_mcp_subprocess;
+use crate::subprocess::{spawn_long_lived_mcp_subprocess, ExtensionProcessGroup};
 
 pub(super) async fn connect<C: super::ExtensionSpec>(
     host: &dyn ExtensionHost<C>,
@@ -142,6 +142,12 @@ async fn spawn_command(
         true => crate::subprocess::spawn_probe(command)?,
         _ => spawn_long_lived_mcp_subprocess(command).await?,
     };
+    // A connection-test probe kills its own process group when it is dropped.
+    let process_group = if probe {
+        None
+    } else {
+        transport.id().map(ExtensionProcessGroup::new)
+    };
     let mut stderr = stderr.ok_or_else(|| {
         ExtensionError::SetupError("failed to attach child process stderr".to_owned())
     })?;
@@ -153,7 +159,12 @@ async fn spawn_command(
     });
 
     match McpClient::connect(transport, ctx).await {
-        Ok(client) => Ok(client),
+        Ok(mut client) => {
+            if let Some(group) = process_group {
+                client.attach_process_group(group);
+            }
+            Ok(client)
+        }
         Err(error) => Err(match stderr_task.await? {
             Ok(stderr_content) => ProcessExit::new(stderr_content, error).into(),
             Err(e) => e.into(),
