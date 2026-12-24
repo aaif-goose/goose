@@ -1,10 +1,13 @@
+use crate::agents::provider_manager::Backend;
 use crate::agents::{ExtensionLoadResult, StateMachineServices};
 use crate::config::{Config, GooseMode};
 use crate::providers::inventory::{ProviderInventoryEntry, ProviderInventoryService};
 use crate::providers::maps_all_responses_efforts;
 use crate::session::session_manager::SessionUsageTotals;
 use crate::session::Session;
+use crate::slash_commands::slash_command;
 use crate::slash_commands::types::{SlashCommandEntry, SlashCommandSource};
+use crate::slash_commands::util::normalize_command_name;
 use agent_client_protocol::schema::v1::{
     AvailableCommand, AvailableCommandInput, AvailableCommandsUpdate, SessionConfigOption,
     SessionConfigOptionCategory, SessionConfigSelectOption, SessionId, SessionInfo, SessionMode,
@@ -14,9 +17,10 @@ use agent_client_protocol::{Client, ConnectionTo};
 use oi_kit_providers::model::ModelConfig;
 use oi_kit_providers::thinking::{ThinkingEffort, ThinkingEffortCapability, ThinkingEffortSupport};
 use serde::Serialize;
+use std::collections::HashSet;
 use strum::{EnumMessage, VariantNames};
 
-use super::agent_session::resolve_effort_value;
+use super::agent_session::{resolve_effort_value, AgentSession};
 use super::server::{
     build_usage_updates, DEFAULT_PROVIDER_ID, DEFAULT_PROVIDER_LABEL, UNSET_MODEL_ID,
 };
@@ -514,49 +518,77 @@ fn slash_command_to_available_command(entry: SlashCommandEntry) -> AvailableComm
     command.meta(meta)
 }
 
-pub(super) fn available_commands_for_working_dir(
-    working_dir: &std::path::Path,
-) -> Vec<AvailableCommand> {
-    available_commands_for_optional_working_dir(Some(working_dir))
-}
-
-pub(super) fn available_commands_for_optional_working_dir(
+/// On an agent session goose's own commands come first and win a clash of names, as they
+/// do when the command is run.
+pub(super) fn available_commands(
     working_dir: Option<&std::path::Path>,
+    agent: Option<&AgentSession>,
 ) -> Vec<AvailableCommand> {
-    if !crate::agents::execute_commands::slash_commands_enabled() {
-        return Vec::new();
+    let mut commands = match (
+        crate::agents::execute_commands::slash_commands_enabled(),
+        agent,
+    ) {
+        (false, _) => Vec::new(),
+        (true, None) => slash_command::list_acp_commands(working_dir),
+        (true, Some(_)) => slash_command::list_agent_session_commands(),
+    };
+    if let Some(agent) = agent {
+        let taken: HashSet<String> = commands
+            .iter()
+            .map(|command| normalize_command_name(&command.name))
+            .collect();
+        commands.extend(
+            agent
+                .agent
+                .snapshot()
+                .commands
+                .into_iter()
+                .filter(|command| !taken.contains(&normalize_command_name(&command.name)))
+                .map(|command| SlashCommandEntry {
+                    name: command.name,
+                    description: command.description,
+                    source: SlashCommandSource::Builtin,
+                    source_path: None,
+                    input_hint: command.input_hint,
+                }),
+        );
     }
-
-    crate::slash_commands::slash_command::list_acp_commands(working_dir)
+    commands
         .into_iter()
         .map(slash_command_to_available_command)
         .collect()
 }
 
-fn available_commands_update(working_dir: &std::path::Path) -> AvailableCommandsUpdate {
-    AvailableCommandsUpdate::new(available_commands_for_working_dir(working_dir))
+pub(super) fn available_commands_notification(
+    session: &Session,
+    backend: &Backend,
+) -> SessionNotification {
+    SessionNotification::new(
+        SessionId::new(session.id.clone()),
+        SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(available_commands(
+            Some(&session.working_dir),
+            backend.agent(),
+        ))),
+    )
 }
 
 pub(super) fn send_session_setup_notifications(
     cx: &ConnectionTo<Client>,
     session: &Session,
+    backend: &Backend,
     totals: &SessionUsageTotals,
     context_limit: usize,
     supports_goose_custom_notifications: bool,
 ) -> Result<(), agent_client_protocol::Error> {
-    let session_id = SessionId::new(session.id.clone());
     let updates = build_usage_updates(session, totals, context_limit);
     if supports_goose_custom_notifications {
         cx.send_notification(updates.custom)?;
     }
     cx.send_notification(SessionNotification::new(
-        session_id.clone(),
+        SessionId::new(session.id.clone()),
         SessionUpdate::UsageUpdate(updates.standard),
     ))?;
-    cx.send_notification(SessionNotification::new(
-        session_id,
-        SessionUpdate::AvailableCommandsUpdate(available_commands_update(&session.working_dir)),
-    ))
+    cx.send_notification(available_commands_notification(session, backend))
 }
 
 #[cfg(test)]

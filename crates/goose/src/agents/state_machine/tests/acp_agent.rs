@@ -39,6 +39,8 @@ use crate::hooks::HookManager;
 use crate::permission::Permission;
 use crate::recipe::{Recipe, Response};
 use crate::session::{SessionManager, SessionType};
+use crate::slash_commands::slash_command::list_agent_session_commands;
+use crate::slash_commands::types::SlashCommandSource;
 use crate::token_counter::create_token_counter;
 
 const AGENT: &str = "acp-test";
@@ -841,7 +843,15 @@ async fn goose_answers_its_own_commands_and_the_agent_gets_the_rest() -> Result<
              - model: sonnet (offers sonnet, opus)",
         ]
     );
-    assert!(harness.prompts().is_empty());
+    for offered in list_agent_session_commands() {
+        if offered.source == SlashCommandSource::Builtin {
+            harness.run(&format!("/{}", offered.name)).await?;
+        }
+    }
+    assert!(
+        harness.prompts().is_empty(),
+        "a command goose offers as its own went to the agent"
+    );
 
     assert_eq!(harness.run("/review the diff").await?, ["agent: reviewing"]);
     harness.run("/clear").await?;

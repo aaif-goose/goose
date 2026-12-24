@@ -2,9 +2,9 @@ use crate::acp::agent_session::effort_support;
 use crate::acp::custom_notifications::*;
 use crate::acp::custom_requests::*;
 pub(super) use crate::acp::response_builder::{
-    active_run_meta, agent_thinking_effort_support, build_config_options, build_mode_state,
-    build_model_state, build_provider_options, build_session_info,
-    build_session_info_with_active_run, build_session_setup_config,
+    active_run_meta, agent_thinking_effort_support, available_commands_notification,
+    build_config_options, build_mode_state, build_model_state, build_provider_options,
+    build_session_info, build_session_info_with_active_run, build_session_setup_config,
     send_session_setup_notifications, session_meta, session_provider_selection,
     session_response_meta, should_refresh_inventory_for_session_init,
 };
@@ -71,6 +71,7 @@ use anyhow::Result;
 use fs_err as fs;
 use futures::future::{BoxFuture, FutureExt};
 use futures::stream::{self, BoxStream, StreamExt};
+use oi_kit_acp::client::Snapshot;
 use oi_kit_agent::mcp::client::GooseMcpHostInfo;
 use oi_kit_providers::errors::ProviderError;
 use rmcp::model::{
@@ -332,8 +333,8 @@ pub struct AcpConnection {
     client_cx: OnceCell<ConnectionTo<Client>>,
     session_name_update_tx:
         std::sync::OnceLock<mpsc::UnboundedSender<crate::session::SessionNameUpdate>>,
-    thinking_effort_update_tx: mpsc::UnboundedSender<String>,
-    thinking_effort_update_rx: Mutex<Option<mpsc::UnboundedReceiver<String>>>,
+    backend_update_tx: mpsc::UnboundedSender<(String, BackendChange)>,
+    backend_update_rx: Mutex<Option<mpsc::UnboundedReceiver<(String, BackendChange)>>>,
     config_dir: std::path::PathBuf,
     provider_inventory: ProviderInventoryService,
     additional_source_roots: Vec<SourceRoot>,
@@ -801,6 +802,11 @@ struct SessionTarget {
     cancel_token: Option<CancellationToken>,
 }
 
+enum BackendChange {
+    Effort,
+    Commands,
+}
+
 struct PendingToolPermission {
     request_id: String,
     tool_name: String,
@@ -936,7 +942,7 @@ impl AcpConnection {
     pub(super) async fn prepare_session_setup_by_id(
         &self,
         session_id: &str,
-    ) -> Result<(Session, SessionUsageTotals, usize), agent_client_protocol::Error> {
+    ) -> Result<(Session, Backend, SessionUsageTotals, usize), agent_client_protocol::Error> {
         loop {
             let session = self
                 .services
@@ -990,7 +996,7 @@ impl AcpConnection {
                 .get_session_usage_totals(session_id)
                 .await
                 .unwrap_or_default();
-            return Ok((session, totals, context_limit));
+            return Ok((session, backend, totals, context_limit));
         }
     }
 
@@ -1019,7 +1025,7 @@ impl AcpConnection {
         let services = options.services;
         let provider_inventory =
             ProviderInventoryService::new(services.session_manager.storage().clone());
-        let (thinking_effort_update_tx, thinking_effort_update_rx) = mpsc::unbounded_channel();
+        let (backend_update_tx, backend_update_rx) = mpsc::unbounded_channel();
 
         Ok(Self {
             live_voice: options.live_voice,
@@ -1037,8 +1043,8 @@ impl AcpConnection {
             client_requests_tool_call_label_enrichment: OnceCell::new(),
             client_cx: OnceCell::new(),
             session_name_update_tx: std::sync::OnceLock::new(),
-            thinking_effort_update_tx,
-            thinking_effort_update_rx: Mutex::new(Some(thinking_effort_update_rx)),
+            backend_update_tx,
+            backend_update_rx: Mutex::new(Some(backend_update_rx)),
             config_dir: options.config_dir,
             provider_inventory,
             additional_source_roots: options.additional_source_roots,
@@ -1232,15 +1238,15 @@ impl AcpConnection {
     }
 
     async fn register_acp_session(&self, session_id: String) {
-        self.subscribe_thinking_effort_updates(&session_id).await;
+        self.subscribe_backend_updates(&session_id).await;
     }
 
-    async fn subscribe_thinking_effort_updates(&self, session_id: &str) {
+    async fn subscribe_backend_updates(&self, session_id: &str) {
         let Ok(backend) = self.services.backend(session_id).await else {
             return;
         };
         let session_id = session_id.to_string();
-        let tx = self.thinking_effort_update_tx.clone();
+        let tx = self.backend_update_tx.clone();
         match backend {
             Backend::Provider(provider) => {
                 let Some(mut updates) = provider.subscribe_thinking_effort_support() else {
@@ -1248,7 +1254,10 @@ impl AcpConnection {
                 };
                 tokio::spawn(async move {
                     while updates.changed().await.is_ok() {
-                        if tx.send(session_id.clone()).is_err() {
+                        if tx
+                            .send((session_id.clone(), BackendChange::Effort))
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -1256,16 +1265,30 @@ impl AcpConnection {
             }
             Backend::Agent(agent) => {
                 let mut snapshots = agent.agent.subscribe();
-                let mut support = effort_support(&snapshots.borrow_and_update().config_options);
+                let read = |snapshot: &Snapshot| {
+                    (
+                        effort_support(&snapshot.config_options),
+                        snapshot.commands.clone(),
+                    )
+                };
+                let (mut support, mut commands) = read(&snapshots.borrow_and_update());
                 tokio::spawn(async move {
                     while snapshots.changed().await.is_ok() {
-                        let latest = effort_support(&snapshots.borrow_and_update().config_options);
-                        if latest == support {
-                            continue;
+                        let (latest_support, latest_commands) =
+                            read(&snapshots.borrow_and_update());
+                        let mut changes = Vec::new();
+                        if latest_support != support {
+                            support = latest_support;
+                            changes.push(BackendChange::Effort);
                         }
-                        support = latest;
-                        if tx.send(session_id.clone()).is_err() {
-                            break;
+                        if latest_commands != commands {
+                            commands = latest_commands;
+                            changes.push(BackendChange::Commands);
+                        }
+                        for change in changes {
+                            if tx.send((session_id.clone(), change)).is_err() {
+                                return;
+                            }
                         }
                     }
                 });
@@ -1273,14 +1296,14 @@ impl AcpConnection {
         }
     }
 
-    async fn start_thinking_effort_update_forwarder(self: &Arc<Self>, cx: &ConnectionTo<Client>) {
-        let Some(mut updates) = self.thinking_effort_update_rx.lock().await.take() else {
+    async fn start_backend_update_forwarder(self: &Arc<Self>, cx: &ConnectionTo<Client>) {
+        let Some(mut updates) = self.backend_update_rx.lock().await.take() else {
             return;
         };
         let services = Arc::downgrade(self);
         let cx = cx.clone();
         tokio::spawn(async move {
-            while let Some(session_id) = updates.recv().await {
+            while let Some((session_id, change)) = updates.recv().await {
                 let Some(services) = services.upgrade() else {
                     break;
                 };
@@ -1293,23 +1316,37 @@ impl AcpConnection {
                 {
                     continue;
                 }
-                let session_id = SessionId::new(session_id);
-                match services.build_config_update(&session_id).await {
-                    Ok((notification, _)) => {
+                let notification = match change {
+                    BackendChange::Effort => services
+                        .build_config_update(&SessionId::new(session_id.clone()))
+                        .await
+                        .map(|(notification, _)| notification),
+                    BackendChange::Commands => {
+                        async {
+                            let session = services
+                                .services
+                                .session_manager
+                                .get_session(&session_id, false)
+                                .await
+                                .internal_err()?;
+                            let backend = services
+                                .services
+                                .backend(&session_id)
+                                .await
+                                .internal_err()?;
+                            Ok(available_commands_notification(&session, &backend))
+                        }
+                        .await
+                    }
+                };
+                match notification {
+                    Ok(notification) => {
                         if let Err(error) = cx.send_notification(notification) {
-                            warn!(
-                                session_id = %session_id,
-                                %error,
-                                "Failed to forward thinking-effort config update"
-                            );
+                            warn!(session_id = %session_id, %error, "Failed to forward backend update");
                         }
                     }
                     Err(error) => {
-                        warn!(
-                            session_id = %session_id,
-                            ?error,
-                            "Failed to build thinking-effort config update"
-                        );
+                        warn!(session_id = %session_id, ?error, "Failed to build backend update");
                     }
                 }
             }
@@ -2655,7 +2692,7 @@ impl AcpConnection {
             .internal_err_ctx("Failed to switch provider")?;
         if switching {
             self.pending_providers.lock().await.remove(session_id);
-            self.subscribe_thinking_effort_updates(session_id).await;
+            self.subscribe_backend_updates(session_id).await;
         }
         Ok(())
     }
@@ -2774,9 +2811,10 @@ mod tests {
     use crate::acp::{AgentConfig, AgentSession};
     use crate::session::session_manager::SessionType;
     use agent_client_protocol::schema::v1::{
-        ContentChunk, EmbeddedResource, EnvVariable, McpServer, McpServerHttp, McpServerSse,
-        McpServerStdio, PermissionOptionId, ResourceLink, Role as AcpRole,
-        SelectedPermissionOutcome, SessionConfigSelectOption, TextResourceContents,
+        AvailableCommand, AvailableCommandsUpdate, ContentChunk, EmbeddedResource, EnvVariable,
+        McpServer, McpServerHttp, McpServerSse, McpServerStdio, PermissionOptionId, ResourceLink,
+        Role as AcpRole, SelectedPermissionOutcome, SessionConfigSelectOption,
+        TextResourceContents,
     };
     use oi_kit_acp::client::testing::{MockAgent, Step};
     use oi_kit_acp::client::AcpAgent;
@@ -3903,7 +3941,7 @@ print(\"hello, world\")
         (server, session)
     }
 
-    async fn with_effort_updates_forwarded<F>(
+    async fn with_backend_updates_forwarded<F>(
         server: Arc<AcpConnection>,
         session_id: &str,
         scenario: impl FnOnce(mpsc::UnboundedReceiver<SessionNotification>) -> F + Send,
@@ -3950,7 +3988,7 @@ print(\"hello, world\")
                 ByteStreams::new(server_write.compat_write(), server_read.compat()),
                 async move |cx: ConnectionTo<Client>| {
                     server.client_cx.set(cx.clone()).unwrap();
-                    server.start_thinking_effort_update_forwarder(&cx).await;
+                    server.start_backend_update_forwarder(&cx).await;
                     scenario(notification_rx).await;
                     Ok(())
                 },
@@ -4014,11 +4052,142 @@ print(\"hello, world\")
             .unwrap();
 
         let session_id = &session.id;
-        with_effort_updates_forwarded(server, session_id, |mut notifications| async move {
+        with_backend_updates_forwarded(server, session_id, |mut notifications| async move {
             provider.update("xhigh", &["default", "high", "xhigh"]);
 
             let (current, _) = forwarded_thinking_effort(&mut notifications, session_id).await;
             assert_eq!(current, "xhigh");
+        })
+        .await;
+    }
+
+    async fn run_session_on(
+        server: &AcpConnection,
+        session: &Session,
+        outgoing: impl futures::AsyncWrite + Send + 'static,
+        incoming: impl futures::AsyncRead + Send + 'static,
+    ) -> Arc<AgentSession> {
+        // The name of a registered agent, because the config update lists that agent's models.
+        let agent = Arc::new(
+            AgentSession::open(
+                "claude-acp".to_string(),
+                GooseMode::Auto,
+                AgentConfig {
+                    command: PathBuf::new(),
+                    args: vec![],
+                    env_remove: vec![],
+                    work_dir: session.working_dir.clone(),
+                    mcp_servers: vec![],
+                    session_config_options: vec![],
+                    model_config_option_id: None,
+                    mode_mapping: HashMap::new(),
+                },
+                AcpAgent::connect_with_streams(outgoing, incoming)
+                    .await
+                    .unwrap(),
+                None,
+            )
+            .await
+            .unwrap(),
+        );
+        server
+            .services
+            .providers
+            .set_backend(&session.id, Backend::Agent(agent.clone()))
+            .await;
+        server
+            .services
+            .switch_provider(
+                &session.id,
+                "claude-acp",
+                oi_kit_providers::model::ModelConfig::new(crate::acp::ACP_CURRENT_MODEL),
+            )
+            .await
+            .unwrap();
+        agent
+    }
+
+    #[tokio::test]
+    async fn an_agents_commands_are_offered_next_to_the_ones_goose_answers() {
+        fn offers(names: &[&str]) -> SessionUpdate {
+            SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(
+                names
+                    .iter()
+                    .map(|name| AvailableCommand::new(name.to_string(), "from the agent"))
+                    .collect(),
+            ))
+        }
+        const GOOSE: bool = false;
+        const AGENT: bool = true;
+        // Recipe commands come from the user's configuration, so they are left out.
+        fn built_in(commands: &[AvailableCommand]) -> Vec<(&str, bool)> {
+            commands
+                .iter()
+                .filter(|command| {
+                    command.meta.as_ref().unwrap()["commandType"].as_str() == Some("Builtin")
+                })
+                .map(|command| {
+                    (
+                        command.name.as_str(),
+                        command.description == "from the agent",
+                    )
+                })
+                .collect()
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let (server, session) = effort_update_server(root.path()).await;
+        let (learns_review, gate) = tokio::sync::oneshot::channel();
+        let (_mock, outgoing, incoming) = MockAgent {
+            opening_updates: vec![offers(&["plan", "status"])],
+            prompts: vec![vec![
+                Step::Gate(gate),
+                Step::Update(offers(&["plan", "status", "review"])),
+            ]],
+            ..Default::default()
+        }
+        .start();
+        let agent = run_session_on(&server, &session, outgoing, incoming).await;
+
+        let listed = server
+            .on_list_slash_commands(ListSlashCommandsRequest {
+                cwd: None,
+                session_id: Some(session.id.clone()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            built_in(&listed.available_commands),
+            [("doctor", GOOSE), ("status", GOOSE), ("plan", AGENT)],
+            "goose's status wins over the agent's, and what goose would pass on is not offered"
+        );
+
+        let session_id = &session.id;
+        with_backend_updates_forwarded(server, session_id, |mut notifications| async move {
+            let mut turn = agent
+                .agent
+                .prompt(&Message::user().with_text("what can you do"))
+                .await
+                .unwrap();
+            learns_review.send(()).unwrap();
+            while turn.next().await.is_some() {}
+
+            let notification = tokio::time::timeout(Duration::from_secs(1), notifications.recv())
+                .await
+                .expect("timed out waiting for the command list")
+                .unwrap();
+            let SessionUpdate::AvailableCommandsUpdate(update) = notification.update else {
+                panic!("expected a command list");
+            };
+            assert_eq!(
+                built_in(&update.available_commands),
+                [
+                    ("doctor", GOOSE),
+                    ("status", GOOSE),
+                    ("plan", AGENT),
+                    ("review", AGENT)
+                ]
+            );
         })
         .await;
     }
@@ -4055,46 +4224,10 @@ print(\"hello, world\")
             ..Default::default()
         }
         .start();
-        // The name of a registered agent, because the config update lists that agent's models.
-        let agent = Arc::new(
-            AgentSession::open(
-                "claude-acp".to_string(),
-                GooseMode::Auto,
-                AgentConfig {
-                    command: PathBuf::new(),
-                    args: vec![],
-                    env_remove: vec![],
-                    work_dir: root.path().to_path_buf(),
-                    mcp_servers: vec![],
-                    session_config_options: vec![],
-                    model_config_option_id: None,
-                    mode_mapping: HashMap::new(),
-                },
-                AcpAgent::connect_with_streams(outgoing, incoming)
-                    .await
-                    .unwrap(),
-                None,
-            )
-            .await
-            .unwrap(),
-        );
-        server
-            .services
-            .providers
-            .set_backend(&session.id, Backend::Agent(agent.clone()))
-            .await;
-        server
-            .services
-            .switch_provider(
-                &session.id,
-                "claude-acp",
-                oi_kit_providers::model::ModelConfig::new(crate::acp::ACP_CURRENT_MODEL),
-            )
-            .await
-            .unwrap();
+        let agent = run_session_on(&server, &session, outgoing, incoming).await;
 
         let session_id = &session.id;
-        with_effort_updates_forwarded(server, session_id, |mut notifications| async move {
+        with_backend_updates_forwarded(server, session_id, |mut notifications| async move {
             let mut turn = agent
                 .agent
                 .prompt(&Message::user().with_text("think harder"))

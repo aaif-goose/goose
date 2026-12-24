@@ -28,6 +28,19 @@ pub fn list_acp_commands(working_dir: Option<&Path>) -> Vec<SlashCommandEntry> {
     )
 }
 
+/// What goose answers itself on a session that runs on an agent. The agent gets the rest.
+pub fn list_agent_session_commands() -> Vec<SlashCommandEntry> {
+    let mut builtins = list_builtin_commands();
+    builtins.retain(|command| matches!(command.name.as_str(), "doctor" | "status"));
+    merge_command_sources(
+        builtins,
+        super::recipe_slash_command::commands_from_mappings(
+            super::recipe_slash_command::list_commands(),
+        ),
+        Vec::new(),
+    )
+}
+
 pub fn is_builtin_command(command: &str) -> bool {
     let command = normalize_command_name(command);
     // The static list leaves out aliases, and `summarize` is an alias of `compact`.

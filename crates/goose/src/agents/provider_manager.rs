@@ -28,6 +28,13 @@ impl Backend {
         }
     }
 
+    pub fn agent(&self) -> Option<&AgentSession> {
+        match self {
+            Backend::Provider(_) => None,
+            Backend::Agent(agent) => Some(agent),
+        }
+    }
+
     pub async fn context_limit(&self, model: &str) -> Result<usize> {
         match self {
             Backend::Provider(provider) => {
