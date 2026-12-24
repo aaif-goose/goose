@@ -9,9 +9,11 @@ use futures::FutureExt;
 use oi_kit_provider_types::conversation::message::Message;
 use oi_kit_provider_types::conversation::Conversation;
 use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
+use rmcp::model::ServerNotification;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
+use crate::events::AgentEvent;
 use crate::operation::{
     applied, not_applicable, Emitter, Operation, OperationResult, OperationStream,
 };
@@ -32,6 +34,7 @@ pub enum SubagentOutcome {
 #[derive(Debug, Clone)]
 pub enum SubagentUpdate {
     ToParent(Message),
+    Notification(String, ServerNotification),
     Finished(SubagentOutcome),
 }
 
@@ -136,7 +139,7 @@ fn tracked_updates(
             });
             let rest = match update {
                 SubagentUpdate::Finished(_) => None,
-                SubagentUpdate::ToParent(_) => Some(updates),
+                SubagentUpdate::ToParent(_) | SubagentUpdate::Notification(_, _) => Some(updates),
             };
             Some(((subagent_session_id, update), rest))
         }
@@ -226,7 +229,7 @@ where
                 (subagent_session_id, SubagentUpdate::Finished(outcome)) => {
                     return Some((subagent_session_id, outcome))
                 }
-                (_, SubagentUpdate::ToParent(_)) => {}
+                (_, SubagentUpdate::ToParent(_) | SubagentUpdate::Notification(_, _)) => {}
             }
         });
         for (subagent_session_id, outcome) in finished {
@@ -282,6 +285,10 @@ where
             let outcome = match update {
                 SubagentUpdate::ToParent(message) => {
                     emit.message(message);
+                    continue;
+                }
+                SubagentUpdate::Notification(request_id, notification) => {
+                    emit.emit(AgentEvent::McpNotification((request_id, notification)));
                     continue;
                 }
                 SubagentUpdate::Finished(outcome) => outcome,

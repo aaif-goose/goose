@@ -2127,6 +2127,7 @@ impl AcpConnection {
         let mut output_token_limit_reached = false;
         let mut output_limit = OutputTokenLimitTracker::default();
         let mut tool_requests = HashMap::new();
+        let mut completed_tool_calls = HashSet::new();
         let mut chain_tracker = ToolChainTracker::default();
         let mut last_message_was_error = false;
         let mut context_limit = None;
@@ -2173,6 +2174,7 @@ impl AcpConnection {
                                 None
                             }
                             MessageContent::ToolResponse(tool_response) => {
+                                completed_tool_calls.insert(tool_response.id.clone());
                                 chain_tracker.record_response(&tool_response.id)
                             }
                             content if breaks_consecutive_tool_calls(content) => {
@@ -2187,9 +2189,12 @@ impl AcpConnection {
                     }
                 }
                 Ok(crate::agents::AgentEvent::McpNotification((request_id, notification))) => {
-                    if let Some(update) =
-                        tool_notifications::tool_notification_update(request_id, notification)
-                    {
+                    let is_completed = completed_tool_calls.contains(&request_id);
+                    if let Some(update) = tool_notifications::tool_notification_update(
+                        request_id,
+                        notification,
+                        is_completed,
+                    ) {
                         let tool_call_notifier = ToolCallNotifier::new(cx, acp_session_id);
                         tool_call_notifier.send_update(update)?;
                     }

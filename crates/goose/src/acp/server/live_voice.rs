@@ -265,6 +265,7 @@ impl AcpConnection {
         };
 
         let mut tool_requests = HashMap::new();
+        let mut completed_tool_calls = HashSet::new();
         let mut outcome_message_id: Option<String> = None;
         let mut outcome = String::new();
         let target = SessionTarget {
@@ -283,6 +284,8 @@ impl AcpConnection {
                     for content in &projected_message.content {
                         if let MessageContent::ToolRequest(tool_request) = content {
                             tool_requests.insert(tool_request.id.clone(), tool_request.clone());
+                        } else if let MessageContent::ToolResponse(tool_response) = content {
+                            completed_tool_calls.insert(tool_response.id.clone());
                         }
                         let should_project = match content {
                             MessageContent::ToolRequest(_)
@@ -328,9 +331,12 @@ impl AcpConnection {
                     }
                 }
                 Ok(crate::agents::AgentEvent::McpNotification((request_id, notification))) => {
-                    if let Some(update) =
-                        tool_notifications::tool_notification_update(request_id, notification)
-                    {
+                    let is_completed = completed_tool_calls.contains(&request_id);
+                    if let Some(update) = tool_notifications::tool_notification_update(
+                        request_id,
+                        notification,
+                        is_completed,
+                    ) {
                         let _ = ToolCallNotifier::new(&cx, &acp_session_id).send_update(update);
                     }
                 }
