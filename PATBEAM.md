@@ -4,6 +4,10 @@
 
 See [ADR 0001 — PatBeam v1 Architecture](docs/adr/0001-patbeam-v1-architecture.md) for the full design and execution slices.
 
+## Why a Flamingo?
+
+PatBeam's mark is a flamingo. It stands for **balance**, **standing out** and **vibrancy**: that's PatBeam.
+
 ## Why Goose?
 
 - **Zero login, provider-agnostic**: no FlowLeap account or backend required — bring any LLM provider Goose supports (Anthropic, OpenAI, Google, OpenRouter, Ollama / local models).
