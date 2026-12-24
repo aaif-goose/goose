@@ -15,10 +15,26 @@ use std::{
     collections::HashMap,
     fs,
     io::{self, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 const WORKING_DIR_HEADER: &str = "agent-working-dir";
+
+fn build_instructions(global_memory_dir: &Path) -> String {
+    formatdoc! {r#"
+         This extension stores and retrieves categorized information with tagging support.
+
+         Storage:
+         - Local: .goose/memory/ (project-specific)
+         - Global: {} (user-wide)
+
+         Save proactively when users share preferences, project configurations, workflow patterns,
+         or recurring commands. Always confirm with the user before saving. Suggest relevant
+         categories and tags, and clarify storage scope (local vs global).
+
+         Use category "*" with retrieve_memories or remove_memory_category to access all entries.
+        "#, global_memory_dir.display()}
+}
 
 fn is_reserved_windows_category(category: &str) -> bool {
     let basename = category
@@ -116,23 +132,11 @@ impl Default for MemoryServer {
 #[tool_router(router = tool_router)]
 impl MemoryServer {
     pub fn new() -> Self {
-        let instructions = formatdoc! {r#"
-             This extension stores and retrieves categorized information with tagging support.
-
-             Storage:
-             - Local: .goose/memory/ (project-specific)
-             - Global: ~/.config/goose/memory/ (user-wide)
-
-             Save proactively when users share preferences, project configurations, workflow patterns,
-             or recurring commands. Always confirm with the user before saving. Suggest relevant
-             categories and tags, and clarify storage scope (local vs global).
-
-             Use category "*" with retrieve_memories or remove_memory_category to access all entries.
-            "#};
-
         let global_memory_dir = choose_app_strategy(crate::APP_STRATEGY.clone())
             .map(|strategy| strategy.in_config_dir("memory"))
             .unwrap_or_else(|_| PathBuf::from(".config/goose/memory"));
+
+        let instructions = build_instructions(&global_memory_dir);
 
         let mut memory_router = Self {
             tool_router: Self::tool_router(),
@@ -887,5 +891,28 @@ mod tests {
 
         let filesystem = memory_error(io::Error::new(io::ErrorKind::PermissionDenied, "denied"));
         assert_eq!(filesystem.code, ErrorCode::INTERNAL_ERROR);
+    }
+
+    #[test]
+    fn test_instructions_use_non_default_config_dir() {
+        let temp_dir = tempdir().unwrap();
+        let global_memory_dir = temp_dir.path().join("custom-config").join("memory");
+
+        let instructions = build_instructions(&global_memory_dir);
+
+        assert!(instructions.contains(&format!(
+            "- Global: {} (user-wide)",
+            global_memory_dir.display()
+        )));
+        assert!(!instructions.contains("~/.config/goose/memory"));
+    }
+
+    #[test]
+    fn test_new_instructions_include_resolved_global_memory_dir() {
+        let server = MemoryServer::new();
+
+        assert!(server
+            .get_instructions()
+            .contains(&server.global_memory_dir.display().to_string()));
     }
 }
