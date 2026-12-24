@@ -2,6 +2,7 @@ use crate::{
     agents::{
         state_machine::messages_since_kickoff, AgentEvent, SessionConfig, StateMachineServices,
     },
+    config::Config,
     conversation::message::{ActionRequiredData, Message, MessageContent},
     prompt_template::render_template,
     session::extension_data::{EnabledExtensionsState, ExtensionState},
@@ -22,6 +23,7 @@ use tracing::Instrument;
 
 #[derive(Serialize)]
 pub struct SubagentPromptContext {
+    pub self_identify_text: Option<String>,
     pub max_turns: usize,
     pub tool_count: usize,
     pub available_tools: String,
@@ -292,6 +294,9 @@ async fn build_subagent_prompt(
     render_template(
         "subagent_system.md",
         &SubagentPromptContext {
+            self_identify_text: Config::global()
+                .get_goose_self_identify_text()
+                .map(|text| keep_identity_as_written(&text)),
             max_turns,
             tool_count: tool_names.len(),
             available_tools: tool_names.join(", "),
@@ -300,16 +305,47 @@ async fn build_subagent_prompt(
     .map_err(|e| anyhow!("Failed to render subagent system prompt: {}", e))
 }
 
+/// The subagent prompt becomes the session's `system_prompt_override`, which
+/// `PromptManager` renders as a template a second time. Passing the identity as a
+/// string literal makes that second render print it as written, even with `{{` in it.
+fn keep_identity_as_written(text: &str) -> String {
+    // JSON string escapes are a subset of what minijinja string literals accept.
+    format!("{{{{ {} }}}}", serde_json::Value::from(text))
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
     use futures::StreamExt;
 
-    use super::{failure_reason, spawn_run};
+    use super::{failure_reason, keep_identity_as_written, spawn_run, SubagentPromptContext};
     use crate::conversation::message::{Message, MessageErrorKind};
+    use crate::prompt_template::{render_string, render_template};
     use oi_kit_agent::subagent::{SubagentOutcome, SubagentUpdate};
+    use serde_json::json;
+    use test_case::test_case;
     use tokio::sync::{mpsc, oneshot};
+
+    #[test_case("You are {{Acme}}'s assistant."; "template braces")]
+    #[test_case("You are {{ unclosed"; "unmatched braces")]
+    #[test_case("Say \"hi\" \\ then\nstop."; "quotes backslash and newline")]
+    fn subagent_prompt_keeps_identity_text_as_written(identity: &str) {
+        let root = tempfile::tempdir().unwrap();
+        let _env = env_lock::lock_env([("GOOSE_PATH_ROOT", root.path().to_str())]);
+        let context = SubagentPromptContext {
+            self_identify_text: Some(keep_identity_as_written(identity)),
+            max_turns: 5,
+            tool_count: 0,
+            available_tools: String::new(),
+        };
+
+        let subagent_prompt = render_template("subagent_system.md", &context).unwrap();
+        // PromptManager renders the subagent's system_prompt_override a second time.
+        let prompt = render_string(&subagent_prompt, &json!({})).unwrap();
+
+        assert!(prompt.starts_with(identity), "{prompt}");
+    }
 
     #[tokio::test]
     async fn dropping_a_started_run_aborts_its_task() {
