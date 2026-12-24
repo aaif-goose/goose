@@ -353,7 +353,7 @@ fn host_settings(stop_hook_block_cap: u32) -> TurnSettings {
         on_failure_timeout: Duration::ZERO,
         stop_hook_block_cap,
         tool_pair_summarization: false,
-        defer_tools: false,
+        deferral: crate::agents::ToolDeferralStrategy::Off,
         always_load_tools: Vec::new(),
         compaction_threshold: 1.0,
         compaction_token_limit: usize::MAX,

@@ -25,6 +25,7 @@ mod ops_subdirectory_hints;
 mod ops_thinking_recovery;
 mod ops_tool_pair_compaction;
 mod ops_toolcalling;
+mod ops_wrapper_toolcalling;
 mod session;
 pub(crate) use session::run as run_goose;
 mod tool_approval;
@@ -79,4 +80,5 @@ pub(super) use ops_tool_pair_compaction::ToolPairCompactionOperation;
 pub(super) use ops_toolcalling::{
     ExpiredToolsOperation, GooseExtensions, ToolDeferral, ToolDeferralOperation,
 };
+pub(super) use ops_wrapper_toolcalling::WrapperToolOperation;
 pub(super) use tool_approval::GooseToolApproval;

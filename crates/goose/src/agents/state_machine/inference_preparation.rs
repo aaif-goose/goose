@@ -50,15 +50,25 @@ impl InferenceRequestPreparer<Session> for GooseInferenceRequestPreparer<'_> {
         #[cfg(not(feature = "code-mode"))]
         let code_execution_mode = false;
 
+        let InferenceInput {
+            tools: input_tools,
+            prompt_parts,
+            moim_parts,
+            execution_tools,
+        } = input;
         let goose_mode = session.goose_mode;
         if goose_mode == GooseMode::SmartApprove {
+            // Wrapper deferral hides MCP tools from the request's tool list, but
+            // their annotations still have to reach permission inspection.
+            let mut annotation_tools = input_tools.clone();
+            annotation_tools.extend(execution_tools);
             self.tool_inspection_manager
-                .apply_tool_annotations(&input.tools);
+                .apply_tool_annotations(&annotation_tools);
         }
         let tools =
-            crate::agents::reply_parts::prepare_inference_tools(input.tools, code_execution_mode);
+            crate::agents::reply_parts::prepare_inference_tools(input_tools, code_execution_mode);
         let system_prompt =
-            PromptManager::new().build_system_prompt(session, input.prompt_parts, goose_mode)?;
+            PromptManager::new().build_system_prompt(session, prompt_parts, goose_mode)?;
         let turn = messages_since_kickoff(conversation)?;
         let turn_start = turn
             .first()
@@ -74,7 +84,7 @@ impl InferenceRequestPreparer<Session> for GooseInferenceRequestPreparer<'_> {
         let additional_messages = crate::agents::moim::turn_context_event(
             &session.working_dir,
             context_limit,
-            input.moim_parts,
+            moim_parts,
             turn_start,
         )
         .filter(|event| Some(event.as_concat_text()) != last)

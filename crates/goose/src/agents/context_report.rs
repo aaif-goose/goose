@@ -153,8 +153,10 @@ impl StateMachineServices {
             .collect_inference_input(&session, &next_conversation)
             .await?;
         if session.goose_mode == crate::config::GooseMode::SmartApprove {
+            let mut annotation_tools = input.tools.clone();
+            annotation_tools.extend(input.execution_tools.iter().cloned());
             self.tool_inspection_manager
-                .apply_tool_annotations(&input.tools);
+                .apply_tool_annotations(&annotation_tools);
         }
         let tools =
             crate::agents::reply_parts::prepare_inference_tools(input.tools, code_execution_active);
@@ -177,9 +179,10 @@ impl StateMachineServices {
         }
 
         let mut messages = next_request_messages(&persisted);
-        // The prompt that will follow is unknown, but the turn-context event
-        // appended after it is not.
         messages.extend(turn_context);
+        machine
+            .amend_outgoing_messages(&session, &persisted, &tools, &mut messages)
+            .await?;
         let messages = Conversation::new_unvalidated(messages);
         let request_messages = merge_consecutive_messages_for_request(messages.messages().clone());
         let (request_tools, request_messages, counted_messages) = if toolshim {

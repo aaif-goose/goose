@@ -190,6 +190,185 @@ async fn configured_tools_remain_eager_with_deferral() -> Result<()> {
 }
 
 #[tokio::test]
+async fn wrapper_deferral_hides_tools_behind_call_tool() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_wrapper_deferral();
+    api.on("add one").call(
+        "call_tool",
+        json!({"tool": ADD, "arguments_json": r#"{"value":1}"#}),
+    );
+    api.on("result: 1").reply("one");
+
+    let result = pipeline.run(["add one"]).await?;
+
+    let calls = api.calls();
+    assert!(calls[0].advertises_tool("call_tool"));
+    assert!(calls[0].advertises_tool("enable_tools"));
+    assert!(!calls[0].advertises_tool(ADD));
+    assert!(!calls[0].advertises_tool(DIVIDE));
+    assert!(calls[0].system_contains("MCP tools available through call_tool"));
+    assert!(calls[0].system_contains(ADD));
+    assert!(!calls[0].advertises_tool(APP_ONLY));
+    assert_eq!(pipeline.calculator_total(), 1);
+    result.assert_message(-2, ToolResponse, "result: 1");
+    result.assert_message(-1, Agent, "one");
+    let conversation = result.conversation();
+    assert!(conversation.messages().iter().any(|message| {
+        message.content.iter().any(|content| {
+            content
+                .as_tool_request()
+                .and_then(|request| request.tool_call.as_ref().ok())
+                .is_some_and(|call| call.name.as_ref() == ADD)
+        })
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn wrapper_keeps_always_load_tools_eager() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline
+        .with_wrapper_deferral()
+        .with_always_load_tools(vec![ADD.to_string()]);
+    api.on("add one").call(ADD, value(1));
+    api.on("result: 1").reply("done");
+
+    pipeline.run(["add one"]).await?;
+
+    let calls = api.calls();
+    assert!(calls[0].advertises_tool(ADD));
+    assert!(calls[0].advertises_tool("call_tool"));
+    assert!(calls[0].advertises_tool("enable_tools"));
+    assert!(!calls[0].advertises_tool(DIVIDE));
+    assert!(!calls[0].system_contains(&format!("{ADD},")));
+    assert!(calls[0].system_contains(DIVIDE));
+    Ok(())
+}
+
+#[tokio::test]
+async fn wrapper_call_is_approved_under_the_real_tool_name() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline
+        .with_wrapper_deferral()
+        .with_goose_mode(GooseMode::Approve)
+        .await;
+    api.on("add one").calls([(
+        "wrapper",
+        "call_tool",
+        json!({"tool": ADD, "arguments_json": r#"{"value":1}"#}),
+    )]);
+
+    let awaiting_confirmation = pipeline.run(["add one"]).await?;
+
+    assert_eq!(pipeline.calculator_total(), 0);
+    awaiting_confirmation.assert_message(-1, Confirmation, ADD);
+    api.on("result: 1").reply("approved");
+    pipeline.confirm("wrapper", Permission::AllowOnce).await?;
+    let result = pipeline.resume().await?;
+    result.assert_message(-2, ToolResponse, "result: 1");
+    result.assert_message(-1, Agent, "approved");
+    assert_eq!(pipeline.calculator_total(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn wrapper_enable_tools_returns_definitions_in_tail() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_wrapper_deferral();
+    api.on("show the schema")
+        .call("enable_tools", json!({"tool_names": [ADD]}));
+    api.on("definitions only").reply("seen");
+
+    let result = pipeline.run(["show the schema"]).await?;
+
+    let calls = api.calls();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].advertises_tool("enable_tools"));
+    assert!(!calls[0].advertises_tool(ADD));
+    assert!(calls[1].system_contains("MCP tools available through call_tool"));
+    result.assert_message(-1, Agent, "seen");
+    let definitions = result
+        .conversation()
+        .messages()
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(|content| content.as_tool_response())
+        .filter_map(|response| response.tool_result.as_ref().ok())
+        .filter_map(|result| result.structured_content.as_ref())
+        .find(|content| content["tools"].is_array())
+        .expect("enable_tools returned definitions");
+    assert_eq!(definitions["tools"][0]["name"], ADD);
+    assert!(definitions["tools"][0]["parameters"].is_object());
+    assert!(calls[1].input_contains("Add a value to the running total"));
+    assert!(calls[1].input_contains("\"parameters\""));
+    Ok(())
+}
+
+#[tokio::test]
+async fn wrapper_enable_tools_rejects_unknown_and_app_only_tools() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_wrapper_deferral();
+    api.on("show unknown").call(
+        "enable_tools",
+        json!({"tool_names": ["calculator__missing"]}),
+    );
+    api.on("no such tool").reply("noted");
+    let result = pipeline.run(["show unknown"]).await?;
+    result.assert_message(-2, ToolResponse, "Unknown MCP tool: calculator__missing");
+
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_wrapper_deferral();
+    api.on("show app only")
+        .call("enable_tools", json!({"tool_names": [APP_ONLY]}));
+    api.on("not model visible").reply("noted");
+    let result = pipeline.run(["show app only"]).await?;
+    result.assert_message(-2, ToolResponse, &format!("Unknown MCP tool: {APP_ONLY}"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn wrapper_recovers_leaked_mistral_tool_call_text() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_wrapper_deferral();
+    api.on("add one")
+        .reply(format!("[TOOL_CALLS]{ADD}[ARGS]{{\"value\":1}}"));
+    api.on("result: 1").reply("one");
+
+    let result = pipeline.run(["add one"]).await?;
+
+    assert_eq!(pipeline.calculator_total(), 1);
+    result.assert_message(-2, ToolResponse, "result: 1");
+    result.assert_message(-1, Agent, "one");
+    assert!(result
+        .conversation()
+        .messages()
+        .iter()
+        .all(|message| !message.as_concat_text().contains("[TOOL_CALLS]")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn wrapper_recovers_leaked_tool_call_text_split_across_streamed_chunks() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_wrapper_deferral();
+    api.on("add one")
+        .reply(format!("go [TOOL_CALLS]{ADD}[ARGS]{{\"value\" : 1}}"));
+    api.on("result: 1").reply("one");
+
+    let result = pipeline.run(["add one"]).await?;
+
+    assert_eq!(pipeline.calculator_total(), 1);
+    result.assert_message(-2, ToolResponse, "result: 1");
+    result.assert_message(-1, Agent, "one");
+    assert!(result
+        .conversation()
+        .messages()
+        .iter()
+        .all(|message| !message.as_concat_text().contains("[TOOL_CALLS]")));
+    Ok(())
+}
+
+#[tokio::test]
 async fn deferred_tools_follow_the_conversation_lifecycle() -> Result<()> {
     let (pipeline, api) = test_pipeline().await?;
     let pipeline = pipeline.with_deferred_tools();

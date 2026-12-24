@@ -15,6 +15,7 @@ use crate::agents::state_machine::tool_hooks::{fire_post_tool_hooks, fire_pre_to
 use crate::agents::state_machine::{
     messages_since_kickoff, Emitter, GooseEffect, Operation, RunStatus, StateMachine,
 };
+use crate::agents::tool_deferral::ToolDeferralStrategy;
 use crate::agents::tool_snapshot::ToolSnapshot;
 use crate::agents::{AgentEvent, StateMachineServices, StateMachineServicesConfig, TurnSettings};
 use crate::config::permission::{PermissionLevel, PermissionManager};
@@ -301,7 +302,13 @@ impl TestPipeline {
 
     pub(super) fn with_deferred_tools(mut self) -> Self {
         assert!(!self.services.initialized());
-        self.turn_settings.defer_tools = true;
+        self.turn_settings.deferral = ToolDeferralStrategy::Lookup;
+        self
+    }
+
+    pub(super) fn with_wrapper_deferral(mut self) -> Self {
+        assert!(!self.services.initialized());
+        self.turn_settings.deferral = ToolDeferralStrategy::Wrapper;
         self
     }
 
@@ -936,7 +943,7 @@ async fn build_test_pipeline(
             on_failure_timeout: std::time::Duration::from_secs(1),
             stop_hook_block_cap: 3,
             tool_pair_summarization: true,
-            defer_tools: false,
+            deferral: ToolDeferralStrategy::Off,
             always_load_tools: Vec::new(),
             compaction_threshold: COMPACTION_THRESHOLD,
             compaction_token_limit: usize::MAX,
@@ -1267,13 +1274,14 @@ impl TestRun {
     }
 }
 
-const TOOL_OPERATIONS: [&str; 8] = [
+const TOOL_OPERATIONS: [&str; 9] = [
     "final_output",
     "tool_approval",
     "skills",
     "expired_tools",
     "extensions",
     "tool_deferral",
+    "wrapper_tools",
     "platform_extensions",
     "unhandled_tool_calls",
 ];
