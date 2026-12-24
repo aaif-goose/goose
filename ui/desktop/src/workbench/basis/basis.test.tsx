@@ -304,6 +304,27 @@ describe('the "Basis" list of the review pane', () => {
     expect(basis.showPlace).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps a row that the person selects at the moment the rows appear', async () => {
+    render(pane(await makeBasis()));
+    const list = await openList();
+    let clicked = false;
+    const clickWhenShown = () => {
+      if (clicked || list.querySelectorAll('[data-basis-row]').length !== 3) return;
+      clicked = true;
+      fireEvent.click(within(rowsOf(list)[1]).getAllByRole('button')[0]);
+    };
+    const observer = new MutationObserver(clickWhenShown);
+    observer.observe(document.body, { childList: true, subtree: true });
+    clickWhenShown();
+    await waitFor(() => expect(clicked).toBe(true));
+    observer.disconnect();
+
+    expect(within(rowsOf(list)[1]).getAllByRole('button')[0]).toHaveAttribute(
+      'aria-current',
+      'true'
+    );
+  });
+
   it('lets the person choose a passage, and shows the choice as theirs', async () => {
     const basis = await makeBasis();
     const { rerender } = render(pane(basis));
