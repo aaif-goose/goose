@@ -92,7 +92,7 @@ function rowFor(item: BasisItem, linkOf: (place: BasisPlace) => string | undefin
     text: item.text,
     authors: item.authors,
   };
-  if (item.result === 'deletion') return row;
+  if (item.result === 'deletion') return { ...row, ...(item.isClaimDeleted ? { claim_is_deleted: true } : {}) };
   const addition = { ...row, compared_phrase: item.phrase, ...(item.replaces.length > 0 ? { replaces: item.replaces } : {}) };
   switch (item.result) {
     case 'same-words':
@@ -115,7 +115,7 @@ function rowFor(item: BasisItem, linkOf: (place: BasisPlace) => string | undefin
         ...addition,
         ...(item.longest
           ? { longest_part_found: item.longest.phrase, places: item.longest.places.slice(0, MAX_PLACES).map(placeOf) }
-          : { single_words_found: (item.words ?? []).map(({ word, place }) => ({ word, ...placeOf(place) })) }),
+          : { parts_found: (item.parts ?? []).map(({ text, place }) => ({ text, ...placeOf(place) })) }),
       };
   }
 }

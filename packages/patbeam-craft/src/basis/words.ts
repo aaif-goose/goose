@@ -10,6 +10,8 @@ export interface BasisWords {
   basis: string;
   basisToAdd: string;
   deleted: string;
+  /** The number of a claim that is deleted in full. The amended claims can have the same number again. */
+  deletedClaim: (claim: number) => string;
   replaces: string;
   quote: (text: string) => string;
   more: (count: number) => string;
@@ -28,6 +30,7 @@ const EN: BasisWords = {
   basis: 'Basis in the application as filed',
   basisToAdd: 'Basis to be added',
   deleted: 'Deleted:',
+  deletedClaim: (claim) => `${claim} (deleted)`,
   replaces: 'Replaces:',
   quote: (text) => `“${text}”`,
   more: (count) => `and ${count} more`,
@@ -46,6 +49,7 @@ const DE: BasisWords = {
   basis: 'Grundlage in der ursprünglich eingereichten Anmeldung',
   basisToAdd: 'Grundlage zu ergänzen',
   deleted: 'Gestrichen:',
+  deletedClaim: (claim) => `${claim} (gestrichen)`,
   replaces: 'Ersetzt:',
   quote: (text) => `„${text}“`,
   more: (count) => (count === 1 ? 'und 1 weitere Stelle' : `und ${count} weitere Stellen`),
@@ -64,6 +68,7 @@ const FR: BasisWords = {
   basis: 'Fondement dans la demande telle que déposée',
   basisToAdd: 'Fondement à compléter',
   deleted: 'Supprimé\u00a0:',
+  deletedClaim: (claim) => `${claim} (supprimée)`,
   replaces: 'Remplace\u00a0:',
   quote: (text) => `«\u00a0${text}\u00a0»`,
   more: (count) => (count === 1 ? 'et 1 autre passage' : `et ${count} autres passages`),

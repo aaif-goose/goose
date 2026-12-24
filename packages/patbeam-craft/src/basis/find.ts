@@ -1,4 +1,4 @@
-import { indexSource, type BasisPlace, type BasisSourceText } from './source.js';
+import { indexSource, type BasisPlace, type BasisSourceText, type SourceIndex } from './source.js';
 import { detectBasisLanguage, tokenize, type Token } from './tokens.js';
 
 export interface SameWords {
@@ -19,6 +19,21 @@ const LIST_NUMBER_RE = /^\s*\d{1,3}\s*[.)]\s+/;
 
 export function countWords(text: string): number {
   return tokenize(text, 'unknown').filter((token) => token.kind === 'word').length;
+}
+
+/** The longest part of the tokens that the source has, with no mark at its ends. */
+export function longestFound(index: SourceIndex, tokens: readonly Token[]): { start: number; end: number } {
+  let best = { start: 0, end: 0 };
+  for (let start = 0; start + best.end - best.start < tokens.length; start += 1) {
+    if (tokens[start].kind === 'mark') continue;
+    for (let end = start + best.end - best.start + 1; end <= tokens.length; end += 1) {
+      if (index.find(tokens.slice(start, end), 1).length > 0) {
+        if (tokens[end - 1].kind !== 'mark') best = { start, end };
+        // A value is compared as a whole: "of 20" and "of 20 to" are not in "of 20 to 40", but the longer part is.
+      } else if (!tokens.slice(Math.max(start, end - 2), end).some((token) => token.kind === 'number')) break;
+    }
+  }
+  return best;
 }
 
 /** Finds words in a document with the rules of the basis check, so the two never disagree. */
@@ -47,15 +62,8 @@ export function createWordFinder(source: BasisSourceText): WordFinder {
     findLongest(given, minWords) {
       const text = given.replace(LIST_NUMBER_RE, '');
       const tokens = phraseOf(text);
-      let best: Token[] = [];
-      for (let start = 0; start + best.length < tokens.length; start += 1) {
-        if (tokens[start].kind === 'mark') continue;
-        let end = start + best.length + 1;
-        while (end <= tokens.length && index.find(tokens.slice(start, end), 1).length > 0) {
-          if (tokens[end - 1].kind !== 'mark') best = tokens.slice(start, end);
-          end += 1;
-        }
-      }
+      const { start, end } = longestFound(index, tokens);
+      const best = tokens.slice(start, end);
       return best.length === 0 || wordsIn(best) < minWords ? undefined : sameWords(text, best);
     },
   };

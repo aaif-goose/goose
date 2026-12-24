@@ -38,7 +38,9 @@ function resultText(item: BasisItem, isIncomplete: boolean): string {
     case 'different-context':
       return item.longest
         ? `Part of the phrase found: “${item.longest.phrase}”`
-        : 'Words found, but not together';
+        : item.parts?.[0]?.text.includes(' ')
+          ? 'Parts found, but not together'
+          : 'Words found, but not together';
     case 'not-found':
       return isIncomplete
         ? 'No exact words found in the text that was read'
@@ -80,7 +82,7 @@ export function firstPlaceOf(item: BasisItem): BasisPlace | undefined {
     case 'same-words':
       return item.places[0];
     case 'different-context':
-      return item.longest?.places[0] ?? item.words?.[0]?.place;
+      return item.longest?.places[0] ?? item.parts?.[0]?.place;
     case 'chosen':
       return item.place;
     default:
@@ -116,7 +118,7 @@ function placesOf(item: BasisItem): { place: BasisPlace; label?: string }[] {
     case 'different-context':
       return item.longest
         ? item.longest.places.map((place) => ({ place }))
-        : (item.words ?? []).map(({ word, place }) => ({ place, label: word }));
+        : (item.parts ?? []).map(({ text, place }) => ({ place, label: `“${text}”` }));
     case 'chosen':
       return [{ place: item.place }];
     default:
@@ -190,7 +192,12 @@ function Row({
         </span>
       </button>
       <div className="mt-0.5 flex flex-col gap-0.5 text-xs leading-[17px] text-text-secondary">
-        {item.claim !== undefined && <span>Claim {item.claim}</span>}
+        {item.claim !== undefined && (
+          <span>
+            Claim {item.claim}
+            {item.result === 'deletion' && item.isClaimDeleted ? ' (deleted)' : ''}
+          </span>
+        )}
         {item.result !== 'deletion' && item.replaces.length > 0 && (
           <span>Replaces: {item.replaces.join(' … ')}</span>
         )}

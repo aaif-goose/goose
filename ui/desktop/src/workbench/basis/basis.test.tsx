@@ -12,6 +12,7 @@ import {
 } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  type BasisItem,
   acceptDocxChanges,
   buildRedlineModel,
   proposeDocxChanges,
@@ -23,7 +24,7 @@ import { ReviewPane } from '../docx/ReviewPane';
 import { FilesMenu } from '../files';
 import { IntlTestWrapper } from '../../i18n/test-utils';
 import { askAgentAboutBasis } from './askAgent';
-import { sheetRanges } from './BasisList';
+import { BasisList, sheetRanges } from './BasisList';
 import { BasisContext, type BasisContextValue } from './basisContext';
 import { sha256Of } from './basisSource';
 import { useMatterBasis } from './useMatterBasis';
@@ -273,6 +274,75 @@ describe('the "Basis" list of the review pane', () => {
       '— Basis check of claims.docx against filed/application.docx',
     ]);
     expect(text).toContain('added matter');
+  });
+
+  it('shows the parts of a long addition, and the number of a deleted claim', async () => {
+    const row = { paraId: 'p', changeIds: ['1'], authors: ['Mara Keller'] };
+    const place = (sheet: number, quote: string) => ({ parts: [{ sheet, quote }], fromOcr: false });
+    const items: BasisItem[] = [
+      {
+        ...row,
+        claim: 1,
+        result: 'different-context',
+        text: 'layer is formed on the body for facing an electrode',
+        key: 'k',
+        range: { start: 0, end: 51 },
+        replaces: [],
+        phrase: '',
+        before: '',
+        after: '',
+        parts: [
+          { text: 'layer is formed on the body', place: place(7, 'layer is formed on the body') },
+          { text: 'for', place: place(2, 'for') },
+        ],
+      },
+      {
+        ...row,
+        claim: 2,
+        isClaimDeleted: true,
+        result: 'deletion',
+        text: '2. The layer of claim 1.',
+      },
+    ];
+    const basis = await makeBasis();
+    render(
+      <BasisList
+        basis={basis}
+        documentPath={CLAIMS_PATH}
+        state={{
+          status: 'done',
+          result: {
+            ok: true,
+            items,
+            uncompared: [],
+            unreadSheets: [],
+            hasOcrText: false,
+            language: 'en',
+          },
+        }}
+        ocr="idle"
+        currentIndex={null}
+        onSelect={vi.fn()}
+      />
+    );
+    const rows = rowsOf(screen.getByRole('complementary', { name: 'Basis' }));
+    expect(rows[0]).toHaveTextContent('Parts found, but not together');
+    fireEvent.click(
+      within(rows[0]).getByRole('button', {
+        name: '“layer is formed on the body”: sheet 7 of the PDF',
+      })
+    );
+    expect(basis.showPlace).toHaveBeenCalledWith({
+      sheet: 7,
+      quote: 'layer is formed on the body',
+    });
+    expect(rows[1]).toHaveTextContent('Claim 2 (deleted)');
+
+    const quotes = items.map((item) => askAgentAboutBasis(CLAIMS_PATH, SOURCE_PATH, item).quote);
+    expect(quotes[0]).toContain(
+      'only in parts: “layer is formed on the body”, sheet 7 of the PDF; “for”, sheet 2 of the PDF.'
+    );
+    expect(quotes[1]).toContain('Claim 2 (deleted): 2. The layer of claim 1.');
   });
 
   it('asks for the application when no file is marked', async () => {

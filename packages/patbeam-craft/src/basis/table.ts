@@ -8,7 +8,7 @@ import { basisWords, type BasisWords } from './words.js';
 const MAX_PLACES = 5;
 
 export interface BasisTableRow {
-  claim?: number;
+  claim?: string;
   /** The amended words between the words around them. A deletion has only `deleted`. */
   before: string;
   added: string;
@@ -38,7 +38,8 @@ function placesOf(item: BasisItem): BasisPlace[] {
 }
 
 function tableRow(item: BasisItem, words: BasisWords): BasisTableRow {
-  const claim = item.claim === undefined ? {} : { claim: item.claim };
+  const isClaimDeleted = item.result === 'deletion' && item.isClaimDeleted;
+  const claim = item.claim === undefined ? {} : { claim: isClaimDeleted ? words.deletedClaim(item.claim) : String(item.claim) };
   if (item.result === 'deletion') return { ...claim, before: '', added: '', after: '', deleted: [item.text] };
   const places = placesOf(item);
   const names = [...new Set(places.map((place) => describePlaceIn(words, place)))];
@@ -128,7 +129,7 @@ export function basisTableDocx({ words, rows, notes }: BasisTable, names: { sour
     tableRowXml([words.claim, words.amendment, words.basis].map((title) => paragraph(run(title, 'bold'))), true),
     ...rows.map((row) =>
       tableRowXml([
-        paragraph(run(row.claim === undefined ? '–' : String(row.claim))),
+        paragraph(run(row.claim ?? '–')),
         amendmentXml(row, words),
         row.basis ? paragraph(run(words.quote(row.basis.quote))) + paragraph(run(row.basis.place, 'grey')) : paragraph(run(words.basisToAdd, 'bold')),
       ]),
