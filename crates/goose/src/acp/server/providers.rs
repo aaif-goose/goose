@@ -463,6 +463,19 @@ fn custom_provider_config_to_dto(
     }
 }
 
+/// The provider's own sign-in comes first: a custom provider can take the `huggingface` name.
+fn native_sign_in(
+    entry: &crate::providers::provider_registry::ProviderEntry,
+    provider_id: &str,
+) -> Option<futures::future::BoxFuture<'static, anyhow::Result<()>>> {
+    entry.sign_in().or_else(|| {
+        (provider_id == crate::providers::huggingface_auth::HUGGINGFACE_PROVIDER_NAME).then(|| {
+            Box::pin(crate::providers::huggingface_auth::configure_oauth())
+                as futures::future::BoxFuture<'static, anyhow::Result<()>>
+        })
+    })
+}
+
 async fn fetch_refreshed_models(
     provider_factory: &AcpProviderFactory,
     provider_id: &str,
@@ -1135,11 +1148,7 @@ impl AcpConnection {
             .await
             .invalid_params_err_ctx("Unknown provider")?;
 
-        if req.provider_id == crate::providers::huggingface_auth::HUGGINGFACE_PROVIDER_NAME {
-            crate::providers::huggingface_auth::configure_oauth()
-                .await
-                .internal_err_ctx("Failed to authenticate provider")?;
-        } else if let Some(sign_in) = entry.sign_in() {
+        if let Some(sign_in) = native_sign_in(&entry, &req.provider_id) {
             sign_in
                 .await
                 .internal_err_ctx("Failed to authenticate provider")?;
@@ -1296,6 +1305,44 @@ impl AcpConnection {
 #[cfg(test)]
 mod tests {
     use super::mask_secret_value;
+
+    #[tokio::test]
+    async fn custom_provider_named_huggingface_signs_in_with_its_own_issuer() {
+        use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
+
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let issuer = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&issuer)
+            .await;
+        let config = oi_kit_providers::declarative::deserialize_provider_config(
+            &serde_json::json!({
+                "name": "huggingface",
+                "engine": "openai",
+                "display_name": "Gateway",
+                "base_url": "https://gateway.example/v1",
+                "oauth": {"issuer": issuer.uri(), "client_id": "goose-gateway"}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut registry = crate::providers::provider_registry::ProviderRegistry::new(None);
+        crate::config::declarative_providers::register_declarative_provider(
+            &mut registry,
+            config,
+            crate::providers::base::ProviderType::Custom,
+        );
+
+        let sign_in = super::native_sign_in(&registry.entries["huggingface"], "huggingface")
+            .expect("the provider signs in");
+        let result = sign_in.await;
+
+        assert!(result.is_err(), "the issuer has no OIDC configuration");
+        let requests = issuer.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].url.path(), "/.well-known/openid-configuration");
+    }
 
     #[test]
     fn mask_secret_value_hides_suffix_and_never_reveals_majority() {
