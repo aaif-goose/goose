@@ -6693,6 +6693,7 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "futures",
+ "goose-test-support",
  "indexmap 2.14.2",
  "indoc",
  "js-sys",
