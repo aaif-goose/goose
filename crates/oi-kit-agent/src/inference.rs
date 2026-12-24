@@ -19,8 +19,8 @@ use tracing_futures::Instrument;
 
 use crate::machine::MachineSession;
 use crate::operation::{
-    applied, messages_since_kickoff, not_applicable, trailing_error, Emitter, Inference,
-    InferenceInput, Operation, OperationResult, CLIENT_LOG,
+    applied, messages_since_kickoff, not_applicable, trailing_error, ConversationEffect, Emitter,
+    Inference, InferenceInput, Operation, OperationResult, CLIENT_LOG,
 };
 use crate::tool_call_state::add_error_response;
 use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
@@ -72,6 +72,12 @@ impl<S: MaybeSync> InferenceRequestPreparer<S> for IdentityInferenceRequestPrepa
 
 pub trait InferenceEffect: From<Message> + MaybeSend + 'static {
     fn record_usage(usage: ProviderUsage) -> Self;
+}
+
+impl InferenceEffect for ConversationEffect {
+    fn record_usage(usage: ProviderUsage) -> Self {
+        Self::RecordUsage(Box::new(usage))
+    }
 }
 
 fn is_thinking(content: &MessageContent) -> bool {
@@ -412,14 +418,18 @@ impl<'a, S: MaybeSync, E: InferenceEffect> InferenceRunner<'a, S, E> {
         self.output.lock().unwrap()
     }
 
-    fn take_output(&self) -> Vec<E> {
+    fn take_output(&self, session: &impl MachineSession, emit: &Emitter) -> Vec<E> {
         let output = std::mem::take(&mut *self.output());
         let mut effects: Vec<E> = output
             .additional_messages
             .into_iter()
             .map(E::from)
             .collect();
-        effects.extend(output.usage.into_iter().map(E::record_usage));
+        for mut usage in output.usage {
+            session.enrich_usage(&mut usage);
+            emit.queue_usage(Some(usage.clone()));
+            effects.push(E::record_usage(usage));
+        }
         effects.extend(output.accumulator.into_iter().map(E::from));
         effects
     }
@@ -439,6 +449,7 @@ impl<'a, S: MaybeSync, E: InferenceEffect> InferenceRunner<'a, S, E> {
 
     fn error_outcome(
         &self,
+        session: &impl MachineSession,
         err: &ProviderError,
         tools: &[rmcp::model::Tool],
         operation_logs: &mut Vec<String>,
@@ -460,24 +471,24 @@ impl<'a, S: MaybeSync, E: InferenceEffect> InferenceRunner<'a, S, E> {
         } else {
             self.emit_message(message, emit);
         }
-        applied(self.take_output())
+        applied(self.take_output(session, emit))
     }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
-impl<S: MaybeSync, E: InferenceEffect> Operation<S, E> for InferenceRunner<'_, S, E> {
+impl<S: MachineSession, E: InferenceEffect> Operation<S, E> for InferenceRunner<'_, S, E> {
     fn name(&self) -> &'static str {
         "llm"
     }
 
     async fn finalize_cancellation(
         &self,
-        _session: &S,
+        session: &S,
         _conversation: &Conversation,
-        _emit: &Emitter,
+        emit: &Emitter,
     ) -> Vec<E> {
-        self.take_output()
+        self.take_output(session, emit)
     }
 }
 
@@ -576,6 +587,7 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                 Ok(stream) => stream,
                 Err(err) => {
                     return self.error_outcome(
+                        session,
                         &err,
                         &tools,
                         &mut operation_logs,
@@ -606,6 +618,7 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                     Ok(chunk) => chunk,
                     Err(err) => {
                         return self.error_outcome(
+                            session,
                             &err,
                             &tools,
                             &mut operation_logs,
@@ -654,7 +667,7 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
             if !hide_response {
                 self.answer_unadvertised_tool_calls(&tools, emit);
             }
-            applied(self.take_output())
+            applied(self.take_output(session, emit))
         }
         .instrument(span)
         .await

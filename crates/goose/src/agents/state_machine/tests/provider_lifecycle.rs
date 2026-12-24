@@ -543,9 +543,21 @@ async fn usage_and_provider_errors_survive_persistence() -> Result<()> {
     assert_eq!(result.session.usage.total_tokens, Some(total_tokens));
     assert_eq!(result.session.usage.input_tokens, Some(input_tokens));
     assert_eq!(result.session.usage.output_tokens, Some(output_tokens));
-    assert!(result.events.iter().any(
-        |event| matches!(event, AgentEvent::Usage(usage) if usage.usage.total_tokens == Some(total_tokens))
-    ));
+    let usage_events: Vec<_> = result
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Usage(usage) => Some(usage),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(usage_events.len(), 1);
+    assert_eq!(usage_events[0].usage.total_tokens, Some(total_tokens));
+    let totals = pipeline
+        .session_manager
+        .get_session_usage_totals(&result.session.id)
+        .await?;
+    assert_eq!(totals.accumulated_usage.total_tokens, Some(total_tokens));
     assert!(result
         .events
         .iter()
@@ -564,6 +576,11 @@ async fn usage_and_provider_errors_survive_persistence() -> Result<()> {
             .and_then(|usage| usage.total_tokens),
         Some(total_tokens)
     );
+    let saved_usage = assistant.metadata.usage.as_ref().unwrap();
+    assert!(saved_usage.cost.is_some());
+    assert_eq!(usage_events[0].cost, saved_usage.cost);
+    assert_eq!(usage_events[0].cost_source, saved_usage.cost_source);
+    assert_eq!(totals.accumulated_cost, saved_usage.cost);
 
     api.on("stream then fail")
         .reply("partial response")
@@ -572,9 +589,17 @@ async fn usage_and_provider_errors_survive_persistence() -> Result<()> {
     let stream_total =
         api.calls().last().unwrap().input_tokens() + "partial response".chars().count() as i64;
     assert_eq!(result.session.usage.total_tokens, Some(stream_total));
-    assert!(result.events.iter().any(
+    assert_eq!(result.events.iter().filter(
         |event| matches!(event, AgentEvent::Usage(usage) if usage.usage.total_tokens == Some(stream_total))
-    ));
+    ).count(), 1);
+    let totals = pipeline
+        .session_manager
+        .get_session_usage_totals(&result.session.id)
+        .await?;
+    assert_eq!(
+        totals.accumulated_usage.total_tokens,
+        Some(total_tokens + stream_total)
+    );
     assert!(result
         .events
         .iter()

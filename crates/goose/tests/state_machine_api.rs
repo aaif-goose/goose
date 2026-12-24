@@ -139,6 +139,13 @@ async fn custom_pipeline_supports_step_apply_run_and_usage() -> Result<()> {
     };
     assert_eq!(emitted.id, persisted.id);
     assert_eq!(persisted.as_concat_text(), "first turn answered");
+    let usage_events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|event| match event {
+            AgentEvent::Usage(usage) => Some(usage.usage.total_tokens),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(usage_events, vec![Some(12)]);
 
     session_manager
         .add_message(&session.id, &Message::user().with_text("second turn"))
@@ -168,6 +175,13 @@ async fn custom_pipeline_supports_step_apply_run_and_usage() -> Result<()> {
     let terminal_usage = token_state_from_session_and_totals(&session, &totals);
     assert_eq!(terminal_usage.total_tokens, 12);
     assert_eq!(terminal_usage.accumulated_total_tokens, 24);
+    let usage_events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|event| match event {
+            AgentEvent::Usage(usage) => Some(usage.usage.total_tokens),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(usage_events, vec![Some(12)]);
 
     Ok(())
 }

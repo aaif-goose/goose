@@ -24,11 +24,14 @@ struct SummarizeContext {
 pub struct Summary {
     pub message: Message,
     pub usage: ProviderUsage,
+    /// Whether the provider supplied token counts or cost before any estimation.
+    pub has_reported_usage: bool,
 }
 
 #[derive(Debug)]
 pub struct UnusableSummaryError {
     pub usage: ProviderUsage,
+    pub has_reported_usage: bool,
     reason: &'static str,
 }
 
@@ -155,6 +158,9 @@ pub async fn summarize(
 
         match model.complete(&system_prompt, &request).await {
             Ok((response, mut usage)) => {
+                let has_reported_usage = usage.usage != Default::default() || usage.cost.is_some();
+                // Usage must reflect the raw model output (billable tokens),
+                // not the smaller rendered summary.
                 if let Some(estimator) = estimator {
                     ensure_usage_tokens(&mut usage, estimator, &system_prompt, &request, &response)
                         .await;
@@ -169,9 +175,15 @@ pub async fn summarize(
                     return Ok(Summary {
                         message: summary_message(&summary_text, &templates.summary),
                         usage,
+                        has_reported_usage,
                     });
                 };
-                return Err(UnusableSummaryError { usage, reason }.into());
+                return Err(UnusableSummaryError {
+                    usage,
+                    has_reported_usage,
+                    reason,
+                }
+                .into());
             }
             Err(ProviderError::ContextLengthExceeded(_)) if !has_tool_responses => {
                 return Err(anyhow::anyhow!(
