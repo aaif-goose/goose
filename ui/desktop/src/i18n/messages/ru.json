@@ -3923,6 +3923,9 @@
   "settings.help.title": {
     "defaultMessage": "Помощь и отзывы"
   },
+  "settings.language.catalan": {
+    "defaultMessage": "Каталанский"
+  },
   "settings.language.description": {
     "defaultMessage": "Выберите язык интерфейса goose"
   },

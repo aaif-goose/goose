@@ -3923,6 +3923,9 @@
   "settings.help.title": {
     "defaultMessage": "ヘルプとフィードバック"
   },
+  "settings.language.catalan": {
+    "defaultMessage": "カタルーニャ語"
+  },
   "settings.language.description": {
     "defaultMessage": "goose の表示言語を選択"
   },
