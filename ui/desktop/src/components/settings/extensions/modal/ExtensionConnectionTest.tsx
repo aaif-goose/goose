@@ -15,7 +15,7 @@ const i18n = defineMessages({
   failed: { id: 'extensionConnectionTest.failed', defaultMessage: 'Connection failed' },
   requestFailed: {
     id: 'extensionConnectionTest.requestFailed',
-    defaultMessage: 'Goose could not complete the connection test.',
+    defaultMessage: 'PatBeam could not complete the connection test.',
   },
   copy: { id: 'extensionConnectionTest.copy', defaultMessage: 'Copy error' },
 });

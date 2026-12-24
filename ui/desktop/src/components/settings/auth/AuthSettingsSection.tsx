@@ -21,7 +21,7 @@ const i18n = defineMessages({
   },
   description: {
     id: 'authSettings.description',
-    defaultMessage: 'Manage provider credentials stored locally by goose.',
+    defaultMessage: 'Manage provider credentials stored locally by PatBeam.',
   },
   loading: {
     id: 'authSettings.loading',

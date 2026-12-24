@@ -32,7 +32,7 @@ impl ProviderDescriptor for CursorAgentProvider {
         )
         .with_setup_steps(vec![
             "Install the Cursor CLI and run `cursor-agent login`.",
-            "Choose a project you trust. goose starts Cursor with `--trust` for that directory.",
+            "Choose a project you trust. PatBeam starts Cursor with `--trust` for that directory.",
         ])
         .with_setup(
             ProviderSetupMetadata::cli_agent(

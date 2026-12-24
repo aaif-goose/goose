@@ -39,7 +39,7 @@
     "defaultMessage": "Delete \"{name}\"? This cannot be undone."
   },
   "appsView.description": {
-    "defaultMessage": "MCPサーバーのアプリケーションと、goose自身が作成したアプリです。チャット画面で新しいアプリの作成を依頼すると、ここに表示されます。"
+    "defaultMessage": "MCPサーバーのアプリケーションと、PatBeam自身が作成したアプリです。チャット画面で新しいアプリの作成を依頼すると、ここに表示されます。"
   },
   "appsView.errorLoading": {
     "defaultMessage": "アプリの読み込みエラー: {error}"
@@ -57,7 +57,7 @@
     "defaultMessage": "アプリを読み込み中..."
   },
   "appsView.noAppsDescription": {
-    "defaultMessage": "チャットを開き、欲しいアプリをgooseに依頼してください。gooseが作成したアプリがここに表示されます。誰かから共有されたアプリがある場合は、上のボタンでインポートできます。"
+    "defaultMessage": "チャットを開き、欲しいアプリをPatBeamに依頼してください。PatBeamが作成したアプリがここに表示されます。誰かから共有されたアプリがある場合は、上のボタンでインポートできます。"
   },
   "appsView.noAppsTitle": {
     "defaultMessage": "利用可能なアプリはありません"
@@ -96,7 +96,7 @@
     "defaultMessage": "認証情報を削除しました"
   },
   "authSettings.description": {
-    "defaultMessage": "gooseがローカルに保存したプロバイダー認証情報を管理します。"
+    "defaultMessage": "PatBeamがローカルに保存したプロバイダー認証情報を管理します。"
   },
   "authSettings.empty": {
     "defaultMessage": "ローカルに保存されたプロバイダー認証情報は見つかりませんでした。"
@@ -183,10 +183,10 @@
     "defaultMessage": "起動"
   },
   "chat.notification.taskComplete.body": {
-    "defaultMessage": "クリックしてGooseにフォーカスを戻します。"
+    "defaultMessage": "クリックしてPatBeamにフォーカスを戻します。"
   },
   "chat.notification.taskComplete.title": {
-    "defaultMessage": "Gooseがタスクを完了しました。"
+    "defaultMessage": "PatBeamがタスクを完了しました。"
   },
   "chatInput.attachmentImageLimit": {
     "defaultMessage": "メッセージごとに最大 {limit} 枚の画像を添付できます"
@@ -240,13 +240,13 @@
     "defaultMessage": "画像の保存を待機中..."
   },
   "chatSettings.modeDescription": {
-    "defaultMessage": "Gooseがツールや拡張機能とどのようにやり取りするかを設定します"
+    "defaultMessage": "PatBeamがツールや拡張機能とどのようにやり取りするかを設定します"
   },
   "chatSettings.modeTitle": {
     "defaultMessage": "モード"
   },
   "chatSettings.responseStylesDescription": {
-    "defaultMessage": "Gooseの回答の形式とスタイルを選択します"
+    "defaultMessage": "PatBeamの回答の形式とスタイルを選択します"
   },
   "chatSettings.responseStylesTitle": {
     "defaultMessage": "回答スタイル"
@@ -267,10 +267,10 @@
     "defaultMessage": "設定エディター"
   },
   "configSettings.description": {
-    "defaultMessage": "gooseの設定を編集します"
+    "defaultMessage": "PatBeamの設定を編集します"
   },
   "configSettings.descriptionWithProvider": {
-    "defaultMessage": "gooseの設定を編集します（{provider} の現在の設定）"
+    "defaultMessage": "PatBeamの設定を編集します（{provider} の現在の設定）"
   },
   "configSettings.done": {
     "defaultMessage": "完了"
@@ -390,7 +390,7 @@
     "defaultMessage": "{model} · {limit} トークンのコンテキストウィンドウ"
   },
   "contextXray.providerManagesContext": {
-    "defaultMessage": "{provider} は独自の会話履歴を保持し、goose からは最新のプロンプトのみを受け取るため、内訳を表示するリクエストはありません。"
+    "defaultMessage": "{provider} は独自の会話履歴を保持し、PatBeam からは最新のプロンプトのみを受け取るため、内訳を表示するリクエストはありません。"
   },
   "contextXray.refresh": {
     "defaultMessage": "更新"
@@ -414,7 +414,7 @@
     "defaultMessage": "最大ターン数"
   },
   "conversationLimitsDropdown.maxTurnsDescription": {
-    "defaultMessage": "Gooseがユーザー入力を求めるまでのエージェントの最大ターン数"
+    "defaultMessage": "PatBeamがユーザー入力を求めるまでのエージェントの最大ターン数"
   },
   "costTracker.costUnavailable": {
     "defaultMessage": "{model} のコストデータは利用できません（入力 {inputTokens} トークン、出力 {outputTokens} トークン）"
@@ -834,7 +834,7 @@
     "defaultMessage": "{name}の設定を編集"
   },
   "defaultCardButtons.getStarted": {
-    "defaultMessage": "gooseを始めましょう！"
+    "defaultMessage": "PatBeamを始めましょう！"
   },
   "defaultProviderSetupForm.apiHostLabel": {
     "defaultMessage": "APIホスト"
@@ -1050,10 +1050,10 @@
     "defaultMessage": "エラーが発生しました。"
   },
   "errorBoundary.errorWithVersion": {
-    "defaultMessage": "Goose v{version}でエラーが発生しました。"
+    "defaultMessage": "PatBeam v{version}でエラーが発生しました。"
   },
   "errorBoundary.heading": {
-    "defaultMessage": "ガァ！"
+    "defaultMessage": "おっと！"
   },
   "errorBoundary.reload": {
     "defaultMessage": "再読み込み"
@@ -1086,7 +1086,7 @@
     "defaultMessage": "接続に失敗しました"
   },
   "extensionConnectionTest.requestFailed": {
-    "defaultMessage": "Goose は接続テストを完了できませんでした。"
+    "defaultMessage": "PatBeam は接続テストを完了できませんでした。"
   },
   "extensionConnectionTest.signIn": {
     "defaultMessage": "サインインが必要です"
@@ -1263,7 +1263,7 @@
     "defaultMessage": "ここで有効にした拡張機能は、新しいチャットのデフォルトとして使用されます。チャット中にアクティブな拡張機能を切り替えることもできます。"
   },
   "extensionsView.description": {
-    "defaultMessage": "これらの拡張機能は Model Context Protocol（MCP）を使用します。Prompts、Resources、Tools の3つの主要コンポーネントで Goose の機能を拡張できます。検索するには {searchShortcut}。"
+    "defaultMessage": "これらの拡張機能は Model Context Protocol（MCP）を使用します。Prompts、Resources、Tools の3つの主要コンポーネントで PatBeam の機能を拡張できます。検索するには {searchShortcut}。"
   },
   "extensionsView.heading": {
     "defaultMessage": "拡張機能"
@@ -1281,19 +1281,19 @@
     "defaultMessage": "AA:BB:CC:... または sha256/base64"
   },
   "externalBackendSection.description": {
-    "defaultMessage": "デフォルトでは goose がサーバーを起動します。外部の goose サーバーに接続する場合に使用してください。"
+    "defaultMessage": "デフォルトでは PatBeam がサーバーを起動します。外部の PatBeam サーバーに接続する場合に使用してください。"
   },
   "externalBackendSection.fingerprintRequiresHttps": {
     "defaultMessage": "Certificate fingerprint requires an https URL"
   },
   "externalBackendSection.restartNote": {
-    "defaultMessage": "変更を有効にするには Goose の再起動が必要です。新しいチャットウィンドウは外部サーバーに接続します。"
+    "defaultMessage": "変更を有効にするには PatBeam の再起動が必要です。新しいチャットウィンドウは外部サーバーに接続します。"
   },
   "externalBackendSection.secretKey": {
     "defaultMessage": "シークレットキー"
   },
   "externalBackendSection.secretKeyHelp": {
-    "defaultMessage": "Goose サーバーに設定されたシークレットキー（GOOSE_SERVER__SECRET_KEY）"
+    "defaultMessage": "PatBeam サーバーに設定されたシークレットキー（GOOSE_SERVER__SECRET_KEY）"
   },
   "externalBackendSection.secretKeyPlaceholder": {
     "defaultMessage": "サーバーのシークレットキーを入力"
@@ -1302,10 +1302,10 @@
     "defaultMessage": "サーバーURL"
   },
   "externalBackendSection.serverUrlHelp": {
-    "defaultMessage": "Enter the HTTP(S) base URL. Goose checks /status and connects to /acp under this base."
+    "defaultMessage": "Enter the HTTP(S) base URL. PatBeam checks /status and connects to /acp under this base."
   },
   "externalBackendSection.title": {
-    "defaultMessage": "Goose Server"
+    "defaultMessage": "PatBeam Server"
   },
   "externalBackendSection.urlBaseError": {
     "defaultMessage": "URL must be the backend base URL before /acp, without query parameters or fragments"
@@ -1320,7 +1320,7 @@
     "defaultMessage": "外部サーバーを使用"
   },
   "externalBackendSection.useExternalServerDescription": {
-    "defaultMessage": "別の場所で実行中の goose サーバーに接続します（アプリの再起動が必要）"
+    "defaultMessage": "別の場所で実行中の PatBeam サーバーに接続します（アプリの再起動が必要）"
   },
   "externalBackendSection.workingDir": {
     "defaultMessage": "リモート作業ディレクトリ（任意）"
@@ -1365,7 +1365,7 @@
     "defaultMessage": "開発者"
   },
   "goosehintsModal.dialogDescription": {
-    "defaultMessage": "Goose とのコミュニケーションを改善するために、プロジェクトに関する追加コンテキストを提供します"
+    "defaultMessage": "PatBeam とのコミュニケーションを改善するために、プロジェクトに関する追加コンテキストを提供します"
   },
   "goosehintsModal.dialogTitle": {
     "defaultMessage": "プロジェクトヒントを設定（.goosehints）"
@@ -1386,7 +1386,7 @@
     "defaultMessage": ".goosehints ファイルが見つかりました: {filePath}"
   },
   "goosehintsModal.helpText1": {
-    "defaultMessage": ".goosehints は、プロジェクトに関する追加コンテキストを提供し、Goose とのコミュニケーションを改善するためのテキストファイルです。"
+    "defaultMessage": ".goosehints は、プロジェクトに関する追加コンテキストを提供し、PatBeam とのコミュニケーションを改善するためのテキストファイルです。"
   },
   "goosehintsModal.helpText2": {
     "defaultMessage": "拡張機能ページで {bold} 拡張機能が有効になっていることを確認してください。この拡張機能は .goosehints を使用するために必要です。.goosehints の更新を反映するにはセッションの再起動が必要です。"
@@ -1413,13 +1413,13 @@
     "defaultMessage": "設定"
   },
   "goosehintsSection.description": {
-    "defaultMessage": "Goose に追加コンテキストを提供するために、プロジェクトの .goosehints ファイルを設定します"
+    "defaultMessage": "PatBeam に追加コンテキストを提供するために、プロジェクトの .goosehints ファイルを設定します"
   },
   "goosehintsSection.title": {
     "defaultMessage": "プロジェクトヒント（.goosehints）"
   },
   "groupedExtensionLoadingToast.askGoose": {
-    "defaultMessage": "Gooseに聞く"
+    "defaultMessage": "PatBeamに聞く"
   },
   "groupedExtensionLoadingToast.collapseDetails": {
     "defaultMessage": "詳細を折りたたむ"
@@ -1539,7 +1539,7 @@
     "defaultMessage": "Hugging Face"
   },
   "imagePreview.altText": {
-    "defaultMessage": "goose画像"
+    "defaultMessage": "PatBeam画像"
   },
   "imagePreview.clickToExpand": {
     "defaultMessage": "クリックして展開"
@@ -1587,7 +1587,7 @@
     "defaultMessage": "レシピファイル"
   },
   "importRecipeForm.reviewWarning": {
-    "defaultMessage": "レシピファイルを goose インターフェースに追加する前に、必ず内容を確認してください。"
+    "defaultMessage": "レシピファイルを PatBeam インターフェースに追加する前に、必ず内容を確認してください。"
   },
   "importRecipeForm.schemaDescription": {
     "defaultMessage": "YAML または JSON ファイルはこの構造に従う必要があります。必須フィールドは title、description、および instructions または prompt です。"
@@ -1698,13 +1698,13 @@
     "defaultMessage": "アプリケーションショートカット"
   },
   "keyboardShortcuts.categoryApplicationDescription": {
-    "defaultMessage": "Gooseがアクティブなときに有効なショートカット"
+    "defaultMessage": "PatBeamがアクティブなときに有効なショートカット"
   },
   "keyboardShortcuts.categoryGlobal": {
     "defaultMessage": "グローバルショートカット"
   },
   "keyboardShortcuts.categoryGlobalDescription": {
-    "defaultMessage": "Gooseにフォーカスがなくても、システム全体で有効なショートカット"
+    "defaultMessage": "PatBeamにフォーカスがなくても、システム全体で有効なショートカット"
   },
   "keyboardShortcuts.categorySearch": {
     "defaultMessage": "検索ショートカット"
@@ -1746,10 +1746,10 @@
     "defaultMessage": "前を検索"
   },
   "keyboardShortcuts.focusWindowDescription": {
-    "defaultMessage": "どこからでもGooseウィンドウを前面に表示"
+    "defaultMessage": "どこからでもPatBeamウィンドウを前面に表示"
   },
   "keyboardShortcuts.focusWindowLabel": {
-    "defaultMessage": "Gooseウィンドウにフォーカス"
+    "defaultMessage": "PatBeamウィンドウにフォーカス"
   },
   "keyboardShortcuts.loading": {
     "defaultMessage": "読み込み中..."
@@ -1761,7 +1761,7 @@
     "defaultMessage": "新規チャット"
   },
   "keyboardShortcuts.newChatWindowDescription": {
-    "defaultMessage": "新しいGooseウィンドウを開く"
+    "defaultMessage": "新しいPatBeamウィンドウを開く"
   },
   "keyboardShortcuts.newChatWindowLabel": {
     "defaultMessage": "新規チャットウィンドウ"
@@ -1800,7 +1800,7 @@
     "defaultMessage": "デフォルトに戻す"
   },
   "keyboardShortcuts.restartDescription": {
-    "defaultMessage": "アプリケーションショートカット（新規チャット、設定など）の変更を反映するには、Gooseの再起動が必要です。グローバルショートカット（ウィンドウにフォーカス、クイックランチャー）はすぐに有効になります。"
+    "defaultMessage": "アプリケーションショートカット（新規チャット、設定など）の変更を反映するには、PatBeamの再起動が必要です。グローバルショートカット（ウィンドウにフォーカス、クイックランチャー）はすぐに有効になります。"
   },
   "keyboardShortcuts.restartRequired": {
     "defaultMessage": "再起動が必要です"
@@ -1830,7 +1830,7 @@
     "defaultMessage": "ナビゲーションを切り替え"
   },
   "launcher.placeholder": {
-    "defaultMessage": "gooseに何でも聞いて..."
+    "defaultMessage": "PatBeamに何でも聞いて..."
   },
   "liveVoice.connecting": {
     "defaultMessage": "Connecting Live voice"
@@ -1857,16 +1857,16 @@
     "defaultMessage": "Unmute microphone"
   },
   "liveVoiceSettings.description": {
-    "defaultMessage": "Goose とリアルタイムで音声会話します"
+    "defaultMessage": "PatBeam とリアルタイムで音声会話します"
   },
   "liveVoiceSettings.title": {
     "defaultMessage": "ライブ音声"
   },
   "loadingGoose.compacting": {
-    "defaultMessage": "gooseが会話を圧縮しています..."
+    "defaultMessage": "PatBeamが会話を圧縮しています..."
   },
   "loadingGoose.idle": {
-    "defaultMessage": "gooseが処理中です…"
+    "defaultMessage": "PatBeamが処理中です…"
   },
   "loadingGoose.loadingConversation": {
     "defaultMessage": "会話を読み込み中..."
@@ -1875,13 +1875,13 @@
     "defaultMessage": "セッションを再起動中..."
   },
   "loadingGoose.streaming": {
-    "defaultMessage": "gooseが処理中です…"
+    "defaultMessage": "PatBeamが処理中です…"
   },
   "loadingGoose.thinking": {
-    "defaultMessage": "gooseが考えています…"
+    "defaultMessage": "PatBeamが考えています…"
   },
   "loadingGoose.waiting": {
-    "defaultMessage": "gooseが待機中です…"
+    "defaultMessage": "PatBeamが待機中です…"
   },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "このモデルを削除しますか？後で再ダウンロードできます。"
@@ -2535,7 +2535,7 @@
     "defaultMessage": "サーバーの起動中、または一時的に利用できない可能性があります。"
   },
   "onboardingGuard.checkProviderErrorTitle": {
-    "defaultMessage": "gooseサーバーに接続できません"
+    "defaultMessage": "PatBeamサーバーに接続できません"
   },
   "onboardingGuard.retry": {
     "defaultMessage": "再試行"
@@ -2544,7 +2544,7 @@
     "defaultMessage": "ローカルAIエージェントです。始めるにはAIモデルプロバイダーに接続してください。"
   },
   "onboardingGuard.welcomeTitle": {
-    "defaultMessage": "gooseへようこそ"
+    "defaultMessage": "PatBeamへようこそ"
   },
   "onboardingGuard.withoutAi": {
     "defaultMessage": "AI なしで案件を開く"
@@ -2553,7 +2553,7 @@
     "defaultMessage": "文書を読み、請求項の根拠を確認できます。チャットにはプロバイダーが必要です。後で接続できます。"
   },
   "onboardingSuccess.allSet": {
-    "defaultMessage": "gooseを使い始める準備ができました。"
+    "defaultMessage": "PatBeamを使い始める準備ができました。"
   },
   "onboardingSuccess.connectedTo": {
     "defaultMessage": "{providerName}に接続しました"
@@ -2568,7 +2568,7 @@
     "defaultMessage": "ローカルモデルの準備ができました"
   },
   "onboardingSuccess.privacyDescription": {
-    "defaultMessage": "匿名の使用データはgooseの改善に役立ちます。会話、コード、個人データは収集しません。"
+    "defaultMessage": "匿名の使用データはPatBeamの改善に役立ちます。会話、コード、個人データは収集しません。"
   },
   "onboardingSuccess.privacyTitle": {
     "defaultMessage": "プライバシー"
@@ -2784,10 +2784,10 @@
     "defaultMessage": "セッション指標（時間、やり取り数、トークン使用量）"
   },
   "privacyInfoModal.collectVersion": {
-    "defaultMessage": "gooseのバージョンとインストール方法"
+    "defaultMessage": "PatBeamのバージョンとインストール方法"
   },
   "privacyInfoModal.description": {
-    "defaultMessage": "匿名の使用データは、gooseの利用状況を把握し、改善点を見つけるのに役立ちます。"
+    "defaultMessage": "匿名の使用データは、PatBeamの利用状況を把握し、改善点を見つけるのに役立ちます。"
   },
   "privacyInfoModal.neverCollect": {
     "defaultMessage": "会話、コード、ツール引数、エラーメッセージ、個人データは一切収集しません。この設定はいつでも設定で変更できます。"
@@ -2862,7 +2862,7 @@
     "defaultMessage": "Patent Practice"
   },
   "promptsSettings.promptEditingDescription": {
-    "defaultMessage": "さまざまなコンテキストでのgooseの動作を定義するプロンプトをカスタマイズできます。これらのプロンプトはJinja2テンプレート構文を使用します。テンプレート変数を変更する際は、誤った変更により機能が壊れる可能性があるため注意してください。改善案はコミュニティで共有してください。"
+    "defaultMessage": "さまざまなコンテキストでのPatBeamの動作を定義するプロンプトをカスタマイズできます。これらのプロンプトはJinja2テンプレート構文を使用します。テンプレート変数を変更する際は、誤った変更により機能が壊れる可能性があるため注意してください。改善案はコミュニティで共有してください。"
   },
   "promptsSettings.promptEditingTitle": {
     "defaultMessage": "プロンプト編集"
@@ -2928,7 +2928,7 @@
     "defaultMessage": "サインイン中..."
   },
   "providerConfigurationModal.addApiKeyDescription": {
-    "defaultMessage": "gooseと連携するには、このプロバイダーのAPIキーを追加してください"
+    "defaultMessage": "PatBeamと連携するには、このプロバイダーのAPIキーを追加してください"
   },
   "providerConfigurationModal.browserWindowHint": {
     "defaultMessage": "ログインを完了するためにブラウザーウィンドウが開きます。"
@@ -2976,7 +2976,7 @@
     "defaultMessage": "エラー"
   },
   "providerConfigurationModal.externalSetupIntro": {
-    "defaultMessage": "このプロバイダーはgooseの外部で設定します。次の手順に従ってください:"
+    "defaultMessage": "このプロバイダーはPatBeamの外部で設定します。次の手順に従ってください:"
   },
   "providerConfigurationModal.goBack": {
     "defaultMessage": "戻る"
@@ -3057,7 +3057,7 @@
     "defaultMessage": "プロバイダーを読み込み中..."
   },
   "providerSettings.onboardingDescription": {
-    "defaultMessage": "gooseを始めるにはAIモデルプロバイダーを選択してください。各プロバイダーで生成したAPIキーが必要です。APIキーは暗号化され、ローカルに保存されます。プロバイダーは設定からいつでも変更できます。"
+    "defaultMessage": "PatBeamを始めるにはAIモデルプロバイダーを選択してください。各プロバイダーで生成したAPIキーが必要です。APIキーは暗号化され、ローカルに保存されます。プロバイダーは設定からいつでも変更できます。"
   },
   "providerSettings.otherProviders": {
     "defaultMessage": "その他のプロバイダー"
@@ -3987,7 +3987,7 @@
     "defaultMessage": "チャット履歴"
   },
   "sessions.chatHistoryDesc": {
-    "defaultMessage": "Gooseとの過去の会話を表示・検索できます。{shortcut}で検索。"
+    "defaultMessage": "PatBeamとの過去の会話を表示・検索できます。{shortcut}で検索。"
   },
   "sessions.close": {
     "defaultMessage": "閉じる"
@@ -4170,7 +4170,7 @@
     "defaultMessage": "エージェントループ"
   },
   "settings.appearance.description": {
-    "defaultMessage": "システム上でのgooseの表示を設定します"
+    "defaultMessage": "システム上でのPatBeamの表示を設定します"
   },
   "settings.appearance.title": {
     "defaultMessage": "外観"
@@ -4185,13 +4185,13 @@
     "defaultMessage": "コスト管理"
   },
   "settings.dockIcon.description": {
-    "defaultMessage": "Dockにgooseを表示します"
+    "defaultMessage": "DockにPatBeamを表示します"
   },
   "settings.dockIcon.title": {
     "defaultMessage": "Dockアイコン"
   },
   "settings.help.description": {
-    "defaultMessage": "問題の報告や新機能のリクエストでgooseの改善にご協力ください"
+    "defaultMessage": "問題の報告や新機能のリクエストでPatBeamの改善にご協力ください"
   },
   "settings.help.reportBug": {
     "defaultMessage": "バグを報告"
@@ -4203,7 +4203,7 @@
     "defaultMessage": "ヘルプとフィードバック"
   },
   "settings.language.description": {
-    "defaultMessage": "goose の表示言語を選択"
+    "defaultMessage": "PatBeam の表示言語を選択"
   },
   "settings.language.dutch": {
     "defaultMessage": "オランダ語"
@@ -4263,7 +4263,7 @@
     "defaultMessage": "中国語（繁体字）"
   },
   "settings.menuBarIcon.description": {
-    "defaultMessage": "メニューバーにgooseを表示します"
+    "defaultMessage": "メニューバーにPatBeamを表示します"
   },
   "settings.menuBarIcon.title": {
     "defaultMessage": "メニューバーアイコン"
@@ -4284,7 +4284,7 @@
     "defaultMessage": "「通知」をクリック"
   },
   "settings.notifications.modal.macStep3": {
-    "defaultMessage": "アプリ一覧でgooseを見つけて選択"
+    "defaultMessage": "アプリ一覧でPatBeamを見つけて選択"
   },
   "settings.notifications.modal.macStep4": {
     "defaultMessage": "通知を有効にし、必要に応じて設定を調整"
@@ -4302,7 +4302,7 @@
     "defaultMessage": "システム > 通知に移動"
   },
   "settings.notifications.modal.winStep3": {
-    "defaultMessage": "アプリ一覧でgooseを見つけて選択"
+    "defaultMessage": "アプリ一覧でPatBeamを見つけて選択"
   },
   "settings.notifications.modal.winStep4": {
     "defaultMessage": "通知をオンにし、必要に応じて設定を調整"
@@ -4311,7 +4311,7 @@
     "defaultMessage": "設定を開く"
   },
   "settings.notifications.task.description": {
-    "defaultMessage": "ウィンドウがバックグラウンドにある間にGooseがタスクを完了したら通知します"
+    "defaultMessage": "ウィンドウがバックグラウンドにある間にPatBeamがタスクを完了したら通知します"
   },
   "settings.notifications.task.title": {
     "defaultMessage": "タスク完了通知"
@@ -4320,19 +4320,19 @@
     "defaultMessage": "通知"
   },
   "settings.preventSleep.description": {
-    "defaultMessage": "gooseがタスクを実行中はコンピューターがスリープしないようにします（画面はロックされる場合があります）"
+    "defaultMessage": "PatBeamがタスクを実行中はコンピューターがスリープしないようにします（画面はロックされる場合があります）"
   },
   "settings.preventSleep.title": {
     "defaultMessage": "スリープを防止"
   },
   "settings.theme.description": {
-    "defaultMessage": "gooseの見た目と操作感をカスタマイズします"
+    "defaultMessage": "PatBeamの見た目と操作感をカスタマイズします"
   },
   "settings.theme.title": {
     "defaultMessage": "テーマ"
   },
   "settings.updates.description": {
-    "defaultMessage": "gooseを最新の状態に保つため、アップデートを確認してインストールします"
+    "defaultMessage": "PatBeamを最新の状態に保つため、アップデートを確認してインストールします"
   },
   "settings.updates.title": {
     "defaultMessage": "アップデート"
@@ -4425,7 +4425,7 @@
     "defaultMessage": "スキルを検索..."
   },
   "skillsView.skillsDescription": {
-    "defaultMessage": "Gooseの機能を拡張するインストール済みスキルを表示します。{shortcut}で検索。"
+    "defaultMessage": "PatBeamの機能を拡張するインストール済みスキルを表示します。{shortcut}で検索。"
   },
   "skillsView.skillsTitle": {
     "defaultMessage": "スキル"
@@ -4674,10 +4674,10 @@
     "defaultMessage": "別のプロバイダーを使用"
   },
   "telemetryConsentPrompt.description": {
-    "defaultMessage": "gooseの改善のため、匿名の使用状況データを共有しますか？会話、コード、個人データは一切収集しません。"
+    "defaultMessage": "PatBeamの改善のため、匿名の使用状況データを共有しますか？会話、コード、個人データは一切収集しません。"
   },
   "telemetryConsentPrompt.heading": {
-    "defaultMessage": "gooseの改善に協力"
+    "defaultMessage": "PatBeamの改善に協力"
   },
   "telemetryConsentPrompt.learnMore": {
     "defaultMessage": "詳しく見る"
@@ -4704,7 +4704,7 @@
     "defaultMessage": "プライバシー"
   },
   "telemetrySettings.toggleDescription": {
-    "defaultMessage": "gooseの改善のため、匿名の使用統計を共有します。"
+    "defaultMessage": "PatBeamの改善のため、匿名の使用統計を共有します。"
   },
   "telemetrySettings.toggleLabel": {
     "defaultMessage": "匿名の使用状況データ"
@@ -4785,7 +4785,7 @@
     "defaultMessage": "{toolName}の実行を許可しますか？"
   },
   "toolConfirmation.gooseWouldLikeToCallWithName": {
-    "defaultMessage": "Gooseが{toolName}を実行しようとしています。許可しますか？"
+    "defaultMessage": "PatBeamが{toolName}を実行しようとしています。許可しますか？"
   },
   "updateSection.autoDownload": {
     "defaultMessage": "アップデートはバックグラウンドで自動的にダウンロードされます。"
@@ -4809,7 +4809,7 @@
     "defaultMessage": "アップデートの自動ダウンロードを無効にする"
   },
   "updateSection.disableAutoDownloadDesc": {
-    "defaultMessage": "有効にすると、Goose は新しいバージョンを通知しますが、自動的にはダウンロードしません。"
+    "defaultMessage": "有効にすると、PatBeam は新しいバージョンを通知しますが、自動的にはダウンロードしません。"
   },
   "updateSection.downloadNow": {
     "defaultMessage": "今すぐダウンロード"

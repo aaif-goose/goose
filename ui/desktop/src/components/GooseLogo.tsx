@@ -1,4 +1,5 @@
-import { Goose, Rain } from './icons/Goose';
+import { FlamingoFlying } from './icons/FlamingoFlying';
+import { Rain } from './icons/Goose';
 import { cn } from '../utils';
 
 interface GooseLogoProps {
@@ -43,7 +44,7 @@ export default function GooseLogo({
           hover && 'opacity-0 group-hover/with-hover:opacity-100'
         )}
       />
-      <Goose className={cn(currentSize.goose, 'absolute left-0 bottom-0 z-2')} />
+      <FlamingoFlying className={cn(currentSize.goose, 'absolute left-0 bottom-0 z-2')} />
     </div>
   );
 }

@@ -25,7 +25,7 @@ impl oi_kit_providers::base::ProviderDescriptor for PiAcpProvider {
         ProviderMetadata::new(
             PI_ACP_PROVIDER_NAME,
             "Pi",
-            "Use goose with Pi via the pi-acp adapter.",
+            "Use PatBeam with Pi via the pi-acp adapter.",
             PI_ACP_DOC_URL,
             vec![],
         )

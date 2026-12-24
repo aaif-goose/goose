@@ -158,15 +158,15 @@ pub fn configure_telemetry_consent_dialog() -> anyhow::Result<bool> {
     let config = Config::global();
 
     println!();
-    println!("{}", style("Help improve goose").bold());
+    println!("{}", style("Help improve PatBeam").bold());
     println!();
     println!(
         "{}",
-        style("Would you like to help improve goose by sharing anonymous usage data?").dim()
+        style("Would you like to help improve PatBeam by sharing anonymous usage data?").dim()
     );
     println!(
         "{}",
-        style("This helps us understand how goose is used and identify areas for improvement.")
+        style("This helps us understand how PatBeam is used and identify areas for improvement.")
             .dim()
     );
     println!();
@@ -175,7 +175,7 @@ pub fn configure_telemetry_consent_dialog() -> anyhow::Result<bool> {
         "{}",
         style("  • Operating system, version, and architecture").dim()
     );
-    println!("{}", style("  • goose version and install method").dim());
+    println!("{}", style("  • PatBeam version and install method").dim());
     println!("{}", style("  • Provider and model used").dim());
     println!(
         "{}",
@@ -200,14 +200,14 @@ pub fn configure_telemetry_consent_dialog() -> anyhow::Result<bool> {
     );
     println!();
 
-    let enabled = cliclack::confirm("Share anonymous usage data to help improve goose?")
+    let enabled = cliclack::confirm("Share anonymous usage data to help improve PatBeam?")
         .initial_value(true)
         .interact()?;
 
     config.set_param(TELEMETRY_ENABLED_KEY, enabled)?;
 
     if enabled {
-        let _ = cliclack::log::success("Thank you for helping improve goose!");
+        let _ = cliclack::log::success("Thank you for helping improve PatBeam!");
     } else {
         let _ = cliclack::log::info("Telemetry disabled. You can enable it anytime in settings.");
     }
@@ -217,7 +217,10 @@ pub fn configure_telemetry_consent_dialog() -> anyhow::Result<bool> {
 
 async fn handle_first_time_setup(config: &Config) -> anyhow::Result<()> {
     println!();
-    println!("{}", style("Welcome to goose! Let's get you set up.").dim());
+    println!(
+        "{}",
+        style("Welcome to PatBeam! Let's get you set up.").dim()
+    );
     println!(
         "{}",
         style("  you can rerun this command later to update your configuration").dim()
@@ -290,8 +293,8 @@ fn configure_first_time_goose_mode(
     println!();
     cliclack::intro(style(" goose-mode ").on_cyan().black())?;
     let _ = cliclack::log::info(
-        "goose mode controls whether goose uses tools freely or asks for your approval first.\n\
-         Auto is the default. You can change it later in 'goose configure' > goose settings.",
+        "PatBeam mode controls whether PatBeam uses tools freely or asks for your approval first.\n\
+         Auto is the default. You can change it later in 'goose configure' > PatBeam settings.",
     );
     let mode = select()?;
     config.set_goose_mode(mode)?;
@@ -315,7 +318,7 @@ async fn handle_manual_provider_setup(config: &Config) {
         Ok(false) => {
             let _ = config.clear();
             println!(
-                "\n  {}: We did not save your config, inspect your credentials\n   and run '{}' again to ensure goose can connect",
+                "\n  {}: We did not save your config, inspect your credentials\n   and run '{}' again to ensure PatBeam can connect",
                 style("Warning").yellow().italic(),
                 style("goose configure").cyan()
             );
@@ -366,7 +369,7 @@ fn print_manual_config_error(e: &anyhow::Error) {
         }
         _ => {
             println!(
-                "\n  {} {} \n  We did not save your config, inspect your credentials\n   and run '{}' again to ensure goose can connect",
+                "\n  {} {} \n  We did not save your config, inspect your credentials\n   and run '{}' again to ensure PatBeam can connect",
                 style("Error").red().italic(),
                 e,
                 style("goose configure").cyan()
@@ -441,8 +444,8 @@ async fn handle_existing_config() -> anyhow::Result<()> {
         .item("remove", "Remove Extension", "Remove an extension")
         .item(
             "settings",
-            "goose settings",
-            "Set the goose mode, Tool Output, Tool Permissions, Experiment, goose recipe github repo and more",
+            "PatBeam settings",
+            "Set the PatBeam mode, Tool Output, Tool Permissions, Experiment, PatBeam recipe github repo and more",
         )
         .interact()?;
 
@@ -1394,7 +1397,7 @@ pub fn configure_extensions_dialog() -> anyhow::Result<()> {
         .item(
             "built-in",
             "Built-in Extension",
-            "Use an extension that comes with goose",
+            "Use an extension that comes with PatBeam",
         )
         .item(
             "stdio",
@@ -1484,8 +1487,8 @@ pub async fn configure_settings_dialog() -> anyhow::Result<()> {
     #[allow(unused_mut)]
     let mut setting_select = cliclack::select("What setting would you like to configure?").item(
         "goose_mode",
-        "goose mode",
-        "Configure goose mode",
+        "PatBeam mode",
+        "Configure PatBeam mode",
     );
     #[cfg(feature = "telemetry")]
     {
@@ -1523,8 +1526,8 @@ pub async fn configure_settings_dialog() -> anyhow::Result<()> {
         )
         .item(
             "recipe",
-            "goose recipe github repo",
-            "goose will pull recipes from this repo if not found locally.",
+            "PatBeam recipe github repo",
+            "PatBeam will pull recipes from this repo if not found locally.",
         )
         .interact()?;
 
@@ -1584,7 +1587,7 @@ pub fn configure_goose_mode_dialog() -> anyhow::Result<()> {
 }
 
 fn select_goose_mode() -> anyhow::Result<GooseMode> {
-    let mode = cliclack::select("Which goose mode would you like to configure?")
+    let mode = cliclack::select("Which PatBeam mode would you like to configure?")
         .initial_value(GooseMode::Auto)
         .item(
             GooseMode::Auto,
@@ -1632,14 +1635,14 @@ pub fn configure_telemetry_dialog() -> anyhow::Result<()> {
 
     let _ = cliclack::log::info(format!("Current telemetry status: {}", current_status));
 
-    let enabled = cliclack::confirm("Share anonymous usage data to help improve goose?")
+    let enabled = cliclack::confirm("Share anonymous usage data to help improve PatBeam?")
         .initial_value(current_choice.unwrap_or(true))
         .interact()?;
 
     config.set_param(TELEMETRY_ENABLED_KEY, enabled)?;
 
     if enabled {
-        cliclack::outro("Telemetry enabled - thank you for helping improve goose!")?;
+        cliclack::outro("Telemetry enabled - thank you for helping improve PatBeam!")?;
     } else {
         cliclack::outro("Telemetry disabled")?;
     }
@@ -1722,8 +1725,9 @@ pub fn configure_keyring_dialog() -> anyhow::Result<()> {
             // Set to empty string to enable keyring (absence or empty = enabled)
             config.set_param("GOOSE_DISABLE_KEYRING", Value::String("".to_string()))?;
             cliclack::outro("Secret storage set to system keyring (secure)")?;
-            let _ =
-                cliclack::log::info("You may need to restart goose for this change to take effect");
+            let _ = cliclack::log::info(
+                "You may need to restart PatBeam for this change to take effect",
+            );
         }
         "file" => {
             // Set the disable flag to use file storage
@@ -1732,8 +1736,9 @@ pub fn configure_keyring_dialog() -> anyhow::Result<()> {
                 "Secret storage set to file ({}). Keep this file secure!",
                 secrets_path.display(),
             ))?;
-            let _ =
-                cliclack::log::info("You may need to restart goose for this change to take effect");
+            let _ = cliclack::log::info(
+                "You may need to restart PatBeam for this change to take effect",
+            );
         }
         _ => unreachable!(),
     };
@@ -1957,7 +1962,7 @@ fn configure_recipe_dialog() -> anyhow::Result<()> {
         .ok()
         .or_else(|| config.get_param(key_name).unwrap_or(None));
     let mut recipe_repo_input = cliclack::input(
-        "Enter your goose recipe GitHub repo (owner/repo): eg: my_org/goose-recipes",
+        "Enter your PatBeam recipe GitHub repo (owner/repo): eg: my_org/goose-recipes",
     )
     .required(false);
     if let Some(recipe_repo) = default_recipe_repo {
@@ -1997,7 +2002,7 @@ pub fn configure_max_turns_dialog() -> anyhow::Result<()> {
     config.set_param("GOOSE_MAX_TURNS", max_turns)?;
 
     cliclack::outro(format!(
-        "Set maximum turns to {} - goose will ask for input after {} consecutive actions",
+        "Set maximum turns to {} - PatBeam will ask for input after {} consecutive actions",
         max_turns, max_turns
     ))?;
 
@@ -2073,7 +2078,7 @@ pub async fn handle_openrouter_auth() -> anyhow::Result<()> {
                         println!("✓ Developer extension enabled");
                     }
 
-                    cliclack::outro("OpenRouter setup complete! You can now use goose.")?;
+                    cliclack::outro("OpenRouter setup complete! You can now use PatBeam.")?;
                 }
                 Err(e) => {
                     eprintln!("⚠️  Configuration test failed: {}", e);
@@ -2144,7 +2149,7 @@ pub async fn handle_tetrate_auth() -> anyhow::Result<()> {
                     }
 
                     cliclack::outro(
-                        "Tetrate Agent Router Service setup complete! You can now use goose.",
+                        "Tetrate Agent Router Service setup complete! You can now use PatBeam.",
                     )?;
                 }
                 Err(e) => {
@@ -2258,14 +2263,15 @@ fn add_provider() -> anyhow::Result<()> {
     let mut auth: Option<AuthConfig> = None;
 
     if requires_auth {
-        let auth_mode = cliclack::select("How should goose obtain credentials for this provider?")
-            .item("static", "Static API key", "Enter a fixed API key now")
-            .item(
-                "command",
-                "Command (refreshable)",
-                "Run a command to fetch/refresh a short-lived credential",
-            )
-            .interact()?;
+        let auth_mode =
+            cliclack::select("How should PatBeam obtain credentials for this provider?")
+                .item("static", "Static API key", "Enter a fixed API key now")
+                .item(
+                    "command",
+                    "Command (refreshable)",
+                    "Run a command to fetch/refresh a short-lived credential",
+                )
+                .interact()?;
 
         if auth_mode == "command" {
             let command: String = cliclack::input("Command to run for the credential:")

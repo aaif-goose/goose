@@ -22,7 +22,7 @@ impl oi_kit_providers::base::ProviderDescriptor for ClaudeAcpProvider {
         ProviderMetadata::new(
             CLAUDE_ACP_PROVIDER_NAME,
             "Claude Code ACP",
-            "Use goose with your Claude Code subscription via the claude-agent-acp adapter.",
+            "Use PatBeam with your Claude Code subscription via the claude-agent-acp adapter.",
             CLAUDE_ACP_DOC_URL,
             vec![],
         )

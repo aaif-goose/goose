@@ -1,10 +1,10 @@
 use rand::seq::IndexedRandom;
 
-/// Extended list of playful thinking messages including both goose and general AI actions
+/// Extended list of playful thinking messages including both flamingo and general AI actions
 const THINKING_MESSAGES: &[&str] = &[
     "Spreading wings",
-    "Honking thoughtfully",
-    "Waddling to conclusions",
+    "Balancing on one leg",
+    "Wading to conclusions",
     "Flapping wings excitedly",
     "Preening code feathers",
     "Gathering digital breadcrumbs",
@@ -19,7 +19,7 @@ const THINKING_MESSAGES: &[&str] = &[
     "Grooming syntax",
     "Building digital nest",
     "Patrolling the codebase",
-    "Gosling about",
+    "Strolling the lagoon",
     "Strutting with purpose",
     "Diving for answers",
     "Herding bytes",
@@ -39,8 +39,8 @@ const THINKING_MESSAGES: &[&str] = &[
     "Webbing connections",
     "Flocking to optimizations",
     "Paddling through protocols",
-    "Honking success signals",
-    "Waddling through workflows",
+    "Fanning pink feathers",
+    "Wading through workflows",
     "Nesting in neural networks",
     "Consulting the digital oracle",
     "Summoning binary spirits",

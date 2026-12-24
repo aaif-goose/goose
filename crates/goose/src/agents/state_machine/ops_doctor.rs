@@ -79,7 +79,7 @@ impl Operation<Session, GooseEffect> for DoctorOperation {
     async fn commands(&self, _session: &Session) -> Result<Vec<Command<'_, Session, GooseEffect>>> {
         Ok(vec![Command::new(
             "doctor",
-            "Check that your Goose setup is working",
+            "Check that your PatBeam setup is working",
             move |call| Box::pin(self.doctor(call.session, call.conversation, call.emit)),
         )])
     }

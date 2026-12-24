@@ -8,20 +8,14 @@
         {
           "fill-specializations" : [
             {
-              "appearance" : "dark",
-              "value" : {
-                "solid" : "extended-gray:1.00000,1.00000"
-              }
-            },
-            {
               "appearance" : "tinted",
               "value" : {
                 "solid" : "extended-gray:1.00000,1.00000"
               }
             }
           ],
-          "image-name" : "goose.svg",
-          "name" : "goose"
+          "image-name" : "flamingo.svg",
+          "name" : "flamingo"
         }
       ],
       "shadow" : {

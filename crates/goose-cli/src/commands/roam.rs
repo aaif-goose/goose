@@ -157,7 +157,7 @@ pub enum RoamCommand {
     /// Serve this node's agent to accepted peers over ACP.
     ///
     /// Only peers whose key you have accepted (`roam peers accept`) can connect.
-    /// Each connected peer gets goose's full ACP surface — it drives its own
+    /// Each connected peer gets PatBeam's full ACP surface — it drives its own
     /// sessions (new/list/load/prompt) backed by this node's session store.
     Share {
         /// Builtin extensions to load into the hosted agent.
@@ -263,7 +263,7 @@ pub enum PeersCommand {
     },
     /// Accept inbound connections from a peer's key. The target is a saved
     /// nickname or a `goose+roam://...` card (which is also saved to the address
-    /// book). An accepted peer gets goose's full ACP surface.
+    /// book). An accepted peer gets PatBeam's full ACP surface.
     Accept {
         /// A saved nickname or a `goose+roam://...` card.
         target: String,
@@ -602,7 +602,7 @@ pub(crate) fn load_identity() -> Result<RoamingIdentity> {
 
 /// Roaming is an app-level service: every backend loads the same persisted
 /// identity, so only one process may advertise the endpoint at a time. An OS
-/// advisory lock decides ownership across all goose processes (desktop
+/// advisory lock decides ownership across all PatBeam processes (desktop
 /// windows, CLI serves, standalone shares); it auto-releases when the owner
 /// dies — even on SIGKILL — so a standby can promote itself and paired
 /// devices keep access.
@@ -634,7 +634,7 @@ pub(crate) fn try_acquire_roam_lock_owner() -> Result<Option<std::fs::File>> {
 
 pub(crate) fn try_acquire_roam_lock() -> Result<std::fs::File> {
     try_acquire_roam_lock_owner()?.ok_or_else(|| {
-        anyhow::anyhow!("another goose process is already running the roaming endpoint")
+        anyhow::anyhow!("another PatBeam process is already running the roaming endpoint")
     })
 }
 

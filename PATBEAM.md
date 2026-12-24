@@ -4,6 +4,10 @@
 
 See [ADR 0001 — PatBeam v1 Architecture](docs/adr/0001-patbeam-v1-architecture.md) for the full design and execution slices.
 
+## Why a Flamingo?
+
+PatBeam's mark is a flamingo. It stands for **balance**, **standing out** and **vibrancy**: that's PatBeam.
+
 ## Why Goose?
 
 - **Zero login, provider-agnostic**: no FlowLeap account or backend required — bring any LLM provider Goose supports (Anthropic, OpenAI, Google, OpenRouter, Ollama / local models).
@@ -61,6 +65,11 @@ Fork changes stay isolated to a minimal surface:
 - `crates/goose/Cargo.toml` & `crates/goose-cli/Cargo.toml` (the `telemetry` feature is not in the defaults, so usage data cannot go to the Goose project), with `TELEMETRY_UI_ENABLED = false` in `ui/desktop/src/updates.ts` and no usage-data question in `OnboardingSuccess.tsx`
 - `ui/desktop/src/components/onboarding/OnboardingGuard.tsx` & `AiProviderContext.tsx` (a third choice on the first page opens the workbench without an AI provider; the Agent panel then shows "Connect a provider" in place of the chat box)
 - `ui/desktop/src/components/recipes/RecipesView.tsx`, `ui/desktop/src/components/schedule/SchedulesView.tsx` & `ScheduleDetailView.tsx` (`<ConnectProviderNotice />` and no run buttons when there is no AI provider; a run of a schedule opens in the Agent panel of the open job)
+- Flamingo mark in place of the goose. Component and file names (`Goose`, `GooseLogo`, `Bird1`–`Bird6`, `LoadingGoose`) stay as upstream has them, so merges stay small; on a conflict, keep PatBeam's drawing:
+  - `ui/desktop/src/components/icons/{Goose,Geese,Bird1..6,FlamingoPoses,FlamingoFlying}.tsx`, `AnimatedIcons.tsx` (thinking poses) and `--color-flamingo` in `ui/desktop/src/styles/main.css`
+  - `ui/desktop/src/images/` (app, tray and `icon.icon` icons) & `ui/desktop/electron-builder.nsis.{header,sidebar}.bmp`
+  - `LoadingGoose.tsx`, `ErrorBoundary.tsx` & their strings in `ui/desktop/src/i18n/messages/`
+  - `crates/goose-cli/src/session/{output,thinking}.rs` & `crates/goose-cli/src/commands/term.rs`
 - `.agents/skills/`, `docs/adr/`, `PATBEAM.md`
 
 ```bash

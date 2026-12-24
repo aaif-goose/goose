@@ -159,7 +159,7 @@ impl ExtensionManagerClient {
                 if name_to_key(&extension_name) == "extensionmanager" {
                     return Err(ErrorData::new(
                         ErrorCode::INVALID_REQUEST,
-                        "The Extension Manager cannot disable itself. Ask the user to disable it from goose settings instead.".to_string(),
+                        "The Extension Manager cannot disable itself. Ask the user to disable it from PatBeam settings instead.".to_string(),
                         None,
                     ));
                 }

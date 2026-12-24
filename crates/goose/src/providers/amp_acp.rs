@@ -22,7 +22,7 @@ impl oi_kit_providers::base::ProviderDescriptor for AmpAcpProvider {
         ProviderMetadata::new(
             AMP_ACP_PROVIDER_NAME,
             "Amp",
-            "Use goose with your Amp subscription via the amp-acp adapter.",
+            "Use PatBeam with your Amp subscription via the amp-acp adapter.",
             AMP_ACP_DOC_URL,
             vec![],
         )

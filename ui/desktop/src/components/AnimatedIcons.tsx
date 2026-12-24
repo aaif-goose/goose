@@ -1,12 +1,8 @@
 import { useState, useEffect } from 'react';
 import {
-  CodeXml,
-  Cog,
-  Fuel,
-  GalleryHorizontalEnd,
-  Gavel,
-  GlassWater,
-  Grape,
+  FlamingoDipping,
+  FlamingoLooking,
+  Goose,
   Watch0,
   Watch1,
   Watch2,
@@ -22,7 +18,7 @@ interface AnimatedIconsProps {
   variant?: 'thinking' | 'waiting';
 }
 
-const thinkingIcons = [CodeXml, Cog, Fuel, GalleryHorizontalEnd, Gavel, GlassWater, Grape];
+const thinkingIcons = [Goose, FlamingoLooking, FlamingoDipping, FlamingoLooking];
 const waitingIcons = [Watch0, Watch1, Watch2, Watch3, Watch4, Watch5, Watch6];
 
 export default function AnimatedIcons({

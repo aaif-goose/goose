@@ -12,6 +12,7 @@ import Close from './Close';
 import { CodeXml } from './CodeXml';
 import { Cog } from './Cog';
 import Copy from './Copy';
+import { FlamingoDipping, FlamingoLooking } from './FlamingoPoses';
 import { Fuel } from './Fuel';
 import { GalleryHorizontalEnd } from './GalleryHorizontalEnd';
 import { Gavel } from './Gavel';
@@ -43,6 +44,8 @@ export {
   CodeXml,
   Cog,
   Copy,
+  FlamingoDipping,
+  FlamingoLooking,
   Fuel,
   GalleryHorizontalEnd,
   Gavel,
