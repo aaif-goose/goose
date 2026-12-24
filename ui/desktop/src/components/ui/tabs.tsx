@@ -3,6 +3,7 @@ import * as React from 'react';
 
 import { cn } from '../../utils';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
+import { currentDirection } from '../../i18n';
 
 const Tabs = React.forwardRef<
   React.ElementRef<typeof TabsPrimitive.Root>,
@@ -10,6 +11,7 @@ const Tabs = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <TabsPrimitive.Root
     ref={ref}
+    dir={currentDirection}
     className={cn('flex flex-col rounded-md text-text-secondary', className)}
     {...props}
   />

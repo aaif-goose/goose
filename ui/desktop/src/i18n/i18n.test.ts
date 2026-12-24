@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { getLocale, normalizeLocaleTag } from './index';
+import { applyDocumentLocale, getLocale, getLocaleDirection, normalizeLocaleTag } from './index';
 import { formatClockDisplay } from '../utils/timeUtils';
 
 // Helper to mock window.appConfig for tests
@@ -251,5 +251,30 @@ describe('loadMessages', () => {
     expect(messages).toEqual({});
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('No message catalog found'));
     warnSpy.mockRestore();
+  });
+});
+
+describe('getLocaleDirection', () => {
+  it.each([
+    ['ar', 'rtl'],
+    ['ar-EG', 'rtl'],
+    ['fa', 'rtl'],
+    ['he', 'rtl'],
+    ['ur-PK', 'rtl'],
+    ['en', 'ltr'],
+    ['en-GB', 'ltr'],
+    ['zh-CN', 'ltr'],
+  ])('%s is %s', (tag, expected) => {
+    expect(getLocaleDirection(tag)).toBe(expected);
+  });
+});
+
+describe('applyDocumentLocale', () => {
+  it('sets lang and dir on the root and restores ltr for a left-to-right locale', () => {
+    const root = document.createElement('html');
+    applyDocumentLocale('ar', root);
+    expect([root.lang, root.dir]).toEqual(['ar', 'rtl']);
+    applyDocumentLocale('en-GB', root);
+    expect([root.lang, root.dir]).toEqual(['en-GB', 'ltr']);
   });
 });
