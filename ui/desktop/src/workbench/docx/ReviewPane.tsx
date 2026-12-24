@@ -32,6 +32,7 @@ import {
   firstPlaceOf,
   marksOf,
   useBasisCheck,
+  useVersionComparison,
 } from '../basis';
 import {
   deskClass,
@@ -441,7 +442,29 @@ export const ReviewPane = memo(function ReviewPane({
 }: ReviewPaneProps) {
   const { state, replace, reload } = useDocxRedline(loadRedline, revisionKey);
   const redline = state.status === 'ready' ? state.redline : null;
-  const view = useMemo(() => (redline ? buildReviewView(redline.model) : null), [redline]);
+
+  const basis = useContext(BasisContext);
+  const [basisOn, setBasisOn] = useState(false);
+  const hasNoChanges = redline?.model.changes.length === 0;
+  const canCheckBasis = Boolean(
+    basis &&
+    documentPath &&
+    redline &&
+    (!hasNoChanges || basis.history) &&
+    basis.source?.document !== documentPath
+  );
+  const showsBasis = canCheckBasis && basisOn;
+  const comparison = useVersionComparison(
+    basis,
+    documentPath,
+    redline?.model ?? null,
+    showsBasis && hasNoChanges
+  );
+  const comparedModel = comparison?.status === 'done' ? comparison.redline.model : null;
+  const basisModel = comparison ? comparedModel : (redline?.model ?? null);
+
+  const model = comparedModel ?? redline?.model;
+  const view = useMemo(() => (model ? buildReviewView(model) : null), [model]);
   const changes = view?.changes ?? NO_CHANGES;
   const canResolve = Boolean(onAccept && onReject);
 
@@ -533,14 +556,8 @@ export const ReviewPane = memo(function ReviewPane({
     [onAccept, onReject, replace, reload]
   );
 
-  const basis = useContext(BasisContext);
-  const [basisOn, setBasisOn] = useState(false);
   const [basisIndex, setBasisIndex] = useState<number | null>(null);
-  const canCheckBasis = Boolean(
-    basis && documentPath && changes.length > 0 && basis.source?.document !== documentPath
-  );
-  const showsBasis = canCheckBasis && basisOn;
-  const check = useBasisCheck(basis, documentPath, redline?.model ?? null, showsBasis);
+  const check = useBasisCheck(basis, documentPath, basisModel, showsBasis);
   const basisItems =
     check.state.status === 'done' && check.state.result.ok ? check.state.result.items : null;
   const marks = useMemo(() => (basisItems ? marksOf(basisItems) : null), [basisItems]);
@@ -592,7 +609,9 @@ export const ReviewPane = memo(function ReviewPane({
               confirmingAll && '@max-[520px]:hidden'
             )}
           >
-            {counterLabel(total, stagedCountOf(redline))}
+            {comparedModel
+              ? `${total} ${changesWord(total)} since the version`
+              : counterLabel(total, stagedCountOf(redline))}
           </span>
         )}
         {total > 0 && !confirmingAll && (
@@ -780,6 +799,7 @@ export const ReviewPane = memo(function ReviewPane({
               documentPath={documentPath}
               state={check.state}
               ocr={check.ocr}
+              comparison={comparison}
               readWithOcr={check.readWithOcr}
               currentIndex={basisIndex}
               onSelect={selectFromList}

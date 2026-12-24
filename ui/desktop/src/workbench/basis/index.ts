@@ -3,4 +3,5 @@ export { BasisContext, type BasisChoosing, type BasisContextValue } from './basi
 export { BasisList, firstPlaceOf } from './BasisList';
 export { type BasisMark, type BasisMarks, cutRun, marksOf } from './basisMarks';
 export { useBasisCheck } from './useBasisCheck';
+export { useVersionComparison } from './useVersionComparison';
 export { useMatterBasis } from './useMatterBasis';

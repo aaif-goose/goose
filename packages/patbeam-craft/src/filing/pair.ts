@@ -345,9 +345,9 @@ function wordSet(text: string): Set<string> {
   return new Set(words);
 }
 
-function wordJaccard(a: string, b: string): number {
-  const sa = wordSet(a);
-  const sb = wordSet(b);
+const MIN_WORD_OVERLAP = 0.3;
+
+function wordJaccard(sa: ReadonlySet<string>, sb: ReadonlySet<string>): number {
   if (sa.size === 0 && sb.size === 0) return 1;
   if (sa.size === 0 || sb.size === 0) return 0;
   let intersection = 0;
@@ -355,12 +355,14 @@ function wordJaccard(a: string, b: string): number {
   return intersection / (sa.size + sb.size - intersection);
 }
 
-function alignParagraphs(
+export function alignParagraphs(
   baseline: readonly ParagraphScan[],
   clean: readonly ParagraphScan[],
 ): ParagraphAlignmentOp[] {
   const bInTable = baseline.map((p) => isInsideTable(p.node));
   const cInTable = clean.map((p) => isInsideTable(p.node));
+  const bWords = baseline.map((p) => wordSet(p.baseText));
+  const cWords = clean.map((p) => wordSet(p.baseText));
 
   const countW14 = (list: readonly ParagraphScan[]) => {
     const counts = new Map<string, number>();
@@ -406,34 +408,41 @@ function alignParagraphs(
       return bInTable[i] === cInTable[j] && baseline[i].baseText === clean[j].baseText;
     });
 
+    // Paragraphs without w14:paraId: the pairs with the highest total word overlap, in order.
+    // The first similar paragraph is not enough: after a deleted claim, each claim that follows
+    // looks like the one before it.
     const alignSubGap = (bs: number, be: number, cs: number, ce: number) => {
-      let bi = bs;
-      let cj = cs;
-      // Pair positional paragraphs (without w14:paraId) that share meaningful word overlap.
-      while (bi < be && cj < ce) {
-        const bp = baseline[bi];
-        const cp = clean[cj];
-        if (
-          bp.paraIdSource === 'positional' &&
-          cp.paraIdSource === 'positional' &&
-          bInTable[bi] === cInTable[cj] &&
-          wordJaccard(bp.baseText, cp.baseText) >= 0.3
-        ) {
-          ops.push({ kind: 'match', baselineIndex: bi, cleanIndex: cj });
-          bi++;
-          cj++;
-        } else {
-          ops.push({ kind: 'delete', baselineIndex: bi });
-          bi++;
+      const rows = be - bs;
+      const columns = ce - cs;
+      const width = columns + 1;
+      const overlap = new Float64Array(rows * columns);
+      const best = new Float64Array((rows + 1) * width);
+      for (let i = rows - 1; i >= 0; i--) {
+        for (let j = columns - 1; j >= 0; j--) {
+          const bp = baseline[bs + i];
+          const cp = clean[cs + j];
+          const isCandidate =
+            bp.paraIdSource === 'positional' && cp.paraIdSource === 'positional' && bInTable[bs + i] === cInTable[cs + j];
+          const shared = isCandidate ? wordJaccard(bWords[bs + i], cWords[cs + j]) : 0;
+          overlap[i * columns + j] = shared;
+          best[i * width + j] = Math.max(
+            best[(i + 1) * width + j],
+            best[i * width + j + 1],
+            shared >= MIN_WORD_OVERLAP ? shared + best[(i + 1) * width + j + 1] : 0,
+          );
         }
       }
-      while (bi < be) {
-        ops.push({ kind: 'delete', baselineIndex: bi });
-        bi++;
-      }
-      while (cj < ce) {
-        ops.push({ kind: 'add', cleanIndex: cj });
-        cj++;
+      let i = 0;
+      let j = 0;
+      while (i < rows || j < columns) {
+        const shared = i < rows && j < columns ? overlap[i * columns + j] : 0;
+        if (shared >= MIN_WORD_OVERLAP && best[i * width + j] === shared + best[(i + 1) * width + j + 1]) {
+          ops.push({ kind: 'match', baselineIndex: bs + i++, cleanIndex: cs + j++ });
+        } else if (i < rows && (j === columns || best[i * width + j] === best[(i + 1) * width + j])) {
+          ops.push({ kind: 'delete', baselineIndex: bs + i++ });
+        } else {
+          ops.push({ kind: 'add', cleanIndex: cs + j++ });
+        }
       }
     };
 

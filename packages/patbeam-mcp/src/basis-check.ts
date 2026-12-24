@@ -41,7 +41,7 @@ const REFUSALS: Record<BasisCheckRefusal, string> = {
   'source-changed': 'The file changed after the attorney marked it as filed. Ask the attorney to check it and to mark it again.',
   'source-has-no-text': 'The application as filed has no text. It can be a scan. The attorney can read it with OCR in the "Basis" list of the workbench.',
   'different-languages': 'The claims and the application as filed are in different languages, so their words cannot be compared.',
-  'no-tracked-changes': 'The claims have no tracked changes, so there is nothing to check.',
+  'no-tracked-changes': 'The claims have no tracked changes, so this tool has nothing to check. The attorney can choose an earlier version to compare with in the "Basis" list of the workbench.',
 };
 
 async function readJson<T>(file: string, schema: z.ZodType<T>): Promise<T | undefined> {
