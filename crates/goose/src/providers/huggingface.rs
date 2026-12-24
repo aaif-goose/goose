@@ -122,6 +122,10 @@ impl Provider for HuggingFaceProvider {
         self.inner.get_name()
     }
 
+    async fn refresh_credentials(&self) -> Result<(), ProviderError> {
+        self.inner.refresh_credentials().await
+    }
+
     fn catalog_provider_id(&self) -> &str {
         self.inner.catalog_provider_id()
     }

@@ -158,6 +158,16 @@ impl Provider for OllamaCloudProvider {
         self.inner.get_name()
     }
 
+    /// Chat goes through `inner`, and model and context-limit discovery through the Ollama API
+    /// client, so both refresh.
+    async fn refresh_credentials(&self) -> Result<(), ProviderError> {
+        self.inner.refresh_credentials().await?;
+        self.ollama_api_client
+            .refresh_credentials()
+            .await
+            .map_err(|error| ProviderError::Authentication(error.to_string()))
+    }
+
     fn catalog_provider_id(&self) -> &str {
         self.inner.catalog_provider_id()
     }

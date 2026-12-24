@@ -2369,6 +2369,72 @@ mod tests {
         assert_eq!(models.unwrap(), ["cloud-model"]);
     }
 
+    #[tokio::test]
+    async fn oidc_catalog_routes_refresh_the_token_their_model_list_rejects() {
+        use crate::providers::base::Provider;
+        use crate::providers::huggingface::HuggingFaceProvider;
+        use crate::providers::ollama_cloud::OllamaCloudProvider;
+
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let issuer = mock_issuer(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "fresh-token",
+            "refresh_token": "fresh-refresh-token",
+            "expires_in": 3600
+        })))
+        .await;
+        let gateway = MockServer::start().await;
+        for (models_path, models) in [
+            (
+                "/v1/models",
+                serde_json::json!({"data": [{"id": "hugging-face-model"}]}),
+            ),
+            (
+                "/api/tags",
+                serde_json::json!({"models": [{"name": "cloud-model", "model": "cloud-model"}]}),
+            ),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(models_path))
+                .and(wiremock::matchers::header(
+                    "authorization",
+                    "Bearer fresh-token",
+                ))
+                .respond_with(ResponseTemplate::new(200).set_body_json(models))
+                .with_priority(1)
+                .mount(&gateway)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(401)
+                    .set_body_json(serde_json::json!({"error": {"message": "invalid token"}})),
+            )
+            .mount(&gateway)
+            .await;
+
+        for catalog in ["huggingface", "ollama_cloud"] {
+            let mut config =
+                oidc_provider("openai", &format!("{}/v1", gateway.uri()), &issuer.uri());
+            config.name = format!("custom_{catalog}_gateway");
+            config.catalog_provider_id = Some(catalog.to_string());
+            save_token(&config, "rejected-token");
+            let provider: Box<dyn Provider> = if catalog == "huggingface" {
+                Box::new(HuggingFaceProvider::from_custom_config(config, None).unwrap())
+            } else {
+                Box::new(OllamaCloudProvider::from_custom_config(config, None).unwrap())
+            };
+
+            assert!(
+                provider.fetch_supported_models().await.is_err(),
+                "{catalog}"
+            );
+            provider.refresh_credentials().await.unwrap();
+            let models = provider.fetch_supported_models().await.unwrap();
+
+            assert_eq!(models.len(), 1, "{catalog}");
+        }
+    }
+
     fn chat_completion_stream() -> String {
         format!(
             "data: {}\n\ndata: [DONE]\n\n",
