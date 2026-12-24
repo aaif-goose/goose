@@ -305,7 +305,16 @@ pub async fn fetch_ollama_model_names(
         .request("api/tags")
         .response_get()
         .await
-        .map_err(|e| ProviderError::RequestFailed(format!("Failed to fetch models: {}", e)))?;
+        .map_err(|error| {
+            // Getting the credentials can fail before any request, as not configured or rejected.
+            match error
+                .chain()
+                .find_map(|cause| cause.downcast_ref::<ProviderError>())
+            {
+                Some(provider_error) => provider_error.clone(),
+                None => ProviderError::RequestFailed(format!("Failed to fetch models: {error}")),
+            }
+        })?;
 
     if response.status() == StatusCode::NOT_FOUND {
         return Err(ProviderError::EndpointNotFound(

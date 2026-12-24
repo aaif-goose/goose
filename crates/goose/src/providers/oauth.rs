@@ -2693,6 +2693,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn oidc_ollama_model_list_without_sign_in_is_not_configured() {
+        use crate::providers::base::Provider;
+        use crate::providers::ollama_cloud::OllamaCloudProvider;
+
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let gateway = MockServer::start().await;
+        let ollama = oidc_provider("ollama", &gateway.uri(), "https://idp.example");
+        let mut ollama_cloud = oidc_provider(
+            "openai",
+            &format!("{}/v1", gateway.uri()),
+            "https://idp.example",
+        );
+        ollama_cloud.name = "custom_ollama_cloud_gateway".to_string();
+        ollama_cloud.catalog_provider_id = Some("ollama_cloud".to_string());
+        let providers: [Box<dyn Provider>; 2] = [
+            Box::new(crate::providers::ollama_def::from_custom_config(ollama, None).unwrap()),
+            Box::new(OllamaCloudProvider::from_custom_config(ollama_cloud, None).unwrap()),
+        ];
+
+        for provider in providers {
+            assert_eq!(
+                provider.fetch_supported_models().await,
+                Err(ProviderError::NotConfigured),
+                "{}",
+                provider.get_name()
+            );
+        }
+        assert!(gateway.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn oidc_provider_without_sign_in_is_not_configured() {
         let _root = crate::config::paths::IsolatedPathRoot::new();
         let gateway = MockServer::start().await;
