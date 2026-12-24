@@ -26,9 +26,9 @@ use crate::agents::state_machine::{
     GooseSkillSource, GooseToolApproval, InferenceRunner, McpPromptOperation, Operation,
     PlatformExtensionOperation, ProjectOperation, RecipeOperation, RetryOperation, SkillOperation,
     SlashCommandOperation, StateMachine, StatusOperation, Step, StopHookOperation,
-    SubagentOperation, SubdirectoryHintOperation, ThinkingRecoveryOperation, ToolApprovalOperation,
-    ToolDeferral, ToolDeferralOperation, ToolPairCompactionOperation, UnavailableDecisions,
-    UnhandledToolCallsOperation, NO_SKILLS_HELP,
+    SubagentOperation, SubdirectoryHintOperation, SystemPromptSnapshot, ThinkingRecoveryOperation,
+    ToolApprovalOperation, ToolDeferral, ToolDeferralOperation, ToolPairCompactionOperation,
+    UnavailableDecisions, UnhandledToolCallsOperation, NO_SKILLS_HELP,
 };
 use crate::agents::subagent_handler::ForegroundSubagentRunner;
 use crate::agents::tool_execution::DECLINED_RESPONSE;
@@ -54,6 +54,7 @@ pub(crate) struct StateMachineConfig<'a> {
     pub(crate) session_manager: Arc<SessionManager>,
     pub(crate) services: Arc<StateMachineServices>,
     pub(crate) tool_snapshot: Arc<StdMutex<Option<Arc<ToolSnapshot>>>>,
+    pub(crate) system_prompt_snapshot: Arc<StdMutex<Option<SystemPromptSnapshot>>>,
     pub(crate) tool_inspection_manager: &'a ToolInspectionManager,
     pub(crate) hook_manager: HookManager,
     pub(crate) steer_queue: SteerQueue,
@@ -120,6 +121,7 @@ pub(crate) fn build_state_machine(
         session_manager,
         services,
         tool_snapshot,
+        system_prompt_snapshot,
         tool_inspection_manager,
         hook_manager,
         steer_queue,
@@ -243,6 +245,7 @@ pub(crate) fn build_state_machine(
     let request_preparer = GooseInferenceRequestPreparer {
         services,
         tool_snapshot,
+        system_prompt_snapshot,
         tool_inspection_manager,
         context_limit,
     };
