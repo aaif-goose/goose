@@ -1434,6 +1434,60 @@ fn test_custom_session_extensions_add_list_remove() {
     });
 }
 
+#[cfg(all(unix, feature = "mcp-connection-test"))]
+#[test]
+#[serial]
+fn disabling_stdio_extension_closes_it_before_reenabling() {
+    use serde_json::json;
+
+    let fixture = binary::build_bin("goose-test-support", "mcp_fixture_server");
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
+        let mut conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
+        let SessionData { session, .. } = conn.new_session().await.unwrap();
+        let session_id = session.session_id().0.clone();
+        let dir = tempfile::tempdir().unwrap();
+
+        for name in ["first", "second"] {
+            let exit_marker = dir.path().join(name);
+            send_custom(
+                conn.cx(),
+                "_goose/unstable/session/extensions/add",
+                json!({
+                    "sessionId": session_id,
+                    "extension": {
+                        "type": "mcp", "server": {
+                            "name": "fixture", "command": fixture, "env": [],
+                            "args": ["stdio", "2025-11-25", exit_marker]
+                        },
+                        "timeout": 5
+                    }
+                }),
+            )
+            .await
+            .unwrap();
+            assert!(!exit_marker.exists());
+
+            send_custom(
+                conn.cx(),
+                "_goose/unstable/session/extensions/remove",
+                json!({ "sessionId": session_id, "extensionKey": "fixture" }),
+            )
+            .await
+            .unwrap();
+
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !exit_marker.exists() {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .expect("disabled stdio extension did not close while the session was open");
+        }
+    });
+}
+
 #[test]
 #[serial]
 fn test_custom_prompt_methods() {

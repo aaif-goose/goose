@@ -399,6 +399,7 @@ type ScopeKey = (String, String);
 /// Owns MCP connections, scoped slots, and their advertised leases.
 pub struct ExtensionManager<C: ExtensionSpec> {
     scopes: Mutex<HashMap<String, Slots<C>>>,
+    selections: std::sync::Mutex<HashMap<String, Weak<Mutex<u64>>>>,
     /// Slots `enable` has started but not yet selected. A lease resolved from
     /// the old selection in the meantime must not lose them, or the next
     /// lease would start a second process.
@@ -539,6 +540,7 @@ impl<C: ExtensionSpec> ExtensionManager<C> {
     ) -> Self {
         Self {
             scopes: Mutex::new(HashMap::new()),
+            selections: std::sync::Mutex::default(),
             enabling: Mutex::new(HashMap::new()),
             host,
             action_required,
@@ -604,6 +606,39 @@ impl<C: ExtensionSpec> ExtensionManager<C> {
             client,
             config_generation: AtomicU64::new(self.host.config_generation()),
             runtime: OnceCell::new(),
+        }
+    }
+
+    fn selection_revision(&self, scope_id: &str) -> Arc<Mutex<u64>> {
+        let mut selections = self.selections.lock().expect("selections mutex poisoned");
+        selections.retain(|_, lock| lock.strong_count() > 0);
+        let entry = selections.entry(scope_id.to_string()).or_default();
+        entry.upgrade().unwrap_or_else(|| {
+            let revision = Arc::new(Mutex::new(0));
+            *entry = Arc::downgrade(&revision);
+            revision
+        })
+    }
+
+    /// Resolve a freshly loaded selection. If it changes during the load, retry
+    /// so the old selection cannot put a removed slot back into the cache.
+    pub async fn resolve_selected<T, E, F>(
+        self: &Arc<Self>,
+        scope_id: &str,
+        mut load: impl FnMut() -> F,
+    ) -> Result<(ExtensionLease<C>, T), E>
+    where
+        F: std::future::Future<Output = Result<(ExtensionSet<C>, T), E>>,
+    {
+        let revision = self.selection_revision(scope_id);
+        loop {
+            let before = *revision.lock().await;
+            let (set, value) = load().await?;
+            assert_eq!(set.scope_id(), scope_id);
+            let current = revision.lock().await;
+            if before == *current {
+                return Ok((self.resolve(&set).await, value));
+            }
         }
     }
 
@@ -784,6 +819,7 @@ impl<C: ExtensionSpec> ExtensionManager<C> {
     /// Start the extension and keep it pending until `commit` selects it, so a
     /// failure reaches whoever asked and the selection is only changed when it
     /// starts. A concurrent enable of the same config waits on the same start.
+    /// The commit must not reenter selection operations on the same scope.
     pub async fn enable(
         self: &Arc<Self>,
         scope_id: &str,
@@ -794,7 +830,9 @@ impl<C: ExtensionSpec> ExtensionManager<C> {
     ) -> ExtensionResult<()> {
         let client = self.client(scope_id);
         let pending_key = (scope_id.to_string(), config.key());
+        let revision = self.selection_revision(scope_id);
         let slot = {
+            let _selection = revision.lock().await;
             let scopes = self.scopes.lock().await;
             let mut enabling = self.enabling.lock().await;
             let selected = scopes
@@ -822,18 +860,33 @@ impl<C: ExtensionSpec> ExtensionManager<C> {
             enabling.insert(pending_key.clone(), Arc::clone(&slot));
             slot
         };
-        let result = match slot.runtime().await {
-            Runtime::Failed(error) => Err(ExtensionError::StartFailed(error.clone())),
-            Runtime::Running(_) => commit.await,
+        let runtime = slot.runtime().await;
+        let mut selection = revision.lock().await;
+        let is_current = {
+            let scopes = self.scopes.lock().await;
+            let enabling = self.enabling.lock().await;
+            match enabling.get(&pending_key) {
+                Some(pending) => Arc::ptr_eq(pending, &slot),
+                None => scopes
+                    .get(scope_id)
+                    .and_then(|slots| slots.get(&pending_key.1))
+                    .is_some_and(|selected| Arc::ptr_eq(selected, &slot)),
+            }
         };
-        let mut scopes = self.scopes.lock().await;
-        let mut enabling = self.enabling.lock().await;
-        if enabling
-            .get(&pending_key)
-            .is_some_and(|pending| Arc::ptr_eq(pending, &slot))
-        {
+        let result = match runtime {
+            Runtime::Failed(error) => Err(ExtensionError::StartFailed(error.clone())),
+            Runtime::Running(_) if is_current => commit.await,
+            Runtime::Running(_) => Err(ExtensionError::SetupError(format!(
+                "Selection changed while starting extension '{}'",
+                config.name()
+            ))),
+        };
+        if is_current {
+            let mut scopes = self.scopes.lock().await;
+            let mut enabling = self.enabling.lock().await;
             enabling.remove(&pending_key);
             if result.is_ok() {
+                *selection += 1;
                 scopes
                     .entry(pending_key.0)
                     .or_default()
@@ -843,8 +896,34 @@ impl<C: ExtensionSpec> ExtensionManager<C> {
         result
     }
 
+    /// Remove a selection and drop its slot after `commit` confirms the removal.
+    /// Existing leases can keep the connection alive. The commit must not
+    /// reenter selection operations on the same scope.
+    pub async fn disable(
+        &self,
+        scope_id: &str,
+        key: &str,
+        commit: impl std::future::Future<Output = ExtensionResult<bool>>,
+    ) -> ExtensionResult<bool> {
+        let revision = self.selection_revision(scope_id);
+        let mut selection = revision.lock().await;
+        if !commit.await? {
+            return Ok(false);
+        }
+        *selection += 1;
+        let mut scopes = self.scopes.lock().await;
+        let mut enabling = self.enabling.lock().await;
+        enabling.remove(&(scope_id.to_string(), key.to_string()));
+        if let Some(slots) = scopes.get_mut(scope_id) {
+            slots.shift_remove(key);
+        }
+        Ok(true)
+    }
+
     /// Processes stop once no lease holds them.
     pub async fn release(&self, session_id: &str) {
+        let revision = self.selection_revision(session_id);
+        let _selection = revision.lock().await;
         let mut scopes = self.scopes.lock().await;
         let mut enabling = self.enabling.lock().await;
         scopes.remove(session_id);

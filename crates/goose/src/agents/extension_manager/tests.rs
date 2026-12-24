@@ -1111,12 +1111,16 @@ async fn selection_changes_show_up_in_the_next_lease_only() {
     )
     .await;
     let before = manager.current_tools(&session.id).await.unwrap();
+    assert!(before.start().await[0].success);
+    let runtime = manager.extension_manager.runtime();
+    let original = Arc::downgrade(&runtime.slots(&session.id).await["fixture"]);
 
     assert!(manager
         .extension_manager
         .disable(&session.id, "fixture")
         .await
         .unwrap());
+    assert!(runtime.slots(&session.id).await.is_empty());
     let after = manager.current_tools(&session.id).await.unwrap();
 
     assert!(after.tools().await.is_empty());
@@ -1125,6 +1129,107 @@ async fn selection_changes_show_up_in_the_next_lease_only() {
         .await
         .iter()
         .any(|tool| tool.name == "fixture__app_card"));
+
+    manager
+        .enable_extension(&session.id, fixture_config("fixture", serve_fixture))
+        .await
+        .unwrap();
+    assert!(!Arc::ptr_eq(
+        &original.upgrade().unwrap(),
+        &runtime.slots(&session.id).await["fixture"]
+    ));
+    drop(before);
+    assert!(original.upgrade().is_none());
+}
+
+#[tokio::test]
+async fn resolving_an_old_selection_does_not_restore_a_disabled_slot() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let manager = StateMachineServices::for_tool_tests(dir.path().to_path_buf());
+    let session = session_selecting(
+        &manager,
+        dir.path(),
+        vec![fixture_config("fixture", serve_fixture)],
+    )
+    .await;
+    let extensions = &manager.extension_manager;
+    let loaded = tokio::sync::Notify::new();
+    let disabled = tokio::sync::Notify::new();
+
+    let resolve = extensions.resolve_selected(&session.id, || async {
+        let configs = extensions.get_extension_configs(&session.id).await?;
+        if !configs.is_empty() {
+            loaded.notify_one();
+            disabled.notified().await;
+        }
+        let set = ExtensionSet::new(&session.id, Some(dir.path().to_path_buf()), configs)?;
+        Ok((set, ()))
+    });
+    let disable = async {
+        loaded.notified().await;
+        assert!(extensions.disable(&session.id, "fixture").await.unwrap());
+        disabled.notify_one();
+    };
+    let (lease, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(resolve, disable)
+    })
+    .await?;
+    let (lease, ()) = lease?;
+    assert!(lease.tools().await.is_empty());
+    assert!(extensions.runtime().slots(&session.id).await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn reenabling_waits_for_disable_to_release_the_slot() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let manager = StateMachineServices::for_tool_tests(dir.path().to_path_buf());
+    let config = fixture_config("fixture", serve_fixture);
+    let session = session_selecting(&manager, dir.path(), vec![config.clone()]).await;
+    let extensions = &manager.extension_manager;
+    let runtime = extensions.runtime();
+    let before = manager.current_tools(&session.id).await?;
+    assert!(before.start().await[0].success);
+    let original = Arc::downgrade(&runtime.slots(&session.id).await["fixture"]);
+    drop(before);
+
+    let persisted = tokio::sync::Notify::new();
+    let finish = tokio::sync::Notify::new();
+    let disable = runtime.disable(&session.id, "fixture", async {
+        let removed = extensions
+            .session_manager
+            .update_enabled_extensions(&session.id, |selected| selected.pop().is_some())
+            .await
+            .unwrap();
+        persisted.notify_one();
+        finish.notified().await;
+        Ok(removed)
+    });
+    let enable = async {
+        persisted.notified().await;
+        let committing = std::cell::Cell::new(false);
+        let mut enable =
+            std::pin::pin!(
+                runtime.enable(&session.id, config.clone(), dir.path(), None, async {
+                    committing.set(true);
+                    extensions.select(&session.id, config).await
+                },)
+            );
+        assert!(futures::poll!(enable.as_mut()).is_pending());
+        assert!(!committing.get());
+        finish.notify_one();
+        enable.await
+    };
+    let (removed, enabled) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(disable, enable)
+    })
+    .await?;
+    assert!(removed?);
+    enabled?;
+    assert!(original.upgrade().is_none());
+    assert!(runtime.slots(&session.id).await.contains_key("fixture"));
+    assert_eq!(extensions.list_extensions(&session.id).await?, ["fixture"]);
+    Ok(())
 }
 
 #[tokio::test]

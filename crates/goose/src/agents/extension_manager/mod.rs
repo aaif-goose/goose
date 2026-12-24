@@ -280,6 +280,17 @@ impl ExtensionManager {
         self.runtime.resolve(set).await
     }
 
+    pub(crate) async fn resolve_selected<T, F>(
+        &self,
+        session_id: &str,
+        load: impl FnMut() -> F,
+    ) -> Result<(McpLease, T)>
+    where
+        F: std::future::Future<Output = Result<(ExtensionSet, T)>>,
+    {
+        self.runtime.resolve_selected(session_id, load).await
+    }
+
     #[cfg(feature = "mcp-connection-test")]
     pub(crate) async fn test_connection(
         &self,
@@ -343,14 +354,18 @@ impl ExtensionManager {
     }
 
     pub async fn disable(&self, session_id: &str, key: &str) -> ExtensionResult<bool> {
-        self.session_manager
-            .update_enabled_extensions(session_id, |extensions| {
-                let selected = extensions.len();
-                extensions.retain(|config| config.key() != key);
-                extensions.len() != selected
+        self.runtime
+            .disable(session_id, key, async {
+                self.session_manager
+                    .update_enabled_extensions(session_id, |extensions| {
+                        let selected = extensions.len();
+                        extensions.retain(|config| config.key() != key);
+                        extensions.len() != selected
+                    })
+                    .await
+                    .map_err(|error| ExtensionError::SetupError(error.to_string()))
             })
             .await
-            .map_err(|error| ExtensionError::SetupError(error.to_string()))
     }
 
     /// Processes stop once no lease holds them.
