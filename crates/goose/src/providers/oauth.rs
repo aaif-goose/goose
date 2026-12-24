@@ -775,10 +775,11 @@ impl OidcSignIn {
     async fn flow(&self) -> Result<OAuthFlow> {
         let endpoints =
             discover_endpoints(&self.discovery_url()?, Some(&self.config.issuer)).await?;
-        let redirect_url = format!(
-            "http://localhost:{}",
-            self.config.redirect_port.unwrap_or(0)
-        );
+        // Without a port, sign-in uses `GOOSE_OAUTH_CALLBACK_PORT` or a port the OS picks.
+        let redirect_url = match self.config.redirect_port {
+            Some(port) => format!("http://localhost:{port}"),
+            None => "http://localhost".to_string(),
+        };
         let mut flow = OAuthFlow::new(
             endpoints,
             self.config.client_id.clone(),
@@ -1574,6 +1575,26 @@ mod tests {
             })
             .unwrap();
         (sign_in, cache)
+    }
+
+    #[tokio::test]
+    async fn oidc_redirect_url_has_a_port_only_when_the_provider_sets_one() {
+        let issuer = mock_issuer(ResponseTemplate::new(200)).await;
+        let directory = tempfile::tempdir().unwrap();
+
+        for (redirect_port, port) in [(None, None), (Some(8765), Some(8765))] {
+            let mut config = oidc_config(&issuer.uri());
+            config.redirect_port = redirect_port;
+            let sign_in = OidcSignIn::with_cache_dir(directory.path().join("oauth"), &config);
+
+            let flow = sign_in.flow().await.unwrap();
+
+            assert_eq!(
+                Url::parse(&flow.redirect_url).unwrap().port(),
+                port,
+                "{redirect_port:?}"
+            );
+        }
     }
 
     #[test]
