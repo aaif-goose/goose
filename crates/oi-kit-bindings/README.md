@@ -6,7 +6,8 @@ Python and Kotlin bindings for the Open Intelligence Kit (oi-kit), published as
 With `--features uniffi` the crate compiles to native bindings for Python and
 Kotlin (namespace `oi_kit` / `org.oi_kit`). The UniFFI surface lets
 callers construct providers, stream provider completions, perform non-streaming
-completion, and pass rich message/tool content across the FFI boundary.
+completion, pass rich message/tool content across the FFI boundary, and run
+host-driven OAuth device-code login. The host owns UI and token storage.
 
 ```bash
 just python   # build bindings + run examples/uniffi/provider.py
