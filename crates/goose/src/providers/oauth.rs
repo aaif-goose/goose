@@ -27,7 +27,7 @@ use std::{
 use tokio::sync::{oneshot, Mutex as TokioMutex};
 use url::{Host, Url};
 
-/// Serializes OAuth token reads, refreshes and saves. It holds the `FORCED_REFRESHES` generation
+/// Serializes Databricks token reads, refreshes and saves. It holds the `FORCED_REFRESHES` generation
 /// each token cache was last read or refreshed at.
 static OAUTH_MUTEX: Lazy<TokioMutex<HashMap<PathBuf, u64>>> =
     Lazy::new(|| TokioMutex::new(HashMap::new()));
@@ -35,7 +35,7 @@ static OAUTH_MUTEX: Lazy<TokioMutex<HashMap<PathBuf, u64>>> =
 /// Increased each time a server rejects a request as unauthenticated.
 static FORCED_REFRESHES: AtomicU64 = AtomicU64::new(0);
 
-/// Signing out doesn't wait for `OAUTH_MUTEX`, which a refresh holds while the issuer answers.
+/// Signing out doesn't wait for the OIDC token lock, which a refresh holds while the issuer answers.
 /// Both take this lock, and the refresh saves only if the token it refreshed is still there,
 /// so a sign-out during a refresh is not undone.
 static OIDC_TOKEN_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -47,8 +47,9 @@ const TOKEN_EXPIRY_MARGIN: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 /// which the Databricks margin would refresh before every request.
 const OIDC_TOKEN_EXPIRY_MARGIN: chrono::TimeDelta = chrono::TimeDelta::minutes(1);
 
-// Token requests run while `OAUTH_MUTEX` is held, and every provider request waits on that lock.
-// Without a limit, one stalled OIDC or token request blocks every model call in the process.
+// Token requests run while a token lock is held (`OAUTH_MUTEX` for Databricks, the token file lock
+// for OIDC), and provider requests wait on it. Without a limit, one stalled OIDC or token request
+// blocks those model calls.
 const OAUTH_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const OAUTH_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -736,6 +737,13 @@ impl OidcSignIn {
         }
     }
 
+    /// Next to the token directory, so signing out doesn't delete a file another process holds.
+    fn lock_path(&self) -> PathBuf {
+        let mut path = self.cache_dir.clone().into_os_string();
+        path.push(".lock");
+        PathBuf::from(path)
+    }
+
     /// Keyed by the settings, so changing the issuer, client or scopes needs a new sign-in.
     fn token_cache(&self) -> TokenCache {
         let mut hasher = sha2::Sha256::new();
@@ -777,12 +785,37 @@ impl OidcSignIn {
     /// Runs the browser sign-in and saves the tokens.
     pub(crate) async fn sign_in(&self) -> Result<()> {
         let token = self.flow().await?.execute().await?;
-        let _lock = OAUTH_MUTEX.lock().await;
+        let _tokens = self.lock_tokens().await?;
         self.token_cache().save_token(&token)
     }
 
+    /// Each desktop window runs its own backend, and issuers that rotate refresh tokens revoke one
+    /// that is used twice. So reading, refreshing and saving the tokens hold a file lock that other
+    /// processes wait for too.
+    async fn lock_tokens(&self) -> Result<fs::File, ProviderError> {
+        let lock_path = self.lock_path();
+        tokio::task::spawn_blocking(move || -> std::io::Result<fs::File> {
+            if let Some(parent) = lock_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&lock_path)?;
+            fs2::FileExt::lock_exclusive(&file)?;
+            Ok(file)
+        })
+        .await
+        .map_err(|error| ProviderError::ExecutionError(error.to_string()))?
+        .map_err(|error| {
+            ProviderError::ExecutionError(format!("Failed to lock the OIDC tokens: {error}"))
+        })
+    }
+
     async fn access_token(&self, rejected_token: Option<&str>) -> Result<String, ProviderError> {
-        let _lock = OAUTH_MUTEX.lock().await;
+        let _tokens = self.lock_tokens().await?;
         let token_cache = self.token_cache();
         let force_refresh = rejected_token.is_some_and(|rejected| {
             token_cache
@@ -1885,6 +1918,51 @@ mod tests {
             "without a refresh token the rejected token signs out"
         );
         assert_eq!(header, "Bearer new-sign-in-token");
+    }
+
+    #[tokio::test]
+    async fn oidc_waits_for_another_process_that_refreshes_the_token() {
+        use fs2::FileExt;
+
+        let server = mock_issuer(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "token-of-this-process",
+            "refresh_token": "refresh-token-of-this-process",
+            "expires_in": 3600
+        })))
+        .await;
+        let directory = tempfile::tempdir().unwrap();
+        let (sign_in, cache) = signed_in(
+            &directory,
+            &server.uri(),
+            chrono::TimeDelta::minutes(-1),
+            Some("refresh-token"),
+        );
+        let other_process = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(sign_in.lock_path())
+            .unwrap();
+        other_process.lock_exclusive().unwrap();
+
+        let waiting_sign_in = sign_in.clone();
+        let waiting = tokio::spawn(async move { waiting_sign_in.access_token(None).await });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let waited = !waiting.is_finished();
+        cache
+            .save_token(&TokenData {
+                access_token: "token-of-the-other-process".to_string(),
+                refresh_token: Some("rotated-refresh-token".to_string()),
+                expires_at: Some(Utc::now() + chrono::TimeDelta::hours(1)),
+            })
+            .unwrap();
+        FileExt::unlock(&other_process).unwrap();
+        let token = waiting.await.unwrap();
+
+        assert!(waited, "the refresh waits for the other process");
+        assert_eq!(token, Ok("token-of-the-other-process".to_string()));
+        assert_eq!(token_requests(&server).await, 0);
     }
 
     #[tokio::test]
