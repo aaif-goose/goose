@@ -1059,6 +1059,13 @@ pub fn declarative_inventory_identity(
         identity
             .secret_inputs
             .insert("oauth_tokens_of".to_string(), config.name.clone());
+        if let Some(sign_in_id) =
+            crate::providers::oauth::OidcSignIn::new(&config.name, oauth).sign_in_id()
+        {
+            identity
+                .secret_inputs
+                .insert("oauth_sign_in".to_string(), sign_in_id);
+        }
     }
 
     Ok(identity)

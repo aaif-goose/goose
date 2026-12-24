@@ -813,7 +813,19 @@ impl OidcSignIn {
                 "The provider was removed or its sign-in settings changed during sign-in"
             );
         }
-        self.token_cache().save_token(token)
+        self.token_cache().save_token(token)?;
+        write_private_file(&self.sign_in_id_path(), &uuid::Uuid::new_v4().to_string())?;
+        Ok(())
+    }
+
+    fn sign_in_id_path(&self) -> PathBuf {
+        self.cache_dir.join("sign-in-id")
+    }
+
+    /// Changes with each sign-in, which can be another account, and stays the same when the
+    /// tokens are refreshed.
+    pub(crate) fn sign_in_id(&self) -> Option<String> {
+        fs::read_to_string(self.sign_in_id_path()).ok()
     }
 
     /// Each desktop window runs its own backend, and issuers that rotate refresh tokens revoke one
@@ -2160,6 +2172,49 @@ mod tests {
 
         assert_ne!(inventory_key(&first), inventory_key(&second));
         assert_eq!(inventory_key(&first), inventory_key(&first.clone()));
+    }
+
+    #[tokio::test]
+    async fn oidc_each_sign_in_keeps_its_own_model_inventory() {
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let config = oidc_provider(
+            "openai",
+            "https://gateway.example/v1",
+            "https://idp.example",
+        );
+        let sign_in = OidcSignIn::new(&config.name, config.oauth.as_ref().unwrap());
+        let inventory_key = || {
+            crate::providers::inventory::declarative_inventory_identity(&config)
+                .unwrap()
+                .into_identity()
+                .unwrap()
+                .inventory_key
+        };
+        let token = |access_token: &str| TokenData {
+            access_token: access_token.to_string(),
+            refresh_token: Some("refresh-token".to_string()),
+            expires_at: Some(Utc::now() + chrono::TimeDelta::hours(1)),
+        };
+
+        sign_in
+            .save_sign_in(&token("account-a-token"), sign_in.sign_outs())
+            .await
+            .unwrap();
+        let account_a = inventory_key();
+        sign_in
+            .token_cache()
+            .save_token(&token("account-a-refreshed-token"))
+            .unwrap();
+        let account_a_refreshed = inventory_key();
+        sign_in.sign_out().unwrap();
+        sign_in
+            .save_sign_in(&token("account-b-token"), sign_in.sign_outs())
+            .await
+            .unwrap();
+        let account_b = inventory_key();
+
+        assert_eq!(account_a, account_a_refreshed);
+        assert_ne!(account_a, account_b);
     }
 
     #[tokio::test]
