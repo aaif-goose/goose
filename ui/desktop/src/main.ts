@@ -32,6 +32,10 @@ import { configureProxy } from './proxy';
 import { startGooseServe } from './gooseServe';
 import { getLoginShellPath } from './loginShellPath';
 import { GooseServeLeaseRegistry, type GooseServeLease } from './gooseServeLeaseRegistry';
+import {
+  createPowerSaveBlockerManager,
+  registerWindowPowerSaveBlockerCleanup,
+} from './powerSaveBlocker';
 import { normalizeAcpHttpBaseUrl } from './acp/url';
 import { expandTilde, sanitizeGoosePathRoot } from './utils/pathUtils';
 import log from './utils/logger';
@@ -972,7 +976,15 @@ function getRegularWindows(): BrowserWindow[] {
 
 const gooseServeLeases = new GooseServeLeaseRegistry(log);
 
-const windowPowerSaveBlockers = new Map<number, number>(); // windowId -> blockerId
+const powerSaveBlockers = createPowerSaveBlockerManager({
+  api: powerSaveBlocker,
+  isEnabled: () => getSettings().enableWakelock,
+});
+
+app.on('browser-window-created', (_event, window) => {
+  registerWindowPowerSaveBlockerCleanup(window, powerSaveBlockers);
+});
+
 // Track pending initial messages per window
 const pendingInitialMessages = new Map<number, string>(); // windowId -> initialMessage
 const pendingInitialMessageNoAutoSubmit = new Set<number>(); // windowIds whose initialMessage should NOT auto-submit
@@ -1449,22 +1461,6 @@ const createChat = async (
     pendingDeepLinks.delete(windowId);
     pendingRecipeDeepLinks.delete(windowId);
     reactReadyWindows.delete(windowId);
-
-    if (windowPowerSaveBlockers.has(windowId)) {
-      const blockerId = windowPowerSaveBlockers.get(windowId)!;
-      try {
-        powerSaveBlocker.stop(blockerId);
-        console.log(
-          `[Main] Stopped power save blocker ${blockerId} for closing window ${windowId}`
-        );
-      } catch (error) {
-        console.error(
-          `[Main] Failed to stop power save blocker ${blockerId} for window ${windowId}:`,
-          error
-        );
-      }
-      windowPowerSaveBlockers.delete(windowId);
-    }
   });
 
   mainWindow.loadURL(formattedUrl);
@@ -2111,25 +2107,23 @@ ipcMain.handle('set-wakelock', async (_event, enable: boolean) => {
     s.enableWakelock = enable;
   });
 
-  // Stop all existing power save blockers when disabling the setting
-  if (!enable) {
-    for (const [windowId, blockerId] of windowPowerSaveBlockers.entries()) {
-      try {
-        powerSaveBlocker.stop(blockerId);
-        console.log(
-          `[Main] Stopped power save blocker ${blockerId} for window ${windowId} due to wakelock setting disabled`
-        );
-      } catch (error) {
-        console.error(
-          `[Main] Failed to stop power save blocker ${blockerId} for window ${windowId}:`,
-          error
-        );
-      }
-    }
-    windowPowerSaveBlockers.clear();
-  }
+  // Creates blockers for runs already in flight when the setting is enabled.
+  powerSaveBlockers.setEnabled(enable);
 
   return true;
+});
+
+// The renderer holds a blocker for as long as it has an agent run in flight.
+// Whether that is allowed is decided here, so the renderer does not need to
+// track the setting itself.
+ipcMain.handle('start-power-save-blocker', (event) => {
+  const windowId = BrowserWindow.fromWebContents(event.sender)?.id;
+  return windowId ? powerSaveBlockers.request(windowId) : false;
+});
+
+ipcMain.handle('stop-power-save-blocker', (event) => {
+  const windowId = BrowserWindow.fromWebContents(event.sender)?.id;
+  return windowId ? powerSaveBlockers.release(windowId, 'because the agent run finished') : false;
 });
 
 ipcMain.handle('get-wakelock-state', () => {
@@ -3106,20 +3100,7 @@ app.on('will-quit', async () => {
     await gooseServeLeases.cleanupAll();
   }
 
-  for (const [windowId, blockerId] of windowPowerSaveBlockers.entries()) {
-    try {
-      powerSaveBlocker.stop(blockerId);
-      console.log(
-        `[Main] Stopped power save blocker ${blockerId} for window ${windowId} during app quit`
-      );
-    } catch (error) {
-      console.error(
-        `[Main] Failed to stop power save blocker ${blockerId} for window ${windowId}:`,
-        error
-      );
-    }
-  }
-  windowPowerSaveBlockers.clear();
+  powerSaveBlockers.releaseAll('during app quit');
 
   globalShortcut.unregisterAll();
 });

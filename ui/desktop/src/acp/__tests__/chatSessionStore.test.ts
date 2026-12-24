@@ -3,7 +3,7 @@ import type {
   SessionNotification,
 } from '@agentclientprotocol/sdk/unstable';
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Message } from '../../types/message';
 import { ChatState } from '../../types/chatState';
 import type { Session } from '../../types/session';
@@ -16,6 +16,8 @@ import {
 } from '../chatSessionStore';
 import type { AcpElicitationRequest } from '../elicitationRequests';
 import type { AcpPermissionRequest } from '../permissionRequestTypes';
+import { resetRunWakelockForTests } from '../runWakelock';
+import { resetWakelockForTests } from '../../utils/wakelock';
 
 function message(id: string, text: string): Message {
   return {
@@ -594,6 +596,49 @@ describe('acpChatSessionStore', () => {
     );
 
     expect(clearedSnapshot.activeRunId).toBeNull();
+  });
+
+  it('holds a wake lock for a run the server starts on this connection', () => {
+    const currentSessionId = sessionId('session-1');
+    resetRunWakelockForTests();
+    resetWakelockForTests();
+    vi.mocked(window.electron.startPowerSaveBlocker).mockClear();
+    vi.mocked(window.electron.stopPowerSaveBlocker).mockClear();
+
+    // Live voice delegation: the server starts the run, so there is no local
+    // prompt attempt — only the notification.
+    acpChatSessionActions.applyAcpSessionNotification(
+      activeRunNotification(currentSessionId, 'run-1')
+    );
+    expect(window.electron.startPowerSaveBlocker).toHaveBeenCalledTimes(1);
+
+    acpChatSessionActions.applyAcpSessionNotification(
+      activeRunNotification(currentSessionId, null)
+    );
+    expect(window.electron.stopPowerSaveBlocker).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not re-take a run lease from state left over after a connection drop', () => {
+    const currentSessionId = sessionId('session-1');
+    resetRunWakelockForTests();
+    resetWakelockForTests();
+    vi.mocked(window.electron.startPowerSaveBlocker).mockClear();
+    vi.mocked(window.electron.stopPowerSaveBlocker).mockClear();
+
+    acpChatSessionActions.applyAcpSessionNotification(
+      activeRunNotification(currentSessionId, 'run-1')
+    );
+    expect(window.electron.startPowerSaveBlocker).toHaveBeenCalledTimes(1);
+
+    acpChatSessionActions.clearActiveRunIds();
+    expect(window.electron.stopPowerSaveBlocker).toHaveBeenCalledTimes(1);
+
+    // An evicted session takes the cached load path when reopened, so any later
+    // update must not resurrect the run that died with the connection.
+    acpChatSessionActions.setSessionMetadata(currentSessionId, session('session-1'));
+
+    expect(acpChatSessionStore.getSnapshot(currentSessionId)?.activeRunId).toBeNull();
+    expect(window.electron.startPowerSaveBlocker).toHaveBeenCalledTimes(1);
   });
 
   it('clears active run ids when the prompt attempt finishes', () => {
