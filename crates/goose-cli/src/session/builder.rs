@@ -851,7 +851,7 @@ pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::
         session_config.interactive,
         Some(loading_handle),
     )
-    .await;
+    .await?;
 
     if !session_config.quiet {
         output::display_session_info(

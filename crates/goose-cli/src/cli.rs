@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use clap_complete::{generate, Shell as ClapShell};
 use clap_complete_nushell::Nushell as ClapNushell;
@@ -2127,7 +2127,7 @@ fn parse_run_input(
             let mut contents = String::new();
             std::io::stdin()
                 .read_to_string(&mut contents)
-                .expect("Failed to read from stdin");
+                .context("Failed to read instructions from stdin")?;
             Ok(Some((
                 InputConfig {
                     contents: Some(contents),

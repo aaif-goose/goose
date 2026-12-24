@@ -6,11 +6,17 @@ fn stale_manager_cannot_restore_revoked_permission() {
     let config_dir = tempfile::tempdir().unwrap();
     let current_manager = PermissionManager::new(config_dir.path().to_path_buf());
 
-    current_manager.update_user_permission("dangerous_tool", PermissionLevel::AlwaysAllow);
+    current_manager
+        .update_user_permission("dangerous_tool", PermissionLevel::AlwaysAllow)
+        .unwrap();
     let stale_manager = PermissionManager::new(config_dir.path().to_path_buf());
 
-    current_manager.update_user_permission("dangerous_tool", PermissionLevel::NeverAllow);
-    stale_manager.update_user_permission("unrelated_tool", PermissionLevel::AlwaysAllow);
+    current_manager
+        .update_user_permission("dangerous_tool", PermissionLevel::NeverAllow)
+        .unwrap();
+    stale_manager
+        .update_user_permission("unrelated_tool", PermissionLevel::AlwaysAllow)
+        .unwrap();
 
     assert_eq!(
         stale_manager.get_user_permission("dangerous_tool"),
@@ -33,7 +39,9 @@ fn permission_updates_persist_across_manager_instances() {
     let config_dir = tempfile::tempdir().unwrap();
     let manager = PermissionManager::new(config_dir.path().to_path_buf());
 
-    manager.update_user_permission("user_tool", PermissionLevel::AskBefore);
+    manager
+        .update_user_permission("user_tool", PermissionLevel::AskBefore)
+        .unwrap();
     manager.update_smart_approve_permission("smart_tool", PermissionLevel::NeverAllow);
 
     let reloaded_manager = PermissionManager::new(config_dir.path().to_path_buf());
@@ -54,13 +62,17 @@ fn permission_updates_atomically_replace_storage_file() {
 
     let config_dir = tempfile::tempdir().unwrap();
     let manager = PermissionManager::new(config_dir.path().to_path_buf());
-    manager.update_user_permission("first_tool", PermissionLevel::AlwaysAllow);
+    manager
+        .update_user_permission("first_tool", PermissionLevel::AlwaysAllow)
+        .unwrap();
 
     let permission_path = manager.get_config_path();
     let old_file = std::fs::File::open(permission_path).unwrap();
     let old_inode = old_file.metadata().unwrap().ino();
 
-    manager.update_user_permission("second_tool", PermissionLevel::AskBefore);
+    manager
+        .update_user_permission("second_tool", PermissionLevel::AskBefore)
+        .unwrap();
 
     assert_ne!(std::fs::metadata(permission_path).unwrap().ino(), old_inode);
     let old_values: HashMap<String, PermissionConfig> = serde_yaml::from_reader(old_file).unwrap();
@@ -94,7 +106,9 @@ fn permission_updates_preserve_storage_symlink() {
     symlink("managed-permissions.yaml", &permission_path).unwrap();
 
     let manager = PermissionManager::new(config_dir.path().to_path_buf());
-    manager.update_user_permission("user_tool", PermissionLevel::AlwaysAllow);
+    manager
+        .update_user_permission("user_tool", PermissionLevel::AlwaysAllow)
+        .unwrap();
 
     assert!(std::fs::symlink_metadata(&permission_path)
         .unwrap()
@@ -112,9 +126,13 @@ fn permission_removal_and_clear_persist() {
     let config_dir = tempfile::tempdir().unwrap();
     let manager = PermissionManager::new(config_dir.path().to_path_buf());
 
-    manager.update_user_permission("git__status", PermissionLevel::AlwaysAllow);
-    manager.update_user_permission("github__status", PermissionLevel::AskBefore);
-    manager.remove_extension("git");
+    manager
+        .update_user_permission("git__status", PermissionLevel::AlwaysAllow)
+        .unwrap();
+    manager
+        .update_user_permission("github__status", PermissionLevel::AskBefore)
+        .unwrap();
+    manager.remove_extension("git").unwrap();
 
     let reloaded_manager = PermissionManager::new(config_dir.path().to_path_buf());
     assert_eq!(reloaded_manager.get_user_permission("git__status"), None);
@@ -123,7 +141,35 @@ fn permission_removal_and_clear_persist() {
         Some(PermissionLevel::AskBefore)
     );
 
-    reloaded_manager.clear_permissions();
+    reloaded_manager.clear_permissions().unwrap();
     let cleared_manager = PermissionManager::new(config_dir.path().to_path_buf());
     assert!(cleared_manager.get_permission_names().is_empty());
+}
+
+#[test]
+fn corrupted_permission_file_fails_the_update_and_leaves_the_manager_usable() {
+    let config_dir = tempfile::tempdir().unwrap();
+    let permission_path = config_dir.path().join("permission.yaml");
+    let manager = PermissionManager::new(config_dir.path().to_path_buf());
+    manager
+        .update_user_permission("first_tool", PermissionLevel::AlwaysAllow)
+        .unwrap();
+
+    std::fs::write(&permission_path, "{{invalid yaml: [broken").unwrap();
+    assert!(manager
+        .update_user_permission("second_tool", PermissionLevel::NeverAllow)
+        .is_err());
+    assert_eq!(
+        manager.get_user_permission("first_tool"),
+        Some(PermissionLevel::AlwaysAllow)
+    );
+
+    std::fs::remove_file(&permission_path).unwrap();
+    manager
+        .update_user_permission("second_tool", PermissionLevel::NeverAllow)
+        .unwrap();
+    assert_eq!(
+        manager.get_user_permission("second_tool"),
+        Some(PermissionLevel::NeverAllow)
+    );
 }

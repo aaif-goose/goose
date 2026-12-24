@@ -192,13 +192,12 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
             };
             if tools.is_builtin_write(tool_call).await {
                 // A write whose destination changed must still ask before a new attempt.
-                tools.always_allow_approved_write(&request.id, &self.services.permission_manager);
-                return Ok(());
+                return tools
+                    .always_allow_approved_write(&request.id, &self.services.permission_manager);
             }
         }
         self.tool_inspection_manager
             .update_permission_manager(&tool_call.name, level)
-            .await;
-        Ok(())
+            .await
     }
 }

@@ -733,11 +733,11 @@ fn process_stream_event(
                 } else {
                     match serde_json::from_str::<Value>(&input_json) {
                         Ok(parsed) => sanitize_json_unicode_tags(parsed)
-                            .map(|arguments| {
-                                CallToolRequestParams::new(name).with_arguments(object(arguments))
-                            })
                             .map_err(|error| {
                                 ErrorData::new(ErrorCode::INVALID_PARAMS, error.to_string(), None)
+                            })
+                            .and_then(|arguments| {
+                                oi_kit_providers::json::tool_call(name, arguments)
                             }),
                         Err(_) => Err(ErrorData::new(
                             ErrorCode::INVALID_PARAMS,

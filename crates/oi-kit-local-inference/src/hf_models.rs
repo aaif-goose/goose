@@ -377,7 +377,10 @@ fn shard_set_key(filename: &str) -> Option<(&str, &str)> {
     let pos = stem.rfind("-of-")?;
     let before = stem.get(..pos)?;
     let total = stem.get(pos + 4..)?;
-    let (prefix, index) = before.rsplit_once('-')?;
+    let index_start = before
+        .rfind(['-', '/'])
+        .map_or(0, |separator| separator + 1);
+    let (prefix, index) = before.split_at(index_start);
     if !index.is_empty() && index.chars().all(|c| c.is_ascii_digit()) {
         Some((prefix, total))
     } else {

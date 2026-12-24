@@ -2,7 +2,7 @@ use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::errors::ProviderError;
 use oi_kit_provider_types::formats::openai::is_valid_function_name;
 use oi_kit_provider_types::json::safely_parse_json;
-use rmcp::model::{object, CallToolRequestParams, ErrorCode, ErrorData};
+use rmcp::model::{ErrorCode, ErrorData};
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use uuid::Uuid;
@@ -198,10 +198,9 @@ fn tool_call_content(tool_call: &Value) -> MessageContent {
     };
 
     match parsed {
-        Ok(params) => MessageContent::tool_request(
-            id,
-            Ok(CallToolRequestParams::new(name).with_arguments(object(params))),
-        ),
+        Ok(params) => {
+            MessageContent::tool_request(id, oi_kit_provider_types::json::tool_call(name, params))
+        }
         Err(error) => {
             let message = format!(
                 "Could not interpret tool use parameters for id {}: {}. Raw arguments: '{}'",

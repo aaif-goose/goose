@@ -1471,7 +1471,7 @@ pub fn remove_extension_dialog() -> anyhow::Result<()> {
 
     for name in selected {
         remove_extension(&name_to_key(name));
-        PermissionManager::instance().remove_extension(&name_to_key(name));
+        PermissionManager::instance().remove_extension(&name_to_key(name))?;
         cliclack::outro(format!("Removed {} extension", style(name).green()))?;
     }
 
@@ -1802,13 +1802,13 @@ pub async fn configure_tool_permissions_dialog() -> anyhow::Result<()> {
 
     let config = Config::global();
 
-    let provider_name: String = config
+    let provider_name = config
         .get_goose_provider()
-        .expect("No provider configured. Please set model provider first");
+        .map_err(|_| anyhow::anyhow!("No provider configured. Please set model provider first"))?;
 
-    let model: String = config
+    let model = config
         .get_goose_model()
-        .expect("No model configured. Please set model first");
+        .map_err(|_| anyhow::anyhow!("No model configured. Please set model first"))?;
     let model_config = goose::model_config::model_config_from_user_config(&provider_name, &model)?;
 
     let services = StateMachineServices::with_config(StateMachineServicesConfig::cli());
@@ -1935,7 +1935,7 @@ pub async fn configure_tool_permissions_dialog() -> anyhow::Result<()> {
         _ => unreachable!(),
     };
 
-    permission_manager.update_user_permission(&tool.name, new_permission);
+    permission_manager.update_user_permission(&tool.name, new_permission)?;
 
     cliclack::outro(format!(
         "Updated permission level for tool {} to {}.",

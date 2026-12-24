@@ -13,7 +13,7 @@ use crate::model::ModelConfig;
 use crate::thinking::ThinkingEffort;
 use anyhow::Result;
 use rmcp::model::{
-    object, CallToolRequestParams, ContentBlock, ErrorCode, ErrorData, ResourceContents, Role, Tool,
+    CallToolRequestParams, ContentBlock, ErrorCode, ErrorData, ResourceContents, Role, Tool,
 };
 use serde::Serialize;
 use std::borrow::Cow;
@@ -348,20 +348,15 @@ fn process_response_part(
             };
             Some(MessageContentBlock::tool_request(id, Err(error)))
         } else {
-            let arguments = function_call
-                .get("args")
-                .map(|params| object(params.clone()));
+            let tool_call = match function_call.get("args") {
+                Some(args) => crate::json::tool_call(name.to_string(), args.clone()),
+                None => Ok(CallToolRequestParams::new(name.to_string())),
+            };
             let metadata = thought_signature.as_deref().map(metadata_with_signature);
 
             Some(MessageContentBlock::tool_request_with_metadata(
                 id,
-                Ok({
-                    let mut params = CallToolRequestParams::new(name.to_string());
-                    if let Some(args) = arguments {
-                        params = params.with_arguments(args);
-                    }
-                    params
-                }),
+                tool_call,
                 metadata.as_ref(),
             ))
         }
@@ -859,7 +854,7 @@ fn create_request_impl(
 mod tests {
     use super::*;
     use crate::conversation::message::Message;
-    use rmcp::model::{CallToolRequestParams, CallToolResult};
+    use rmcp::model::{object, CallToolRequestParams, CallToolResult};
     use rmcp::{model::ContentBlock, object};
     use serde_json::json;
     use std::collections::HashMap;

@@ -8,9 +8,7 @@ use aws_sdk_bedrockruntime::types as bedrock;
 use aws_smithy_types::{Document, Number};
 use base64::Engine;
 use chrono::Utc;
-use rmcp::model::{
-    object, CallToolRequestParams, ContentBlock, ErrorCode, ErrorData, ResourceContents, Role, Tool,
-};
+use rmcp::model::{ContentBlock, ErrorCode, ErrorData, ResourceContents, Role, Tool};
 use serde_json::Value;
 
 use crate::conversation::message::{Message, MessageContent};
@@ -547,12 +545,9 @@ pub fn from_bedrock_content_block(block: &bedrock::ContentBlock) -> Result<Messa
         bedrock::ContentBlock::ToolUse(tool_use) => {
             let arguments = from_bedrock_json(&tool_use.input.clone())
                 .and_then(sanitize_json_unicode_tags)
-                .map(|arguments| {
-                    CallToolRequestParams::new(tool_use.name.clone())
-                        .with_arguments(object(arguments))
-                })
-                .map_err(|error| {
-                    ErrorData::new(ErrorCode::INVALID_PARAMS, error.to_string(), None)
+                .map_err(|error| ErrorData::new(ErrorCode::INVALID_PARAMS, error.to_string(), None))
+                .and_then(|arguments| {
+                    oi_kit_providers::json::tool_call(tool_use.name.clone(), arguments)
                 });
             MessageContent::tool_request(tool_use.tool_use_id.to_string(), arguments)
         }
@@ -696,7 +691,7 @@ mod tests {
     use super::*;
     use anyhow::Result;
     use goose_test_support::TEST_IMAGE_B64;
-    use rmcp::model::ImageContent;
+    use rmcp::model::{object, ImageContent};
     use serde_json::json;
 
     #[test]

@@ -13,10 +13,7 @@ use crate::mcp_utils::{extract_text_from_resource, format_tool_result_error};
 use crate::model::ModelConfig;
 use crate::thinking::ThinkingEffort;
 use anyhow::{anyhow, Result};
-use rmcp::model::{
-    object, CallToolRequestParams, ContentBlock, ErrorCode, ErrorData, JsonObject,
-    ResourceContents, Role, Tool,
-};
+use rmcp::model::{ContentBlock, ErrorCode, ErrorData, JsonObject, ResourceContents, Role, Tool};
 use rmcp::object as json_object;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
@@ -648,9 +645,8 @@ pub fn response_to_message(response: &Value) -> Result<Message> {
                     .get(INPUT_FIELD)
                     .ok_or_else(|| anyhow!("Missing tool_use input"))?;
 
-                let tool_call =
-                    CallToolRequestParams::new(name).with_arguments(object(input.clone()));
-                message = message.with_tool_request(id, Ok(tool_call));
+                message =
+                    message.with_tool_request(id, crate::json::tool_call(name, input.clone()));
             }
             Some(THINKING_TYPE) => {
                 let thinking = block
@@ -1283,12 +1279,12 @@ where
                                 }
                             };
 
-                            let tool_call = CallToolRequestParams::new(name).with_arguments(object(parsed_args));
+                            let tool_call = crate::json::tool_call(name, parsed_args);
 
                             let mut message = Message::new(
                                 rmcp::model::Role::Assistant,
                                 chrono::Utc::now().timestamp(),
-                                vec![MessageContentBlock::tool_request_with_provider_index(id, Ok(tool_call), None, index)],
+                                vec![MessageContentBlock::tool_request_with_provider_index(id, tool_call, None, index)],
                             );
                             message.id = message_id.clone();
                             held.push(message);
@@ -1509,6 +1505,7 @@ mod tests {
     use crate::conversation::message::{Message, MessageContent};
     use crate::formats::test_support::first_content_window;
     use crate::model::ModelConfig;
+    use rmcp::model::CallToolRequestParams;
     use rmcp::object;
     use serde_json::json;
 
@@ -1625,6 +1622,34 @@ mod tests {
         assert_eq!(usage.total_tokens, Some(50)); // 30 + 20
         assert_eq!(usage.cache_read_input_tokens, Some(0));
         assert_eq!(usage.cache_write_input_tokens, Some(15));
+
+        Ok(())
+    }
+
+    #[test]
+    fn tool_use_with_non_object_input_becomes_an_error_request() -> Result<()> {
+        let response = json!({
+            "id": "msg_123",
+            "type": "message",
+            "role": "assistant",
+            "content": [{
+                "type": "tool_use",
+                "id": "tool_1",
+                "name": "calculator",
+                "input": "2 + 2"
+            }],
+            "model": "claude-3-sonnet-20240229",
+            "stop_reason": "end_turn",
+            "stop_sequence": null
+        });
+
+        let message = response_to_message(&response)?;
+
+        let MessageContentBlock::ToolRequest(tool_request) = &message.content[0] else {
+            panic!("Expected ToolRequest content");
+        };
+        let error = tool_request.tool_call.as_ref().unwrap_err();
+        assert!(error.message.contains("must be a JSON object"));
 
         Ok(())
     }

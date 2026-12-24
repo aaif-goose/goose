@@ -140,12 +140,13 @@ impl ToolInspectionManager {
         &self,
         tool_name: &str,
         permission_level: crate::config::permission::PermissionLevel,
-    ) {
+    ) -> Result<()> {
         if let Some(inspector) = self.get_permission_inspector() {
             inspector
                 .permission_manager
-                .update_user_permission(tool_name, permission_level);
+                .update_user_permission(tool_name, permission_level)?;
         }
+        Ok(())
     }
 
     pub fn process_inspection_results_with_permission_inspector(

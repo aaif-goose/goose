@@ -146,6 +146,7 @@ impl XlsxTool {
         col: u32,
         value: &str,
     ) -> Result<()> {
+        anyhow::ensure!(row >= 1 && col >= 1, "Row and column numbers start at 1");
         let worksheet = self
             .workbook
             .sheet_by_name_mut(worksheet_name)

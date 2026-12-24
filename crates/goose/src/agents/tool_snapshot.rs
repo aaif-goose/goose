@@ -199,12 +199,12 @@ impl ToolSnapshot {
         &self,
         request_id: &str,
         permission_manager: &PermissionManager,
-    ) {
+    ) -> anyhow::Result<()> {
         if !self.has_write_approval(request_id) {
-            return;
+            return Ok(());
         }
-        // Cancellation can discard the destination while the permission store lock is held.
         let allow = permission_manager.defer_user_allow("write");
+        // Cancellation can discard the destination after the check above.
         if let Some(approval) = self
             .write_approvals
             .lock()
@@ -213,6 +213,7 @@ impl ToolSnapshot {
         {
             approval.always_allow = Some(allow);
         }
+        Ok(())
     }
 
     fn take_write_approval(&self, request_id: &str) -> Option<WriteApproval> {
@@ -261,9 +262,12 @@ impl ToolSnapshot {
                     let result = approval.destination.call(arguments, directory.as_deref());
                     if result.is_error != Some(true) {
                         if let Some(allow) = approval.always_allow {
-                            services
+                            if let Err(error) = services
                                 .permission_manager
-                                .commit_user_allow("write", allow);
+                                .commit_user_allow("write", allow)
+                            {
+                                tracing::error!("Failed to always allow write: {error:#}");
+                            }
                         }
                     }
                     Ok(result)

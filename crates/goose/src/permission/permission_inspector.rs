@@ -288,7 +288,7 @@ mod tests {
     ) -> (InspectionAction, Option<PermissionLevel>) {
         let pm = Arc::new(PermissionManager::new(tempfile::tempdir().unwrap().keep()));
         if let Some(level) = user_permission {
-            pm.update_user_permission("tool", level);
+            pm.update_user_permission("tool", level).unwrap();
         }
         if let Some(level) = smart_approve_cache {
             pm.update_smart_approve_permission("tool", level);
