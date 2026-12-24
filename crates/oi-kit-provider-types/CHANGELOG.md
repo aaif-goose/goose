@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.17](https://github.com/aaif-goose/goose/compare/oi-kit-v0.1.0-alpha.16...oi-kit-v0.1.0-alpha.17) - 2026-12-09
+
+### Changed
+
+- Format Perplexity requests for the Agent API ([#13627](https://github.com/aaif-goose/goose/pull/13627))
+- Reduce embedded provider catalog data in lean builds ([#14117](https://github.com/aaif-goose/goose/pull/14117))
+
+### Fixed
+
+- *(providers)* send Z.AI thinking levels instead of token budgets ([#13805](https://github.com/aaif-goose/goose/pull/13805))
+- Enable Chrono’s `now` feature explicitly so the crate builds standalone ([#14124](https://github.com/aaif-goose/goose/pull/14124))
+- Preserve OpenAI Responses reasoning item IDs when replaying messages ([#13683](https://github.com/aaif-goose/goose/pull/13683))
+- Omit absent MCP tool descriptions in Anthropic requests ([#14079](https://github.com/aaif-goose/goose/pull/14079))
+- Preserve tool errors across session reloads ([#13946](https://github.com/aaif-goose/goose/pull/13946))
+- Count reasoning tokens reported outside `completion_tokens` in OpenAI usage ([#13974](https://github.com/aaif-goose/goose/pull/13974))
+- Handle Google output-token-limit stops ([#13947](https://github.com/aaif-goose/goose/pull/13947))
+- Warn when reasoning consumes the output-token budget ([#11551](https://github.com/aaif-goose/goose/pull/11551))
+- Emit buffered OpenAI tool calls on `[DONE]` ([#13788](https://github.com/aaif-goose/goose/pull/13788))
+
 ## [0.1.0-alpha.16](https://github.com/aaif-goose/goose/compare/oi-kit-v0.1.0-alpha.15...oi-kit-v0.1.0-alpha.16) - 2026-11-25
 
 ### Added

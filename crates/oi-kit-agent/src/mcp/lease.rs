@@ -2,7 +2,7 @@
 //! lease is unaffected by selection changes and tool-list changes; only a newly
 //! resolved lease sees them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -356,11 +356,9 @@ impl<C: ExtensionSpec> ExtensionLease<C> {
         extension_name: &str,
         cancellation_token: CancellationToken,
     ) -> Result<Vec<Prompt>, ErrorData> {
-        self.client(extension_name)
-            .await?
-            .list_prompts(&self.scope_id, None, cancellation_token)
+        let client = self.client(extension_name).await?;
+        list_all_prompts(client.as_ref(), &self.scope_id, cancellation_token)
             .await
-            .map(|result| result.prompts)
             .map_err(|error| {
                 ErrorData::new(
                     ErrorCode::INTERNAL_ERROR,
@@ -415,10 +413,12 @@ impl<C: ExtensionSpec> ExtensionLease<C> {
     pub async fn ui_resources(&self) -> Vec<(String, Resource)> {
         let mut ui_resources = Vec::new();
         for extension in self.start_extensions().await {
-            match extension
-                .client
-                .list_resources(&self.scope_id, None, CancellationToken::default())
-                .await
+            match list_all_resources(
+                extension.client.as_ref(),
+                &self.scope_id,
+                CancellationToken::default(),
+            )
+            .await
             {
                 Ok(listed) => ui_resources.extend(
                     listed
@@ -438,9 +438,8 @@ impl<C: ExtensionSpec> ExtensionLease<C> {
         extension_name: &str,
         cancellation_token: CancellationToken,
     ) -> Result<ListResourcesResult, ErrorData> {
-        self.client(extension_name)
-            .await?
-            .list_resources(&self.scope_id, None, cancellation_token)
+        let client = self.client(extension_name).await?;
+        list_all_resources(client.as_ref(), &self.scope_id, cancellation_token)
             .await
             .map_err(|error| {
                 ErrorData::new(
@@ -759,6 +758,56 @@ impl From<&McpCallContext> for CallRequest {
             tool_call_id: context.tool_call_request_id.clone(),
             notification_emitter: context.notification_emitter().cloned(),
             container: None,
+        }
+    }
+}
+
+async fn list_all_resources(
+    client: &dyn McpClientTrait,
+    scope_id: &str,
+    cancellation_token: CancellationToken,
+) -> Result<ListResourcesResult, ServiceError> {
+    // Keep the first page's result (and its `_meta`), append the later pages' resources.
+    let mut listed = client
+        .list_resources(scope_id, None, cancellation_token.clone())
+        .await?;
+    let mut cursor = listed.next_cursor.take();
+    let mut seen_cursors = HashSet::new();
+    while let Some(next) = cursor {
+        if !seen_cursors.insert(next.clone()) {
+            warn!(cursor = %next, "MCP server repeated a resources/list cursor; stopping pagination");
+            break;
+        }
+        let page = client
+            .list_resources(scope_id, Some(next), cancellation_token.clone())
+            .await?;
+        listed.resources.extend(page.resources);
+        cursor = page.next_cursor;
+    }
+    Ok(listed)
+}
+
+async fn list_all_prompts(
+    client: &dyn McpClientTrait,
+    scope_id: &str,
+    cancellation_token: CancellationToken,
+) -> Result<Vec<Prompt>, ServiceError> {
+    let mut prompts = Vec::new();
+    let mut cursor = None;
+    let mut seen_cursors = HashSet::new();
+    loop {
+        let page = client
+            .list_prompts(scope_id, cursor, cancellation_token.clone())
+            .await?;
+        prompts.extend(page.prompts);
+        cursor = page.next_cursor;
+        match &cursor {
+            None => return Ok(prompts),
+            Some(next) if !seen_cursors.insert(next.clone()) => {
+                warn!(cursor = %next, "MCP server repeated a prompts/list cursor; stopping pagination");
+                return Ok(prompts);
+            }
+            Some(_) => {}
         }
     }
 }

@@ -6,7 +6,7 @@ mod tests;
 use crate::config::Config;
 use anyhow::{anyhow, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use oi_kit_providers::openrouter::{OPENROUTER_DEFAULT_MODEL, OPENROUTER_PROVIDER_NAME};
+use oi_kit_providers::openrouter::OPENROUTER_PROVIDER_NAME;
 use rand::{distr::Alphanumeric, RngExt};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -162,6 +162,6 @@ impl PkceAuthFlow {
 
 pub fn configure_openrouter(config: &Config, api_key: String) -> Result<()> {
     config.set_secret("OPENROUTER_API_KEY", &api_key)?;
-    crate::config::set_active_provider(config, OPENROUTER_PROVIDER_NAME, OPENROUTER_DEFAULT_MODEL)?;
+    crate::config::mark_provider_set_up(config, OPENROUTER_PROVIDER_NAME)?;
     Ok(())
 }

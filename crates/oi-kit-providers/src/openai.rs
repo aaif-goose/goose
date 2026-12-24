@@ -1,28 +1,27 @@
 use super::api_client::ApiClient;
-use super::base::{
-    find_declared_model, known_models_from_registry, ConfigKey, ModelInfo, Provider,
-    ProviderMetadata,
-};
+use super::base::{find_declared_model, ConfigKey, ModelInfo, Provider, ProviderMetadata};
 use super::retry::ProviderRetry;
 use crate::api_client::{AuthMethod, TlsConfig};
+use crate::canonical::{maybe_get_canonical_model, CanonicalModel};
 use crate::conversation::message::Message;
 use crate::conversation::token_usage::{CostSource, ProviderUsage};
 use crate::declarative::{DeclarativeProviderConfig, KeyResolver};
 use crate::errors::ProviderError;
 use crate::formats::openai::is_openai_responses_model;
 use crate::formats::openai::{
-    create_request_with_options, get_cost, get_usage, is_reserved_request_param_key,
-    record_response_metadata, response_to_message, OpenAiFormatOptions,
+    closest_reasoning_effort, create_request_with_options, get_cost, get_usage,
+    is_reserved_request_param_key, record_response_metadata, response_to_message,
+    OpenAiFormatOptions,
 };
 use crate::formats::openai_responses::{
-    create_responses_request_for_model, get_responses_usage, is_encrypted_reasoning_error,
-    responses_api_to_message, strip_reasoning_items, ResponsesApiResponse,
+    apply_prompt_cache_disabled, create_responses_request_for_model, get_responses_usage,
+    is_encrypted_reasoning_error, responses_api_to_message, strip_reasoning_items,
+    ResponsesApiResponse,
 };
 use crate::http_status::{extract_request_id, read_json_response};
 use crate::images::ImageFormat;
 use crate::openai_compatible::{
-    annotate_request_id, handle_response_openai_compat, handle_status, stream_openai_compat,
-    stream_responses_compat,
+    annotate_request_id, handle_status, stream_openai_compat, stream_responses_compat,
 };
 use crate::request_log::{start_log, LoggerHandleExt};
 use crate::thinking::ThinkingEffort;
@@ -34,7 +33,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::base::{MessageStream, ProviderDescriptor};
+use crate::base::{MessageStream, ProviderDescriptor, ReasoningFormat, ThinkingPreservationFormat};
 use crate::model::ModelConfig;
 use rmcp::model::Tool;
 
@@ -61,7 +60,6 @@ impl CachedContextLimit {
         }
     }
 }
-pub const OPEN_AI_DEFAULT_MODEL: &str = "gpt-6.1-sol";
 
 pub const OPEN_AI_DOC_URL: &str = "https://platform.openai.com/docs/models";
 const DEFAULT_TIMEOUT_SECONDS: u64 = 600;
@@ -70,13 +68,8 @@ type OpenAiBaseUrlParts = (String, Vec<(String, String)>, bool);
 
 pub type OpenAiSessionIdProvider = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
-/// Ensure a base URL has an explicit scheme.
-///
-/// Users frequently enter hosts like `localhost:1234` without a scheme. The
-/// `url` crate parses such input as `scheme="localhost"`, `path="1234"`,
-/// silently dropping both the host and the port. When no `://` is present we
-/// prepend a sensible scheme (`http://` for local hosts, `https://`
-/// otherwise) so the host and port survive parsing.
+/// The `url` crate parses `localhost:1234` as `scheme="localhost"`,
+/// `path="1234"`, silently dropping both the host and the port.
 pub fn ensure_url_scheme(raw_url: &str) -> String {
     let trimmed = raw_url.trim();
     if trimmed.contains("://") {
@@ -125,6 +118,22 @@ pub fn parse_openai_base_url(raw_url: &str) -> Result<OpenAiBaseUrlParts> {
     Ok((format!("{}{}", authority, path), query_params, false))
 }
 
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OpenAiCompatibility {
+    /// Send `thinking: {"type": "disabled"}` when the model has no `none` effort.
+    pub thinking_toggle: bool,
+    /// Send all five effort levels via Responses, mapping `off` to `minimal`.
+    pub map_responses_effort: bool,
+    pub thinking_preservation_format: Option<ThinkingPreservationFormat>,
+}
+
+impl OpenAiCompatibility {
+    pub(crate) fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
 #[derive(serde::Serialize)]
 pub struct OpenAiProvider {
     #[serde(skip)]
@@ -135,10 +144,13 @@ pub struct OpenAiProvider {
     custom_headers: Option<HashMap<String, String>>,
     supports_streaming: bool,
     name: String,
+    catalog_provider_id: Option<String>,
     custom_models: Option<Vec<ModelInfo>>,
     dynamic_models: Option<bool>,
     skip_canonical_filtering: bool,
     preserve_thinking_context: bool,
+    reasoning_format: ReasoningFormat,
+    compat: OpenAiCompatibility,
     native_openai: bool,
     #[serde(skip)]
     session_id_provider: Option<OpenAiSessionIdProvider>,
@@ -155,11 +167,6 @@ impl std::fmt::Debug for OpenAiProvider {
     }
 }
 
-/// Builder for [`OpenAiProvider`].
-///
-/// Exposes every field of the provider so that constructors living outside
-/// `openai.rs` (e.g. in `openai_def.rs`) can assemble a provider without
-/// needing direct access to the struct's private fields.
 pub struct OpenAiProviderBuilder {
     api_client: ApiClient,
     base_path: String,
@@ -168,11 +175,14 @@ pub struct OpenAiProviderBuilder {
     custom_headers: Option<HashMap<String, String>>,
     supports_streaming: bool,
     name: String,
+    catalog_provider_id: Option<String>,
     custom_models: Option<Vec<ModelInfo>>,
     dynamic_models: Option<bool>,
     skip_canonical_filtering: bool,
     preserve_thinking_context: bool,
     session_id_provider: Option<OpenAiSessionIdProvider>,
+    reasoning_format: ReasoningFormat,
+    compat: OpenAiCompatibility,
     native_openai: bool,
 }
 
@@ -186,11 +196,14 @@ impl OpenAiProviderBuilder {
             custom_headers: None,
             supports_streaming: true,
             name: OPEN_AI_PROVIDER_NAME.to_string(),
+            catalog_provider_id: None,
             custom_models: None,
             dynamic_models: None,
             skip_canonical_filtering: false,
             preserve_thinking_context: false,
             session_id_provider: None,
+            reasoning_format: ReasoningFormat::default(),
+            compat: Default::default(),
             native_openai: false,
         }
     }
@@ -243,6 +256,11 @@ impl OpenAiProviderBuilder {
         self
     }
 
+    pub fn catalog_provider_id(mut self, catalog_provider_id: impl Into<String>) -> Self {
+        self.catalog_provider_id = Some(catalog_provider_id.into());
+        self
+    }
+
     pub fn custom_models(mut self, custom_models: Option<Vec<ModelInfo>>) -> Self {
         self.custom_models = custom_models;
         self
@@ -268,6 +286,16 @@ impl OpenAiProviderBuilder {
         self
     }
 
+    pub fn reasoning_format(mut self, reasoning_format: ReasoningFormat) -> Self {
+        self.reasoning_format = reasoning_format;
+        self
+    }
+
+    pub fn compatibility(mut self, compat: OpenAiCompatibility) -> Self {
+        self.compat = compat;
+        self
+    }
+
     pub fn native_openai(mut self, native_openai: bool) -> Self {
         self.native_openai = native_openai;
         self
@@ -282,11 +310,14 @@ impl OpenAiProviderBuilder {
             custom_headers: self.custom_headers,
             supports_streaming: self.supports_streaming,
             name: self.name,
+            catalog_provider_id: self.catalog_provider_id,
             custom_models: self.custom_models,
             dynamic_models: self.dynamic_models,
             skip_canonical_filtering: self.skip_canonical_filtering,
             preserve_thinking_context: self.preserve_thinking_context,
             session_id_provider: self.session_id_provider,
+            reasoning_format: self.reasoning_format,
+            compat: self.compat,
             native_openai: self.native_openai,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -320,10 +351,89 @@ impl OpenAiProvider {
             system,
             messages,
             tools,
+            self.reasoning_format(),
         )?;
         payload["stream"] = serde_json::Value::Bool(self.supports_streaming);
+        if let Some(effort) = self.catalog_reasoning_effort(model_config) {
+            payload["reasoning"]["effort"] = json!(effort);
+        }
+        if self.catalog_rejects_temperature(model_config) {
+            payload.as_object_mut().unwrap().remove("temperature");
+        }
         self.insert_responses_reasoning_effort(&mut payload, model_config);
+        if self.native_openai {
+            apply_prompt_cache_disabled(model_config, capability_model, &mut payload);
+        }
         self.stream_responses_payload(model_config, payload).await
+    }
+
+    fn reasoning_format(&self) -> ReasoningFormat {
+        if self.native_openai {
+            ReasoningFormat::OpenAi
+        } else {
+            self.reasoning_format
+        }
+    }
+
+    fn sets_reasoning_effort(&self, model_config: &ModelConfig) -> bool {
+        let sets_effort = |params: &HashMap<String, serde_json::Value>| {
+            params
+                .get("reasoning_effort")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+                || params
+                    .get("reasoning")
+                    .and_then(|reasoning| reasoning.get("effort"))
+                    .is_some()
+        };
+        model_config
+            .request_params
+            .as_ref()
+            .is_some_and(sets_effort)
+            || self
+                .declared_model(&model_config.model_name)
+                .and_then(|model| model.request_params.as_ref())
+                .is_some_and(sets_effort)
+    }
+
+    fn catalog_model(&self, model_config: &ModelConfig) -> Option<CanonicalModel> {
+        maybe_get_canonical_model(self.catalog_provider_id(), &model_config.model_name)
+    }
+
+    fn catalog_reasoning_effort(&self, model_config: &ModelConfig) -> Option<String> {
+        if model_config.reasoning == Some(false) || self.sets_reasoning_effort(model_config) {
+            return None;
+        }
+        closest_reasoning_effort(
+            self.catalog_model(model_config)?
+                .reasoning_efforts
+                .as_deref()?,
+            model_config.thinking_effort()?,
+        )
+    }
+
+    fn disables_thinking_with_toggle(&self, model_config: &ModelConfig) -> bool {
+        self.compat.thinking_toggle
+            && model_config.thinking_effort() == Some(ThinkingEffort::Off)
+            && model_config.reasoning != Some(false)
+            && !self.sets_reasoning_effort(model_config)
+            && self.catalog_model(model_config).is_some_and(|model| {
+                model.reasoning_toggle
+                    && !model
+                        .reasoning_efforts
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|effort| effort == "none")
+            })
+    }
+
+    fn catalog_rejects_temperature(&self, model_config: &ModelConfig) -> bool {
+        self.catalog_model(model_config)
+            .is_some_and(|model| model.temperature == Some(false))
+            && !model_config
+                .request_params
+                .as_ref()
+                .is_some_and(|params| params.contains_key("temperature"))
     }
 
     fn insert_responses_reasoning_effort(
@@ -331,27 +441,24 @@ impl OpenAiProvider {
         payload: &mut serde_json::Value,
         model_config: &ModelConfig,
     ) {
-        if !Self::maps_all_responses_thinking_efforts(&self.name)
+        if !self.compat.map_responses_effort
             || model_config.reasoning == Some(false)
-            || model_config.request_params.as_ref().is_some_and(|params| {
-                params
-                    .get("reasoning_effort")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some()
-                    || params
-                        .get("reasoning")
-                        .and_then(|reasoning| reasoning.get("effort"))
-                        .is_some()
-            })
+            || self.sets_reasoning_effort(model_config)
         {
             return;
         }
         if let Some(effort) = model_config.thinking_effort() {
-            payload["reasoning"]["effort"] = json!(Self::agent_api_reasoning_effort(effort));
+            payload["reasoning"]["effort"] = match effort {
+                ThinkingEffort::Off => json!("minimal"),
+                other => json!(other.to_string()),
+            };
         }
     }
 
-    fn insert_prompt_cache_key(&self, payload: &mut serde_json::Value) {
+    fn insert_prompt_cache_key(&self, model_config: &ModelConfig, payload: &mut serde_json::Value) {
+        if model_config.prompt_cache_disabled() {
+            return;
+        }
         let Some(session_id) = self
             .session_id_provider
             .as_ref()
@@ -395,7 +502,7 @@ impl OpenAiProvider {
         model_config: &ModelConfig,
         mut payload: serde_json::Value,
     ) -> Result<MessageStream, ProviderError> {
-        self.insert_prompt_cache_key(&mut payload);
+        self.insert_prompt_cache_key(model_config, &mut payload);
         let mut log = start_log(model_config, &payload)?;
         let response = match self.post_responses(model_config, &payload).await {
             Err(ProviderError::RequestFailed(message))
@@ -461,11 +568,14 @@ impl OpenAiProvider {
             custom_headers: None,
             supports_streaming: true,
             name: OPEN_AI_PROVIDER_NAME.to_string(),
+            catalog_provider_id: None,
             custom_models: None,
             dynamic_models: None,
             skip_canonical_filtering: false,
             preserve_thinking_context: false,
             session_id_provider: None,
+            reasoning_format: ReasoningFormat::default(),
+            compat: Default::default(),
             native_openai: false,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -489,10 +599,6 @@ impl OpenAiProvider {
         normalized.ends_with("responses") || normalized.contains("/responses")
     }
 
-    fn is_responses_model(model_name: &str) -> bool {
-        is_openai_responses_model(model_name)
-    }
-
     fn should_use_responses_api(model_name: &str, base_path: &str) -> bool {
         let normalized_base_path = Self::normalize_base_path(base_path);
         // Only the standard "v1/chat/completions" is treated as a default
@@ -511,76 +617,14 @@ impl OpenAiProvider {
             }
         }
 
-        Self::is_responses_model(model_name)
-    }
-
-    /// Providers known to reject `max_completion_tokens` and require
-    /// the legacy `max_tokens` field instead.
-    const PROVIDERS_NEEDING_MAX_TOKENS_REMAP: &[&str] = &[
-        "cerebras",
-        "custom_deepseek",
-        "groq",
-        "inception",
-        "kimi",
-        "lmstudio",
-        "mistral",
-        "moonshot",
-        "nearai",
-        "ovhcloud",
-    ];
-
-    const PROVIDERS_NEEDING_STANDARD_CHAT_PARAMS: &[&str] = &["nearai", "pleumrouter"];
-
-    /// Providers whose endpoints require the non-standard `tool_stream`
-    /// field to stream tool-call arguments incrementally.
-    const PROVIDERS_NEEDING_TOOL_STREAM: &[&str] = &["zai_coding_plan"];
-
-    /// Providers whose reasoning models accept an OpenAI-style
-    /// `reasoning_effort` field on chat-completions requests but aren't
-    /// matched by [`is_openai_responses_model`] (which only recognises
-    /// OpenAI's own `o*`/`gpt-5*` model names). These need the unified
-    /// [`ThinkingEffort`] mapped onto the request explicitly.
-    const PROVIDERS_NEEDING_REASONING_EFFORT_MAPPING: &[&str] = &["meta"];
-
-    /// Maps the unified thinking effort onto Meta's Muse Spark
-    /// `reasoning_effort` levels: `low`, `medium`, `high`, `xhigh`.
-    ///
-    /// Muse Spark always reasons and has no supported "disable reasoning"
-    /// level, so `Off` is clamped to `low` (the lightest level Meta
-    /// supports) rather than sent as-is or omitted.
-    fn meta_reasoning_effort(effort: ThinkingEffort) -> &'static str {
-        match effort {
-            ThinkingEffort::Off | ThinkingEffort::Low => "low",
-            ThinkingEffort::Medium => "medium",
-            ThinkingEffort::High => "high",
-            ThinkingEffort::Max => "xhigh",
-        }
-    }
-
-    /// Providers whose Responses endpoint accepts `reasoning.effort` for every
-    /// model it serves, including non-OpenAI models that
-    /// [`ModelConfig::openai_reasoning_for_model`] does not recognise.
-    const PROVIDERS_NEEDING_RESPONSES_REASONING_EFFORT_MAPPING: &[&str] = &["perplexity"];
-
-    pub fn maps_all_responses_thinking_efforts(provider_name: &str) -> bool {
-        Self::PROVIDERS_NEEDING_RESPONSES_REASONING_EFFORT_MAPPING.contains(&provider_name)
-    }
-
-    /// Maps the unified thinking effort onto the Perplexity Agent API
-    /// `reasoning.effort` levels. The API rejects `off`, so `Off` is sent as
-    /// `minimal`, its lightest level.
-    fn agent_api_reasoning_effort(effort: ThinkingEffort) -> &'static str {
-        match effort {
-            ThinkingEffort::Off => "minimal",
-            ThinkingEffort::Low => "low",
-            ThinkingEffort::Medium => "medium",
-            ThinkingEffort::High => "high",
-            ThinkingEffort::Max => "max",
-        }
+        is_openai_responses_model(model_name)
     }
 
     fn declared_model(&self, model_name: &str) -> Option<&ModelInfo> {
-        find_declared_model(self.custom_models.as_deref()?, model_name)
+        find_declared_model(
+            self.custom_models.as_deref().unwrap_or_default(),
+            model_name,
+        )
     }
 
     fn vision_support(&self, model_config: &ModelConfig) -> Option<bool> {
@@ -595,49 +639,14 @@ impl OpenAiProvider {
         model_config: &ModelConfig,
     ) -> serde_json::Value {
         if let Some(obj) = payload.as_object_mut() {
-            if Self::PROVIDERS_NEEDING_TOOL_STREAM.contains(&self.name.as_str())
-                && obj.get("stream") == Some(&json!(true))
-            {
-                obj.entry("tool_stream").or_insert(json!(true));
+            if self.disables_thinking_with_toggle(model_config) {
+                obj.remove("reasoning_effort");
+                obj.entry("thinking").or_insert(json!({"type": "disabled"}));
+            } else if let Some(effort) = self.catalog_reasoning_effort(model_config) {
+                obj.insert("reasoning_effort".to_string(), json!(effort));
             }
-
-            if Self::PROVIDERS_NEEDING_MAX_TOKENS_REMAP.contains(&self.name.as_str()) {
-                if let Some(value) = obj.remove("max_completion_tokens") {
-                    obj.entry("max_tokens").or_insert(value);
-                }
-            }
-
-            if Self::PROVIDERS_NEEDING_STANDARD_CHAT_PARAMS.contains(&self.name.as_str()) {
-                let model_name = obj.get("model").and_then(|model| model.as_str());
-                if !model_name.is_some_and(Self::is_responses_model) {
-                    obj.remove("reasoning_effort");
-                }
-
-                if let Some(messages) = obj.get_mut("messages").and_then(|m| m.as_array_mut()) {
-                    for message in messages {
-                        if message
-                            .get("role")
-                            .and_then(|role| role.as_str())
-                            .is_some_and(|role| role == "developer")
-                        {
-                            message["role"] = serde_json::Value::String("system".to_string());
-                        }
-                    }
-                }
-            }
-
-            if Self::PROVIDERS_NEEDING_REASONING_EFFORT_MAPPING.contains(&self.name.as_str()) {
-                match model_config.thinking_effort() {
-                    Some(effort) => {
-                        obj.insert(
-                            "reasoning_effort".to_string(),
-                            json!(Self::meta_reasoning_effort(effort)),
-                        );
-                    }
-                    None => {
-                        obj.remove("reasoning_effort");
-                    }
-                }
+            if self.catalog_rejects_temperature(model_config) {
+                obj.remove("temperature");
             }
         }
 
@@ -645,8 +654,11 @@ impl OpenAiProvider {
     }
 
     fn should_use_responses_api_for_provider(&self, model_name: &str) -> bool {
-        if Self::PROVIDERS_NEEDING_STANDARD_CHAT_PARAMS.contains(&self.name.as_str()) {
-            return false;
+        if self
+            .name
+            .starts_with(crate::declarative::CATALOG_PROVIDER_PREFIX)
+        {
+            return Self::is_responses_path(&self.base_path);
         }
 
         let base_path = Self::normalize_base_path(&self.base_path);
@@ -677,7 +689,7 @@ impl OpenAiProvider {
         }
     }
 
-    async fn fetch_models_from_api(&self) -> Result<Vec<String>, ProviderError> {
+    async fn fetch_models_from_api(&self) -> Result<Vec<serde_json::Value>, ProviderError> {
         let models_path =
             Self::map_base_path(&self.base_path, "models", OPEN_AI_DEFAULT_MODELS_PATH);
         let response = self.api_client.request(&models_path).response_get().await?;
@@ -704,82 +716,137 @@ impl OpenAiProvider {
             return Err(ProviderError::Authentication(msg.to_string()));
         }
 
-        parse_model_ids(&json)
+        let models = model_entries(json)?;
+        if let Ok(mut cache) = self.n_ctx_cache.lock() {
+            for model in &models {
+                if let (Some(id), Some(limit)) =
+                    (model["id"].as_str(), context_window_from_entry(model))
+                {
+                    cache.insert(id.to_owned(), CachedContextLimit::Success(Some(limit)));
+                }
+            }
+        }
+        Ok(models)
     }
 
-    /// llama.cpp and Ollama expose the actual allocated context window in the
-    /// non-standard `meta.n_ctx` field of `/v1/models`. Returns `None` when absent
+    async fn model_ids(
+        &self,
+        include: impl Fn(&str, &serde_json::Value) -> bool,
+    ) -> Result<Vec<String>, ProviderError> {
+        if self.dynamic_models == Some(false) {
+            return Ok(self.fallback_model_names());
+        }
+        let models = self.fetch_models_from_api().await?;
+        let mut ids: Vec<_> = models
+            .iter()
+            .filter_map(|model| {
+                let id = model["id"].as_str()?;
+                include(id, model).then(|| id.to_owned())
+            })
+            .collect();
+        ids.sort();
+        Ok(ids)
+    }
+
+    fn model_info(&self, names: &[String]) -> Vec<ModelInfo> {
+        let mut models = crate::base::merge_configured_model_info(
+            self.catalog_provider_id(),
+            names,
+            self.configured_models(),
+        );
+        let Ok(cache) = self.n_ctx_cache.lock() else {
+            return models;
+        };
+        for model in &mut models {
+            if self.declared_model(&model.name).is_some()
+                && model.context_limit.is_some_and(|limit| limit > 0)
+            {
+                continue;
+            }
+            if let Some(CachedContextLimit::Success(Some(limit))) = cache.get(&model.name) {
+                model.context_limit = Some(*limit);
+            }
+        }
+        models
+    }
+
+    /// Ask `/v1/models` for the context window actually served for `model_name`.
+    /// llama.cpp and Ollama put that in `meta.n_ctx`; other OpenAI-compatible
+    /// servers use `context_length`, `context_window`, and the other paths in
+    /// `CONTEXT_WINDOW_FIELDS`. Returns `None` when the server advertises nothing
     /// (e.g. real OpenAI).
     async fn fetch_n_ctx_from_api(&self, model_name: &str) -> Result<Option<usize>, ProviderError> {
-        let models_path =
-            Self::map_base_path(&self.base_path, "models", OPEN_AI_DEFAULT_MODELS_PATH);
-        let response = self.api_client.request(&models_path).response_get().await?;
-        if response.status() == StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-        let json = handle_response_openai_compat(response).await.map_err(|error| {
-            if matches!(&error, ProviderError::RequestFailed(message) if message.contains("not valid JSON")) {
-                ProviderError::EndpointNotFound(error.to_string())
-            } else {
-                error
-            }
-        })?;
-        Ok(parse_n_ctx_from_models(&json, model_name))
+        let models = self.fetch_models_from_api().await?;
+        Ok(parse_n_ctx_from_models(&models, model_name))
     }
 }
 
-fn parse_model_ids(json: &serde_json::Value) -> Result<Vec<String>, ProviderError> {
-    let models = json
-        .get("data")
-        .and_then(|value| value.as_array())
-        .or_else(|| json.as_array())
-        .ok_or_else(|| {
-            ProviderError::RequestFailed("Missing models array in JSON response".into())
-        })?;
-    let mut model_ids: Vec<String> = models
-        .iter()
-        .filter_map(|m| m.get("id").and_then(|v| v.as_str()).map(str::to_string))
-        .collect();
-    model_ids.sort();
-    Ok(model_ids)
+// Plain OpenAI-compatible listings only promise IDs. Missing fields are not negative evidence.
+fn advertises(values: &serde_json::Value, capability: &str) -> bool {
+    values
+        .as_array()
+        .is_none_or(|items| items.iter().any(|item| item == capability))
 }
 
-/// Extract `meta.n_ctx` for `model_name` from a `/v1/models` response body.
-fn parse_n_ctx_from_models(json: &serde_json::Value, model_name: &str) -> Option<usize> {
-    let data = json.get("data")?.as_array()?;
-
-    let n_ctx = |entry: &serde_json::Value| -> Option<usize> {
-        entry
-            .get("meta")?
-            .get("n_ctx")?
-            .as_u64()
-            .map(|v| v as usize)
-    };
-
-    if let Some(entry) = data
-        .iter()
-        .find(|e| e.get("id").and_then(|v| v.as_str()) == Some(model_name))
-    {
-        return n_ctx(entry);
+fn model_entries(mut json: serde_json::Value) -> Result<Vec<serde_json::Value>, ProviderError> {
+    if let Some(data) = json.get_mut("data") {
+        json = data.take();
     }
+    match json {
+        serde_json::Value::Array(models) => Ok(models),
+        _ => Err(ProviderError::RequestFailed(
+            "Missing models array in JSON response".into(),
+        )),
+    }
+}
 
-    // For single-model servers without --alias, llama.cpp reports the loaded model
-    // file path as id rather than the client's alias, so no entry matches above.
-    // Fall back to the sole entry's n_ctx.
-    match data.as_slice() {
-        [only] => n_ctx(only),
+/// Served-window fields on an OpenAI-compatible `/v1/models` entry, first match
+/// wins. `meta.n_ctx` stays first so llama.cpp and Ollama keep today's result.
+/// `max_model_len` is last: on vLLM it is the process launch ceiling, which can
+/// be larger than the window actually served for an alias.
+///
+/// No upper bound. A window larger than anything in the catalog is the
+/// provider's contract; capping it would fall back to 128k and recreate the
+/// under-report this probe exists to remove.
+const CONTEXT_WINDOW_FIELDS: &[&[&str]] = &[
+    &["meta", "n_ctx"],
+    &["context_window"],
+    &["context_length"],
+    &["recipe_options", "ctx_size"],
+    &["max_context"],
+    &["context_limit"],
+    &["details", "context_window"],
+    &["limit", "context"],
+    &["max_model_len"],
+];
+
+fn parse_n_ctx_from_models(models: &[serde_json::Value], model_name: &str) -> Option<usize> {
+    if let Some(entry) = models.iter().find(|entry| entry["id"] == model_name) {
+        return context_window_from_entry(entry);
+    }
+    // llama.cpp can advertise a file path instead of the requested alias.
+    match models {
+        [only] => context_window_from_entry(only),
         _ => None,
     }
 }
 
+fn context_window_from_entry(entry: &serde_json::Value) -> Option<usize> {
+    CONTEXT_WINDOW_FIELDS.iter().find_map(|path| {
+        let advertised = path
+            .iter()
+            .try_fold(entry, |current, key| current.get(*key))?
+            .as_u64()?;
+        usize::try_from(advertised).ok().filter(|value| *value > 0)
+    })
+}
+
 impl ProviderDescriptor for OpenAiProvider {
     fn metadata() -> ProviderMetadata {
-        ProviderMetadata::with_models(
+        ProviderMetadata::new(
             OPEN_AI_PROVIDER_NAME,
             "OpenAI",
             "OpenAI models, including OpenAI compatible ones",
-            OPEN_AI_DEFAULT_MODEL,
-            known_models_from_registry(OPEN_AI_PROVIDER_NAME),
             OPEN_AI_DOC_URL,
             vec![
                 ConfigKey::new("OPENAI_API_KEY", false, true, None, true),
@@ -813,6 +880,10 @@ impl Provider for OpenAiProvider {
         &self.name
     }
 
+    fn catalog_provider_id(&self) -> &str {
+        self.catalog_provider_id.as_deref().unwrap_or(&self.name)
+    }
+
     async fn refresh_credentials(&self) -> Result<(), ProviderError> {
         self.api_client
             .refresh_credentials()
@@ -826,12 +897,18 @@ impl Provider for OpenAiProvider {
 
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
         let configured_limits = self
-            .custom_models
-            .iter()
-            .flatten()
-            .filter_map(|model| model.context_limit.map(|limit| (model.name.clone(), limit)));
-        let resolver = oi_kit_provider_types::context_limit::ContextLimitResolver::new(&self.name)
-            .with_configured_limits(configured_limits);
+            .declared_model(model)
+            .and_then(|declared| declared.context_limit)
+            .filter(|limit| *limit > 0)
+            .map(|limit| (model.to_string(), limit));
+        let resolver = oi_kit_provider_types::context_limit::ContextLimitResolver::new(
+            self.catalog_provider_id(),
+        )
+        .with_configured_limits(configured_limits);
+
+        if self.dynamic_models == Some(false) {
+            return resolver.resolve_local(model, override_limit);
+        }
 
         resolver
             .resolve(model, override_limit, || async {
@@ -871,36 +948,46 @@ impl Provider for OpenAiProvider {
             .await
     }
 
-    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        if let Some(custom_models) = &self.custom_models {
-            let names: Vec<String> = custom_models.iter().map(|m| m.name.clone()).collect();
-            if self.dynamic_models == Some(false) {
-                return Ok(names);
-            }
-            match self.fetch_models_from_api().await {
-                Ok(models) => return Ok(models),
-                Err(e) if e.is_endpoint_not_found() => {
-                    tracing::debug!(
-                        "Models endpoint not implemented for provider '{}' ({}), using predefined list",
-                        self.name,
-                        e
-                    );
-                    return Ok(names);
-                }
-                Err(e) => return Err(e),
-            }
-        }
+    fn configured_models(&self) -> &[ModelInfo] {
+        self.custom_models.as_deref().unwrap_or_default()
+    }
 
-        self.fetch_models_from_api().await
+    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
+        self.model_ids(|_, _| true).await
+    }
+
+    async fn fetch_recommended_models(&self, toolshim: bool) -> Result<Vec<String>, ProviderError> {
+        let candidates = self
+            .model_ids(|id, model| {
+                let endpoint = if self.should_use_responses_api_for_provider(id) {
+                    "responses"
+                } else {
+                    "chat.completions"
+                };
+                advertises(&model["supported_api_endpoints"], endpoint)
+                    && advertises(&model["architecture"]["input_modalities"], "text")
+                    && (toolshim || advertises(&model["supported_parameters"], "tools"))
+            })
+            .await?;
+        crate::base::recommended_model_ids(
+            self.catalog_provider_id(),
+            candidates,
+            self.skip_canonical_filtering(),
+            toolshim,
+        )
     }
 
     async fn fetch_supported_model_info(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         let names = self.fetch_supported_models().await?;
-        Ok(crate::base::merge_configured_model_info(
-            &self.name,
-            &names,
-            self.custom_models.as_deref().unwrap_or_default(),
-        ))
+        Ok(self.model_info(&names))
+    }
+
+    async fn fetch_recommended_model_info(
+        &self,
+        toolshim: bool,
+    ) -> Result<Vec<ModelInfo>, ProviderError> {
+        let names = self.fetch_recommended_models(toolshim).await?;
+        Ok(self.model_info(&names))
     }
 
     async fn stream(
@@ -924,8 +1011,9 @@ impl Provider for OpenAiProvider {
             .await
         } else {
             let declared_model = self.declared_model(&model_config.model_name);
-            let thinking_preservation_format =
-                declared_model.and_then(|m| m.thinking_preservation_format);
+            let thinking_preservation_format = declared_model
+                .and_then(|m| m.thinking_preservation_format)
+                .or(self.compat.thinking_preservation_format);
             let supports_vision = self.vision_support(model_config).unwrap_or_default();
 
             let mut payload = create_request_with_options(
@@ -940,6 +1028,7 @@ impl Provider for OpenAiProvider {
                         || thinking_preservation_format.is_some(),
                     supports_vision,
                     thinking_preservation_format,
+                    reasoning_format: self.reasoning_format(),
                 },
             )?;
 
@@ -1001,9 +1090,6 @@ impl Provider for OpenAiProvider {
     }
 }
 
-/// Merges a model's declared `request_params` into an already-built payload.
-///
-/// Reserved keys are skipped so a declaration cannot clobber the streaming setup.
 fn apply_declared_request_params(
     payload: &mut serde_json::Value,
     params: &HashMap<String, serde_json::Value>,
@@ -1024,19 +1110,12 @@ pub fn from_declarative_config(
     tls_config: Option<TlsConfig>,
     key_resolver: impl KeyResolver,
 ) -> Result<OpenAiProviderBuilder> {
+    let catalog_provider_id = config.catalog_id().to_string();
     let custom_models = if !config.models.is_empty() {
         Some(config.models.clone())
     } else {
         None
     };
-
-    if config.dynamic_models == Some(false) && custom_models.is_none() {
-        return Err(anyhow::anyhow!(
-            "Provider '{}' has dynamic_models: false but no static models listed; \
-             at least one entry in `models` is required.",
-            config.name
-        ));
-    }
 
     config.validate_auth()?;
 
@@ -1078,6 +1157,13 @@ pub fn from_declarative_config(
         tls_config,
     )?;
 
+    if config
+        .name
+        .starts_with(crate::declarative::CATALOG_PROVIDER_PREFIX)
+    {
+        api_client = api_client.with_same_origin_redirects()?;
+    }
+
     if let Some(query) = url.query() {
         let query_params = url::form_urlencoded::parse(query.as_bytes())
             .map(|(key, value)| (key.into_owned(), value.into_owned()))
@@ -1099,11 +1185,14 @@ pub fn from_declarative_config(
         .base_path(base_path)
         .custom_headers(config.headers)
         .supports_streaming(config.supports_streaming.unwrap_or(true))
+        .catalog_provider_id(catalog_provider_id)
         .name(config.name.clone())
         .custom_models(custom_models)
         .dynamic_models(config.dynamic_models)
         .skip_canonical_filtering(config.skip_canonical_filtering)
-        .preserve_thinking_context(config.preserves_thinking))
+        .preserve_thinking_context(config.preserves_thinking)
+        .compatibility(config.openai_compat)
+        .reasoning_format(config.reasoning_format))
 }
 
 pub fn parse_custom_headers(s: String) -> HashMap<String, String> {
@@ -1122,7 +1211,7 @@ pub fn derive_base_path(url_path: &str) -> String {
     let normalized = stripped.trim_end_matches('/');
     if normalized.is_empty() {
         "v1/chat/completions".to_string()
-    } else if normalized.ends_with("chat/completions") {
+    } else if normalized.ends_with("chat/completions") || normalized.ends_with("responses") {
         stripped.to_string()
     } else if ends_with_version_segment(normalized) {
         format!("{}/chat/completions", normalized)
@@ -1144,256 +1233,95 @@ mod tests {
     use serde_json::json;
 
     fn make_provider(name: &str) -> OpenAiProvider {
-        OpenAiProvider {
-            api_client: ApiClient::new_with_tls(
-                "http://localhost".to_string(),
-                AuthMethod::NoAuth,
-                None,
-            )
-            .unwrap(),
-            base_path: "v1/chat/completions".to_string(),
-            organization: None,
-            project: None,
-            custom_headers: None,
-            supports_streaming: true,
-            name: name.to_string(),
-            custom_models: None,
-            dynamic_models: None,
-            skip_canonical_filtering: false,
-            preserve_thinking_context: false,
-            session_id_provider: None,
-            native_openai: false,
-            n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
-        }
+        let client =
+            ApiClient::new_with_tls("http://localhost".to_string(), AuthMethod::NoAuth, None)
+                .unwrap();
+        OpenAiProviderBuilder::new(client).name(name).build()
+    }
+
+    fn deepseek_payload(model_config: &ModelConfig) -> serde_json::Value {
+        bundled_provider("custom_deepseek")
+            .sanitize_request_for_compat(json!({"model": "deepseek-flash"}), model_config)
     }
 
     #[test]
-    fn coding_plan_tool_stream_is_scoped_and_preserves_explicit_overrides() {
-        let model = ModelConfig::new("glm-future");
-        for (provider, payload, expected) in [
-            (
-                "zai_coding_plan",
-                json!({"stream": true}),
-                Some(json!(true)),
-            ),
-            ("zai_coding_plan", json!({"stream": false}), None),
-            ("openai", json!({"stream": true}), None),
-            (
-                "zai_coding_plan",
-                json!({"stream": true, "tool_stream": false}),
-                Some(json!(false)),
-            ),
+    fn deepseek_thinking_off_sends_thinking_disabled() {
+        for model in [
+            "deepseek-flash",
+            "deepseek-v4-flash",
+            "deepseek-v4-flash-vision-exp",
         ] {
-            let request = make_provider(provider).sanitize_request_for_compat(payload, &model);
-            assert_eq!(request.get("tool_stream"), expected.as_ref());
+            let payload = deepseek_payload(
+                &ModelConfig::new(model).with_thinking_effort(ThinkingEffort::Off),
+            );
+            assert_eq!(payload["thinking"], json!({"type": "disabled"}), "{model}");
+            assert!(payload.get("reasoning_effort").is_none(), "{model}");
         }
     }
 
     #[test]
-    fn sanitize_remaps_max_completion_tokens_for_compat_provider() {
-        let provider = make_provider("mistral");
-        let payload = json!({
-            "model": "mistral-medium-latest",
-            "messages": [],
-            "max_completion_tokens": 16384
-        });
-
-        let result = provider
-            .sanitize_request_for_compat(payload, &ModelConfig::new("mistral-medium-latest"));
-        let obj = result.as_object().unwrap();
-
-        assert!(!obj.contains_key("max_completion_tokens"));
-        assert_eq!(obj.get("max_tokens").unwrap(), &json!(16384));
+    fn deepseek_thinking_levels_keep_thinking_on() {
+        for (effort, expected) in [
+            (ThinkingEffort::Low, "low"),
+            (ThinkingEffort::Medium, "high"),
+            (ThinkingEffort::High, "high"),
+            (ThinkingEffort::Max, "max"),
+        ] {
+            let payload =
+                deepseek_payload(&ModelConfig::new("deepseek-flash").with_thinking_effort(effort));
+            assert_eq!(payload["reasoning_effort"], json!(expected), "{effort:?}");
+            assert!(payload.get("thinking").is_none(), "{effort:?}");
+        }
     }
 
     #[test]
-    fn sanitize_preserves_existing_max_tokens_for_compat_provider() {
-        let provider = make_provider("mistral");
-        let payload = json!({
-            "model": "mistral-medium-latest",
-            "messages": [],
-            "max_tokens": 4096,
-            "max_completion_tokens": 16384
-        });
-
-        let result = provider
-            .sanitize_request_for_compat(payload, &ModelConfig::new("mistral-medium-latest"));
-        let obj = result.as_object().unwrap();
-
-        assert!(!obj.contains_key("max_completion_tokens"));
-        assert_eq!(obj.get("max_tokens").unwrap(), &json!(4096));
-    }
-
-    #[test]
-    fn sanitize_noop_for_native_openai_provider() {
-        let provider = make_provider("openai");
-        let payload = json!({
-            "model": "o3",
-            "messages": [],
-            "max_completion_tokens": 16384
-        });
-
-        let result = provider.sanitize_request_for_compat(payload, &ModelConfig::new("o3"));
-        let obj = result.as_object().unwrap();
-
-        assert!(obj.contains_key("max_completion_tokens"));
-        assert!(!obj.contains_key("max_tokens"));
-    }
-
-    #[test]
-    fn sanitize_noop_for_unknown_provider() {
-        let provider = make_provider("some_future_provider");
-        let payload = json!({
-            "model": "future-model",
-            "messages": [],
-            "max_completion_tokens": 16384
-        });
-
-        let result =
-            provider.sanitize_request_for_compat(payload, &ModelConfig::new("future-model"));
-        let obj = result.as_object().unwrap();
-
-        assert!(obj.contains_key("max_completion_tokens"));
-        assert!(!obj.contains_key("max_tokens"));
-    }
-
-    #[test]
-    fn sanitize_no_token_params() {
-        let provider = make_provider("groq");
-        let payload = json!({
-            "model": "llama-3.3-70b-versatile",
-            "messages": []
-        });
-
-        let result = provider.sanitize_request_for_compat(
-            payload.clone(),
-            &ModelConfig::new("llama-3.3-70b-versatile"),
+    fn deepseek_thinking_off_respects_explicit_thinking() {
+        let payload = bundled_provider("custom_deepseek").sanitize_request_for_compat(
+            json!({"model": "deepseek-flash", "thinking": {"type": "enabled"}}),
+            &ModelConfig::new("deepseek-flash").with_thinking_effort(ThinkingEffort::Off),
         );
-        assert_eq!(result, payload);
+        assert_eq!(payload["thinking"], json!({"type": "enabled"}));
     }
 
-    #[test]
-    fn sanitize_nearai_reasoning_chat_params() {
-        let provider = make_provider("nearai");
-        let payload = json!({
-            "model": "Qwen/Qwen3.6-35B-A3B-FP8",
-            "messages": [
-                {
-                    "role": "developer",
-                    "content": "system instructions"
-                },
-                {
-                    "role": "user",
-                    "content": "hello"
-                }
-            ],
-            "reasoning_effort": "medium",
-            "max_completion_tokens": 16384
-        });
-
-        let result = provider
-            .sanitize_request_for_compat(payload, &ModelConfig::new("Qwen/Qwen3.6-35B-A3B-FP8"));
-        let obj = result.as_object().unwrap();
-
-        assert!(!obj.contains_key("reasoning_effort"));
-        assert!(!obj.contains_key("max_completion_tokens"));
-        assert_eq!(obj.get("max_tokens").unwrap(), &json!(16384));
-        assert_eq!(obj["messages"][0]["role"], "system");
-        assert_eq!(obj["messages"][1]["role"], "user");
-    }
-
-    #[test]
-    fn sanitize_nearai_preserves_openai_reasoning_effort() {
-        let provider = make_provider("nearai");
-        let payload = json!({
-            "model": "openai/gpt-5",
-            "messages": [],
-            "reasoning_effort": "medium",
-            "max_completion_tokens": 16384
-        });
-
-        let result =
-            provider.sanitize_request_for_compat(payload, &ModelConfig::new("openai/gpt-5"));
-        let obj = result.as_object().unwrap();
-
-        assert_eq!(obj.get("reasoning_effort"), Some(&json!("medium")));
-        assert!(!obj.contains_key("max_completion_tokens"));
-        assert_eq!(obj.get("max_tokens").unwrap(), &json!(16384));
-    }
-
-    #[test]
-    fn sanitize_meta_applies_reasoning_effort_from_thinking_effort() {
-        let provider = make_provider("meta");
-        let payload = json!({
-            "model": "muse-spark-1.1",
-            "messages": []
-        });
-        let model_config =
-            ModelConfig::new("muse-spark-1.1").with_thinking_effort(ThinkingEffort::High);
-
-        let result = provider.sanitize_request_for_compat(payload, &model_config);
-        let obj = result.as_object().unwrap();
-
-        assert_eq!(obj.get("reasoning_effort"), Some(&json!("high")));
-    }
-
-    #[test]
-    fn sanitize_meta_maps_max_thinking_effort_to_xhigh() {
-        let provider = make_provider("meta");
-        let payload = json!({
-            "model": "muse-spark-1.1",
-            "messages": []
-        });
-        let model_config =
-            ModelConfig::new("muse-spark-1.1").with_thinking_effort(ThinkingEffort::Max);
-
-        let result = provider.sanitize_request_for_compat(payload, &model_config);
-        let obj = result.as_object().unwrap();
-
-        assert_eq!(obj.get("reasoning_effort"), Some(&json!("xhigh")));
-    }
-
-    #[test]
-    fn sanitize_meta_clamps_off_thinking_effort_to_low() {
-        // Muse Spark always reasons and has no "disable reasoning" level,
-        // so an explicit `Off` must be clamped to the lightest supported
-        // level rather than omitted or sent as-is.
-        let provider = make_provider("meta");
-        let payload = json!({
-            "model": "muse-spark-1.1",
-            "messages": [],
-            "reasoning_effort": "high"
-        });
-        let model_config =
-            ModelConfig::new("muse-spark-1.1").with_thinking_effort(ThinkingEffort::Off);
-
-        let result = provider.sanitize_request_for_compat(payload, &model_config);
-        let obj = result.as_object().unwrap();
-
-        assert_eq!(obj.get("reasoning_effort"), Some(&json!("low")));
-    }
-
-    #[test]
-    fn sanitize_meta_omits_reasoning_effort_when_unset() {
-        let provider = make_provider("meta");
-        let payload = json!({
-            "model": "muse-spark-1.1",
-            "messages": []
-        });
-        let model_config = ModelConfig::new("muse-spark-1.1");
-
-        let result = provider.sanitize_request_for_compat(payload, &model_config);
-        let obj = result.as_object().unwrap();
-
-        assert!(!obj.contains_key("reasoning_effort"));
-    }
-
-    #[test]
-    fn nearai_uses_chat_completions_for_openai_reasoning_models() {
-        let provider = make_provider("nearai");
-
-        assert!(!provider.should_use_responses_api_for_provider("openai/gpt-5"));
-        assert!(!provider.should_use_responses_api_for_provider("openai/o3"));
+    #[tokio::test]
+    async fn compatible_endpoints_use_the_token_limit_for_the_selected_route() {
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let chat = ("/v1/chat/completions", "max_tokens");
+        let responses = ("/v1/responses", "max_output_tokens");
+        for (name, model, (route, key)) in [
+            ("custom_deepseek", "deepseek-flash", chat),
+            ("mistral", "mistral-medium-latest", chat),
+            ("lmstudio", "local-model", chat),
+            ("ovhcloud", "gpt-oss-120b", chat),
+            ("nearai", "Qwen/Qwen3.8-27B", chat),
+            ("nearai", "openai/gpt-5.5", responses),
+            ("pleumrouter", "gpt-5.5", responses),
+        ] {
+            let mut provider = bundled_provider(name);
+            provider.api_client =
+                ApiClient::new_with_tls(server.uri(), AuthMethod::NoAuth, None).unwrap();
+            let config = ModelConfig::new(model).with_max_tokens(Some(16384));
+            let _ = provider
+                .stream(
+                    &config,
+                    "system",
+                    &[Message::user().with_text("hello")],
+                    &[],
+                )
+                .await;
+            let requests = server.received_requests().await.unwrap();
+            let request = requests.last().unwrap();
+            assert_eq!(request.url.path(), route, "{name}");
+            let payload: serde_json::Value = request.body_json().unwrap();
+            assert_eq!(payload["model"], model, "{name}");
+            assert_eq!(payload[key], 16384, "{name}");
+            assert!(payload.get("max_completion_tokens").is_none(), "{name}");
+        }
     }
 
     #[test]
@@ -1461,33 +1389,53 @@ mod tests {
     }
 
     #[test]
-    fn parse_model_ids_accepts_openai_response() {
-        let response = json!({"data": [{"id": "model-b"}, {"id": "model-a"}]});
-
-        assert_eq!(parse_model_ids(&response).unwrap(), ["model-a", "model-b"]);
+    fn model_entries_accepts_bare_arrays() {
+        let models = model_entries(json!([{"id":"model-a", "type":"chat"}])).unwrap();
+        assert_eq!(models[0]["id"], "model-a");
     }
 
-    #[test]
-    fn parse_model_ids_accepts_together_response() {
-        let response = json!([
-            {"id": "meta-llama/Llama-3.3-70B-Instruct-Turbo", "type": "chat"},
-            {"id": "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8", "type": "code"}
-        ]);
-
+    #[tokio::test]
+    async fn discovery_only_filters_recommendations_using_advertised_capabilities() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let response = json!({"data": [
+            {"id": "plain"},
+            {"id": "embed", "supported_api_endpoints": ["embeddings"]},
+            {"id": "audio", "architecture": {"input_modalities": ["audio"]}},
+            {"id": "no-tools", "supported_parameters": ["stream"]},
+            {
+                "id": "chat",
+                "supported_api_endpoints": ["chat.completions"],
+                "supported_parameters": ["tools"],
+                "context_length": 64000
+            },
+            {"id": "gpt-5", "supported_api_endpoints": ["responses"]}
+        ]});
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .expect(3)
+            .mount(&server)
+            .await;
+        let provider =
+            make_provider_with_custom_models(&server.uri(), "v1/chat/completions", vec![]);
         assert_eq!(
-            parse_model_ids(&response).unwrap(),
-            [
-                "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8",
-                "meta-llama/Llama-3.3-70B-Instruct-Turbo"
-            ]
+            provider.fetch_supported_models().await.unwrap(),
+            ["audio", "chat", "embed", "gpt-5", "no-tools", "plain"]
         );
-    }
+        let mut recommended = provider.fetch_recommended_models(false).await.unwrap();
+        recommended.sort_unstable();
+        assert_eq!(recommended, ["chat", "gpt-5", "plain"]);
 
-    #[test]
-    fn parse_model_ids_rejects_unknown_response() {
-        let response = json!({"models": []});
-
-        assert!(parse_model_ids(&response).is_err());
+        let mut models = provider.fetch_recommended_model_info(true).await.unwrap();
+        models.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(
+            models.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+            ["chat", "gpt-5", "no-tools", "plain"]
+        );
+        assert_eq!(models[0].context_limit, Some(64000));
+        assert_eq!(provider.get_context_limit("chat", None).await, 64000);
     }
 
     #[test]
@@ -1518,8 +1466,6 @@ mod tests {
 
     #[test]
     fn custom_host_with_chat_completions_path_avoids_responses_routing() {
-        // Custom hosts must use versionless "chat/completions" to keep should_use_responses_api
-        // returning false — the path is detected as custom AND matches chat completions.
         assert!(!OpenAiProvider::should_use_responses_api(
             "o3",
             "chat/completions"
@@ -1586,7 +1532,10 @@ mod tests {
             setup_steps: vec![],
             toolshim: false,
             preserves_thinking: false,
+            openai_compat: Default::default(),
             emit_clear_thinking: false,
+            reasoning_format: Default::default(),
+            featured: false,
             setup: None,
         }
     }
@@ -1647,7 +1596,10 @@ mod tests {
                 { "id": "/models/qwen3.gguf", "meta": { "n_ctx": 32768 } }
             ]
         });
-        assert_eq!(parse_n_ctx_from_models(&body, "qwen3"), Some(32768));
+        assert_eq!(
+            parse_n_ctx_from_models(&model_entries(body).unwrap(), "qwen3"),
+            Some(32768)
+        );
     }
 
     #[test]
@@ -1658,7 +1610,179 @@ mod tests {
                 { "id": "model-b", "meta": { "n_ctx": 8192 } }
             ]
         });
-        assert_eq!(parse_n_ctx_from_models(&body, "model-c"), None);
+        assert_eq!(
+            parse_n_ctx_from_models(&model_entries(body).unwrap(), "model-c"),
+            None
+        );
+    }
+
+    #[test]
+    fn parse_n_ctx_reads_gateway_context_length() {
+        // hedwig-router, Lemonade, and LM Studio advertise the served window
+        // here, with no `meta.n_ctx`.
+        let body = json!({
+            "object": "list",
+            "data": [
+                { "id": "auto", "object": "model", "context_length": 262_144 },
+                { "id": "glm", "object": "model", "context_length": 1_048_576 },
+                { "id": "unknown", "object": "model", "context_length": 0 }
+            ]
+        });
+        let body = model_entries(body).unwrap();
+        assert_eq!(parse_n_ctx_from_models(&body, "auto"), Some(262_144));
+        assert_eq!(parse_n_ctx_from_models(&body, "glm"), Some(1_048_576));
+        // 0 means unknown, not a window of zero tokens.
+        assert_eq!(parse_n_ctx_from_models(&body, "unknown"), None);
+    }
+
+    #[test]
+    fn parse_n_ctx_accepts_bare_array_response() {
+        let body = json!([
+            { "id": "Qwen/Qwen3-Coder-480B", "context_length": 131_072 },
+            { "id": "meta-llama/Llama-3.3-70B", "type": "chat" }
+        ]);
+        let body = model_entries(body).unwrap();
+        assert_eq!(
+            parse_n_ctx_from_models(&body, "Qwen/Qwen3-Coder-480B"),
+            Some(131_072)
+        );
+        // A neighbour without a window must not borrow one.
+        assert_eq!(
+            parse_n_ctx_from_models(&body, "meta-llama/Llama-3.3-70B"),
+            None
+        );
+    }
+
+    #[test]
+    fn parse_n_ctx_reads_each_provider_field_spelling() {
+        for (label, entry, expected) in [
+            (
+                "meta.n_ctx",
+                json!({ "id": "model", "meta": { "n_ctx": 32_768 } }),
+                32_768,
+            ),
+            (
+                "context_window",
+                json!({ "id": "model", "context_window": 262_144 }),
+                262_144,
+            ),
+            (
+                "context_length",
+                json!({ "id": "model", "context_length": 131_072 }),
+                131_072,
+            ),
+            (
+                "recipe_options.ctx_size",
+                json!({ "id": "model", "recipe_options": { "ctx_size": 16_384 } }),
+                16_384,
+            ),
+            (
+                "max_context",
+                json!({ "id": "model", "max_context": 8_192 }),
+                8_192,
+            ),
+            (
+                "context_limit",
+                json!({ "id": "model", "context_limit": 65_536 }),
+                65_536,
+            ),
+            (
+                "details.context_window",
+                json!({ "id": "model", "details": { "context_window": 4_096 } }),
+                4_096,
+            ),
+            (
+                "limit.context",
+                json!({ "id": "model", "limit": { "context": 1_048_576 } }),
+                1_048_576,
+            ),
+            (
+                "max_model_len",
+                json!({ "id": "model", "max_model_len": 40_960 }),
+                40_960,
+            ),
+        ] {
+            let body = json!({ "data": [entry] });
+            let body = model_entries(body).unwrap();
+            assert_eq!(
+                parse_n_ctx_from_models(&body, "model"),
+                Some(expected),
+                "{label} should be recognized as a context window"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_n_ctx_prefers_fields_in_declared_order() {
+        let body = json!({
+            "data": [{
+                "id": "model",
+                "meta": { "n_ctx": 32_768 },
+                "context_window": 262_144,
+                "context_length": 131_072,
+                "max_model_len": 1_048_576
+            }]
+        });
+        let body = model_entries(body).unwrap();
+        assert_eq!(parse_n_ctx_from_models(&body, "model"), Some(32_768));
+
+        // Without llama.cpp's meta, the served window still outranks vLLM's
+        // launch ceiling.
+        let body = json!({
+            "data": [{ "id": "model", "context_length": 262_144, "max_model_len": 1_048_576 }]
+        });
+        let body = model_entries(body).unwrap();
+        assert_eq!(parse_n_ctx_from_models(&body, "model"), Some(262_144));
+    }
+
+    #[test]
+    fn parse_n_ctx_skips_non_numeric_and_non_positive_values() {
+        for (label, value) in [
+            ("zero", json!(0)),
+            ("negative", json!(-1)),
+            ("float", json!(262_144.0)),
+            ("null", json!(null)),
+            ("string", json!("262144")),
+            ("object", json!({ "n_ctx": 262_144 })),
+            ("array", json!([262_144])),
+        ] {
+            let body = json!({ "data": [{ "id": "model", "context_length": value }] });
+            let body = model_entries(body).unwrap();
+            assert_eq!(
+                parse_n_ctx_from_models(&body, "model"),
+                None,
+                "{label} should not be trusted as a context window"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_n_ctx_falls_through_an_unusable_strong_field() {
+        let body = json!({
+            "data": [{
+                "id": "model",
+                "meta": { "n_ctx": 0 },
+                "context_length": 262_144
+            }]
+        });
+        let body = model_entries(body).unwrap();
+        assert_eq!(parse_n_ctx_from_models(&body, "model"), Some(262_144));
+    }
+
+    #[test]
+    fn parse_n_ctx_trusts_windows_larger_than_the_catalog_max() {
+        let body = json!({ "data": [{ "id": "model", "context_length": 20_000_000 }] });
+        let body = model_entries(body).unwrap();
+        assert_eq!(parse_n_ctx_from_models(&body, "model"), Some(20_000_000));
+    }
+
+    #[test]
+    fn parse_n_ctx_sole_entry_fallback_reads_context_length() {
+        let body = json!({
+            "data": [{ "id": "/models/qwen3.gguf", "context_length": 262_144 }]
+        });
+        let body = model_entries(body).unwrap();
+        assert_eq!(parse_n_ctx_from_models(&body, "qwen3"), Some(262_144));
     }
 
     #[test]
@@ -1705,6 +1829,7 @@ mod tests {
             custom_headers: None,
             supports_streaming: true,
             name: "test-provider".to_string(),
+            catalog_provider_id: None,
             custom_models: Some(
                 custom_models
                     .into_iter()
@@ -1715,9 +1840,41 @@ mod tests {
             skip_canonical_filtering: false,
             preserve_thinking_context: false,
             session_id_provider: None,
+            reasoning_format: ReasoningFormat::default(),
+            compat: Default::default(),
             native_openai: false,
             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    #[tokio::test]
+    async fn context_limit_discovers_provider_reported_context_length() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "object": "list",
+                "data": [{ "id": "auto", "context_length": 262_144 }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let mut provider = make_provider_with_custom_models(
+            &server.uri(),
+            "v1/chat/completions",
+            vec!["other-model".to_string()],
+        );
+        // A declared models[].context_limit would outrank discovery. This is
+        // the case the probe exists for: no override, server advertises the window.
+        provider.custom_models = None;
+
+        assert_eq!(provider.get_context_limit("auto", None).await, 262_144);
+        // Cached: a second resolve must not hit /v1/models again.
+        assert_eq!(provider.get_context_limit("auto", None).await, 262_144);
     }
 
     #[tokio::test]
@@ -1861,7 +2018,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_supported_models_falls_back_on_invalid_payload() {
+    async fn configured_models_precede_catalog_when_endpoint_returns_non_json() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1872,18 +2029,17 @@ mod tests {
             .mount(&server)
             .await;
 
-        let predefined = vec!["glm-4.5".to_string(), "glm-5".to_string()];
-        let provider = make_provider_with_custom_models(
+        let mut provider = make_provider_with_custom_models(
             &server.uri(),
             "v1/chat/completions",
-            predefined.clone(),
+            vec!["manual-model".into()],
         );
-
-        let models = provider
-            .fetch_supported_models()
-            .await
-            .expect("should fall back");
-        assert_eq!(models, predefined);
+        provider.catalog_provider_id = Some("openai".into());
+        let found = provider.fetch_supported_models().await;
+        assert!(matches!(found, Err(ProviderError::EndpointNotFound(_))));
+        let models =
+            crate::base::with_catalog_fallback(found, || provider.fallback_model_names()).unwrap();
+        assert_eq!(models, ["manual-model"]);
     }
 
     #[tokio::test]
@@ -2038,91 +2194,70 @@ mod tests {
         assert_eq!(models, vec!["model-a".to_string(), "model-b".to_string()]);
     }
 
-    use crate::base::ThinkingPreservationFormat;
-
-    fn cerebras_config() -> DeclarativeProviderConfig {
-        crate::declarative::fixed_provider_configs()
-            .expect("bundled providers should load")
-            .into_iter()
-            .find(|config| config.name == "cerebras")
-            .expect("cerebras should be bundled")
-    }
-
-    fn cerebras_provider() -> OpenAiProvider {
+    fn bundled_provider(name: &str) -> OpenAiProvider {
         struct StaticKeyResolver;
         impl KeyResolver for StaticKeyResolver {
             type Error = std::convert::Infallible;
 
-            fn resolve_key(&self, _key: &str) -> std::result::Result<String, Self::Error> {
+            fn resolve_key(&self, _key: &str) -> Result<String, Self::Error> {
                 Ok("test-key".to_string())
             }
         }
 
-        from_declarative_config(cerebras_config(), None, StaticKeyResolver)
-            .expect("cerebras config should build a provider")
-            .build()
-    }
-
-    #[test]
-    fn cerebras_models_declare_thinking_preservation_and_reasoning_format() {
-        let provider = cerebras_provider();
-
-        for (model, expected_format) in [
-            ("gpt-oss-120b", ThinkingPreservationFormat::ContentPrepend),
-            ("zai-glm-4.7", ThinkingPreservationFormat::ContentXml),
-            ("gemma-4-31b", ThinkingPreservationFormat::ContentPrepend),
-        ] {
-            let declared = provider
-                .declared_model(model)
-                .unwrap_or_else(|| panic!("{model} should be declared"));
-
-            assert_eq!(declared.thinking_preservation_format, Some(expected_format));
-
-            let reasoning_format = declared
-                .request_params
-                .as_ref()
-                .and_then(|params| params.get("reasoning_format"));
-            assert_eq!(
-                reasoning_format,
-                Some(&json!("parsed")),
-                "{model} must request parsed reasoning"
-            );
-        }
-
-        assert!(provider.declared_model("not-a-cerebras-model").is_none());
-    }
-
-    #[test]
-    fn cerebras_preserves_thinking_by_default() {
-        assert!(cerebras_config().preserves_thinking);
-    }
-
-    fn perplexity_config() -> DeclarativeProviderConfig {
-        crate::declarative::fixed_provider_configs()
-            .expect("bundled providers should load")
+        let mut config = crate::declarative::fixed_provider_configs()
+            .unwrap()
             .into_iter()
-            .find(|config| config.name == "perplexity")
-            .expect("perplexity should be bundled")
+            .find(|config| config.name == name)
+            .expect("bundled provider");
+        if config.base_url.contains("${") {
+            config.base_url = "https://example.invalid/v1".to_string();
+        }
+        from_declarative_config(config, None, StaticKeyResolver)
+            .unwrap()
+            .build()
     }
 
-    fn perplexity_provider() -> OpenAiProvider {
-        struct StaticKeyResolver;
-        impl KeyResolver for StaticKeyResolver {
-            type Error = std::convert::Infallible;
+    #[tokio::test]
+    async fn cerebras_replays_native_reasoning_without_rewriting_the_answer() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
 
-            fn resolve_key(&self, _key: &str) -> std::result::Result<String, Self::Error> {
-                Ok("test-key".to_string())
-            }
-        }
-
-        from_declarative_config(perplexity_config(), None, StaticKeyResolver)
-            .expect("perplexity config should build a provider")
-            .build()
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let mut provider = bundled_provider("cerebras");
+        provider.api_client =
+            ApiClient::new_with_tls(server.uri(), AuthMethod::NoAuth, None).unwrap();
+        assert!(provider.configured_models().is_empty());
+        let _ = provider
+            .stream(
+                &ModelConfig::new("deployment-id"),
+                "system",
+                &[
+                    Message::user().with_text("first"),
+                    Message::assistant()
+                        .with_thinking("plan", "")
+                        .with_text("answer"),
+                    Message::user().with_text("next"),
+                ],
+                &[],
+            )
+            .await;
+        let payload: serde_json::Value = server.received_requests().await.unwrap()[0]
+            .body_json()
+            .unwrap();
+        let assistant = &payload["messages"][2];
+        assert_eq!(assistant["reasoning"], "plan");
+        assert_eq!(assistant["content"], "answer");
+        assert!(assistant.get("reasoning_content").is_none());
     }
 
     #[test]
     fn perplexity_requests_agent_api_responses_endpoint() {
-        let provider = perplexity_provider();
+        let provider = bundled_provider("perplexity");
 
         assert_eq!(
             format!("{}/{}", provider.api_client.host(), provider.base_path),
@@ -2137,21 +2272,11 @@ mod tests {
             "system",
             &[Message::user().with_text("hello")],
             &[],
+            ReasoningFormat::default(),
         )
         .expect("responses payload should build");
         assert!(payload["input"].is_array());
         assert!(payload.get("messages").is_none());
-    }
-
-    #[test]
-    fn perplexity_lists_agent_api_model_ids() {
-        let config = perplexity_config();
-
-        assert_eq!(config.dynamic_models, None);
-        let names: Vec<&str> = config.models.iter().map(|m| m.name.as_str()).collect();
-        // The registry uses the first entry as the provider default model.
-        assert_eq!(names[0], "anthropic/claude-opus-5-5");
-        assert!(names.iter().all(|name| name.contains('/')));
     }
 
     async fn perplexity_payload(model_config: &ModelConfig) -> serde_json::Value {
@@ -2165,7 +2290,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let mut provider = perplexity_provider();
+        let mut provider = bundled_provider("perplexity");
         provider.api_client =
             ApiClient::new_with_tls(server.uri(), AuthMethod::NoAuth, None).unwrap();
         let _ = provider
@@ -2301,6 +2426,7 @@ mod tests {
             "system",
             &[Message::user().with_text("hello")],
             &[],
+            ReasoningFormat::default(),
         )
         .expect("responses payload should build");
         make_provider("openai").insert_responses_reasoning_effort(&mut payload, &model_config);
@@ -2334,19 +2460,15 @@ mod tests {
     }
 
     #[test]
-    fn metadata_comes_from_the_registry() {
-        let metadata = OpenAiProvider::metadata();
-        let gpt_4o = metadata
-            .known_models
+    fn fallback_models_come_from_the_registry() {
+        let models = crate::base::catalog_model_info("openai");
+        let gpt_4o = models
             .iter()
             .find(|model| model.name == "gpt-4o")
             .expect("gpt-4o should come from the catalog");
         assert_eq!(gpt_4o.context_limit, Some(128_000));
         assert!(
-            metadata
-                .known_models
-                .iter()
-                .any(|model| model.name == "gpt-6-sol"),
+            models.iter().any(|model| model.name == "gpt-6-sol"),
             "registry-only list should include models the old hardcoded list had drifted past"
         );
     }

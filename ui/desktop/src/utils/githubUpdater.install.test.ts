@@ -2,8 +2,11 @@ import { spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { launchSwapScript, prepareUpdateInstall } from './githubUpdater';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { launchSwapScript, prepareUpdateInstall, takeInstallFailure } from './githubUpdater';
+
+const userData = vi.hoisted(() => ({ path: '' }));
+vi.mock('electron', () => ({ app: { getPath: () => userData.path } }));
 
 const tempDirs: string[] = [];
 
@@ -166,6 +169,7 @@ describe('prepareUpdateInstall', () => {
     const payloadSource = path.join(workspace, 'payload');
     const installRoot = path.join(workspace, 'install');
     const markerPath = path.join(workspace, 'relaunched.txt');
+    const failurePath = path.join(workspace, 'install-failure.txt');
     await fs.mkdir(stagingDir, { recursive: true });
     await fs.mkdir(payloadSource, { recursive: true });
     await fs.mkdir(installRoot, { recursive: true });
@@ -194,6 +198,7 @@ describe('prepareUpdateInstall', () => {
       relaunchPath,
       executableRelativePath: executableRelativePath(),
       pid: runningApp.pid!,
+      failurePath,
     });
 
     await launchSwapScript(swap);
@@ -217,14 +222,17 @@ describe('prepareUpdateInstall', () => {
     expect(await waitFor(async () => !(await exists(stagingDir)), 60000)).toBe(true);
     expect(await fs.readFile(unrelatedFile, 'utf8')).toBe('keep me');
     expect(await exists(`${installedRoot}.goose-previous`)).toBe(false);
+    expect(await exists(failurePath)).toBe(false);
   }, 150000);
 
-  it('restores the previous install when the new payload cannot be copied', async () => {
+  it('restores the previous install and reports the failed copy on the next launch only', async () => {
     const workspace = await makeTempDir('goose-update-rollback-');
+    userData.path = workspace;
     const stagingDir = path.join(workspace, 'staging');
     const payloadSource = path.join(workspace, 'payload');
     const installRoot = path.join(workspace, 'install');
     const markerPath = path.join(workspace, 'relaunched.txt');
+    const failurePath = path.join(workspace, 'install-failure.txt');
     await fs.mkdir(stagingDir, { recursive: true });
     await fs.mkdir(payloadSource, { recursive: true });
     await fs.mkdir(installRoot, { recursive: true });
@@ -250,6 +258,7 @@ describe('prepareUpdateInstall', () => {
       relaunchPath,
       executableRelativePath: executableRelativePath(),
       pid: exitedApp.pid!,
+      failurePath,
     });
 
     // Deleting the extracted payload makes the copy step fail, exercising the rollback path.
@@ -264,7 +273,66 @@ describe('prepareUpdateInstall', () => {
     expect(await exists(`${installedRoot}.goose-previous`)).toBe(false);
     expect(await fs.readFile(versionFile, 'utf8')).toBe('1.0.0');
     expect(await exists(path.join(installedRoot, executableRelativePath()))).toBe(true);
+    await expect(takeInstallFailure()).resolves.toMatch(/could not copy the new install/);
+    await expect(takeInstallFailure()).resolves.toBeNull();
   }, 60000);
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'relaunches the current version and records why when the install cannot be moved aside',
+    async () => {
+      const workspace = await makeTempDir('goose-update-locked-');
+      const stagingDir = path.join(workspace, 'staging');
+      const payloadSource = path.join(workspace, 'payload');
+      const installRoot = path.join(workspace, 'install');
+      const markerPath = path.join(workspace, 'relaunched.txt');
+      const failurePath = path.join(workspace, 'install-failure.txt');
+      await fs.mkdir(stagingDir, { recursive: true });
+      await fs.mkdir(payloadSource, { recursive: true });
+      await fs.mkdir(installRoot, { recursive: true });
+
+      const newPayload = await makePayload(payloadSource, '2.0.0', markerPath);
+      const archivePath = path.join(stagingDir, 'Goose-2.0.0.zip');
+      await zip(newPayload, archivePath);
+
+      const installedRoot = await makePayload(installRoot, '1.0.0', markerPath);
+      const versionFile = path.join(installedRoot, 'version.txt');
+
+      const relaunchPath =
+        process.platform === 'darwin'
+          ? installedRoot
+          : path.join(installedRoot, executableRelativePath());
+
+      const exitedApp = spawn(process.execPath, ['-e', ''], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      await new Promise((resolve) => exitedApp.once('exit', resolve));
+
+      const swap = await prepareUpdateInstall({
+        archivePath,
+        targetPath: installedRoot,
+        relaunchPath,
+        executableRelativePath: executableRelativePath(),
+        pid: exitedApp.pid!,
+        failurePath,
+      });
+
+      await fs.chmod(installRoot, 0o555);
+      try {
+        await launchSwapScript(swap);
+
+        const relaunched = await waitFor(() => exists(markerPath), 30000);
+        expect(relaunched, await diagnostics(stagingDir, installRoot)).toBe(true);
+        expect(await fs.readFile(versionFile, 'utf8')).toBe('1.0.0');
+        expect(await fs.readFile(failurePath, 'utf8')).toMatch(
+          /could not move its current install/
+        );
+      } finally {
+        await fs.chmod(installRoot, 0o755);
+      }
+    },
+    60000
+  );
 
   it('refuses to install a payload that is missing its executable', async () => {
     const workspace = await makeTempDir('goose-update-invalid-');
@@ -284,6 +352,7 @@ describe('prepareUpdateInstall', () => {
         relaunchPath: path.join(workspace, 'install', 'Goose'),
         executableRelativePath: executableRelativePath(),
         pid: process.pid,
+        failurePath: path.join(workspace, 'install-failure.txt'),
       })
     ).rejects.toThrow(/missing its executable/);
   }, 60000);

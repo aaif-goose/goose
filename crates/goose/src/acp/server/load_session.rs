@@ -411,6 +411,7 @@ impl AcpConnection {
                 .as_ref()
                 .is_some_and(has_unapplied_tool_confirmation_response);
         let extension_results = self.prepare_acp_session(cx, &session).await?;
+        self.pending_providers.lock().await.remove(&session_id_str);
         self.register_acp_session(session_id_str.clone()).await;
         let provider = self
             .services

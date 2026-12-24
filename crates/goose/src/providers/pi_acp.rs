@@ -26,8 +26,6 @@ impl oi_kit_providers::base::ProviderDescriptor for PiAcpProvider {
             PI_ACP_PROVIDER_NAME,
             "Pi",
             "Use goose with Pi via the pi-acp adapter.",
-            ACP_CURRENT_MODEL,
-            vec![],
             PI_ACP_DOC_URL,
             vec![],
         )
@@ -37,7 +35,6 @@ impl oi_kit_providers::base::ProviderDescriptor for PiAcpProvider {
         ])
         .with_setup(
             ProviderSetupMetadata::cli_agent(PI_ACP_BINARY, &["pi-acp", "pi"])
-                .with_acp()
                 .with_docs_url("https://github.com/badlogic/pi-mono")
                 .show_only_when_installed(),
         )
@@ -69,7 +66,6 @@ impl PiAcpProvider {
             let provider_config = AcpProviderConfig {
                 command: resolved_command,
                 args: vec![],
-                env: vec![],
                 env_remove: vec![],
                 work_dir: working_dir,
                 mcp_servers: extension_configs_to_mcp_servers(&extensions),
@@ -77,7 +73,6 @@ impl PiAcpProvider {
                 session_config_options,
                 model_config_option_id: Some("model".to_string()),
                 mode_mapping: HashMap::new(),
-                notification_callback: None,
             };
 
             let metadata = Self::metadata();

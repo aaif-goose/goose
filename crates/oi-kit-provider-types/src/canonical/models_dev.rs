@@ -30,25 +30,16 @@ fn get_thinking_mode(canonical_id: &str, value: &Value) -> Option<ThinkingMode> 
 }
 
 fn inferred_thinking_mode(canonical_id: &str) -> Option<ThinkingMode> {
-    if canonical_id.starts_with("anthropic/claude-fable-") {
-        return Some(ThinkingMode::AlwaysOnAdaptive);
-    }
+    // The catalog lists an effort and a switch for these and for Claude Opus
+    // 4.5 alike, but Opus 4.5 still takes a token budget.
     match canonical_id {
-        "anthropic/claude-opus-5" => Some(ThinkingMode::Adaptive),
-        "anthropic/claude-opus-5.5" => Some(ThinkingMode::AlwaysOnAdaptive),
-        "anthropic/claude-opus-4.6" => Some(ThinkingMode::Adaptive),
-        "anthropic/claude-opus-4.7" => Some(ThinkingMode::Adaptive),
-        "anthropic/claude-opus-4.8" => Some(ThinkingMode::Adaptive),
-        "anthropic/claude-sonnet-4.6" => Some(ThinkingMode::Adaptive),
-        "anthropic/claude-sonnet-5" => Some(ThinkingMode::Adaptive),
-        "anthropic/claude-sonnet-5.5" => Some(ThinkingMode::AlwaysOnAdaptive),
-        "anthropic/claude-haiku-5.5" => Some(ThinkingMode::AlwaysOnAdaptive),
-        // MiniMax-M3.1-Flash rejects `thinking: {type: disabled}` and
-        // requires adaptive thinking, so it must always be sent adaptively.
-        "minimax/MiniMax-M3.1-Flash" => Some(ThinkingMode::AlwaysOnAdaptive),
-        "minimax-cn/MiniMax-M3.1-Flash" => Some(ThinkingMode::AlwaysOnAdaptive),
-        "minimax-coding-plan/MiniMax-M3.1-Flash" => Some(ThinkingMode::AlwaysOnAdaptive),
-        "minimax-cn-coding-plan/MiniMax-M3.1-Flash" => Some(ThinkingMode::AlwaysOnAdaptive),
+        "anthropic/claude-opus-5"
+        | "anthropic/claude-opus-4.6"
+        | "anthropic/claude-opus-4.7"
+        | "anthropic/claude-opus-4.8"
+        | "anthropic/claude-sonnet-4.6"
+        | "anthropic/claude-sonnet-5"
+        | "anthropic/claude-haiku-5.5" => Some(ThinkingMode::Adaptive),
         _ => None,
     }
 }
@@ -130,6 +121,8 @@ fn process_model(
 
     let canonical_model = CanonicalModel {
         id: canonical_id.clone(),
+        wire_id: (canonical_id.split_once('/').map(|(_, id)| id) != Some(model_id))
+            .then(|| model_id.to_string()),
         name: name.to_string(),
         family: get_string(model_data, "family"),
         attachment: model_data.get("attachment").and_then(|v| v.as_bool()),
@@ -237,6 +230,7 @@ mod tests {
             id.to_string(),
             CanonicalModel {
                 id: format!("openai/{id}"),
+                wire_id: None,
                 name: id.to_string(),
                 family: None,
                 attachment: None,

@@ -1,6 +1,6 @@
 use crate::config::paths::Paths;
 use crate::conversation::message::{Message, MessageContent};
-use crate::providers::api_client::{AuthProvider, RequestBuilderDecorator};
+use crate::providers::api_client::AuthProvider;
 use crate::providers::base::{
     ConfigKey, MessageStream, Provider, ProviderDef, ProviderMetadata,
     DEFAULT_CONNECT_TIMEOUT_SECS, DEFAULT_PROVIDER_TIMEOUT_SECS,
@@ -47,55 +47,93 @@ const OAUTH_TIMEOUT_SECS: u64 = 300;
 const HTML_AUTO_CLOSE_TIMEOUT_MS: u64 = 2000;
 
 const CHATGPT_CODEX_PROVIDER_NAME: &str = "chatgpt_codex";
-pub const CHATGPT_CODEX_DEFAULT_MODEL: &str = "gpt-5.5";
+const CHATGPT_CODEX_CATALOG_PROVIDER_ID: &str = "openai";
 
 #[derive(Debug)]
 pub struct ChatGptCodexModelAttrs {
     pub name: &'static str,
     pub reasoning_levels: &'static [&'static str],
+    pub context_limit: Option<usize>,
 }
 
-pub const CHATGPT_CODEX_KNOWN_MODELS: &[ChatGptCodexModelAttrs] = &[
+pub const CODEX_REASONING_OVERRIDES: &[ChatGptCodexModelAttrs] = &[
+    ChatGptCodexModelAttrs {
+        name: "gpt-6.2-sol",
+        reasoning_levels: &["low", "medium", "high", "xhigh"],
+        context_limit: Some(500_000),
+    },
+    ChatGptCodexModelAttrs {
+        name: "gpt-6.3-astra",
+        reasoning_levels: &["low", "medium", "high", "xhigh", "max"],
+        context_limit: Some(272_000),
+    },
+    ChatGptCodexModelAttrs {
+        name: "gpt-6.2-astra",
+        reasoning_levels: &["low", "medium", "high", "xhigh", "max"],
+        context_limit: Some(272_000),
+    },
+    ChatGptCodexModelAttrs {
+        name: "gpt-6.1-terra",
+        reasoning_levels: &["low", "medium", "high", "xhigh", "max"],
+        context_limit: Some(500_000),
+    },
+    ChatGptCodexModelAttrs {
+        name: "gpt-6.1-sol",
+        reasoning_levels: &["low", "medium", "high", "xhigh", "max"],
+        context_limit: Some(500_000),
+    },
+    ChatGptCodexModelAttrs {
+        name: "gpt-6-astra",
+        reasoning_levels: &["low", "medium", "high"],
+        context_limit: Some(272_000),
+    },
+    ChatGptCodexModelAttrs {
+        name: "gpt-6-luna",
+        reasoning_levels: &["low", "medium", "high", "xhigh", "max"],
+        context_limit: Some(272_000),
+    },
     ChatGptCodexModelAttrs {
         name: "gpt-5.6-sol",
         reasoning_levels: &["none", "low", "medium", "high", "xhigh"],
+        context_limit: None,
     },
     ChatGptCodexModelAttrs {
         name: "gpt-5.6-terra",
         reasoning_levels: &["none", "low", "medium", "high", "xhigh"],
+        context_limit: None,
     },
     ChatGptCodexModelAttrs {
         name: "gpt-5.6-luna",
         reasoning_levels: &["none", "low", "medium", "high", "xhigh"],
+        context_limit: None,
     },
     ChatGptCodexModelAttrs {
         name: "gpt-5.6",
         reasoning_levels: &["none", "low", "medium", "high", "xhigh"],
+        context_limit: None,
     },
     ChatGptCodexModelAttrs {
         name: "gpt-5.5",
         reasoning_levels: &["low", "medium", "high", "xhigh"],
+        context_limit: None,
     },
     ChatGptCodexModelAttrs {
         name: "gpt-5.4",
         reasoning_levels: &["low", "medium", "high", "xhigh"],
+        context_limit: None,
     },
 ];
 
 const CHATGPT_CODEX_DOC_URL: &str = "https://openai.com/chatgpt";
 
-const DEFAULT_REASONING_LEVELS: &[&str] = &["medium", "high"];
+const DEFAULT_REASONING_LEVELS: &[&str] = &["low", "medium", "high"];
 
 pub fn reasoning_levels_for_model(model_name: &str) -> &'static [&'static str] {
-    CHATGPT_CODEX_KNOWN_MODELS
+    CODEX_REASONING_OVERRIDES
         .iter()
         .find(|m| m.name == model_name)
         .map(|m| m.reasoning_levels)
         .unwrap_or(DEFAULT_REASONING_LEVELS)
-}
-
-fn known_model_names() -> Vec<&'static str> {
-    CHATGPT_CODEX_KNOWN_MODELS.iter().map(|m| m.name).collect()
 }
 
 #[derive(Debug)]
@@ -432,6 +470,15 @@ fn get_reasoning_effort(model_name: &str) -> String {
 fn reasoning_effort_for_config(model_config: &ModelConfig) -> Option<String> {
     use oi_kit_providers::thinking::ThinkingEffort;
 
+    if let Some(requested) = model_config
+        .request_param::<String>("thinking_effort")
+        .filter(|requested| {
+            reasoning_levels_for_model(&model_config.model_name).contains(&requested.as_str())
+        })
+    {
+        return Some(requested);
+    }
+
     model_config
         .thinking_effort()
         .map(|effort| {
@@ -447,7 +494,7 @@ fn reasoning_effort_for_config(model_config: &ModelConfig) -> Option<String> {
                 ThinkingEffort::Low => &["low", "medium", "high", "xhigh"],
                 ThinkingEffort::Medium => &["medium", "high", "low", "xhigh"],
                 ThinkingEffort::High => &["high", "medium", "xhigh", "low"],
-                ThinkingEffort::Max => &["xhigh", "high", "medium", "low"],
+                ThinkingEffort::Max => &["max", "xhigh", "high", "medium", "low"],
             };
 
             preferred_levels
@@ -1036,8 +1083,6 @@ pub struct ChatGptCodexProvider {
     auth_provider: Arc<ChatGptCodexAuthProvider>,
     #[serde(skip)]
     name: String,
-    #[serde(skip)]
-    request_builder: RequestBuilderDecorator,
 }
 
 impl ChatGptCodexProvider {
@@ -1056,11 +1101,14 @@ impl ChatGptCodexProvider {
         Ok(Self {
             auth_provider,
             name: CHATGPT_CODEX_PROVIDER_NAME.to_string(),
-            request_builder: crate::session_context::session_id_request_builder(),
         })
     }
 
-    async fn post_streaming(&self, payload: &Value) -> Result<reqwest::Response, ProviderError> {
+    async fn post_streaming(
+        &self,
+        payload: &Value,
+        session_key: Option<&str>,
+    ) -> Result<reqwest::Response, ProviderError> {
         let token_data = self
             .auth_provider
             .get_valid_token()
@@ -1072,6 +1120,13 @@ impl ChatGptCodexProvider {
             headers.insert(
                 reqwest::header::HeaderName::from_static("chatgpt-account-id"),
                 reqwest::header::HeaderValue::from_str(account_id)
+                    .map_err(|e| ProviderError::ExecutionError(e.to_string()))?,
+            );
+        }
+        if let Some(session_key) = session_key {
+            headers.insert(
+                reqwest::header::HeaderName::from_static("session-id"),
+                reqwest::header::HeaderValue::from_str(session_key)
                     .map_err(|e| ProviderError::ExecutionError(e.to_string()))?,
             );
         }
@@ -1092,9 +1147,6 @@ impl ChatGptCodexProvider {
             .header("Content-Type", "application/json")
             .headers(headers)
             .json(payload);
-
-        let request = (self.request_builder)(request)
-            .map_err(|e| ProviderError::ExecutionError(e.to_string()))?;
         let response = oi_kit_providers::http_status::send_bounded(
             request,
             std::time::Duration::from_secs(DEFAULT_PROVIDER_TIMEOUT_SECS),
@@ -1111,8 +1163,6 @@ impl oi_kit_providers::base::ProviderDescriptor for ChatGptCodexProvider {
             CHATGPT_CODEX_PROVIDER_NAME,
             "ChatGPT Codex",
             "Use your ChatGPT Plus/Pro subscription for GPT-5 Codex models via OAuth",
-            CHATGPT_CODEX_DEFAULT_MODEL,
-            known_model_names(),
             CHATGPT_CODEX_DOC_URL,
             vec![ConfigKey::new_oauth(
                 "CHATGPT_CODEX_TOKEN",
@@ -1122,6 +1172,7 @@ impl oi_kit_providers::base::ProviderDescriptor for ChatGptCodexProvider {
                 false,
             )],
         )
+        .with_catalog_provider_id(CHATGPT_CODEX_CATALOG_PROVIDER_ID)
         .with_setup(
             crate::providers::catalog::ProviderSetupMetadata::new(
                 crate::providers::catalog::ProviderSetupCategory::Model,
@@ -1152,6 +1203,10 @@ impl Provider for ChatGptCodexProvider {
         &self.name
     }
 
+    fn catalog_provider_id(&self) -> &str {
+        CHATGPT_CODEX_CATALOG_PROVIDER_ID
+    }
+
     async fn stream(
         &self,
         model_config: &ModelConfig,
@@ -1162,9 +1217,13 @@ impl Provider for ChatGptCodexProvider {
         let mut payload = create_codex_request(model_config, system, messages, tools)
             .map_err(|e| ProviderError::ExecutionError(e.to_string()))?;
         payload["stream"] = serde_json::Value::Bool(true);
+        let session_key = crate::session_context::session_cache_key();
+        if let Some(session_key) = &session_key {
+            payload["prompt_cache_key"] = json!(session_key);
+        }
 
         let response = match self
-            .with_retry(|| async { self.post_streaming(&payload).await })
+            .with_retry(|| async { self.post_streaming(&payload, session_key.as_deref()).await })
             .await
         {
             Err(ProviderError::RequestFailed(message))
@@ -1175,8 +1234,10 @@ impl Provider for ChatGptCodexProvider {
                     "API rejected replayed reasoning; retrying once without it"
                 );
                 strip_reasoning_items(&mut payload);
-                self.with_retry(|| async { self.post_streaming(&payload).await })
-                    .await
+                self.with_retry(|| async {
+                    self.post_streaming(&payload, session_key.as_deref()).await
+                })
+                .await
             }
             other => other,
         }?;
@@ -1222,8 +1283,13 @@ impl Provider for ChatGptCodexProvider {
         Ok(())
     }
 
-    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        Ok(known_model_names().into_iter().map(String::from).collect())
+    async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
+        let codex_limit = CODEX_REASONING_OVERRIDES
+            .iter()
+            .find(|m| m.name == model)
+            .and_then(|m| m.context_limit);
+        oi_kit_providers::context_limit::ContextLimitResolver::new(self.catalog_provider_id())
+            .resolve_local(model, override_limit.or(codex_limit))
     }
 }
 
@@ -1927,19 +1993,9 @@ mod tests {
     #[test_case("gpt-5.6-terra", &["none", "low", "medium", "high", "xhigh"]; "gpt 5.6 terra supports extended reasoning levels")]
     #[test_case("gpt-5.6-luna", &["none", "low", "medium", "high", "xhigh"]; "gpt 5.6 luna supports extended reasoning levels")]
     #[test_case("gpt-5.6", &["none", "low", "medium", "high", "xhigh"]; "gpt 5.6 supports extended reasoning levels")]
-    #[test_case("unknown-model", &["medium", "high"]; "unknown model gets default reasoning levels")]
+    #[test_case("unknown-model", &["low", "medium", "high"]; "unknown model gets default reasoning levels")]
     fn test_reasoning_levels_for_model(model: &str, expected: &[&str]) {
         assert_eq!(reasoning_levels_for_model(model), expected);
-    }
-
-    #[test]
-    fn test_known_model_names_include_gpt_5_6_models() {
-        let names = known_model_names();
-
-        assert!(names.contains(&"gpt-5.6-sol"));
-        assert!(names.contains(&"gpt-5.6-terra"));
-        assert!(names.contains(&"gpt-5.6-luna"));
-        assert!(names.contains(&"gpt-5.6"));
     }
 
     #[test_case("gpt-5.4", false)]

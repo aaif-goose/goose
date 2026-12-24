@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { getDefaultNormalizer, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { IntlTestWrapper } from '../i18n/test-utils';
 import type { ActionRequired } from '../types/message';
@@ -57,5 +57,33 @@ describe('ToolCallConfirmation', () => {
 
     expect(screen.getByText(securityPrompt)).toBeInTheDocument();
     expect(screen.getByTestId('approval-buttons')).toBeInTheDocument();
+  });
+
+  it('preserves spaces and escapes direction controls in the resolved write path', () => {
+    const directory = '/workspace/resolved/a very long directory name that must stay visible';
+    render(
+      <ToolCallConfirmation
+        sessionId="session-1"
+        isClicked={false}
+        actionRequiredContent={{
+          type: 'actionRequired',
+          data: {
+            actionType: 'toolConfirmation',
+            id: 'write-1',
+            toolName: 'write',
+            arguments: { path: `${directory}/draft  note\u200e.txt`, content: 'notes' },
+          },
+        }}
+      />,
+      { wrapper: IntlTestWrapper }
+    );
+
+    const displayedPath = screen.getByText(`"${directory}/draft  note\\u200e.txt"`, {
+      selector: 'code',
+      normalizer: getDefaultNormalizer({ collapseWhitespace: false }),
+    });
+    expect(displayedPath).toBeVisible();
+    expect(displayedPath).toHaveClass('whitespace-pre-wrap');
+    expect(screen.getByText('notes')).toBeVisible();
   });
 });

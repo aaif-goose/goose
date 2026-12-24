@@ -24,7 +24,6 @@ use oi_kit_providers::model::ModelConfig;
 
 use crate::providers::formats::gcpvertexai::{
     create_request, response_to_streaming_message, GcpLocation, ModelProvider, RequestContext,
-    DEFAULT_MODEL, KNOWN_MODELS,
 };
 use crate::providers::gcpauth::GcpAuth;
 use crate::providers::openai_compatible::{map_http_error_to_provider_error, sanitize_url};
@@ -35,6 +34,7 @@ use oi_kit_providers::request_log::{start_log, LoggerHandleExt};
 use rmcp::model::Tool;
 
 const GCP_VERTEX_AI_PROVIDER_NAME: &str = "gcp_vertex_ai";
+const GCP_VERTEX_AI_CATALOG_PROVIDER_ID: &str = "google-vertex";
 /// Base URL for GCP Vertex AI documentation
 const GCP_VERTEX_AI_DOC_URL: &str = "https://cloud.google.com/vertex-ai";
 /// Default initial interval for retry (in milliseconds)
@@ -573,8 +573,6 @@ impl oi_kit_providers::base::ProviderDescriptor for GcpVertexAIProvider {
             GCP_VERTEX_AI_PROVIDER_NAME,
             "GCP Vertex AI",
             "Access variety of AI models such as Claude, Gemini through Vertex AI",
-            DEFAULT_MODEL,
-            KNOWN_MODELS.to_vec(),
             GCP_VERTEX_AI_DOC_URL,
             vec![
                 ConfigKey::new("GCP_PROJECT_ID", true, false, None, true),
@@ -615,6 +613,7 @@ impl oi_kit_providers::base::ProviderDescriptor for GcpVertexAIProvider {
                 ),
             ],
         )
+        .with_catalog_provider_id(GCP_VERTEX_AI_CATALOG_PROVIDER_ID)
         .with_setup(
             crate::providers::catalog::ProviderSetupMetadata::new(
                 crate::providers::catalog::ProviderSetupCategory::Model,
@@ -625,6 +624,10 @@ impl oi_kit_providers::base::ProviderDescriptor for GcpVertexAIProvider {
             .with_field("GCP_LOCATION", "Location", Some("us-central1"), None),
         )
     }
+}
+
+fn has_route(id: &str) -> bool {
+    RequestContext::new(id).is_ok()
 }
 
 impl ProviderDef for GcpVertexAIProvider {
@@ -642,6 +645,10 @@ impl ProviderDef for GcpVertexAIProvider {
 impl Provider for GcpVertexAIProvider {
     fn get_name(&self) -> &str {
         &self.name
+    }
+
+    fn catalog_provider_id(&self) -> &str {
+        GCP_VERTEX_AI_CATALOG_PROVIDER_ID
     }
 
     /// Completes a model interaction by sending a request and processing the response.
@@ -695,10 +702,24 @@ impl Provider for GcpVertexAIProvider {
         }))
     }
 
+    fn fallback_model_names(&self) -> Vec<String> {
+        let mut models =
+            oi_kit_providers::canonical::catalog_model_names(self.catalog_provider_id());
+        models.retain(|id| has_route(id));
+        models
+    }
+
+    fn fallback_chat_models(&self, toolshim: bool) -> Vec<String> {
+        let mut models = oi_kit_providers::canonical::recommended_models_from_catalog(
+            self.catalog_provider_id(),
+            toolshim,
+        );
+        models.retain(|id| has_route(id));
+        models
+    }
+
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        let models: Vec<String> = KNOWN_MODELS.iter().map(|s| s.to_string()).collect();
-        let filtered = self.filter_by_org_policy(models).await;
-        Ok(filtered)
+        Ok(self.filter_by_org_policy(self.fallback_model_names()).await)
     }
 }
 
@@ -1154,8 +1175,6 @@ mod tests {
     #[test]
     fn test_provider_metadata() {
         let metadata = GcpVertexAIProvider::metadata();
-        assert!(!metadata.known_models.is_empty());
-        assert_eq!(metadata.default_model, "gemini-2.5-flash");
         assert_eq!(metadata.config_keys.len(), 6);
     }
 }
