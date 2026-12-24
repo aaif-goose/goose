@@ -25,8 +25,8 @@ import { cn } from '../utils';
 import type { ToolRenderState } from './messageRowContext';
 import {
   STREAMING_RENDER_COOLDOWN_MS,
-  useThrottledStreamingText,
-} from '../hooks/useThrottledStreamingText';
+  usePacedStreamingText,
+} from '../hooks/usePacedStreamingText';
 
 const OUTPUT_TOKEN_LIMIT_NOTICES: Record<OutputTokenLimitKind, string> = {
   partial: "Response reached the model's output-token limit and may be incomplete.",
@@ -76,15 +76,15 @@ function GooseMessage({
 
   const timestamp = useMemo(() => formatMessageTimestamp(message.created), [message.created]);
   const toolRequests = getToolRequests(message);
-  const shouldThrottleStreamingText =
+  const shouldPaceStreamingText =
     isStreaming && displayText.length > 0 && toolRequests.length === 0 && imagePaths.length === 0;
   const streamingRenderCooldownMs =
     displayText.length > MAX_STREAMING_MARKDOWN_LENGTH
       ? LARGE_STREAMING_RENDER_COOLDOWN_MS
       : STREAMING_RENDER_COOLDOWN_MS;
-  const markdownText = useThrottledStreamingText(
+  const markdownText = usePacedStreamingText(
     displayText,
-    shouldThrottleStreamingText,
+    shouldPaceStreamingText,
     streamingRenderCooldownMs
   );
   const toolConfirmationContent = getToolConfirmationContent(message);
