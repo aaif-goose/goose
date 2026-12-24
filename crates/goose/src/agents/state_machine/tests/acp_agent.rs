@@ -7,9 +7,9 @@ use std::time::Duration;
 use agent_client_protocol::schema::v1::{
     AgentCapabilities, ContentChunk, CurrentModeUpdate, PermissionOption, PermissionOptionKind,
     RequestPermissionRequest, SessionConfigOption, SessionConfigOptionCategory,
-    SessionConfigSelectOption, SessionMode, SessionModeId, SessionModeState, SessionUpdate,
-    StopReason, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
-    UsageUpdate,
+    SessionConfigSelectOption, SessionInfoUpdate, SessionMode, SessionModeId, SessionModeState,
+    SessionUpdate, StopReason, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+    ToolKind, UsageUpdate,
 };
 use anyhow::Result;
 use futures::stream::BoxStream;
@@ -145,6 +145,24 @@ impl Harness {
 
     async fn run(&self, text: &str) -> Result<Vec<String>> {
         Ok(rest(&mut self.start(text).await?).await)
+    }
+
+    async fn named(&self, name: &str) {
+        within(async {
+            while self.name().await != name {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+    }
+
+    async fn name(&self) -> String {
+        self.services
+            .session_manager
+            .get_session(&self.session_id, false)
+            .await
+            .unwrap()
+            .name
     }
 
     async fn saved(&self) -> Result<Vec<String>> {
@@ -343,6 +361,56 @@ async fn the_stop_hook_is_asked_after_a_turn_that_ends_without_a_reply() -> Resu
         }
     })
     .await;
+    Ok(())
+}
+
+fn titled(title: &str) -> Step {
+    Step::Update(SessionUpdate::SessionInfoUpdate(
+        SessionInfoUpdate::new().title(title.to_string()),
+    ))
+}
+
+#[tokio::test]
+async fn the_session_takes_the_agents_title_until_the_user_renames_it() -> Result<()> {
+    let harness = Harness::open(Setup {
+        mock: MockAgent {
+            prompts: vec![
+                vec![titled("Fixing the build")],
+                vec![
+                    Step::End(StopReason::EndTurn, None),
+                    titled("The build is fixed"),
+                ],
+                vec![titled("Not the user's")],
+            ],
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .await?;
+
+    harness.run("the build is broken").await?;
+    harness.named("Fixing the build").await;
+
+    harness.run("thanks").await?;
+    harness.named("The build is fixed").await;
+
+    harness
+        .services
+        .session_manager
+        .update(&harness.session_id)
+        .user_provided_name("Mine")
+        .apply()
+        .await?;
+    harness.run("one more thing").await?;
+    let Backend::Agent(agent) = harness.services.backend(&harness.session_id).await? else {
+        panic!("the session runs on an agent");
+    };
+    assert_eq!(
+        agent.agent.snapshot().title.as_deref(),
+        Some("Not the user's")
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(harness.name().await, "Mine");
     Ok(())
 }
 

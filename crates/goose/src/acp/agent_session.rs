@@ -2,7 +2,7 @@ use anyhow::{anyhow, bail, Result};
 use oi_kit_acp::client::{AcpAgent, AgentProcess, ConfigOption, McpServer, Modes};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 use tracing::warn;
 
 use super::explained;
@@ -53,6 +53,7 @@ pub struct AgentSession {
     /// through `goose_mode()`.
     goose_mode: Mutex<GooseMode>,
     applied_model: Mutex<Option<String>>,
+    pub(crate) title_followed: Once,
 }
 
 impl AgentSession {
@@ -128,6 +129,7 @@ impl AgentSession {
             config,
             goose_mode: Mutex::new(goose_mode),
             applied_model: Mutex::new(applied_model),
+            title_followed: Once::new(),
         })
     }
 

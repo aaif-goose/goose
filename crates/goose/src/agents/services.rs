@@ -11,8 +11,8 @@ use tracing_futures::Instrument;
 
 use super::gen_ai_telemetry;
 use super::tool_confirmation_coordinator::{ActiveTurnGuard, ConfirmationAnswer};
-use crate::acp::explained;
 use crate::acp::handoff::bounded_handoff_memo;
+use crate::acp::{explained, AgentSession};
 use crate::action_required_manager::ElicitationOutcome;
 use crate::agents::extension::{ExtensionConfig, ExtensionError, ExtensionResult};
 use crate::agents::extension_manager::{
@@ -1152,7 +1152,12 @@ impl StateMachineServices {
         if !self.disable_session_naming {
             let provider = match self.backend(&session_config.id).await? {
                 Backend::Provider(provider) => Some(provider),
-                Backend::Agent(_) => None,
+                Backend::Agent(agent) => {
+                    agent
+                        .title_followed
+                        .call_once(|| self.follow_title(&session_id, &agent));
+                    None
+                }
             };
             let manager = session_manager.clone();
             let tx = self.runtime.session_names(&session_id);
@@ -1173,6 +1178,42 @@ impl StateMachineServices {
         }
 
         Ok(self.turn(session_config, cancel, turn_guard, true))
+    }
+
+    // The agent names its session when it likes, often after the turn that gave it the
+    // subject, so its title is followed for as long as the agent lives.
+    fn follow_title(self: &Arc<Self>, session_id: &str, agent: &AgentSession) {
+        let mut snapshots = agent.agent.subscribe();
+        let services = Arc::downgrade(self);
+        let session_id = session_id.to_string();
+        tokio::spawn(async move {
+            let mut named = None;
+            loop {
+                let title = snapshots.borrow_and_update().title.clone();
+                if let Some(title) = title.filter(|title| named.as_ref() != Some(title)) {
+                    let Some(services) = services.upgrade() else {
+                        return;
+                    };
+                    match services
+                        .session_manager
+                        .system_generated_name_update(&session_id, title.clone())
+                        .await
+                    {
+                        Ok(Some(update)) => {
+                            if let Some(tx) = services.runtime.session_names(&session_id) {
+                                let _ = tx.send(update);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => warn!("Failed to name the session after its agent's title: {e}"),
+                    }
+                    named = Some(title);
+                }
+                if snapshots.changed().await.is_err() {
+                    return;
+                }
+            }
+        });
     }
 
     /// Runs a subagent on the conversation saved for it.
