@@ -781,10 +781,15 @@ impl OidcSignIn {
         self.token_cache().save_token(&token)
     }
 
-    async fn access_token(&self, force_refresh: bool) -> Result<String, ProviderError> {
+    async fn access_token(&self, rejected_token: Option<&str>) -> Result<String, ProviderError> {
         let _lock = OAUTH_MUTEX.lock().await;
-        self.cached_or_refreshed(&self.token_cache(), force_refresh)
-            .await
+        let token_cache = self.token_cache();
+        let force_refresh = rejected_token.is_some_and(|rejected| {
+            token_cache
+                .read_token()
+                .is_some_and(|token| token.access_token == rejected)
+        });
+        self.cached_or_refreshed(&token_cache, force_refresh).await
     }
 
     async fn cached_or_refreshed(
@@ -875,38 +880,43 @@ pub(crate) fn oidc_auth(provider_name: &str, config: &OAuthConfig) -> AuthMethod
     ))))
 }
 
-/// Counts rejected tokens per provider, unlike the process-wide Databricks counter, so a 401 from
-/// one provider doesn't refresh or sign out another. A rejection counts as handled only once a
-/// token is retrieved, so a refresh that failed is tried again on the next request.
+/// Remembers the token the server rejected per provider, unlike the process-wide Databricks
+/// counter, so a 401 from one provider doesn't refresh or sign out another. The token counts as
+/// rejected only while it is still the saved one: a refresh that failed is tried again on the next
+/// request, and a new sign-in, also from another process, is used as is.
 struct OidcAuthProvider {
     sign_in: OidcSignIn,
-    rejections: AtomicU64,
-    handled_rejections: AtomicU64,
+    sent_token: std::sync::Mutex<Option<String>>,
+    rejected_token: std::sync::Mutex<Option<String>>,
 }
 
 impl OidcAuthProvider {
     fn new(sign_in: OidcSignIn) -> Self {
         Self {
             sign_in,
-            rejections: AtomicU64::new(0),
-            handled_rejections: AtomicU64::new(0),
+            sent_token: std::sync::Mutex::new(None),
+            rejected_token: std::sync::Mutex::new(None),
         }
     }
+}
+
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[async_trait]
 impl AuthProvider for OidcAuthProvider {
     async fn get_auth_header(&self) -> Result<(String, String)> {
-        let rejections = self.rejections.load(Ordering::SeqCst);
-        let force_refresh = rejections > self.handled_rejections.load(Ordering::SeqCst);
-        let token = self.sign_in.access_token(force_refresh).await?;
-        self.handled_rejections
-            .fetch_max(rejections, Ordering::SeqCst);
+        let rejected_token = lock(&self.rejected_token).clone();
+        let token = self.sign_in.access_token(rejected_token.as_deref()).await?;
+        *lock(&self.sent_token) = Some(token.clone());
         Ok(("Authorization".to_string(), format!("Bearer {token}")))
     }
 
     async fn refresh_credentials(&self) -> Result<()> {
-        self.rejections.fetch_add(1, Ordering::SeqCst);
+        *lock(&self.rejected_token) = lock(&self.sent_token).clone();
         Ok(())
     }
 }
@@ -1843,6 +1853,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn oidc_token_of_a_new_sign_in_is_not_treated_as_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let provider = auth_provider(
+            &directory,
+            "gateway",
+            "https://idp.example",
+            "rejected-token",
+            None,
+        );
+
+        provider.get_auth_header().await.unwrap();
+        provider.refresh_credentials().await.unwrap();
+        let signed_out = provider.get_auth_header().await.unwrap_err();
+        provider
+            .sign_in
+            .token_cache()
+            .save_token(&TokenData {
+                access_token: "new-sign-in-token".to_string(),
+                refresh_token: None,
+                expires_at: Some(Utc::now() + chrono::TimeDelta::hours(1)),
+            })
+            .unwrap();
+        let (_, header) = provider.get_auth_header().await.unwrap();
+
+        assert!(
+            matches!(
+                ProviderError::from(signed_out),
+                ProviderError::NotConfigured
+            ),
+            "without a refresh token the rejected token signs out"
+        );
+        assert_eq!(header, "Bearer new-sign-in-token");
+    }
+
+    #[tokio::test]
     async fn oidc_sign_out_during_a_refresh_is_not_undone() {
         let server = mock_issuer(
             ResponseTemplate::new(200)
@@ -1862,7 +1907,7 @@ mod tests {
             Some("refresh-token"),
         );
         let refreshing = sign_in.clone();
-        let refresh = tokio::spawn(async move { refreshing.access_token(false).await });
+        let refresh = tokio::spawn(async move { refreshing.access_token(None).await });
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
         sign_in.sign_out().unwrap();
