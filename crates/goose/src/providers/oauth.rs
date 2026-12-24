@@ -2293,6 +2293,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn oidc_ollama_provider_refreshes_the_token_the_gateway_rejects() {
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let issuer = mock_issuer(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "fresh-token",
+            "refresh_token": "fresh-refresh-token",
+            "expires_in": 3600
+        })))
+        .await;
+        let gateway = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/show"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"capabilities": ["completion"]})),
+            )
+            .mount(&gateway)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(wiremock::matchers::header(
+                "authorization",
+                "Bearer fresh-token",
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(chat_completion_stream())
+                    .insert_header("content-type", "text/event-stream"),
+            )
+            .with_priority(1)
+            .mount(&gateway)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(401)
+                    .set_body_json(serde_json::json!({"error": {"message": "invalid token"}})),
+            )
+            .mount(&gateway)
+            .await;
+        let config = oidc_provider("ollama", &gateway.uri(), &issuer.uri());
+        let cache = save_token(&config, "cached-token");
+        let provider = crate::providers::ollama_def::from_custom_config(config, None).unwrap();
+
+        complete(&provider).await.unwrap();
+
+        let chat_requests: Vec<_> = gateway
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|request| request.url.path() == "/v1/chat/completions")
+            .collect();
+        let headers: Vec<String> = authorization_headers(&chat_requests)
+            .into_iter()
+            .map(|(authorization, _)| authorization)
+            .collect();
+        assert_eq!(headers, ["Bearer cached-token", "Bearer fresh-token"]);
+        assert_eq!(token_requests(&issuer).await, 1);
+        assert_eq!(cache.read_token().unwrap().access_token, "fresh-token");
+    }
+
+    #[tokio::test]
     async fn oidc_provider_without_sign_in_is_not_configured() {
         let _root = crate::config::paths::IsolatedPathRoot::new();
         let gateway = MockServer::start().await;

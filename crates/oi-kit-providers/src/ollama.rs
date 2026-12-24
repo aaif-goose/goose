@@ -513,6 +513,13 @@ impl Provider for OllamaProvider {
         .transient_only()
     }
 
+    async fn refresh_credentials(&self) -> Result<(), ProviderError> {
+        self.api_client
+            .refresh_credentials()
+            .await
+            .map_err(|error| ProviderError::Authentication(error.to_string()))
+    }
+
     async fn stream(
         &self,
         model_config: &ModelConfig,
