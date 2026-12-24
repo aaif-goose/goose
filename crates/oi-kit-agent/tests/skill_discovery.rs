@@ -100,3 +100,29 @@ fn skips_manifest_symlinks_into_hidden_subtrees() -> anyhow::Result<()> {
     assert_eq!(skills[0].path, linked.canonicalize()?.to_string_lossy());
     Ok(())
 }
+
+#[test]
+fn keeps_dashes_inside_frontmatter_values_and_body() -> anyhow::Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path().join("skills");
+    let dir = root.join("release-notes");
+    fs::create_dir_all(&dir)?;
+    fs::write(
+        dir.join("SKILL.md"),
+        "---\r\nname: release-notes\r\ndescription: 'Write release notes --- not marketing copy'\r\nmetadata:\r\n  owner: docs-team\r\n---\r\n\r\nSteps.\r\n---\r\nMore steps.\r\n",
+    )?;
+
+    let skills = discover_skills([skill_root(&root, false)]);
+
+    assert_eq!(skills.len(), 1);
+    assert_eq!(
+        skills[0].description,
+        "Write release notes --- not marketing copy"
+    );
+    assert_eq!(
+        skills[0].properties.get("owner"),
+        Some(&serde_json::Value::from("docs-team"))
+    );
+    assert_eq!(skills[0].content, "Steps.\r\n---\r\nMore steps.");
+    Ok(())
+}
