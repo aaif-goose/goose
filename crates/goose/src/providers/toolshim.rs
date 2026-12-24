@@ -1075,17 +1075,14 @@ impl OllamaInterpreter {
                     // Process each tool call in the array
                     if let Some(tool_calls_array) = content_json["tool_calls"].as_array() {
                         for item in tool_calls_array {
-                            if item.is_object()
-                                && item.get("name").is_some()
-                                && item.get("arguments").is_some()
-                            {
-                                let name = item["name"].as_str().unwrap_or_default().to_string();
-                                let arguments = item["arguments"].clone();
-
-                                // Add the tool call to our result vector
+                            if let (Some(name), Some(arguments)) = (
+                                item.get("name"),
+                                item.get("arguments").and_then(Value::as_object),
+                            ) {
+                                let name = name.as_str().unwrap_or_default().to_string();
                                 tool_calls.push(
                                     CallToolRequestParams::new(name)
-                                        .with_arguments(object(arguments)),
+                                        .with_arguments(arguments.clone()),
                                 );
                             }
                         }

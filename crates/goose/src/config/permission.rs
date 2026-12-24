@@ -1,4 +1,5 @@
 use crate::config::paths::Paths;
+use anyhow::{Context, Result};
 use fs2::FileExt;
 use rmcp::model::Tool;
 use serde::{Deserialize, Serialize};
@@ -8,7 +9,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
 use tempfile::NamedTempFile;
-use tracing;
 
 const PERMISSION_FILE: &str = "permission.yaml";
 
@@ -67,7 +67,7 @@ impl PermissionManager {
     pub fn new(config_dir: PathBuf) -> Self {
         let permission_path = config_dir.join(PERMISSION_FILE);
         let permission_map = if permission_path.exists() {
-            Self::load_permission_map(&permission_path)
+            Self::load_permission_map(&permission_path).unwrap_or_else(|error| panic!("{error:#}"))
         } else {
             // Consolidate directory creation for re-use in global singleton or ACP.
             fs::create_dir_all(&config_dir).expect("Failed to create config directory");
@@ -109,7 +109,7 @@ impl PermissionManager {
         self.config_path.as_path()
     }
 
-    pub fn apply_tool_annotations(&self, tools: &[Tool]) {
+    pub fn apply_tool_annotations(&self, tools: &[Tool]) -> Result<()> {
         let mut write_annotated = Vec::new();
         for tool in tools {
             let Some(anns) = &tool.annotations else {
@@ -123,11 +123,16 @@ impl PermissionManager {
             self.bulk_update_smart_approve_permissions(
                 &write_annotated,
                 PermissionLevel::AskBefore,
-            );
+            )?;
         }
+        Ok(())
     }
 
-    fn bulk_update_smart_approve_permissions(&self, tool_names: &[String], level: PermissionLevel) {
+    fn bulk_update_smart_approve_permissions(
+        &self,
+        tool_names: &[String],
+        level: PermissionLevel,
+    ) -> Result<()> {
         self.mutate_permission_map(|map| {
             let permission_config = map.entry(SMART_APPROVE_PERMISSION.to_string()).or_default();
 
@@ -148,7 +153,7 @@ impl PermissionManager {
                     }
                 }
             }
-        });
+        })
     }
 
     /// Helper function to retrieve the permission level for a specific permission category and tool.
@@ -159,13 +164,17 @@ impl PermissionManager {
     }
 
     /// Updates the user permission level for a specific tool.
-    pub fn update_user_permission(&self, principal_name: &str, level: PermissionLevel) {
+    pub fn update_user_permission(
+        &self,
+        principal_name: &str,
+        level: PermissionLevel,
+    ) -> Result<()> {
         let mut deferred = self.deferred_user_allows.lock().unwrap();
         deferred.remove(principal_name);
-        self.update_permission(USER_PERMISSION, principal_name, level, |_| true);
+        self.update_permission(USER_PERMISSION, principal_name, level, |_| true)
     }
 
-    pub(crate) fn defer_user_allow(&self, principal_name: &str) -> Arc<DeferredUserAllow> {
+    pub(crate) fn defer_user_allow(&self, principal_name: &str) -> Result<Arc<DeferredUserAllow>> {
         let mut deferred = self.deferred_user_allows.lock().unwrap();
         deferred.retain(|_, allow| allow.strong_count() > 0);
         let mut previous_level = None;
@@ -174,26 +183,30 @@ impl PermissionManager {
                 .get(USER_PERMISSION)
                 .and_then(|config| config.level(principal_name));
             false
-        });
+        })?;
         if let Some(allow) = deferred
             .get(principal_name)
             .and_then(Weak::upgrade)
             .filter(|allow| allow.previous_level == previous_level)
         {
-            return allow;
+            return Ok(allow);
         }
         let allow = Arc::new(DeferredUserAllow { previous_level });
         deferred.insert(principal_name.to_string(), Arc::downgrade(&allow));
-        allow
+        Ok(allow)
     }
 
-    pub(crate) fn commit_user_allow(&self, principal_name: &str, allow: Arc<DeferredUserAllow>) {
+    pub(crate) fn commit_user_allow(
+        &self,
+        principal_name: &str,
+        allow: Arc<DeferredUserAllow>,
+    ) -> Result<()> {
         let mut deferred = self.deferred_user_allows.lock().unwrap();
         if !deferred
             .get(principal_name)
             .is_some_and(|current| current.ptr_eq(&Arc::downgrade(&allow)))
         {
-            return;
+            return Ok(());
         }
         deferred.remove(principal_name);
         self.update_permission(
@@ -201,12 +214,16 @@ impl PermissionManager {
             principal_name,
             PermissionLevel::AlwaysAllow,
             |current| current == allow.previous_level,
-        );
+        )
     }
 
     /// Updates the smart approve permission level for a specific tool.
-    pub fn update_smart_approve_permission(&self, principal_name: &str, level: PermissionLevel) {
-        self.update_permission(SMART_APPROVE_PERMISSION, principal_name, level, |_| true);
+    pub fn update_smart_approve_permission(
+        &self,
+        principal_name: &str,
+        level: PermissionLevel,
+    ) -> Result<()> {
+        self.update_permission(SMART_APPROVE_PERMISSION, principal_name, level, |_| true)
     }
 
     /// Helper function to update a permission level for a specific tool in a given permission category.
@@ -216,7 +233,7 @@ impl PermissionManager {
         principal_name: &str,
         level: PermissionLevel,
         should_update: impl FnOnce(Option<PermissionLevel>) -> bool,
-    ) {
+    ) -> Result<()> {
         self.mutate_permission_map_if(|map| {
             let current = map
                 .get(name)
@@ -246,105 +263,97 @@ impl PermissionManager {
                     .push(principal_name.to_string()),
             }
             true
-        });
+        })
     }
 
-    fn mutate_permission_map<F>(&self, mutation: F)
+    fn mutate_permission_map<F>(&self, mutation: F) -> Result<()>
     where
         F: FnOnce(&mut HashMap<String, PermissionConfig>),
     {
         self.mutate_permission_map_if(|map| {
             mutation(map);
             true
-        });
+        })
     }
 
     fn mutate_permission_map_if(
         &self,
         mutation: impl FnOnce(&mut HashMap<String, PermissionConfig>) -> bool,
-    ) {
+    ) -> Result<()> {
         let mut in_memory_map = self.permission_map.write().unwrap();
-        let storage_path = Self::permission_storage_path(&self.config_path);
+        let storage_path = Self::permission_storage_path(&self.config_path)?;
         let lock_path = storage_path.with_extension("yaml.lock");
         let lock_file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(lock_path)
-            .expect("Failed to open permission.yaml lock file");
+            .open(&lock_path)
+            .with_context(|| format!("Failed to open {}", lock_path.display()))?;
         lock_file
             .lock_exclusive()
-            .expect("Failed to lock permission.yaml");
+            .with_context(|| format!("Failed to lock {}", lock_path.display()))?;
 
         let mut latest_map = if storage_path.exists() {
-            Self::load_permission_map(&storage_path)
+            Self::load_permission_map(&storage_path)?
         } else {
             HashMap::new()
         };
         if mutation(&mut latest_map) {
-            Self::write_permission_map(&storage_path, &latest_map);
+            Self::write_permission_map(&storage_path, &latest_map)
+                .with_context(|| format!("Failed to write {}", storage_path.display()))?;
         }
         *in_memory_map = latest_map;
+        Ok(())
     }
 
-    fn load_permission_map(config_path: &Path) -> HashMap<String, PermissionConfig> {
-        let file_contents =
-            fs::read_to_string(config_path).expect("Failed to read permission.yaml");
-        serde_yaml::from_str(&file_contents).unwrap_or_else(|error| {
-            tracing::error!(
-                "Failed to parse {}: {}. Refusing to start with corrupted permission config.",
+    fn load_permission_map(config_path: &Path) -> Result<HashMap<String, PermissionConfig>> {
+        let file_contents = fs::read_to_string(config_path)
+            .with_context(|| format!("Failed to read {}", config_path.display()))?;
+        serde_yaml::from_str(&file_contents).with_context(|| {
+            format!(
+                "Corrupted permission config at {}. Fix or remove the file to continue",
                 config_path.display(),
-                error,
-            );
-            panic!(
-                "Corrupted permission config at {}. Fix or remove the file to continue.",
-                config_path.display(),
-            );
+            )
         })
     }
 
-    fn permission_storage_path(config_path: &Path) -> PathBuf {
+    fn permission_storage_path(config_path: &Path) -> Result<PathBuf> {
         match fs::symlink_metadata(config_path) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
-                let target =
-                    fs::read_link(config_path).expect("Failed to resolve permission.yaml symlink");
-                if target.is_absolute() {
-                    target
-                } else {
-                    config_path
-                        .parent()
-                        .expect("permission.yaml must have a parent directory")
-                        .join(target)
-                }
+                let target = fs::read_link(config_path)
+                    .with_context(|| format!("Failed to resolve {}", config_path.display()))?;
+                Ok(config_path
+                    .parent()
+                    .expect("permission.yaml must have a parent directory")
+                    .join(target))
             }
-            Ok(_) => config_path.to_path_buf(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => config_path.to_path_buf(),
-            Err(error) => panic!("Failed to inspect permission.yaml: {error}"),
+            Ok(_) => Ok(config_path.to_path_buf()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(config_path.to_path_buf())
+            }
+            Err(error) => {
+                Err(error).with_context(|| format!("Failed to inspect {}", config_path.display()))
+            }
         }
     }
 
-    fn write_permission_map(storage_path: &Path, map: &HashMap<String, PermissionConfig>) {
-        let yaml_content =
-            serde_yaml::to_string(map).expect("Failed to serialize permission config");
+    fn write_permission_map(
+        storage_path: &Path,
+        map: &HashMap<String, PermissionConfig>,
+    ) -> Result<()> {
+        let yaml_content = serde_yaml::to_string(map)?;
         let config_dir = storage_path
             .parent()
             .expect("permission.yaml must have a parent directory");
-        let mut temporary_file =
-            NamedTempFile::new_in(config_dir).expect("Failed to write to permission.yaml");
-        temporary_file
-            .write_all(yaml_content.as_bytes())
-            .expect("Failed to write to permission.yaml");
-        temporary_file
-            .as_file()
-            .sync_all()
-            .expect("Failed to write to permission.yaml");
-        temporary_file
-            .persist(storage_path)
-            .expect("Failed to write to permission.yaml");
+        let mut temporary_file = NamedTempFile::new_in(config_dir)?;
+        temporary_file.write_all(yaml_content.as_bytes())?;
+        temporary_file.as_file().sync_all()?;
+        temporary_file.persist(storage_path)?;
+        Ok(())
     }
 
-    pub fn remove_extension(&self, extension_name: &str) {
+    pub fn remove_extension(&self, extension_name: &str) -> Result<()> {
         let mut deferred = self.deferred_user_allows.lock().unwrap();
         deferred.retain(|name, _| !Self::belongs_to_extension(name, extension_name));
         self.mutate_permission_map(|map| {
@@ -359,13 +368,13 @@ impl PermissionManager {
                     .never_allow
                     .retain(|p| !Self::belongs_to_extension(p, extension_name));
             }
-        });
+        })
     }
 
-    pub fn clear_permissions(&self) {
+    pub fn clear_permissions(&self) -> Result<()> {
         let mut deferred = self.deferred_user_allows.lock().unwrap();
         deferred.clear();
-        self.mutate_permission_map(HashMap::clear);
+        self.mutate_permission_map(HashMap::clear)
     }
 
     fn belongs_to_extension(principal_name: &str, extension_name: &str) -> bool {
@@ -386,16 +395,18 @@ mod tests {
     #[test]
     fn a_later_user_decision_supersedes_a_deferred_allow() {
         let (manager, _directory) = create_test_permission_manager();
-        let allow = manager.defer_user_allow("write");
-        manager.update_user_permission("write", PermissionLevel::NeverAllow);
-        manager.commit_user_allow("write", allow);
+        let allow = manager.defer_user_allow("write").unwrap();
+        manager
+            .update_user_permission("write", PermissionLevel::NeverAllow)
+            .unwrap();
+        manager.commit_user_allow("write", allow).unwrap();
         assert_eq!(
             manager.get_user_permission("write"),
             Some(PermissionLevel::NeverAllow)
         );
 
-        let allow = manager.defer_user_allow("write");
-        manager.commit_user_allow("write", allow);
+        let allow = manager.defer_user_allow("write").unwrap();
+        manager.commit_user_allow("write", allow).unwrap();
         assert_eq!(
             manager.get_user_permission("write"),
             Some(PermissionLevel::AlwaysAllow)
@@ -405,10 +416,12 @@ mod tests {
     #[test]
     fn a_deferred_allow_preserves_a_decision_saved_by_another_manager() {
         let (manager, directory) = create_test_permission_manager();
-        let allow = manager.defer_user_allow("write");
+        let allow = manager.defer_user_allow("write").unwrap();
         let other = PermissionManager::new(directory.path().to_path_buf());
-        other.update_user_permission("write", PermissionLevel::NeverAllow);
-        manager.commit_user_allow("write", allow);
+        other
+            .update_user_permission("write", PermissionLevel::NeverAllow)
+            .unwrap();
+        manager.commit_user_allow("write", allow).unwrap();
         assert_eq!(
             manager.get_user_permission("write"),
             Some(PermissionLevel::NeverAllow)
@@ -436,7 +449,9 @@ mod tests {
     #[test]
     fn test_update_user_permission() {
         let (manager, _temp_dir) = create_test_permission_manager();
-        manager.update_user_permission("tool1", PermissionLevel::AlwaysAllow);
+        manager
+            .update_user_permission("tool1", PermissionLevel::AlwaysAllow)
+            .unwrap();
 
         let permission = manager.get_user_permission("tool1");
         assert_eq!(permission, Some(PermissionLevel::AlwaysAllow));
@@ -445,7 +460,9 @@ mod tests {
     #[test]
     fn test_update_smart_approve_permission() {
         let (manager, _temp_dir) = create_test_permission_manager();
-        manager.update_smart_approve_permission("tool2", PermissionLevel::AskBefore);
+        manager
+            .update_smart_approve_permission("tool2", PermissionLevel::AskBefore)
+            .unwrap();
 
         let permission = manager.get_smart_approve_permission("tool2");
         assert_eq!(permission, Some(PermissionLevel::AskBefore));
@@ -463,9 +480,15 @@ mod tests {
     fn test_permission_levels() {
         let (manager, _temp_dir) = create_test_permission_manager();
 
-        manager.update_user_permission("tool4", PermissionLevel::AlwaysAllow);
-        manager.update_user_permission("tool5", PermissionLevel::AskBefore);
-        manager.update_user_permission("tool6", PermissionLevel::NeverAllow);
+        manager
+            .update_user_permission("tool4", PermissionLevel::AlwaysAllow)
+            .unwrap();
+        manager
+            .update_user_permission("tool5", PermissionLevel::AskBefore)
+            .unwrap();
+        manager
+            .update_user_permission("tool6", PermissionLevel::NeverAllow)
+            .unwrap();
 
         // Check the permission levels
         assert_eq!(
@@ -532,14 +555,18 @@ mod tests {
         let (manager, _temp_dir) = create_test_permission_manager();
 
         // Initially AlwaysAllow
-        manager.update_user_permission("tool7", PermissionLevel::AlwaysAllow);
+        manager
+            .update_user_permission("tool7", PermissionLevel::AlwaysAllow)
+            .unwrap();
         assert_eq!(
             manager.get_user_permission("tool7"),
             Some(PermissionLevel::AlwaysAllow)
         );
 
         // Now change to NeverAllow
-        manager.update_user_permission("tool7", PermissionLevel::NeverAllow);
+        manager
+            .update_user_permission("tool7", PermissionLevel::NeverAllow)
+            .unwrap();
         assert_eq!(
             manager.get_user_permission("tool7"),
             Some(PermissionLevel::NeverAllow)
@@ -556,13 +583,23 @@ mod tests {
     #[test]
     fn test_remove_extension() {
         let (manager, _temp_dir) = create_test_permission_manager();
-        manager.update_user_permission("git__status", PermissionLevel::AlwaysAllow);
-        manager.update_user_permission("git__tool__with__delimiter", PermissionLevel::AskBefore);
-        manager.update_user_permission("github__delete_repo", PermissionLevel::NeverAllow);
-        manager.update_user_permission("gitlab__deploy", PermissionLevel::AskBefore);
-        manager.update_user_permission("__cli__ent____tool", PermissionLevel::NeverAllow);
+        manager
+            .update_user_permission("git__status", PermissionLevel::AlwaysAllow)
+            .unwrap();
+        manager
+            .update_user_permission("git__tool__with__delimiter", PermissionLevel::AskBefore)
+            .unwrap();
+        manager
+            .update_user_permission("github__delete_repo", PermissionLevel::NeverAllow)
+            .unwrap();
+        manager
+            .update_user_permission("gitlab__deploy", PermissionLevel::AskBefore)
+            .unwrap();
+        manager
+            .update_user_permission("__cli__ent____tool", PermissionLevel::NeverAllow)
+            .unwrap();
 
-        manager.remove_extension("git");
+        manager.remove_extension("git").unwrap();
 
         assert_eq!(manager.get_user_permission("git__status"), None);
         assert_eq!(
@@ -578,16 +615,16 @@ mod tests {
             Some(PermissionLevel::AskBefore)
         );
 
-        manager.remove_extension("__cli__ent__");
+        manager.remove_extension("__cli__ent__").unwrap();
         assert_eq!(manager.get_user_permission("__cli__ent____tool"), None);
 
-        manager.remove_extension("");
+        manager.remove_extension("").unwrap();
         assert_eq!(
             manager.get_user_permission("github__delete_repo"),
             Some(PermissionLevel::NeverAllow)
         );
 
-        manager.clear_permissions();
+        manager.clear_permissions().unwrap();
         assert!(manager.get_permission_names().is_empty());
     }
 
@@ -624,21 +661,25 @@ mod tests {
         let (release_symlink_tx, release_symlink_rx) = mpsc::channel();
 
         let symlink_thread = thread::spawn(move || {
-            symlink_manager.mutate_permission_map(|map| {
-                map.entry(USER_PERMISSION.to_string())
-                    .or_default()
-                    .always_allow
-                    .push("symlink_tool".to_string());
-                symlink_locked_tx.send(()).unwrap();
-                release_symlink_rx.recv().unwrap();
-            });
+            symlink_manager
+                .mutate_permission_map(|map| {
+                    map.entry(USER_PERMISSION.to_string())
+                        .or_default()
+                        .always_allow
+                        .push("symlink_tool".to_string());
+                    symlink_locked_tx.send(()).unwrap();
+                    release_symlink_rx.recv().unwrap();
+                })
+                .unwrap();
         });
         symlink_locked_rx.recv().unwrap();
 
         let (target_started_tx, target_started_rx) = mpsc::channel();
         let target_thread = thread::spawn(move || {
             target_started_tx.send(()).unwrap();
-            target_manager.update_user_permission("target_tool", PermissionLevel::AskBefore);
+            target_manager
+                .update_user_permission("target_tool", PermissionLevel::AskBefore)
+                .unwrap();
         });
         target_started_rx.recv().unwrap();
 
@@ -691,7 +732,7 @@ mod tests {
     )]
     fn test_apply_tool_annotations(tools: Vec<Tool>, expect_cache: Option<PermissionLevel>) {
         let (manager, _temp_dir) = create_test_permission_manager();
-        manager.apply_tool_annotations(&tools);
+        manager.apply_tool_annotations(&tools).unwrap();
         assert_eq!(manager.get_smart_approve_permission("tool"), expect_cache);
     }
 }

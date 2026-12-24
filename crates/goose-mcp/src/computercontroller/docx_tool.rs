@@ -372,16 +372,7 @@ fn load_image_as_png(image_path: &str) -> Result<Vec<u8>, ErrorData> {
     let image_data = fs::read(image_path)
         .map_err(|e| docx_error(format!("Failed to read image file: {}", e)))?;
 
-    let extension = std::path::Path::new(image_path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .ok_or_else(|| docx_error("Invalid image file extension"))?
-        .to_lowercase();
-
-    if extension == "png" {
-        return Ok(image_data);
-    }
-
+    // docx-rs panics on image data it cannot decode, so PNG files are decoded here as well.
     let img = image::load_from_memory(&image_data)
         .map_err(|e| docx_error(format!("Failed to load image: {}", e)))?;
     let mut png_data = Vec::new();

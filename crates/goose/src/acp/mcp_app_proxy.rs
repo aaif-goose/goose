@@ -287,8 +287,7 @@ async fn store_guest_html(
 
     {
         let mut store = state.guest_store.write().await;
-        let cutoff = Instant::now() - Duration::from_secs(GUEST_HTML_TTL_SECS);
-        store.retain(|_, entry| entry.created > cutoff);
+        store.retain(|_, entry| entry.created.elapsed() < Duration::from_secs(GUEST_HTML_TTL_SECS));
 
         if store.len() >= GUEST_HTML_MAX_ENTRIES {
             if let Some(oldest_key) = store
@@ -323,8 +322,7 @@ async fn serve_guest_html(
 ) -> Response {
     let entry = {
         let mut store = state.guest_store.write().await;
-        let cutoff = Instant::now() - Duration::from_secs(GUEST_HTML_TTL_SECS);
-        store.retain(|_, entry| entry.created > cutoff);
+        store.retain(|_, entry| entry.created.elapsed() < Duration::from_secs(GUEST_HTML_TTL_SECS));
         store.get(&params.nonce).cloned()
     };
 

@@ -17,7 +17,7 @@ use crate::session::extension_data::{EnabledExtensionsState, ExtensionData, Exte
 use crate::session::session_naming::{
     generate_session_name, MSG_COUNT_FOR_SESSION_NAME_GENERATION,
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{DateTime, TimeZone, Utc};
 use indexmap::IndexMap;
 use oi_kit_agent::tool_approval::APPROVAL_OPERATION;
@@ -1076,14 +1076,15 @@ async fn insert_usage_ledger_row(
 }
 
 impl SessionStorage {
-    fn create_pool(path: &Path, pool_options: SqlitePoolOptions) -> Pool<Sqlite> {
+    fn create_pool(path: &Path, pool_options: SqlitePoolOptions) -> Result<Pool<Sqlite>> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("Failed to create session database directory");
+            fs::create_dir_all(parent)
+                .with_context(|| format!("Failed to create {}", parent.display()))?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
                 fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
-                    .expect("Failed to secure session database directory");
+                    .with_context(|| format!("Failed to secure {}", parent.display()))?;
             }
         }
 
@@ -1094,7 +1095,7 @@ impl SessionStorage {
             .busy_timeout(std::time::Duration::from_secs(30))
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
 
-        pool_options.connect_lazy_with(options)
+        Ok(pool_options.connect_lazy_with(options))
     }
 
     pub fn new(data_dir: PathBuf) -> Self {
@@ -1112,7 +1113,7 @@ impl SessionStorage {
                 let db_path = self.session_dir.join(DB_NAME);
                 // Bootstrap connections must never enter the application pool with
                 // schema metadata cached before migrations finished.
-                let bootstrap = Self::create_pool(&db_path, SqlitePoolOptions::new().max_connections(1));
+                let bootstrap = Self::create_pool(&db_path, SqlitePoolOptions::new().max_connections(1))?;
                 let schema_exists = sqlx::query_scalar::<_, bool>(
                     r#"SELECT EXISTS (SELECT name FROM sqlite_master WHERE type='table' AND name='schema_version')"#,
                 )
@@ -1128,7 +1129,7 @@ impl SessionStorage {
                     }
                 }
                 bootstrap.close().await;
-                Ok::<_, anyhow::Error>(Self::create_pool(&db_path, SqlitePoolOptions::new()))
+                Self::create_pool(&db_path, SqlitePoolOptions::new())
             })
             .await
     }
@@ -5785,7 +5786,8 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         let db_path = temp_dir.path().join(SESSIONS_FOLDER).join(DB_NAME);
         let bootstrap =
-            SessionStorage::create_pool(&db_path, SqlitePoolOptions::new().max_connections(1));
+            SessionStorage::create_pool(&db_path, SqlitePoolOptions::new().max_connections(1))
+                .unwrap();
         SessionStorage::create_schema(&bootstrap).await.unwrap();
 
         for column in [
@@ -5868,7 +5870,8 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         let db_path = temp_dir.path().join(SESSIONS_FOLDER).join(DB_NAME);
         let bootstrap =
-            SessionStorage::create_pool(&db_path, SqlitePoolOptions::new().max_connections(1));
+            SessionStorage::create_pool(&db_path, SqlitePoolOptions::new().max_connections(1))
+                .unwrap();
         sqlx::query("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)")
             .execute(&bootstrap)
             .await

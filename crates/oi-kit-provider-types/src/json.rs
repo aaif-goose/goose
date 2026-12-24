@@ -1,3 +1,5 @@
+use rmcp::model::{CallToolRequestParams, ErrorCode, ErrorData};
+
 /// Safely parse a JSON string that may contain doubly-encoded or malformed JSON.
 /// This function first attempts to parse the input string as-is. If that fails,
 /// it applies control character escaping and truncated JSON repair and tries again.
@@ -261,6 +263,22 @@ fn unwrap_double_encoded_object(value: serde_json::Value) -> serde_json::Value {
     }
 
     value
+}
+
+pub fn tool_call(
+    name: String,
+    arguments: serde_json::Value,
+) -> Result<CallToolRequestParams, ErrorData> {
+    match arguments {
+        serde_json::Value::Object(arguments) => {
+            Ok(CallToolRequestParams::new(name).with_arguments(arguments))
+        }
+        other => Err(ErrorData::new(
+            ErrorCode::INVALID_PARAMS,
+            format!("Tool arguments for {name} must be a JSON object, got: {other}"),
+            None,
+        )),
+    }
 }
 
 /// Parse tool-call arguments, returning `None` when the input looks truncated

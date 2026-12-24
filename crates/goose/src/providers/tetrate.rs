@@ -65,12 +65,13 @@ impl TetrateProvider {
     }
 
     fn error_from_tetrate_error_payload(payload: Value, url: &str) -> ProviderError {
-        let code = payload
+        let status = payload
             .get("error")
             .and_then(|e| e.get("code"))
             .and_then(|c| c.as_u64())
-            .unwrap_or(500) as u16;
-        let status = reqwest::StatusCode::from_u16(code)
+            .and_then(|code| u16::try_from(code).ok())
+            .and_then(|code| reqwest::StatusCode::from_u16(code).ok())
+            .filter(|status| status.is_client_error() || status.is_server_error())
             .unwrap_or(reqwest::StatusCode::INTERNAL_SERVER_ERROR);
         Self::enrich_credits_error(map_http_error_to_provider_error(status, Some(payload), url))
     }

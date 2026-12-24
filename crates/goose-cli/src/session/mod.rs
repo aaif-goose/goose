@@ -316,13 +316,13 @@ impl CliSession {
         stats: bool,
         refresh_completions: bool,
         extension_loading: Option<AbortOnDropHandle<Result<Vec<ExtensionFailure>>>>,
-    ) -> Self {
+    ) -> Result<Self> {
         let messages = services
             .session_manager
             .get_session(&session_id, true)
-            .await
-            .map(|session| session.conversation.unwrap_or_default())
-            .unwrap();
+            .await?
+            .conversation
+            .unwrap_or_default();
         let completion_cache = Arc::new(std::sync::RwLock::new(CompletionCache::new()));
         let extension_loading = extension_loading.map(|handle| {
             let services = services.clone();
@@ -340,7 +340,7 @@ impl CliSession {
             }))
         });
 
-        CliSession {
+        Ok(CliSession {
             services,
             messages,
             session_id,
@@ -353,7 +353,7 @@ impl CliSession {
             stats,
             extension_loading,
             loading_announced: false,
-        }
+        })
     }
 
     pub fn session_id(&self) -> &String {
@@ -3453,6 +3453,7 @@ mod tests {
             extension_loading,
         )
         .await
+        .unwrap()
     }
 
     #[tokio::test]

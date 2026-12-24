@@ -52,15 +52,18 @@ use crate::{
 use anyhow::Result;
 use std::sync::LazyLock;
 
+static TLS_CONFIG: LazyLock<Result<Option<super::api_client::TlsConfig>>> = LazyLock::new(|| {
+    crate::config::tls::provider_tls_config_from_config(crate::config::Config::global())
+});
+
 static REGISTRY: LazyLock<RwLock<ProviderRegistry>> = LazyLock::new(init_registry);
 
 fn init_registry() -> RwLock<ProviderRegistry> {
     oi_kit_providers::api_client::set_user_agent(reqwest::header::HeaderValue::from_static(
         concat!("goose/", env!("CARGO_PKG_VERSION")),
     ));
-    let tls_config =
-        crate::config::tls::provider_tls_config_from_config(crate::config::Config::global())
-            .expect("failed to load provider TLS config");
+    // get_from_registry reports an invalid TLS config, so listing providers keeps working.
+    let tls_config = TLS_CONFIG.as_ref().ok().cloned().flatten();
     let mut registry = ProviderRegistry::new(tls_config).with_providers(|registry| {
         use super::inventory::registrations;
 
@@ -307,6 +310,9 @@ pub async fn refresh_custom_providers() -> Result<()> {
 }
 
 pub async fn get_from_registry(name: &str) -> Result<ProviderEntry> {
+    if let Err(error) = TLS_CONFIG.as_ref() {
+        anyhow::bail!("{error:#}");
+    }
     let guard = get_registry().await.read().unwrap();
     guard
         .entries

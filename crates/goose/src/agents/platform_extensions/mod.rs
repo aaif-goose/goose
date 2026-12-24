@@ -78,7 +78,13 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
                 default_enabled: true,
                 unprefixed_tools: false,
                 hidden: false,
-                client_factory: |ctx| Some(Box::new(apps::AppsManagerClient::new(ctx).unwrap())),
+                client_factory: |ctx| match apps::AppsManagerClient::new(ctx) {
+                    Ok(client) => Some(Box::new(client)),
+                    Err(error) => {
+                        tracing::error!("Apps extension unavailable: {error}");
+                        None
+                    }
+                },
             },
         );
 

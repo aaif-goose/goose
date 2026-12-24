@@ -150,7 +150,7 @@ impl StateMachineServices {
             .await?;
         if session.goose_mode == crate::config::GooseMode::SmartApprove {
             self.tool_inspection_manager
-                .apply_tool_annotations(&input.tools);
+                .apply_tool_annotations(&input.tools)?;
         }
         let tools =
             crate::agents::reply_parts::prepare_inference_tools(input.tools, code_execution_active);
