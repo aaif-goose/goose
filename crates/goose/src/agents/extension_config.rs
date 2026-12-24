@@ -154,10 +154,14 @@ impl ExtensionConfig {
     pub async fn resolve(self, resolver: &impl ExtensionConfigResolver) -> ExtensionResult<Self> {
         match self {
             Self::External(config) => {
-                let mut resolved = Self::External(config.resolve(resolver).await?);
-                // File-backed run-only headers are literal credentials, not templates.
-                crate::agents::run_headers::apply_run_headers(&mut resolved);
-                Ok(resolved)
+                let original = config.clone();
+                let mut resolved = config.resolve(resolver).await?;
+                // File-backed run-only headers stay bound to the original (name, uri).
+                crate::agents::run_headers::reapply_run_headers_after_resolve(
+                    &original,
+                    &mut resolved,
+                );
+                Ok(Self::External(resolved))
             }
             other => Ok(other),
         }

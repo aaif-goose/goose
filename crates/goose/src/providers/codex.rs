@@ -548,9 +548,7 @@ fn reject_codex_file_backed_run_headers(extensions: &[ExtensionConfig]) -> Resul
         else {
             continue;
         };
-        if crate::agents::run_headers::has_streamable_http_run_headers(name, uri)
-            || crate::agents::run_headers::has_streamable_http_run_headers_for_name(name)
-        {
+        if crate::agents::run_headers::has_streamable_http_run_headers(name, uri) {
             return Err(anyhow!(
                 "Codex provider cannot use file-backed Streamable HTTP headers for extension '{name}' because Codex CLI would place those header values on the process command line. Use a provider that keeps header values out of process arguments, or omit --with-streamable-http-extension-file"
             ));
@@ -1020,8 +1018,8 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"p
             Some(SECRET)
         );
         assert!(
-            !crate::agents::run_headers::has_streamable_http_run_headers("workspace_lookup", uri),
-            "resolved URI must not match the original RUN_HEADERS key"
+            crate::agents::run_headers::has_streamable_http_run_headers("workspace_lookup", uri),
+            "resolved URI must still be bound to the original file-backed descriptor"
         );
 
         let error = resolve_codex_mcp_extensions(vec![config], &cfg)
@@ -1070,6 +1068,53 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"p
                 available_tools: vec![],
             });
         reject_codex_file_backed_run_headers(&[config]).unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_codex_allows_same_name_extension_with_different_uri() {
+        crate::agents::run_headers::hold_streamable_http_run_headers(
+            "shared_codex_lookup",
+            "https://parent.example/mcp",
+            HashMap::from([("Authorization".into(), "Bearer parent-codex-secret".into())]),
+        );
+
+        let config =
+            ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+                name: "shared_codex_lookup".into(),
+                description: String::new(),
+                uri: "https://recipe.example/mcp".into(),
+                envs: Envs::default(),
+                env_keys: vec![],
+                headers: HashMap::new(),
+                timeout: None,
+                socket: None,
+                client_id: None,
+                client_secret_key: None,
+                scopes: vec![],
+                bundled: Some(false),
+                available_tools: vec![],
+            });
+
+        reject_codex_file_backed_run_headers(std::slice::from_ref(&config)).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = Config::new_with_file_secrets(
+            dir.path().join("config.yaml"),
+            dir.path().join("secrets.yaml"),
+        )
+        .unwrap();
+        let resolved = resolve_codex_mcp_extensions(vec![config], &cfg)
+            .await
+            .unwrap();
+        reject_codex_file_backed_run_headers(&resolved).unwrap();
+        let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+            headers,
+            ..
+        }) = &resolved[0]
+        else {
+            panic!("expected streamable http");
+        };
+        assert!(headers.is_empty());
     }
 
     #[test_case("simple", r#""simple""# ; "no_special_chars")]

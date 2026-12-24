@@ -132,7 +132,9 @@ impl ExtensionSpec for ExtensionConfig {
     }
 
     fn finalize_resolved_transport(&self, mut resolved: TransportConfig) -> TransportConfig {
-        crate::agents::run_headers::apply_run_headers_to_transport(&mut resolved);
+        if let Some(original) = self.external() {
+            crate::agents::run_headers::reapply_run_headers_after_resolve(original, &mut resolved);
+        }
         resolved
     }
 }
