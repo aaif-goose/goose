@@ -2282,6 +2282,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn oidc_provider_with_a_missing_required_setting_is_not_configured() {
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let mut config = oidc_provider(
+            "openai",
+            "https://gateway.example/v1",
+            "https://idp.example",
+        );
+        config.env_vars = Some(vec![oi_kit_providers::declarative::EnvVarConfig {
+            name: "OIDC_TEST_GATEWAY_TENANT".to_string(),
+            required: true,
+            secret: false,
+            primary: None,
+            description: None,
+            default: None,
+        }]);
+        let mut registry = crate::providers::provider_registry::ProviderRegistry::new(None);
+        crate::config::declarative_providers::register_declarative_provider(
+            &mut registry,
+            config.clone(),
+            crate::providers::base::ProviderType::Custom,
+        );
+        save_token(&config, "cached-token");
+
+        assert!(!registry.entries[&config.name].inventory_configured());
+    }
+
+    #[tokio::test]
     async fn oidc_provider_entry_signs_in_and_out_through_goose() {
         let _root = crate::config::paths::IsolatedPathRoot::new();
         let config = oidc_provider(

@@ -385,8 +385,24 @@ impl ProviderRegistry {
             )
         });
         let inventory_configured = match oidc_sign_in.clone() {
-            Some(oidc) => Some(Arc::new(move || oidc.is_signed_in())
-                as super::inventory::InventoryConfiguredResolver),
+            Some(oidc) => {
+                // The tokens are kept in their own files, not in the config.
+                let other_keys: Vec<ConfigKey> = custom_metadata
+                    .config_keys
+                    .iter()
+                    .filter(|key| !key.oauth_flow)
+                    .cloned()
+                    .collect();
+                let signed_in_and_set_up: super::inventory::InventoryConfiguredResolver =
+                    Arc::new(move || {
+                        oidc.is_signed_in()
+                            && super::inventory::default_inventory_configured(
+                                &other_keys,
+                                crate::config::Config::global(),
+                            )
+                    });
+                Some(signed_in_and_set_up)
+            }
             None => inventory_configured,
         };
         let cleanup = oidc_sign_in.clone().map(|oidc| {
