@@ -37,8 +37,9 @@ static FORCED_REFRESHES: AtomicU64 = AtomicU64::new(0);
 
 /// Signing out doesn't wait for the OIDC token lock, which a refresh holds while the issuer answers.
 /// Both take this lock, and the refresh saves only if the token it refreshed is still there,
-/// so a sign-out during a refresh is not undone.
-static OIDC_TOKEN_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// so a sign-out during a refresh is not undone. It counts the sign-outs of each token directory.
+static OIDC_TOKEN_FILES: Lazy<std::sync::Mutex<HashMap<PathBuf, u64>>> =
+    Lazy::new(|| std::sync::Mutex::new(HashMap::new()));
 
 // `expires_at` is computed from when the token response arrived, which is later than when the
 // server issued the token, so refresh early rather than send a token the server already rejects.
@@ -784,9 +785,29 @@ impl OidcSignIn {
 
     /// Runs the browser sign-in and saves the tokens.
     pub(crate) async fn sign_in(&self) -> Result<()> {
+        let sign_outs = self.sign_outs();
         let token = self.flow().await?.execute().await?;
+        self.save_sign_in(&token, sign_outs).await
+    }
+
+    fn sign_outs(&self) -> u64 {
+        lock(&OIDC_TOKEN_FILES)
+            .get(&self.cache_dir)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// The browser sign-in can take minutes, and removing the provider or changing its sign-in
+    /// settings in the meantime signs it out, so then the tokens are not saved.
+    async fn save_sign_in(&self, token: &TokenData, sign_outs: u64) -> Result<()> {
         let _tokens = self.lock_tokens().await?;
-        self.token_cache().save_token(&token)
+        let files = lock(&OIDC_TOKEN_FILES);
+        if files.get(&self.cache_dir).copied().unwrap_or(0) != sign_outs {
+            anyhow::bail!(
+                "The provider was removed or its sign-in settings changed during sign-in"
+            );
+        }
+        self.token_cache().save_token(token)
     }
 
     /// Each desktop window runs its own backend, and issuers that rotate refresh tokens revoke one
@@ -855,9 +876,7 @@ impl OidcSignIn {
         };
         match refreshed {
             Ok(new_token) => {
-                let _files = OIDC_TOKEN_FILES
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let _files = lock(&OIDC_TOKEN_FILES);
                 if token_cache.read_token().is_none() {
                     return Err(ProviderError::NotConfigured);
                 }
@@ -880,9 +899,8 @@ impl OidcSignIn {
     }
 
     pub(crate) fn sign_out(&self) -> Result<()> {
-        let _files = OIDC_TOKEN_FILES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut files = lock(&OIDC_TOKEN_FILES);
+        *files.entry(self.cache_dir.clone()).or_default() += 1;
         match fs::remove_dir_all(&self.cache_dir) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -1918,6 +1936,32 @@ mod tests {
             "without a refresh token the rejected token signs out"
         );
         assert_eq!(header, "Bearer new-sign-in-token");
+    }
+
+    #[tokio::test]
+    async fn oidc_sign_in_that_returns_after_a_sign_out_saves_nothing() {
+        let directory = tempfile::tempdir().unwrap();
+        let sign_in = OidcSignIn::with_cache_dir(
+            directory.path().join("oauth"),
+            &oidc_config("https://idp.example"),
+        );
+        let token = TokenData {
+            access_token: "signed-in-token".to_string(),
+            refresh_token: Some("refresh-token".to_string()),
+            expires_at: Some(Utc::now() + chrono::TimeDelta::hours(1)),
+        };
+
+        let before_sign_out = sign_in.sign_outs();
+        sign_in.save_sign_in(&token, before_sign_out).await.unwrap();
+        assert!(sign_in.is_signed_in());
+
+        let before_sign_out = sign_in.sign_outs();
+        sign_in.sign_out().unwrap();
+        let saved = sign_in.save_sign_in(&token, before_sign_out).await;
+
+        assert!(saved.is_err());
+        assert!(!sign_in.is_signed_in());
+        assert!(!directory.path().join("oauth").exists());
     }
 
     #[tokio::test]
