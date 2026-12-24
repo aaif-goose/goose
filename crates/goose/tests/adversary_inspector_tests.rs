@@ -1,10 +1,18 @@
+use async_trait::async_trait;
+use goose::agents::provider_manager::ProviderManager;
 use goose::config::GooseMode;
 use goose::conversation::message::{Message, MessageContent, ToolRequest};
+use goose::providers::base::{stream_from_single_message, MessageStream, Provider};
 use goose::security::adversary_inspector::AdversaryInspector;
-use goose::tool_inspection::ToolInspector;
-use rmcp::model::CallToolRequestParams;
+use goose::session::session_manager::SessionType;
+use goose::session::SessionManager;
+use goose::tool_inspection::{InspectionAction, InspectionResult, ToolInspector};
+use oi_kit_providers::conversation::token_usage::{ProviderUsage, Usage};
+use oi_kit_providers::errors::ProviderError;
+use oi_kit_providers::model::ModelConfig;
+use rmcp::model::{CallToolRequestParams, Tool};
 use rmcp::object;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 fn make_request(
     id: &str,
@@ -183,4 +191,146 @@ async fn test_adversary_custom_tool_filter() {
         .await
         .unwrap();
     assert!(results.is_empty());
+}
+
+const REVIEWER: &str = "mock-reviewer";
+
+struct RecordingReviewer {
+    models: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl Provider for RecordingReviewer {
+    fn get_name(&self) -> &str {
+        REVIEWER
+    }
+
+    async fn stream(
+        &self,
+        model_config: &ModelConfig,
+        _system: &str,
+        _messages: &[Message],
+        _tools: &[Tool],
+    ) -> Result<MessageStream, ProviderError> {
+        self.models
+            .lock()
+            .unwrap()
+            .push(model_config.model_name.clone());
+        Ok(stream_from_single_message(
+            Message::assistant().with_text("ALLOW\nnormal build"),
+            ProviderUsage::new(model_config.model_name.clone(), Usage::default()),
+        ))
+    }
+}
+
+async fn review_shell_call(adversary_md: &str) -> (InspectionResult, Vec<String>) {
+    let tmp = tempfile::tempdir().unwrap();
+    write_adversary_md(tmp.path(), adversary_md);
+
+    let session_manager = Arc::new(SessionManager::new(tmp.path().to_path_buf()));
+    let session = session_manager
+        .create_session(
+            tmp.path().to_path_buf(),
+            "adversary".to_string(),
+            SessionType::User,
+            GooseMode::Auto,
+        )
+        .await
+        .unwrap();
+    session_manager
+        .update(&session.id)
+        .provider_name(REVIEWER)
+        .model_config(ModelConfig::new("session-model"))
+        .apply()
+        .await
+        .unwrap();
+
+    let models = Arc::new(Mutex::new(Vec::new()));
+    let providers = Arc::new(ProviderManager::default());
+    providers
+        .set_provider(
+            &session.id,
+            Arc::new(RecordingReviewer {
+                models: models.clone(),
+            }),
+        )
+        .await;
+
+    let inspector =
+        AdversaryInspector::with_config_dir(providers, session_manager, tmp.path().to_path_buf());
+    let messages = vec![Message::user().with_text("build the project")];
+    let mut results = inspector
+        .inspect(
+            &session.id,
+            &[make_request(
+                "r1",
+                "shell",
+                object!({"command": "cargo build"}),
+            )],
+            &messages,
+            GooseMode::Auto,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(results.len(), 1);
+    let models = models.lock().unwrap().clone();
+    (results.remove(0), models)
+}
+
+#[tokio::test]
+async fn test_adversary_reviews_with_session_model_by_default() {
+    let (result, models) = review_shell_call("tools: shell\n---\nBLOCK bad stuff").await;
+
+    assert_eq!(result.action, InspectionAction::Allow);
+    assert_eq!(models, vec!["session-model"]);
+}
+
+#[tokio::test]
+async fn test_adversary_reviews_with_model_from_adversary_md() {
+    let (result, models) = review_shell_call("model: review-model\n---\nBLOCK bad stuff").await;
+
+    assert_eq!(result.action, InspectionAction::Allow);
+    assert_eq!(models, vec!["review-model"]);
+}
+
+#[tokio::test]
+async fn test_adversary_denies_when_provider_cannot_be_created() {
+    let (result, models) =
+        review_shell_call("provider: no-such-provider\n---\nBLOCK bad stuff").await;
+
+    assert_eq!(result.action, InspectionAction::Deny);
+    assert!(
+        result
+            .reason
+            .contains("`provider: no-such-provider` in adversary.md"),
+        "{}",
+        result.reason
+    );
+    assert!(
+        result.reason.contains("Unknown provider"),
+        "{}",
+        result.reason
+    );
+    assert!(models.is_empty());
+}
+
+#[tokio::test]
+async fn test_adversary_denies_when_provider_is_session_bound() {
+    let (result, models) = review_shell_call("provider: codex-acp\n---\nBLOCK bad stuff").await;
+
+    assert_eq!(result.action, InspectionAction::Deny);
+    assert!(
+        result
+            .reason
+            .contains("`provider: codex-acp` in adversary.md"),
+        "{}",
+        result.reason
+    );
+    assert!(
+        result.reason.contains("own agent session"),
+        "{}",
+        result.reason
+    );
+    assert!(models.is_empty());
 }
