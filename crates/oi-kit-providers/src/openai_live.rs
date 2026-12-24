@@ -7,7 +7,8 @@ use crate::{
     api_client::{ApiClient, TlsConfig},
     http_status::handle_response,
     live::{
-        LiveProtocol, LiveSession, LiveSessionEvent, LiveTransport, LIVE_EVENT_CHANNEL_CAPACITY,
+        LiveEvents, LivePcmFormat, LiveProtocol, LiveSession, LiveSessionEvent, LiveTransport,
+        SESSION_START_TIMEOUT,
     },
 };
 use anyhow::{bail, Context, Result};
@@ -16,15 +17,15 @@ use rmcp::model::Role;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::Arc};
-use tokio::{
-    sync::{broadcast, broadcast::error::RecvError},
-    time::{timeout, Duration},
-};
+use tokio::{sync::broadcast::error::RecvError, time::timeout};
 use uuid::Uuid;
 
 pub const DEFAULT_OPENAI_LIVE_HTTP_URL: &str = "https://api.openai.com/v1/live/sessions";
 pub const DEFAULT_OPENAI_LIVE_WEBSOCKET_URL: &str = "wss://api.openai.com/v1/live/sessions";
-const SESSION_START_TIMEOUT: Duration = Duration::from_secs(10);
+pub const OPENAI_LIVE_PCM: LivePcmFormat = LivePcmFormat {
+    sample_rate_hz: 24_000,
+    channels: 1,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpenAiLiveSessionConfig {
@@ -292,8 +293,7 @@ impl OpenAiLiveClient {
         let (session, events) = LiveSession::connect(Arc::new(OpenAiLiveProtocol), transport);
         StartingOpenAiLiveSession {
             session,
-            events,
-            pending_events: Default::default(),
+            events: LiveEvents::new(events),
             connection_kind,
         }
     }
@@ -329,7 +329,8 @@ impl OpenAiLiveClient {
         if websocket_audio || config.voice.is_some() {
             let mut audio = json!({});
             if websocket_audio {
-                audio["format"] = json!({ "type": "audio/pcm", "rate": 24_000 });
+                audio["format"] =
+                    json!({ "type": "audio/pcm", "rate": OPENAI_LIVE_PCM.sample_rate_hz });
             }
             if let Some(voice) = &config.voice {
                 audio["output"] = json!({ "voice": voice });
@@ -382,11 +383,7 @@ impl OpenAiLiveExistingSessionConnector {
     }
 }
 
-pub struct OpenAiLiveWebSocketRequest {
-    pub endpoint: String,
-    pub headers: Vec<(String, String)>,
-    pub initial_messages: Vec<Value>,
-}
+pub use crate::live::LiveWebSocketRequest as OpenAiLiveWebSocketRequest;
 
 pub struct OpenAiLiveWebSocketConnector {
     client: OpenAiLiveClient,
@@ -515,8 +512,7 @@ enum OpenAiLiveConnectionKind {
 
 struct StartingOpenAiLiveSession {
     session: OpenAiLiveSession,
-    events: broadcast::Receiver<OpenAiLiveSessionEvent>,
-    pending_events: std::collections::VecDeque<OpenAiLiveSessionEvent>,
+    events: LiveEvents<OpenAiLiveEvent>,
     connection_kind: OpenAiLiveConnectionKind,
 }
 
@@ -525,58 +521,31 @@ impl StartingOpenAiLiveSession {
         mut self,
         expected_session_id: Option<OpenAiLiveSessionId>,
     ) -> Result<ConnectedOpenAiLiveSession> {
-        timeout(SESSION_START_TIMEOUT, async {
-            loop {
-                match self.events.recv().await {
-                    Ok(LiveSessionEvent::Message(OpenAiLiveEvent {
-                        kind: OpenAiLiveEventKind::SessionStarted { session_id, .. },
-                        ..
-                    })) => {
-                        if expected_session_id
-                            .as_ref()
-                            .is_some_and(|expected| expected != &session_id)
-                        {
-                            bail!("OpenAI Live startup identity does not match creation identity");
-                        }
-                        return Ok(self.connected(session_id));
-                    }
-                    Ok(LiveSessionEvent::Message(event))
-                        if matches!(event.kind, OpenAiLiveEventKind::Error { .. }) =>
+        let id = self
+            .events
+            .ready("OpenAI Live", |event| match &event.kind {
+                OpenAiLiveEventKind::SessionStarted { session_id, .. } => {
+                    if expected_session_id
+                        .as_ref()
+                        .is_some_and(|expected| expected != session_id)
                     {
-                        if let OpenAiLiveEventKind::Error { message, .. } = event.kind {
-                            bail!("OpenAI Live startup failed: {message}");
-                        }
+                        bail!("OpenAI Live startup identity does not match creation identity");
                     }
-                    Ok(LiveSessionEvent::Ended { error, .. }) => {
-                        if let Some(error) = error {
-                            return Err(anyhow::anyhow!(error.to_string()));
-                        }
-                        bail!("OpenAI Live session ended before startup");
-                    }
-                    Ok(event @ LiveSessionEvent::Message(_)) => {
-                        if self.pending_events.len() >= LIVE_EVENT_CHANNEL_CAPACITY {
-                            bail!("too many events received before OpenAI Live session startup");
-                        }
-                        self.pending_events.push_back(event);
-                    }
-                    Err(RecvError::Lagged(count)) => {
-                        bail!("OpenAI Live authoritative event receiver lagged by {count} events")
-                    }
-                    Err(RecvError::Closed) => {
-                        bail!("OpenAI Live authoritative event stream closed")
-                    }
+                    Ok(Some(session_id.clone()))
                 }
-            }
-        })
-        .await
-        .map_err(|_| anyhow::anyhow!("OpenAI Live session startup timed out"))?
+                OpenAiLiveEventKind::Error { message, .. } => {
+                    bail!("OpenAI Live startup failed: {message}")
+                }
+                _ => Ok(None),
+            })
+            .await?;
+        Ok(self.connected(id))
     }
 
     fn connected(self, session_id: OpenAiLiveSessionId) -> ConnectedOpenAiLiveSession {
         ConnectedOpenAiLiveSession {
             session: self.session,
             events: self.events,
-            pending_events: self.pending_events,
             connection_kind: self.connection_kind,
             session_id,
         }
@@ -585,17 +554,13 @@ impl StartingOpenAiLiveSession {
 
 pub struct ConnectedOpenAiLiveSession {
     session: OpenAiLiveSession,
-    events: broadcast::Receiver<OpenAiLiveSessionEvent>,
-    pending_events: std::collections::VecDeque<OpenAiLiveSessionEvent>,
+    events: LiveEvents<OpenAiLiveEvent>,
     connection_kind: OpenAiLiveConnectionKind,
     session_id: OpenAiLiveSessionId,
 }
 
 impl ConnectedOpenAiLiveSession {
     pub async fn recv(&mut self) -> std::result::Result<OpenAiLiveSessionEvent, RecvError> {
-        if let Some(event) = self.pending_events.pop_front() {
-            return Ok(event);
-        }
         self.events.recv().await
     }
 
