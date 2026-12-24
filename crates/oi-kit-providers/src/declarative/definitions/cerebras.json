@@ -1,14 +1,12 @@
 {
   "name": "cerebras",
   "engine": "openai",
-  "openai_compat": {
-    "thinking_preservation_format": "reasoning"
-  },
   "display_name": "Cerebras",
   "description": "Fast inference on Cerebras wafer-scale engines",
   "api_key_env": "CEREBRAS_API_KEY",
   "base_url": "https://api.cerebras.ai/v1/chat/completions",
   "supports_streaming": true,
+  "preserves_thinking": false,
   "setup": {
     "category": "model",
     "setup_method": "single_api_key",
