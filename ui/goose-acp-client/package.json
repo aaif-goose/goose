@@ -27,11 +27,11 @@
     "dist"
   ],
   "scripts": {
-    "build": "npm run generate && npm run build:ts",
-    "build:ts": "tsc",
-    "generate": "tsx generate-schema.ts",
+    "build": "node scripts/build.cjs generate tsc",
+    "build:ts": "node scripts/build.cjs tsc",
+    "generate": "node scripts/build.cjs generate",
     "lint": "tsc --noEmit",
-    "format": "prettier --write src/ generate-schema.ts",
+    "format": "prettier --write src/ \"!src/generated/**\" generate-schema.ts",
     "prepack": "npm run build"
   },
   "dependencies": {
