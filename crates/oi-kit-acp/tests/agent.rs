@@ -717,6 +717,9 @@ async fn a_second_request_for_a_tool_call_does_not_take_the_answer_to_the_first(
         within(events.next()).await,
         Some(TurnEvent::Permission { id, .. }) if id == "call"
     ));
+    // The second request is on its way. One that arrives after the first was answered
+    // is a request of its own and is shown.
+    settle(&agent).await;
 
     assert!(
         agent
