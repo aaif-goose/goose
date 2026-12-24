@@ -66,14 +66,14 @@ export function BasisTableDialog({ table, sourceName, onMake, onClose }: BasisTa
             <thead className="bg-background-secondary">
               <tr>
                 <th className={cn(cellClass, 'whitespace-nowrap')}>{words.claim}</th>
-                <th className={cellClass}>{words.amendment}</th>
-                <th className={cellClass}>{words.basis}</th>
+                <th className={cn(cellClass, 'w-[41%]')}>{words.amendment}</th>
+                <th className={cn(cellClass, 'w-[41%]')}>{words.basis}</th>
               </tr>
             </thead>
             <tbody>
               {table.rows.map((row, index) => (
                 <tr key={index}>
-                  <td className={cellClass}>{row.claim ?? '–'}</td>
+                  <td className={cn(cellClass, 'whitespace-nowrap')}>{row.claim ?? '–'}</td>
                   <td className={cellClass}>
                     <Amendment row={row} words={words} />
                   </td>
