@@ -1,88 +1,56 @@
 use anyhow::Result;
-use futures::future::BoxFuture;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::acp::{extension_configs_to_mcp_servers, AcpProvider, AcpProviderConfig};
+use crate::acp::{extension_configs_to_mcp_servers, AgentConfig};
 use crate::config::search_path::SearchPaths;
-use crate::config::{Config, GooseMode};
-use crate::providers::base::{
-    current_working_dir, ProviderDef, ProviderDescriptor, ProviderMetadata,
-};
+use crate::config::{ExtensionConfig, GooseMode};
+use crate::providers::base::ProviderMetadata;
 use crate::providers::catalog::ProviderSetupMetadata;
 
 pub(crate) const AMP_ACP_PROVIDER_NAME: &str = "amp-acp";
 const AMP_ACP_DOC_URL: &str = "https://ampcode.com";
 pub(crate) const AMP_ACP_BINARY: &str = "amp-acp";
 
-pub struct AmpAcpProvider;
-
-impl oi_kit_providers::base::ProviderDescriptor for AmpAcpProvider {
-    fn metadata() -> ProviderMetadata {
-        ProviderMetadata::new(
-            AMP_ACP_PROVIDER_NAME,
-            "Amp",
-            "Use goose with your Amp subscription via the amp-acp adapter.",
-            AMP_ACP_DOC_URL,
-            vec![],
-        )
-        .with_setup_steps(vec![
-            "Install the Amp CLI: `curl -fsSL https://ampcode.com/install.sh | bash`",
-            "Install the ACP adapter: `npm install -g amp-acp`",
-            "Ensure your Amp CLI is authenticated (run `amp` to verify)",
-        ])
-        .with_setup(
-            ProviderSetupMetadata::cli_agent(AMP_ACP_BINARY, &["amp-acp", "amp"])
-                .with_docs_url("https://ampcode.com")
-                .with_capabilities(true, true, true),
-        )
-    }
+pub(crate) fn metadata() -> ProviderMetadata {
+    ProviderMetadata::new(
+        AMP_ACP_PROVIDER_NAME,
+        "Amp",
+        "Use goose with your Amp subscription via the amp-acp adapter.",
+        AMP_ACP_DOC_URL,
+        vec![],
+    )
+    .with_setup_steps(vec![
+        "Install the Amp CLI: `curl -fsSL https://ampcode.com/install.sh | bash`",
+        "Install the ACP adapter: `npm install -g amp-acp`",
+        "Ensure your Amp CLI is authenticated (run `amp` to verify)",
+    ])
+    .with_setup(
+        ProviderSetupMetadata::cli_agent(AMP_ACP_BINARY, &["amp-acp", "amp"])
+            .with_docs_url("https://ampcode.com")
+            .with_capabilities(true, true, true),
+    )
 }
 
-impl ProviderDef for AmpAcpProvider {
-    type Provider = AcpProvider;
-    const SESSION_BOUND: bool = true;
-    const RUNS_OWN_TOOL_LOOP: bool = true;
-
-    fn from_env(
-        extensions: Vec<crate::config::ExtensionConfig>,
-        tls_config: Option<crate::providers::api_client::TlsConfig>,
-    ) -> BoxFuture<'static, Result<AcpProvider>> {
-        Self::from_env_with_working_dir(extensions, current_working_dir(), tls_config)
-    }
-
-    fn from_env_with_working_dir(
-        extensions: Vec<crate::config::ExtensionConfig>,
-        working_dir: PathBuf,
-        _tls_config: Option<crate::providers::api_client::TlsConfig>,
-    ) -> BoxFuture<'static, Result<AcpProvider>> {
-        Box::pin(async move {
-            let config = Config::global();
-            let resolved_command = SearchPaths::builder().with_npm().resolve(AMP_ACP_BINARY)?;
-            let goose_mode = config.resolve_goose_mode()?;
-
-            let mode_mapping = HashMap::from([
-                // "bypass" skips confirmations, closest to autonomous mode.
-                (GooseMode::Auto, vec!["bypass".to_string()]),
-                // "default" prompts before risky actions.
-                (GooseMode::Approve, vec!["default".to_string()]),
-                (GooseMode::SmartApprove, vec!["default".to_string()]),
-            ]);
-
-            let provider_config = AcpProviderConfig {
-                command: resolved_command,
-                args: vec![],
-                env_remove: vec![],
-                work_dir: working_dir,
-                mcp_servers: extension_configs_to_mcp_servers(&extensions),
-                session_mode_id: mode_mapping[&goose_mode].first().cloned(),
-                session_config_options: vec![],
-                model_config_option_id: None,
-                mode_mapping,
-            };
-
-            let metadata = Self::metadata();
-            AcpProvider::connect(metadata.name, goose_mode, provider_config).await
-        })
-    }
+pub(crate) fn agent_config(
+    extensions: &[ExtensionConfig],
+    working_dir: PathBuf,
+    _use_default_model: bool,
+) -> Result<AgentConfig> {
+    Ok(AgentConfig {
+        command: SearchPaths::builder().with_npm().resolve(AMP_ACP_BINARY)?,
+        args: vec![],
+        env_remove: vec![],
+        work_dir: working_dir,
+        mcp_servers: extension_configs_to_mcp_servers(extensions),
+        session_config_options: vec![],
+        model_config_option_id: None,
+        mode_mapping: HashMap::from([
+            // "bypass" skips confirmations, closest to autonomous mode.
+            (GooseMode::Auto, vec!["bypass".to_string()]),
+            // "default" prompts before risky actions.
+            (GooseMode::Approve, vec!["default".to_string()]),
+            (GooseMode::SmartApprove, vec!["default".to_string()]),
+        ]),
+    })
 }
