@@ -16,13 +16,22 @@ const cellClass = 'border border-border-secondary px-2.5 py-2 text-left align-to
 function Amendment({ row, words }: { row: BasisTableRow; words: BasisWords }) {
   const { before, added, after, deleted } = row;
   const struck = <del className="text-text-secondary">{deleted.join(' … ')}</del>;
-  if (!added) return <>{words.deleted} {struck}</>;
+  if (!added)
+    return (
+      <>
+        {words.deleted} {struck}
+      </>
+    );
   return (
     <>
       {before}
       <ins className="underline underline-offset-2">{added}</ins>
       {after}
-      {deleted.length > 0 && <span className="mt-1 block">{words.replaces} {struck}</span>}
+      {deleted.length > 0 && (
+        <span className="mt-1 block">
+          {words.replaces} {struck}
+        </span>
+      )}
     </>
   );
 }
@@ -74,6 +83,8 @@ export function BasisTableDialog({ table, sourceName, onMake, onClose }: BasisTa
                         {words.quote(row.basis.quote)}
                         <span className="mt-0.5 block text-text-secondary">{row.basis.place}</span>
                       </>
+                    ) : row.isClaimDeleted ? (
+                      words.claimDeleted
                     ) : (
                       <strong className="font-medium">{words.basisToAdd}</strong>
                     )}

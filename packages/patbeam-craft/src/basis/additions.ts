@@ -1,4 +1,5 @@
 import type { RedlineBlock, RedlineModel } from '../ooxml/review.js';
+import { CLAIM_LIST, CLAIM_NUMBER_RE, readRenumbering, type BasisRenumbering } from './renumbering.js';
 import { tokenize, toSuperscript, type BasisLanguage, type Token } from './tokens.js';
 
 /** The words on each side of an addition that are compared with it. */
@@ -48,27 +49,41 @@ export interface BasisUncompared {
 export interface Amendments {
   items: (BasisAddition | BasisDeletion)[];
   uncompared: BasisUncompared[];
+  /** Present when claims have a new number. These changes are in no row. */
+  renumbering?: BasisRenumbering;
   /** The accepted text of each claim. */
   claims: Map<number, string>;
 }
 
 type ParagraphBlock = Extract<RedlineBlock, { kind: 'paragraph' }>;
 
-interface Inserted {
+export interface Inserted {
   start: number;
   end: number;
-  changeId: string;
+  changeIds: string[];
   author: string;
 }
 
-interface Deleted {
+export interface Deleted {
   at: number;
+  /** `[start, end)` in the text before the changes. */
+  original: { start: number; end: number };
   text: string;
   changeIds: string[];
   authors: string[];
 }
 
-const CLAIM_LIST = '(?:\\d+(?:\\s*(?:,|-|–|to|or|and|bis|und|oder|à|et|ou)\\s*\\d+)*)';
+export interface ParagraphText {
+  /** With each change accepted. */
+  text: string;
+  /** With each change rejected. */
+  original: string;
+  /** Where the same text is in both. */
+  unchanged: { original: number; accepted: number; length: number }[];
+  inserted: Inserted[];
+  deleted: Deleted[];
+}
+
 /**
  * Claim language that a description does not use. It ends a phrase, as a comma does. Without this
  * rule, "wherein the pad is made of silicone" never has the same words as "The pad is made of silicone".
@@ -89,7 +104,6 @@ const CLAIM_CONNECTOR_RE = new RegExp(
   ].join('|')})(?![\\p{L}\\p{M}\\d])`,
   'giu',
 );
-const CLAIM_NUMBER_RE = /^\s*(?:(?:claim|anspruch|revendication)\s+)?(\d{1,3})\s*[.):](?=\s|$)/i;
 const LIST_CLAIM_NUMBER_RE = /^(?:(?:claim|anspruch|revendication)\s+)?(\d{1,3})\s*[.):]?$/i;
 const CLAIMS_HEADING_RE = /^\s*(?:(?:amended|new|geänderte|neue|nouvelles)\s+)?(?:(?:patent)?ansprüche|claims?|revendications?(?:\s+modifiées)?)\s*:?\s*$/i;
 const CONJUNCTIONS = new Set(['and', 'or', 'und', 'oder', 'sowie', 'et', 'ou']);
@@ -102,8 +116,10 @@ function paragraphsOf(blocks: readonly RedlineBlock[]): ParagraphBlock[] {
   );
 }
 
-function readParagraph(block: ParagraphBlock): { text: string; inserted: Inserted[]; deleted: Deleted[] } {
+function readParagraph(block: ParagraphBlock): ParagraphText {
   let text = '';
+  let original = '';
+  const unchanged: ParagraphText['unchanged'] = [];
   const inserted: Inserted[] = [];
   const deleted: Deleted[] = [];
   for (const run of block.runs) {
@@ -112,17 +128,24 @@ function readParagraph(block: ParagraphBlock): { text: string; inserted: Inserte
     const author = run.author ?? '';
     if (run.state === 'del') {
       const last = deleted.at(-1);
+      const start = original.length;
+      original += run.text;
       if (last?.at === text.length) {
         last.text += run.text;
+        last.original.end = original.length;
         if (!last.changeIds.includes(changeId)) last.changeIds.push(changeId);
         if (!last.authors.includes(author)) last.authors.push(author);
-      } else deleted.push({ at: text.length, text: run.text, changeIds: [changeId], authors: [author] });
+      } else deleted.push({ at: text.length, original: { start, end: original.length }, text: run.text, changeIds: [changeId], authors: [author] });
       continue;
     }
-    if (run.state === 'ins') inserted.push({ start: text.length, end: text.length + runText.length, changeId, author });
+    if (run.state === 'ins') inserted.push({ start: text.length, end: text.length + runText.length, changeIds: [changeId], author });
+    else {
+      unchanged.push({ original: original.length, accepted: text.length, length: runText.length });
+      original += runText;
+    }
     text += runText;
   }
-  return { text, inserted, deleted: deleted.filter((deletion) => deletion.text.trim()) };
+  return { text, original, unchanged, inserted, deleted: deleted.filter((deletion) => deletion.text.trim()) };
 }
 
 /** For each token: 0 in a phrase, `COMMA` at a comma, `HARD` where a phrase always ends. */
@@ -178,19 +201,31 @@ function withClosingBracket(tokens: readonly Token[], from: number, to: number):
 export function readAmendments(model: RedlineModel, language: BasisLanguage): Amendments {
   const paragraphs = paragraphsOf(model.blocks).map((block) => ({ block, ...readParagraph(block) }));
   const heading = paragraphs.findIndex(({ text }) => CLAIMS_HEADING_RE.test(text));
+  const { changes: numberChanges, renumbering } = readRenumbering(paragraphs, paragraphs.slice(Math.max(0, heading)));
+  const claimNumberOf = ({ block, text }: { block: ParagraphBlock; text: string }) => {
+    const label = block.list?.level === 0 ? LIST_CLAIM_NUMBER_RE.exec(block.list.label ?? '') : null;
+    return label ?? CLAIM_NUMBER_RE.exec(text);
+  };
+  /** When text without a number follows, the claim is not deleted in full: its rest is now in the claim before it. */
+  const endsWithClaim = (index: number) => {
+    const next = paragraphs.slice(index + 1).find(({ text }) => text.trim());
+    return !next || claimNumberOf(next) !== null;
+  };
   const items: Amendments['items'] = [];
   const uncompared: BasisUncompared[] = [];
   const claims = new Map<number, string>();
   let claim: number | undefined;
   let deletedClaim: number | undefined;
 
-  paragraphs.forEach(({ block, text, inserted, deleted }, paragraphIndex) => {
+  paragraphs.forEach((paragraph, paragraphIndex) => {
+    const { block, text, original } = paragraph;
+    const inserted = paragraph.inserted.filter((change) => !numberChanges.has(change));
+    const deleted = paragraph.deleted.filter((change) => !numberChanges.has(change));
     const isDeleted = !text.trim() && deleted.length > 0;
     if (text.trim()) deletedClaim = undefined;
     if (paragraphIndex >= heading) {
-      const label = block.list?.level === 0 ? LIST_CLAIM_NUMBER_RE.exec(block.list.label ?? '') : null;
-      const number = label ?? CLAIM_NUMBER_RE.exec(isDeleted ? deleted.map((deletion) => deletion.text).join('') : text);
-      if (number && isDeleted) deletedClaim = Number(number[1]);
+      const number = claimNumberOf({ block, text: isDeleted ? original : text });
+      if (number && isDeleted) deletedClaim = endsWithClaim(paragraphIndex) ? Number(number[1]) : undefined;
       else if (number) claim = Number(number[1]);
     }
     if (claim !== undefined) claims.set(claim, `${claims.get(claim) ?? ''}${text}\n`);
@@ -244,7 +279,7 @@ export function readAmendments(model: RedlineModel, language: BasisLanguage): Am
         item: {
           kind: 'addition',
           ...at,
-          changeIds: [...new Set([...ranges.map((range) => range.changeId), ...replaced.flatMap((deletion) => deletion.changeIds)])],
+          changeIds: [...new Set([...ranges.flatMap((range) => range.changeIds), ...replaced.flatMap((deletion) => deletion.changeIds)])],
           authors: [...new Set(ranges.map((range) => range.author))],
           text: text.slice(addition[0].start, addition[addition.length - 1].end),
           range: { start: addition[0].start, end: addition[addition.length - 1].end },
@@ -268,8 +303,8 @@ export function readAmendments(model: RedlineModel, language: BasisLanguage): Am
     items.push(...found.sort((a, b) => a.order - b.order).map(({ item }) => item));
     for (const range of inserted) {
       const rangeText = text.slice(range.start, range.end).trim();
-      if (rangeText && !covered.has(range)) uncompared.push({ ...at, changeIds: [range.changeId], text: rangeText });
+      if (rangeText && !covered.has(range)) uncompared.push({ ...at, changeIds: range.changeIds, text: rangeText });
     }
   });
-  return { items, uncompared, claims };
+  return { items, uncompared, ...(renumbering ? { renumbering } : {}), claims };
 }

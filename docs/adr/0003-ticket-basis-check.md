@@ -55,7 +55,8 @@ The check compares words. It never says that an amendment is allowed. That decis
 - **A value is compared as a whole.** "5 mm" is not in "1.5 mm", and "of 20" is not in "of 20 to 40".
 - **"Different context" gives the longest part of the phrase that the application has,** so that the attorney sees how near it is.
 - **If the addition itself is not there as a whole, the row gives its longest parts** (three words or more), then the words that are in no part. The check on real files showed that single words alone hide the original claim that is nearly the same.
-- **A claim that is deleted in full keeps its own number,** with "(deleted)". The amended claims can use the same number again.
+- **A claim that is deleted in full keeps its own number,** with "(deleted)". The amended claims can use the same number again. If text without a number follows, the claim is not deleted in full: its rest is now in the claim before it, and the row says so.
+- **A new claim number has no row** (added on 2026-12-24). A table for EP 3 723 161 had 18 rows with no basis, and 7 of them were only numbers. One line gives all new numbers: "Claims renumbered: 3 to 2, 4 to 3". A changed reference has no row only when each claim that it names is the same claim as before. "Claim 9" to "claim 4" stays a row when claim 9 is not the new claim 4, because the claim then depends on another claim. PatBeam also keeps the row of a reference when it cannot know the old numbers: one new number is already accepted, or Word makes the numbers itself.
 - **The codes of the cover page, such as "(43)", are not reference signs.** Each code starts a new field, and no phrase goes from one field to the next.
 - **An addition with no words** (a reference sign, a comma, "wherein") is listed as "not compared".
 - **A line number** is given only when the page prints line numbers and the count between them is correct.
@@ -84,10 +85,11 @@ A new `.docx` with three columns: claim, amendment, basis in the application as 
 
 - **The table shows first in a window.** "Make Word file" then writes `<claims> - Basis table.docx` beside the claims, adds it to the job and opens it.
 - **Only "Same words" and "Chosen by you" give a basis.** A part of a phrase is not a basis, so its row says "Basis to be added".
+- **A claim that is deleted in full needs no basis.** Its row says "Claim deleted" and does not count as open. Decision of the founder, 2026-12-24.
 - **A word that the PDF divides at a line end is one word in the table.** The claim shows the spelling: "faisceau", but "semi-conducteur". In a chosen passage, another place in the application must show it, or the word stays as printed. Line numbers of the margin are left out.
 - **The table is in the language of the application** (English, German or French): title, headings, places and quotation marks. The notes below it are for the attorney and stay in English.
 - **The hint "Also in this sentence" is not in the table.** It is for the attorney, not for the examiner.
-- **What is open is below the table:** rows with no basis, pages with no text, quotes from OCR, and additions with no words. The attorney deletes these lines before the filing.
+- **What is open is below the table:** rows with no basis, pages with no text, quotes from OCR, additions with no words (each text one time), and new claim numbers. The attorney deletes these lines before the filing.
 - **A chosen passage is extended to full words.** A selection can start inside a word.
 - **`check_basis` uses only the file that the attorney marked,** and the passages that the attorney chose. It never picks a file. It has no OCR, so it reports pages with no text.
 - **"Ask the agent"** puts the row and its result in the message. The attorney reads it and sends it.

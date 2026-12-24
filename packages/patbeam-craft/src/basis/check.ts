@@ -4,6 +4,7 @@ import type { RedlineModel } from '../ooxml/review.js';
 import { readAmendments, type BasisAddition, type BasisUncompared } from './additions.js';
 import { longestFound } from './find.js';
 import { indexSource, type BasisPlace, type BasisSourceText, type Match, type SourceIndex } from './source.js';
+import type { BasisRenumbering } from './renumbering.js';
 import { basisWords, type BasisWords } from './words.js';
 import { detectBasisLanguage, tokenize, type BasisLanguage, type Token } from './tokens.js';
 
@@ -96,6 +97,8 @@ export type BasisCheckResult =
       items: BasisItem[];
       /** Additions with no words to compare. They are listed, so that no addition is lost. */
       uncompared: BasisUncompared[];
+      /** Claims with a new number. Changes that only follow the new numbers have no row. */
+      renumbering?: BasisRenumbering;
       /** Pages of the source with no text. When there is one, "not found" means "in the text that was read". */
       unreadSheets: number[];
       /** The first page with claims from after the filing. The check did not use them. */
@@ -175,7 +178,7 @@ export function checkBasis(model: RedlineModel, source: BasisSource, choices: re
   const language = sourceLanguage === 'unknown' ? claimsLanguage : sourceLanguage;
 
   const index = indexSource(source.text, language);
-  const { items, uncompared, claims } = readAmendments(model, language);
+  const { items, uncompared, claims, renumbering } = readAmendments(model, language);
   const textOfClaim = claimWithParents(claims);
 
   const unnamedParts = (item: BasisAddition, match: Match) => {
@@ -251,6 +254,7 @@ export function checkBasis(model: RedlineModel, source: BasisSource, choices: re
       return { ...row, result: 'deletion' };
     }),
     uncompared,
+    ...(renumbering ? { renumbering } : {}),
     unreadSheets: index.unreadSheets,
     ...(index.laterClaimsSheet === undefined ? {} : { laterClaimsSheet: index.laterClaimsSheet }),
     hasOcrText: index.hasOcr,
