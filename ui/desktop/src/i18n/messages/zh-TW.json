@@ -2174,6 +2174,21 @@
   "modelAndProviderContext.unknownProviderTitle": {
     "defaultMessage": "供應商名稱查詢"
   },
+  "modelCatalogSettings.choose": {
+    "defaultMessage": "選擇 JSON 檔案"
+  },
+  "modelCatalogSettings.clear": {
+    "defaultMessage": "清除"
+  },
+  "modelCatalogSettings.description": {
+    "defaultMessage": "使用 models.dev 的 JSON 檔案作為模型中繼資料來源。變更將於重新啟動後生效。"
+  },
+  "modelCatalogSettings.saveFailed": {
+    "defaultMessage": "無法更新模型目錄設定"
+  },
+  "modelCatalogSettings.title": {
+    "defaultMessage": "本機模型目錄"
+  },
   "modelSettingsButtons.configureProviders": {
     "defaultMessage": "設定供應商"
   },

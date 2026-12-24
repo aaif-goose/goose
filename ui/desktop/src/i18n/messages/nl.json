@@ -2264,6 +2264,21 @@
   "modelAndProviderContext.unknownProviderTitle": {
     "defaultMessage": "Provider opzoeken"
   },
+  "modelCatalogSettings.choose": {
+    "defaultMessage": "JSON-bestand kiezen"
+  },
+  "modelCatalogSettings.clear": {
+    "defaultMessage": "Verwijderen"
+  },
+  "modelCatalogSettings.description": {
+    "defaultMessage": "Gebruik een JSON-bestand van models.dev voor modelmetadata. Wijzigingen worden van kracht na het opnieuw starten."
+  },
+  "modelCatalogSettings.saveFailed": {
+    "defaultMessage": "De instelling voor de modelcatalogus kon niet worden bijgewerkt"
+  },
+  "modelCatalogSettings.title": {
+    "defaultMessage": "Lokale modelcatalogus"
+  },
   "modelSettingsButtons.configureProviders": {
     "defaultMessage": "Providers instellen"
   },

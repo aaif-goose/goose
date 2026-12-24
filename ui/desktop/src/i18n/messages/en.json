@@ -2264,6 +2264,21 @@
   "modelAndProviderContext.unknownProviderTitle": {
     "defaultMessage": "Provider name lookup"
   },
+  "modelCatalogSettings.choose": {
+    "defaultMessage": "Choose JSON File"
+  },
+  "modelCatalogSettings.clear": {
+    "defaultMessage": "Clear"
+  },
+  "modelCatalogSettings.description": {
+    "defaultMessage": "Use a models.dev JSON file for model metadata. Changes take effect after restart."
+  },
+  "modelCatalogSettings.saveFailed": {
+    "defaultMessage": "Could not update the model catalog setting"
+  },
+  "modelCatalogSettings.title": {
+    "defaultMessage": "Local Model Catalog"
+  },
   "modelSettingsButtons.configureProviders": {
     "defaultMessage": "Configure providers"
   },

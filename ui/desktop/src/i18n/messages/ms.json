@@ -2174,6 +2174,21 @@
   "modelAndProviderContext.unknownProviderTitle": {
     "defaultMessage": "Carian nama penyedia"
   },
+  "modelCatalogSettings.choose": {
+    "defaultMessage": "Pilih Fail JSON"
+  },
+  "modelCatalogSettings.clear": {
+    "defaultMessage": "Buang"
+  },
+  "modelCatalogSettings.description": {
+    "defaultMessage": "Gunakan fail JSON daripada models.dev untuk metadata model. Perubahan berkuat kuasa selepas aplikasi dimulakan semula."
+  },
+  "modelCatalogSettings.saveFailed": {
+    "defaultMessage": "Tetapan katalog model tidak dapat dikemas kini"
+  },
+  "modelCatalogSettings.title": {
+    "defaultMessage": "Katalog Model Setempat"
+  },
   "modelSettingsButtons.configureProviders": {
     "defaultMessage": "Konfigurasikan penyedia"
   },
