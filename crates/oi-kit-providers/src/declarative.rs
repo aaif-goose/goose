@@ -21,6 +21,7 @@ pub(crate) mod declarative_providers {
         cerebras,
         cortecs,
         deepseek,
+        dothoosh,
         empiriolabs,
         eurouter,
         fireworks,
@@ -752,6 +753,28 @@ mod tests {
         }
 
         assert!(!seen_ids.is_empty(), "no bundled providers were found");
+    }
+
+    #[test]
+    fn dothoosh_reads_models_live_with_a_seeded_default_and_declares_no_limits_or_prices() {
+        let config = fixed_provider_configs()
+            .expect("bundled providers should load")
+            .into_iter()
+            .find(|config| config.name == "dothoosh")
+            .expect("dothoosh should be bundled");
+
+        assert_eq!(config.engine, ProviderEngine::OpenAI);
+        assert_eq!(config.api_key_env, "DOTHOOSH_API_KEY");
+        assert_eq!(config.base_url, "https://gateway.dothoosh.com/v1");
+        assert_eq!(config.dynamic_models, Some(true));
+        // One seeded model gives onboarding a non-empty default; the rest of the list,
+        // and every limit and price, still come from the live listing and the canonical registry.
+        assert_eq!(config.models.len(), 1);
+        let default = &config.models[0];
+        assert_eq!(default.name, "deepseek-flash");
+        assert_eq!(default.context_limit, None);
+        assert_eq!(default.input_token_cost, None);
+        assert_eq!(default.output_token_cost, None);
     }
 
     #[test]
