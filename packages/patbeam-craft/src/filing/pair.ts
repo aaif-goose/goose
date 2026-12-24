@@ -346,13 +346,27 @@ function wordSet(text: string): Set<string> {
 }
 
 const MIN_WORD_OVERLAP = 0.3;
+/** Above this many pairs of paragraphs, each paragraph is paired with the next one that is similar. */
+const MAX_OVERLAP_CELLS = 4_000_000;
 
-function wordJaccard(sa: ReadonlySet<string>, sb: ReadonlySet<string>): number {
-  if (sa.size === 0 && sb.size === 0) return 1;
-  if (sa.size === 0 || sb.size === 0) return 0;
-  let intersection = 0;
-  for (const w of sa) if (sb.has(w)) intersection++;
-  return intersection / (sa.size + sb.size - intersection);
+/** The shared words of one text with each of `others`, as a part of all their words (0 to 1). */
+function wordOverlaps(others: readonly ReadonlySet<string>[]): (words: ReadonlySet<string>) => Float64Array {
+  const holders = new Map<string, number[]>();
+  others.forEach((words, index) => {
+    for (const word of words) {
+      const list = holders.get(word);
+      if (list) list.push(index);
+      else holders.set(word, [index]);
+    }
+  });
+  return (words) => {
+    const shared = new Float64Array(others.length);
+    for (const word of words) for (const index of holders.get(word) ?? []) shared[index]++;
+    return shared.map((count, index) => {
+      const all = words.size + others[index].size - count;
+      return all === 0 ? 1 : count / all;
+    });
+  };
 }
 
 export function alignParagraphs(
@@ -414,21 +428,36 @@ export function alignParagraphs(
     const alignSubGap = (bs: number, be: number, cs: number, ce: number) => {
       const rows = be - bs;
       const columns = ce - cs;
-      const width = columns + 1;
-      const overlap = new Float64Array(rows * columns);
-      const best = new Float64Array((rows + 1) * width);
-      for (let i = rows - 1; i >= 0; i--) {
-        for (let j = columns - 1; j >= 0; j--) {
+      const overlapsOf = wordOverlaps(cWords.slice(cs, ce));
+      const overlapsAt = (i: number) =>
+        overlapsOf(bWords[bs + i]).map((shared, j) => {
           const bp = baseline[bs + i];
           const cp = clean[cs + j];
           const isCandidate =
             bp.paraIdSource === 'positional' && cp.paraIdSource === 'positional' && bInTable[bs + i] === cInTable[cs + j];
-          const shared = isCandidate ? wordJaccard(bWords[bs + i], cWords[cs + j]) : 0;
+          return isCandidate && shared >= MIN_WORD_OVERLAP ? shared : 0;
+        });
+      if (rows * columns > MAX_OVERLAP_CELLS) {
+        let next = 0;
+        for (let i = 0; i < rows; i++) {
+          if (next < columns && overlapsAt(i)[next] > 0) ops.push({ kind: 'match', baselineIndex: bs + i, cleanIndex: cs + next++ });
+          else ops.push({ kind: 'delete', baselineIndex: bs + i });
+        }
+        while (next < columns) ops.push({ kind: 'add', cleanIndex: cs + next++ });
+        return;
+      }
+      const width = columns + 1;
+      const overlap = new Float64Array(rows * columns);
+      const best = new Float64Array((rows + 1) * width);
+      for (let i = rows - 1; i >= 0; i--) {
+        const overlaps = overlapsAt(i);
+        for (let j = columns - 1; j >= 0; j--) {
+          const shared = overlaps[j];
           overlap[i * columns + j] = shared;
           best[i * width + j] = Math.max(
             best[(i + 1) * width + j],
             best[i * width + j + 1],
-            shared >= MIN_WORD_OVERLAP ? shared + best[(i + 1) * width + j + 1] : 0,
+            shared > 0 ? shared + best[(i + 1) * width + j + 1] : 0,
           );
         }
       }
@@ -436,7 +465,7 @@ export function alignParagraphs(
       let j = 0;
       while (i < rows || j < columns) {
         const shared = i < rows && j < columns ? overlap[i * columns + j] : 0;
-        if (shared >= MIN_WORD_OVERLAP && best[i * width + j] === shared + best[(i + 1) * width + j + 1]) {
+        if (shared > 0 && best[i * width + j] === shared + best[(i + 1) * width + j + 1]) {
           ops.push({ kind: 'match', baselineIndex: bs + i++, cleanIndex: cs + j++ });
         } else if (i < rows && (j === columns || best[i * width + j] === best[(i + 1) * width + j])) {
           ops.push({ kind: 'delete', baselineIndex: bs + i++ });

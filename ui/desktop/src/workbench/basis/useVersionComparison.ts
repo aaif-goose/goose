@@ -5,7 +5,8 @@ import type { BasisContextValue } from './basisContext';
 
 interface VersionChoice {
   /** Undefined while they load. The newest is first. */
-  versions: readonly HistoryVersion[] | undefined;
+  versions: readonly HistoryVersion[] | 'unavailable' | undefined;
+  reload: () => void;
   choose: (versionId: string) => void;
 }
 
@@ -34,23 +35,25 @@ export function useVersionComparison(
 ): VersionComparison | null {
   const history = basis?.history;
   const loadBytes = basis?.files.loadBytes;
-  const [versions, setVersions] = useState<readonly HistoryVersion[]>();
+  const [versions, setVersions] = useState<VersionChoice['versions']>();
+  const [reloads, setReloads] = useState(0);
   const [chosenId, choose] = useState('');
   const [compared, setCompared] = useState<Compared | null>(null);
 
   useEffect(() => {
     if (!isOn || !history || !documentPath) return undefined;
     let isCurrent = true;
-    const show = (next: readonly HistoryVersion[]) => {
+    const show = (next: VersionChoice['versions']) => {
       if (isCurrent) setVersions(next);
     };
-    history.listFileHistory(documentPath).then(show, () => show([]));
+    history.listFileHistory(documentPath).then(show, () => show('unavailable'));
     return () => {
       isCurrent = false;
     };
-  }, [isOn, history, documentPath, model]);
+  }, [isOn, history, documentPath, model, reloads]);
 
-  const version = versions?.find(({ id }) => id === chosenId);
+  const version =
+    versions === 'unavailable' ? undefined : versions?.find(({ id }) => id === chosenId);
   const versionId = version?.id;
   // The amendments that were open in a version count as amendments, unless that version was filed.
   const earlierChanges = version?.kind === 'filing-pair' ? 'accepted' : 'rejected';
@@ -69,7 +72,8 @@ export function useVersionComparison(
   }, [isOn, history, loadBytes, documentPath, model, versionId, earlierChanges]);
 
   if (!isOn) return null;
-  const choice = { versions, choose };
+  const reload = () => setReloads((count) => count + 1);
+  const choice = { versions, reload, choose };
   if (!version) return { ...choice, status: 'not-chosen' };
   if (compared?.model !== model || compared?.versionId !== versionId) {
     return { ...choice, status: 'comparing', version };

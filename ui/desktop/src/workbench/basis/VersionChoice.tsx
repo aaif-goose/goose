@@ -5,8 +5,22 @@ import type { VersionComparison } from './useVersionComparison';
 /** Which version the amendments start from, for a Word file with no tracked changes. */
 export function VersionChoice({ comparison }: { comparison: VersionComparison }) {
   const selectId = useId();
-  const { versions, choose, status } = comparison;
+  const { versions, reload, choose, status } = comparison;
   if (!versions) return null;
+  if (versions === 'unavailable') {
+    return (
+      <div role="alert" className="px-3 py-4 text-[13px] leading-[19px] text-text-primary">
+        <p>PatBeam could not read the history of this document.</p>
+        <button
+          type="button"
+          className="mt-1 rounded-sm underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring-primary"
+          onClick={reload}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
   if (versions.length === 0) {
     return (
       <p className="px-3 py-4 text-[13px] leading-[19px] text-text-primary">

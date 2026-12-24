@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   acceptDocxChanges,
+  buildFilingPair,
   buildRedlineModel,
   checkBasis,
   proposeDocxChanges,
@@ -94,6 +95,15 @@ describe('redlineBetween', () => {
       '{-3-}{+2+}. The gripper of claim 1, wherein the pad (14) is clamped.',
       '{-4-}{+3+}. The gripper of claim 1, wherein the finger (12) ends in a{+ circular+} flange.',
     ]);
+  });
+
+  it('gives the marked-up copy of a filing pair the same match', () => {
+    const [first, , clamped, flange] = CLAIMS;
+    const later = [first, clamped.replace('3.', '2.'), flange.replace('4.', '3.')];
+    const pair = buildFilingPair(docx(...CLAIMS), docx(...later));
+    if (!pair.ok) throw new Error(pair.message);
+    const marks = readDocxParagraphs(pair.markedUpDocx).map(({ runs }) => runs.filter((run) => run.strike || run.underline).map((run) => (run.strike ? `-${run.text}` : `+${run.text}`)));
+    expect(marks).toEqual([[], [`-${CLAIMS[1]}`], ['-3', '+2'], ['-4', '+3']]);
   });
 
   it('reads open tracked changes of the earlier version as the caller says', () => {

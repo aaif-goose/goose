@@ -161,19 +161,18 @@ describe('a Word file with no tracked changes', () => {
   };
   const loadAccepted = async () => docxRedlineOf(buildRedlineModel(ACCEPTED));
 
-  async function openAccepted(versions: HistoryVersion[], makeTable = vi.fn(async () => true)) {
+  async function openAccepted(versions: HistoryVersion[], listFileHistory = async () => versions) {
     const basis = await makeBasis({
       files: {
         loadBytes: async (file: string) => (file === SOURCE_PATH ? FILED : ACCEPTED),
       } as unknown as BasisContextValue['files'],
       history: {
-        listFileHistory: async () => versions,
+        listFileHistory,
         readFileVersion: async (id) => {
           if (!FILES[id]) throw new Error('gone');
           return FILES[id];
         },
       },
-      makeTable,
     });
     render(pane(basis, CLAIMS_PATH, loadAccepted), { wrapper: IntlTestWrapper });
     return openList();
@@ -221,6 +220,19 @@ describe('a Word file with no tracked changes', () => {
     expect(
       await screen.findByText(/changes since the version “Version first” of 20 December 2026/)
     ).toBeInTheDocument();
+  });
+
+  it('does not say that there is no version when the history cannot be read', async () => {
+    const versions = [version('first', 'saved')];
+    const listFileHistory = vi
+      .fn(async () => versions)
+      .mockRejectedValueOnce(new Error('history is locked'));
+    const list = await openAccepted(versions, listFileHistory);
+    expect(await within(list).findByRole('alert')).toHaveTextContent('could not read the history');
+    expect(within(list).queryByText(/no earlier version/)).toBeNull();
+
+    fireEvent.click(within(list).getByRole('button', { name: 'Try again' }));
+    expect(await within(list).findByLabelText('Compare with')).toBeInTheDocument();
   });
 
   it('says when there is no version, and when a version cannot be read', async () => {
