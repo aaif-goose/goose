@@ -218,8 +218,8 @@ interface CustomProviderFormProps {
   initialData: UpdateCustomProviderRequest | null;
   isEditable: boolean;
   /** Set for a provider that signs in with an OpenID Connect issuer instead of an API key. */
-  /** Gets the form values, so that edits made before signing in can be saved first. */
-  onSignIn?: (data: UpdateCustomProviderRequest) => Promise<void>;
+  /** Gets the form values when they were edited, so that the edits are saved before signing in. */
+  onSignIn?: (edits?: UpdateCustomProviderRequest) => Promise<void>;
 }
 
 export default function CustomProviderForm({
@@ -357,14 +357,37 @@ export default function CustomProviderForm({
     };
   };
 
+  // Compared the way the form was filled from `initialData`. A definition the form can't save as
+  // is, such as one with a templated URL or without models, can still sign in unchanged.
+  const hasEdits = () => {
+    if (!initialData) return true;
+    const initialHeaders = Object.entries(initialData.headers ?? {}).map(([key, value]) => ({
+      key,
+      value,
+    }));
+    return (
+      engine !== normalizeEngine(initialData.engine) ||
+      displayName !== initialData.display_name ||
+      apiUrl !== initialData.api_url ||
+      basePath !== (initialData.base_path ?? '') ||
+      models !== initialData.models.join(', ') ||
+      supportsStreaming !== (initialData.supports_streaming ?? true) ||
+      toolshim !== initialData.toolshim ||
+      requiresAuth !== initialData.requires_auth ||
+      JSON.stringify(headers) !== JSON.stringify(initialHeaders) ||
+      newHeaderKey.trim() !== '' ||
+      newHeaderValue.trim() !== ''
+    );
+  };
+
   const handleSignIn = async () => {
     if (!onSignIn) return;
-    const request = buildRequest();
-    if (!request) return;
+    const edits = hasEdits() ? buildRequest() : undefined;
+    if (edits === null) return;
     setIsSigningIn(true);
     setSignInError(null);
     try {
-      await onSignIn(request);
+      await onSignIn(edits);
     } catch (error) {
       setSignInError(intl.formatMessage(i18n.signInFailed, { error: errorMessage(error) }));
     } finally {

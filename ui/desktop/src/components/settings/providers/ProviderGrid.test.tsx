@@ -180,6 +180,47 @@ describe('ProviderGrid', () => {
     );
   });
 
+  it('signs in without saving when the form was not edited', async () => {
+    acp.acpListCatalogProviderDetails.mockResolvedValue([]);
+    acp.acpGetCustomProvider.mockResolvedValue({
+      provider: {
+        engine: 'openai',
+        displayName: 'Gateway',
+        apiUrl: '${GATEWAY_HOST}/v1',
+        models: [],
+        supportsStreaming: true,
+        requiresAuth: true,
+        toolshim: false,
+      },
+      editable: true,
+    });
+    acp.acpUpdateCustomProviderFromRequest.mockReset().mockResolvedValue(undefined);
+    acp.acpAuthenticateProvider.mockReset().mockResolvedValue(undefined);
+    const gateway = provider('custom_gateway', 'Gateway', { provider_type: 'Custom' });
+    gateway.metadata.config_keys = [
+      { name: 'CUSTOM_GATEWAY_OAUTH_TOKEN', required: true, secret: true, oauth_flow: true },
+    ];
+    const user = userEvent.setup();
+    render(
+      <ProviderGrid
+        providers={[gateway]}
+        isOnboarding={false}
+        refreshProviders={vi.fn()}
+        setView={vi.fn()}
+      />,
+      { wrapper: IntlTestWrapper }
+    );
+
+    await user.type(screen.getByTestId('provider-search-input'), 'gateway');
+    await user.click(await screen.findByTestId('provider-card-custom_gateway'));
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }));
+
+    await vi.waitFor(() =>
+      expect(acp.acpAuthenticateProvider).toHaveBeenCalledWith('custom_gateway')
+    );
+    expect(acp.acpUpdateCustomProviderFromRequest).not.toHaveBeenCalled();
+  });
+
   it('leaves the form of another provider open when an earlier sign-in finishes', async () => {
     acp.acpListCatalogProviderDetails.mockResolvedValue([]);
     acp.acpGetCustomProvider.mockResolvedValue({

@@ -181,13 +181,13 @@ function ProviderCards({
   );
 
   const handleSignInCustomProvider = useCallback(
-    async (data: UpdateCustomProviderRequest) => {
+    async (edits?: UpdateCustomProviderRequest) => {
       if (!editingProvider) return;
 
       const providerId = editingProvider.id;
       const formCloses = customProviderFormCloses.current;
-      if (editingProvider.isEditable) {
-        await acpUpdateCustomProviderFromRequest(providerId, data);
+      if (edits && editingProvider.isEditable) {
+        await acpUpdateCustomProviderFromRequest(providerId, edits);
       }
       await acpAuthenticateProvider(providerId);
       if (formCloses !== customProviderFormCloses.current) {
