@@ -698,18 +698,54 @@ async fn a_turn_that_was_given_up_is_finished_before_the_next_one_starts() {
 }
 
 #[tokio::test]
-async fn a_permission_request_nobody_can_answer_is_withdrawn() {
-    use PermissionOptionKind::AllowOnce;
+async fn a_second_request_for_a_tool_call_does_not_take_the_answer_to_the_first() {
+    use PermissionOptionKind::{AllowAlways, AllowOnce};
+    let (agent, mock) = connect(MockAgent {
+        prompts: vec![vec![Step::Permissions(vec![
+            permission("call", &[AllowOnce]),
+            permission("call", &[AllowAlways]),
+        ])]],
+        ..Default::default()
+    })
+    .await;
+    agent.open_new(Path::new("/work"), &[]).await.unwrap();
+    let mut events = agent
+        .prompt(&Message::user().with_text("go"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        within(events.next()).await,
+        Some(TurnEvent::Permission { id, .. }) if id == "call"
+    ));
+
+    assert!(
+        agent
+            .answer_permission("call", Permission::AlwaysAllow)
+            .await
+    );
+
+    assert!(
+        matches!(within(events.next()).await, Some(TurnEvent::End { .. })),
+        "the second request is not shown"
+    );
+    assert_eq!(
+        mock.received("session/request_permission"),
+        [
+            serde_json::json!({ "outcome": { "outcome": "selected", "optionId": "AllowOnce" } }),
+            withdrawn(),
+        ],
+        "the answer goes to the request that was shown, which offered less"
+    );
+}
+
+#[tokio::test]
+async fn a_permission_request_after_the_turn_is_withdrawn() {
     let (ask, asked) = oneshot::channel();
     let (agent, mock) = connect(MockAgent {
         prompts: vec![vec![
-            Step::Permissions(vec![
-                permission("call", &[AllowOnce]),
-                permission("call", &[AllowOnce]),
-            ]),
             Step::End(StopReason::EndTurn, None),
             Step::Gate(asked),
-            permission_request("after the turn", &[AllowOnce]),
+            permission_request("after the turn", &[PermissionOptionKind::AllowOnce]),
         ]],
         ..Default::default()
     })
@@ -719,13 +755,6 @@ async fn a_permission_request_nobody_can_answer_is_withdrawn() {
         .prompt(&Message::user().with_text("go"))
         .await
         .unwrap();
-    for _ in 0..2 {
-        assert!(matches!(
-            within(events.next()).await,
-            Some(TurnEvent::Permission { id, .. }) if id == "call"
-        ));
-    }
-    assert!(agent.answer_permission("call", Permission::AllowOnce).await);
     assert!(matches!(
         within(events.next()).await,
         Some(TurnEvent::End { .. })
@@ -734,16 +763,8 @@ async fn a_permission_request_nobody_can_answer_is_withdrawn() {
 
     ask.send(()).unwrap();
 
-    mock.wait_for("session/request_permission", 3).await;
-    assert_eq!(
-        mock.received("session/request_permission"),
-        [
-            withdrawn(),
-            serde_json::json!({ "outcome": { "outcome": "selected", "optionId": "AllowOnce" } }),
-            withdrawn(),
-        ],
-        "the request that was asked again, its repeat, and the one after the turn"
-    );
+    mock.wait_for("session/request_permission", 1).await;
+    assert_eq!(mock.received("session/request_permission"), [withdrawn()]);
     assert!(
         !agent
             .answer_permission("after the turn", Permission::AllowOnce)

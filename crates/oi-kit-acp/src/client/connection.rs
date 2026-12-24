@@ -10,6 +10,7 @@ use agent_client_protocol::schema::v1::{
 use agent_client_protocol::schema::{MaybeUndefined, ProtocolVersion};
 use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, ConnectionTo, Responder};
 use anyhow::{Context, Result};
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
@@ -330,12 +331,18 @@ pub(crate) async fn run(
                     let Some(tx) = prompt_tx.lock().unwrap().clone() else {
                         return responder.respond(cancelled());
                     };
-                    let replaced = shared.permissions.lock().unwrap().insert(
-                        request.tool_call.tool_call_id.0.to_string(),
-                        (responder, request.options.clone()),
-                    );
-                    if let Some((replaced, _)) = replaced {
-                        let _ = replaced.respond(cancelled());
+                    // An answer names its tool call and nothing else, so a request that
+                    // took the place of an open one would get the answer to the first.
+                    match shared
+                        .permissions
+                        .lock()
+                        .unwrap()
+                        .entry(request.tool_call.tool_call_id.0.to_string())
+                    {
+                        Entry::Occupied(_) => return responder.respond(cancelled()),
+                        Entry::Vacant(open) => {
+                            open.insert((responder, request.options.clone()));
+                        }
                     }
                     if tx
                         .send(PromptUpdate::PermissionRequest(Box::new(request)))
