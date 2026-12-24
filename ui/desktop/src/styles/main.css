@@ -586,9 +586,9 @@ pre:has(> code.bg-inline-code) {
 }
 
 .dark .user-message-bubble {
-  --code-block-background: #0f1628;
-  background-color: #171d30;
-  color: #d2dae6;
+  --code-block-background: var(--color-background-primary);
+  background-color: var(--color-background-secondary);
+  color: var(--color-text-primary);
 }
 
 .dark .user-message pre {
@@ -596,23 +596,23 @@ pre:has(> code.bg-inline-code) {
 }
 
 .dark .user-message :is(h1, h2, h3, h4, h5, h6, strong) {
-  color: #e7ebf2 !important;
+  color: var(--color-text-primary) !important;
 }
 
 .dark .user-message li {
-  color: #c4cfde !important;
+  color: var(--color-text-primary) !important;
 }
 
 .dark .user-message li::marker {
-  color: #8798b0;
+  color: var(--color-text-secondary);
 }
 
 .dark .user-message a {
-  color: #aecfe3 !important;
+  color: var(--color-text-info) !important;
 }
 
 .dark .user-message em {
-  color: #c6d9df !important;
+  color: var(--color-text-primary) !important;
 }
 
 .dark .agent-message-bubble {
