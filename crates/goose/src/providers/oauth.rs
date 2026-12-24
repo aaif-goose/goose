@@ -2072,6 +2072,40 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn oidc_provider_on_the_hugging_face_route_sends_the_token() {
+        use crate::providers::huggingface::HuggingFaceProvider;
+
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let gateway = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(chat_completion_stream())
+                    .insert_header("content-type", "text/event-stream"),
+            )
+            .mount(&gateway)
+            .await;
+        let mut config = oidc_provider(
+            "openai",
+            &format!("{}/v1", gateway.uri()),
+            "https://idp.example",
+        );
+        config.catalog_provider_id = Some("huggingface".to_string());
+        assert!(HuggingFaceProvider::matches_declarative_config(&config));
+        save_token(&config, "hugging-face-route-token");
+
+        let provider = HuggingFaceProvider::from_custom_config(config, None).unwrap();
+        complete(&provider).await.unwrap();
+
+        let requests = gateway.received_requests().await.unwrap();
+        assert_eq!(
+            authorization_headers(&requests),
+            [("Bearer hugging-face-route-token".to_string(), None)]
+        );
+    }
+
     fn chat_completion_stream() -> String {
         format!(
             "data: {}\n\ndata: [DONE]\n\n",

@@ -57,13 +57,14 @@ impl HuggingFaceProvider {
         let catalog_provider_id = config.catalog_id().to_string();
 
         config.validate_auth()?;
-        let auth_method = match config.auth.as_ref() {
-            Some(auth_config) => AuthMethod::Custom(Box::new(CommandAuthProvider::new(
+        let auth_method = match (config.auth.as_ref(), config.oauth.as_ref()) {
+            (Some(auth_config), _) => AuthMethod::Custom(Box::new(CommandAuthProvider::new(
                 auth_config,
                 "Authorization",
                 "Bearer ",
             ))),
-            None => custom_auth_method(&config)?,
+            (None, Some(oauth)) => crate::providers::oauth::oidc_auth(&config.name, oauth),
+            (None, None) => custom_auth_method(&config)?,
         };
         let (host, completions_prefix, query_params) =
             openai_compatible_endpoint_parts(&config.base_url, config.base_path.as_deref())?;
