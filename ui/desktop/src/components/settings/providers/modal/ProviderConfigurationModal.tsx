@@ -18,6 +18,7 @@ import {
   acpAuthenticateProvider,
   acpDeleteCustomProvider,
   acpDeleteProviderConfig,
+  acpReuseMuseCliLogin,
   acpSaveProviderConfig,
 } from '../../../../acp/providers';
 import { useModelAndProvider } from '../../../ModelAndProviderContext';
@@ -27,6 +28,7 @@ import { Button } from '../../../../components/ui/button';
 import { errorMessage } from '../../../../utils/conversionUtils';
 import { useProviderDeviceCode } from '../../../../hooks/useProviderDeviceCode';
 import AcpReadinessPanel from '../AcpReadinessPanel';
+import MuseCliLoginButton from '../MuseCliLoginButton';
 import { defineMessages, useIntl } from '../../../../i18n';
 import HuggingFaceSignInPrompt from '../../auth/HuggingFaceSignInPrompt';
 
@@ -227,7 +229,7 @@ export default function ProviderConfigurationModal({
         ? provider.metadata.description
         : intl.formatMessage(i18n.addApiKeyDescription);
 
-  const handleOAuthLogin = async () => {
+  const handleOAuthLogin = async (reuseMuseCliLogin = false) => {
     setIsOAuthLoading(true);
     clearDeviceCode();
     setError(null);
@@ -246,7 +248,11 @@ export default function ProviderConfigurationModal({
           await acpSaveProviderConfig(provider.name, fields);
         }
       }
-      await acpAuthenticateProvider(provider.name);
+      if (reuseMuseCliLogin) {
+        await acpReuseMuseCliLogin();
+      } else {
+        await acpAuthenticateProvider(provider.name);
+      }
       if (onConfigured) {
         onConfigured(provider);
       } else {
@@ -395,7 +401,7 @@ export default function ProviderConfigurationModal({
                 {hasOAuth && (
                   <div className="flex flex-col items-center gap-4 py-6">
                     <Button
-                      onClick={handleOAuthLogin}
+                      onClick={() => handleOAuthLogin()}
                       disabled={isOAuthLoading}
                       className="flex items-center gap-2 px-6 py-3"
                       size="lg"
@@ -407,6 +413,12 @@ export default function ProviderConfigurationModal({
                             providerName: provider.metadata.display_name,
                           })}
                     </Button>
+                    {provider.name === 'muse_code' && (
+                      <MuseCliLoginButton
+                        disabled={isOAuthLoading}
+                        onClick={() => handleOAuthLogin(true)}
+                      />
+                    )}
                     {hasDeviceCodeFlow && isOAuthLoading && deviceCode ? (
                       <div className="flex flex-col items-center gap-2">
                         <p className="text-sm text-text-secondary text-center">

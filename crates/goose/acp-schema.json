@@ -3238,6 +3238,12 @@
       "x-side": "agent",
       "x-method": "_goose/unstable/providers/config/authenticate"
     },
+    "ProviderConfigReuseMuseCliLoginRequest_unstable": {
+      "type": "object",
+      "description": "Reuse the host's existing Muse CLI login after the user explicitly selects it.",
+      "x-side": "agent",
+      "x-method": "_goose/unstable/providers/config/reuse-muse-cli-login"
+    },
     "ProviderSecretsListRequest_unstable": {
       "type": "object",
       "description": "List provider credentials stored locally by goose.",
@@ -7720,6 +7726,15 @@
                   ],
                   "description": "Params for _goose/unstable/providers/config/authenticate",
                   "title": "ProviderConfigAuthenticateRequest_unstable"
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/ProviderConfigReuseMuseCliLoginRequest_unstable"
+                    }
+                  ],
+                  "description": "Params for _goose/unstable/providers/config/reuse-muse-cli-login",
+                  "title": "ProviderConfigReuseMuseCliLoginRequest_unstable"
                 },
                 {
                   "allOf": [

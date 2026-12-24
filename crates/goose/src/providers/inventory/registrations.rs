@@ -367,9 +367,22 @@ mod tests {
     fn muse_code_inventory_configured_uses_token_cache() {
         let root = tempfile::tempdir().unwrap();
         let root_path = root.path().to_string_lossy().to_string();
+        let muse_auth_path = root.path().join("muse-cli-auth.json");
+        std::fs::write(
+            &muse_auth_path,
+            serde_json::json!({
+                "providers": { "meta": {
+                    "mechanism": "oauth",
+                    "api_key": "test-muse-cli-key",
+                }},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let muse_auth_path = muse_auth_path.to_string_lossy();
         let _guard = env_lock::lock_env([
             ("GOOSE_PATH_ROOT", Some(root_path.as_str())),
-            ("MUSE_AUTH_PATH", Some("/tmp/goose-missing-muse-auth.json")),
+            ("MUSE_AUTH_PATH", Some(muse_auth_path.as_ref())),
             ("XDG_CONFIG_HOME", Some(root_path.as_str())),
         ]);
 
@@ -378,7 +391,7 @@ mod tests {
             .configured
             .expect("Muse Code should define configured resolver");
 
-        assert!(!configured());
+        assert!(!configured(), "a Muse CLI login is not a goose sign-in");
 
         let cache_path = Paths::in_config_dir("muse_code/token.json");
         std::fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
