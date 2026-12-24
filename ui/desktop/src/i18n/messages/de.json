@@ -1050,10 +1050,10 @@
     "defaultMessage": "Ein Fehler ist aufgetreten."
   },
   "errorBoundary.errorWithVersion": {
-    "defaultMessage": "In Goose v{version} ist ein Fehler aufgetreten."
+    "defaultMessage": "In PatBeam v{version} ist ein Fehler aufgetreten."
   },
   "errorBoundary.heading": {
-    "defaultMessage": "Honk!"
+    "defaultMessage": "Hoppla!"
   },
   "errorBoundary.reload": {
     "defaultMessage": "Neu laden"
@@ -1863,10 +1863,10 @@
     "defaultMessage": "Live-Sprachmodus"
   },
   "loadingGoose.compacting": {
-    "defaultMessage": "goose komprimiert die Unterhaltung..."
+    "defaultMessage": "PatBeam komprimiert die Unterhaltung..."
   },
   "loadingGoose.idle": {
-    "defaultMessage": "goose arbeitet daran…"
+    "defaultMessage": "PatBeam arbeitet daran…"
   },
   "loadingGoose.loadingConversation": {
     "defaultMessage": "Unterhaltung wird geladen..."
@@ -1875,13 +1875,13 @@
     "defaultMessage": "Sitzung wird neu gestartet..."
   },
   "loadingGoose.streaming": {
-    "defaultMessage": "goose arbeitet daran…"
+    "defaultMessage": "PatBeam arbeitet daran…"
   },
   "loadingGoose.thinking": {
-    "defaultMessage": "goose denkt nach…"
+    "defaultMessage": "PatBeam denkt nach…"
   },
   "loadingGoose.waiting": {
-    "defaultMessage": "goose wartet…"
+    "defaultMessage": "PatBeam wartet…"
   },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "Dieses Modell löschen? Sie können es später erneut herunterladen."

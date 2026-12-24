@@ -1050,10 +1050,10 @@
     "defaultMessage": "Ocorreu um erro."
   },
   "errorBoundary.errorWithVersion": {
-    "defaultMessage": "Ocorreu um erro no Goose v{version}."
+    "defaultMessage": "Ocorreu um erro no PatBeam v{version}."
   },
   "errorBoundary.heading": {
-    "defaultMessage": "Honk!"
+    "defaultMessage": "Ops!"
   },
   "errorBoundary.reload": {
     "defaultMessage": "Recarregar"
@@ -1863,10 +1863,10 @@
     "defaultMessage": "Voz em tempo real"
   },
   "loadingGoose.compacting": {
-    "defaultMessage": "o goose está compactando a conversa..."
+    "defaultMessage": "o PatBeam está compactando a conversa..."
   },
   "loadingGoose.idle": {
-    "defaultMessage": "o goose está trabalhando nisso…"
+    "defaultMessage": "o PatBeam está trabalhando nisso…"
   },
   "loadingGoose.loadingConversation": {
     "defaultMessage": "carregando conversa..."
@@ -1875,13 +1875,13 @@
     "defaultMessage": "reiniciando sessão..."
   },
   "loadingGoose.streaming": {
-    "defaultMessage": "o goose está trabalhando nisso…"
+    "defaultMessage": "o PatBeam está trabalhando nisso…"
   },
   "loadingGoose.thinking": {
-    "defaultMessage": "o goose está pensando…"
+    "defaultMessage": "o PatBeam está pensando…"
   },
   "loadingGoose.waiting": {
-    "defaultMessage": "o goose está aguardando…"
+    "defaultMessage": "o PatBeam está aguardando…"
   },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "Excluir este modelo? Você poderá baixá-lo novamente mais tarde."

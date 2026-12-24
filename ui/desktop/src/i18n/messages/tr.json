@@ -1050,10 +1050,10 @@
     "defaultMessage": "Bir hata oluştu."
   },
   "errorBoundary.errorWithVersion": {
-    "defaultMessage": "Goose v{version}'de bir hata oluştu."
+    "defaultMessage": "PatBeam v{version}'de bir hata oluştu."
   },
   "errorBoundary.heading": {
-    "defaultMessage": "Korna!"
+    "defaultMessage": "Hay aksi!"
   },
   "errorBoundary.reload": {
     "defaultMessage": "Yeniden yükle"
@@ -1863,10 +1863,10 @@
     "defaultMessage": "Canlı ses"
   },
   "loadingGoose.compacting": {
-    "defaultMessage": "goose konuşmayı sıkıştırıyor..."
+    "defaultMessage": "PatBeam konuşmayı sıkıştırıyor..."
   },
   "loadingGoose.idle": {
-    "defaultMessage": "goose bunun üzerinde çalışıyor…"
+    "defaultMessage": "PatBeam bunun üzerinde çalışıyor…"
   },
   "loadingGoose.loadingConversation": {
     "defaultMessage": "konuşma yükleniyor..."
@@ -1875,13 +1875,13 @@
     "defaultMessage": "oturum yeniden başlatılıyor..."
   },
   "loadingGoose.streaming": {
-    "defaultMessage": "goose bunun üzerinde çalışıyor…"
+    "defaultMessage": "PatBeam bunun üzerinde çalışıyor…"
   },
   "loadingGoose.thinking": {
-    "defaultMessage": "goose düşünüyor…"
+    "defaultMessage": "PatBeam düşünüyor…"
   },
   "loadingGoose.waiting": {
-    "defaultMessage": "goose bekliyor…"
+    "defaultMessage": "PatBeam bekliyor…"
   },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "Bu model silinsin mi? Daha sonra tekrar indirebilirsiniz."

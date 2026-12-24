@@ -1050,10 +1050,10 @@
     "defaultMessage": "Terjadi kesalahan."
   },
   "errorBoundary.errorWithVersion": {
-    "defaultMessage": "Terjadi kesalahan di Goose v{version}."
+    "defaultMessage": "Terjadi kesalahan di PatBeam v{version}."
   },
   "errorBoundary.heading": {
-    "defaultMessage": "Honk!"
+    "defaultMessage": "Ups!"
   },
   "errorBoundary.reload": {
     "defaultMessage": "Muat ulang"
@@ -1863,10 +1863,10 @@
     "defaultMessage": "Suara langsung"
   },
   "loadingGoose.compacting": {
-    "defaultMessage": "goose sedang meringkas percakapan..."
+    "defaultMessage": "PatBeam sedang meringkas percakapan..."
   },
   "loadingGoose.idle": {
-    "defaultMessage": "goose sedang mengerjakannya…"
+    "defaultMessage": "PatBeam sedang mengerjakannya…"
   },
   "loadingGoose.loadingConversation": {
     "defaultMessage": "memuat percakapan..."
@@ -1875,13 +1875,13 @@
     "defaultMessage": "memulai ulang sesi..."
   },
   "loadingGoose.streaming": {
-    "defaultMessage": "goose sedang mengerjakannya…"
+    "defaultMessage": "PatBeam sedang mengerjakannya…"
   },
   "loadingGoose.thinking": {
-    "defaultMessage": "goose sedang berpikir…"
+    "defaultMessage": "PatBeam sedang berpikir…"
   },
   "loadingGoose.waiting": {
-    "defaultMessage": "goose sedang menunggu…"
+    "defaultMessage": "PatBeam sedang menunggu…"
   },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "Hapus model ini? Anda dapat mengunduhnya kembali nanti."

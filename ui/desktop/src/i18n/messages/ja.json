@@ -1050,10 +1050,10 @@
     "defaultMessage": "エラーが発生しました。"
   },
   "errorBoundary.errorWithVersion": {
-    "defaultMessage": "Goose v{version}でエラーが発生しました。"
+    "defaultMessage": "PatBeam v{version}でエラーが発生しました。"
   },
   "errorBoundary.heading": {
-    "defaultMessage": "ガァ！"
+    "defaultMessage": "おっと！"
   },
   "errorBoundary.reload": {
     "defaultMessage": "再読み込み"
@@ -1863,10 +1863,10 @@
     "defaultMessage": "ライブ音声"
   },
   "loadingGoose.compacting": {
-    "defaultMessage": "gooseが会話を圧縮しています..."
+    "defaultMessage": "PatBeamが会話を圧縮しています..."
   },
   "loadingGoose.idle": {
-    "defaultMessage": "gooseが処理中です…"
+    "defaultMessage": "PatBeamが処理中です…"
   },
   "loadingGoose.loadingConversation": {
     "defaultMessage": "会話を読み込み中..."
@@ -1875,13 +1875,13 @@
     "defaultMessage": "セッションを再起動中..."
   },
   "loadingGoose.streaming": {
-    "defaultMessage": "gooseが処理中です…"
+    "defaultMessage": "PatBeamが処理中です…"
   },
   "loadingGoose.thinking": {
-    "defaultMessage": "gooseが考えています…"
+    "defaultMessage": "PatBeamが考えています…"
   },
   "loadingGoose.waiting": {
-    "defaultMessage": "gooseが待機中です…"
+    "defaultMessage": "PatBeamが待機中です…"
   },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "このモデルを削除しますか？後で再ダウンロードできます。"

@@ -1050,10 +1050,10 @@
     "defaultMessage": "Đã xảy ra lỗi."
   },
   "errorBoundary.errorWithVersion": {
-    "defaultMessage": "Đã xảy ra lỗi trong Goose v{version}."
+    "defaultMessage": "Đã xảy ra lỗi trong PatBeam v{version}."
   },
   "errorBoundary.heading": {
-    "defaultMessage": "Honk!"
+    "defaultMessage": "Ối!"
   },
   "errorBoundary.reload": {
     "defaultMessage": "Tải lại"
@@ -1863,10 +1863,10 @@
     "defaultMessage": "Giọng nói trực tiếp"
   },
   "loadingGoose.compacting": {
-    "defaultMessage": "goose đang nén cuộc trò chuyện..."
+    "defaultMessage": "PatBeam đang nén cuộc trò chuyện..."
   },
   "loadingGoose.idle": {
-    "defaultMessage": "goose đang xử lý…"
+    "defaultMessage": "PatBeam đang xử lý…"
   },
   "loadingGoose.loadingConversation": {
     "defaultMessage": "đang tải cuộc trò chuyện..."
@@ -1875,13 +1875,13 @@
     "defaultMessage": "đang khởi động lại phiên..."
   },
   "loadingGoose.streaming": {
-    "defaultMessage": "goose đang xử lý…"
+    "defaultMessage": "PatBeam đang xử lý…"
   },
   "loadingGoose.thinking": {
-    "defaultMessage": "goose đang suy nghĩ…"
+    "defaultMessage": "PatBeam đang suy nghĩ…"
   },
   "loadingGoose.waiting": {
-    "defaultMessage": "goose đang chờ…"
+    "defaultMessage": "PatBeam đang chờ…"
   },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "Xóa mô hình này? Bạn có thể tải lại sau."

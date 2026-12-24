@@ -1050,10 +1050,10 @@
     "defaultMessage": "发生了错误。"
   },
   "errorBoundary.errorWithVersion": {
-    "defaultMessage": "Goose v{version} 发生了错误。"
+    "defaultMessage": "PatBeam v{version} 发生了错误。"
   },
   "errorBoundary.heading": {
-    "defaultMessage": "嘎！"
+    "defaultMessage": "哎呀！"
   },
   "errorBoundary.reload": {
     "defaultMessage": "重新加载"
@@ -1863,10 +1863,10 @@
     "defaultMessage": "实时语音"
   },
   "loadingGoose.compacting": {
-    "defaultMessage": "goose 正在压缩对话…"
+    "defaultMessage": "PatBeam 正在压缩对话…"
   },
   "loadingGoose.idle": {
-    "defaultMessage": "goose 正在处理…"
+    "defaultMessage": "PatBeam 正在处理…"
   },
   "loadingGoose.loadingConversation": {
     "defaultMessage": "正在加载对话…"
@@ -1875,13 +1875,13 @@
     "defaultMessage": "正在重启会话…"
   },
   "loadingGoose.streaming": {
-    "defaultMessage": "goose 正在处理…"
+    "defaultMessage": "PatBeam 正在处理…"
   },
   "loadingGoose.thinking": {
-    "defaultMessage": "goose 正在思考…"
+    "defaultMessage": "PatBeam 正在思考…"
   },
   "loadingGoose.waiting": {
-    "defaultMessage": "goose 正在等待…"
+    "defaultMessage": "PatBeam 正在等待…"
   },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "删除此模型？之后可以重新下载。"

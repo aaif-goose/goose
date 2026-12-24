@@ -1050,10 +1050,10 @@
     "defaultMessage": "Satu ralat telah berlaku."
   },
   "errorBoundary.errorWithVersion": {
-    "defaultMessage": "Satu ralat telah berlaku dalam Goose v{version}."
+    "defaultMessage": "Satu ralat telah berlaku dalam PatBeam v{version}."
   },
   "errorBoundary.heading": {
-    "defaultMessage": "Honk!"
+    "defaultMessage": "Alamak!"
   },
   "errorBoundary.reload": {
     "defaultMessage": "Muat Semula"
@@ -1863,10 +1863,10 @@
     "defaultMessage": "Suara langsung"
   },
   "loadingGoose.compacting": {
-    "defaultMessage": "goose sedang memadatkan perbualan..."
+    "defaultMessage": "PatBeam sedang memadatkan perbualan..."
   },
   "loadingGoose.idle": {
-    "defaultMessage": "goose sedang mengusahakannya…"
+    "defaultMessage": "PatBeam sedang mengusahakannya…"
   },
   "loadingGoose.loadingConversation": {
     "defaultMessage": "memuatkan perbualan..."
@@ -1875,13 +1875,13 @@
     "defaultMessage": "memulakan semula sesi..."
   },
   "loadingGoose.streaming": {
-    "defaultMessage": "goose sedang mengusahakannya…"
+    "defaultMessage": "PatBeam sedang mengusahakannya…"
   },
   "loadingGoose.thinking": {
-    "defaultMessage": "goose sedang berfikir…"
+    "defaultMessage": "PatBeam sedang berfikir…"
   },
   "loadingGoose.waiting": {
-    "defaultMessage": "goose sedang menunggu…"
+    "defaultMessage": "PatBeam sedang menunggu…"
   },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "Padam model ini? Anda boleh memuat turunnya semula kemudian."

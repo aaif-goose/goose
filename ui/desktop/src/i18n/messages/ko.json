@@ -1050,10 +1050,10 @@
     "defaultMessage": "오류가 발생했습니다."
   },
   "errorBoundary.errorWithVersion": {
-    "defaultMessage": "goose v{version}에서 오류가 발생했습니다."
+    "defaultMessage": "PatBeam v{version}에서 오류가 발생했습니다."
   },
   "errorBoundary.heading": {
-    "defaultMessage": "꽥!"
+    "defaultMessage": "앗!"
   },
   "errorBoundary.reload": {
     "defaultMessage": "새로고침"
@@ -1863,10 +1863,10 @@
     "defaultMessage": "실시간 음성"
   },
   "loadingGoose.compacting": {
-    "defaultMessage": "goose가 대화를 압축하고 있어요..."
+    "defaultMessage": "PatBeam이 대화를 압축하고 있어요..."
   },
   "loadingGoose.idle": {
-    "defaultMessage": "goose가 작업 중이에요…"
+    "defaultMessage": "PatBeam이 작업 중이에요…"
   },
   "loadingGoose.loadingConversation": {
     "defaultMessage": "대화 로드 중..."
@@ -1875,13 +1875,13 @@
     "defaultMessage": "세션 다시 시작 중..."
   },
   "loadingGoose.streaming": {
-    "defaultMessage": "goose가 작업 중이에요…"
+    "defaultMessage": "PatBeam이 작업 중이에요…"
   },
   "loadingGoose.thinking": {
-    "defaultMessage": "goose가 생각하고 있어요…"
+    "defaultMessage": "PatBeam이 생각하고 있어요…"
   },
   "loadingGoose.waiting": {
-    "defaultMessage": "goose가 기다리고 있어요…"
+    "defaultMessage": "PatBeam이 기다리고 있어요…"
   },
   "localInferenceSettings.deleteConfirm": {
     "defaultMessage": "이 모델을 삭제하시겠습니까? 나중에 다시 다운로드할 수 있습니다."
