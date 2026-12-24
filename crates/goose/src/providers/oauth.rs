@@ -854,15 +854,25 @@ impl OidcSignIn {
         })
     }
 
+    /// Runs in its own task, so a refresh is saved even if the caller gives up: an issuer that
+    /// rotates refresh tokens has already revoked the old one when it answers.
     async fn access_token(&self, rejected_token: Option<&str>) -> Result<String, ProviderError> {
-        let _tokens = self.lock_tokens().await?;
-        let token_cache = self.token_cache();
-        let force_refresh = rejected_token.is_some_and(|rejected| {
-            token_cache
-                .read_token()
-                .is_some_and(|token| token.access_token == rejected)
-        });
-        self.cached_or_refreshed(&token_cache, force_refresh).await
+        let sign_in = self.clone();
+        let rejected_token = rejected_token.map(str::to_string);
+        tokio::spawn(async move {
+            let _tokens = sign_in.lock_tokens().await?;
+            let token_cache = sign_in.token_cache();
+            let force_refresh = rejected_token.is_some_and(|rejected| {
+                token_cache
+                    .read_token()
+                    .is_some_and(|token| token.access_token == rejected)
+            });
+            sign_in
+                .cached_or_refreshed(&token_cache, force_refresh)
+                .await
+        })
+        .await
+        .map_err(|error| ProviderError::ExecutionError(error.to_string()))?
     }
 
     async fn cached_or_refreshed(
@@ -2071,6 +2081,39 @@ mod tests {
         assert!(waited, "the refresh waits for the other process");
         assert_eq!(token, Ok("token-of-the-other-process".to_string()));
         assert_eq!(token_requests(&server).await, 0);
+    }
+
+    #[tokio::test]
+    async fn oidc_refresh_is_saved_when_the_caller_gives_up() {
+        let server = mock_issuer(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({
+                    "access_token": "new-token",
+                    "refresh_token": "new-refresh-token",
+                    "expires_in": 3600
+                }))
+                .set_delay(std::time::Duration::from_millis(500)),
+        )
+        .await;
+        let directory = tempfile::tempdir().unwrap();
+        let (sign_in, cache) = signed_in(
+            &directory,
+            &server.uri(),
+            chrono::TimeDelta::minutes(-1),
+            Some("refresh-token"),
+        );
+
+        let gave_up = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            sign_in.access_token(None),
+        )
+        .await;
+        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+
+        assert!(gave_up.is_err(), "the caller gave up during the refresh");
+        let saved = cache.read_token().unwrap();
+        assert_eq!(saved.access_token, "new-token");
+        assert_eq!(saved.refresh_token.as_deref(), Some("new-refresh-token"));
     }
 
     #[tokio::test]
