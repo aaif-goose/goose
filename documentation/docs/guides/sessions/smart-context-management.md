@@ -39,6 +39,8 @@ Disable this feature by setting the value to `0.0`; the token cap does not re-en
 export GOOSE_AUTO_COMPACT_THRESHOLD=0.6
 ```
 
+Shortly before the threshold, at 90% of the trigger, goose tells the model once per turn that compaction is close. The model can finish the step it is on and then compact the conversation itself with the `compact_context` tool, instead of being interrupted in the middle of a task.
+
 When you reach the auto-compaction threshold:
   1. goose will automatically start compacting the conversation to make room.
   2. Once complete, you'll see a confirmation message that the conversation was compacted and summarized.

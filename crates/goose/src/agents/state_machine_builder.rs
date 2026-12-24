@@ -168,7 +168,8 @@ pub(crate) fn build_state_machine(
             )
             .with_templates(compaction_templates()?)
             .with_mode(mode)
-            .with_compact_command(),
+            .with_compact_command()
+            .with_compact_tool(),
         ));
     }
     operations.extend([
