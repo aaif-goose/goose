@@ -10,7 +10,8 @@ pub(crate) const NO_SKILLS_HELP: &str = "No skills installed.\n\n\
     Skills are loaded from SKILL.md files in:\n  \
     - ~/.agents/skills/ (global)\n  \
     - ~/.agents/plugins/*/skills/ (installed plugins)\n  \
-    - .agents/skills/ (in current project)\n";
+    - .agents/skills/ (in current project)\n\n\
+    If GOOSE_SKILLS_PATH is set, only the directories it lists are used.\n";
 
 pub(crate) struct GooseSkillSource;
 

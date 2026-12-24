@@ -58,6 +58,32 @@ Place a `SKILL.md` file inside a named subdirectory. For example, a global skill
 > `.claude/skills/`, `~/.claude/skills/`, and platform-specific config directories,
 > but `agents/skills/` is the recommended standard.
 
+### Choose Which Directories Are Used
+
+Set `GOOSE_SKILLS_PATH` to load skills only from the directories you list. It replaces every location above, including project and plugin skills. Built-in skills are still loaded.
+
+```bash
+export GOOSE_SKILLS_PATH="$HOME/team-skills:/opt/company/skills"
+```
+
+Separate directories with `:` on macOS and Linux, or `;` on Windows. Use absolute paths or paths starting with `~/`. If two directories contain a skill with the same name, the first one listed wins.
+
+New global skills are saved in the first listed directory that isn't part of a project plugin. Project skills can't be created or imported while this is set, because goose wouldn't load them.
+
+You can also set it in [`config.yaml`](/docs/guides/config-files):
+
+```yaml
+GOOSE_SKILLS_PATH: "~/team-skills:/opt/company/skills"
+```
+
+On Windows, use single quotes, because backslashes in double quotes make the YAML invalid:
+
+```yaml
+GOOSE_SKILLS_PATH: '~\team-skills;C:\company\skills'
+```
+
+Leave it unset or blank to use the default locations.
+
 ## Creating a Skill
 
 Create a skill when you have a repeatable workflow that involves multiple steps, specialized knowledge, or supporting files.
