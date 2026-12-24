@@ -256,7 +256,7 @@ pub fn show_extension_failures(failures: &[ExtensionFailure]) {
         eprintln!(
             "{}",
             style(format!(
-                "    Hint: ask goose to help debug the '{}' extension",
+                "    Hint: ask PatBeam to help debug the '{}' extension",
                 failure.label
             ))
             .dim()

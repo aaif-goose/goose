@@ -12,7 +12,7 @@ describe('ImagePreview', () => {
   it('renders the inline thumbnail at a fixed size', () => {
     renderWithIntl(<ImagePreview src={SRC} />);
 
-    const thumbnail = screen.getByRole('button', { name: 'goose image' });
+    const thumbnail = screen.getByRole('button', { name: 'PatBeam image' });
     expect(thumbnail.className).toContain('max-h-40');
     expect(screen.getByText('Click to expand')).toBeInTheDocument();
   });
@@ -20,11 +20,11 @@ describe('ImagePreview', () => {
   it('opens a viewer at the natural image size on click', async () => {
     renderWithIntl(<ImagePreview src={SRC} />);
 
-    const thumbnail = screen.getByRole('button', { name: 'goose image' });
+    const thumbnail = screen.getByRole('button', { name: 'PatBeam image' });
     await userEvent.click(thumbnail);
 
     const viewer = screen.getByRole('dialog');
-    const viewerImage = within(viewer).getByRole('img', { name: 'goose image' });
+    const viewerImage = within(viewer).getByRole('img', { name: 'PatBeam image' });
     // Unconstrained so the original resolution is visible.
     expect(viewerImage.className).toContain('max-w-none');
     expect(viewerImage.className).toContain('max-h-none');
@@ -40,7 +40,7 @@ describe('ImagePreview', () => {
   it('closes the viewer on Escape and restores focus to the thumbnail', async () => {
     renderWithIntl(<ImagePreview src={SRC} />);
 
-    const thumbnail = screen.getByRole('button', { name: 'goose image' });
+    const thumbnail = screen.getByRole('button', { name: 'PatBeam image' });
     await userEvent.click(thumbnail);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
 
@@ -53,7 +53,7 @@ describe('ImagePreview', () => {
   it('closes the viewer via the close button', async () => {
     renderWithIntl(<ImagePreview src={SRC} />);
 
-    await userEvent.click(screen.getByRole('button', { name: 'goose image' }));
+    await userEvent.click(screen.getByRole('button', { name: 'PatBeam image' }));
     const closeButton = within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' });
     await userEvent.click(closeButton);
 
@@ -63,7 +63,7 @@ describe('ImagePreview', () => {
   it('opens the viewer with Enter on a focused thumbnail', async () => {
     renderWithIntl(<ImagePreview src={SRC} />);
 
-    const thumbnail = screen.getByRole('button', { name: 'goose image' });
+    const thumbnail = screen.getByRole('button', { name: 'PatBeam image' });
     thumbnail.focus();
     await userEvent.keyboard('{Enter}');
 
@@ -73,18 +73,18 @@ describe('ImagePreview', () => {
   it('makes the scrollable region focusable so keyboard users can scroll it', async () => {
     renderWithIntl(<ImagePreview src={SRC} />);
 
-    await userEvent.click(screen.getByRole('button', { name: 'goose image' }));
+    await userEvent.click(screen.getByRole('button', { name: 'PatBeam image' }));
 
     const viewerImage = within(screen.getByRole('dialog')).getByRole('img', {
-      name: 'goose image',
+      name: 'PatBeam image',
     });
     expect(viewerImage.parentElement).toHaveAttribute('tabindex', '0');
   });
 
   const loadViewerImage = async () => {
-    await userEvent.click(screen.getByRole('button', { name: 'goose image' }));
+    await userEvent.click(screen.getByRole('button', { name: 'PatBeam image' }));
     const viewerImage = within(screen.getByRole('dialog')).getByRole('img', {
-      name: 'goose image',
+      name: 'PatBeam image',
     });
     Object.defineProperty(viewerImage, 'naturalWidth', { configurable: true, value: 1600 });
     Object.defineProperty(viewerImage, 'naturalHeight', { configurable: true, value: 8000 });
@@ -101,9 +101,9 @@ describe('ImagePreview', () => {
     expect(parseFloat(viewerImage.style.width)).toBeGreaterThan(1600);
 
     await userEvent.keyboard('{Escape}');
-    await userEvent.click(screen.getByRole('button', { name: 'goose image' }));
+    await userEvent.click(screen.getByRole('button', { name: 'PatBeam image' }));
     const reopenedImage = within(screen.getByRole('dialog')).getByRole('img', {
-      name: 'goose image',
+      name: 'PatBeam image',
     });
     await waitFor(() => expect(reopenedImage.style.width).toBe('1600px'));
   });
@@ -122,7 +122,7 @@ describe('ImagePreview', () => {
   it('closes the viewer when the backdrop is clicked', async () => {
     renderWithIntl(<ImagePreview src={SRC} />);
 
-    await userEvent.click(screen.getByRole('button', { name: 'goose image' }));
+    await userEvent.click(screen.getByRole('button', { name: 'PatBeam image' }));
     fireEvent.click(screen.getByRole('dialog'));
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -131,7 +131,7 @@ describe('ImagePreview', () => {
   it('shows an error message when the image fails to load', () => {
     renderWithIntl(<ImagePreview src={SRC} />);
 
-    const thumbnail = screen.getByRole('button', { name: 'goose image' });
+    const thumbnail = screen.getByRole('button', { name: 'PatBeam image' });
     fireEvent.error(thumbnail);
 
     expect(screen.getByText('Unable to load image')).toBeInTheDocument();

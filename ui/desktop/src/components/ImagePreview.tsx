@@ -10,7 +10,7 @@ const i18n = defineMessages({
   },
   altText: {
     id: 'imagePreview.altText',
-    defaultMessage: 'goose image',
+    defaultMessage: 'PatBeam image',
   },
   clickToExpand: {
     id: 'imagePreview.clickToExpand',

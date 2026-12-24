@@ -62,7 +62,7 @@ Fork changes stay isolated to a minimal surface:
 - `ui/desktop/src/components/onboarding/OnboardingGuard.tsx` & `AiProviderContext.tsx` (a third choice on the first page opens the workbench without an AI provider; the Agent panel then shows "Connect a provider" in place of the chat box)
 - `ui/desktop/src/components/recipes/RecipesView.tsx`, `ui/desktop/src/components/schedule/SchedulesView.tsx` & `ScheduleDetailView.tsx` (`<ConnectProviderNotice />` and no run buttons when there is no AI provider; a run of a schedule opens in the Agent panel of the open job)
 - Flamingo mark in place of the goose. Component and file names (`Goose`, `GooseLogo`, `Bird1`–`Bird6`, `LoadingGoose`) stay as upstream has them, so merges stay small; on a conflict, keep PatBeam's drawing:
-  - `ui/desktop/src/components/icons/{Goose,Geese,Bird1..6,FlamingoPoses}.tsx`, `AnimatedIcons.tsx` (thinking poses) and `--color-flamingo` in `ui/desktop/src/styles/main.css`
+  - `ui/desktop/src/components/icons/{Goose,Geese,Bird1..6,FlamingoPoses,FlamingoFlying}.tsx`, `AnimatedIcons.tsx` (thinking poses) and `--color-flamingo` in `ui/desktop/src/styles/main.css`
   - `ui/desktop/src/images/` (app, tray and `icon.icon` icons) & `ui/desktop/electron-builder.nsis.{header,sidebar}.bmp`
   - `LoadingGoose.tsx`, `ErrorBoundary.tsx` & their strings in `ui/desktop/src/i18n/messages/`
   - `crates/goose-cli/src/session/{output,thinking}.rs` & `crates/goose-cli/src/commands/term.rs`

@@ -39,7 +39,7 @@
     "defaultMessage": "确定要删除“{name}”吗？此操作无法撤销。"
   },
   "appsView.description": {
-    "defaultMessage": "来自你 MCP 服务器的应用，以及 goose 自己构建的应用。你可以通过聊天界面让它创建新应用，新应用会显示在这里。"
+    "defaultMessage": "来自你 MCP 服务器的应用，以及 PatBeam 自己构建的应用。你可以通过聊天界面让它创建新应用，新应用会显示在这里。"
   },
   "appsView.errorLoading": {
     "defaultMessage": "加载应用出错：{error}"
@@ -57,7 +57,7 @@
     "defaultMessage": "正在加载应用…"
   },
   "appsView.noAppsDescription": {
-    "defaultMessage": "打开聊天，告诉 goose 你想要什么应用，它可以为你构建一个，然后出现在这里。或者如果有人分享了一个应用，你可以用上面的按钮导入。"
+    "defaultMessage": "打开聊天，告诉 PatBeam 你想要什么应用，它可以为你构建一个，然后出现在这里。或者如果有人分享了一个应用，你可以用上面的按钮导入。"
   },
   "appsView.noAppsTitle": {
     "defaultMessage": "暂无可用应用"
@@ -96,7 +96,7 @@
     "defaultMessage": "凭据已删除"
   },
   "authSettings.description": {
-    "defaultMessage": "管理 goose 在本地存储的提供商凭据。"
+    "defaultMessage": "管理 PatBeam 在本地存储的提供商凭据。"
   },
   "authSettings.empty": {
     "defaultMessage": "未找到本地存储的提供商凭据。"
@@ -183,10 +183,10 @@
     "defaultMessage": "启动"
   },
   "chat.notification.taskComplete.body": {
-    "defaultMessage": "点击这里让 Goose 窗口回到前台。"
+    "defaultMessage": "点击这里让 PatBeam 窗口回到前台。"
   },
   "chat.notification.taskComplete.title": {
-    "defaultMessage": "Goose 完成任务了。"
+    "defaultMessage": "PatBeam 完成任务了。"
   },
   "chatInput.attachmentImageLimit": {
     "defaultMessage": "每条消息最多可附加 {limit} 张图片"
@@ -240,13 +240,13 @@
     "defaultMessage": "正在等待图片保存…"
   },
   "chatSettings.modeDescription": {
-    "defaultMessage": "选择 Goose 在新会话中使用的默认模式。已有会话保持当前模式。"
+    "defaultMessage": "选择 PatBeam 在新会话中使用的默认模式。已有会话保持当前模式。"
   },
   "chatSettings.modeTitle": {
     "defaultMessage": "默认模式"
   },
   "chatSettings.responseStylesDescription": {
-    "defaultMessage": "选择 Goose 格式化和呈现回复的方式"
+    "defaultMessage": "选择 PatBeam 格式化和呈现回复的方式"
   },
   "chatSettings.responseStylesTitle": {
     "defaultMessage": "回复风格"
@@ -267,10 +267,10 @@
     "defaultMessage": "配置编辑器"
   },
   "configSettings.description": {
-    "defaultMessage": "编辑你的 goose 配置项"
+    "defaultMessage": "编辑你的 PatBeam 配置项"
   },
   "configSettings.descriptionWithProvider": {
-    "defaultMessage": "编辑你的 goose 配置项（当前为 {provider} 的配置）"
+    "defaultMessage": "编辑你的 PatBeam 配置项（当前为 {provider} 的配置）"
   },
   "configSettings.done": {
     "defaultMessage": "完成"
@@ -390,7 +390,7 @@
     "defaultMessage": "{model} · {limit} 词元上下文窗口"
   },
   "contextXray.providerManagesContext": {
-    "defaultMessage": "{provider} 自行保存对话历史，只从 goose 接收最新的提示，因此没有可拆解的请求。"
+    "defaultMessage": "{provider} 自行保存对话历史，只从 PatBeam 接收最新的提示，因此没有可拆解的请求。"
   },
   "contextXray.refresh": {
     "defaultMessage": "刷新"
@@ -414,7 +414,7 @@
     "defaultMessage": "最大轮次"
   },
   "conversationLimitsDropdown.maxTurnsDescription": {
-    "defaultMessage": "Goose 请求用户输入前的最大 agent 轮次"
+    "defaultMessage": "PatBeam 请求用户输入前的最大 agent 轮次"
   },
   "costTracker.costUnavailable": {
     "defaultMessage": "无法获取 {model} 的费用数据（输入 {inputTokens}、输出 {outputTokens} 词元）"
@@ -834,7 +834,7 @@
     "defaultMessage": "编辑 {name} 设置"
   },
   "defaultCardButtons.getStarted": {
-    "defaultMessage": "开始使用 goose！"
+    "defaultMessage": "开始使用 PatBeam！"
   },
   "defaultProviderSetupForm.apiHostLabel": {
     "defaultMessage": "API 主机"
@@ -1086,7 +1086,7 @@
     "defaultMessage": "连接失败"
   },
   "extensionConnectionTest.requestFailed": {
-    "defaultMessage": "Goose 未能完成连接测试。"
+    "defaultMessage": "PatBeam 未能完成连接测试。"
   },
   "extensionConnectionTest.signIn": {
     "defaultMessage": "需要登录"
@@ -1263,7 +1263,7 @@
     "defaultMessage": "在此启用的扩展将作为新聊天的默认扩展。你也可以在聊天过程中切换活跃的扩展。"
   },
   "extensionsView.description": {
-    "defaultMessage": "这些扩展使用模型上下文协议（MCP）。它们可以通过三大组件扩展 Goose 的能力：Prompts、Resources 和 Tools。按 {searchShortcut} 搜索。"
+    "defaultMessage": "这些扩展使用模型上下文协议（MCP）。它们可以通过三大组件扩展 PatBeam 的能力：Prompts、Resources 和 Tools。按 {searchShortcut} 搜索。"
   },
   "extensionsView.heading": {
     "defaultMessage": "扩展"
@@ -1281,13 +1281,13 @@
     "defaultMessage": "AA:BB:CC:… 或 sha256/base64"
   },
   "externalBackendSection.description": {
-    "defaultMessage": "默认情况下 Goose 会启动本地后端。此选项用于连接到外部的 ACP 兼容后端。"
+    "defaultMessage": "默认情况下 PatBeam 会启动本地后端。此选项用于连接到外部的 ACP 兼容后端。"
   },
   "externalBackendSection.fingerprintRequiresHttps": {
     "defaultMessage": "使用证书指纹时 URL 必须为 https"
   },
   "externalBackendSection.restartNote": {
-    "defaultMessage": "更改将应用于新的聊天窗口。重启 Goose 可更新现有窗口。"
+    "defaultMessage": "更改将应用于新的聊天窗口。重启 PatBeam 可更新现有窗口。"
   },
   "externalBackendSection.secretKey": {
     "defaultMessage": "密钥"
@@ -1302,7 +1302,7 @@
     "defaultMessage": "后端基础 URL"
   },
   "externalBackendSection.serverUrlHelp": {
-    "defaultMessage": "输入 HTTP(S) 基础 URL。Goose 会检查该地址下的 /status，并连接到其下的 /acp。"
+    "defaultMessage": "输入 HTTP(S) 基础 URL。PatBeam 会检查该地址下的 /status，并连接到其下的 /acp。"
   },
   "externalBackendSection.title": {
     "defaultMessage": "外部后端（ACP）"
@@ -1365,7 +1365,7 @@
     "defaultMessage": "Developer"
   },
   "goosehintsModal.dialogDescription": {
-    "defaultMessage": "为你的项目提供额外上下文，改善与 Goose 的沟通"
+    "defaultMessage": "为你的项目提供额外上下文，改善与 PatBeam 的沟通"
   },
   "goosehintsModal.dialogTitle": {
     "defaultMessage": "配置项目提示（.goosehints）"
@@ -1386,7 +1386,7 @@
     "defaultMessage": "已找到 .goosehints 文件：{filePath}"
   },
   "goosehintsModal.helpText1": {
-    "defaultMessage": ".goosehints 是一个文本文件，用于为你的项目提供额外上下文，改善与 Goose 的沟通。"
+    "defaultMessage": ".goosehints 是一个文本文件，用于为你的项目提供额外上下文，改善与 PatBeam 的沟通。"
   },
   "goosehintsModal.helpText2": {
     "defaultMessage": "请确认已在扩展页面启用 {bold} 扩展。此扩展是使用 .goosehints 所必需的。你需要重启会话，.goosehints 的更新才会生效。"
@@ -1413,13 +1413,13 @@
     "defaultMessage": "配置"
   },
   "goosehintsSection.description": {
-    "defaultMessage": "配置项目的 .goosehints 文件，为 Goose 提供额外上下文"
+    "defaultMessage": "配置项目的 .goosehints 文件，为 PatBeam 提供额外上下文"
   },
   "goosehintsSection.title": {
     "defaultMessage": "项目提示（.goosehints）"
   },
   "groupedExtensionLoadingToast.askGoose": {
-    "defaultMessage": "问问 goose"
+    "defaultMessage": "问问 PatBeam"
   },
   "groupedExtensionLoadingToast.collapseDetails": {
     "defaultMessage": "收起详情"
@@ -1539,7 +1539,7 @@
     "defaultMessage": "Hugging Face"
   },
   "imagePreview.altText": {
-    "defaultMessage": "goose 图片"
+    "defaultMessage": "PatBeam 图片"
   },
   "imagePreview.clickToExpand": {
     "defaultMessage": "点击展开"
@@ -1587,7 +1587,7 @@
     "defaultMessage": "配方文件"
   },
   "importRecipeForm.reviewWarning": {
-    "defaultMessage": "在将配方文件添加到 goose 之前，请务必先审查其内容。"
+    "defaultMessage": "在将配方文件添加到 PatBeam 之前，请务必先审查其内容。"
   },
   "importRecipeForm.schemaDescription": {
     "defaultMessage": "你的 YAML 或 JSON 文件应遵循此结构。必填字段：title、description，以及 instructions 或 prompt 之一。"
@@ -1698,13 +1698,13 @@
     "defaultMessage": "应用内快捷键"
   },
   "keyboardShortcuts.categoryApplicationDescription": {
-    "defaultMessage": "当 Goose 为活动应用时，这些快捷键生效"
+    "defaultMessage": "当 PatBeam 为活动应用时，这些快捷键生效"
   },
   "keyboardShortcuts.categoryGlobal": {
     "defaultMessage": "全局快捷键"
   },
   "keyboardShortcuts.categoryGlobalDescription": {
-    "defaultMessage": "这些快捷键系统范围内有效，即使 Goose 未聚焦"
+    "defaultMessage": "这些快捷键系统范围内有效，即使 PatBeam 未聚焦"
   },
   "keyboardShortcuts.categorySearch": {
     "defaultMessage": "搜索快捷键"
@@ -1746,10 +1746,10 @@
     "defaultMessage": "查找上一个"
   },
   "keyboardShortcuts.focusWindowDescription": {
-    "defaultMessage": "从任何位置将 Goose 窗口置于前台"
+    "defaultMessage": "从任何位置将 PatBeam 窗口置于前台"
   },
   "keyboardShortcuts.focusWindowLabel": {
-    "defaultMessage": "聚焦 Goose 窗口"
+    "defaultMessage": "聚焦 PatBeam 窗口"
   },
   "keyboardShortcuts.loading": {
     "defaultMessage": "加载中…"
@@ -1761,7 +1761,7 @@
     "defaultMessage": "新建聊天"
   },
   "keyboardShortcuts.newChatWindowDescription": {
-    "defaultMessage": "打开一个新的 Goose 窗口"
+    "defaultMessage": "打开一个新的 PatBeam 窗口"
   },
   "keyboardShortcuts.newChatWindowLabel": {
     "defaultMessage": "新聊天窗口"
@@ -1800,7 +1800,7 @@
     "defaultMessage": "重置为默认"
   },
   "keyboardShortcuts.restartDescription": {
-    "defaultMessage": "应用快捷键（如新建聊天、设置等）的更改需要重启 Goose 才能生效。全局快捷键（聚焦窗口、快速启动器）立即生效。"
+    "defaultMessage": "应用快捷键（如新建聊天、设置等）的更改需要重启 PatBeam 才能生效。全局快捷键（聚焦窗口、快速启动器）立即生效。"
   },
   "keyboardShortcuts.restartRequired": {
     "defaultMessage": "需要重启"
@@ -1830,7 +1830,7 @@
     "defaultMessage": "切换导航"
   },
   "launcher.placeholder": {
-    "defaultMessage": "问 goose 任何问题…"
+    "defaultMessage": "问 PatBeam 任何问题…"
   },
   "liveVoice.connecting": {
     "defaultMessage": "正在连接实时语音"
@@ -1857,7 +1857,7 @@
     "defaultMessage": "取消麦克风静音"
   },
   "liveVoiceSettings.description": {
-    "defaultMessage": "与 Goose 进行实时语音对话"
+    "defaultMessage": "与 PatBeam 进行实时语音对话"
   },
   "liveVoiceSettings.title": {
     "defaultMessage": "实时语音"
@@ -2535,7 +2535,7 @@
     "defaultMessage": "服务器可能正在启动或暂时不可用。"
   },
   "onboardingGuard.checkProviderErrorTitle": {
-    "defaultMessage": "无法连接到 Goose 服务器"
+    "defaultMessage": "无法连接到 PatBeam 服务器"
   },
   "onboardingGuard.retry": {
     "defaultMessage": "重试"
@@ -2544,7 +2544,7 @@
     "defaultMessage": "你的本地 AI agent。连接 AI 模型提供商即可开始。"
   },
   "onboardingGuard.welcomeTitle": {
-    "defaultMessage": "欢迎使用 goose"
+    "defaultMessage": "欢迎使用 PatBeam"
   },
   "onboardingGuard.withoutAi": {
     "defaultMessage": "不使用 AI 打开案件"
@@ -2553,7 +2553,7 @@
     "defaultMessage": "您可以阅读文件并检查权利要求的依据。聊天需要提供商，您可以稍后连接。"
   },
   "onboardingSuccess.allSet": {
-    "defaultMessage": "一切就绪，可以开始使用 goose 了。"
+    "defaultMessage": "一切就绪，可以开始使用 PatBeam 了。"
   },
   "onboardingSuccess.connectedTo": {
     "defaultMessage": "已连接到 {providerName}"
@@ -2568,7 +2568,7 @@
     "defaultMessage": "本地模型就绪"
   },
   "onboardingSuccess.privacyDescription": {
-    "defaultMessage": "匿名使用数据有助于改善 goose。我们绝不采集你的对话、代码或个人数据。"
+    "defaultMessage": "匿名使用数据有助于改善 PatBeam。我们绝不采集你的对话、代码或个人数据。"
   },
   "onboardingSuccess.privacyTitle": {
     "defaultMessage": "隐私"
@@ -2784,10 +2784,10 @@
     "defaultMessage": "会话指标（时长、交互次数、词元用量）"
   },
   "privacyInfoModal.collectVersion": {
-    "defaultMessage": "goose 版本和安装方式"
+    "defaultMessage": "PatBeam 版本和安装方式"
   },
   "privacyInfoModal.description": {
-    "defaultMessage": "匿名使用数据帮助我们理解 goose 的使用情况并找出改进方向。"
+    "defaultMessage": "匿名使用数据帮助我们理解 PatBeam 的使用情况并找出改进方向。"
   },
   "privacyInfoModal.neverCollect": {
     "defaultMessage": "我们绝不采集你的对话、代码、工具参数、错误消息或任何个人数据。你随时可以在“设置”中更改此设置。"
@@ -2862,7 +2862,7 @@
     "defaultMessage": "Patent Practice"
   },
   "promptsSettings.promptEditingDescription": {
-    "defaultMessage": "自定义在不同上下文中定义 goose 行为的提示词。这些提示词使用 Jinja2 模板语法。修改模板变量时请小心，错误的更改可能导致功能失效。欢迎把改进分享给社区。"
+    "defaultMessage": "自定义在不同上下文中定义 PatBeam 行为的提示词。这些提示词使用 Jinja2 模板语法。修改模板变量时请小心，错误的更改可能导致功能失效。欢迎把改进分享给社区。"
   },
   "promptsSettings.promptEditingTitle": {
     "defaultMessage": "提示词编辑"
@@ -2928,7 +2928,7 @@
     "defaultMessage": "登录中…"
   },
   "providerConfigurationModal.addApiKeyDescription": {
-    "defaultMessage": "添加此提供商的 API 密钥以接入 goose"
+    "defaultMessage": "添加此提供商的 API 密钥以接入 PatBeam"
   },
   "providerConfigurationModal.browserWindowHint": {
     "defaultMessage": "将打开浏览器窗口，请完成登录。"
@@ -2976,7 +2976,7 @@
     "defaultMessage": "错误"
   },
   "providerConfigurationModal.externalSetupIntro": {
-    "defaultMessage": "此提供商在 goose 之外配置。请按照以下步骤："
+    "defaultMessage": "此提供商在 PatBeam 之外配置。请按照以下步骤："
   },
   "providerConfigurationModal.goBack": {
     "defaultMessage": "返回"
@@ -3057,7 +3057,7 @@
     "defaultMessage": "正在加载提供商…"
   },
   "providerSettings.onboardingDescription": {
-    "defaultMessage": "选择一个 AI 模型提供商来开始使用 goose。你需要用各提供商生成的 API 密钥，密钥将加密后本地存储。你随时可以在设置中更改提供商。"
+    "defaultMessage": "选择一个 AI 模型提供商来开始使用 PatBeam。你需要用各提供商生成的 API 密钥，密钥将加密后本地存储。你随时可以在设置中更改提供商。"
   },
   "providerSettings.otherProviders": {
     "defaultMessage": "其他提供商"
@@ -3987,7 +3987,7 @@
     "defaultMessage": "聊天历史"
   },
   "sessions.chatHistoryDesc": {
-    "defaultMessage": "查看并搜索你与 Goose 的过往对话。按 {shortcut} 搜索。"
+    "defaultMessage": "查看并搜索你与 PatBeam 的过往对话。按 {shortcut} 搜索。"
   },
   "sessions.close": {
     "defaultMessage": "关闭"
@@ -4170,7 +4170,7 @@
     "defaultMessage": "Agent 循环"
   },
   "settings.appearance.description": {
-    "defaultMessage": "配置 goose 在你系统中的外观"
+    "defaultMessage": "配置 PatBeam 在你系统中的外观"
   },
   "settings.appearance.title": {
     "defaultMessage": "外观"
@@ -4185,13 +4185,13 @@
     "defaultMessage": "费用跟踪"
   },
   "settings.dockIcon.description": {
-    "defaultMessage": "在 Dock 中显示 goose"
+    "defaultMessage": "在 Dock 中显示 PatBeam"
   },
   "settings.dockIcon.title": {
     "defaultMessage": "Dock 图标"
   },
   "settings.help.description": {
-    "defaultMessage": "通过报告问题或请求新功能帮助我们改进 goose"
+    "defaultMessage": "通过报告问题或请求新功能帮助我们改进 PatBeam"
   },
   "settings.help.reportBug": {
     "defaultMessage": "报告 Bug"
@@ -4203,7 +4203,7 @@
     "defaultMessage": "帮助与反馈"
   },
   "settings.language.description": {
-    "defaultMessage": "选择 goose 的显示语言"
+    "defaultMessage": "选择 PatBeam 的显示语言"
   },
   "settings.language.dutch": {
     "defaultMessage": "荷兰语"
@@ -4263,7 +4263,7 @@
     "defaultMessage": "繁体中文"
   },
   "settings.menuBarIcon.description": {
-    "defaultMessage": "在菜单栏显示 goose"
+    "defaultMessage": "在菜单栏显示 PatBeam"
   },
   "settings.menuBarIcon.title": {
     "defaultMessage": "菜单栏图标"
@@ -4284,7 +4284,7 @@
     "defaultMessage": "点击“通知”"
   },
   "settings.notifications.modal.macStep3": {
-    "defaultMessage": "在应用列表中找到并选择 goose"
+    "defaultMessage": "在应用列表中找到并选择 PatBeam"
   },
   "settings.notifications.modal.macStep4": {
     "defaultMessage": "启用通知并按需调整设置"
@@ -4302,7 +4302,7 @@
     "defaultMessage": "前往 系统 > 通知"
   },
   "settings.notifications.modal.winStep3": {
-    "defaultMessage": "在应用列表中找到并选择 goose"
+    "defaultMessage": "在应用列表中找到并选择 PatBeam"
   },
   "settings.notifications.modal.winStep4": {
     "defaultMessage": "开启通知并按需调整设置"
@@ -4311,7 +4311,7 @@
     "defaultMessage": "打开设置"
   },
   "settings.notifications.task.description": {
-    "defaultMessage": "窗口在后台时，Goose 完成任务后通知你"
+    "defaultMessage": "窗口在后台时，PatBeam 完成任务后通知你"
   },
   "settings.notifications.task.title": {
     "defaultMessage": "任务完成通知"
@@ -4320,19 +4320,19 @@
     "defaultMessage": "通知"
   },
   "settings.preventSleep.description": {
-    "defaultMessage": "goose 运行任务期间保持电脑不休眠（屏幕仍可锁定）"
+    "defaultMessage": "PatBeam 运行任务期间保持电脑不休眠（屏幕仍可锁定）"
   },
   "settings.preventSleep.title": {
     "defaultMessage": "阻止休眠"
   },
   "settings.theme.description": {
-    "defaultMessage": "自定义 goose 的外观和风格"
+    "defaultMessage": "自定义 PatBeam 的外观和风格"
   },
   "settings.theme.title": {
     "defaultMessage": "主题"
   },
   "settings.updates.description": {
-    "defaultMessage": "检查并安装更新，让 goose 保持最佳状态"
+    "defaultMessage": "检查并安装更新，让 PatBeam 保持最佳状态"
   },
   "settings.updates.title": {
     "defaultMessage": "更新"
@@ -4425,7 +4425,7 @@
     "defaultMessage": "搜索技能…"
   },
   "skillsView.skillsDescription": {
-    "defaultMessage": "查看已安装的用于扩展 Goose 能力的技能。按 {shortcut} 搜索。"
+    "defaultMessage": "查看已安装的用于扩展 PatBeam 能力的技能。按 {shortcut} 搜索。"
   },
   "skillsView.skillsTitle": {
     "defaultMessage": "技能"
@@ -4674,10 +4674,10 @@
     "defaultMessage": "使用其他提供商"
   },
   "telemetryConsentPrompt.description": {
-    "defaultMessage": "是否愿意分享匿名使用数据帮助改进 goose？我们绝不采集你的对话、代码或个人数据。"
+    "defaultMessage": "是否愿意分享匿名使用数据帮助改进 PatBeam？我们绝不采集你的对话、代码或个人数据。"
   },
   "telemetryConsentPrompt.heading": {
-    "defaultMessage": "帮助改进 goose"
+    "defaultMessage": "帮助改进 PatBeam"
   },
   "telemetryConsentPrompt.learnMore": {
     "defaultMessage": "了解更多"
@@ -4704,7 +4704,7 @@
     "defaultMessage": "隐私"
   },
   "telemetrySettings.toggleDescription": {
-    "defaultMessage": "通过分享匿名使用统计来帮助改进 goose。"
+    "defaultMessage": "通过分享匿名使用统计来帮助改进 PatBeam。"
   },
   "telemetrySettings.toggleLabel": {
     "defaultMessage": "匿名使用数据"
@@ -4785,10 +4785,10 @@
     "defaultMessage": "允许 {toolName} 吗？"
   },
   "toolConfirmation.gooseWouldLikeToCallWithName": {
-    "defaultMessage": "Goose 想调用 {toolName}，允许吗？"
+    "defaultMessage": "PatBeam 想调用 {toolName}，允许吗？"
   },
   "updateSection.autoDownload": {
-    "defaultMessage": "Goose 会在后台下载更新，并在你下次退出或重启时安装。"
+    "defaultMessage": "PatBeam 会在后台下载更新，并在你下次退出或重启时安装。"
   },
   "updateSection.autoDownloadDisabledByEnv": {
     "defaultMessage": "自动下载已通过 GOOSE_DISABLE_AUTO_DOWNLOAD 环境变量禁用。"
@@ -4809,7 +4809,7 @@
     "defaultMessage": "禁用自动更新下载"
   },
   "updateSection.disableAutoDownloadDesc": {
-    "defaultMessage": "启用后，Goose 会通知你有新版本，但不会自动下载。"
+    "defaultMessage": "启用后，PatBeam 会通知你有新版本，但不会自动下载。"
   },
   "updateSection.downloadNow": {
     "defaultMessage": "立即下载"
