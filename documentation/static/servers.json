@@ -189,6 +189,17 @@
     "environmentVariables": []
   },
   {
+    "id": "crypto-exchange-mcp",
+    "name": "Crypto Exchange Market Data",
+    "description": "Read-only live crypto market data across 10 exchanges (Hyperliquid, Binance, Bybit, OKX, Bitget, KuCoin, Gate.io, Coinbase, Kraken, and HTX): cross-exchange quotes, L2 order book depth, OHLCV candles, funding rates, and open interest.",
+    "command": "npx -y crypto-exchange-mcp-server@latest",
+    "link": "https://github.com/harbourlark/crypto-exchange-mcp-server",
+    "installation_notes": "No API key required. Strictly read-only public market data via npx (requires Node.js >= 20).",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": []
+  },
+  {
     "id": "datahub-mcp",
     "name": "DataHub",
     "description": "Data discovery and metadata platform for exploring datasets, lineage, and queries",
