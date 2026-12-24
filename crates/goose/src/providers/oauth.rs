@@ -947,7 +947,11 @@ impl OidcSignIn {
 /// this directory, so the name must not be able to point outside `oauth/`.
 // Percent-encodes every byte outside `[a-z0-9_-]`, so distinct provider names never share a
 // directory, also on case-insensitive file systems, and no name can leave the oauth directory.
+// An empty name gets a lone `%`, which no other name encodes to, instead of the oauth directory.
 fn cache_dir_name(provider_name: &str) -> String {
+    if provider_name.is_empty() {
+        return "%".to_string();
+    }
     provider_name
         .bytes()
         .map(|byte| match byte {
@@ -2192,6 +2196,7 @@ mod tests {
             ("..", "%2E%2E"),
             ("../../outside", "%2E%2E%2F%2E%2E%2Foutside"),
             ("a/b\\c", "a%2Fb%5Cc"),
+            ("", "%"),
         ] {
             let sign_in = OidcSignIn::new(name, &oidc_config("https://idp.example"));
             assert_eq!(sign_in.cache_dir, oauth_dir.join(directory), "{name}");
