@@ -2,7 +2,7 @@
 pub use oi_kit_agent::extension::ExtensionConfig as TransportConfig;
 pub use oi_kit_agent::extension::{
     name_to_key, Envs, ExtensionConfigResolver, ExtensionError, ExtensionInfo, ExtensionResult,
-    ProcessExit, DEFAULT_EXTENSION_TIMEOUT,
+    ProcessExit, CLIENT_SECRET_PREFIX, DEFAULT_EXTENSION_TIMEOUT,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
@@ -10,8 +10,6 @@ use std::sync::{LazyLock, Mutex};
 
 pub const DEFAULT_EXTENSION: &str = "developer";
 pub const DEFAULT_DISPLAY_NAME: &str = "Developer";
-
-const CLIENT_SECRET_PREFIX: &str = "GOOSE_CLIENT_SECRET_";
 
 static CLIENT_SECRETS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 
