@@ -313,6 +313,16 @@ pub async fn fetch_ollama_model_names(
         ));
     }
 
+    if matches!(
+        response.status(),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+    ) {
+        return Err(ProviderError::Authentication(format!(
+            "Failed to fetch models: HTTP {}",
+            response.status()
+        )));
+    }
+
     if !response.status().is_success() {
         return Err(ProviderError::RequestFailed(format!(
             "Failed to fetch models: HTTP {}",
@@ -795,6 +805,25 @@ mod tests {
             provider.fetch_supported_models().await,
             Err(ProviderError::EndpointNotFound(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn fetch_supported_models_reports_a_rejected_token_as_authentication() {
+        for status in [401, 403] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/api/tags"))
+                .respond_with(ResponseTemplate::new(status))
+                .mount(&server)
+                .await;
+
+            let models = provider_for(&server).fetch_supported_models().await;
+
+            assert!(
+                matches!(models, Err(ProviderError::Authentication(_))),
+                "{status}: {models:?}"
+            );
+        }
     }
 
     #[test]
