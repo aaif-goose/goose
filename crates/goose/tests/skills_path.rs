@@ -201,3 +201,35 @@ fn listed_symlinked_project_plugin_skills_stay_read_only() {
         );
     }
 }
+
+fn assert_user_plugin_is_editable(fixture: &Fixture) {
+    let skill = fixture.find("in-user-plugin");
+    assert!(skill.global && skill.writable);
+    update(&skill).unwrap();
+    export_source(SourceType::Skill, &skill.path).unwrap();
+    fixture.create(None).unwrap();
+    delete_source(SourceType::Skill, &skill.path).unwrap();
+}
+
+#[test]
+fn listed_user_plugin_skills_can_be_edited() {
+    let fixture = Fixture::new(&["goose/.agents/plugins/usr/skills"]);
+    fixture.write_skill("goose/.agents/plugins/usr/skills/in-user-plugin", "plugin");
+
+    assert_user_plugin_is_editable(&fixture);
+}
+
+#[cfg(unix)]
+#[test]
+fn listed_user_plugin_skills_can_be_edited_when_home_is_symlinked() {
+    for listed in [
+        "goose/.agents/plugins/usr/skills",
+        "real/.agents/plugins/usr/skills",
+    ] {
+        let fixture = Fixture::new(&[listed]);
+        fixture.write_skill("real/.agents/plugins/usr/skills/in-user-plugin", "plugin");
+        std::os::unix::fs::symlink(fixture.path("real"), fixture.path("goose")).unwrap();
+
+        assert_user_plugin_is_editable(&fixture);
+    }
+}

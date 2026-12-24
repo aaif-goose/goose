@@ -173,8 +173,17 @@ fn canonicalize_or_original(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
+fn is_user_plugin_path(path: &Path) -> bool {
+    let plugins_dir = Paths::plugins_dir();
+    let canonical_plugins_dir = canonicalize_or_original(&plugins_dir);
+    path.starts_with(&plugins_dir)
+        || path
+            .ancestors()
+            .any(|ancestor| canonicalize_or_original(ancestor) == canonical_plugins_dir)
+}
+
 fn is_lexical_project_plugin_path(path: &Path) -> bool {
-    if path.starts_with(Paths::plugins_dir()) {
+    if is_user_plugin_path(path) {
         return false;
     }
 
@@ -199,7 +208,7 @@ fn is_project_plugin_skill(path: &Path, project_plugin_roots: &[PathBuf]) -> boo
     if is_lexical_project_plugin_path(path) {
         return true;
     }
-    if path.starts_with(Paths::plugins_dir()) {
+    if is_user_plugin_path(path) {
         return false;
     }
 

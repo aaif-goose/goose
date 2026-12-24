@@ -76,6 +76,12 @@ You can also set it in [`config.yaml`](/docs/guides/config-files):
 GOOSE_SKILLS_PATH: "~/team-skills:/opt/company/skills"
 ```
 
+On Windows, use single quotes, because backslashes in double quotes make the YAML invalid:
+
+```yaml
+GOOSE_SKILLS_PATH: '~\team-skills;C:\company\skills'
+```
+
 Leave it unset or blank to use the default locations.
 
 ## Creating a Skill
