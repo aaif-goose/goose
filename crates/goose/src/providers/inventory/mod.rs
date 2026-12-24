@@ -1055,6 +1055,10 @@ pub fn declarative_inventory_identity(
             "oauth_scopes".to_string(),
             serde_json::to_string(&oauth.scopes)?,
         );
+        // Each provider keeps its own sign-in, which can be an account with other models.
+        identity
+            .secret_inputs
+            .insert("oauth_tokens_of".to_string(), config.name.clone());
     }
 
     Ok(identity)

@@ -2110,6 +2110,27 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn oidc_providers_with_the_same_settings_keep_their_own_model_inventory() {
+        let first = oidc_provider(
+            "openai",
+            "https://gateway.example/v1",
+            "https://idp.example",
+        );
+        let mut second = first.clone();
+        second.name = "custom_openai_gateway_for_another_account".to_string();
+        let inventory_key = |config: &DeclarativeProviderConfig| {
+            crate::providers::inventory::declarative_inventory_identity(config)
+                .unwrap()
+                .into_identity()
+                .unwrap()
+                .inventory_key
+        };
+
+        assert_ne!(inventory_key(&first), inventory_key(&second));
+        assert_eq!(inventory_key(&first), inventory_key(&first.clone()));
+    }
+
     #[tokio::test]
     async fn oidc_provider_entry_signs_in_and_out_through_goose() {
         let _root = crate::config::paths::IsolatedPathRoot::new();
