@@ -29,6 +29,7 @@ const acp = vi.hoisted(() => ({
   acpGetProviderDetails: vi.fn(),
   acpGetCustomProvider: vi.fn(),
   acpAuthenticateProvider: vi.fn(),
+  acpUpdateCustomProviderFromRequest: vi.fn(),
 }));
 
 vi.mock('../../../acp/providers', () => acp);
@@ -126,6 +127,57 @@ describe('ProviderGrid', () => {
 
     expect(acp.acpAuthenticateProvider).toHaveBeenCalledWith('custom_gateway');
     await vi.waitFor(() => expect(refreshProviders).toHaveBeenCalled());
+  });
+
+  it('saves the edits in the form before it signs in', async () => {
+    acp.acpListCatalogProviderDetails.mockResolvedValue([]);
+    acp.acpGetCustomProvider.mockResolvedValue({
+      provider: {
+        engine: 'openai',
+        displayName: 'Gateway',
+        apiUrl: 'https://gateway.example.com/v1',
+        models: ['model-a'],
+        supportsStreaming: true,
+        requiresAuth: true,
+        toolshim: false,
+      },
+      editable: true,
+    });
+    acp.acpUpdateCustomProviderFromRequest.mockReset().mockResolvedValue(undefined);
+    acp.acpAuthenticateProvider.mockReset().mockResolvedValue(undefined);
+    const gateway = provider('custom_gateway', 'Gateway', { provider_type: 'Custom' });
+    gateway.metadata.config_keys = [
+      { name: 'CUSTOM_GATEWAY_OAUTH_TOKEN', required: true, secret: true, oauth_flow: true },
+    ];
+    const user = userEvent.setup();
+    render(
+      <ProviderGrid
+        providers={[gateway]}
+        isOnboarding={false}
+        refreshProviders={vi.fn()}
+        setView={vi.fn()}
+      />,
+      { wrapper: IntlTestWrapper }
+    );
+
+    await user.type(screen.getByTestId('provider-search-input'), 'gateway');
+    await user.click(await screen.findByTestId('provider-card-custom_gateway'));
+    await screen.findByRole('button', { name: 'Sign in' });
+    const apiUrl = document.getElementById('api-url') as HTMLInputElement;
+    await user.clear(apiUrl);
+    await user.type(apiUrl, 'https://new-gateway.example.com/v1');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    await vi.waitFor(() =>
+      expect(acp.acpAuthenticateProvider).toHaveBeenCalledWith('custom_gateway')
+    );
+    expect(acp.acpUpdateCustomProviderFromRequest).toHaveBeenCalledWith(
+      'custom_gateway',
+      expect.objectContaining({ api_url: 'https://new-gateway.example.com/v1' })
+    );
+    expect(acp.acpUpdateCustomProviderFromRequest.mock.invocationCallOrder[0]).toBeLessThan(
+      acp.acpAuthenticateProvider.mock.invocationCallOrder[0]
+    );
   });
 
   it('leaves the form of another provider open when an earlier sign-in finishes', async () => {

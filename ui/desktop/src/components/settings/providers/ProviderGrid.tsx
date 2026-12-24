@@ -180,22 +180,28 @@ function ProviderCards({
     [editingProvider, refreshProviders]
   );
 
-  const handleSignInCustomProvider = useCallback(async () => {
-    if (!editingProvider) return;
+  const handleSignInCustomProvider = useCallback(
+    async (data: UpdateCustomProviderRequest) => {
+      if (!editingProvider) return;
 
-    const providerId = editingProvider.id;
-    const formCloses = customProviderFormCloses.current;
-    await acpAuthenticateProvider(providerId);
-    if (formCloses !== customProviderFormCloses.current) {
-      refreshProviders();
-      return;
-    }
-    setShowCustomProviderModal(false);
-    setEditingProvider(null);
-    await refreshProviders();
-    setSwitchModelProvider(providerId);
-    setShowSwitchModelModal(true);
-  }, [editingProvider, refreshProviders]);
+      const providerId = editingProvider.id;
+      const formCloses = customProviderFormCloses.current;
+      if (editingProvider.isEditable) {
+        await acpUpdateCustomProviderFromRequest(providerId, data);
+      }
+      await acpAuthenticateProvider(providerId);
+      if (formCloses !== customProviderFormCloses.current) {
+        refreshProviders();
+        return;
+      }
+      setShowCustomProviderModal(false);
+      setEditingProvider(null);
+      await refreshProviders();
+      setSwitchModelProvider(providerId);
+      setShowSwitchModelModal(true);
+    },
+    [editingProvider, refreshProviders]
+  );
 
   const handleDeleteCustomProvider = useCallback(async () => {
     if (!editingProvider) return;

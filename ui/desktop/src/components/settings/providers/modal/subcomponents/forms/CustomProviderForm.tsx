@@ -218,7 +218,8 @@ interface CustomProviderFormProps {
   initialData: UpdateCustomProviderRequest | null;
   isEditable: boolean;
   /** Set for a provider that signs in with an OpenID Connect issuer instead of an API key. */
-  onSignIn?: () => Promise<void>;
+  /** Gets the form values, so that edits made before signing in can be saved first. */
+  onSignIn?: (data: UpdateCustomProviderRequest) => Promise<void>;
 }
 
 export default function CustomProviderForm({
@@ -298,12 +299,72 @@ export default function CustomProviderForm({
     onCancel();
   };
 
+  const buildRequest = (): UpdateCustomProviderRequest | null => {
+    setValidationErrors({});
+
+    const errors: Record<string, string> = {};
+    if (!displayName) errors.displayName = intl.formatMessage(i18n.displayNameRequired);
+    if (!apiUrl) errors.apiUrl = intl.formatMessage(i18n.apiUrlRequired);
+    const existingHadAuth = initialData && initialData.requires_auth;
+    if (requiresAuth && !apiKey && !existingHadAuth)
+      errors.apiKey = intl.formatMessage(i18n.apiKeyRequired);
+    if (!models) errors.models = intl.formatMessage(i18n.modelsRequired);
+
+    if (Object.keys(errors).length > 0) {
+      setValidationErrors(errors);
+      return null;
+    }
+
+    const modelList = models
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean);
+
+    let allHeaders = [...headers];
+
+    if (newHeaderKey.trim() && newHeaderValue.trim()) {
+      const keyHasSpaces = newHeaderKey.includes(' ');
+      const normalizedPendingKey = newHeaderKey.trim().toLowerCase();
+      const isDuplicate = headers.some((h) => h.key.trim().toLowerCase() === normalizedPendingKey);
+
+      if (!keyHasSpaces && !isDuplicate) {
+        allHeaders.push({ key: newHeaderKey, value: newHeaderValue });
+      }
+    }
+
+    const headersObject = allHeaders.reduce(
+      (acc, header) => {
+        if (header.key.trim() && header.value.trim()) {
+          acc[header.key.trim()] = header.value.trim();
+        }
+        return acc;
+      },
+      {} as Record<string, string>
+    );
+
+    return {
+      engine,
+      display_name: displayName,
+      api_url: apiUrl,
+      api_key: apiKey,
+      models: modelList,
+      supports_streaming: supportsStreaming,
+      toolshim,
+      requires_auth: requiresAuth,
+      headers: headersObject,
+      catalog_provider_id: initialData?.catalog_provider_id ?? undefined,
+      base_path: basePath || undefined,
+    };
+  };
+
   const handleSignIn = async () => {
     if (!onSignIn) return;
+    const request = buildRequest();
+    if (!request) return;
     setIsSigningIn(true);
     setSignInError(null);
     try {
-      await onSignIn();
+      await onSignIn(request);
     } catch (error) {
       setSignInError(intl.formatMessage(i18n.signInFailed, { error: errorMessage(error) }));
     } finally {
@@ -388,62 +449,11 @@ export default function CustomProviderForm({
     e.preventDefault();
     const contextVersion = contextVersionRef.current;
     setSubmitError(null);
-    setValidationErrors({});
-
-    const errors: Record<string, string> = {};
-    if (!displayName) errors.displayName = intl.formatMessage(i18n.displayNameRequired);
-    if (!apiUrl) errors.apiUrl = intl.formatMessage(i18n.apiUrlRequired);
-    const existingHadAuth = initialData && initialData.requires_auth;
-    if (requiresAuth && !apiKey && !existingHadAuth)
-      errors.apiKey = intl.formatMessage(i18n.apiKeyRequired);
-    if (!models) errors.models = intl.formatMessage(i18n.modelsRequired);
-
-    if (Object.keys(errors).length > 0) {
-      setValidationErrors(errors);
-      return;
-    }
-
-    const modelList = models
-      .split(',')
-      .map((name) => name.trim())
-      .filter(Boolean);
-
-    let allHeaders = [...headers];
-
-    if (newHeaderKey.trim() && newHeaderValue.trim()) {
-      const keyHasSpaces = newHeaderKey.includes(' ');
-      const normalizedPendingKey = newHeaderKey.trim().toLowerCase();
-      const isDuplicate = headers.some((h) => h.key.trim().toLowerCase() === normalizedPendingKey);
-
-      if (!keyHasSpaces && !isDuplicate) {
-        allHeaders.push({ key: newHeaderKey, value: newHeaderValue });
-      }
-    }
-
-    const headersObject = allHeaders.reduce(
-      (acc, header) => {
-        if (header.key.trim() && header.value.trim()) {
-          acc[header.key.trim()] = header.value.trim();
-        }
-        return acc;
-      },
-      {} as Record<string, string>
-    );
+    const request = buildRequest();
+    if (!request) return;
 
     try {
-      await onSubmit({
-        engine,
-        display_name: displayName,
-        api_url: apiUrl,
-        api_key: apiKey,
-        models: modelList,
-        supports_streaming: supportsStreaming,
-        toolshim,
-        requires_auth: requiresAuth,
-        headers: headersObject,
-        catalog_provider_id: initialData?.catalog_provider_id ?? undefined,
-        base_path: basePath || undefined,
-      });
+      await onSubmit(request);
     } catch (error) {
       if (contextVersionRef.current !== contextVersion) return;
       console.error('Failed to save custom provider:', error);
