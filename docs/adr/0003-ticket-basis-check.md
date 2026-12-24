@@ -71,7 +71,10 @@ The check compares words. It never says that an amendment is allowed. That decis
 - **Added text that no row compares** has a neutral grey background, never a result colour.
 - **In a Word application, "Use as basis" is in the list,** because the menu on a selection exists only for PDF files.
 - **OCR starts only with "Read with OCR",** for the pages that have no text.
-- **Not done yet:** the choice of a version to compare with, for a Word file with no tracked changes (rule 8). "Basis" shows only when the file has tracked changes.
+- **A Word file with no tracked changes** (rule 8, added on 2026-12-24): "Basis" asks for a version from the history and then shows the changes since that version. PatBeam never picks the version, because a wrong one hides amendments. The choice is not kept when the document closes.
+- **Open tracked changes in the chosen version count as amendments.** The typical case: the attorney opened the claims with tracked changes and then accepted them all in Word. In a version of a filing pair they count as accepted, because that text was filed.
+- **The comparison matches paragraphs as the marked-up copy of the filing pair does.** For files with no paragraph IDs of Word, both now use the pairs with the highest total word overlap. Before, one deleted claim moved each comparison after it to the wrong claim.
+- **The notes of the basis table name the version.** `check_basis` of the agent still needs tracked changes: it cannot read the history.
 
 ## Basis table
 

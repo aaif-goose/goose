@@ -155,6 +155,7 @@ export {
   selfCheckMarkedUpPair,
   extractAcceptedTextFromMarkedUp,
   extractRejectedTextFromMarkedUp,
+  redlineBetween,
   verifyPdfAgainstDocx,
   verifyPdfText,
 } from './filing/index.js';
@@ -172,6 +173,7 @@ export type {
   PdfExpectedParagraph,
   PdfParagraphMismatch,
   PdfVerificationResult,
+  VersionRedline,
 } from './filing/index.js';
 
 export {

@@ -1,6 +1,7 @@
 import { createContext } from 'react';
 import type { BasisItem, BasisPlacePart, BasisTable } from '@patbeam/craft';
 import type { MatterBasisChoice, MatterBasisSource } from '../../matter/types';
+import type { HistoryVersion } from '../../history/historyTypes';
 import type { PaneFileAccess } from '../panes/PaneContainer';
 
 export interface BasisFile {
@@ -23,6 +24,11 @@ export interface BasisContextValue {
   sourceRevision: string | number | undefined;
   choices: readonly MatterBasisChoice[];
   files: PaneFileAccess;
+  /** The kept versions of a file. Without them, only a file with tracked changes can be checked. */
+  history?: {
+    listFileHistory: (path: string) => Promise<HistoryVersion[]>;
+    readFileVersion: (versionId: string, path: string) => Promise<Uint8Array>;
+  };
   /** The file in the other pane, when it can be marked as filed. */
   candidate: BasisFile | null;
   choosing: BasisChoosing | null;

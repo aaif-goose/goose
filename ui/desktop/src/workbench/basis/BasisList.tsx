@@ -13,8 +13,12 @@ import { cn } from '../../utils';
 import { BasisTableDialog } from './BasisTableDialog';
 import type { BasisContextValue } from './basisContext';
 import type { BasisCheckState, OcrState } from './useBasisCheck';
+import type { VersionComparison } from './useVersionComparison';
+import { VersionChoice } from './VersionChoice';
 
 const MAX_PLACES = 5;
+
+const versionDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeStyle: 'short' });
 
 const actionClass =
   'inline-flex h-6 flex-none items-center rounded-full border border-border-secondary bg-background-primary px-2.5 text-xs font-medium text-text-primary transition-colors duration-150 hover:bg-background-tertiary disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring-primary';
@@ -382,6 +386,8 @@ export interface BasisListProps {
   state: BasisCheckState;
   ocr: OcrState;
   readWithOcr?: () => void;
+  /** For a file with no tracked changes: the changes since a kept version. */
+  comparison?: VersionComparison | null;
   currentIndex: number | null;
   onSelect: (index: number) => void;
   className?: string;
@@ -394,13 +400,29 @@ export function BasisList({
   state,
   ocr,
   readWithOcr,
+  comparison,
   currentIndex,
   onSelect,
   className,
 }: BasisListProps) {
   const result = state.status === 'done' && state.result.ok ? state.result : null;
   const { choosing } = basis;
+  // The choice of the version replaces these two messages.
+  const waitsForVersion =
+    comparison != null &&
+    (state.status === 'checking'
+      ? comparison.status === 'not-chosen' || comparison.status === 'failed'
+      : state.status === 'done' &&
+        !state.result.ok &&
+        state.result.reason === 'no-tracked-changes');
   const [table, setTable] = useState<BasisTable | null>(null);
+  const tableOf = (checked: NonNullable<typeof result>): BasisTable => {
+    const made = basisTable(checked);
+    if (comparison?.status !== 'done') return made;
+    const { label, timestamp } = comparison.version;
+    const note = `The amendments are the changes since the version “${label}” of ${versionDate.format(timestamp)}.`;
+    return { ...made, notes: [note, ...made.notes] };
+  };
   const unread = result?.unreadSheets ?? [];
   return (
     <aside
@@ -416,7 +438,8 @@ export function BasisList({
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {state.status === 'checking' && (
+        {comparison && state.status !== 'no-source' && <VersionChoice comparison={comparison} />}
+        {state.status === 'checking' && !waitsForVersion && (
           <div
             role="status"
             className="flex items-center gap-2 px-3 py-4 text-xs text-text-secondary"
@@ -446,7 +469,7 @@ export function BasisList({
             <MarkButtons basis={basis} />
           </Message>
         )}
-        {state.status === 'done' && !state.result.ok && (
+        {state.status === 'done' && !state.result.ok && !waitsForVersion && (
           <Refusal result={state.result} basis={basis} ocr={ocr} readWithOcr={readWithOcr} />
         )}
         {result && (
@@ -504,11 +527,7 @@ export function BasisList({
           Compares words only. It does not decide if an amendment is allowed.
         </p>
         {result && result.items.length > 0 && (
-          <button
-            type="button"
-            className={actionClass}
-            onClick={() => setTable(basisTable(result))}
-          >
+          <button type="button" className={actionClass} onClick={() => setTable(tableOf(result))}>
             Make basis table
           </button>
         )}

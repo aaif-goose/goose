@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   renderHook,
@@ -19,6 +20,7 @@ import {
   readDocxParagraphs,
 } from '@patbeam/craft';
 import { docxRedlineOf } from '../../matter/docxReview';
+import type { HistoryVersion } from '../../history/historyTypes';
 import type { MatterBasis, MatterBasisChoice, MatterElectronAPI } from '../../matter/types';
 import { ReviewPane } from '../docx/ReviewPane';
 import { FilesMenu } from '../files';
@@ -112,7 +114,7 @@ async function makeBasis(changes: Partial<BasisContextValue> = {}): Promise<Basi
 const loadRedline = async () => docxRedlineOf(buildRedlineModel(CLAIMS));
 const resolve = vi.fn();
 
-function pane(basis: BasisContextValue | null, documentPath = CLAIMS_PATH) {
+function pane(basis: BasisContextValue | null, documentPath = CLAIMS_PATH, load = loadRedline) {
   return (
     <BasisContext.Provider value={basis}>
       <div data-pane-path={SOURCE_PATH}>
@@ -121,7 +123,7 @@ function pane(basis: BasisContextValue | null, documentPath = CLAIMS_PATH) {
       <ReviewPane
         title="Claims.docx"
         documentPath={documentPath}
-        loadRedline={loadRedline}
+        loadRedline={load}
         onAccept={resolve}
         onReject={resolve}
       />
@@ -139,6 +141,109 @@ const rowsOf = (list: HTMLElement) => within(list).getAllByRole('listitem');
 afterEach(() => {
   vi.clearAllMocks();
   document.getSelection()?.removeAllRanges();
+});
+
+describe('a Word file with no tracked changes', () => {
+  const ACCEPTED = acceptAll(CLAIMS);
+  const version = (id: string, kind: HistoryVersion['kind']): HistoryVersion => ({
+    id,
+    kind,
+    label: `Version ${id}`,
+    timestamp: Date.UTC(2026, 11, 20, 10),
+    actor: 'person',
+    sizeBytes: 1,
+  });
+  const FILES: Record<string, Uint8Array> = {
+    now: ACCEPTED,
+    open: CLAIMS,
+    filed: CLAIMS,
+    first: FILED,
+  };
+  const loadAccepted = async () => docxRedlineOf(buildRedlineModel(ACCEPTED));
+
+  async function openAccepted(versions: HistoryVersion[], listFileHistory = async () => versions) {
+    const basis = await makeBasis({
+      files: {
+        loadBytes: async (file: string) => (file === SOURCE_PATH ? FILED : ACCEPTED),
+      } as unknown as BasisContextValue['files'],
+      history: {
+        listFileHistory,
+        readFileVersion: async (id) => {
+          if (!FILES[id]) throw new Error('gone');
+          return FILES[id];
+        },
+      },
+    });
+    render(pane(basis, CLAIMS_PATH, loadAccepted), { wrapper: IntlTestWrapper });
+    return openList();
+  }
+  const choose = async (list: HTMLElement, id: string) =>
+    fireEvent.change(await within(list).findByLabelText('Compare with'), { target: { value: id } });
+
+  it('checks the changes since the version that the person chooses', async () => {
+    const list = await openAccepted([version('now', 'saved'), version('first', 'saved')]);
+    expect(await within(list).findByText(/Choose the version from before/)).toBeInTheDocument();
+    expect(within(list).queryByText('Checking…')).toBeNull();
+    expect(within(list).queryAllByRole('listitem')).toEqual([]);
+
+    await choose(list, 'first');
+    await waitFor(() => expect(rowsOf(list).length).toBeGreaterThan(0));
+    const marks = [...document.querySelectorAll('mark')].map((mark) => mark.textContent?.trim());
+    expect(marks).toContain('arranged in the housing');
+    expect(marks).toContain('wired');
+    expect(screen.getByText(/changes since the version$/)).toBeInTheDocument();
+
+    await choose(list, 'now');
+    expect(await within(list).findByText('The text is the same as in this version.')).toBeVisible();
+    expect(within(list).queryAllByRole('listitem')).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Basis' }));
+    expect(screen.getByText('No staged changes')).toBeInTheDocument();
+    expect(document.querySelector('mark')).toBeNull();
+  });
+
+  it('counts the open tracked changes of a version as amendments, unless it was filed', async () => {
+    const list = await openAccepted([version('open', 'saved'), version('filed', 'filing-pair')]);
+    await choose(list, 'open');
+    expect(await within(list).findByText(/They count as amendments here/)).toBeInTheDocument();
+    await waitFor(() => expect(rowsOf(list).length).toBeGreaterThan(0));
+
+    await choose(list, 'filed');
+    expect(await within(list).findByText(/count as accepted/)).toBeInTheDocument();
+    expect(within(list).getByText('The text is the same as in this version.')).toBeInTheDocument();
+  });
+
+  it('names the version in the notes of the basis table', async () => {
+    const list = await openAccepted([version('first', 'saved')]);
+    await choose(list, 'first');
+    fireEvent.click(await within(list).findByRole('button', { name: 'Make basis table' }));
+    expect(
+      await screen.findByText(/changes since the version “Version first” of 20 December 2026/)
+    ).toBeInTheDocument();
+  });
+
+  it('does not say that there is no version when the history cannot be read', async () => {
+    const versions = [version('first', 'saved')];
+    const listFileHistory = vi
+      .fn(async () => versions)
+      .mockRejectedValueOnce(new Error('history is locked'));
+    const list = await openAccepted(versions, listFileHistory);
+    expect(await within(list).findByRole('alert')).toHaveTextContent('could not read the history');
+    expect(within(list).queryByText(/no earlier version/)).toBeNull();
+
+    fireEvent.click(within(list).getByRole('button', { name: 'Try again' }));
+    expect(await within(list).findByLabelText('Compare with')).toBeInTheDocument();
+  });
+
+  it('says when there is no version, and when a version cannot be read', async () => {
+    const list = await openAccepted([version('lost', 'saved')]);
+    await choose(list, 'lost');
+    expect(await within(list).findByRole('alert')).toHaveTextContent('cannot be compared');
+    cleanup();
+    expect(
+      await within(await openAccepted([])).findByText(/has no earlier version of it/)
+    ).toBeInTheDocument();
+  });
 });
 
 describe('the "Basis" list of the review pane', () => {

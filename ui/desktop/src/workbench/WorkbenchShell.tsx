@@ -1179,6 +1179,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       sourceRevision: basisSourcePath ? workbench.fileRevisions[basisSourcePath] : undefined,
       choices: matterBasis.choices,
       files: paneFileAccess,
+      history: window.electron.matter,
       candidate:
         basisCandidatePath && basisCandidatePath !== basisSourcePath
           ? { path: basisCandidatePath, name: basisCandidateName ?? basisCandidatePath }

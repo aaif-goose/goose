@@ -26,6 +26,10 @@ export type {
   BuildFilingPairResult,
 } from './pair.js';
 
+export { redlineBetween } from './redline.js';
+
+export type { VersionRedline } from './redline.js';
+
 export {
   verifyPdfText,
   verifyPdfAgainstDocx,
