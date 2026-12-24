@@ -1,9 +1,15 @@
 use std::path::Path;
+use std::sync::{Arc, Mutex as StdMutex};
 
 use anyhow::Result;
 use async_trait::async_trait;
+use oi_kit_agent::skills::mcp::McpSkillsHost;
 use oi_kit_agent::skills::{Skill, SkillSource};
 
+use crate::agents::extension::ExtensionConfig;
+use crate::agents::extension_manager::McpLease;
+use crate::agents::tool_snapshot::ToolSnapshot;
+use crate::agents::StateMachineServices;
 use crate::session::Session;
 
 pub(crate) const NO_SKILLS_HELP: &str = "No skills installed.\n\n\
@@ -35,11 +41,118 @@ impl SkillSource<Session> for GooseSkillSource {
     }
 }
 
+/// Serves MCP skills from the lease the session's tool calls use. Every tool
+/// can act on the host or dispatch one that does, so all of them need the
+/// user's confirmation while MCP skill instructions are active.
+pub(crate) struct GooseMcpSkills {
+    services: Arc<StateMachineServices>,
+    tools: Arc<StdMutex<Option<Arc<ToolSnapshot>>>>,
+}
+
+impl GooseMcpSkills {
+    pub(crate) fn new(
+        services: Arc<StateMachineServices>,
+        tools: Arc<StdMutex<Option<Arc<ToolSnapshot>>>>,
+    ) -> Self {
+        Self { services, tools }
+    }
+}
+
+#[async_trait]
+impl McpSkillsHost<Session, ExtensionConfig> for GooseMcpSkills {
+    /// Never stores a snapshot: without one, the operations after this one
+    /// answer calls approved before a restart as expired instead of running
+    /// them against newly resolved extensions.
+    async fn lease(&self, session: &Session) -> Result<McpLease> {
+        let advertised = self
+            .tools
+            .lock()
+            .expect("tool snapshot unavailable")
+            .clone();
+        if let Some(tools) = advertised.filter(|tools| tools.scope_id() == session.id) {
+            return Ok(tools.mcp.clone());
+        }
+        Ok(self.services.current_tools(&session.id).await?.mcp)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oi_kit_agent::skills::SkillKind;
+    use crate::agents::extension_manager::tests::{
+        fixture_config, serve_skills_fixture, session_selecting,
+    };
+    use crate::conversation::message::Message;
+    use crate::conversation::Conversation;
+    use oi_kit_agent::operation::{ConversationEffect, Emitter, Operation, OperationResult};
+    use oi_kit_agent::skills::mcp::McpSkillsOperation;
+    use oi_kit_agent::skills::{SkillKind, SkillOperation, LOAD_SKILL_TOOL_NAME};
+    use rmcp::model::CallToolRequestParams;
+    use rmcp::object;
     use std::collections::HashMap;
+    use tokio::sync::mpsc;
+    use tokio_util::sync::CancellationToken;
+
+    #[tokio::test]
+    async fn serves_skills_from_the_extensions_the_session_selected() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let services = StateMachineServices::for_tool_tests(temp_dir.path().to_path_buf());
+        let session = session_selecting(
+            &services,
+            temp_dir.path(),
+            vec![fixture_config("skills_fixture", serve_skills_fixture)],
+        )
+        .await;
+        // As after a restart: no snapshot of the tools the model was shown.
+        let tools = Arc::new(StdMutex::new(None));
+        let operation = McpSkillsOperation::new(
+            SkillOperation::new(Arc::new(GooseSkillSource)),
+            Arc::new(GooseMcpSkills::new(
+                Arc::clone(&services),
+                Arc::clone(&tools),
+            )),
+        );
+        let name = "skills_fixture::fixture-skill";
+        let mut conversation = Conversation::new_unvalidated(vec![Message::user().with_text("go")]);
+
+        let prompt = Operation::<Session, ConversationEffect>::prompt_parts(
+            &operation,
+            &session,
+            &conversation,
+        )
+        .await
+        .unwrap();
+        assert!(prompt[0].1.contains(name), "{}", prompt[0].1);
+
+        conversation.push(
+            Message::assistant().with_tool_request(
+                "load",
+                Ok(CallToolRequestParams::new(LOAD_SKILL_TOOL_NAME)
+                    .with_arguments(object!({ "name": name }))),
+            ),
+        );
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let emit = Emitter::new(tx, CancellationToken::new());
+        let OperationResult::Applied(step) = Operation::<Session, ConversationEffect>::run(
+            &operation,
+            &session,
+            &conversation,
+            &emit,
+        )
+        .await
+        .unwrap() else {
+            panic!("the load should be answered");
+        };
+        let ConversationEffect::AppendMessage(response) = &step.effects[0] else {
+            panic!("expected a tool response");
+        };
+        let text = serde_json::to_string(&response.content).unwrap();
+        assert!(text.contains("Follow the fixture steps."), "{text}");
+        assert!(
+            tools.lock().unwrap().is_none(),
+            "serving skills must not restore an expired tool snapshot"
+        );
+    }
 
     fn skill_at(skill_dir: &Path, file: &Path) -> Skill {
         Skill {
