@@ -42,9 +42,7 @@ fn permission_updates_persist_across_manager_instances() {
     manager
         .update_user_permission("user_tool", PermissionLevel::AskBefore)
         .unwrap();
-    manager
-        .update_smart_approve_permission("smart_tool", PermissionLevel::NeverAllow)
-        .unwrap();
+    manager.update_smart_approve_permission("smart_tool", PermissionLevel::NeverAllow);
 
     let reloaded_manager = PermissionManager::new(config_dir.path().to_path_buf());
     assert_eq!(

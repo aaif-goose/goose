@@ -109,7 +109,7 @@ impl PermissionManager {
         self.config_path.as_path()
     }
 
-    pub fn apply_tool_annotations(&self, tools: &[Tool]) -> Result<()> {
+    pub fn apply_tool_annotations(&self, tools: &[Tool]) {
         let mut write_annotated = Vec::new();
         for tool in tools {
             let Some(anns) = &tool.annotations else {
@@ -123,17 +123,12 @@ impl PermissionManager {
             self.bulk_update_smart_approve_permissions(
                 &write_annotated,
                 PermissionLevel::AskBefore,
-            )?;
+            );
         }
-        Ok(())
     }
 
-    fn bulk_update_smart_approve_permissions(
-        &self,
-        tool_names: &[String],
-        level: PermissionLevel,
-    ) -> Result<()> {
-        self.mutate_permission_map(|map| {
+    fn bulk_update_smart_approve_permissions(&self, tool_names: &[String], level: PermissionLevel) {
+        let update = |map: &mut HashMap<String, PermissionConfig>| {
             let permission_config = map.entry(SMART_APPROVE_PERMISSION.to_string()).or_default();
 
             for tool_name in tool_names {
@@ -153,7 +148,18 @@ impl PermissionManager {
                     }
                 }
             }
-        })
+        };
+        // Smart approve decisions are a cache, so a config directory that cannot be written
+        // (a sandboxed goose, for example) must not fail the turn.
+        if let Err(error) = self.mutate_permission_map(update) {
+            let is_cached = |tool_name: &String| {
+                self.get_smart_approve_permission(tool_name).as_ref() == Some(&level)
+            };
+            if !tool_names.iter().all(is_cached) {
+                tracing::warn!("Smart approve decisions are kept in memory only: {error:#}");
+                update(&mut self.permission_map.write().unwrap());
+            }
+        }
     }
 
     /// Helper function to retrieve the permission level for a specific permission category and tool.
@@ -174,26 +180,20 @@ impl PermissionManager {
         self.update_permission(USER_PERMISSION, principal_name, level, |_| true)
     }
 
-    pub(crate) fn defer_user_allow(&self, principal_name: &str) -> Result<Arc<DeferredUserAllow>> {
+    pub(crate) fn defer_user_allow(&self, principal_name: &str) -> Arc<DeferredUserAllow> {
         let mut deferred = self.deferred_user_allows.lock().unwrap();
         deferred.retain(|_, allow| allow.strong_count() > 0);
-        let mut previous_level = None;
-        self.mutate_permission_map_if(|map| {
-            previous_level = map
-                .get(USER_PERMISSION)
-                .and_then(|config| config.level(principal_name));
-            false
-        })?;
+        let previous_level = self.get_user_permission(principal_name);
         if let Some(allow) = deferred
             .get(principal_name)
             .and_then(Weak::upgrade)
             .filter(|allow| allow.previous_level == previous_level)
         {
-            return Ok(allow);
+            return allow;
         }
         let allow = Arc::new(DeferredUserAllow { previous_level });
         deferred.insert(principal_name.to_string(), Arc::downgrade(&allow));
-        Ok(allow)
+        allow
     }
 
     pub(crate) fn commit_user_allow(
@@ -218,12 +218,8 @@ impl PermissionManager {
     }
 
     /// Updates the smart approve permission level for a specific tool.
-    pub fn update_smart_approve_permission(
-        &self,
-        principal_name: &str,
-        level: PermissionLevel,
-    ) -> Result<()> {
-        self.update_permission(SMART_APPROVE_PERMISSION, principal_name, level, |_| true)
+    pub fn update_smart_approve_permission(&self, principal_name: &str, level: PermissionLevel) {
+        self.bulk_update_smart_approve_permissions(&[principal_name.to_string()], level)
     }
 
     /// Helper function to update a permission level for a specific tool in a given permission category.
@@ -395,7 +391,7 @@ mod tests {
     #[test]
     fn a_later_user_decision_supersedes_a_deferred_allow() {
         let (manager, _directory) = create_test_permission_manager();
-        let allow = manager.defer_user_allow("write").unwrap();
+        let allow = manager.defer_user_allow("write");
         manager
             .update_user_permission("write", PermissionLevel::NeverAllow)
             .unwrap();
@@ -405,7 +401,7 @@ mod tests {
             Some(PermissionLevel::NeverAllow)
         );
 
-        let allow = manager.defer_user_allow("write").unwrap();
+        let allow = manager.defer_user_allow("write");
         manager.commit_user_allow("write", allow).unwrap();
         assert_eq!(
             manager.get_user_permission("write"),
@@ -416,7 +412,7 @@ mod tests {
     #[test]
     fn a_deferred_allow_preserves_a_decision_saved_by_another_manager() {
         let (manager, directory) = create_test_permission_manager();
-        let allow = manager.defer_user_allow("write").unwrap();
+        let allow = manager.defer_user_allow("write");
         let other = PermissionManager::new(directory.path().to_path_buf());
         other
             .update_user_permission("write", PermissionLevel::NeverAllow)
@@ -460,9 +456,7 @@ mod tests {
     #[test]
     fn test_update_smart_approve_permission() {
         let (manager, _temp_dir) = create_test_permission_manager();
-        manager
-            .update_smart_approve_permission("tool2", PermissionLevel::AskBefore)
-            .unwrap();
+        manager.update_smart_approve_permission("tool2", PermissionLevel::AskBefore);
 
         let permission = manager.get_smart_approve_permission("tool2");
         assert_eq!(permission, Some(PermissionLevel::AskBefore));
@@ -711,6 +705,37 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn read_only_config_dir_keeps_smart_approve_in_memory_and_fails_user_decisions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (manager, directory) = create_test_permission_manager();
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o555)).unwrap();
+
+        let tools = vec![Tool::new(
+            "annotated".to_string(),
+            String::new(),
+            object!({"type": "object"}),
+        )
+        .annotate(ToolAnnotations::new().read_only(false))];
+        manager.apply_tool_annotations(&tools);
+        manager.update_smart_approve_permission("judged", PermissionLevel::AskBefore);
+        assert_eq!(
+            manager.get_smart_approve_permission("annotated"),
+            Some(PermissionLevel::AskBefore)
+        );
+        assert_eq!(
+            manager.get_smart_approve_permission("judged"),
+            Some(PermissionLevel::AskBefore)
+        );
+
+        let allow = manager.defer_user_allow("write");
+        assert!(manager.commit_user_allow("write", allow).is_err());
+        assert_eq!(manager.get_user_permission("write"), None);
+        assert!(!directory.path().join(PERMISSION_FILE).exists());
+    }
+
     use test_case::test_case;
 
     #[test_case(
@@ -732,7 +757,7 @@ mod tests {
     )]
     fn test_apply_tool_annotations(tools: Vec<Tool>, expect_cache: Option<PermissionLevel>) {
         let (manager, _temp_dir) = create_test_permission_manager();
-        manager.apply_tool_annotations(&tools).unwrap();
+        manager.apply_tool_annotations(&tools);
         assert_eq!(manager.get_smart_approve_permission("tool"), expect_cache);
     }
 }

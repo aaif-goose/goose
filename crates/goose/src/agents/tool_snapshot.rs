@@ -203,8 +203,8 @@ impl ToolSnapshot {
         if !self.has_write_approval(request_id) {
             return Ok(());
         }
-        // Cancellation can discard the destination while the permission store lock is held.
-        let allow = permission_manager.defer_user_allow("write")?;
+        let allow = permission_manager.defer_user_allow("write");
+        // Cancellation can discard the destination after the check above.
         if let Some(approval) = self
             .write_approvals
             .lock()

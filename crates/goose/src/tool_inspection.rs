@@ -130,11 +130,10 @@ impl ToolInspectionManager {
             .and_then(|i| i.as_any().downcast_ref::<PermissionInspector>())
     }
 
-    pub fn apply_tool_annotations(&self, tools: &[rmcp::model::Tool]) -> Result<()> {
+    pub fn apply_tool_annotations(&self, tools: &[rmcp::model::Tool]) {
         if let Some(inspector) = self.get_permission_inspector() {
-            inspector.apply_tool_annotations(tools)?;
+            inspector.apply_tool_annotations(tools);
         }
-        Ok(())
     }
 
     pub async fn update_permission_manager(
