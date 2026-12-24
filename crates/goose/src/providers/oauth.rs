@@ -383,8 +383,14 @@ impl OAuthFlow {
             ("code_challenge_method", "S256"),
         ];
 
+        // An issuer can publish the endpoint with a query of its own (Azure AD B2C adds `?p=`).
+        let separator = if self.endpoints.authorization_endpoint.contains('?') {
+            '&'
+        } else {
+            '?'
+        };
         format!(
-            "{}?{}",
+            "{}{separator}{}",
             self.endpoints.authorization_endpoint,
             serde_urlencoded::to_string(params).unwrap()
         )
@@ -1556,6 +1562,31 @@ mod tests {
             })
             .unwrap();
         (sign_in, cache)
+    }
+
+    #[test]
+    fn oidc_authorization_url_keeps_the_query_of_the_issuer_endpoint() {
+        let flow = OAuthFlow::new(
+            OidcEndpoints {
+                authorization_endpoint: "https://idp.example/authorize?p=b2c_1_signin".to_string(),
+                token_endpoint: "https://idp.example/token".to_string(),
+            },
+            "goose-gateway".to_string(),
+            "http://localhost".to_string(),
+            vec!["openid".to_string()],
+        );
+
+        let url =
+            Url::parse(&flow.get_authorization_url_with_redirect("http://localhost:8765")).unwrap();
+        let query: HashMap<String, String> = url.query_pairs().into_owned().collect();
+
+        assert_eq!(url.path(), "/authorize");
+        assert_eq!(query.get("p").map(String::as_str), Some("b2c_1_signin"));
+        assert_eq!(query.get("response_type").map(String::as_str), Some("code"));
+        assert_eq!(
+            query.get("redirect_uri").map(String::as_str),
+            Some("http://localhost:8765")
+        );
     }
 
     #[test]
