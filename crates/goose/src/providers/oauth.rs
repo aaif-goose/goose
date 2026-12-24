@@ -2106,6 +2106,40 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn oidc_provider_on_the_ollama_cloud_route_sends_the_token_to_the_ollama_api() {
+        use crate::providers::base::Provider as _;
+        use crate::providers::ollama_cloud::OllamaCloudProvider;
+
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let gateway = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/tags"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"models": [{"name": "cloud-model", "model": "cloud-model"}]}),
+            ))
+            .mount(&gateway)
+            .await;
+        let mut config = oidc_provider(
+            "openai",
+            &format!("{}/v1", gateway.uri()),
+            "https://idp.example",
+        );
+        config.catalog_provider_id = Some("ollama_cloud".to_string());
+        assert!(OllamaCloudProvider::matches_declarative_config(&config));
+        save_token(&config, "ollama-cloud-route-token");
+
+        let provider = OllamaCloudProvider::from_custom_config(config, None).unwrap();
+        let models = provider.fetch_supported_models().await;
+
+        let requests = gateway.received_requests().await.unwrap();
+        assert_eq!(
+            authorization_headers(&requests),
+            [("Bearer ollama-cloud-route-token".to_string(), None)]
+        );
+        assert_eq!(models.unwrap(), ["cloud-model"]);
+    }
+
     fn chat_completion_stream() -> String {
         format!(
             "data: {}\n\ndata: [DONE]\n\n",
