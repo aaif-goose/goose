@@ -754,9 +754,14 @@ impl OidcSignIn {
     /// Keyed by the settings, so changing the issuer, client or scopes needs a new sign-in.
     fn token_cache(&self) -> TokenCache {
         let mut hasher = sha2::Sha256::new();
-        hasher.update(self.config.issuer.as_bytes());
-        hasher.update(self.config.client_id.as_bytes());
-        hasher.update(self.config.scopes.join(",").as_bytes());
+        // Length-prefixed, so that the settings can't run into each other.
+        for field in [&self.config.issuer, &self.config.client_id]
+            .into_iter()
+            .chain(&self.config.scopes)
+        {
+            hasher.update((field.len() as u64).to_le_bytes());
+            hasher.update(field.as_bytes());
+        }
         let hash = bytes_to_hex(hasher.finalize());
         TokenCache {
             cache_path: self.cache_dir.join(format!("{}.json", hash)),
@@ -1605,6 +1610,31 @@ mod tests {
                 "{redirect_port:?}"
             );
         }
+    }
+
+    #[test]
+    fn oidc_token_cache_keeps_apart_settings_that_join_the_same() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache_path = |issuer: &str, client_id: &str, scopes: &[&str]| {
+            let config = OAuthConfig {
+                issuer: issuer.to_string(),
+                client_id: client_id.to_string(),
+                scopes: scopes.iter().map(|scope| scope.to_string()).collect(),
+                redirect_port: None,
+            };
+            OidcSignIn::with_cache_dir(directory.path().join("oauth"), &config)
+                .token_cache()
+                .cache_path
+        };
+
+        assert_ne!(
+            cache_path("https://idp.example/a", "bc", &["openid"]),
+            cache_path("https://idp.example/ab", "c", &["openid"])
+        );
+        assert_ne!(
+            cache_path("https://idp.example", "goose", &["openid,email"]),
+            cache_path("https://idp.example", "goose", &["openid", "email"])
+        );
     }
 
     #[test]
