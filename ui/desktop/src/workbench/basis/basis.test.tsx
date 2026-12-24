@@ -440,7 +440,12 @@ describe('the "Basis" list of the review pane', () => {
           result: {
             ok: true,
             items,
-            uncompared: [],
+            uncompared: ['(26)', '(10)', '(26)'].map((text) => ({
+              paraId: 'p',
+              changeIds: ['3'],
+              text,
+            })),
+            renumbering: { claims: [{ from: 3, to: 2 }], references: 1, changeIds: ['4'] },
             unreadSheets: [],
             hasOcrText: false,
             language: 'en',
@@ -449,9 +454,15 @@ describe('the "Basis" list of the review pane', () => {
         ocr="idle"
         currentIndex={null}
         onSelect={vi.fn()}
-      />
+      />,
+      { wrapper: IntlTestWrapper }
     );
-    const rows = rowsOf(screen.getByRole('complementary', { name: 'Basis' }));
+    const list = screen.getByRole('complementary', { name: 'Basis' });
+    expect(list).toHaveTextContent(
+      'Claims renumbered: 3 to 2. 1 reference follows the new numbers.'
+    );
+    expect(list).toHaveTextContent('Not compared, no words: “(26)” “(10)”');
+    const rows = rowsOf(list);
     expect(rows[0]).toHaveTextContent('Parts found, but not together');
     fireEvent.click(
       within(rows[0]).getByRole('button', {
@@ -463,6 +474,12 @@ describe('the "Basis" list of the review pane', () => {
       quote: 'layer is formed on the body',
     });
     expect(rows[1]).toHaveTextContent('Claim 2 (deleted)');
+    expect(rows[1]).not.toHaveTextContent('Check by hand');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Make basis table' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Claim deleted')).toBeInTheDocument();
+    expect(within(dialog).getAllByText('Basis to be added')).toHaveLength(1);
 
     const quotes = items.map((item) => askAgentAboutBasis(CLAIMS_PATH, SOURCE_PATH, item).quote);
     expect(quotes[0]).toContain(

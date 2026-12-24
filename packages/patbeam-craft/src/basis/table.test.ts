@@ -32,13 +32,27 @@ describe('the basis table', () => {
     expect(basisTable(result({ items: [ITEMS[0]] })).notes).toEqual([]);
   });
 
+  it('lists new claim numbers, and each text with no words one time', () => {
+    const uncompared = ['(26)', ' (26)', '(10)'].map((text) => ({ paraId: 'p', changeIds: ['3'], text }));
+    const renumbering = { claims: [{ from: 3, to: 2 }, { from: 9, to: 4 }], references: 2, changeIds: ['5'] };
+    expect(basisTable(result({ items: [ITEMS[0]], uncompared, renumbering })).notes).toEqual([
+      'Claims renumbered: 3 to 2, 9 to 4. 2 references follow the new numbers.',
+      'Not compared, because they have no words: “(26)”, “(10)”.',
+    ]);
+  });
+
   it.each([
-    ['en', '2 (deleted)'],
-    ['de', '2 (gestrichen)'],
-    ['fr', '2 (supprimée)'],
-  ] as const)('shows in %s that the number is of a deleted claim', (language, claim) => {
+    ['en', '2 (deleted)', 'Claim deleted'],
+    ['de', '2 (gestrichen)', 'Anspruch gestrichen'],
+    ['fr', '2 (supprimée)', 'Revendication supprimée'],
+  ] as const)('needs no basis for a claim that is deleted in full: %s', (language, claim, text) => {
     const deleted: BasisItem = { claim: 2, isClaimDeleted: true, paraId: 'p', changeIds: ['9'], authors: ['Mara Keller'], text: '2. The gripper with a spring.', result: 'deletion' };
-    expect(basisTable(result({ items: [ITEMS[0], deleted], language })).rows.map((row) => row.claim)).toEqual(['1', claim]);
+    const table = basisTable(result({ items: [ITEMS[0], deleted], language }));
+    expect(table.rows.map((row) => row.claim)).toEqual(['1', claim]);
+    expect(table.notes).toEqual([]);
+    const texts = readDocxParagraphs(basisTableDocx(table, { sourceName: 'a', claimsName: 'b' })).map((paragraph) => paragraph.baseText);
+    expect(texts).toContain(text);
+    expect(texts).not.toContain(table.words.basisToAdd);
   });
 
   it('writes each row to a Word file that opens again, with no hint of the check in it', () => {

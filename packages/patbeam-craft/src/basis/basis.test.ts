@@ -132,7 +132,6 @@ describe('basis check: deleted claims', () => {
     expect(items.map(({ claim, isClaimDeleted, text }) => [claim, isClaimDeleted ?? false, text])).toEqual([
       [2, true, '2. The gripper of claim 1 with a spring,'],
       [2, true, 'wherein the spring is long.'],
-      [2, false, '3'],
       [2, false, 'an arm'],
     ]);
   });
@@ -141,6 +140,79 @@ describe('basis check: deleted claims', () => {
     const [item] = itemsOf(check('1. A gripper with a pad,\n{-and with a spring,-}\nand with an arm.', 'The gripper has a pad.'));
     expect(item).toMatchObject({ claim: 1, result: 'deletion' });
     expect(item).not.toHaveProperty('isClaimDeleted');
+  });
+
+  it('does not call a claim deleted when its rest goes to the claim before it', () => {
+    const [item] = itemsOf(check('1. A gripper with a pad,\n{-2. The gripper of claim 1, wherein-}\nthe pad is soft.\n3. A finger.', 'The gripper has a pad.'));
+    expect(item).toMatchObject({ claim: 1, result: 'deletion', text: '2. The gripper of claim 1, wherein' });
+    expect(item).not.toHaveProperty('isClaimDeleted');
+  });
+});
+
+describe('basis check: renumbered claims', () => {
+  const run = (...lines: string[]) => {
+    const result = check(lines.join('\n'), 'The gripper has a pad.');
+    if (!result.ok) throw new Error(result.reason);
+    const { items, uncompared, renumbering } = result;
+    return {
+      rows: items.map((item) => (item.result === 'deletion' && item.isClaimDeleted ? `claim ${item.claim}` : item.text)),
+      uncompared: uncompared.map(({ text }) => text),
+      renumbering: renumbering && { claims: renumbering.claims.map(({ from, to }) => `${from}>${to}`), references: renumbering.references },
+    };
+  };
+  const START = ['1. A gripper with a pad.', '{-2. The gripper of claim 1 with an arm.-}'];
+
+  it('has no row for a new number and for a reference to the same claim', () => {
+    expect(run(...START, '{-3-}{+2+}. The gripper of claim 1.', '{-4-}{+3+}. The gripper of claim {-3-}{+2+}.', '1{-0-}{+1+}. A finger.')).toEqual({
+      rows: ['claim 2'],
+      uncompared: [],
+      renumbering: { claims: ['3>2', '4>3', '10>11'], references: 1 },
+    });
+  });
+
+  it.each([
+    ['another claim', '{-3-}{+1+}', ['3'], ['1']],
+    ['a deleted claim', '{-2-}{+1+}', ['2'], ['1']],
+    ['an added claim', '3{+ or 1+}', [], ['or 1']],
+  ])('keeps a reference that now names %s', (_name, reference, rows, uncompared) => {
+    const found = run(...START, '{-3-}{+2+}. The gripper of claim 1.', `{-4-}{+3+}. The gripper of claim ${reference}.`);
+    expect(found.rows).toEqual(['claim 2', ...rows]);
+    expect(found.uncompared).toEqual(uncompared);
+    expect(found.renumbering?.references).toBe(0);
+  });
+
+  it('compares each claim of a range', () => {
+    const claims = [...START, '{-3-}{+2+}. A finger.', '{-4-}{+3+}. A finger.', '{-5-}{+4+}. A finger.'];
+    expect(run(...claims, '{-6-}{+5+}. The finger of claims {-3-}{+2+} to {-5-}{+4+}.').renumbering?.references).toBe(1);
+    // Claim 2 of the old range is deleted, so the range is not the same.
+    expect(run(...claims, '{-6-}{+5+}. The finger of claims 1 to {-5-}{+4+}.').rows).toEqual(['claim 2', '5']);
+    expect(run(...claims, '{-6-}{+5+}. The finger of claims {-3-}{+2+} {-to-}{+and+} {-5-}{+4+}.').renumbering?.references).toBe(0);
+  });
+
+  it('works when the punctuation or the full number changes with it', () => {
+    const { rows, renumbering } = run(...START, '{-3.-}{+2.+} A finger.', '{-4.-}{+3.+} The finger of claim {-3,-}{+2,+} with an arm.');
+    expect([rows, renumbering]).toEqual([['claim 2'], { claims: ['3>2', '4>3'], references: 1 }]);
+  });
+
+  it('keeps other text that changes with the number', () => {
+    expect(run(...START, '{-3. A finger-}{+2. A finger+} with a pad.').rows).toContain('3. A finger');
+    expect(run(...START, '{-3-}{+2+}. The gripper {-of claim 1 and an arm-}.').rows).toEqual(['claim 2', 'of claim 1 and an arm']);
+  });
+
+  it.each([
+    ['de', '{-3-}{+2+}. Greifer nach einem der Ansprüche {-3-}{+2+} bis {-4-}{+3+}, wobei das Kissen weich ist.', 'Der Greifer hat ein Kissen und eine Feder mit der Aussparung.'],
+    ['fr', '{-3-}{+2+}. Pince selon la revendication {-3-}{+2+}, dans laquelle le doigt est en silicone.', 'La pince est courte et le doigt est en acier avec les vis.'],
+  ])('knows the references in %s', (_language, claim, source) => {
+    const result = check([`1. ${claim.slice(claim.indexOf('. ') + 2).replace(/\{.*?\}/g, '1')}`, claim, '{-4-}{+3+}. Pince, Greifer.'].join('\n'), source);
+    expect(result).toMatchObject({ ok: true, items: [], uncompared: [], renumbering: { references: 1 } });
+  });
+
+  it('keeps the references when one new number is already accepted, because the old number is lost', () => {
+    const claims = ['1. A gripper.', '{-2. An arm.-}', '{-3-}{+2+}. A finger.', '3. A pad.'];
+    expect(run(...claims, '{-5-}{+4+}. The pad of claim {-4-}{+3+}.', '{-6-}{+5+}. The finger of claim {-3-}{+2+}.')).toMatchObject({
+      rows: ['claim 2', '4', '3'],
+      renumbering: { claims: ['3>2', '5>4', '6>5'], references: 0 },
+    });
   });
 });
 
@@ -516,12 +588,13 @@ describe('basis check: no change is lost', () => {
     for (const bytes of [
       docx(CLAIMS),
       docx('1. A gripper{+ (10)+} with a pad{+,+} {+wherein+} the {+pad+}{-old-} is {-round-}{+flat; and the arm is long+}{- (3)-}.\n{+2. A pad.+}\n{-3. An arm.-}'),
+      docx('1. A gripper.\n{-2. An arm.-}\n{-3-}{+2+}. A pad.\n{-4-}{+3+}. The pad of claim {-3-}{+2+}.'),
       new Uint8Array(readFileSync(new URL('../../fixtures/claims-with-comments.docx', import.meta.url))),
     ]) {
       const model = buildRedlineModel(bytes);
       const result = checkBasis(model, { markedSha256: 'a', sha256: 'a', text: pdf('The motor of the arm turns.') });
       if (!result.ok) throw new Error(result.reason);
-      const listed = new Set([...result.items, ...result.uncompared].flatMap((row) => row.changeIds));
+      const listed = new Set([...result.items, ...result.uncompared, ...(result.renumbering ? [result.renumbering] : [])].flatMap((row) => row.changeIds));
       const tracked = model.changes.filter((change) => `${change.insertedText}${change.deletedText}`.trim()).flatMap((change) => change.revisionIds);
       expect(tracked.filter((id) => !listed.has(id))).toEqual([]);
       expect(tracked.length).toBeGreaterThan(0);

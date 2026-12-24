@@ -10,6 +10,8 @@ import {
   checkBasis,
   describeBasisPlace,
   laterClaimsNote,
+  renumberingNote,
+  uncomparedTexts,
   type BasisCheckRefusal,
   type BasisItem,
   type BasisPlace,
@@ -158,7 +160,8 @@ export async function checkBasisInMatter({ root, file }: { root: string; file: s
     file: claims.relativePath,
     application_as_filed: marked.document,
     rows: result.items.map((item) => rowFor(item, linkOf)),
-    ...(result.uncompared.length > 0 ? { not_compared: result.uncompared.map(({ text }) => text) } : {}),
+    ...(result.uncompared.length > 0 ? { not_compared: uncomparedTexts(result.uncompared) } : {}),
+    ...(result.renumbering ? { renumbered_claims_note: renumberingNote(result.renumbering) } : {}),
     ...(result.unreadSheets.length > 0
       ? {
           pages_without_text: result.unreadSheets,

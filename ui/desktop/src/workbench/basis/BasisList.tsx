@@ -8,6 +8,8 @@ import {
   basisTable,
   describeBasisPlace,
   laterClaimsNote,
+  renumberingNote,
+  uncomparedTexts,
 } from '@patbeam/craft';
 import { cn } from '../../utils';
 import { BasisTableDialog } from './BasisTableDialog';
@@ -52,7 +54,7 @@ function resultText(item: BasisItem, isIncomplete: boolean): string {
     case 'chosen':
       return 'Chosen by you';
     case 'deletion':
-      return 'Deleted. Check by hand.';
+      return item.isClaimDeleted ? 'Claim deleted' : 'Deleted. Check by hand.';
   }
 }
 
@@ -424,6 +426,7 @@ export function BasisList({
     return { ...made, notes: [note, ...made.notes] };
   };
   const unread = result?.unreadSheets ?? [];
+  const uncompared = uncomparedTexts(result?.uncompared ?? []);
   return (
     <aside
       aria-label="Basis"
@@ -509,14 +512,19 @@ export function BasisList({
                 />
               ))}
             </ul>
-            {result.uncompared.length > 0 && (
+            {result.renumbering && (
+              <p className="px-4 pb-3 text-xs leading-[17px] text-text-secondary">
+                {renumberingNote(result.renumbering)}
+              </p>
+            )}
+            {uncompared.length > 0 && (
               <p className="px-4 pb-3 text-xs leading-[17px] text-text-secondary [overflow-wrap:anywhere]">
                 Not compared, no words:{' '}
-                {result.uncompared
+                {uncompared
                   .slice(0, 12)
-                  .map(({ text }) => `“${text}”`)
+                  .map((text) => `“${text}”`)
                   .join(' ')}
-                {result.uncompared.length > 12 && ` and ${result.uncompared.length - 12} more`}
+                {uncompared.length > 12 && ` and ${uncompared.length - 12} more`}
               </p>
             )}
           </>

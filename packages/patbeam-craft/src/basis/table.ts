@@ -2,7 +2,9 @@ import { encodeXmlPart } from '../ooxml/package.js';
 import { escapeXmlText } from '../ooxml/xml.js';
 import { writeZip } from '../ooxml/zip.js';
 import { describePlaceIn, type BasisCheckResult, type BasisItem } from './check.js';
+import type { BasisUncompared } from './additions.js';
 import type { BasisPlace } from './source.js';
+import { renumberingNote } from './renumbering.js';
 import { basisWords, type BasisWords } from './words.js';
 
 const MAX_PLACES = 5;
@@ -14,6 +16,8 @@ export interface BasisTableRow {
   added: string;
   after: string;
   deleted: string[];
+  /** The full claim is deleted, so the row needs no basis. */
+  isClaimDeleted?: true;
   /** Absent when no passage has the words: the attorney must add the basis. */
   basis?: { quote: string; place: string };
 }
@@ -40,7 +44,7 @@ function placesOf(item: BasisItem): BasisPlace[] {
 function tableRow(item: BasisItem, words: BasisWords): BasisTableRow {
   const isClaimDeleted = item.result === 'deletion' && item.isClaimDeleted;
   const claim = item.claim === undefined ? {} : { claim: isClaimDeleted ? words.deletedClaim(item.claim) : String(item.claim) };
-  if (item.result === 'deletion') return { ...claim, before: '', added: '', after: '', deleted: [item.text] };
+  if (item.result === 'deletion') return { ...claim, before: '', added: '', after: '', deleted: [item.text], ...(isClaimDeleted ? { isClaimDeleted } : {}) };
   const places = placesOf(item);
   const names = [...new Set(places.map((place) => describePlaceIn(words, place)))];
   const more = names.length - MAX_PLACES;
@@ -64,20 +68,26 @@ export function laterClaimsNote(sheet: number): string {
   return `The PDF also has claims from after the filing. They start on page ${sheet} and are not a basis, so PatBeam did not use them.`;
 }
 
-/** The rows of the table for the reply letter. Each addition and each deletion has a row. */
+/** Each text one time: a reference sign can be in most of the claims. */
+export function uncomparedTexts(uncompared: readonly BasisUncompared[]): string[] {
+  return [...new Set(uncompared.map(({ text }) => text.trim()))];
+}
+
+/** The rows of the table for the reply letter. Each addition and each deletion has a row, but not a change of a claim number. */
 export function basisTable(result: CheckedBasis): BasisTable {
   const words = basisWords(result.language);
   const rows = result.items.map((item) => tableRow(item, words));
-  const open = rows.filter((row) => !row.basis).length;
-  const { unreadSheets, laterClaimsSheet, uncompared } = result;
+  const open = rows.filter((row) => !row.basis && !row.isClaimDeleted).length;
+  const { unreadSheets, laterClaimsSheet, uncompared, renumbering } = result;
   const notes = [
     ...(open > 0 ? [`${count(open, 'row has', 'rows have')} no basis yet.`] : []),
+    ...(renumbering ? [renumberingNote(renumbering)] : []),
     ...(unreadSheets.length > 0
       ? [`${count(unreadSheets.length, 'page has', 'pages have')} no text and ${unreadSheets.length === 1 ? 'was' : 'were'} not checked. In the PDF: ${unreadSheets.join(', ')}.`]
       : []),
     ...(laterClaimsSheet === undefined ? [] : [laterClaimsNote(laterClaimsSheet)]),
     ...(result.items.some((item) => placesOf(item).some((place) => place.fromOcr)) ? ['Some quotes come from OCR. Compare them with the page.'] : []),
-    ...(uncompared.length > 0 ? [`Not compared, because they have no words: ${uncompared.map(({ text }) => `“${text.trim()}”`).join(', ')}.`] : []),
+    ...(uncompared.length > 0 ? [`Not compared, because they have no words: ${uncomparedTexts(uncompared).map((text) => `“${text}”`).join(', ')}.`] : []),
   ];
   return { words, rows, notes };
 }
@@ -131,7 +141,7 @@ export function basisTableDocx({ words, rows, notes }: BasisTable, names: { sour
       tableRowXml([
         paragraph(run(row.claim ?? '–')),
         amendmentXml(row, words),
-        row.basis ? paragraph(run(words.quote(row.basis.quote))) + paragraph(run(row.basis.place, 'grey')) : paragraph(run(words.basisToAdd, 'bold')),
+        row.basis ? paragraph(run(words.quote(row.basis.quote))) + paragraph(run(row.basis.place, 'grey')) : row.isClaimDeleted ? paragraph(run(words.claimDeleted)) : paragraph(run(words.basisToAdd, 'bold')),
       ]),
     ),
     '</w:tbl>',

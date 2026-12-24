@@ -727,7 +727,7 @@ export function createCraftMcpTools(env: Env = process.env): McpToolEntry[] {
     {
       name: 'check_basis',
       description:
-        'Compare each tracked change of a claims .docx, word for word and with its context, with the application that the attorney marked as filed in the workbench. Returns one row for each addition (same-words, different-context, not-found, or chosen by the attorney) and each deletion, with the exact place and a clickable `patbeam://open?...` link. It compares words only: `same-words` is NOT a legal finding under Art. 123(2) EPC. Fails when no file is marked as filed or when that file changed. Read-only.',
+        'Compare each tracked change of a claims .docx, word for word and with its context, with the application that the attorney marked as filed in the workbench. Returns one row for each addition (same-words, different-context, not-found, or chosen by the attorney) and each deletion, with the exact place and a clickable `patbeam://open?...` link. New claim numbers, and references that follow them, have no row: see `renumbered_claims_note`. It compares words only: `same-words` is NOT a legal finding under Art. 123(2) EPC. Fails when no file is marked as filed or when that file changed. Read-only.',
       inputSchema: toSchema(checkBasisInput),
       annotations: {
         title: 'Check Basis of Amendments',

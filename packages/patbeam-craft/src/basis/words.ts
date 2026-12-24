@@ -9,6 +9,8 @@ export interface BasisWords {
   amendment: string;
   basis: string;
   basisToAdd: string;
+  /** In place of the basis when the full claim is deleted. */
+  claimDeleted: string;
   deleted: string;
   /** The number of a claim that is deleted in full. The amended claims can have the same number again. */
   deletedClaim: (claim: number) => string;
@@ -29,6 +31,7 @@ const EN: BasisWords = {
   amendment: 'Amendment',
   basis: 'Basis in the application as filed',
   basisToAdd: 'Basis to be added',
+  claimDeleted: 'Claim deleted',
   deleted: 'Deleted:',
   deletedClaim: (claim) => `${claim} (deleted)`,
   replaces: 'Replaces:',
@@ -48,6 +51,7 @@ const DE: BasisWords = {
   amendment: 'Änderung',
   basis: 'Grundlage in der ursprünglich eingereichten Anmeldung',
   basisToAdd: 'Grundlage zu ergänzen',
+  claimDeleted: 'Anspruch gestrichen',
   deleted: 'Gestrichen:',
   deletedClaim: (claim) => `${claim} (gestrichen)`,
   replaces: 'Ersetzt:',
@@ -67,6 +71,7 @@ const FR: BasisWords = {
   amendment: 'Modification',
   basis: 'Fondement dans la demande telle que déposée',
   basisToAdd: 'Fondement à compléter',
+  claimDeleted: 'Revendication supprimée',
   deleted: 'Supprimé\u00a0:',
   deletedClaim: (claim) => `${claim} (supprimée)`,
   replaces: 'Remplace\u00a0:',
