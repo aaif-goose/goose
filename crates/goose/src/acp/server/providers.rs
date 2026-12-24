@@ -463,6 +463,25 @@ fn custom_provider_config_to_dto(
     }
 }
 
+/// Model discovery, like a chat request in the retry layer, is repeated once after refreshing
+/// rejected credentials.
+async fn retry_after_refreshing_credentials<T, Fut>(
+    provider: &dyn crate::providers::base::Provider,
+    fetch: impl Fn() -> Fut,
+) -> Result<T, oi_kit_providers::errors::ProviderError>
+where
+    Fut: std::future::Future<Output = Result<T, oi_kit_providers::errors::ProviderError>>,
+{
+    match fetch().await {
+        Err(oi_kit_providers::errors::ProviderError::Authentication(_))
+            if provider.refresh_credentials().await.is_ok() =>
+        {
+            fetch().await
+        }
+        result => result,
+    }
+}
+
 /// The provider's own sign-in comes first: a custom provider can take the `huggingface` name.
 fn native_sign_in(
     entry: &crate::providers::provider_registry::ProviderEntry,
@@ -490,9 +509,12 @@ async fn fetch_refreshed_models(
         Err(_) => return Err(anyhow::anyhow!("provider inventory refresh task panicked")),
     };
     ensure_refresh_identity_current(provider_id, identity).await?;
-    match AssertUnwindSafe(provider.fetch_recommended_models(toolshim))
-        .catch_unwind()
-        .await
+    match AssertUnwindSafe(retry_after_refreshing_credentials(
+        provider.as_ref(),
+        || provider.fetch_recommended_models(toolshim),
+    ))
+    .catch_unwind()
+    .await
     {
         Ok(result) => result.map_err(|error| anyhow::anyhow!(error.to_string())),
         Err(_) => Err(anyhow::anyhow!("provider inventory refresh task panicked")),
@@ -552,7 +574,10 @@ impl AcpConnection {
             .await
             .internal_err_ctx("Failed to initialize provider")?;
         let discovered = oi_kit_providers::base::with_catalog_fallback(
-            provider.fetch_supported_models().await,
+            retry_after_refreshing_credentials(provider.as_ref(), || {
+                provider.fetch_supported_models()
+            })
+            .await,
             || provider.fallback_model_names(),
         );
         let models = match discovered {
@@ -1305,6 +1330,79 @@ impl AcpConnection {
 #[cfg(test)]
 mod tests {
     use super::mask_secret_value;
+    use oi_kit_providers::errors::ProviderError;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct RejectsTheFirstModelList {
+        can_refresh: bool,
+        fetches: AtomicUsize,
+        refreshes: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::providers::base::Provider for RejectsTheFirstModelList {
+        fn get_name(&self) -> &str {
+            "rejects-the-first-model-list"
+        }
+
+        async fn stream(
+            &self,
+            _model_config: &oi_kit_providers::model::ModelConfig,
+            _system: &str,
+            _messages: &[crate::conversation::message::Message],
+            _tools: &[rmcp::model::Tool],
+        ) -> Result<crate::providers::base::MessageStream, ProviderError> {
+            unimplemented!("model discovery doesn't chat")
+        }
+
+        async fn fetch_recommended_models(
+            &self,
+            _toolshim: bool,
+        ) -> Result<Vec<String>, ProviderError> {
+            if self.fetches.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(ProviderError::Authentication("401".to_string()));
+            }
+            Ok(vec!["model-a".to_string()])
+        }
+
+        async fn refresh_credentials(&self) -> Result<(), ProviderError> {
+            self.refreshes.fetch_add(1, Ordering::SeqCst);
+            if self.can_refresh {
+                Ok(())
+            } else {
+                Err(ProviderError::NotImplemented("no refresh".to_string()))
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn model_discovery_refreshes_rejected_credentials_once() {
+        for can_refresh in [true, false] {
+            let provider = RejectsTheFirstModelList {
+                can_refresh,
+                fetches: AtomicUsize::new(0),
+                refreshes: AtomicUsize::new(0),
+            };
+
+            let models = super::retry_after_refreshing_credentials(&provider, || {
+                crate::providers::base::Provider::fetch_recommended_models(&provider, false)
+            })
+            .await;
+
+            assert_eq!(
+                provider.refreshes.load(Ordering::SeqCst),
+                1,
+                "{can_refresh}"
+            );
+            if can_refresh {
+                assert_eq!(models, Ok(vec!["model-a".to_string()]));
+                assert_eq!(provider.fetches.load(Ordering::SeqCst), 2);
+            } else {
+                assert!(matches!(models, Err(ProviderError::Authentication(_))));
+                assert_eq!(provider.fetches.load(Ordering::SeqCst), 1);
+            }
+        }
+    }
 
     #[tokio::test]
     async fn custom_provider_named_huggingface_signs_in_with_its_own_issuer() {
