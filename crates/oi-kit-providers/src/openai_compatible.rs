@@ -3,12 +3,15 @@ use crate::http_status::read_json_response;
 use crate::images::ImageFormat;
 use anyhow::Error;
 use async_stream::try_stream;
-use futures::TryStreamExt;
+use futures::stream::BoxStream;
+use futures::{Stream, TryStreamExt};
 use reqwest::Response;
 #[cfg(test)]
 use reqwest::StatusCode;
 use serde_json::Value;
+use std::time::Duration;
 use tokio::pin;
+use tokio::time::Instant;
 use tokio_stream::StreamExt;
 use tokio_util::codec::{FramedRead, LinesCodec};
 use tokio_util::io::StreamReader;
@@ -133,7 +136,7 @@ impl OpenAiCompatibleProvider {
                 let _ = log.error(e);
             })?;
         if self.supports_streaming {
-            stream_openai_compat(response, log)
+            stream_openai_compat_with_idle_timeout(response, log, self.api_client.timeout())
         } else {
             let request_id = extract_request_id(response.headers());
             let annotate = |e| annotate_request_id(e, request_id.as_deref());
@@ -268,7 +271,26 @@ pub(crate) fn annotate_request_id(
 
 pub fn stream_openai_compat(
     response: Response,
+    log: Option<Box<dyn RequestLogHandle>>,
+) -> Result<MessageStream, ProviderError> {
+    stream_chat_completions(response, log, None)
+}
+
+/// Like [`stream_openai_compat`], but fails the stream once `idle_timeout` passes without an SSE
+/// line that carries data. Gateways can keep a wedged upstream connection warm with comment
+/// frames (`: ping`), which reset the HTTP read timeout forever.
+pub fn stream_openai_compat_with_idle_timeout(
+    response: Response,
+    log: Option<Box<dyn RequestLogHandle>>,
+    idle_timeout: Duration,
+) -> Result<MessageStream, ProviderError> {
+    stream_chat_completions(response, log, Some(idle_timeout))
+}
+
+fn stream_chat_completions(
+    response: Response,
     mut log: Option<Box<dyn RequestLogHandle>>,
+    idle_timeout: Option<Duration>,
 ) -> Result<MessageStream, ProviderError> {
     let request_id = extract_request_id(response.headers());
     let stream = response.bytes_stream().map_err(std::io::Error::other);
@@ -277,8 +299,12 @@ pub fn stream_openai_compat(
         let stream_reader = StreamReader::new(stream);
         let framed = FramedRead::new(stream_reader, LinesCodec::new())
             .map_err(Error::from);
+        let lines: BoxStream<'static, Result<String, Error>> = match idle_timeout {
+            Some(idle_timeout) => Box::pin(with_sse_idle_timeout(framed, idle_timeout)),
+            None => Box::pin(framed),
+        };
 
-        let message_stream = response_to_streaming_message(framed);
+        let message_stream = response_to_streaming_message(lines);
         pin!(message_stream);
         while let Some(message) = message_stream.next().await {
             let (message, mut usage) = message.map_err(|e|
@@ -295,6 +321,44 @@ pub fn stream_openai_compat(
             yield (message, usage);
         }
     }))
+}
+
+fn is_sse_keepalive(line: &str) -> bool {
+    line.is_empty() || line.starts_with(':')
+}
+
+/// Time to first line stays governed by the request timeout; the idle deadline starts with the
+/// first line and is then pushed back only by lines that are not SSE keepalives.
+fn with_sse_idle_timeout(
+    lines: impl Stream<Item = Result<String, Error>> + Send + 'static,
+    idle_timeout: Duration,
+) -> impl Stream<Item = Result<String, Error>> + Send + 'static {
+    try_stream! {
+        pin!(lines);
+        let mut deadline: Option<Instant> = None;
+        loop {
+            let next = match deadline {
+                Some(deadline) => tokio::time::timeout_at(deadline, lines.next())
+                    .await
+                    .map_err(|_| stream_stalled(idle_timeout))?,
+                None => lines.next().await,
+            };
+            let Some(line) = next else { break };
+            let line = line?;
+            if deadline.is_none() || !is_sse_keepalive(&line) {
+                deadline = Some(Instant::now() + idle_timeout);
+            }
+            yield line;
+        }
+    }
+}
+
+fn stream_stalled(idle_timeout: Duration) -> Error {
+    ProviderError::NetworkError(format!(
+        "Stream stalled: the provider sent only keepalives for {}s",
+        idle_timeout.as_secs_f32()
+    ))
+    .into()
 }
 
 pub fn stream_responses_compat(
@@ -347,6 +411,102 @@ mod tests {
         );
         let again = annotate_request_id(error, Some("req_other"));
         assert!(!again.to_string().contains("req_other"));
+    }
+
+    const CONTENT_CHUNK: &str =
+        "data: {\"id\":\"c\",\"choices\":[{\"delta\":{\"content\":\"hi\"},\"index\":0}]}\n\n";
+    const FINISH_CHUNK: &str =
+        "data: {\"id\":\"c\",\"choices\":[{\"delta\":{},\"index\":0,\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+
+    /// Serves one SSE response over real TCP: a content chunk, `pings` keepalive comments spaced
+    /// `ping_gap` apart, then either the terminal chunks or more keepalives forever.
+    async fn spawn_keepalive_server(
+        pings: usize,
+        ping_gap: Duration,
+        finishes: bool,
+    ) -> std::net::SocketAddr {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        async fn write_chunk(
+            socket: &mut tokio::net::TcpStream,
+            body: &str,
+        ) -> std::io::Result<()> {
+            let framed = format!("{:x}\r\n{body}\r\n", body.len());
+            socket.write_all(framed.as_bytes()).await?;
+            socket.flush().await
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 4096];
+            let _ = socket.read(&mut request).await;
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            write_chunk(&mut socket, CONTENT_CHUNK).await.unwrap();
+            let mut sent = 0;
+            while !finishes || sent < pings {
+                tokio::time::sleep(ping_gap).await;
+                if write_chunk(&mut socket, ": ping\n\n").await.is_err() {
+                    return;
+                }
+                sent += 1;
+            }
+            write_chunk(&mut socket, FINISH_CHUNK).await.unwrap();
+            let _ = socket.write_all(b"0\r\n\r\n").await;
+        });
+        addr
+    }
+
+    async fn drain(mut stream: MessageStream) -> Result<usize, ProviderError> {
+        let mut items = 0;
+        while let Some(item) = futures::StreamExt::next(&mut stream).await {
+            item?;
+            items += 1;
+        }
+        Ok(items)
+    }
+
+    #[tokio::test]
+    async fn keepalive_masked_stall_fails_the_stream() {
+        let addr = spawn_keepalive_server(0, Duration::from_millis(50), false).await;
+        let response = reqwest::get(format!("http://{addr}/")).await.unwrap();
+        let stream =
+            stream_openai_compat_with_idle_timeout(response, None, Duration::from_millis(400))
+                .unwrap();
+
+        let error = tokio::time::timeout(Duration::from_secs(10), drain(stream))
+            .await
+            .expect("keepalive comments must not postpone the idle deadline")
+            .expect_err("a stalled stream is not a completed turn");
+        assert!(
+            matches!(&error, ProviderError::NetworkError(msg) if msg.contains("Stream stalled")),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn keepalives_within_the_idle_window_do_not_fail_the_stream() {
+        let addr = spawn_keepalive_server(4, Duration::from_millis(50), true).await;
+        let response = reqwest::get(format!("http://{addr}/")).await.unwrap();
+        let stream =
+            stream_openai_compat_with_idle_timeout(response, None, Duration::from_secs(5)).unwrap();
+
+        assert!(drain(stream).await.unwrap() > 0);
+    }
+
+    #[tokio::test]
+    async fn stream_without_idle_timeout_ignores_keepalive_gaps() {
+        let addr = spawn_keepalive_server(8, Duration::from_millis(50), true).await;
+        let response = reqwest::get(format!("http://{addr}/")).await.unwrap();
+        let stream = stream_openai_compat(response, None).unwrap();
+
+        assert!(drain(stream).await.unwrap() > 0);
     }
 
     #[tokio::test]
