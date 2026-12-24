@@ -228,6 +228,7 @@ pub fn record_chat_usage(span: &tracing::Span, usage: &ProviderUsage) {
 fn unadvertised_tool_responses(
     reply: &Conversation,
     tools: &[rmcp::model::Tool],
+    permitted: &[String],
 ) -> Option<Message> {
     let mut available_tools = tools
         .iter()
@@ -247,7 +248,10 @@ fn unadvertised_tool_responses(
         let Ok(tool_call) = &request.tool_call else {
             continue;
         };
-        if !tools.iter().any(|tool| tool.name == tool_call.name) {
+        let is_permitted = permitted
+            .iter()
+            .any(|name| name.as_str() == tool_call.name.as_ref());
+        if !is_permitted && !tools.iter().any(|tool| tool.name == tool_call.name) {
             add_error_response(
                 &mut tool_responses,
                 request,
@@ -430,8 +434,14 @@ impl<'a, S: MaybeSync, E: InferenceEffect> InferenceRunner<'a, S, E> {
         emit.message(message);
     }
 
-    fn answer_unadvertised_tool_calls(&self, tools: &[rmcp::model::Tool], emit: &Emitter) {
-        let unadvertised = unadvertised_tool_responses(&self.output().accumulator, tools);
+    fn answer_unadvertised_tool_calls(
+        &self,
+        tools: &[rmcp::model::Tool],
+        permitted_tools: &[String],
+        emit: &Emitter,
+    ) {
+        let unadvertised =
+            unadvertised_tool_responses(&self.output().accumulator, tools, permitted_tools);
         if let Some(tool_responses) = unadvertised {
             self.emit_message(tool_responses, emit);
         }
@@ -441,12 +451,13 @@ impl<'a, S: MaybeSync, E: InferenceEffect> InferenceRunner<'a, S, E> {
         &self,
         err: &ProviderError,
         tools: &[rmcp::model::Tool],
+        permitted_tools: &[String],
         operation_logs: &mut Vec<String>,
         hide_response: bool,
         emit: &Emitter,
     ) -> Result<OperationResult<E>> {
         if !hide_response {
-            self.answer_unadvertised_tool_calls(tools, emit);
+            self.answer_unadvertised_tool_calls(tools, permitted_tools, emit);
         }
         tracing::Span::current().record("error.type", err.telemetry_type());
         tracing::error!("LLM provider error: {err}");
@@ -502,6 +513,32 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
         input: InferenceInput,
         emit: &Emitter,
     ) -> Result<OperationResult<E>> {
+        self.run_inference(session, conversation, input, &[], emit)
+            .await
+    }
+
+    async fn infer_with_operations<'s>(
+        &self,
+        session: &S,
+        conversation: &Conversation,
+        input: InferenceInput,
+        operations: &[Arc<dyn Operation<S, E> + 's>],
+        emit: &Emitter,
+    ) -> Result<OperationResult<E>> {
+        self.run_inference(session, conversation, input, operations, emit)
+            .await
+    }
+}
+
+impl<S: MachineSession, E: InferenceEffect> InferenceRunner<'_, S, E> {
+    async fn run_inference<'s>(
+        &self,
+        session: &S,
+        conversation: &Conversation,
+        input: InferenceInput,
+        operations: &[Arc<dyn Operation<S, E> + 's>],
+        emit: &Emitter,
+    ) -> Result<OperationResult<E>> {
         let messages = messages_since_kickoff(conversation)?;
         if trailing_error(conversation).is_some() {
             return not_applicable();
@@ -526,6 +563,11 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
         let span = inference_span(self.provider.as_ref(), &model_config);
 
         async {
+            let permitted_tools: Vec<String> = input
+                .execution_tools
+                .iter()
+                .map(|tool| tool.name.to_string())
+                .collect();
             let PreparedInferenceRequest {
                 system_prompt,
                 tools,
@@ -561,15 +603,16 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
             let conversation_for_provider = Conversation::new_unvalidated(
                 merge_consecutive_messages_for_request(fixed.messages().clone()),
             );
+            let mut provider_messages = conversation_for_provider.messages().to_vec();
+            for operation in operations {
+                operation
+                    .amend_outgoing_messages(session, conversation, &tools, &mut provider_messages)
+                    .await?;
+            }
             let attempt_start = self.output().usage.len();
             let stream = self
                 .provider
-                .stream(
-                    &model_config,
-                    &system_prompt,
-                    conversation_for_provider.messages(),
-                    &tools,
-                )
+                .stream(&model_config, &system_prompt, &provider_messages, &tools)
                 .await;
 
             let mut stream = match stream {
@@ -578,6 +621,7 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                     return self.error_outcome(
                         &err,
                         &tools,
+                        &permitted_tools,
                         &mut operation_logs,
                         hide_response,
                         emit,
@@ -608,6 +652,7 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                         return self.error_outcome(
                             &err,
                             &tools,
+                            &permitted_tools,
                             &mut operation_logs,
                             hide_response,
                             emit,
@@ -623,6 +668,11 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                 if let Some(mut chunk) = msg_opt {
                     if let Some(inference) = &inference {
                         chunk = chunk.with_inference_if_assistant(inference.clone());
+                    }
+                    for operation in operations {
+                        operation
+                            .amend_incoming_message(session, conversation, &tools, &mut chunk)
+                            .await?;
                     }
                     chunk.content.retain(|content| match content {
                         MessageContent::ToolRequest(request) => {
@@ -646,13 +696,30 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
             }
 
             let empty_output = self.output().accumulator.iter().all(is_empty_response);
+            if !operations.is_empty() {
+                let mut accumulated = std::mem::take(&mut self.output().accumulator);
+                let mut amended: Result<()> = Ok(());
+                'amend: for message in accumulated.messages_mut() {
+                    for operation in operations {
+                        if let Err(error) = operation
+                            .amend_incoming_message(session, conversation, &tools, message)
+                            .await
+                        {
+                            amended = Err(error);
+                            break 'amend;
+                        }
+                    }
+                }
+                self.output().accumulator = accumulated;
+                amended?;
+            }
             if empty_output && !emit.cancel_token().is_cancelled() {
                 let mut message = Message::assistant();
                 attach_operation_logs(&mut message, &mut operation_logs);
                 self.output().accumulator = Conversation::new_unvalidated([message]);
             }
             if !hide_response {
-                self.answer_unadvertised_tool_calls(&tools, emit);
+                self.answer_unadvertised_tool_calls(&tools, &permitted_tools, emit);
             }
             applied(self.take_output())
         }

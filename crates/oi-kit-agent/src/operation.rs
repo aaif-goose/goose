@@ -3,6 +3,7 @@ use async_trait::async_trait;
 use futures::Stream;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -154,6 +155,35 @@ pub trait Operation<S, E: MaybeSend + 'static = ConversationEffect>: MaybeSend +
         Ok(())
     }
 
+    /// Rewrite the messages about to be sent to the provider.
+    async fn amend_outgoing_messages(
+        &self,
+        _session: &S,
+        _conversation: &Conversation,
+        _tools: &[Tool],
+        _messages: &mut Vec<Message>,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// Rewrite a provider-streamed message before it is recorded or emitted.
+    /// Runs on each streamed chunk and again on the assembled message, so
+    /// implementations should be idempotent.
+    async fn amend_incoming_message(
+        &self,
+        _session: &S,
+        _conversation: &Conversation,
+        _tools: &[Tool],
+        _message: &mut Message,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// Tools this operation may run without advertising them.
+    async fn execution_tools(&self, _session: &S) -> Result<Vec<Tool>> {
+        Ok(Vec::new())
+    }
+
     async fn moim_parts(&self, _session: &S, _conversation: &Conversation) -> Result<Vec<String>> {
         Ok(Vec::new())
     }
@@ -173,6 +203,8 @@ pub struct InferenceInput {
     pub tools: Vec<Tool>,
     pub prompt_parts: Vec<(String, String)>,
     pub moim_parts: Vec<String>,
+    /// Tools operations can run without advertising them.
+    pub execution_tools: Vec<Tool>,
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -193,6 +225,21 @@ pub trait Inference<S, E: MaybeSend + 'static = ConversationEffect>: Operation<S
         input: InferenceInput,
         emit: &Emitter,
     ) -> Result<OperationResult<E>>;
+
+    /// Runs inference with operation hooks; override to apply them.
+    async fn infer_with_operations<'s>(
+        &self,
+        session: &S,
+        conversation: &Conversation,
+        input: InferenceInput,
+        _operations: &[Arc<dyn Operation<S, E> + 's>],
+        emit: &Emitter,
+    ) -> Result<OperationResult<E>>
+    where
+        S: MaybeSync,
+    {
+        self.infer(session, conversation, input, emit).await
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

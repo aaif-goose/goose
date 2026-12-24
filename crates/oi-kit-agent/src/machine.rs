@@ -17,6 +17,7 @@ use oi_kit_provider_types::conversation::message::{Message, ToolRequest};
 use oi_kit_provider_types::conversation::Conversation;
 use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
 use oi_kit_provider_types::thinking::ThinkingEffort;
+use rmcp::model::Tool;
 
 pub trait MachineSession: MaybeSend + MaybeSync {
     fn id(&self) -> &str;
@@ -151,6 +152,22 @@ where
         Ok(commands)
     }
 
+    /// Applies every operation's outgoing-message amendment.
+    pub async fn amend_outgoing_messages(
+        &self,
+        session: &S,
+        conversation: &Conversation,
+        tools: &[Tool],
+        messages: &mut Vec<Message>,
+    ) -> Result<()> {
+        for operation in self.steps.iter().map(|step| step.operation()) {
+            operation
+                .amend_outgoing_messages(session, conversation, tools, messages)
+                .await?;
+        }
+        Ok(())
+    }
+
     /// The prompt contributions plus the turn-context parts.
     pub async fn collect_inference_input(
         &self,
@@ -164,6 +181,17 @@ where
             input
                 .moim_parts
                 .extend(operation.moim_parts(session, conversation).await?);
+        }
+        for operation in self.steps.iter().map(|step| step.operation()) {
+            for tool in operation.execution_tools(session).await? {
+                if !input
+                    .execution_tools
+                    .iter()
+                    .any(|existing| existing.name == tool.name)
+                {
+                    input.execution_tools.push(tool);
+                }
+            }
         }
         Ok(input)
     }
@@ -191,7 +219,17 @@ where
                             return Ok(OperationResult::NotApplicable);
                         }
                         let input = self.collect_inference_input(session, conversation).await?;
-                        inference.infer(session, conversation, input, emit).await
+                        let operations: Vec<Arc<dyn Operation<S, E> + 'a>> = self
+                            .steps
+                            .iter()
+                            .filter_map(|step| match step {
+                                Step::Operation(operation) => Some(Arc::clone(operation)),
+                                Step::Inference(_) => None,
+                            })
+                            .collect();
+                        inference
+                            .infer_with_operations(session, conversation, input, &operations, emit)
+                            .await
                     }
                 }
             };

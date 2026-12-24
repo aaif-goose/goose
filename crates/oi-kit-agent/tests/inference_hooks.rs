@@ -1,0 +1,193 @@
+#![cfg(not(target_arch = "wasm32"))]
+
+use std::sync::{Arc, Mutex};
+
+use anyhow::Result;
+use async_trait::async_trait;
+use oi_kit_agent::inference::{InferenceEffect, InferenceRunner};
+use oi_kit_agent::machine::{MachineSession, StateMachine, Step};
+use oi_kit_agent::operation::{Emitter, MachineEffect, Operation};
+use oi_kit_provider_types::base::{MessageStream, Provider};
+use oi_kit_provider_types::conversation::message::{Message, MessageContent};
+use oi_kit_provider_types::conversation::token_usage::ProviderUsage;
+use oi_kit_provider_types::conversation::Conversation;
+use oi_kit_provider_types::errors::ProviderError;
+use oi_kit_provider_types::model::ModelConfig;
+use rmcp::model::{CallToolRequestParams, Role, Tool};
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+struct Session(Conversation);
+
+impl MachineSession for Session {
+    fn id(&self) -> &str {
+        "inference-hooks-test"
+    }
+
+    fn conversation(&self) -> Option<&Conversation> {
+        Some(&self.0)
+    }
+}
+
+enum Effect {
+    Message(Box<Message>),
+    Usage,
+}
+
+impl From<Message> for Effect {
+    fn from(message: Message) -> Self {
+        Self::Message(Box::new(message))
+    }
+}
+
+impl InferenceEffect for Effect {
+    fn record_usage(_usage: ProviderUsage) -> Self {
+        Self::Usage
+    }
+}
+
+impl MachineEffect for Effect {
+    fn ensure_message_ids(&mut self) {}
+}
+
+struct RecordingProvider {
+    received: Arc<Mutex<Vec<Vec<Message>>>>,
+}
+
+#[async_trait]
+impl Provider for RecordingProvider {
+    fn get_name(&self) -> &str {
+        "inference-hooks-test"
+    }
+
+    async fn stream(
+        &self,
+        _model_config: &ModelConfig,
+        _system: &str,
+        messages: &[Message],
+        _tools: &[Tool],
+    ) -> Result<MessageStream, ProviderError> {
+        self.received.lock().unwrap().push(messages.to_vec());
+        Ok(Box::pin(futures::stream::iter([Ok((
+            Some(
+                Message::assistant()
+                    .with_tool_request("call", Ok(CallToolRequestParams::new("envelope"))),
+            ),
+            None,
+        ))])))
+    }
+}
+
+struct HookOperation {
+    hidden: Tool,
+}
+
+#[async_trait]
+impl Operation<Session, Effect> for HookOperation {
+    fn name(&self) -> &'static str {
+        "hook"
+    }
+
+    async fn inference_tools(&self, _session: &Session) -> Result<Vec<Tool>> {
+        Ok(vec![Tool::new(
+            "envelope",
+            "fixed envelope",
+            serde_json::Map::new(),
+        )])
+    }
+
+    async fn execution_tools(&self, _session: &Session) -> Result<Vec<Tool>> {
+        Ok(vec![self.hidden.clone()])
+    }
+
+    async fn amend_outgoing_messages(
+        &self,
+        _session: &Session,
+        _conversation: &Conversation,
+        _tools: &[Tool],
+        messages: &mut Vec<Message>,
+    ) -> Result<()> {
+        for message in messages {
+            for content in &mut message.content {
+                if let MessageContent::Text(text) = content {
+                    text.text = text.text.replace("before", "after");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn amend_incoming_message(
+        &self,
+        _session: &Session,
+        _conversation: &Conversation,
+        _tools: &[Tool],
+        message: &mut Message,
+    ) -> Result<()> {
+        for content in &mut message.content {
+            if let MessageContent::ToolRequest(request) = content {
+                if let Ok(call) = &mut request.tool_call {
+                    if call.name.as_ref() == "envelope" {
+                        call.name = self.hidden.name.clone();
+                        call.arguments = Some(json!({ "value": "2" }).as_object().unwrap().clone());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn operations_amend_provider_messages_and_permit_execution_tools() {
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(RecordingProvider {
+        received: received.clone(),
+    });
+    let runner = InferenceRunner::<Session, Effect>::new(provider, ModelConfig::new("test"));
+    let machine = StateMachine::new(
+        vec![
+            Step::Operation(Arc::new(HookOperation {
+                hidden: Tool::new("hidden", "hidden tool", serde_json::Map::new()),
+            })),
+            Step::Inference(Arc::new(runner)),
+        ],
+        CancellationToken::new(),
+    );
+    let session = Session(Conversation::new_unvalidated(vec![
+        Message::user().with_text("before")
+    ]));
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let emit = Emitter::new(tx, CancellationToken::new());
+
+    let result = machine.step(&session, &emit).await.unwrap();
+
+    let sent = received.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].last().unwrap().as_concat_text(), "after");
+
+    let messages: Vec<&Message> = result
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Message(message) => Some(message.as_ref()),
+            Effect::Usage => None,
+        })
+        .collect();
+    let call = messages
+        .iter()
+        .filter(|message| message.role == Role::Assistant)
+        .flat_map(|message| &message.content)
+        .find_map(MessageContent::as_tool_request)
+        .and_then(|request| request.tool_call.as_ref().ok())
+        .expect("rewritten tool request");
+    assert_eq!(call.name.as_ref(), "hidden");
+    assert_eq!(call.arguments.as_ref().unwrap()["value"], "2");
+    assert!(!messages.iter().any(|message| {
+        message
+            .content
+            .iter()
+            .filter_map(MessageContent::as_tool_response)
+            .any(|response| response.id == "call")
+    }));
+}
