@@ -37,6 +37,7 @@ import type {
 const HISTORY_REF = 'refs/heads/main';
 const HISTORY_AUTHOR = { name: 'PatBeam', email: 'history@patbeam.local' } as const;
 const VERSION_ID_RE = /^[0-9a-f]{40}$/;
+const HISTORY_UNREADABLE = 'The history of this matter cannot be read right now.';
 const MAX_SCAN_DEPTH = 8;
 const MAX_SCANNED_FILES = 10_000;
 const SKIPPED_DIRECTORY_NAMES = new Set(['node_modules']);
@@ -81,8 +82,8 @@ export type RestoreResult = HistoryRestoreResult;
 
 /** An error whose message the attorney can read as is. */
 export class HistoryError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = 'HistoryError';
   }
 }
@@ -385,7 +386,7 @@ export class HistoryEngine {
         committer: signature,
       },
     });
-    await git.writeRef({ fs, gitdir: this.gitdir, ref: HISTORY_REF, value: oid, force: true });
+    await this.writeHead(oid);
     for (const listener of this.listeners) {
       try {
         listener();
@@ -396,11 +397,38 @@ export class HistoryEngine {
     return { id: oid, files: changed, notKept };
   }
 
+  /**
+   * The newest version, or null when the store is new. `git.resolveRef` gives the same error for a
+   * missing file and for one that cannot be read. With null for both, the next snapshot has no
+   * parent and replaces the ref, so each earlier version is out of reach.
+   */
   private async readHead(): Promise<string | null> {
     try {
       return await git.resolveRef({ fs, gitdir: this.gitdir, ref: HISTORY_REF });
     } catch {
-      return null;
+      let stored: string;
+      try {
+        stored = (await fsp.readFile(path.join(this.gitdir, HISTORY_REF), 'utf8')).trim();
+      } catch (error) {
+        if ((error as { code?: string }).code === 'ENOENT') return null;
+        throw new HistoryError(HISTORY_UNREADABLE, { cause: error });
+      }
+      if (VERSION_ID_RE.test(stored)) return stored;
+      throw new HistoryError(HISTORY_UNREADABLE);
+    }
+  }
+
+  /** In one step: a crash during a write in place leaves an empty ref, and no version is found. */
+  private async writeHead(oid: string): Promise<void> {
+    const ref = path.join(this.gitdir, HISTORY_REF);
+    const temporary = path.join(this.gitdir, `head-${crypto.randomBytes(6).toString('hex')}.tmp`);
+    await fsp.mkdir(path.dirname(ref), { recursive: true });
+    try {
+      await fsp.writeFile(temporary, `${oid}\n`, { flush: true });
+      await fsp.rename(temporary, ref);
+    } catch (error) {
+      await fsp.unlink(temporary).catch(() => undefined);
+      throw error;
     }
   }
 
