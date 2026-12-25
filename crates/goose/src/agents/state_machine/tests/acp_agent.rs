@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_client_protocol::schema::v1::{
@@ -61,6 +61,8 @@ struct Harness {
     services: Arc<StateMachineServices>,
     session_id: String,
     mock: MockHandle,
+    /// Approval ID of the last card shown for each tool call.
+    approvals: Mutex<HashMap<String, String>>,
     _data_dir: tempfile::TempDir,
 }
 
@@ -125,6 +127,7 @@ impl Harness {
             services,
             session_id: session.id,
             mock,
+            approvals: Mutex::default(),
             _data_dir: data_dir,
         })
     }
@@ -138,9 +141,42 @@ impl Harness {
     }
 
     async fn start(&self, text: &str) -> Result<Turn<'_>> {
-        self.services
-            .reply(Message::user().with_text(text), self.session_config(), None)
-            .await
+        self.start_with(text, None).await
+    }
+
+    async fn start_with(&self, text: &str, cancel: Option<CancellationToken>) -> Result<Turn<'_>> {
+        let turn = self
+            .services
+            .reply(
+                Message::user().with_text(text),
+                self.session_config(),
+                cancel,
+            )
+            .await?;
+        Ok(turn.inspect(|event| self.note_cards(event)).boxed())
+    }
+
+    fn note_cards(&self, event: &Result<AgentEvent>) {
+        let Ok(AgentEvent::Message(message)) = event else {
+            return;
+        };
+        for content in &message.content {
+            if let MessageContent::ActionRequired(card) = content {
+                if let ActionRequiredData::ToolConfirmation {
+                    id,
+                    approval_id: Some(approval_id),
+                    ..
+                } = &card.data
+                {
+                    let mut approvals = self.approvals.lock().unwrap();
+                    approvals.insert(id.clone(), approval_id.clone());
+                }
+            }
+        }
+    }
+
+    fn approval(&self, call: &str) -> Option<String> {
+        self.approvals.lock().unwrap().get(call).cloned()
     }
 
     async fn run(&self, text: &str) -> Result<Vec<String>> {
@@ -186,8 +222,18 @@ impl Harness {
     }
 
     async fn answer(&self, call: &str, permission: Permission) -> Result<()> {
+        self.answer_card(call, self.approval(call).as_deref(), permission)
+            .await
+    }
+
+    async fn answer_card(
+        &self,
+        call: &str,
+        approval_id: Option<&str>,
+        permission: Permission,
+    ) -> Result<()> {
         self.services
-            .submit_tool_confirmation(&self.session_id, call, None, permission)
+            .submit_tool_confirmation(&self.session_id, call, approval_id, permission)
             .await
     }
 }
@@ -646,6 +692,56 @@ async fn cancelling_a_turn_stops_the_agent_and_withdraws_its_card() -> Result<()
     assert_eq!(
         harness.saved().await?[cancelled.len()..],
         ["user: again", "agent: second answer"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_answer_is_not_applied_to_a_later_card_for_the_same_call_id() -> Result<()> {
+    let harness = Harness::open(Setup {
+        mock: MockAgent {
+            prompts: vec![
+                vec![
+                    Step::Permission(permission("build")),
+                    Step::End(StopReason::Cancelled, None),
+                ],
+                vec![Step::Permission(permission("build")), says("done")],
+            ],
+            ..Default::default()
+        },
+        mode: GooseMode::Approve,
+        ..Default::default()
+    })
+    .await?;
+
+    let cancel = CancellationToken::new();
+    let mut first = harness.start_with("one", Some(cancel.clone())).await?;
+    assert_eq!(next(&mut first).await, "card for build");
+    let late = harness.approval("build");
+    assert!(late.is_some());
+    cancel.cancel();
+    rest(&mut first).await;
+    drop(first);
+    harness.mock.wait_for("session/request_permission", 1).await;
+
+    let mut second = harness.start("two").await?;
+    assert_eq!(next(&mut second).await, "card for build");
+    assert_ne!(harness.approval("build"), late);
+    for stale in [late.as_deref(), None] {
+        assert!(harness
+            .answer_card("build", stale, Permission::AllowOnce)
+            .await
+            .is_err());
+    }
+    harness.answer("build", Permission::DenyOnce).await?;
+    rest(&mut second).await;
+
+    assert_eq!(
+        harness.mock.received("session/request_permission"),
+        [
+            json!({ "outcome": { "outcome": "cancelled" } }),
+            chose("reject")
+        ]
     );
     Ok(())
 }

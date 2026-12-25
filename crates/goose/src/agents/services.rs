@@ -872,12 +872,16 @@ impl StateMachineServices {
         };
         let session = self.session_manager.get_session(session_id, false).await?;
         if let Some(Backend::Agent(agent)) = self.providers.pinned(&session).await {
-            return agent
-                .agent
-                .answer_permission(request_id, permission)
-                .await
-                .then_some(())
-                .ok_or_else(stale);
+            let answered = match approval_id {
+                Some(approval_id) => {
+                    agent
+                        .agent
+                        .answer_permission_request(request_id, approval_id, permission)
+                        .await
+                }
+                None => false,
+            };
+            return answered.then_some(()).ok_or_else(stale);
         }
         let state_machine_permission = if permission == Permission::Cancel {
             Permission::DenyOnce

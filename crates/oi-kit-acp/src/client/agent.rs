@@ -385,12 +385,12 @@ impl AcpAgent {
                         };
                         yield TurnEvent::Message(Message::user().with_tool_response(id, Ok(result)));
                     }
-                    PromptUpdate::PermissionRequest(request) => {
+                    PromptUpdate::PermissionRequest { request, approval_id } => {
                         text_run = None;
                         thought_run = None;
                         yield TurnEvent::Permission {
                             id: request.tool_call.tool_call_id.0.to_string(),
-                            card: convert::permission_card(&request),
+                            card: convert::permission_card(&request, approval_id),
                         };
                     }
                     PromptUpdate::Complete(stop_reason, usage) => {
@@ -417,7 +417,33 @@ impl AcpAgent {
 
     /// False when no request with this id is waiting for an answer.
     pub async fn answer_permission(&self, id: &str, permission: Permission) -> bool {
-        let Some((responder, options)) = self.shared.permissions.lock().unwrap().remove(id) else {
+        self.answer_if(id, permission, |_| true)
+    }
+
+    /// Like `answer_permission`, for the request whose card has this approval ID and no other.
+    pub async fn answer_permission_request(
+        &self,
+        id: &str,
+        approval_id: &str,
+        permission: Permission,
+    ) -> bool {
+        self.answer_if(id, permission, |request| request.approval_id == approval_id)
+    }
+
+    fn answer_if(
+        &self,
+        id: &str,
+        permission: Permission,
+        matches: impl FnOnce(&connection::PendingPermission) -> bool,
+    ) -> bool {
+        let request = {
+            let mut open = self.shared.permissions.lock().unwrap();
+            if !open.get(id).is_some_and(matches) {
+                return false;
+            }
+            open.remove(id)
+        };
+        let Some(request) = request else {
             return false;
         };
         if matches!(
@@ -426,7 +452,9 @@ impl AcpAgent {
         ) {
             self.shared.rejected.lock().unwrap().insert(id.to_string());
         }
-        let _ = responder.respond(convert::permission_response(&options, permission));
+        let _ = request
+            .responder
+            .respond(convert::permission_response(&request.options, permission));
         true
     }
 

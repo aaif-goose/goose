@@ -68,7 +68,10 @@ pub(crate) enum PromptUpdate {
         content: Option<Vec<ToolCallContent>>,
         is_error: bool,
     },
-    PermissionRequest(Box<RequestPermissionRequest>),
+    PermissionRequest {
+        request: Box<RequestPermissionRequest>,
+        approval_id: String,
+    },
     Complete(StopReason, Option<Usage>),
     Error(agent_client_protocol::Error),
 }
@@ -90,7 +93,12 @@ impl AccumulatedToolCall {
     }
 }
 
-type PendingPermission = (Responder<RequestPermissionResponse>, Vec<PermissionOption>);
+pub(crate) struct PendingPermission {
+    pub(crate) responder: Responder<RequestPermissionResponse>,
+    pub(crate) options: Vec<PermissionOption>,
+    /// Also on the card. An agent can use a tool call ID again in a later turn.
+    pub(crate) approval_id: String,
+}
 
 // Owned by the loop and not by `Shared`, so a loop that dies drops the sender and the
 // prompt stream that reads from it ends.
@@ -115,8 +123,8 @@ fn cancelled() -> RequestPermissionResponse {
 // A request that is merely dropped is never answered, and the agent waits for it.
 pub(crate) fn cancel_permissions(shared: &Shared) {
     let pending = std::mem::take(&mut *shared.permissions.lock().unwrap());
-    for (responder, _) in pending.into_values() {
-        let _ = responder.respond(cancelled());
+    for request in pending.into_values() {
+        let _ = request.responder.respond(cancelled());
     }
 }
 
@@ -331,8 +339,9 @@ pub(crate) async fn run(
                     let Some(tx) = prompt_tx.lock().unwrap().clone() else {
                         return responder.respond(cancelled());
                     };
-                    // An answer names its tool call and nothing else, so a request that
-                    // took the place of an open one would get the answer to the first.
+                    let approval_id = uuid::Uuid::new_v4().to_string();
+                    // `answer_permission` names the tool call and nothing else, so a request
+                    // that took the place of an open one would get the answer to the first.
                     match shared
                         .permissions
                         .lock()
@@ -341,11 +350,18 @@ pub(crate) async fn run(
                     {
                         Entry::Occupied(_) => return responder.respond(cancelled()),
                         Entry::Vacant(open) => {
-                            open.insert((responder, request.options.clone()));
+                            open.insert(PendingPermission {
+                                responder,
+                                options: request.options.clone(),
+                                approval_id: approval_id.clone(),
+                            });
                         }
                     }
                     if tx
-                        .send(PromptUpdate::PermissionRequest(Box::new(request)))
+                        .send(PromptUpdate::PermissionRequest {
+                            request: Box::new(request),
+                            approval_id,
+                        })
                         .is_err()
                     {
                         cancel_permissions(&shared);

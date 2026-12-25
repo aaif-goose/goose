@@ -7,7 +7,9 @@ use agent_client_protocol::schema::v1::{
     SelectedPermissionOutcome, SessionConfigKind, SessionConfigOption, SessionConfigSelectOption,
     SessionConfigSelectOptions, SessionModeState, StopReason, TextContent, ToolCallContent,
 };
-use oi_kit_provider_types::conversation::message::{Message, MessageContent};
+use oi_kit_provider_types::conversation::message::{
+    ActionRequired, ActionRequiredData, Message, MessageContent,
+};
 use oi_kit_provider_types::permission::Permission;
 use oi_kit_provider_types::utils::sanitize_unicode_tags;
 use rmcp::model::{ContentBlock as RmcpContent, Role};
@@ -240,7 +242,7 @@ pub(crate) fn tool_call_content(
     out
 }
 
-pub(crate) fn permission_card(request: &RequestPermissionRequest) -> Message {
+pub(crate) fn permission_card(request: &RequestPermissionRequest, approval_id: String) -> Message {
     let fields = &request.tool_call.fields;
     let prompt = fields.content.as_ref().and_then(|content| {
         content.iter().find_map(|c| match c {
@@ -253,16 +255,19 @@ pub(crate) fn permission_card(request: &RequestPermissionRequest) -> Message {
     });
 
     Message::assistant()
-        .with_action_required(
-            request.tool_call.tool_call_id.0.to_string(),
-            fields.title.clone().unwrap_or_else(|| "Tool".to_string()),
-            fields
-                .raw_input
-                .as_ref()
-                .and_then(|input| input.as_object().cloned())
-                .unwrap_or_default(),
-            prompt,
-        )
+        .with_content(MessageContent::ActionRequired(ActionRequired {
+            data: ActionRequiredData::ToolConfirmation {
+                id: request.tool_call.tool_call_id.0.to_string(),
+                approval_id: Some(approval_id),
+                tool_name: fields.title.clone().unwrap_or_else(|| "Tool".to_string()),
+                arguments: fields
+                    .raw_input
+                    .as_ref()
+                    .and_then(|input| input.as_object().cloned())
+                    .unwrap_or_default(),
+                prompt,
+            },
+        }))
         .user_only()
 }
 
