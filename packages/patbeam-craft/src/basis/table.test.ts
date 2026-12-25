@@ -8,7 +8,7 @@ const ITEMS: BasisItem[] = [
   { ...row, claim: 1, result: 'same-words', text: 'made of <silicone> & more', before: 'pad (14) is ', after: ' elastomer', places: ['0034', '0035', '0036', '0037', '0038', '0039', '0040'].map((number) => ({ ...place(number, 'pad 14 is made'), alsoInSentence: [{ term: 'fibre layer', sign: '18' }] })) },
   { ...row, claim: 1, result: 'not-found', text: 'glued', replaces: ['clamped'], missingWords: ['glued'] },
   { ...row, claim: 2, result: 'different-context', text: 'circular', longest: { phrase: 'circular', places: [place('0022', 'circular')] } },
-  { ...row, claim: 2, result: 'chosen', text: 'bonded', place: place('0036', 'an adhesive layer', true) },
+  { ...row, claim: 2, result: 'chosen', text: 'bonded', places: [place('0036', 'an adhesive layer', true), place('0012', 'bonded to the plate')] },
   { claim: 3, paraId: 'p', changeIds: ['9'], authors: ['Mara Keller'], text: 'by means of a spring (26)', result: 'deletion' },
 ];
 const result = (changes: Partial<Extract<BasisCheckResult, { ok: true }>> = {}) => ({ ok: true as const, items: ITEMS, uncompared: [], unreadSheets: [], hasOcrText: false, language: 'en' as const, ...changes });
@@ -16,8 +16,9 @@ const result = (changes: Partial<Extract<BasisCheckResult, { ok: true }>> = {}) 
 describe('the basis table', () => {
   it('gives a basis only for the same words and for a passage that the attorney chose', () => {
     const { rows } = basisTable(result());
-    expect(rows.map(({ basis }) => basis?.quote)).toEqual(['pad 14 is made', undefined, undefined, 'an adhesive layer', undefined]);
-    expect(rows[0].basis?.place).toBe('[0034], page 8; [0035], page 8; [0036], page 8; [0037], page 8; [0038], page 8; and 2 more');
+    expect(rows.map(({ basis }) => basis?.map(({ quote }) => quote))).toEqual([['pad 14 is made'], undefined, undefined, ['an adhesive layer', 'bonded to the plate'], undefined]);
+    expect(rows[3].basis?.map(({ place: name }) => name)).toEqual(['[0036], page 8', '[0012], page 8']);
+    expect(rows[0].basis?.[0].place).toBe('[0034], page 8; [0035], page 8; [0036], page 8; [0037], page 8; [0038], page 8; and 2 more');
   });
 
   it('tells the attorney what is open', () => {

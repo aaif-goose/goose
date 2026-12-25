@@ -47,14 +47,19 @@ interface BasisAdditionRow extends BasisRow {
   after: string;
 }
 
-/** A passage that the person chose for an addition with no exact words. */
-export interface BasisChoice {
-  key: string;
-  /** SHA-256 of the source that holds the passage. For another version of the file it does not count. */
-  sha256: string;
+export interface BasisPassage {
   /** The page of the file. Absent for a Word file. */
   sheet?: number;
   quote: string;
+}
+
+/** The passage that the person chose for an addition with no exact words. */
+export interface BasisChoice extends BasisPassage {
+  key: string;
+  /** SHA-256 of the source that holds the passages. For another version of the file they do not count. */
+  sha256: string;
+  /** The other passages, when the person chose more than one. An older PatBeam reads only the first. */
+  more?: BasisPassage[];
 }
 
 /** The addition with a part of the words around it, for a phrase that is only partly in the source. */
@@ -82,7 +87,11 @@ export type BasisItem =
       parts?: { text: string; place: BasisPlace }[];
     })
   | (BasisAdditionRow & { result: 'not-found'; missingWords: string[] })
-  | (BasisAdditionRow & { result: 'chosen'; place: BasisPlace })
+  | (BasisAdditionRow & {
+      result: 'chosen';
+      /** In the order of the choice. */
+      places: BasisPlace[];
+    })
   | (BasisRow & {
       result: 'deletion';
       /** The full claim is deleted, so `claim` is its number before the amendment. */
@@ -144,9 +153,14 @@ function holdsTerm(text: readonly Token[], term: readonly Token[]): boolean {
   return text.some((_token, at) => term.every((token, index) => text[at + index]?.forms.some((form) => token.forms.includes(form))));
 }
 
+/** All claims as one text. Word can number the claims itself, and then their text has no number. */
+export function numberedClaims(claims: ReadonlyMap<number, string>): string {
+  return [...claims].map(([number, text]) => (/^\s*(?:\p{L}+\s+)?\d{1,3}\s*[.):]/u.test(text) ? text : `${number}. ${text}`)).join('');
+}
+
 /** The text of a claim with the text of each claim that it depends on. */
-function claimWithParents(claims: ReadonlyMap<number, string>): (claim: number) => string {
-  const joined = [...claims].map(([number, text]) => (/^\s*(?:\p{L}+\s+)?\d{1,3}\s*[.):]/u.test(text) ? text : `${number}. ${text}`)).join('');
+export function claimWithParents(claims: ReadonlyMap<number, string>): (claim: number) => string {
+  const joined = numberedClaims(claims);
   const parents = new Map(parseClaims(joined).map((parsed) => [parsed.number, parsed.parents]));
   return (claim) => {
     const seen = new Set<number>();
@@ -198,8 +212,11 @@ export function checkBasis(model: RedlineModel, source: BasisSource, choices: re
   };
   const chosenPlaces = new Map(
     choices.flatMap((choice) => {
-      const place = choice.sha256 === source.sha256 ? index.placeOfQuote(choice) : undefined;
-      return place ? [[choice.key, place] as const] : [];
+      if (choice.sha256 !== source.sha256) return [];
+      const passages = [choice, ...(choice.more ?? [])];
+      const places = passages.flatMap((passage) => index.placeOfQuote(passage) ?? []);
+      // With one passage lost, the rest can be too little. The row is then open, so the person sees it.
+      return places.length === passages.length ? [[choice.key, places] as const] : [];
     }),
   );
 
@@ -223,8 +240,8 @@ export function checkBasis(model: RedlineModel, source: BasisSource, choices: re
     if (matches.length > 0) {
       return { ...row, result: 'same-words', places: matches.map((match) => ({ ...index.placeOf(match, phrase), alsoInSentence: unnamedParts(item, match) })) };
     }
-    const place = chosenPlaces.get(row.key);
-    if (place) return { ...row, result: 'chosen', place };
+    const chosen = chosenPlaces.get(row.key);
+    if (chosen) return { ...row, result: 'chosen', places: chosen };
     const longest = longestPart(item, index);
     if (longest) return { ...row, result: 'different-context', longest };
 

@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>PatBeam: suggest passages (mockup)</title>
+<meta name="claude:search" content="Clickable mockup of a screen in PatBeam for patent attorneys, with the real output of an AI test on one public case. For each open row of the basis check, an AI suggests up to three passages of the application as filed, each with a different meaning and a weak point. A person picks one or more, or none, and sees the basis table. Three columns like a document review tool.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light;--ink:#32353b;--soft:#5d6875;--line:#e3e6ea;--pale:#f4f6f7;--ai:#b5245a;--aibg:#fdf0f4;--blue:#2f6fd6}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:var(--ink);font:16px/1.5 Inter,-apple-system,"Segoe UI",Arial,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+h1,h2,h3,p,ul{margin:0;padding:0}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:12px 20px;background:var(--aibg);border-bottom:1px solid #f3d3de}
+header h1{font-size:17px;font-weight:600}
+header p{flex:1 1 380px;font-size:14px;color:#5a4650}
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,420px) minmax(0,1fr)}
+section{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
+section>h2{font-size:14px;font-weight:600;padding:12px 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px}
+section>h2 span{font-weight:400;color:var(--soft)}
+.pane{flex:1;overflow-y:auto;padding:18px;position:relative}
+.doc p{margin-bottom:18px;line-height:1.75}
+.doc .n{font-weight:600}
+del{color:#8b7478;background:#fbe9e9}
+ins{text-decoration:none;background:#eceef1;border-radius:3px}
+mark{color:inherit;border:0;border-radius:3px;padding:1px 0;cursor:pointer}
+mark.same{background:#e6f3e1;border-bottom:2px solid #7dba6a}
+mark.part{background:#fff3cf;border-bottom:2px dashed #d9a400}
+mark.no{background:#fbdcda;border-bottom:2px dotted #d93a32}
+mark.done{background:#dfeafc;border-bottom:3px solid var(--blue)}
+mark.on{box-shadow:0 0 0 2px var(--blue)}
+.ask{background:var(--aibg);border:1px solid #f3d3de;border-radius:12px;padding:14px;margin-bottom:14px;font-size:14px}
+.ask b{display:block;font-size:15px;margin-bottom:2px}
+.ask .btns{margin-top:10px}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.b{min-height:36px;border-radius:99px;border:1px solid #cbd1d6;background:#fff;padding:5px 15px;font-size:14px;font-weight:500}
+.b:hover{background:var(--pale)}
+.b.k{background:#22252a;border-color:#22252a;color:#fff}
+.b.k:hover{background:#3f434b}
+.b:disabled{opacity:.45;cursor:default}
+li{list-style:none;border-radius:12px;padding:10px 12px;margin-bottom:6px}
+li.cur{background:var(--pale)}
+.row{display:block;width:100%;text-align:left;background:none;border:0;padding:0}
+.st{display:flex;gap:7px;align-items:baseline;font-size:14px;font-weight:600}
+.dot{width:9px;height:9px;border-radius:9px;flex:none}
+.same .dot{background:#7dba6a}.part .dot{background:#e8b400}.no .dot{background:#e2453d}.done .dot{background:var(--blue)}.del .dot{background:#cbd1d6}
+.tx{display:block;font-size:15px;line-height:1.4;margin-top:2px}
+.me{font-size:13px;color:var(--soft)}
+.tag{display:inline-block;margin-top:5px;font-size:13px;font-weight:500;color:var(--ai);background:var(--aibg);border-radius:99px;padding:2px 10px}
+.op{display:block;border:1px solid #d9dee3;background:#fff;border-radius:12px;padding:12px;margin-top:10px;font-size:14px;line-height:1.45;cursor:pointer}
+.op.view{border-color:#e39bb5}
+.op.pick{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
+.op .t{display:flex;gap:10px;font-weight:600;font-size:15px;line-height:1.35}
+.op input{width:19px;height:19px;margin:1px 0 0;flex:none;accent-color:var(--blue)}
+.op q{display:block;margin:8px 0 3px;padding-left:29px}
+.op .in{padding-left:29px}
+.op .w{margin-top:8px;padding-left:29px}
+.note{margin-top:8px;border:1px solid #f3d3de;background:var(--aibg);border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.45}
+.go{background:none;border:0;padding:0;text-decoration:underline;text-underline-offset:3px;color:var(--soft);font-size:13px;text-align:left}
+.acts{margin-top:12px}
+.pickbar{position:sticky;bottom:-18px;background:var(--pale);margin:0 -12px -10px;padding:12px;border-radius:0 0 12px 12px}
+.app p{margin-bottom:16px;line-height:1.65;font-family:Georgia,"Times New Roman",serif}
+.app .pg{font:500 13px Inter,Arial,sans-serif;color:var(--soft);border-top:1px solid var(--line);padding-top:10px;margin:22px 0 10px}
+.app .pg:first-child{border:0;margin-top:0;padding-top:0}
+.app mark{cursor:default;background:#fbdce6;border-bottom:2px solid #dd8aa8}
+.app mark.now{background:#f7bdd0}
+.app sup{font:600 11px Inter,Arial,sans-serif;color:var(--ai);margin-right:2px}
+footer{border-top:1px solid var(--line);padding:10px 18px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:13px;color:var(--soft)}
+footer span{flex:1 1 180px}
+dialog{border:0;border-radius:16px;padding:24px;max-width:640px;width:calc(100% - 32px);color:var(--ink);box-shadow:0 20px 70px #0005}
+dialog::backdrop{background:#22252a80}
+dialog h2{font-size:20px;margin-bottom:10px}
+dialog p,dialog ul{font-size:15px;margin-bottom:12px}
+dialog ul{padding-left:20px}dialog ul li{list-style:disc;padding:0;margin:4px 0;border-radius:0}
+#tab{max-width:920px}
+#tab .scroll{overflow:auto;max-height:55vh;margin-bottom:14px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+th{background:var(--pale)}
+td:first-child{white-space:nowrap}
+td small{display:block;font-size:13px;color:var(--soft);margin-bottom:4px}
+@media(max-width:1000px){body{height:auto;min-height:100vh}main{display:flex;flex-direction:column}section{border-right:0;border-bottom:8px solid var(--pale)}#s-list{order:-1}.pane{overflow:visible}#s-app .pane{max-height:70vh;overflow-y:auto}}
+</style></head><body>
+<header><h1>Suggest passages</h1><p id="hint" role="status"></p><button class="b" id="reset" data-a="reset">Start again</button></header>
+<main>
+<section id="s-doc"><h2>Claims, amended.docx <span>Claims 1, 3, 4, 9 and 12</span></h2><div class="pane doc" id="doc"></div></section>
+<section id="s-list"><h2>Basis <span id="count"></span></h2><div class="pane" id="list"></div>
+<footer><span>AI can miss a passage. PatBeam checked each quote. You decide if it is a basis.</span><button class="b" id="table" data-a="table">Make basis table</button></footer></section>
+<section id="s-app" style="border-right:0"><h2>EP3606289 A1 as filed.pdf <span>Passages of this example</span></h2><div class="pane app" id="app"></div></section>
+</main>
+<dialog id="ok"><h2>Turn on AI for this matter?</h2>
+<p>PatBeam sends this text to your AI service:</p>
+<ul><li>the application as filed</li><li>the added texts, and the new claims</li></ul>
+<p><b>Your new claims can still be secret.</b> An application is also secret until it is published. This one was published on 5 February 2020.</p>
+<p>The word check works without AI. You can turn AI off at any time.</p>
+<div class="btns"><button class="b k" id="yes" data-a="yes">Turn on for this matter</button><button class="b" data-a="close">Not now</button></div></dialog>
+<dialog id="tab"><h2>Basis table</h2><p id="tabn"></p><div class="scroll"><table><thead><tr><th>Claim</th><th>Amendment</th><th>Basis in the application as filed</th></tr></thead><tbody id="tb"></tbody></table></div><div class="btns"><button class="b k" data-a="close">Close</button></div></dialog>
+<script>
+{
+const $=i=>document.getElementById(i);
+// Real text of the application, and the unchanged output of the AI test of 25 December 2026.
+const PASS=[
+[
+"p09",
+"page 2",
+"[0009]",
+"In an inventive aspect, the invention provides an electronic device for controlling a lighting module of an automotive vehicle comprising light sources to perform a lighting function; wherein the electronic device comprises a controlling unit configured to feed the light sources when the lighting function is active and not to feed the light sources when the lighting function is inactive the electronic device comprises a diagnosis unit and a storage unit, the diagnosis unit being adapted to sense a failure of any of the light sources when the light function is active and to emit a failure alert intended to be received by the storage unit, either directly or by means of an element of the electronic device, if a failure is sensed in any of the light sources, the storage unit being able to keep this failure status for a lapse of time even without being powered; the controlling unit is adapted to read the failure status stored in the storage unit to control the lighting device: the controlling unit is adapted to feed the light sources in at least two different modes, the mode depending at least on the failure status read from the storage unit."
+],
+[
+"p16",
+"pages 2 and 3",
+"[0016]",
+"In some particular embodiments, the storage unit comprises a capacitor configured to store the failure status, the capacitor being also configured to discharge if the storage unit does not receive any failure alert during a time interval comprised between 2 and 5 seconds."
+],
+[
+"p28",
+"page 3",
+"[0028]",
+"In this case, the failure alert is sent from the diagnosis unit to the storage unit via the controlling unit, which is also configured to choose if this failure alert is to be stored or not. This controlling unit is advantageously used in this case for a further control of the alert management."
+],
+[
+"p34",
+"page 3",
+"[0034]",
+"In a second inventive aspect, the invention provides a method for controlling a lighting device comprising an electronic device according to any of the preceding claims, the method comprising the steps of the controlling units activates the lighting functionality and control the light sources in a first standard mode; the diagnosis unit checks a failure status of at least one of the light sources by means of the diagnosis unit; in the event any of the light sources fails, the diagnosis unit sends a failure alert to the storage unit; the storage unit stores a failure status; and the controlling unit checks the failure status of the storage unit by means of the controlling unit; the controlling unit controls the light sources according to the failure status read on the storage unit."
+],
+[
+"p51",
+"page 4",
+"[0051]",
+"The storage unit 5 is able to keep this failure status for a lapse of time even without being powered, since this failure status is store in hardware elements which do not need to be powered to keep the failure status value."
+],
+[
+"p54",
+"page 4",
+"[0054]",
+"As has been previously described, the diagnosis unit 4 checks the performance of each LED segment 6 and sends a failure alert to the micro-controller 2. When a failure alert is received, the micro-controller emits a failure signal which enters the storage input 51."
+],
+[
+"p55",
+"page 4",
+"[0055]",
+"This failure signal activates the switch assembly 52, which activates the capacitor 53, where the failure status is stored. This capacitor 53 is fed by the battery signal 54 so that it charges while the failure status is sent. Once the failure status stops, due to the deactivation of the functionality, the capacitor discharges in a time lapse which is around 5 seconds, so the failure status is reset once this time lapse has passed."
+],
+[
+"p63",
+"page 5",
+"[0063]",
+"When the storage unit 5 receives the failure alert, it changes the failure status, to alert the micro-controller 2 that there has been a failure in one of the LED segments 6. The micro-controller 2 reads the failure status of the storage unit 5 before each stage, so that, when the micro-controller 2 detects that there is a failure in one of the LED segments 6, it changes the activation mode from the animation pattern to a static mode, where all the LED segments 6 are activated at the same time. Each time the LED segments 6 are activated, the diagnosis unit 4 detects that one of the LED segments 6 is failing, so it sends the failure alert to the storage unit 5. Since the failure status is stored in a capacitor, this status would reset if the storage unit did not receive any updated information about the failure status of the LED segments from the diagnosis unit, since the capacitor would discharge if no further electric signal is received during the discharge time (which is usually comprised between 2 and 5 seconds). This reset also happens when the turning indicator functionality is turned off by the vehicle user."
+],
+[
+"c4",
+"page 5",
+"Claim 4",
+"Electronic device according to any of claims 2 or 3, wherein the storage unit (5) comprises a capacitor configured to store the failure status, the capacitor being also configured to discharge if the storage unit does not receive any failure alert during a time interval comprised between 2 and 5 seconds."
+]
+];
+const P=Object.fromEntries(PASS.map(p=>[p[0],p]));
+const place=o=>o[4];
+const ROWS=[
+{
+"id": "r1",
+"claim": 1,
+"text": "intended to be",
+"k": "del"
+},
+{
+"id": "r2",
+"claim": 1,
+"text": "electronic device (1) being",
+"k": "part",
+"st": "Words found, but not together",
+"ops": [],
+"why": "These words are only claim grammar that leads into the characterising part. They add no technical feature; the electronic device (1) is already in claim 1 as filed."
+},
+{
+"id": "r3",
+"claim": 1,
+"text": "storage unit (5) is able",
+"rep": "being",
+"k": "same",
+"src": [
+[
+"“storage unit (5) is able”",
+"sheet 1 of the PDF; [0017], page 3; [0051], page 4"
+]
+],
+"at": "p51",
+"hl": "storage unit 5 is able",
+"note": "This is only a change of verb form from \"being able\" to \"is able\". It adds no technical feature."
+},
+{
+"id": "r4",
+"claim": 1,
+"text": "on receiving the failure alert",
+"k": "no",
+"st": "No exact words found",
+"ops": [
+[
+"p63",
+"Receiving the alert makes the storage unit change its status",
+"When the storage unit 5 receives the failure alert, it changes the failure status, to alert the micro-controller 2 that there has been a failure in one of the LED segments 6.",
+"The passage says that the status changes, not that it is kept without power, and it is an example with a micro-controller and LED segments.",
+"[0063], page 5"
+],
+[
+"p54",
+"Alert reaches the micro-controller, which then triggers the storage",
+"When a failure alert is received, the micro-controller emits a failure signal which enters the storage input 51.",
+"Here the micro-controller receives the alert, not the storage unit, and the storage unit gets a failure signal.",
+"[0054], page 4"
+]
+]
+},
+{
+"id": "r5",
+"claim": 1,
+"text": "this",
+"k": "del"
+},
+{
+"id": "r6",
+"claim": 1,
+"text": "storage unit (5) comprises a capacitor configured to store the failure status, the capacitor being also configured to discharge if the storage unit does not receive any failure alert",
+"k": "same",
+"src": [
+[
+"“storage unit comprises a capacitor configured to store the failure status, the capacitor being also configured to discharge if the storage unit does not receive any failure alert”",
+"[0016], page 2; page 5"
+]
+],
+"at": "p16",
+"hl": "the storage unit comprises a capacitor configured to store the failure status, the capacitor being also configured to discharge if the storage unit does not receive any failure alert",
+"note": "The sentence continues with \"a time interval comprised between 2 and 5 seconds\", and the claim leaves out this time interval."
+},
+{
+"id": "r7",
+"claim": 3,
+"text": "a",
+"k": "del"
+},
+{
+"id": "r8",
+"claim": 4,
+"text": "claims 2 or 3",
+"k": "del"
+},
+{
+"id": "r9",
+"claim": 4,
+"text": "storage unit (5) comprises a",
+"k": "del"
+},
+{
+"id": "r10",
+"claim": 4,
+"text": "capacitor discharges if the storage unit does",
+"rep": "configured to store the failure status, the capacitor being also configured to discharge",
+"k": "part",
+"st": "Part of the phrase found: “capacitor discharges”",
+"ops": [
+[
+"c4",
+"Capacitor discharges without an alert during 2 to 5 seconds",
+"the capacitor being also configured to discharge if the storage unit does not receive any failure alert during a time interval comprised between 2 and 5 seconds",
+"The passage says \"configured to discharge\", while the claim says that the capacitor \"discharges\"; claim 4 as filed also depends only on claims 2 or 3.",
+"original claim 4, page 5"
+],
+[
+"p55",
+"Capacitor actually discharges, in around 5 seconds",
+"Once the failure status stops, due to the deactivation of the functionality, the capacitor discharges in a time lapse which is around 5 seconds, so the failure status is reset once this time lapse has passed.",
+"The time is how long the discharge takes, around 5 seconds, not a 2 to 5 second interval without an alert.",
+"[0055], page 4"
+]
+]
+},
+{
+"id": "r11",
+"claim": 9,
+"text": "and is configured to choose if this failure alert is to",
+"rep": "send the",
+"k": "part",
+"st": "Part of the phrase found: “configured to choose if this failure alert is to”",
+"ops": [
+[
+"p28",
+"Controlling unit chooses whether the alert is stored",
+"the failure alert is sent from the diagnosis unit to the storage unit via the controlling unit, which is also configured to choose if this failure alert is to be stored or not",
+"In the passage the controlling unit also passes the alert to the storage unit, and the claim no longer states this.",
+"[0028], page 3"
+]
+]
+},
+{
+"id": "r12",
+"claim": 9,
+"text": "if this failure alert is to be stored or",
+"rep": "to the storage unit with instructions",
+"k": "same",
+"src": [
+[
+"“if this failure alert is to be stored or”",
+"[0028], page 3"
+]
+],
+"at": "p28",
+"hl": "if this failure alert is to be stored or",
+"note": "The passage describes the case where the alert goes via the controlling unit to the storage unit, which the claim does not state."
+},
+{
+"id": "r13",
+"claim": 9,
+"text": "failure alert is to be stored or not",
+"rep": "store it",
+"k": "same",
+"src": [
+[
+"“failure alert is to be stored or not”",
+"[0028], page 3"
+]
+],
+"at": "p28",
+"hl": "failure alert is to be stored or not",
+"note": "The passage describes the case where the alert goes via the controlling unit to the storage unit, which the claim does not state."
+},
+{
+"id": "r14",
+"claim": 12,
+"text": "comprising the steps of the controlling unit activates the lighting functionality and",
+"rep": "units",
+"k": "part",
+"st": "Part of the phrase found: “of the controlling unit”",
+"ops": [
+[
+"p09",
+"The device has one controlling unit that feeds the light sources",
+"the electronic device comprises a controlling unit configured to feed the light sources when the lighting function is active",
+"The passage describes the device, not the method step, and the method as filed says \"the controlling units activates\".",
+"[0009], page 2; page 5"
+],
+[
+"p34",
+"The same method uses the singular \"controlling unit\"",
+"the controlling unit controls the light sources according to the failure status read on the storage unit",
+"This is a later step of the method, not the step that activates the lighting functionality.",
+"[0034], page 3; page 6"
+]
+]
+},
+{
+"id": "r15",
+"claim": 12,
+"text": "any of the light sources fail",
+"rep": "fails",
+"k": "no",
+"st": "No exact words found",
+"ops": [],
+"why": "This is only a grammar change from \"fails\" to \"fail\". It adds no technical feature; the step for a light source failure is already in claim 12 as filed."
+},
+{
+"id": "r16",
+"claim": 12,
+"text": "method further comprises storing, by the storage unit",
+"k": "part",
+"st": "Words found, but not together",
+"ops": [
+[
+"p34",
+"Method step: the storage unit stores a failure status",
+"the storage unit stores a failure status",
+"none seen",
+"[0034], page 3; page 6"
+]
+]
+},
+{
+"id": "r17",
+"claim": 12,
+"text": "stores",
+"k": "del"
+},
+{
+"id": "r18",
+"claim": 12,
+"text": "on receiving the failure alert, for a lapse of time even without being powered",
+"k": "no",
+"st": "No exact words found",
+"ops": [
+[
+"p51",
+"Storage unit keeps the status for a time without power",
+"The storage unit 5 is able to keep this failure status for a lapse of time even without being powered, since this failure status is store in hardware elements which do not need to be powered to keep the failure status value.",
+"The passage describes an ability of the device, not a method step, and gives as reason hardware elements that need no power.",
+"[0051], page 4"
+],
+[
+"p63",
+"The storage unit acts on receiving the failure alert",
+"When the storage unit 5 receives the failure alert, it changes the failure status",
+"The passage does not mention a lapse of time or missing power, and it says \"changes\", not \"stores\".",
+"[0063], page 5"
+],
+[
+"p09",
+"General statement joins alert to storage unit and unpowered keeping",
+"to emit a failure alert intended to be received by the storage unit, either directly or by means of an element of the electronic device, if a failure is sensed in any of the light sources, the storage unit being able to keep this failure status for a lapse of time even without being powered",
+"The alert is only \"intended to be received\", and the passage does not say that storing happens on receipt.",
+"[0009], page 2; page 5"
+]
+]
+}
+];
+const R=Object.fromEntries(ROWS.map(r=>[r.id,r])),OPEN=ROWS.filter(r=>r.ops),L='ABC';
+// A quote that is not in the passage word for word is not shown.
+for(const r of OPEN)r.ops=r.ops.filter(o=>P[o[0]][3].includes(o[2]));
+const m=(id,t)=>`<mark data-a="row" data-r="${id}" id="m-${id}">${t}</mark>`;
+const CLAIMS=`<p><span class="n">1.</span> Electronic device (1) for controlling a lighting module of an automotive lighting device (10) comprising light sources (6) to perform a lighting function; wherein the electronic device (1) comprises a controlling unit (2, 3) configured to feed the light sources when the lighting function is active and not to feed the light sources when the lighting function is inactive; the electronic device (1) comprises a diagnosis unit (4) and a storage unit (5), the diagnosis unit (4) being adapted to sense a failure of any of the light sources (6) when the light function is active and to emit a failure alert <del>intended to be</del> received by the storage unit (5), either directly or by means of an element of the electronic device, if a failure is sensed in any of the light sources (6), the ${m('r2','electronic device (1) being')}<ins> characterized in that the </ins>storage unit (5) <del>being</del> ${m('r3','is')} able<ins>, </ins>${m('r4','on receiving the failure alert')}<ins>, </ins>to keep <del>this</del> <ins>a</ins> failure status for a lapse of time even without being powered<ins>, and wherein the </ins>${m('r6','storage unit (5) comprises a capacitor configured to store the failure status, the capacitor being also configured to discharge if the storage unit does not receive any failure alert')}; the controlling unit (2, 3) is adapted to read the failure status stored in the storage unit (5) to control the lighting device (10); and the controlling unit is adapted to feed the light sources in at least two different modes, the mode depending at least on the failure status read from the storage unit.</p>
+<p><span class="n">3.</span> Electronic device according to claim 2, wherein the storage unit (5) comprises <del>a</del> <ins>the</ins> capacitor and MOSFET transistors, so that two consecutive writing operations are allowed with less than 200 ms between them.</p>
+<p><span class="n">4.</span> Electronic device according to any of <del>claims 2 or 3</del> <ins>preceding claims</ins>, wherein the <del>storage unit (5) comprises a</del> capacitor <del>configured to store the failure status, the capacitor being also configured to discharge</del> ${m('r10','discharges')} if the storage unit does not receive any failure alert during a time interval comprised between 2 and 5 seconds.</p>
+<p><span class="n">9.</span> Electronic device according to any of the preceding claims, wherein the controlling unit is configured to receive the failure alert from the diagnosis unit and is configured to <del>send the</del> ${m('r11','choose if this')} failure alert <del>to the storage unit with instructions</del> ${m('r12','is')} to <del>store it</del> ${m('r13','be stored')} or not.</p>
+<p><span class="n">12.</span> Method for controlling a lighting device comprising an electronic device according to any of the preceding claims, the method comprising the steps of the controlling <del>units</del> ${m('r14','unit')} activates the lighting functionality and control the light sources in a first standard mode; the diagnosis unit checks a failure status of at least one of the light sources by means of the diagnosis unit; in the event any of the light sources <del>fails</del> ${m('r15','fail')}, the diagnosis unit sends a failure alert to the storage unit; <ins>characterized by, </ins>the ${m('r16','method further comprises storing, by')} <ins>the </ins>storage unit <del>stores</del><ins>,</ins> a failure status<ins>, </ins>${m('r18','on receiving the failure alert, for a lapse of time even without being powered')}; and the controlling unit checks the failure status of the storage unit by means of the controlling unit; the controlling unit controls the light sources according to the failure status read on the storage unit.</p>`;
+const fresh=()=>({ph:'off',cur:'r4',pick:{},done:{},view:null});
+let S=fresh(),timer=0;
+const list=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a.at(-1);
+const left=()=>OPEN.filter(r=>!S.done[r.id]?.length);
+const status=r=>r.k==='del'?'Deleted. Check by hand.':r.k==='same'?'Same words':S.done[r.id]?.length?'Chosen by you':r.st;
+const kind=r=>S.done[r.id]?.length?'done':r.k;
+function card(r){
+ const d=S.done[r.id],on=S.ph==='on';
+ let h='';
+ if(!r.ops)return (r.rep?`<div class="me">Replaces: ${r.rep}</div>`:'')+(on&&r.note?S.cur===r.id?`<div class="note"><b>AI note:</b> ${r.note}</div>`:'<span class="tag">AI note</span>':'');
+ if(d?.length)return `<div class="me">${d.map(i=>place(r.ops[i])).join('; ')}</div>${S.cur===r.id?`<div class="btns acts"><button class="b" id="u-${r.id}" data-a="undo" data-r="${r.id}">Choose again</button></div>`:''}`;
+ if(!on)return S.cur===r.id&&S.ph==='off'?`<div class="btns acts"><button class="b" id="s-${r.id}" data-a="start">Suggest passages</button></div>`:'';
+ if(d)return `<span class="tag">No suggestion fits</span>${S.cur===r.id?`<p class="me" style="margin-top:8px">In the app, you now select the words in the application yourself.</p><div class="btns acts"><button class="b" id="u-${r.id}" data-a="undo" data-r="${r.id}">Show the suggestions again</button></div>`:''}`;
+ if(!r.ops.length)return `<span class="tag">AI found no passage</span>${S.cur===r.id?`<p class="me" style="margin-top:8px">${r.why}</p>`:''}`;
+ if(S.cur!==r.id)return `<span class="tag">${r.ops.length} ${r.ops.length>1?'passages':'passage'} suggested by AI</span>`;
+ const p=S.pick[r.id]||[];
+ h=r.ops.map((o,i)=>`<div class="op${p.includes(i)?' pick':''}${S.view===i?' view':''}" data-a="view" data-i="${i}"><label class="t"><input type="checkbox" id="c-${r.id}-${i}" data-a="pick" data-i="${i}"${p.includes(i)?' checked':''}><span>${L[i]}. ${o[1]}</span></label><q>${o[2]}</q><div class="in"><button class="go" id="g-${r.id}-${i}" data-a="view" data-i="${i}">${place(o)}</button></div><p class="w"><b>Weak point:</b> ${o[3]}</p></div>`).join('');
+ return `<span class="tag">${r.ops.length>1?'Suggested by AI. Pick one or more.':'Suggested by AI'}</span>${h}<div class="btns pickbar"><button class="b k" id="use" data-a="use"${p.length?'':' disabled'}>${p.length?'Use '+list(p.map(i=>L[i]))+' as basis':'Use as basis'}</button><button class="b" id="none" data-a="none">None of these</button></div>`;
+}
+function draw(scroll){
+ const f=document.activeElement?.id,r=R[S.cur],n=left().length;
+ $('list').innerHTML=(S.ph==='off'?`<div class="ask"><b>${OPEN.length} additions have no basis yet</b>AI can look for passages with the same meaning in the application as filed. It also adds notes to the green rows.<div class="btns"><button class="b k" id="start" data-a="start">Suggest passages</button></div></div>`:S.ph==='read'?`<div class="ask" role="status"><b>Reading the application…</b>Then PatBeam checks each quote word for word.</div>`:'')
+ +'<ul>'+ROWS.map(x=>`<li id="li-${x.id}" class="${kind(x)}${S.cur===x.id?' cur':''}"><button class="row" id="b-${x.id}" data-a="row" data-r="${x.id}" aria-expanded="${S.cur===x.id}"><span class="st"><span class="dot"></span>${status(x)}</span><span class="tx">${x.text}</span><span class="me">Claim ${x.claim}${x.src?' · '+x.src[0][1]:''}</span></button>${card(x)}</li>`).join('')+'</ul>';
+ $('count').textContent='12 additions, 13 deletions';
+ for(const x of ROWS){const e=$('m-'+x.id);if(e)e.className=kind(x)+(S.cur===x.id?' on':'')}
+ const marks={};
+ if(r.ops){const d=S.done[r.id];if(S.ph==='on')r.ops.forEach((o,i)=>{if(!d||d.includes(i))marks[o[0]]=[o[2],L[i],S.view===i]})}
+ if(r.hl)marks[r.at]=[r.hl,'',true];
+ let pg='';
+ $('app').innerHTML=PASS.map(([k,g,no,t])=>{const q=marks[k];const body=q?t.replace(q[0],()=>`<mark id="q-${k}" class="${q[2]?'now':''}">${q[1]?`<sup>${q[1]}</sup>`:''}${q[0]}</mark>`):t;const top=g!==pg?`<div class="pg">${g[0].toUpperCase()+g.slice(1)}</div>`:'';pg=g;return `${top}<p id="p-${k}"><b>${no}</b> ${body}</p>`}).join('');
+ $('hint').textContent='Mockup with the real suggestions of an AI test (25 December 2026). No AI runs on this page. '+(S.ph==='off'?'Choose “Suggest passages”.':S.ph==='read'?'':n===OPEN.length?'Compare the meanings, pick one or more, then use them as basis.':n>1?`${n} additions are still open.`:n?'One addition is still open. Now choose “Make basis table”.':'Now choose “Make basis table”.');
+ if(f&&$(f))$(f).focus({preventScroll:true});
+ if(scroll){
+  const k=r.ops?.[S.view??0]?.[0]||r.at;
+  const c=innerWidth>1000;
+  if(k&&(S.ph==='on'||r.at)){const e=$('q-'+k)||$('p-'+k);$('app').scrollTop=(e.offsetParent===$('app')?e.offsetTop:e.offsetTop)-140}
+  if(c){const e=$('li-'+S.cur),b=$('list');if(e.offsetTop<b.scrollTop||e.offsetTop+Math.min(e.offsetHeight,b.clientHeight)>b.scrollTop+b.clientHeight)b.scrollTop=e.offsetTop-12;
+   const a=$('m-'+S.cur),z=$('doc');if(a&&(a.offsetTop<z.scrollTop||a.offsetTop>z.scrollTop+z.clientHeight-60))z.scrollTop=a.offsetTop-120}
+ }
+}
+function table(){
+ const rows=ROWS.map(r=>{const d=S.done[r.id];const b=r.src?r.src.map(s=>s[0]+`<small>${s[1]}</small>`).join(''):d?.length?d.map(i=>`“${r.ops[i][2]}”<small>${place(r.ops[i])}</small>`).join(''):'<b>Basis to be added</b>';
+  return `<tr><td>${r.claim}</td><td>${r.k==='del'?'Deleted: <s>'+r.text+'</s>':'<u>'+r.text+'</u>'}${r.rep?`<small>Replaces: <s>${r.rep}</s></small>`:''}</td><td>${b}</td></tr>`});
+ $('tb').innerHTML=rows.join('');
+ const o=rows.filter(x=>x.includes('Basis to be added')).length;
+ $('tabn').textContent=`${rows.length-o} rows have a basis, ${o} ${o===1?'is':'are'} open. A suggestion is only in the table after you choose it.`;
+ $('tab').showModal();
+}
+const read=()=>{S.ph='read';draw();clearTimeout(timer);timer=setTimeout(()=>{S.ph='on';S.cur='r4';S.view=0;draw(1)},1300)};
+document.addEventListener('click',e=>{
+ const t=e.target.closest('[data-a]');if(!t)return;
+ const a=t.dataset.a,i=+t.dataset.i,id=t.dataset.r;
+ if(a==='row'){S.cur=id;S.view=S.done[id]?.[0]??0;draw(1)}
+ else if(a==='start')$('ok').showModal();
+ else if(a==='yes'){$('ok').close();read()}
+ else if(a==='close')t.closest('dialog').close();
+ else if(a==='view'){if(e.target.closest('label'))return;S.view=i;draw(1)}
+ else if(a==='pick'){const p=S.pick[S.cur]||[];S.pick[S.cur]=(p.includes(i)?p.filter(x=>x!==i):[...p,i]).sort();S.view=i;draw(1)}
+ else if(a==='use'){S.done[S.cur]=[...S.pick[S.cur]];S.view=S.done[S.cur][0];draw(1);$('b-'+S.cur).focus({preventScroll:true})}
+ else if(a==='none'){S.done[S.cur]=[];draw(1);$('b-'+S.cur).focus({preventScroll:true})}
+ else if(a==='undo'){delete S.done[id];S.cur=id;S.view=0;draw(1)}
+ else if(a==='table')table();
+ else if(a==='reset'){clearTimeout(timer);S=fresh();draw();$('list').scrollTop=0}
+});
+$('doc').innerHTML=CLAIMS;
+const hot=window.claude?.hot;hot?.snapshot?.(()=>S);
+const go=d=>{if(d?.ph)S=d.ph==='read'?{...d,ph:'off'}:d;draw(1)};
+hot?.ready?hot.ready(go):go(hot?.data);
+}
+</script></body></html>

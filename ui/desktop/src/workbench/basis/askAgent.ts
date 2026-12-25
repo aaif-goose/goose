@@ -24,7 +24,10 @@ function finding(item: BasisItem): string {
     return `The application as filed has this addition only in parts: ${parts.join('; ')}.`;
   }
   if (item.result === 'chosen') {
-    return `${FINDINGS[item.result]} Place: ${describeBasisPlace(item.place)}.`;
+    const places = item.places.map(describeBasisPlace).join('; ');
+    return item.places.length === 1
+      ? `${FINDINGS[item.result]} Place: ${places}.`
+      : `I chose these passages as basis. Places: ${places}.`;
   }
   return FINDINGS[item.result];
 }

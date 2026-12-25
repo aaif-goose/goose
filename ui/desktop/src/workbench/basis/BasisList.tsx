@@ -86,11 +86,10 @@ export function sheetRanges(sheets: readonly number[]): string {
 export function firstPlaceOf(item: BasisItem): BasisPlace | undefined {
   switch (item.result) {
     case 'same-words':
+    case 'chosen':
       return item.places[0];
     case 'different-context':
       return item.longest?.places[0] ?? item.parts?.[0]?.place;
-    case 'chosen':
-      return item.place;
     default:
       return undefined;
   }
@@ -120,13 +119,12 @@ function Places({
 function placesOf(item: BasisItem): { place: BasisPlace; label?: string }[] {
   switch (item.result) {
     case 'same-words':
+    case 'chosen':
       return item.places.map((place) => ({ place }));
     case 'different-context':
       return item.longest
         ? item.longest.places.map((place) => ({ place }))
         : (item.parts ?? []).map(({ text, place }) => ({ place, label: `“${text}”` }));
-    case 'chosen':
-      return [{ place: item.place }];
     default:
       return [];
   }

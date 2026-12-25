@@ -1,5 +1,5 @@
 export { checkBasis, describeBasisPlace } from './check.js';
-export type { BasisCheckRefusal, BasisCheckResult, BasisChoice, BasisItem, BasisPartialPhrase, BasisSource } from './check.js';
+export type { BasisCheckRefusal, BasisCheckResult, BasisChoice, BasisItem, BasisPartialPhrase, BasisPassage, BasisSource } from './check.js';
 export { countWords, createWordFinder } from './find.js';
 export type { SameWords, WordFinder } from './find.js';
 export { basisSourceFromDocx } from './source.js';
@@ -13,3 +13,5 @@ export type { BasisWords } from './words.js';
 export { BASIS_DIR_NAME, BASIS_SOURCE_FILE, BasisChoiceFileSchema, BasisSourceFileSchema } from './files.js';
 export { renumberingNote } from './renumbering.js';
 export type { BasisRenumbering } from './renumbering.js';
+export { requestBasisSuggestions } from './suggest.js';
+export type { BasisNote, BasisOption, BasisSuggestion, BasisSuggestionRequest, BasisSuggestions } from './suggest.js';

@@ -109,7 +109,7 @@ function rowFor(item: BasisItem, linkOf: (place: BasisPlace) => string | undefin
         })),
       };
     case 'chosen':
-      return { ...addition, chosen_by_attorney: placeOf(item.place) };
+      return { ...addition, chosen_by_attorney: item.places.map(placeOf) };
     case 'not-found':
       return { ...addition, words_not_in_application: item.missingWords };
     case 'different-context':

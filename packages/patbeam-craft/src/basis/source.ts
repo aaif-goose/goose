@@ -89,6 +89,8 @@ export interface SourceIndex {
   /** The first page with claims from after the filing, when the file has them. They are not in the index. */
   laterClaimsSheet?: number;
   hasOcr: boolean;
+  /** The text of each page, or of each paragraph of a Word file, without the claims from after the filing. */
+  filedPages: { sheet?: number; text: string }[];
   find(phrase: readonly Token[], limit?: number): Match[];
   /** The words of the phrase show how to join a word that a line end divides. */
   placeOf(match: Match, phrase: readonly Token[]): BasisPlace;
@@ -560,6 +562,10 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
     unreadSheets,
     ...(laterClaims ? { laterClaimsSheet: pages[laterClaims.page].sheet } : {}),
     hasOcr: pages.some((page) => page.fromOcr),
+    filedPages: pages.map(({ sheet, text }, page) => ({
+      ...(sheet === undefined ? {} : { sheet }),
+      text: isInLaterClaims(page, text.length) ? text.slice(0, page === laterClaims?.page ? laterClaims.offset : 0) : text,
+    })),
     find,
     placeOf,
     placeOfQuote,

@@ -49,6 +49,23 @@ describe('BasisStore', () => {
     expect(choices.map(({ document }) => document)).toEqual(['Other.docx']);
   });
 
+  it('keeps all passages of a choice, and reads a file from before there were more', async () => {
+    const choice = {
+      document: 'Claims.docx',
+      key: KEY,
+      sha256: sha('x'),
+      sheet: 8,
+      quote: 'pad 14',
+    };
+    const more = [{ sheet: 9, quote: 'an adhesive layer' }];
+    expect((await store.saveChoice({ ...choice, more })).choices).toMatchObject([
+      { ...choice, more },
+    ]);
+    const [old] = (await store.saveChoice(choice)).choices;
+    expect(old).toMatchObject(choice);
+    expect(old).not.toHaveProperty('more');
+  });
+
   it('refuses a path outside the matter, another file type and a wrong key', async () => {
     await fs.writeFile(path.join(folder, 'notes.md'), 'x');
     await expect(store.markSource('../secret.pdf')).rejects.toThrow();
