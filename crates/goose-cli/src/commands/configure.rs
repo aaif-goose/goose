@@ -1,6 +1,7 @@
 use crate::recipes::github_recipe::GOOSE_RECIPE_GITHUB_REPO_CONFIG_KEY;
 use cliclack::spinner;
 use console::style;
+use goose::acp::{AgentSession, ACP_CURRENT_MODEL};
 use goose::agents::extension::{ToolInfo, PLATFORM_EXTENSIONS};
 use goose::agents::extension_manager::get_parameter_names;
 use goose::agents::{extension::Envs, ExtensionConfig};
@@ -1001,6 +1002,37 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
                 return Ok(false);
             }
         }
+    }
+
+    if let Some(agent_config) = provider_entry.agent() {
+        // Opening a session is the test: an agent that is not installed or not signed in
+        // fails there, and no prompt is spent on it.
+        let spin = spinner();
+        spin.start("Checking your configuration...");
+        let agent = match AgentSession::standalone(&provider_name, agent_config).await {
+            Ok(agent) => agent,
+            Err(e) => {
+                spin.stop(style(e.to_string()).red());
+                cliclack::outro(
+                    style(format!("Failed to configure provider: {e}"))
+                        .on_red()
+                        .white(),
+                )?;
+                return Ok(false);
+            }
+        };
+        spin.stop(style("Configuration check complete").green());
+        let model = match agent.models() {
+            Ok(models) if !models.is_empty() => select_model_from_list(
+                &models,
+                &goose::providers::catalog_provider_id(&provider_name),
+                false,
+            )?,
+            _ => ACP_CURRENT_MODEL.to_string(),
+        };
+        goose::config::set_active_provider(config, &provider_name, &model)?;
+        print_config_file_saved()?;
+        return Ok(true);
     }
 
     let temp_provider = create(&provider_name, Vec::new()).await?;

@@ -11,8 +11,8 @@ use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
 use tokio::sync::Mutex;
 
 use crate::operation::{
-    applied, ends_turn, last_effective_role, messages_since_kickoff, not_applicable, Emitter,
-    Operation, OperationResult,
+    applied, ends_turn, last_effective_role, messages_since_kickoff, not_applicable,
+    turn_completed, Emitter, Operation, OperationResult,
 };
 
 pub type SteerQueue = Arc<Mutex<VecDeque<Message>>>;
@@ -68,8 +68,9 @@ where
         emit: &Emitter,
     ) -> Result<OperationResult<E>> {
         let messages = messages_since_kickoff(conversation)?;
-        let between_turns =
-            ends_turn(messages) || last_effective_role(messages)? == EffectiveRole::Tool;
+        let between_turns = ends_turn(messages)
+            || turn_completed(messages)
+            || last_effective_role(messages)? == EffectiveRole::Tool;
         if !between_turns {
             return not_applicable();
         }

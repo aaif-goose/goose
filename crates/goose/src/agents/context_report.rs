@@ -10,6 +10,7 @@ pub use goose_acp_types::custom_requests::{
 };
 
 use crate::agents::extension_manager::get_tool_owner;
+use crate::agents::provider_manager::Backend;
 use crate::agents::{PromptManager, SessionConfig, StateMachineServices};
 use crate::conversation::message::{Message, MessageContent};
 use crate::conversation::{
@@ -79,24 +80,27 @@ impl StateMachineServices {
         token_counter: &TokenCounter,
     ) -> Result<ContextReportResponse> {
         let session = self.session_manager.get_session(session_id, true).await?;
-        let provider = self.provider(session_id).await?;
+        let backend = self.backend(session_id).await?;
         let model_config = self.effective_model_config_for_session(session_id).await?;
-        let context_limit =
-            crate::context_limit::get_context_limit(provider.as_ref(), &model_config.model_name)
-                .await
-                .unwrap_or_else(|_| model_config.context_limit());
+        let context_limit = backend
+            .context_limit(&model_config.model_name)
+            .await
+            .unwrap_or_else(|_| model_config.context_limit());
         let model = ContextReportModel {
             provider: session.provider_name.clone(),
             model_name: model_config.model_name.clone(),
             context_limit: context_limit as u64,
         };
-        if provider.manages_own_context() {
-            return Ok(ContextReportResponse {
-                model,
-                provider_manages_context: true,
-                ..Default::default()
-            });
-        }
+        let provider = match backend {
+            Backend::Provider(provider) if !provider.manages_own_context() => provider,
+            _ => {
+                return Ok(ContextReportResponse {
+                    model,
+                    provider_manages_context: true,
+                    ..Default::default()
+                })
+            }
+        };
         let persisted = session
             .conversation
             .clone()

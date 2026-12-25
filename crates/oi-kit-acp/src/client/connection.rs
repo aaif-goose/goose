@@ -1,19 +1,21 @@
 use crate::client::{convert, process, AgentProcess, ConfigOption, McpServer, Snapshot};
 use agent_client_protocol::schema::v1::{
-    ClientCapabilities, CloseSessionRequest, ContentBlock, ContentChunk, InitializeRequest,
-    LoadSessionRequest, NewSessionRequest, PermissionOption, PromptRequest,
+    CancelNotification, ClientCapabilities, CloseSessionRequest, ContentBlock, ContentChunk,
+    InitializeRequest, LoadSessionRequest, NewSessionRequest, PermissionOption, PromptRequest,
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SessionConfigOption, SessionConfigValueId, SessionId, SessionNotification, SessionUpdate,
     SetSessionConfigOptionRequest, SetSessionModeRequest, StopReason, TextContent, ToolCallContent,
     ToolCallStatus, ToolKind, Usage, AGENT_METHOD_NAMES,
 };
 use agent_client_protocol::schema::{MaybeUndefined, ProtocolVersion};
-use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, ConnectionTo};
+use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, ConnectionTo, Responder};
 use anyhow::{Context, Result};
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch, OwnedMutexGuard};
 use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
 
 pub(crate) type Observer = Box<dyn Fn(&SessionNotification) + Send + Sync>;
@@ -30,9 +32,6 @@ pub(crate) enum ClientRequest {
         mcp_servers: Vec<McpServer>,
         response_tx: oneshot::Sender<Result<()>>,
     },
-    CloseSession {
-        session_id: SessionId,
-    },
     SetMode {
         session_id: SessionId,
         mode_id: String,
@@ -47,8 +46,10 @@ pub(crate) enum ClientRequest {
     Prompt {
         session_id: SessionId,
         content: Vec<ContentBlock>,
-        response_tx: mpsc::Sender<PromptUpdate>,
+        response_tx: mpsc::UnboundedSender<PromptUpdate>,
+        turn: OwnedMutexGuard<()>,
     },
+    Cancel,
 }
 
 #[derive(Debug)]
@@ -67,10 +68,7 @@ pub(crate) enum PromptUpdate {
         content: Option<Vec<ToolCallContent>>,
         is_error: bool,
     },
-    PermissionRequest {
-        request: Box<RequestPermissionRequest>,
-        response_tx: oneshot::Sender<RequestPermissionResponse>,
-    },
+    PermissionRequest(Box<RequestPermissionRequest>),
     Complete(StopReason, Option<Usage>),
     Error(agent_client_protocol::Error),
 }
@@ -92,14 +90,11 @@ impl AccumulatedToolCall {
     }
 }
 
-type PendingPermission = (
-    oneshot::Sender<RequestPermissionResponse>,
-    Vec<PermissionOption>,
-);
+type PendingPermission = (Responder<RequestPermissionResponse>, Vec<PermissionOption>);
 
 // Owned by the loop and not by `Shared`, so a loop that dies drops the sender and the
 // prompt stream that reads from it ends.
-type PromptSender = Arc<Mutex<Option<mpsc::Sender<PromptUpdate>>>>;
+type PromptSender = Arc<Mutex<Option<mpsc::UnboundedSender<PromptUpdate>>>>;
 
 #[derive(Default)]
 pub(crate) struct Shared {
@@ -107,6 +102,22 @@ pub(crate) struct Shared {
     pub(crate) pending_tool_updates: Mutex<HashMap<String, AccumulatedToolCall>>,
     pub(crate) permissions: Mutex<HashMap<String, PendingPermission>>,
     pub(crate) rejected: Mutex<HashSet<String>>,
+    // Held from the moment a prompt is queued until the agent has answered it, so the
+    // updates of a prompt that was cancelled cannot land in the one that follows.
+    pub(crate) prompt_lock: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) prompts_started: AtomicU64,
+}
+
+fn cancelled() -> RequestPermissionResponse {
+    RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled)
+}
+
+// A request that is merely dropped is never answered, and the agent waits for it.
+pub(crate) fn cancel_permissions(shared: &Shared) {
+    let pending = std::mem::take(&mut *shared.permissions.lock().unwrap());
+    for (responder, _) in pending.into_values() {
+        let _ = responder.respond(cancelled());
+    }
 }
 
 impl Shared {
@@ -120,19 +131,19 @@ impl Shared {
         });
     }
 
-    fn forward(&self, tx: &mpsc::Sender<PromptUpdate>, update: SessionUpdate) {
+    fn forward(&self, tx: &mpsc::UnboundedSender<PromptUpdate>, update: SessionUpdate) {
         match update {
             SessionUpdate::AgentMessageChunk(ContentChunk {
                 content: ContentBlock::Text(text),
                 ..
             }) => {
-                let _ = tx.try_send(PromptUpdate::Text(text));
+                let _ = tx.send(PromptUpdate::Text(text));
             }
             SessionUpdate::AgentThoughtChunk(ContentChunk {
                 content: ContentBlock::Text(TextContent { text, .. }),
                 ..
             }) => {
-                let _ = tx.try_send(PromptUpdate::Thought(text));
+                let _ = tx.send(PromptUpdate::Thought(text));
             }
             SessionUpdate::ToolCall(tool_call) => {
                 let id = tool_call.tool_call_id.0.to_string();
@@ -148,14 +159,14 @@ impl Shared {
                 };
                 // ACP has no canonical tool name, only a display title and a kind. The title
                 // goes out as the name and the kind in the tool metadata.
-                let _ = tx.try_send(PromptUpdate::ToolCallStart {
+                let _ = tx.send(PromptUpdate::ToolCallStart {
                     id: id.clone(),
                     name: tool_call.title,
                     kind: tool_call.kind,
                     raw_input: tool_call.raw_input,
                 });
                 if let Some(accumulated) = accumulated {
-                    let _ = tx.try_send(accumulated.into_update(id, tool_call.status));
+                    let _ = tx.send(accumulated.into_update(id, tool_call.status));
                 }
             }
             SessionUpdate::ToolCallUpdate(update) => {
@@ -173,7 +184,7 @@ impl Shared {
                     terminal_status.and_then(|_| buffer.remove(&id))
                 };
                 if let (Some(accumulated), Some(status)) = (accumulated, terminal_status) {
-                    let _ = tx.try_send(accumulated.into_update(id, status));
+                    let _ = tx.send(accumulated.into_update(id, status));
                 }
             }
             _ => {}
@@ -314,24 +325,32 @@ pub(crate) async fn run(
         )
         .on_receive_request(
             {
+                let shared = shared.clone();
                 let prompt_tx = prompt_tx.clone();
                 async move |request: RequestPermissionRequest, responder, _cx| {
-                    let tx = prompt_tx
+                    let Some(tx) = prompt_tx.lock().unwrap().clone() else {
+                        return responder.respond(cancelled());
+                    };
+                    // An answer names its tool call and nothing else, so a request that
+                    // took the place of an open one would get the answer to the first.
+                    match shared
+                        .permissions
                         .lock()
                         .unwrap()
-                        .clone()
-                        .ok_or_else(agent_client_protocol::Error::internal_error)?;
-                    let (response_tx, response_rx) = oneshot::channel();
-                    tx.try_send(PromptUpdate::PermissionRequest {
-                        request: Box::new(request),
-                        response_tx,
-                    })
-                    .map_err(|_| agent_client_protocol::Error::internal_error())?;
-
-                    let response = response_rx.await.unwrap_or_else(|_| {
-                        RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled)
-                    });
-                    responder.respond(response)
+                        .entry(request.tool_call.tool_call_id.0.to_string())
+                    {
+                        Entry::Occupied(_) => return responder.respond(cancelled()),
+                        Entry::Vacant(open) => {
+                            open.insert((responder, request.options.clone()));
+                        }
+                    }
+                    if tx
+                        .send(PromptUpdate::PermissionRequest(Box::new(request)))
+                        .is_err()
+                    {
+                        cancel_permissions(&shared);
+                    }
+                    Ok(())
                 }
             },
             agent_client_protocol::on_receive_request!(),
@@ -460,33 +479,26 @@ async fn handle_requests(
                 };
                 log_undelivered(response_tx.send(result), AGENT_METHOD_NAMES.session_load);
             }
-            ClientRequest::CloseSession { session_id } => {
-                if supports_close {
-                    if let Err(error) = cx
-                        .send_request(CloseSessionRequest::new(session_id.clone()))
-                        .block_task()
-                        .await
-                    {
-                        tracing::debug!(method = AGENT_METHOD_NAMES.session_close, session_id = %session_id, %error, "failed to close replaced ACP session");
-                    }
-                }
-                session_ids.retain(|id| id != &session_id);
-            }
             ClientRequest::SetMode {
                 session_id,
                 mode_id,
                 response_tx,
             } => {
-                let result = cx
-                    .send_request(SetSessionModeRequest::new(session_id, mode_id.clone()))
-                    .block_task()
-                    .await
-                    .map(|_| shared.update(|snapshot| set_mode(snapshot, &mode_id)))
-                    .map_err(|error| convert::error(error).into());
-                log_undelivered(
-                    response_tx.send(result),
-                    AGENT_METHOD_NAMES.session_set_mode,
-                );
+                let request =
+                    cx.send_request(SetSessionModeRequest::new(session_id, mode_id.clone()));
+                let shared = shared.clone();
+                cx.spawn(async move {
+                    let result = request
+                        .block_task()
+                        .await
+                        .map(|_| shared.update(|snapshot| set_mode(snapshot, &mode_id)))
+                        .map_err(|error| convert::error(error).into());
+                    log_undelivered(
+                        response_tx.send(result),
+                        AGENT_METHOD_NAMES.session_set_mode,
+                    );
+                    Ok(())
+                })?;
             }
             ClientRequest::SetConfigOption {
                 session_id,
@@ -494,48 +506,64 @@ async fn handle_requests(
                 value,
                 response_tx,
             } => {
-                // The agent rebuilds the options that depend on the one that changed, such
-                // as the effort levels of a model, so the response replaces the whole list.
-                let result = cx
-                    .send_request(SetSessionConfigOptionRequest::new(
-                        session_id,
-                        config_id,
-                        SessionConfigValueId::new(value),
-                    ))
-                    .block_task()
-                    .await
-                    .map(|response| {
-                        shared.update(|snapshot| {
-                            set_config_options(snapshot, &response.config_options)
+                let request = cx.send_request(SetSessionConfigOptionRequest::new(
+                    session_id,
+                    config_id,
+                    SessionConfigValueId::new(value),
+                ));
+                let shared = shared.clone();
+                cx.spawn(async move {
+                    // The agent rebuilds the options that depend on the one that changed,
+                    // such as the effort levels of a model, so the response replaces the
+                    // whole list.
+                    let result = request
+                        .block_task()
+                        .await
+                        .map(|response| {
+                            shared.update(|snapshot| {
+                                set_config_options(snapshot, &response.config_options)
+                            })
                         })
-                    })
-                    .map_err(|error| convert::error(error).into());
-                log_undelivered(
-                    response_tx.send(result),
-                    AGENT_METHOD_NAMES.session_set_config_option,
-                );
+                        .map_err(|error| convert::error(error).into());
+                    log_undelivered(
+                        response_tx.send(result),
+                        AGENT_METHOD_NAMES.session_set_config_option,
+                    );
+                    Ok(())
+                })?;
             }
             ClientRequest::Prompt {
                 session_id,
                 content,
                 response_tx,
+                turn,
             } => {
                 *prompt_tx.lock().unwrap() = Some(response_tx.clone());
-
-                let update = match cx
-                    .send_request(PromptRequest::new(session_id, content))
-                    .block_task()
-                    .await
-                {
-                    Ok(response) => PromptUpdate::Complete(response.stop_reason, response.usage),
-                    Err(error) => PromptUpdate::Error(error),
-                };
-                log_undelivered(
-                    response_tx.try_send(update),
-                    AGENT_METHOD_NAMES.session_prompt,
-                );
-
-                *prompt_tx.lock().unwrap() = None;
+                // Sent from the loop, so a cancel that is next in the queue reaches the
+                // agent after the prompt it is meant for.
+                let request = cx.send_request(PromptRequest::new(session_id, content));
+                let prompt_tx = prompt_tx.clone();
+                let shared = shared.clone();
+                cx.spawn(async move {
+                    let update = match request.block_task().await {
+                        Ok(response) => {
+                            PromptUpdate::Complete(response.stop_reason, response.usage)
+                        }
+                        Err(error) => PromptUpdate::Error(error),
+                    };
+                    log_undelivered(response_tx.send(update), AGENT_METHOD_NAMES.session_prompt);
+                    *prompt_tx.lock().unwrap() = None;
+                    cancel_permissions(&shared);
+                    drop(turn);
+                    Ok(())
+                })?;
+            }
+            ClientRequest::Cancel => {
+                let session_id = shared.snapshot.borrow().session_id.clone();
+                if let Some(session_id) = session_id {
+                    cx.send_notification(CancelNotification::new(session_id))?;
+                }
+                cancel_permissions(&shared);
             }
         }
     }

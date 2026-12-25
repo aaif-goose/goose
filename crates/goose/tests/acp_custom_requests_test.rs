@@ -16,6 +16,7 @@ use common_tests::fixtures::{
     TestConnectionConfig,
 };
 use goose::acp::server::AcpProviderFactory;
+use goose::agents::provider_manager::Backend;
 use goose::providers::base::{MessageStream, Provider};
 use goose_test_support::{EnforceSessionId, IgnoreSessionId, McpFixture, FAKE_CODE};
 use oi_kit_providers::errors::ProviderError;
@@ -98,12 +99,12 @@ async fn connect_with_mock_provider(
         let recommended_models = recommended_models.clone();
         let supported_models = supported_models.clone();
         Box::pin(async move {
-            Ok(Arc::new(MockProvider {
+            Ok(Backend::Provider(Arc::new(MockProvider {
                 name: provider_name,
                 recommended_models,
                 recommended_models_delay,
                 supported_models,
-            }) as Arc<dyn Provider>)
+            })))
         })
     });
     AcpServerConnection::new(
@@ -2436,6 +2437,146 @@ fn test_custom_provider_supported_models_maps_authentication_error() {
 
         assert_eq!(error.code, agent_client_protocol::ErrorCode::AuthRequired);
         assert!(error.to_string().contains("credentials rejected"));
+    });
+}
+
+#[test]
+#[serial]
+fn test_provider_requests_about_an_acp_agent_are_answered_by_a_session_opened_for_them() {
+    use agent_client_protocol::schema::v1::{
+        SessionConfigOption, SessionConfigOptionCategory, SessionConfigSelectOption,
+    };
+    use goose::acp::{AgentConfig, AgentSession};
+    use oi_kit_acp::client::testing::MockAgent;
+
+    // The inventory identifies an agent by the path of its command, so the command has
+    // to resolve on a machine without the adapter. The agent itself is the mock below.
+    let bin = tempfile::tempdir().unwrap();
+    let command = bin.path().join(if cfg!(windows) {
+        "claude-agent-acp.exe"
+    } else {
+        "claude-agent-acp"
+    });
+    std::fs::write(&command, "").unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(
+        &command,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let path = std::env::join_paths(std::iter::once(bin.path().to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let _guard = env_lock::lock_env([("PATH", Some(path.to_str().unwrap()))]);
+
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        data_root.path().join(goose::config::base::CONFIG_YAML_NAME),
+        format!(
+            "{DEFAULT_ACP_TEST_CONFIG}providers:\n  claude-acp:\n    enabled: true\n    configured: true\n"
+        ),
+    )
+    .unwrap();
+
+    run_test(async move {
+        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
+        let provider_factory: AcpProviderFactory = Arc::new(|provider_name| {
+            Box::pin(async move {
+                if provider_name != "claude-acp" {
+                    return Err(anyhow::Error::new(oi_kit_acp::client::Error {
+                        code: -32000,
+                        message: "Authentication required".to_string(),
+                        data: None,
+                    })
+                    .context("the agent is not signed in"));
+                }
+                let models = ["sonnet", "opus"]
+                    .map(|model| SessionConfigSelectOption::new(model, model))
+                    .to_vec();
+                let (_mock, outgoing, incoming) = MockAgent {
+                    config_options: vec![SessionConfigOption::select(
+                        "model", "model", "sonnet", models,
+                    )
+                    .category(SessionConfigOptionCategory::Model)],
+                    ..Default::default()
+                }
+                .start();
+                let agent = AgentSession::open(
+                    provider_name,
+                    goose::config::GooseMode::default(),
+                    AgentConfig {
+                        command: PathBuf::new(),
+                        args: vec![],
+                        env_remove: vec![],
+                        work_dir: PathBuf::new(),
+                        mcp_servers: vec![],
+                        session_config_options: vec![],
+                        model_config_option_id: Some("model".to_string()),
+                        mode_mapping: Default::default(),
+                    },
+                    oi_kit_acp::client::AcpAgent::connect_with_streams(outgoing, incoming).await?,
+                    None,
+                )
+                .await?;
+                Ok(Backend::Agent(Arc::new(agent)))
+            })
+        });
+        let conn = AcpServerConnection::new(
+            TestConnectionConfig {
+                provider_factory: Some(provider_factory),
+                data_root: data_root.path().to_path_buf(),
+                ..Default::default()
+            },
+            openai,
+        )
+        .await;
+        let ask = |method: &'static str, provider: &'static str| {
+            send_custom(
+                conn.cx(),
+                method,
+                serde_json::json!({ "providerId": provider }),
+            )
+        };
+        const SUPPORTED_MODELS: &str = "_goose/unstable/providers/supported-models/list";
+        const READINESS: &str = "_goose/unstable/providers/readiness/check";
+
+        let supported = ask(SUPPORTED_MODELS, "claude-acp").await.unwrap();
+        assert_eq!(supported["models"], serde_json::json!(["sonnet", "opus"]));
+        let readiness = ask(READINESS, "claude-acp").await.unwrap();
+        assert_eq!(readiness["ready"], serde_json::json!(true));
+
+        send_custom(
+            conn.cx(),
+            "_goose/unstable/providers/inventory/refresh",
+            serde_json::json!({ "providerIds": ["claude-acp"] }),
+        )
+        .await
+        .unwrap();
+        let list = send_custom(
+            conn.cx(),
+            "_goose/unstable/providers/list",
+            serde_json::json!({ "providerIds": ["claude-acp"] }),
+        )
+        .await
+        .unwrap();
+        let listed: Vec<_> = list["entries"][0]["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|model| model["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(listed, ["sonnet", "opus"]);
+
+        let error = ask(SUPPORTED_MODELS, "codex-acp").await.unwrap_err();
+        assert_eq!(error.code, agent_client_protocol::ErrorCode::AuthRequired);
+        let readiness = ask(READINESS, "codex-acp").await.unwrap();
+        assert_eq!(readiness["ready"], serde_json::json!(false));
+        assert_eq!(
+            readiness["error"],
+            serde_json::json!("the agent is not signed in")
+        );
     });
 }
 
