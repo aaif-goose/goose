@@ -21,10 +21,18 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{oneshot, Mutex};
 use tracing::warn;
 
+use crate::config::{Config, ConfigError};
+
 const CALLBACK_TEMPLATE: &str = include_str!("oauth_callback.html");
 const CLIENT_METADATA_URL: &str = "https://goose-docs.ai/oauth/client-metadata.json";
 const DEFAULT_OAUTH_CALLBACK_TIMEOUT_SECS: u64 = 300;
 const OAUTH_CALLBACK_TIMEOUT_ENV: &str = "GOOSE_OAUTH_CALLBACK_TIMEOUT_SECONDS";
+const GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES: &str = "GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES";
+const PRIVATE_OAUTH_REJECTION_MARKERS: [&str; 2] = [
+    "is allowed for OAuth requests from this resource",
+    "address not allowed for this resource",
+];
+const PRIVATE_OAUTH_HINT: &str = "private-network OAuth metadata/endpoints are disabled; set GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES=true in config.yaml or the environment if this MCP server is on a private network";
 
 /// Pre-registered OAuth client supplied by a probe script, for servers whose
 /// authorization server supports neither Dynamic Client Registration nor
@@ -314,6 +322,59 @@ fn build_authorization_request(
     request
 }
 
+fn resolve_allow_private_oauth_addresses(config: &Config) -> bool {
+    match config.get_param::<bool>(GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES) {
+        Ok(allow_private) => allow_private,
+        Err(ConfigError::NotFound(_)) => false,
+        Err(error) => {
+            warn!(
+                "Ignoring invalid {} value: {}",
+                GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES, error
+            );
+            false
+        }
+    }
+}
+
+async fn new_authorization_manager(
+    mcp_server_url: &str,
+    allow_private: bool,
+) -> Result<AuthorizationManager, AuthError> {
+    if allow_private {
+        AuthorizationManager::new_allowing_private_addresses(mcp_server_url).await
+    } else {
+        AuthorizationManager::new(mcp_server_url).await
+    }
+}
+
+async fn new_oauth_state(
+    mcp_server_url: &str,
+    allow_private: bool,
+) -> Result<OAuthState, AuthError> {
+    if allow_private {
+        Ok(OAuthState::Unauthorized(
+            AuthorizationManager::new_allowing_private_addresses(mcp_server_url).await?,
+        ))
+    } else {
+        OAuthState::new(mcp_server_url, None).await
+    }
+}
+
+fn annotate_private_oauth_error(error: anyhow::Error, allow_private: bool) -> anyhow::Error {
+    if allow_private {
+        return error;
+    }
+    let message = format!("{error:#}");
+    if PRIVATE_OAUTH_REJECTION_MARKERS
+        .iter()
+        .any(|marker| message.contains(marker))
+    {
+        error.context(PRIVATE_OAUTH_HINT)
+    } else {
+        error
+    }
+}
+
 pub async fn oauth_flow(
     mcp_server_url: &String,
     name: &String,
@@ -322,16 +383,36 @@ pub async fn oauth_flow(
     oauth_flow_with_challenge(mcp_server_url, name, static_client, None).await
 }
 
+#[allow(clippy::ptr_arg)] // Public signature keeps `&String` for existing callers.
 pub async fn oauth_flow_with_challenge(
     mcp_server_url: &String,
     name: &String,
     static_client: Option<&StaticOAuthClientConfig>,
     challenge: Option<String>,
 ) -> Result<AuthorizationManager, anyhow::Error> {
+    let allow_private = resolve_allow_private_oauth_addresses(Config::global());
+    oauth_flow_with_challenge_inner(
+        mcp_server_url,
+        name,
+        static_client,
+        challenge,
+        allow_private,
+    )
+    .await
+    .map_err(|error| annotate_private_oauth_error(error, allow_private))
+}
+
+async fn oauth_flow_with_challenge_inner(
+    mcp_server_url: &str,
+    name: &String,
+    static_client: Option<&StaticOAuthClientConfig>,
+    challenge: Option<String>,
+    allow_private: bool,
+) -> Result<AuthorizationManager, anyhow::Error> {
     let env_client = env_static_oauth_client();
     let static_client = static_client.or(env_client.as_ref());
     let credential_store = GooseCredentialStore::for_resource(name.clone(), mcp_server_url);
-    let mut auth_manager = AuthorizationManager::new(mcp_server_url).await?;
+    let mut auth_manager = new_authorization_manager(mcp_server_url, allow_private).await?;
     auth_manager.set_credential_store(credential_store.clone());
 
     let stored_credentials = credential_store.load().await?;
@@ -389,7 +470,8 @@ pub async fn oauth_flow_with_challenge(
                         .save_with_requested_scopes(refreshed_credentials, requested_scopes)?;
 
                     if restored_omitted_scopes {
-                        let mut oauth_state = OAuthState::new(mcp_server_url, None).await?;
+                        let mut oauth_state =
+                            new_oauth_state(mcp_server_url, allow_private).await?;
                         oauth_state
                             .set_credentials(&refreshed_client_id, token_response)
                             .await?;
@@ -461,7 +543,7 @@ pub async fn oauth_flow_with_challenge(
         }
     });
 
-    let mut oauth_state = OAuthState::new(mcp_server_url, None).await?;
+    let mut oauth_state = new_oauth_state(mcp_server_url, allow_private).await?;
     let redirect_uri = format!("http://127.0.0.1:{}/oauth_callback", used_addr.port());
     oauth_state
         .start_authorization(build_authorization_request(
@@ -887,5 +969,153 @@ mod tests {
         assert!(message.contains("test-server"));
         assert!(message.contains("timed out"));
         assert!(message.contains("https://auth.example/authorize"));
+    }
+
+    const METADATA_POLICY_ERROR: &str =
+        "no address of `sso.corp` is allowed for OAuth requests from this resource";
+    const ENDPOINT_POLICY_ERROR: &str =
+        "OAuth request to `https://sso.corp/token` rejected: address not allowed for this resource";
+
+    fn temp_config(value: Option<&str>) -> (tempfile::TempDir, Config) {
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("config.yaml");
+        if let Some(value) = value {
+            std::fs::write(
+                &config_path,
+                format!("{GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES}: {value}\n"),
+            )
+            .unwrap();
+        }
+        let config =
+            Config::new_with_file_secrets(&config_path, dir.path().join("secrets.yaml")).unwrap();
+        (dir, config)
+    }
+
+    #[test]
+    fn allow_private_oauth_addresses_defaults_to_false_when_unset() {
+        let _guard = env_lock::lock_env([(GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES, None::<&str>)]);
+        let (_dir, config) = temp_config(None);
+
+        assert!(!resolve_allow_private_oauth_addresses(&config));
+    }
+
+    #[test]
+    fn allow_private_oauth_addresses_reads_true_from_config() {
+        let _guard = env_lock::lock_env([(GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES, None::<&str>)]);
+        let (_dir, config) = temp_config(Some("true"));
+
+        assert!(resolve_allow_private_oauth_addresses(&config));
+    }
+
+    #[test]
+    fn allow_private_oauth_addresses_reads_false_from_config() {
+        let _guard = env_lock::lock_env([(GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES, None::<&str>)]);
+        let (_dir, config) = temp_config(Some("false"));
+
+        assert!(!resolve_allow_private_oauth_addresses(&config));
+    }
+
+    #[test]
+    fn allow_private_oauth_addresses_env_overrides_config_file() {
+        let _guard = env_lock::lock_env([(GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES, Some("true"))]);
+        let (_dir, config) = temp_config(Some("false"));
+
+        assert!(resolve_allow_private_oauth_addresses(&config));
+    }
+
+    #[test]
+    fn allow_private_oauth_addresses_rejects_invalid_config_value() {
+        let _guard = env_lock::lock_env([(GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES, None::<&str>)]);
+        let (_dir, config) = temp_config(Some("maybe"));
+
+        assert!(!resolve_allow_private_oauth_addresses(&config));
+    }
+
+    #[test]
+    fn allow_private_oauth_addresses_rejects_invalid_environment_value() {
+        let _guard = env_lock::lock_env([(GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES, Some("maybe"))]);
+        let (_dir, config) = temp_config(Some("true"));
+
+        assert!(!resolve_allow_private_oauth_addresses(&config));
+    }
+
+    #[tokio::test]
+    async fn new_authorization_manager_accepts_local_url_with_both_policies() {
+        for allow_private in [false, true] {
+            new_authorization_manager("http://127.0.0.1:9/", allow_private)
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn new_oauth_state_accepts_local_url_with_both_policies() {
+        for allow_private in [false, true] {
+            let state = new_oauth_state("http://127.0.0.1:9/", allow_private)
+                .await
+                .unwrap();
+            assert!(matches!(state, OAuthState::Unauthorized(_)));
+        }
+    }
+
+    #[test]
+    fn annotates_private_network_oauth_policy_errors_when_disabled() {
+        for message in [METADATA_POLICY_ERROR, ENDPOINT_POLICY_ERROR] {
+            let annotated = annotate_private_oauth_error(anyhow::anyhow!("{message}"), false);
+            let rendered = format!("{annotated:#}");
+
+            assert_eq!(rendered, format!("{PRIVATE_OAUTH_HINT}: {message}"));
+        }
+    }
+
+    #[test]
+    fn keeps_private_network_oauth_policy_errors_untouched_when_enabled() {
+        for message in [METADATA_POLICY_ERROR, ENDPOINT_POLICY_ERROR] {
+            let error = annotate_private_oauth_error(anyhow::anyhow!("{message}"), true);
+            let rendered = format!("{error:#}");
+
+            assert!(!rendered.contains(PRIVATE_OAUTH_HINT));
+            assert_eq!(rendered, message);
+        }
+    }
+
+    #[test]
+    fn annotates_policy_error_nested_in_error_chain() {
+        let error = anyhow::Error::new(std::io::Error::other(METADATA_POLICY_ERROR))
+            .context("OAuth metadata discovery failed for https://mcp.private");
+        let annotated = annotate_private_oauth_error(error, false);
+        let rendered = format!("{annotated:#}");
+
+        assert!(rendered.contains(PRIVATE_OAUTH_HINT));
+        assert!(rendered.contains("OAuth metadata discovery failed for https://mcp.private"));
+        assert!(rendered.contains("is allowed for OAuth requests from this resource"));
+    }
+
+    #[test]
+    fn does_not_annotate_unrelated_errors() {
+        let message = "OAuth metadata discovery failed for https://mcp.example: connection refused";
+        let error = annotate_private_oauth_error(anyhow::anyhow!("{message}"), false);
+        let rendered = format!("{error:#}");
+
+        assert!(!rendered.contains(PRIVATE_OAUTH_HINT));
+        assert_eq!(rendered, message);
+    }
+
+    #[test]
+    fn annotated_policy_error_names_opt_in_key_and_configuration_sources() {
+        let annotated =
+            annotate_private_oauth_error(anyhow::anyhow!("{ENDPOINT_POLICY_ERROR}"), false);
+        let rendered = format!("{annotated:#}");
+
+        assert!(rendered.ends_with(ENDPOINT_POLICY_ERROR));
+        assert!(rendered.contains("GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES=true"));
+        assert_eq!(
+            rendered
+                .matches(GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES)
+                .count(),
+            1
+        );
+        assert!(rendered.contains("config.yaml"));
+        assert!(rendered.contains("environment"));
     }
 }
