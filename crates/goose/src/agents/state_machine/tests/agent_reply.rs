@@ -893,11 +893,10 @@ async fn subagent_inherits_the_parents_shell_policy_snapshot() -> Result<()> {
         ("OPENAI_HOST", Some(api.uri())),
         ("OPENAI_BASE_PATH", Some("chat/completions".to_string())),
         ("OPENAI_CUSTOM_HEADERS", Some(String::new())),
-        (
-            "GOOSE_SHELL_POLICY",
-            Some(policy_path.to_string_lossy().into_owned()),
-        ),
     ]);
+    services
+        .tool_inspection_manager
+        .set_shell_policy_path_for_test(&policy_path);
     enable_developer(&services, &session_id).await?;
     enable_summon(&services, &session_id).await?;
     services

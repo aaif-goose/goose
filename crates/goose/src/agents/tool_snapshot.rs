@@ -23,7 +23,11 @@ use crate::agents::tool_execution::{ToolCallContext, ToolCallNotificationEmitter
 use crate::agents::StateMachineServices;
 use crate::config::extensions::name_to_key;
 use crate::config::permission::{DeferredUserAllow, PermissionManager};
+#[cfg(feature = "code-mode")]
+use crate::config::{permission::PermissionLevel, GooseMode};
 use crate::conversation::message::ToolRequest;
+#[cfg(feature = "code-mode")]
+use crate::permission::shell_policy::{RuleAction, ShellPolicy, APPROVAL_PROMPT};
 
 #[derive(Clone)]
 pub(crate) struct PlatformEntry {
@@ -45,6 +49,12 @@ pub(crate) struct PlatformTools {
     pub(crate) catalog: OnceCell<Vec<PlatformTool>>,
     pub(crate) session_id: String,
     pub(crate) working_dir: Option<std::path::PathBuf>,
+}
+
+enum DispatchOrigin {
+    Direct,
+    #[cfg(feature = "code-mode")]
+    Nested,
 }
 
 struct WriteApproval {
@@ -189,11 +199,10 @@ impl ToolSnapshot {
     }
 
     pub(crate) async fn is_builtin_shell(&self, call: &CallToolRequestParams) -> bool {
-        self.platform_catalog().await.iter().any(|item| {
-            item.tool.name == call.name
-                && self.platform.entries[item.entry].key == developer::EXTENSION_NAME
-                && item.server_name == "shell"
-        })
+        self.platform_catalog()
+            .await
+            .iter()
+            .any(|item| item.tool.name == call.name && self.platform.is_builtin_shell(item))
     }
 
     pub(crate) async fn is_builtin_write(&self, call: &CallToolRequestParams) -> bool {
@@ -381,6 +390,42 @@ impl ToolSnapshot {
         cancellation_token: CancellationToken,
         services: &Arc<StateMachineServices>,
     ) -> Result<ToolCallResult, ErrorData> {
+        self.dispatch(
+            tool_call,
+            request,
+            cancellation_token,
+            services,
+            DispatchOrigin::Direct,
+        )
+        .await
+    }
+
+    #[cfg(feature = "code-mode")]
+    pub(crate) async fn call_nested(
+        &self,
+        tool_call: CallToolRequestParams,
+        request: CallRequest,
+        cancellation_token: CancellationToken,
+        services: &Arc<StateMachineServices>,
+    ) -> Result<ToolCallResult, ErrorData> {
+        self.dispatch(
+            tool_call,
+            request,
+            cancellation_token,
+            services,
+            DispatchOrigin::Nested,
+        )
+        .await
+    }
+
+    async fn dispatch(
+        &self,
+        tool_call: CallToolRequestParams,
+        request: CallRequest,
+        cancellation_token: CancellationToken,
+        services: &Arc<StateMachineServices>,
+        origin: DispatchOrigin,
+    ) -> Result<ToolCallResult, ErrorData> {
         let catalog = self.platform_catalog().await;
         let item = catalog
             .iter()
@@ -397,14 +442,26 @@ impl ToolSnapshot {
                 catalog.iter().find(|item| item.tool.name.as_ref() == name)
             });
         let result = match item {
-            Some(item) => self.platform.call(
-                item,
-                tool_call,
-                request,
-                cancellation_token,
-                Arc::new(self.clone()),
-                Arc::clone(services),
-            ),
+            Some(item) => {
+                match origin {
+                    DispatchOrigin::Direct => {}
+                    #[cfg(feature = "code-mode")]
+                    DispatchOrigin::Nested => {
+                        if self.platform.is_builtin_shell(item) {
+                            self.check_nested_shell_policy(&tool_call, &item.tool.name, services)
+                                .await?;
+                        }
+                    }
+                }
+                self.platform.call(
+                    item,
+                    tool_call,
+                    request,
+                    cancellation_token,
+                    Arc::new(self.clone()),
+                    Arc::clone(services),
+                )
+            }
             None => {
                 self.mcp
                     .call(tool_call, request, cancellation_token)
@@ -412,6 +469,62 @@ impl ToolSnapshot {
             }
         };
         Ok(services.applying_mutation(result, self.scope_id()))
+    }
+
+    #[cfg(feature = "code-mode")]
+    async fn check_nested_shell_policy(
+        &self,
+        tool_call: &CallToolRequestParams,
+        tool_name: &str,
+        services: &Arc<StateMachineServices>,
+    ) -> Result<(), ErrorData> {
+        let policy = services
+            .tool_inspection_manager
+            .shell_policy(self.scope_id());
+        if matches!(*policy, ShellPolicy::Unconfigured) {
+            return Ok(());
+        }
+        let user_permission = services.permission_manager.get_user_permission(tool_name);
+        // Preserve explicit restrictive user permissions even if no rule matches.
+        let Some((action, reason)) = policy
+            .decision_for_call(tool_call, user_permission.as_ref())
+            .or_else(|| match user_permission.as_ref() {
+                Some(PermissionLevel::NeverAllow) => {
+                    Some((RuleAction::Deny, "User permission denies this tool.".into()))
+                }
+                Some(PermissionLevel::AskBefore) => Some((RuleAction::Ask, APPROVAL_PROMPT.into())),
+                _ => None,
+            })
+        else {
+            return Ok(());
+        };
+        let approval_error = || {
+            ErrorData::new(
+                ErrorCode::INVALID_REQUEST,
+                format!("{APPROVAL_PROMPT} Call the shell tool directly to request confirmation."),
+                None,
+            )
+        };
+        match action {
+            RuleAction::Deny => Err(ErrorData::new(ErrorCode::INVALID_REQUEST, reason, None)),
+            RuleAction::Ask => Err(approval_error()),
+            RuleAction::Allow => {
+                // Code Mode has no per-call confirmation UI. A policy allow
+                // does not replace manual approval for an individual command.
+                let session = services
+                    .session_manager
+                    .get_session(self.scope_id(), false)
+                    .await
+                    .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+                if session.goose_mode == GooseMode::Approve
+                    && user_permission != Some(PermissionLevel::AlwaysAllow)
+                {
+                    Err(approval_error())
+                } else {
+                    Ok(())
+                }
+            }
+        }
     }
 
     pub async fn list_tools_from_extension(
@@ -581,6 +694,10 @@ impl ToolSnapshot {
 }
 
 impl PlatformTools {
+    fn is_builtin_shell(&self, item: &PlatformTool) -> bool {
+        self.entries[item.entry].key == developer::EXTENSION_NAME && item.server_name == "shell"
+    }
+
     fn is_builtin_write(&self, item: &PlatformTool) -> bool {
         self.entries[item.entry].key == developer::EXTENSION_NAME && item.server_name == "write"
     }

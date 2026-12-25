@@ -952,6 +952,8 @@ impl StateMachineServices {
         steer_queue: SteerQueue,
         tool_snapshot: Arc<StdMutex<Option<Arc<ToolSnapshot>>>>,
     ) -> Result<StateMachine<'_, Session, GooseEffect>> {
+        self.tool_inspection_manager
+            .shell_policy(&session_config.id);
         let settings = match &self.turn_settings {
             Some(settings) => settings.clone(),
             None => TurnSettings::from_config(provider.as_ref(), &model_config),
@@ -1277,7 +1279,6 @@ impl StateMachineServices {
     ) -> Result<BoxStream<'_, Result<AgentEvent>>> {
         let session_manager = self.session_manager.clone();
         let session_id = session_config.id.clone();
-        self.tool_inspection_manager.shell_policy(&session_id);
         let provider = self.provider(&session_id).await?;
         let model_config = self.effective_model_config_for_session(&session_id).await?;
 

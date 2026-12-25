@@ -926,12 +926,16 @@ async fn platform_call_keeps_its_advertised_instance_across_approval() -> Result
 async fn configured_shell_policy_stays_fixed_across_turns() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("shell-policy.yaml");
-    let _env = env_lock::lock_env([("GOOSE_SHELL_POLICY", Some(path.to_str().unwrap()))]);
     std::fs::write(
         &path,
         "rules:\n  - {pattern: 'echo policy-ok', action: ask}",
     )?;
     let (pipeline, api) = test_pipeline().await?;
+    pipeline
+        .services()
+        .await
+        .tool_inspection_manager
+        .set_shell_policy_path_for_test(&path);
     let pipeline = pipeline.with_goose_mode(GooseMode::Auto).await;
     pipeline.add_extension("developer").await?;
     api.on("first call")
@@ -970,6 +974,11 @@ async fn configured_shell_policy_stays_fixed_across_turns() -> Result<()> {
     );
 
     let (fresh, fresh_api) = test_pipeline().await?;
+    fresh
+        .services()
+        .await
+        .tool_inspection_manager
+        .set_shell_policy_path_for_test(&path);
     let fresh = fresh.with_goose_mode(GooseMode::Auto).await;
     fresh.add_extension("developer").await?;
     fresh_api.on("policy check").calls([(
@@ -987,12 +996,16 @@ async fn configured_shell_policy_stays_fixed_across_turns() -> Result<()> {
 async fn scheduled_shell_policy_declines_without_a_confirmation() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("shell-policy.yaml");
-    let _env = env_lock::lock_env([("GOOSE_SHELL_POLICY", Some(path.to_str().unwrap()))]);
     std::fs::write(
         &path,
         "rules:\n  - {pattern: 'echo schedule-test', action: ask}",
     )?;
     let (pipeline, api) = test_pipeline().await?;
+    pipeline
+        .services()
+        .await
+        .tool_inspection_manager
+        .set_shell_policy_path_for_test(&path);
     let pipeline = pipeline.with_goose_mode(GooseMode::Auto).await;
     pipeline.add_extension("developer").await?;
     pipeline
@@ -1027,15 +1040,16 @@ async fn shell_policy_allow_keeps_normal_mode_approval(
 ) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("shell-policy.yaml");
-    let _env = env_lock::lock_env([
-        ("GOOSE_SHELL_POLICY", Some(path.to_str().unwrap())),
-        ("GOOSE_SHELL", None),
-    ]);
     std::fs::write(
         &path,
         "rules:\n  - {pattern: 'echo policy-ok', action: allow}",
     )?;
     let (pipeline, api) = test_pipeline().await?;
+    pipeline
+        .services()
+        .await
+        .tool_inspection_manager
+        .set_shell_policy_path_for_test(&path);
     let pipeline = pipeline.with_goose_mode(mode).await;
     pipeline.add_extension("developer").await?;
     if let Some(level) = explicit_permission {

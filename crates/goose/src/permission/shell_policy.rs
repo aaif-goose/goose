@@ -1,4 +1,6 @@
+use crate::config::permission::PermissionLevel;
 use regex::Regex;
+use rmcp::model::CallToolRequestParams;
 use serde::Deserialize;
 use std::{fs, path::Path};
 
@@ -40,7 +42,7 @@ impl ShellPolicy {
         }
     }
 
-    fn load(path: &Path) -> Self {
+    pub(crate) fn load(path: &Path) -> Self {
         if !path.is_absolute() {
             return Self::Invalid(format!("{CONFIG_KEY} must be an absolute file path"));
         }
@@ -71,6 +73,31 @@ impl ShellPolicy {
                 ))
             })
             .collect()
+    }
+
+    pub(crate) fn decision_for_call(
+        &self,
+        call: &CallToolRequestParams,
+        user_permission: Option<&PermissionLevel>,
+    ) -> Option<(RuleAction, String)> {
+        let command = call
+            .arguments
+            .as_ref()
+            .and_then(|arguments| arguments.get("command"))
+            .and_then(serde_json::Value::as_str);
+        // An explicitly selected shell is treated as unknown.
+        let recognized_shell = std::env::var_os("GOOSE_SHELL").is_none();
+        let (action, reason) = self.decision(command, recognized_shell)?;
+        Some(match (action, user_permission) {
+            (RuleAction::Deny, _) => (RuleAction::Deny, reason),
+            (_, Some(PermissionLevel::NeverAllow)) => {
+                (RuleAction::Deny, "User permission denies this tool.".into())
+            }
+            (RuleAction::Ask, _) | (_, Some(PermissionLevel::AskBefore)) => {
+                (RuleAction::Ask, APPROVAL_PROMPT.into())
+            }
+            (RuleAction::Allow, _) => (RuleAction::Allow, reason),
+        })
     }
 
     pub(crate) fn decision(

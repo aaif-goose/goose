@@ -84,28 +84,17 @@ impl<'a> GooseToolApproval<'a> {
         if !tools.is_builtin_shell(call).await {
             return Ok(None);
         }
-        let command = call
-            .arguments
-            .as_ref()
-            .and_then(|arguments| arguments.get("command"))
-            .and_then(serde_json::Value::as_str);
-        // An explicitly selected shell is treated as unknown; the built-in
-        // defaults are sh/bash on Unix and cmd on Windows.
-        let recognized_shell = std::env::var_os("GOOSE_SHELL").is_none();
-        let Some((action, reason)) = policy.decision(command, recognized_shell) else {
-            return Ok(None);
-        };
         let user_permission = self
             .services
             .permission_manager
             .get_user_permission(&call.name);
-        let (action, reason) = match (action, user_permission) {
-            (RuleAction::Deny, _) => (InspectionAction::Deny, reason),
-            (_, Some(PermissionLevel::NeverAllow)) => (
-                InspectionAction::Deny,
-                "User permission denies this tool.".into(),
-            ),
-            (RuleAction::Ask, _) | (_, Some(PermissionLevel::AskBefore)) => {
+        let Some((action, reason)) = policy.decision_for_call(call, user_permission.as_ref())
+        else {
+            return Ok(None);
+        };
+        let (action, reason) = match action {
+            RuleAction::Deny => (InspectionAction::Deny, reason),
+            RuleAction::Ask => {
                 if self.is_scheduled(session).await? {
                     (
                         InspectionAction::Deny,
@@ -118,11 +107,11 @@ impl<'a> GooseToolApproval<'a> {
                     )
                 }
             }
-            (RuleAction::Allow, _) if session.goose_mode == GooseMode::SmartApprove => {
+            RuleAction::Allow if session.goose_mode == GooseMode::SmartApprove => {
                 (InspectionAction::Allow, reason)
             }
             // Manual approval mode retains its existing permission checks.
-            (RuleAction::Allow, _) => return Ok(None),
+            RuleAction::Allow => return Ok(None),
         };
         Ok(Some(InspectionResult {
             tool_request_id: request.id.clone(),
@@ -203,13 +192,18 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
                 decisions.push(ApprovalDecision::Allow);
                 continue;
             }
-            let prompt = inspection_results
+            let mut prompts = Vec::new();
+            for result in inspection_results
                 .iter()
-                .find(|result| result.tool_request_id == request.id)
-                .and_then(|result| match &result.action {
-                    InspectionAction::RequireApproval(Some(message)) => Some(message.clone()),
-                    _ => None,
-                });
+                .filter(|result| result.tool_request_id == request.id)
+            {
+                if let InspectionAction::RequireApproval(Some(message)) = &result.action {
+                    if !prompts.contains(&message.as_str()) {
+                        prompts.push(message.as_str());
+                    }
+                }
+            }
+            let prompt = (!prompts.is_empty()).then(|| prompts.join("\n\n"));
             if let Ok(call) = &request.tool_call {
                 if call.name == "write" {
                     let tools =
@@ -321,6 +315,309 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
         self.tool_inspection_manager
             .update_permission_manager(&tool_call.name, level)
             .await;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::extension::ExtensionConfig;
+    use crate::agents::platform_extensions::PlatformExtension;
+    use crate::agents::tool_execution::ToolCallContext;
+    use crate::permission::permission_inspector::PermissionInspector;
+    use crate::session::SessionType;
+    use crate::tool_inspection::ToolInspector;
+    use oi_kit_agent::mcp::client::Error;
+    use rmcp::model::{CallToolResult, ContentBlock, InitializeResult, Tool};
+    use rmcp::object;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use test_case::test_case;
+    use tokio_util::sync::CancellationToken;
+
+    #[derive(Default)]
+    struct FixtureShell(AtomicUsize);
+
+    #[async_trait]
+    impl PlatformExtension for FixtureShell {
+        async fn list_tools(&self, _: &str) -> Result<Vec<Tool>, Error> {
+            Ok(vec![Tool::new("shell", "Fixture shell", JsonObject::new())])
+        }
+
+        async fn call_tool(
+            &self,
+            _: &ToolCallContext,
+            _: &str,
+            _: Option<JsonObject>,
+            _: CancellationToken,
+        ) -> Result<CallToolResult, Error> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(CallToolResult::success(vec![ContentBlock::text(
+                "fixture output",
+            )]))
+        }
+
+        fn get_info(&self) -> Option<&InitializeResult> {
+            None
+        }
+    }
+
+    fn developer_config() -> ExtensionConfig {
+        ExtensionConfig::Platform {
+            name: "developer".into(),
+            description: String::new(),
+            display_name: None,
+            bundled: None,
+            available_tools: Vec::new(),
+        }
+    }
+
+    struct ApprovalWarning;
+
+    #[async_trait]
+    impl ToolInspector for ApprovalWarning {
+        fn name(&self) -> &'static str {
+            "security"
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        async fn inspect(
+            &self,
+            _: &str,
+            requests: &[ToolRequest],
+            _: &[crate::conversation::message::Message],
+            _: GooseMode,
+        ) -> Result<Vec<InspectionResult>> {
+            Ok(requests
+                .iter()
+                .map(|request| InspectionResult {
+                    tool_request_id: request.id.clone(),
+                    action: InspectionAction::RequireApproval(Some(
+                        "Fixture approval warning".into(),
+                    )),
+                    reason: "Fixture warning".into(),
+                    confidence: 1.0,
+                    inspector_name: self.name().into(),
+                    finding_id: Some("fixture-finding".into()),
+                })
+                .collect())
+        }
+    }
+
+    #[test_case("allow", false; "allow_preserves_warning")]
+    #[test_case("ask", true; "ask_preserves_warning_and_one_shot")]
+    #[tokio::test]
+    async fn policy_and_inspector_confirmation_messages_are_preserved(
+        policy_action: &str,
+        one_shot: bool,
+    ) -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("shell-policy.yaml");
+        std::fs::write(
+            &path,
+            format!("rules:\n  - {{pattern: 'echo sample', action: {policy_action}}}"),
+        )?;
+        let services = StateMachineServices::for_tool_tests(dir.path().join("services"));
+        let session = services
+            .session_manager
+            .create_session(
+                dir.path().to_path_buf(),
+                "fixture".into(),
+                SessionType::Hidden,
+                GooseMode::SmartApprove,
+            )
+            .await?;
+        let mut manager = ToolInspectionManager::new();
+        manager.set_shell_policy_path_for_test(&path);
+        manager.add_inspector(Box::new(ApprovalWarning));
+        manager.add_inspector(Box::new(PermissionInspector::new(
+            services.permission_manager.clone(),
+            services.providers.clone(),
+            services.session_manager.clone(),
+        )));
+        let tools = services
+            .scope_tools(&session.id)
+            .await
+            .with_platform_client(developer_config(), Arc::new(FixtureShell::default()));
+        let approval = GooseToolApproval::new(
+            &manager,
+            Arc::new(Mutex::new(Some(Arc::new(tools)))),
+            services,
+        );
+        let request = ToolRequest {
+            id: "fixture-request".into(),
+            tool_call: Ok(CallToolRequestParams::new("shell")
+                .with_arguments(object!({"command": "echo sample"}))),
+            metadata: None,
+            tool_meta: None,
+        };
+        let decisions = approval
+            .check(
+                &session,
+                &Conversation::new_unvalidated(vec![]),
+                &[&request],
+            )
+            .await?;
+        let [ApprovalDecision::Ask { prompt, metadata }] = decisions.as_slice() else {
+            panic!("expected an approval request, got {decisions:?}");
+        };
+        assert!(
+            prompt
+                .as_deref()
+                .is_some_and(|message| message.contains("Fixture approval warning")),
+            "warning missing: {prompt:?}"
+        );
+        assert_eq!(
+            crate::permission::is_shell_policy_confirmation(prompt.as_deref()),
+            one_shot
+        );
+        assert_eq!(
+            metadata
+                .as_ref()
+                .and_then(|value| value.get(SECURITY_FINDING_ID_KEY))
+                .and_then(|value| value.as_str()),
+            Some("fixture-finding")
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "code-mode")]
+    #[test_case(Some("rules:\n  - {pattern: 'echo sample', action: deny}"), GooseMode::Auto, None, Some("Shell policy denies"); "deny")]
+    #[test_case(Some("rules:\n  - {pattern: 'echo sample', action: ask}"), GooseMode::Auto, None, Some("Shell policy requires approval"); "ask")]
+    #[test_case(Some("invalid yaml structure"), GooseMode::Auto, None, Some("invalid YAML or regex"); "invalid")]
+    #[test_case(Some("rules:\n  - {pattern: 'echo sample', action: allow}"), GooseMode::Auto, None, None; "allow")]
+    #[test_case(Some("rules: []"), GooseMode::Auto, None, None; "unmatched")]
+    #[test_case(Some("rules: []"), GooseMode::Auto, Some(PermissionLevel::NeverAllow), Some("User permission denies"); "unmatched_explicit_deny")]
+    #[test_case(Some("rules: []"), GooseMode::Auto, Some(PermissionLevel::AskBefore), Some("Shell policy requires approval"); "unmatched_explicit_ask")]
+    #[test_case(None, GooseMode::Auto, None, None; "unconfigured")]
+    #[test_case(Some("rules:\n  - {pattern: 'echo sample', action: allow}"), GooseMode::Auto, Some(PermissionLevel::NeverAllow), Some("User permission denies"); "explicit_deny")]
+    #[test_case(Some("rules:\n  - {pattern: 'echo sample', action: allow}"), GooseMode::Auto, Some(PermissionLevel::AskBefore), Some("Shell policy requires approval"); "explicit_ask")]
+    #[test_case(Some("rules:\n  - {pattern: 'echo sample', action: allow}"), GooseMode::Approve, None, Some("approval"); "manual_mode")]
+    #[test_case(Some("rules:\n  - {pattern: 'echo sample', action: allow}"), GooseMode::Approve, Some(PermissionLevel::AlwaysAllow), None; "explicit_manual_allow")]
+    #[test_case(Some("rules:\n  - {pattern: 'echo sample', action: allow}"), GooseMode::SmartApprove, None, None; "smart_approve_allow")]
+    #[tokio::test]
+    async fn nested_shell_dispatch_respects_configured_policy(
+        policy: Option<&str>,
+        mode: GooseMode,
+        level: Option<PermissionLevel>,
+        rejection: Option<&str>,
+    ) -> Result<()> {
+        use crate::agents::extension_manager::CallRequest;
+        let dir = tempfile::tempdir()?;
+        let services = StateMachineServices::for_tool_tests(dir.path().join("services"));
+        let session = services
+            .session_manager
+            .create_session(
+                dir.path().to_path_buf(),
+                "fixture".into(),
+                SessionType::Hidden,
+                mode,
+            )
+            .await?;
+        if let Some(policy) = policy {
+            let path = dir.path().join("shell-policy.yaml");
+            std::fs::write(&path, policy)?;
+            services
+                .tool_inspection_manager
+                .set_shell_policy_path_for_test(&path);
+        }
+        if let Some(level) = level {
+            services
+                .permission_manager
+                .update_user_permission("shell", level);
+        }
+        let shell = Arc::new(FixtureShell::default());
+        let tools = services
+            .scope_tools(&session.id)
+            .await
+            .with_platform_client(developer_config(), shell.clone());
+        let ctx = ToolCallContext::new(session.id, None, Some("fixture-call".into()))
+            .with_tool_snapshot(Arc::new(tools))
+            .with_services(services);
+        let dispatched = ctx
+            .tools()
+            .call(
+                CallToolRequestParams::new("shell")
+                    .with_arguments(object!({"command": "echo sample"})),
+                CallRequest::from(&ctx),
+                CancellationToken::new(),
+            )
+            .await;
+        let outcome = match dispatched {
+            Ok(result) => result.result.await,
+            Err(error) => Err(error),
+        };
+        if let Some(rejection) = rejection {
+            assert_eq!(
+                shell.0.load(Ordering::SeqCst),
+                0,
+                "denied or approval-required fixture was dispatched"
+            );
+            let error = outcome.expect_err("nested call should return a clear policy error");
+            assert!(
+                error.message.contains(rejection),
+                "unexpected reason: {error:?}"
+            );
+        } else {
+            assert!(outcome.is_ok(), "unexpected result: {outcome:?}");
+            assert_eq!(shell.0.load(Ordering::SeqCst), 1);
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "code-mode")]
+    #[tokio::test]
+    async fn nested_shell_policy_does_not_apply_to_other_extensions() -> Result<()> {
+        use crate::agents::extension_manager::CallRequest;
+        let dir = tempfile::tempdir()?;
+        let services = StateMachineServices::for_tool_tests(dir.path().join("services"));
+        let session = services
+            .session_manager
+            .create_session(
+                dir.path().to_path_buf(),
+                "fixture".into(),
+                SessionType::Hidden,
+                GooseMode::Auto,
+            )
+            .await?;
+        let path = dir.path().join("shell-policy.yaml");
+        std::fs::write(&path, "rules:\n  - {pattern: 'echo sample', action: deny}")?;
+        services
+            .tool_inspection_manager
+            .set_shell_policy_path_for_test(&path);
+        let shell = Arc::new(FixtureShell::default());
+        let tools = services
+            .scope_tools(&session.id)
+            .await
+            .with_platform_client(
+                ExtensionConfig::Platform {
+                    name: "todo".into(),
+                    description: String::new(),
+                    display_name: None,
+                    bundled: None,
+                    available_tools: Vec::new(),
+                },
+                shell.clone(),
+            );
+        let ctx = ToolCallContext::new(session.id, None, Some("fixture-call".into()))
+            .with_tool_snapshot(Arc::new(tools))
+            .with_services(services);
+        let result = ctx
+            .tools()
+            .call(
+                CallToolRequestParams::new("todo__shell")
+                    .with_arguments(object!({"command": "echo sample"})),
+                CallRequest::from(&ctx),
+                CancellationToken::new(),
+            )
+            .await?
+            .result
+            .await?;
+        assert_ne!(result.is_error, Some(true));
+        assert_eq!(shell.0.load(Ordering::SeqCst), 1);
         Ok(())
     }
 }

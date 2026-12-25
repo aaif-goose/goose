@@ -60,6 +60,8 @@ pub trait ToolInspector: Send + Sync {
 pub struct ToolInspectionManager {
     inspectors: Vec<Box<dyn ToolInspector>>,
     shell_policies: Mutex<HashMap<String, Arc<ShellPolicy>>>,
+    #[cfg(test)]
+    shell_policy_path: std::sync::OnceLock<std::path::PathBuf>,
 }
 
 impl ToolInspectionManager {
@@ -67,6 +69,8 @@ impl ToolInspectionManager {
         Self {
             inspectors: Vec::new(),
             shell_policies: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            shell_policy_path: std::sync::OnceLock::new(),
         }
     }
 
@@ -76,12 +80,26 @@ impl ToolInspectionManager {
         self.inspectors.push(inspector);
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_shell_policy_path_for_test(&self, path: &std::path::Path) {
+        assert!(self.shell_policies.lock().unwrap().is_empty());
+        self.shell_policy_path.set(path.to_owned()).unwrap();
+    }
+
+    fn snapshot_shell_policy(&self) -> ShellPolicy {
+        #[cfg(test)]
+        if let Some(path) = self.shell_policy_path.get() {
+            return ShellPolicy::load(path);
+        }
+        ShellPolicy::snapshot()
+    }
+
     pub(crate) fn shell_policy(&self, session_id: &str) -> Arc<ShellPolicy> {
         self.shell_policies
             .lock()
             .expect("shell policy snapshots unavailable")
             .entry(session_id.to_owned())
-            .or_insert_with(|| Arc::new(ShellPolicy::snapshot()))
+            .or_insert_with(|| Arc::new(self.snapshot_shell_policy()))
             .clone()
     }
 
