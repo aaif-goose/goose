@@ -2693,6 +2693,11 @@ impl AcpConnection {
         if switching {
             self.pending_providers.lock().await.remove(session_id);
             self.subscribe_backend_updates(session_id).await;
+            // The subscription reports changes only, and the new backend's commands are
+            // not the ones the client was sent for the old one.
+            let _ = self
+                .backend_update_tx
+                .send((session_id.to_owned(), BackendChange::Commands));
         }
         Ok(())
     }

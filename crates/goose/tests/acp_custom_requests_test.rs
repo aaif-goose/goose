@@ -2293,6 +2293,17 @@ fn test_provider_switching_updates_session_state() {
         conn.set_config_option(&session_id, "provider", "anthropic")
             .await
             .expect("provider switch to anthropic should succeed");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !session
+                .session_updates()
+                .iter()
+                .any(|update| matches!(update, SessionUpdate::AvailableCommandsUpdate(_)))
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the client is sent the commands of the backend it switched to");
 
         conn.set_config_option(&session_id, "provider", "openai")
             .await
