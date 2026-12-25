@@ -62,6 +62,18 @@ const WORDS: Record<PackageOffer['kind'], OfferWords> = {
     button: 'Prepare plan',
     placeholder: 'Your own claim wording, countries, budget, or parts of another plan',
   },
+  grant: {
+    region: 'Grant packages',
+    title: 'Choose what to do before the grant',
+    point: 'Point',
+    pack: 'package',
+    protection: 'Protection you get',
+    answers: 'How it deals with each point',
+    drafts: 'PatBeam then prepares',
+    noBasis: 'No basis found yet. Check it before you use this wording.',
+    button: 'Prepare package',
+    placeholder: 'Your own corrections, claim wording, or parts of another package',
+  },
 };
 
 function DateNote({ offer }: { offer: PackageOffer }) {
@@ -285,7 +297,7 @@ export interface ResponsePackagesProps {
   onChoose?: (message: string) => void;
 }
 
-/** The packages for one office action, or the filing plans for one invention. The attorney chooses, and only then the agent drafts. */
+/** The packages or plans of one offer. The attorney chooses, and only then the agent drafts. */
 export function ResponsePackages({ offer, onChoose }: ResponsePackagesProps) {
   const { isAgentWorking, isReadOnly, sentTexts } = useResponseChat();
   const words = WORDS[offer.kind];
@@ -326,6 +338,11 @@ export function ResponsePackages({ offer, onChoose }: ResponsePackagesProps) {
         <h3 className="text-sm font-medium text-text-primary">{words.title}</h3>
         <p className="mt-0.5 text-xs leading-[17px] text-text-secondary">{offer.subject}</p>
         <DateNote offer={offer} />
+        {offer.notes?.map((note) => (
+          <p key={note} className="mt-0.5 text-xs leading-[17px] text-text-primary">
+            {note}
+          </p>
+        ))}
         {offer.notRead.length > 0 && (
           <p className="mt-0.5 text-xs leading-[17px] text-text-primary">
             Not read: {offer.notRead.join(', ')}
@@ -454,7 +471,7 @@ export function ResponsePackages({ offer, onChoose }: ResponsePackagesProps) {
   );
 }
 
-/** The chooser below an accepted `offer_response_packages` or `offer_filing_plans` call, and nothing below any other call. */
+/** The chooser below an accepted call of an offer tool, and nothing below any other call. */
 export function ToolCallResponsePackages({
   toolName,
   toolArguments,

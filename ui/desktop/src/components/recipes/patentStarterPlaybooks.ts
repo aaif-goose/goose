@@ -91,6 +91,73 @@ export const PATENT_STARTER_PLAYBOOKS: readonly PatentStarterPlaybook[] = Object
     },
   },
   {
+    id: 'grant-and-divisional',
+    category: 'prosecution',
+    badge: 'Rule 71(3) · Allowance',
+    skills: ['grant-review', 'continuation-divisional', 'amendment-basis-audit'],
+    deliverables: [
+      'Comparison of the office text with your text',
+      '2–4 packages to choose from',
+      'Corrections or divisional claims with basis',
+      'Optional client letter',
+    ],
+    recipe: {
+      version: '1.0.0',
+      title: 'Grant & Divisional',
+      description:
+        'Check the text that the office wants to grant, see what the claims leave open, then choose: approve, correct, or also file a divisional or continuation.',
+      author: {
+        contact: 'PatBeam',
+        metadata: 'Built-in starter patent playbook',
+      },
+      instructions: [
+        'Load `load_skill("grant-review")` before you start, `load_skill("continuation-divisional")` when you look for scope that no claim covers, and `load_skill("amendment-basis-audit")` before you word a correction or a new claim. Follow the active `patent_doctrine.md` and `firm_style.md` guidance.',
+        'Compare the text that the office wants to grant with the last text that the applicant filed (`read_pdf` / `read_docx`). List every change with its place and effect, and say which pages you could not compare. Verify quoted PDF passages with `find_passage` and attach clickable `patbeam://open` links.',
+        'State the period and until when a divisional or continuation can be filed. The attorney must confirm both in the docketing system. Never say that the parent is pending without a source.',
+        'Before you draft anything, show the attorney 2 to 4 complete packages with `offer_grant_packages`. Each package deals with every point. A package with a further application gives a choice of its subject, with verbatim basis in the application as filed. Recommend one, then stop and wait for the choice.',
+        'After the attorney chooses, prepare exactly that package with the chosen options and extras. Stage corrections in an existing `.docx` strictly via `propose_docx_changes` (never overwrite), and use `write_docx` only for a brand-new document. Approve, pay and file nothing.',
+      ].join('\n\n'),
+      prompt:
+        'Check {{ grant_file }} using jurisdiction setting "{{ jurisdiction }}". What matters most in this case: {{ priority }}. Start with the period, then compare the office text with our last filed text, then find what the claims leave open. Then show me complete packages to choose from. Draft nothing before I choose.',
+      activities: [
+        'Compare the office text with our last text',
+        'Show me grant packages to choose from',
+        'Find what a divisional could still protect',
+      ],
+      parameters: [
+        {
+          key: 'grant_file',
+          input_type: 'string',
+          requirement: 'optional',
+          default: 'the latest intention to grant or notice of allowance in this matter',
+          description: 'Rule 71(3) communication, notice of allowance or grant decision in the matter folder',
+        },
+        {
+          key: 'jurisdiction',
+          input_type: 'select',
+          requirement: 'optional',
+          default: 'Auto-detect from matter',
+          options: ['Auto-detect from matter', 'EPO', 'USPTO', 'DPMA (DE)'],
+          description: 'Patent office framework to apply (or auto-detect from the document)',
+        },
+        {
+          key: 'priority',
+          input_type: 'select',
+          requirement: 'optional',
+          default: 'Not decided, recommend a balance',
+          options: [
+            'Not decided, recommend a balance',
+            'Fast grant',
+            'Broad protection',
+            'Low cost',
+            'Cover a specific product (I will name it)',
+          ],
+          description: 'What matters most in this case. The recommendation follows it.',
+        },
+      ],
+    },
+  },
+  {
     id: 'prior-art-feature-matrix',
     category: 'search-risk',
     badge: 'EPO OPS · USPTO · NPL',

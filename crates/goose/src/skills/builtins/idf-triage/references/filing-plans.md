@@ -30,7 +30,7 @@ Check who published, what was shown, when, and to whom. A disclosure under a con
 | **DE utility model** | A description or use within **6 months** before the date that decides the seniority is disregarded, if it goes back to the applicant or the legal predecessor (§3(1) GebrMG) | Not for processes (§2 GebrMG), computer programs as such or biotechnological inventions (§1(2) GebrMG). Registered without a check of novelty. Term of 10 years (§23 GebrMG) |
 | **US** | 1 year before the effective filing date for a disclosure by or from the inventor (35 U.S.C. §102(b)(1)) | Sale and public use need a separate check |
 | **JP** | 1 year. The applicant states it when filing, and files the proof within 30 days of filing (Art. 30 Patent Act) | Conditions of form |
-| **KR** | 12 months, with conditions (Art. 30 Patent Act) | Conditions of form |
+| **KR** | 12 months. The applicant states it when filing, and files the proof within 30 days of filing (Art. 30 Patent Act). Both can be supplied later for a fee, in limited periods | Not for the applicant's own published patent application |
 | **CN** | Only narrow exceptions | Protection for what was shown is likely lost |
 
 The grace period of one country does not save another country. A later filing that claims priority does not repair a publication that came before the first filing.

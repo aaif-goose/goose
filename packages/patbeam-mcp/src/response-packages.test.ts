@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EXAMPLE_FILING_OFFER } from '../../patbeam-craft/src/disclosure/fixture.js';
+import { EXAMPLE_GRANT_OFFER } from '../../patbeam-craft/src/grant/fixture.js';
 import { EXAMPLE_OFFER } from '../../patbeam-craft/src/response/fixture.js';
 import { findPassageInPdf } from './pdf-passages.js';
 import { createPatBeamMcpServer } from './server.js';
@@ -108,5 +109,14 @@ describe('offer_filing_plans', () => {
     const result = await callPlans(offer);
     expect(result.isError).toBe(true);
     expect(result.error).toContain('Plan A, option “Middle: a spring ring in a groove”');
+  });
+});
+
+describe('offer_grant_packages', () => {
+  it('accepts the packages, and names the claim of the divisional that has no basis', async () => {
+    const result = await call(EXAMPLE_GRANT_OFFER, 'offer_grant_packages');
+    expect(result.isError).toBe(false);
+    expect(result.recommended).toBe('C');
+    expect(result.options_without_basis).toEqual(['Package C, option “Any coating”']);
   });
 });

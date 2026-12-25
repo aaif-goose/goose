@@ -13,7 +13,7 @@
 | **Extended European Search Report (EESR)** | R. 62, R. 70a, R. 70(1)/(2) | Mandatory reply to negative ESOP within the R. 70(1)/(2) period (typically 6 months from mention of search report publication), alongside examination request / confirmation to proceed. **Failure = deemed withdrawn (R. 70a(3); Guidelines B-XI, 8).** |
 | **Euro-PCT R. 161 / R. 162 Communication** | R. 161(1)/(2), R. 162 | **6-month non-extendable period** from notification. If EPO acted as ISA/SISA and issued a negative WO/IPER, reply under R. 161(1) is **mandatory** (deemed withdrawn if missed). Pay claims fees (R. 162) or reduce claims to <= 15. |
 | **Communication under Art. 94(3) EPC** | Art. 94(3), R. 71(1)/(2) | Substantive examination office action. Reply with amendments (R. 137(4) basis required) and arguments; informal examiner consultation available (Guidelines C-VII, 2). |
-| **Intention to Grant** | R. 71(3) EPC | **4-month non-extendable period**. Either approve *Druckexemplar* text, file claim translations & pay grant/printing fees, OR request reasoned amendments/corrections (triggers resumed exam or new R. 71(3)). |
+| **Intention to Grant** | R. 71(3) EPC | **4-month non-extendable period**. Either approve *Druckexemplar* text, file claim translations & pay grant/printing fees, OR request reasoned amendments/corrections (triggers resumed exam or new R. 71(3)). Use `grant-review` for this communication. |
 | **Summons to Oral Proceedings** | R. 115, R. 116 EPC | Written submissions and auxiliary requests must reach the EPO by the **Rule 116 final date** (typically 1–2 months before the hearing); late-filed requests risk non-admission under R. 116(1) / R. 137(3). |
 
 ### Critical EPO Deadline Rules

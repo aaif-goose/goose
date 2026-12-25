@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { EXAMPLE_FILING_OFFER } from '../../../../../packages/patbeam-craft/src/disclosure/fixture';
+import { EXAMPLE_GRANT_OFFER } from '../../../../../packages/patbeam-craft/src/grant/fixture';
 import { EXAMPLE_OFFER } from '../../../../../packages/patbeam-craft/src/response/fixture';
 import { PATBEAM_VIEW_OPEN_LINK_EVENT } from '../views/patbeamLinkRouter';
 import { ToolCallResponsePackages } from './ResponsePackages';
@@ -137,5 +138,16 @@ describe('ToolCallResponsePackages', () => {
     expect(onChoose.mock.calls[0][0]).toMatch(
       /^Prepare filing plan A, .*\n[^]*a slotted spring ring/
     );
+  });
+
+  it('shows for a grant whether the office text was compared, and when a divisional ends', () => {
+    renderOffer({
+      toolName: 'patbeam-mcp__offer_grant_packages',
+      toolArguments: EXAMPLE_GRANT_OFFER,
+    });
+    expect(screen.getByText(/^The office text differs from the last filed text/)).toBeVisible();
+    expect(screen.getByText(/^Divisional or continuation: possible until/)).toBeVisible();
+    expect(screen.getByText(/^Response period: 4 months/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Prepare package C' })).toBeEnabled();
   });
 });

@@ -1,11 +1,4 @@
-import {
-  FilingOfferSchema,
-  filingPlanOffer,
-  type PackageOffer,
-  ResponseOfferSchema,
-  responsePackageOffer,
-} from '@patbeam/craft';
-import type { z } from 'zod';
+import { OFFER_READERS, type PackageOffer } from '@patbeam/craft';
 import { parsePatbeamOpenLink } from './passage-links.js';
 import { findPassageInPdf } from './pdf-passages.js';
 
@@ -24,8 +17,10 @@ export interface OfferPackagesResult {
   next: string;
 }
 
-const nextStep = (packages: string, name: string) =>
-  `PatBeam shows the ${packages} as a chooser. Now stop: draft nothing and change no document until the attorney chooses. In two or three sentences, name the ${name} that you recommend and why. In a terminal the chooser is not visible, so there also list the ${packages} with their choices. The attorney can choose another option, combine ${packages} or give other instructions.`;
+function nextStep(kind: PackageOffer['kind']): string {
+  const [packages, name] = kind === 'filing' ? ['plans', 'plan'] : ['packages', 'package'];
+  return `PatBeam shows the ${packages} as a chooser. Now stop: draft nothing and change no document until the attorney chooses. In two or three sentences, name the ${name} that you recommend and why. In a terminal the chooser is not visible, so there also list the ${packages} with their choices. The attorney can choose another option, combine ${packages} or give other instructions.`;
+}
 
 function claimWordings(offer: PackageOffer) {
   return offer.packages.flatMap((pack) =>
@@ -65,20 +60,17 @@ async function basisProblems(root: string, offer: PackageOffer): Promise<string[
   return problems;
 }
 
-async function offerPackages<T>(
+/** Checks what the agent passed to one of the offer tools. An accepted offer is shown as a chooser. */
+export async function offerPackages(
   root: string,
-  schema: z.ZodType<T>,
-  toOffer: (parsed: T) => PackageOffer,
-  input: unknown,
-  next: string
+  toolName: string,
+  input: unknown
 ): Promise<OfferPackagesResult> {
-  const parsed = schema.safeParse(input);
-  if (!parsed.success) {
-    throw new PackageOfferError(
-      parsed.error.issues.map(({ path, message }) => (path.length > 0 ? `${path.join('.')}: ${message}` : message))
-    );
-  }
-  const offer = toOffer(parsed.data);
+  const read = OFFER_READERS.get(toolName);
+  if (!read) throw new Error(`${toolName} is not an offer tool.`);
+  const result = read(input);
+  if ('problems' in result) throw new PackageOfferError(result.problems);
+  const { offer } = result;
   const problems = await basisProblems(root, offer);
   if (problems.length > 0) throw new PackageOfferError(problems);
 
@@ -88,12 +80,6 @@ async function offerPackages<T>(
     options_without_basis: claimWordings(offer)
       .filter(({ option }) => option.claim_wording && option.basis.length === 0)
       .map(({ name }) => name),
-    next,
+    next: nextStep(offer.kind),
   };
 }
-
-export const offerResponsePackages = (root: string, input: unknown) =>
-  offerPackages(root, ResponseOfferSchema, responsePackageOffer, input, nextStep('packages', 'package'));
-
-export const offerFilingPlans = (root: string, input: unknown) =>
-  offerPackages(root, FilingOfferSchema, filingPlanOffer, input, nextStep('plans', 'plan'));

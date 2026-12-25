@@ -13,7 +13,7 @@ Start from these and drop each one that the file does not support. Never offer a
 | Office and posture | Packages to consider |
 | :--- | :--- |
 | **EPO, EESR or Art. 94(3)** | (A) Defend the claims as filed · (B) Narrow claim 1 with one feature · (C) Main request plus auxiliary requests in a convergent order · (D) Limit to what the division already sees as patentable, and keep the rest for a divisional |
-| **EPO, R. 71(3)** | (A) Approve the text · (B) Approve with corrections, with reasons · (C) Approve, and file a divisional before grant |
+| **EPO, R. 71(3)** (use `grant-review` when it is available) | (A) Approve the text · (B) Approve with corrections, with reasons · (C) Approve, and file a divisional before grant |
 | **EPO, Summons (R. 115)** | (A) Defend the main request at the hearing · (B) New auxiliary requests by the R. 116 date · (C) Limit to the most probable allowable claim to avoid the hearing |
 | **USPTO, `CTNF`** | (A) Traverse without amendment · (B) Amend the independent claims, with arguments · (C) Examiner interview first, then amend on the feedback · (D) Take the allowable claims now, continuation for the rest |
 | **USPTO, `CTFR`** | (A) After-final reply under 37 CFR 1.116 · (B) RCE with an amendment · (C) Notice of Appeal, with or without a pre-appeal brief request · (D) Take the allowable claims, continuation for the rest |
