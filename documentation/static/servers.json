@@ -804,6 +804,17 @@
       "required": false
     }
   ]
-}
-
+},
+  {
+    "id": "poly-glot-ai-workspace",
+    "name": "Poly-Glot AI Workspace",
+    "description": "Build multilingual prompts from 2,075 templates across 38 languages and prepare manual comparisons across eight AI destinations with 15 MCP tools. Protected actions require verified Apple Pro access, including an eligible three-day introductory trial; no ongoing free Sends.",
+    "url": "https://br-steep-leaf-ae2o29qz-mcp.compute.c-2.us-east-2.aws.neon.tech/mcp",
+    "link": "https://hmoses.github.io/poly-glot-site/mcp-integrations.html",
+    "installation_notes": "Hosted remote server. Connect using OAuth for protected account access and link an eligible verified Apple subscription. Built-in AI destinations are not called automatically.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [],
+    "type": "streamable-http"
+  }
 ]
