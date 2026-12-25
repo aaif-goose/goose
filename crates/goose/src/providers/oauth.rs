@@ -291,6 +291,7 @@ struct OAuthFlow {
     state: String,
     verifier: String,
     callback_timeout: std::time::Duration,
+    fixed_callback_port: Option<u16>,
 }
 
 impl OAuthFlow {
@@ -308,7 +309,23 @@ impl OAuthFlow {
             state: nanoid::nanoid!(16),
             verifier: nanoid::nanoid!(64),
             callback_timeout: DATABRICKS_CALLBACK_TIMEOUT,
+            fixed_callback_port: None,
         }
+    }
+
+    /// The fixed port, else the port of the redirect URL, else `GOOSE_OAUTH_CALLBACK_PORT`, else 0
+    /// for the OS to pick. The fixed port is kept as a number because parsing the URL drops port
+    /// 80 as the default for `http`.
+    fn callback_port(&self) -> Result<u16> {
+        let requested_port = Url::parse(&self.redirect_url)?.port();
+        let env_port: Option<u16> = std::env::var("GOOSE_OAUTH_CALLBACK_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok());
+        Ok(self
+            .fixed_callback_port
+            .or(requested_port)
+            .or(env_port)
+            .unwrap_or(0))
     }
 
     /// Extracts token data from an OAuth 2.0 token response.
@@ -510,16 +527,7 @@ impl OAuthFlow {
         );
 
         // Start the server to accept the oauth code
-        let redirect_url_parsed = Url::parse(&self.redirect_url)?;
-        let requested_port = redirect_url_parsed.port();
-
-        // If no port is specified (or port is explicitly 0), let the OS assign one
-        // Otherwise, use the requested port
-        let env_port: Option<u16> = std::env::var("GOOSE_OAUTH_CALLBACK_PORT")
-            .ok()
-            .and_then(|p| p.parse().ok());
-        let bind_port = requested_port.or(env_port).unwrap_or(0);
-        let addr = SocketAddr::from(([127, 0, 0, 1], bind_port));
+        let addr = SocketAddr::from(([127, 0, 0, 1], self.callback_port()?));
         let listener = tokio::net::TcpListener::bind(addr).await?;
 
         let actual_port = listener.local_addr()?.port();
@@ -792,6 +800,7 @@ impl OidcSignIn {
             self.config.scopes.clone(),
         );
         flow.callback_timeout = OIDC_CALLBACK_TIMEOUT;
+        flow.fixed_callback_port = self.config.redirect_port;
         Ok(flow)
     }
 
@@ -1594,6 +1603,27 @@ mod tests {
             })
             .unwrap();
         (sign_in, cache)
+    }
+
+    #[tokio::test]
+    async fn oidc_callback_server_uses_the_redirect_port_of_the_provider() {
+        let issuer = mock_issuer(ResponseTemplate::new(200)).await;
+        let directory = tempfile::tempdir().unwrap();
+        let callback_port = |redirect_port: Option<u16>| {
+            let mut config = oidc_config(&issuer.uri());
+            config.redirect_port = redirect_port;
+            let sign_in = OidcSignIn::with_cache_dir(directory.path().join("oauth"), &config);
+            async move { sign_in.flow().await.unwrap().callback_port().unwrap() }
+        };
+
+        {
+            let _env = env_lock::lock_env([("GOOSE_OAUTH_CALLBACK_PORT", None::<&str>)]);
+            assert_eq!(callback_port(Some(8765)).await, 8765);
+            assert_eq!(callback_port(Some(80)).await, 80);
+            assert_eq!(callback_port(None).await, 0);
+        }
+        let _env = env_lock::lock_env([("GOOSE_OAUTH_CALLBACK_PORT", Some("9999"))]);
+        assert_eq!(callback_port(None).await, 9999);
     }
 
     #[tokio::test]
