@@ -20,7 +20,7 @@ describe('BasisStore', () => {
   afterEach(() => fs.rm(folder, { recursive: true, force: true }));
 
   it('keeps the mark with the SHA-256 of the file at that time', async () => {
-    expect(await store.read()).toEqual({ source: null, choices: [] });
+    expect(await store.read()).toEqual({ source: null, choices: [], answers: [] });
     await store.markSource('Application.pdf');
     await fs.writeFile(path.join(folder, 'Application.pdf'), 'changed');
     const { source } = await new BasisStore(folder).read();
@@ -75,6 +75,25 @@ describe('BasisStore', () => {
     await expect(
       store.saveChoice({ document: 'Claims.docx', key: '../x', sha256: sha('x'), quote: 'x' })
     ).rejects.toThrow();
+  });
+
+  it('keeps the last answer of the AI service for each document, apart from the choices', async () => {
+    const answer = {
+      document: 'Claims.docx',
+      sha256: sha('x'),
+      keys: [KEY],
+      answer: '[]',
+      modelId: 'm',
+    };
+    await store.saveAnswer(answer);
+    await store.saveAnswer({ ...answer, document: 'Other.docx' });
+    const { answers, choices } = await store.saveAnswer({ ...answer, answer: '[1]' });
+    expect(answers.map(({ document, answer: text }) => `${document}: ${text}`).sort()).toEqual([
+      'Claims.docx: [1]',
+      'Other.docx: []',
+    ]);
+    expect(choices).toEqual([]);
+    await expect(store.saveAnswer({ ...answer, document: '../Claims.docx' })).rejects.toThrow();
   });
 
   it('ignores a damaged file', async () => {

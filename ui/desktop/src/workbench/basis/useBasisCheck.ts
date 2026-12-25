@@ -1,14 +1,26 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { checkBasis, type BasisCheckResult, type RedlineModel } from '@patbeam/craft';
+import {
+  type BasisCheckResult,
+  type BasisSource,
+  checkBasis,
+  type RedlineModel,
+} from '@patbeam/craft';
 import type { BasisContextValue } from './basisContext';
 import { type BasisSourceRead, readBasisSource, readSheetsWithOcr } from './basisSource';
+
+/** A result with the claims and the application that it is about. */
+export interface CheckedClaims {
+  model: RedlineModel;
+  source: BasisSource;
+  result: Extract<BasisCheckResult, { ok: true }>;
+}
 
 export type BasisCheckState =
   | { status: 'no-source' }
   | { status: 'checking' }
   | { status: 'unreadable' }
   | { status: 'tracked-changes' }
-  | { status: 'done'; result: BasisCheckResult };
+  | { status: 'done'; result: BasisCheckResult; checked: CheckedClaims | null };
 
 export type OcrState = 'idle' | 'reading' | 'failed';
 
@@ -18,6 +30,7 @@ interface Done {
   model: RedlineModel;
   input: unknown;
   result: BasisCheckResult;
+  checked: CheckedClaims | null;
 }
 
 /**
@@ -67,10 +80,12 @@ export function useBasisCheck(
   useEffect(() => {
     if (!isOn || !model || !input) return undefined;
     // "Checking…" is on screen before a long application holds the thread.
-    const timer = window.setTimeout(
-      () => setDone({ model, input, result: checkBasis(model, input.source, input.choices) }),
-      0
-    );
+    const timer = window.setTimeout(() => {
+      const { source, choices } = input;
+      const result = checkBasis(model, source, choices);
+      const checked = result.ok ? { model, source, result } : null;
+      setDone({ model, input, result, checked });
+    }, 0);
     return () => window.clearTimeout(timer);
   }, [isOn, model, input]);
 
@@ -94,7 +109,7 @@ export function useBasisCheck(
   if (source === null) state = { status: 'no-source' };
   else if (read && !read.ok) state = { status: read.reason };
   else if (done && done.model === model && done.input === input) {
-    state = { status: 'done', result: done.result };
+    state = { status: 'done', result: done.result, checked: done.checked };
   }
   return { state, ocr, ...(ocrPdfPage ? { readWithOcr } : {}) };
 }

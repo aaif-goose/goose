@@ -1,8 +1,9 @@
 import { createContext } from 'react';
-import type { BasisItem, BasisPlacePart, BasisTable } from '@patbeam/craft';
-import type { MatterBasisChoice, MatterBasisSource } from '../../matter/types';
+import type { BasisItem, BasisPlace, BasisPlacePart, BasisTable } from '@patbeam/craft';
+import type { MatterBasisAnswer, MatterBasisChoice, MatterBasisSource } from '../../matter/types';
 import type { HistoryVersion } from '../../history/historyTypes';
 import type { PaneFileAccess } from '../panes/PaneContainer';
+import type { BasisAi } from './useBasisAi';
 
 export interface BasisFile {
   path: string;
@@ -23,6 +24,9 @@ export interface BasisContextValue {
   /** It changes when the marked file changes on disk. */
   sourceRevision: string | number | undefined;
   choices: readonly MatterBasisChoice[];
+  /** The last answer of the AI service for each document. */
+  answers: readonly MatterBasisAnswer[];
+  ai: BasisAi;
   files: PaneFileAccess;
   /** The kept versions of a file. Without them, only a file with tracked changes can be checked. */
   history?: {
@@ -40,6 +44,8 @@ export interface BasisContextValue {
   startChoosing: (choosing: BasisChoosing) => void;
   cancelChoosing: () => void;
   chooseQuote: (quote: string, sheet?: number) => void;
+  /** Makes these places the basis of the addition, in this order. */
+  choosePlaces: (choosing: BasisChoosing, places: readonly BasisPlace[]) => void;
   removeChoice: (choosing: BasisChoosing) => void;
   /** Makes the Word file and opens it. False when it was not made: the person then sees why. */
   makeTable: (document: string, table: BasisTable) => Promise<boolean>;

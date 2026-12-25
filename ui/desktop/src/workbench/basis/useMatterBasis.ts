@@ -1,16 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MatterBasis, MatterElectronAPI, SaveBasisChoicePayload } from '../../matter/types';
+import type {
+  MatterBasis,
+  MatterElectronAPI,
+  SaveBasisAnswerPayload,
+  SaveBasisChoicePayload,
+} from '../../matter/types';
 
 const NO_CHOICES: MatterBasis['choices'] = [];
+const NO_ANSWERS: MatterBasis['answers'] = [];
 
 export interface MatterBasisState {
   /** `undefined` while it loads. */
   source: MatterBasis['source'] | undefined;
   choices: MatterBasis['choices'];
+  answers: MatterBasis['answers'];
   refresh: () => void;
   markSource: (path: string | null) => Promise<void>;
   saveChoice: (choice: SaveBasisChoicePayload) => Promise<void>;
   removeChoice: (document: string, key: string) => Promise<void>;
+  saveAnswer: (answer: SaveBasisAnswerPayload) => Promise<void>;
 }
 
 /** The marked application and the chosen passages of the open matter. */
@@ -46,9 +54,11 @@ export function useMatterBasis(
   return {
     source: current?.source ?? (current ? null : undefined),
     choices: current?.choices ?? NO_CHOICES,
+    answers: current?.answers ?? NO_ANSWERS,
     refresh,
     markSource: useCallback((path) => run((matter) => matter.markBasisSource(path)), [run]),
     saveChoice: useCallback((choice) => run((matter) => matter.saveBasisChoice(choice)), [run]),
+    saveAnswer: useCallback((answer) => run((matter) => matter.saveBasisAnswer(answer)), [run]),
     removeChoice: useCallback(
       (document, key) => run((matter) => matter.removeBasisChoice(document, key)),
       [run]

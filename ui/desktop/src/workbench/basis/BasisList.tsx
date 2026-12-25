@@ -4,6 +4,7 @@ import {
   type BasisCheckResult,
   type BasisItem,
   type BasisPlace,
+  type BasisSuggestion,
   type BasisTable,
   basisTable,
   coverPageNote,
@@ -14,6 +15,9 @@ import {
 } from '@patbeam/craft';
 import { cn } from '../../utils';
 import { BasisTableDialog } from './BasisTableDialog';
+import { actionClass, placeClass } from './styles';
+import { RowSuggestion, SuggestCard, TurnOnAiDialog } from './Suggestions';
+import { useBasisSuggestions } from './useBasisSuggestions';
 import type { BasisContextValue } from './basisContext';
 import type { BasisCheckState, OcrState } from './useBasisCheck';
 import type { VersionComparison } from './useVersionComparison';
@@ -22,12 +26,6 @@ import { VersionChoice } from './VersionChoice';
 const MAX_PLACES = 5;
 
 const versionDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeStyle: 'short' });
-
-const actionClass =
-  'inline-flex h-6 flex-none items-center rounded-full border border-border-secondary bg-background-primary px-2.5 text-xs font-medium text-text-primary transition-colors duration-150 hover:bg-background-tertiary disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring-primary';
-
-const placeClass =
-  'rounded-sm text-left text-text-secondary underline decoration-border-primary underline-offset-2 transition-colors duration-150 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring-primary';
 
 /** The words stay in the text colour: the status colours are too light for small text. */
 const RESULT_DOT: Record<BasisItem['result'], string> = {
@@ -133,6 +131,7 @@ function placesOf(item: BasisItem): { place: BasisPlace; label?: string }[] {
 
 interface RowProps {
   item: BasisItem;
+  suggestion?: BasisSuggestion;
   isCurrent: boolean;
   isIncomplete: boolean;
   isChoosing: boolean;
@@ -143,6 +142,7 @@ interface RowProps {
 
 function Row({
   item,
+  suggestion,
   isCurrent,
   isIncomplete,
   isChoosing,
@@ -213,6 +213,16 @@ function Row({
           </span>
         )}
       </div>
+      {suggestion && (
+        <RowSuggestion
+          suggestion={suggestion}
+          isCurrent={isCurrent}
+          onShow={show}
+          onUse={(places) =>
+            basis.choosePlaces({ document: documentPath, key: suggestion.key }, places)
+          }
+        />
+      )}
       {isCurrent && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           {isChoosing ? (
@@ -407,7 +417,12 @@ export function BasisList({
   className,
 }: BasisListProps) {
   const result = state.status === 'done' && state.result.ok ? state.result : null;
-  const { choosing } = basis;
+  const { choosing, ai } = basis;
+  const { suggestions, ask } = useBasisSuggestions(
+    basis,
+    documentPath,
+    state.status === 'done' ? state.checked : null
+  );
   // The choice of the version replaces these two messages.
   const waitsForVersion =
     comparison != null &&
@@ -497,11 +512,19 @@ export function BasisList({
                 {coverPageNote(result.coverSheet)}
               </p>
             )}
+            <SuggestCard
+              ai={ai}
+              documentPath={documentPath}
+              items={result.items}
+              suggestions={suggestions}
+              onAsk={ask}
+            />
             <ul className="flex flex-col gap-0.5 p-1.5">
               {result.items.map((item, index) => (
                 <Row
                   key={index}
                   item={item}
+                  suggestion={'key' in item ? suggestions?.of.get(item.key) : undefined}
                   isCurrent={index === currentIndex}
                   isIncomplete={unread.length > 0}
                   isChoosing={
@@ -537,13 +560,31 @@ export function BasisList({
       <div className="flex flex-none flex-col items-start gap-2 border-t border-border-secondary px-3 py-2">
         <p className="text-xs leading-[17px] text-text-secondary">
           Compares words only. It does not decide if an amendment is allowed.
+          {suggestions &&
+            ' AI can miss a passage. PatBeam checked that each quote is in the application. You decide if it is a basis.'}
         </p>
+        {ai.isOn && (
+          <p className="text-xs leading-[17px] text-text-secondary">
+            AI is on for this matter.{' '}
+            <button type="button" className={placeClass} onClick={ai.turnOff}>
+              Turn off
+            </button>
+          </p>
+        )}
         {result && result.items.length > 0 && (
           <button type="button" className={actionClass} onClick={() => setTable(tableOf(result))}>
             Make basis table
           </button>
         )}
       </div>
+      {ai.state?.status === 'needs-yes' && ai.state.question.document === documentPath && (
+        <TurnOnAiDialog
+          service={ai.state.service}
+          sourceName={basis.sourceName}
+          onYes={ai.allow}
+          onNo={ai.dismiss}
+        />
+      )}
       {table && (
         <BasisTableDialog
           table={table}

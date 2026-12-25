@@ -817,6 +817,10 @@ export function registerMatterIpcHandlers(): void {
       new BasisStore(requireOpenReview(event).folderPath).removeChoice(document, key)
   );
 
+  ipcMain.handle('basis:save-answer', (event, answer: unknown): Promise<MatterBasis> =>
+    new BasisStore(requireOpenReview(event).folderPath).saveAnswer(answer)
+  );
+
   ipcMain.handle(
     'basis:write-table',
     async (event, claimsPath: unknown, docx: unknown): Promise<string> => {
