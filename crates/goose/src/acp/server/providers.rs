@@ -463,12 +463,17 @@ fn custom_provider_config_to_dto(
     }
 }
 
+struct RefreshedModels {
+    models: Vec<String>,
+    skip_canonical_filtering: bool,
+}
+
 async fn fetch_refreshed_models(
     provider_factory: &AcpProviderFactory,
     provider_id: &str,
     identity: &InventoryIdentity,
     toolshim: bool,
-) -> Result<Vec<String>> {
+) -> Result<RefreshedModels> {
     let backend = match AssertUnwindSafe(provider_factory(provider_id.to_string()))
         .catch_unwind()
         .await
@@ -481,7 +486,10 @@ async fn fetch_refreshed_models(
         .catch_unwind()
         .await
     {
-        Ok(result) => result,
+        Ok(result) => Ok(RefreshedModels {
+            models: result?,
+            skip_canonical_filtering: backend.skip_canonical_filtering(),
+        }),
         Err(_) => Err(anyhow::anyhow!("provider inventory refresh task panicked")),
     }
 }
@@ -916,7 +924,7 @@ impl AcpConnection {
             let toolshim = refresh_job.toolshim;
             refresh_tasks.push(tokio::spawn(async move {
                 let mut refresh_guard = provider_inventory.refresh_guard(&identity);
-                let fetch_result: Result<Vec<String>> =
+                let fetch_result =
                     match tokio::time::timeout(
                         PROVIDER_REFRESH_TIMEOUT,
                         fetch_refreshed_models(&provider_factory, &provider_id, &identity, toolshim),
@@ -930,8 +938,12 @@ impl AcpConnection {
                     };
 
                 match fetch_result {
-                    Ok(models) => match provider_inventory
-                        .store_refreshed_models_for_identity(&identity, &models)
+                    Ok(refreshed) => match provider_inventory
+                        .store_refreshed_models_for_identity(
+                            &identity,
+                            &refreshed.models,
+                            refreshed.skip_canonical_filtering,
+                        )
                         .await
                     {
                         Ok(()) => refresh_guard.complete(),
