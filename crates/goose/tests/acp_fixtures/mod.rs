@@ -12,12 +12,12 @@ use chrono::{DateTime, Utc};
 use fs_err as fs;
 use goose::acp::server::{serve, AcpConnection, AcpConnectionOptions, AcpProviderFactory};
 pub use goose::acp::PermissionDecision;
+use goose::agents::provider_manager::Backend;
 use goose::agents::GoosePlatform;
 use goose::builtin_extension::register_builtin_extensions;
 use goose::config::paths::Paths;
 use goose::config::{GooseMode, PermissionManager};
 use goose::providers::api_client::{ApiClient, AuthMethod as ApiAuthMethod};
-use goose::providers::base::Provider;
 use goose::providers::openai::OpenAiProvider;
 use goose::scheduler::{ScheduledJob, SchedulerError, ValidatedScheduleRecipe};
 use goose::scheduler_trait::SchedulerTrait;
@@ -416,7 +416,7 @@ pub async fn serve_agent_in_process(
 /// clients to see the same server starts one of these instead of one server per
 /// client.
 pub struct TestAcpServer {
-    services: Arc<goose::agents::StateMachineServices>,
+    pub services: Arc<goose::agents::StateMachineServices>,
     provider_factory: AcpProviderFactory,
     builtins: Vec<String>,
     config_dir: PathBuf,
@@ -492,8 +492,7 @@ pub async fn start_test_acp_server(
                     None,
                 )
                 .unwrap();
-                let provider: Arc<dyn Provider> = Arc::new(OpenAiProvider::new(api_client));
-                Ok(provider)
+                Ok(Backend::Provider(Arc::new(OpenAiProvider::new(api_client))))
             })
         })
     });
@@ -769,5 +768,5 @@ pub async fn send_custom(
     cx.send_request(msg).block_task().await
 }
 
-pub mod provider;
+pub mod agent;
 pub mod server;

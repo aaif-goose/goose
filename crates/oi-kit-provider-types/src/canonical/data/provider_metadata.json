@@ -9,7 +9,7 @@
     "env": [
       "302AI_API_KEY"
     ],
-    "model_count": 127
+    "model_count": 134
   },
   {
     "id": "abacus",
@@ -21,7 +21,7 @@
     "env": [
       "ABACUS_API_KEY"
     ],
-    "model_count": 50
+    "model_count": 86
   },
   {
     "id": "abliteratedllm",
@@ -45,7 +45,7 @@
     "env": [
       "ABLIT_KEY"
     ],
-    "model_count": 4
+    "model_count": 5
   },
   {
     "id": "above",
@@ -153,7 +153,7 @@
     "env": [
       "AIMLAPI_API_KEY"
     ],
-    "model_count": 145
+    "model_count": 137
   },
   {
     "id": "ainetcafe",
@@ -201,7 +201,7 @@
     "env": [
       "AIXY_API_KEY"
     ],
-    "model_count": 19
+    "model_count": 23
   },
   {
     "id": "aki-io",
@@ -225,7 +225,7 @@
     "env": [
       "DASHSCOPE_API_KEY"
     ],
-    "model_count": 49
+    "model_count": 51
   },
   {
     "id": "alibaba-cn",
@@ -237,7 +237,7 @@
     "env": [
       "DASHSCOPE_API_KEY"
     ],
-    "model_count": 73
+    "model_count": 76
   },
   {
     "id": "alibaba-coding-plan",
@@ -273,7 +273,7 @@
     "env": [
       "ALIBABA_TOKEN_PLAN_API_KEY"
     ],
-    "model_count": 29
+    "model_count": 30
   },
   {
     "id": "alibaba-token-plan-cn",
@@ -285,7 +285,7 @@
     "env": [
       "ALIBABA_TOKEN_PLAN_API_KEY"
     ],
-    "model_count": 29
+    "model_count": 30
   },
   {
     "id": "ambient",
@@ -309,7 +309,7 @@
     "env": [
       "AMD_API_KEY"
     ],
-    "model_count": 12
+    "model_count": 13
   },
   {
     "id": "amd-tokenlab",
@@ -321,7 +321,7 @@
     "env": [
       "AMD_TOKENLAB_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 8
   },
   {
     "id": "anonrouter",
@@ -369,7 +369,7 @@
     "env": [
       "ARCEE_API_KEY"
     ],
-    "model_count": 11
+    "model_count": 10
   },
   {
     "id": "atomic-chat",
@@ -440,7 +440,7 @@
     "env": [
       "BASETEN_API_KEY"
     ],
-    "model_count": 19
+    "model_count": 21
   },
   {
     "id": "bee",
@@ -572,7 +572,7 @@
     "env": [
       "CHEAPLLM_API_KEY"
     ],
-    "model_count": 1
+    "model_count": 2
   },
   {
     "id": "chutes",
@@ -584,7 +584,7 @@
     "env": [
       "CHUTES_API_KEY"
     ],
-    "model_count": 23
+    "model_count": 25
   },
   {
     "id": "claudinio",
@@ -632,7 +632,7 @@
     "env": [
       "CLOUDFERRO_SHERLOCK_API_KEY"
     ],
-    "model_count": 5
+    "model_count": 4
   },
   {
     "id": "cloudflare-workers-ai",
@@ -657,7 +657,7 @@
     "env": [
       "CMD_API_KEY"
     ],
-    "model_count": 93
+    "model_count": 91
   },
   {
     "id": "concentrate",
@@ -669,7 +669,7 @@
     "env": [
       "CONCENTRATE_API_KEY"
     ],
-    "model_count": 165
+    "model_count": 167
   },
   {
     "id": "confidential-ai",
@@ -705,7 +705,7 @@
     "env": [
       "CORTECS_API_KEY"
     ],
-    "model_count": 114
+    "model_count": 117
   },
   {
     "id": "crossmodel",
@@ -729,7 +729,7 @@
     "env": [
       "CRUSOE_API_KEY"
     ],
-    "model_count": 17
+    "model_count": 18
   },
   {
     "id": "daoxe",
@@ -753,7 +753,7 @@
       "DATABRICKS_HOST",
       "DATABRICKS_TOKEN"
     ],
-    "model_count": 62
+    "model_count": 67
   },
   {
     "id": "deepseek",
@@ -861,7 +861,7 @@
     "env": [
       "EDENAI_API_KEY"
     ],
-    "model_count": 266
+    "model_count": 271
   },
   {
     "id": "empiriolabs",
@@ -873,7 +873,7 @@
     "env": [
       "EMPIRIOLABS_API_KEY"
     ],
-    "model_count": 69
+    "model_count": 83
   },
   {
     "id": "engy",
@@ -885,7 +885,7 @@
     "env": [
       "ENGY_API_KEY"
     ],
-    "model_count": 12
+    "model_count": 13
   },
   {
     "id": "entrim",
@@ -897,7 +897,7 @@
     "env": [
       "ENTRIM_API_KEY"
     ],
-    "model_count": 4
+    "model_count": 8
   },
   {
     "id": "evroc",
@@ -921,7 +921,7 @@
     "env": [
       "EZKIELYNA_API_KEY"
     ],
-    "model_count": 5
+    "model_count": 12
   },
   {
     "id": "fastrouter",
@@ -933,7 +933,7 @@
     "env": [
       "FASTROUTER_API_KEY"
     ],
-    "model_count": 60
+    "model_count": 72
   },
   {
     "id": "fiftyx",
@@ -957,7 +957,7 @@
     "env": [
       "FIREWORKS_API_KEY"
     ],
-    "model_count": 62
+    "model_count": 73
   },
   {
     "id": "fortytwo",
@@ -1041,7 +1041,7 @@
     "env": [
       "COPILOT_GITHUB_TOKEN"
     ],
-    "model_count": 34
+    "model_count": 30
   },
   {
     "id": "gmicloud",
@@ -1089,7 +1089,7 @@
     "env": [
       "GREENPT_API_KEY"
     ],
-    "model_count": 43
+    "model_count": 44
   },
   {
     "id": "helicone",
@@ -1113,7 +1113,7 @@
     "env": [
       "HETZNER_API_KEY"
     ],
-    "model_count": 3
+    "model_count": 4
   },
   {
     "id": "hopper",
@@ -1185,7 +1185,7 @@
     "env": [
       "HF_TOKEN"
     ],
-    "model_count": 107
+    "model_count": 112
   },
   {
     "id": "humain",
@@ -1209,7 +1209,7 @@
     "env": [
       "HYPER_API_KEY"
     ],
-    "model_count": 24
+    "model_count": 25
   },
   {
     "id": "impossibl",
@@ -1245,7 +1245,7 @@
     "env": [
       "INCEPTRON_API_KEY"
     ],
-    "model_count": 5
+    "model_count": 6
   },
   {
     "id": "inco",
@@ -1269,7 +1269,7 @@
     "env": [
       "INFER_API_KEY"
     ],
-    "model_count": 10
+    "model_count": 27
   },
   {
     "id": "inferall",
@@ -1305,7 +1305,7 @@
     "env": [
       "INFERENCE_COOP_API_KEY"
     ],
-    "model_count": 8
+    "model_count": 12
   },
   {
     "id": "inferenceapis",
@@ -1462,7 +1462,7 @@
     "env": [
       "KELN_API_KEY"
     ],
-    "model_count": 15
+    "model_count": 12
   },
   {
     "id": "kenari",
@@ -1474,7 +1474,7 @@
     "env": [
       "KENARI_API_KEY"
     ],
-    "model_count": 78
+    "model_count": 82
   },
   {
     "id": "kilo",
@@ -1486,7 +1486,7 @@
     "env": [
       "KILO_API_KEY"
     ],
-    "model_count": 464
+    "model_count": 472
   },
   {
     "id": "kimchi",
@@ -1498,7 +1498,7 @@
     "env": [
       "KIMCHI_API_KEY"
     ],
-    "model_count": 12
+    "model_count": 13
   },
   {
     "id": "kimi-code-plan-cn",
@@ -1534,7 +1534,7 @@
     "env": [
       "KITANI_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 4
   },
   {
     "id": "klavo",
@@ -1618,7 +1618,7 @@
     "env": [
       "LIQUID_API_KEY"
     ],
-    "model_count": 8
+    "model_count": 12
   },
   {
     "id": "lithosai",
@@ -1642,7 +1642,7 @@
     "env": [
       "LLMGATEWAY_API_KEY"
     ],
-    "model_count": 227
+    "model_count": 233
   },
   {
     "id": "llmgateway-providers",
@@ -1654,7 +1654,7 @@
     "env": [
       "LLMGATEWAY_API_KEY"
     ],
-    "model_count": 535
+    "model_count": 559
   },
   {
     "id": "llmtr",
@@ -1701,7 +1701,7 @@
     "env": [
       "LONGCAT_API_KEY"
     ],
-    "model_count": 2
+    "model_count": 3
   },
   {
     "id": "lowrouter",
@@ -1737,7 +1737,7 @@
     "env": [
       "LYCEUM_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 11
   },
   {
     "id": "lynkr",
@@ -1784,7 +1784,7 @@
     "env": [
       "MELIOUS_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 10
   },
   {
     "id": "meragpt",
@@ -1808,7 +1808,7 @@
     "env": [
       "META_MODEL_API_KEY"
     ],
-    "model_count": 8
+    "model_count": 6
   },
   {
     "id": "minimax",
@@ -1840,11 +1840,11 @@
     "npm": "@ai-sdk/anthropic",
     "api": "https://api.minimax.cn/anthropic/v1",
     "domain": "minimax.cn",
-    "doc": "https://platform.minimaxi.com/docs/token-plan/intro",
+    "doc": "https://platform.minimaxi.com/docs/m-plan/intro",
     "env": [
       "MINIMAX_API_KEY"
     ],
-    "model_count": 10
+    "model_count": 11
   },
   {
     "id": "minimax-coding-plan",
@@ -1852,11 +1852,11 @@
     "npm": "@ai-sdk/anthropic",
     "api": "https://api.minimax.io/anthropic/v1",
     "domain": "minimax.io",
-    "doc": "https://platform.minimax.io/docs/token-plan/intro",
+    "doc": "https://platform.minimax.io/docs/m-plan/intro",
     "env": [
       "MINIMAX_API_KEY"
     ],
-    "model_count": 10
+    "model_count": 11
   },
   {
     "id": "mixlayer",
@@ -1928,7 +1928,7 @@
     "env": [
       "MODELSCOPE_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 11
   },
   {
     "id": "modular",
@@ -1952,7 +1952,7 @@
     "env": [
       "MONEO_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 13
   },
   {
     "id": "moonshotai",
@@ -1988,7 +1988,7 @@
     "env": [
       "MORPH_API_KEY"
     ],
-    "model_count": 14
+    "model_count": 15
   },
   {
     "id": "munito",
@@ -2000,7 +2000,7 @@
     "env": [
       "MUNITO_API_KEY"
     ],
-    "model_count": 5
+    "model_count": 11
   },
   {
     "id": "munito-eu",
@@ -2012,7 +2012,7 @@
     "env": [
       "MUNITO_API_KEY"
     ],
-    "model_count": 4
+    "model_count": 11
   },
   {
     "id": "nan",
@@ -2036,7 +2036,7 @@
     "env": [
       "NANO_GPT_API_KEY"
     ],
-    "model_count": 610
+    "model_count": 592
   },
   {
     "id": "nearai",
@@ -2048,7 +2048,7 @@
     "env": [
       "NEARAI_API_KEY"
     ],
-    "model_count": 58
+    "model_count": 60
   },
   {
     "id": "nebius",
@@ -2144,7 +2144,7 @@
     "env": [
       "NOVITA_API_KEY"
     ],
-    "model_count": 75
+    "model_count": 77
   },
   {
     "id": "nvidia",
@@ -2156,7 +2156,7 @@
     "env": [
       "NVIDIA_API_KEY"
     ],
-    "model_count": 32
+    "model_count": 23
   },
   {
     "id": "oathbreaker",
@@ -2168,7 +2168,7 @@
     "env": [
       "OATHBREAKER_API_KEY"
     ],
-    "model_count": 6
+    "model_count": 7
   },
   {
     "id": "obscurify",
@@ -2204,7 +2204,7 @@
     "env": [
       "OFOX_API_KEY"
     ],
-    "model_count": 104
+    "model_count": 106
   },
   {
     "id": "ollama-cloud",
@@ -2216,7 +2216,7 @@
     "env": [
       "OLLAMA_API_KEY"
     ],
-    "model_count": 30
+    "model_count": 31
   },
   {
     "id": "opencode",
@@ -2228,7 +2228,7 @@
     "env": [
       "OPENCODE_API_KEY"
     ],
-    "model_count": 154
+    "model_count": 164
   },
   {
     "id": "opencode-go",
@@ -2240,7 +2240,7 @@
     "env": [
       "OPENCODE_API_KEY"
     ],
-    "model_count": 49
+    "model_count": 53
   },
   {
     "id": "openreason",
@@ -2360,7 +2360,7 @@
     "env": [
       "PHALA_AI_API_KEY"
     ],
-    "model_count": 19
+    "model_count": 33
   },
   {
     "id": "phase",
@@ -2444,7 +2444,7 @@
     "env": [
       "PRIME_API_KEY"
     ],
-    "model_count": 76
+    "model_count": 77
   },
   {
     "id": "privatemode-ai",
@@ -2455,7 +2455,7 @@
     "env": [
       "PRIVATEMODE_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 10
   },
   {
     "id": "proxystacks",
@@ -2467,7 +2467,7 @@
     "env": [
       "RELAY_API_KEY"
     ],
-    "model_count": 4
+    "model_count": 21
   },
   {
     "id": "qihang-ai",
@@ -2539,7 +2539,7 @@
     "env": [
       "REGOLO_API_KEY"
     ],
-    "model_count": 15
+    "model_count": 17
   },
   {
     "id": "requesty",
@@ -2551,7 +2551,7 @@
     "env": [
       "REQUESTY_API_KEY"
     ],
-    "model_count": 213
+    "model_count": 209
   },
   {
     "id": "respan",
@@ -2635,7 +2635,7 @@
     "env": [
       "SAKANA_API_KEY"
     ],
-    "model_count": 4
+    "model_count": 6
   },
   {
     "id": "sambanova",
@@ -2671,7 +2671,7 @@
     "env": [
       "SARVAM_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 9
   },
   {
     "id": "saygm",
@@ -2683,7 +2683,7 @@
     "env": [
       "SAYGM_API_KEY"
     ],
-    "model_count": 64
+    "model_count": 69
   },
   {
     "id": "scaleway",
@@ -2731,7 +2731,7 @@
     "env": [
       "SENSENOVA_API_KEY"
     ],
-    "model_count": 6
+    "model_count": 7
   },
   {
     "id": "siliconflow",
@@ -2840,7 +2840,7 @@
     "env": [
       "STEPFUN_API_KEY"
     ],
-    "model_count": 10
+    "model_count": 11
   },
   {
     "id": "stepfun-ai",
@@ -2852,7 +2852,7 @@
     "env": [
       "STEPFUN_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 10
   },
   {
     "id": "stepfun-ai-step-plan",
@@ -2864,7 +2864,7 @@
     "env": [
       "STEPFUN_API_KEY"
     ],
-    "model_count": 5
+    "model_count": 4
   },
   {
     "id": "stepfun-step-plan",
@@ -2876,7 +2876,7 @@
     "env": [
       "STEPFUN_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 6
   },
   {
     "id": "stepping-stone",
@@ -3008,7 +3008,7 @@
     "env": [
       "TENCENT_TOKEN_PLAN_API_KEY"
     ],
-    "model_count": 22
+    "model_count": 26
   },
   {
     "id": "tencent-token-plan-intl",
@@ -3020,7 +3020,7 @@
     "env": [
       "TENCENT_TOKEN_PLAN_API_KEY"
     ],
-    "model_count": 13
+    "model_count": 18
   },
   {
     "id": "tencent-tokenhub",
@@ -3032,7 +3032,7 @@
     "env": [
       "TENCENT_TOKENHUB_API_KEY"
     ],
-    "model_count": 33
+    "model_count": 34
   },
   {
     "id": "tensorx",
@@ -3044,7 +3044,7 @@
     "env": [
       "TENSORX_API_KEY"
     ],
-    "model_count": 26
+    "model_count": 28
   },
   {
     "id": "tenstorrent",
@@ -3080,7 +3080,7 @@
     "env": [
       "THEROUTER_API_KEY"
     ],
-    "model_count": 1
+    "model_count": 2
   },
   {
     "id": "thinkingmachines",
@@ -3092,7 +3092,7 @@
     "env": [
       "TINKER_API_KEY"
     ],
-    "model_count": 44
+    "model_count": 43
   },
   {
     "id": "tinfoil",
@@ -3104,7 +3104,7 @@
     "env": [
       "TINFOIL_API_KEY"
     ],
-    "model_count": 9
+    "model_count": 10
   },
   {
     "id": "toapis",
@@ -3140,7 +3140,7 @@
     "env": [
       "TOKENHARBOR_API_KEY"
     ],
-    "model_count": 91
+    "model_count": 93
   },
   {
     "id": "tokenify",
@@ -3200,7 +3200,7 @@
     "env": [
       "TRUSTEDROUTER_API_KEY"
     ],
-    "model_count": 7
+    "model_count": 246
   },
   {
     "id": "trustedtokens",
@@ -3212,7 +3212,7 @@
     "env": [
       "TRUSTEDTOKENS_API_KEY"
     ],
-    "model_count": 10
+    "model_count": 14
   },
   {
     "id": "umans-ai",
@@ -3284,7 +3284,7 @@
     "env": [
       "UNRESTRICTED_API_KEY"
     ],
-    "model_count": 3
+    "model_count": 6
   },
   {
     "id": "uplinkswitch",
@@ -3332,7 +3332,7 @@
     "env": [
       "VERDA_INFERENCE_API_KEY"
     ],
-    "model_count": 3
+    "model_count": 4
   },
   {
     "id": "vispark",
@@ -3368,7 +3368,7 @@
     "env": [
       "ARK_API_KEY"
     ],
-    "model_count": 19
+    "model_count": 24
   },
   {
     "id": "volcengine-coding-plan",
@@ -3404,7 +3404,7 @@
     "env": [
       "WAFER_API_KEY"
     ],
-    "model_count": 11
+    "model_count": 12
   },
   {
     "id": "wallaby",
@@ -3440,7 +3440,7 @@
     "env": [
       "WANDB_API_KEY"
     ],
-    "model_count": 24
+    "model_count": 26
   },
   {
     "id": "watt",

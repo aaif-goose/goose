@@ -88,6 +88,21 @@ pub fn ends_turn(messages: &[Message]) -> bool {
     })
 }
 
+// An operation that runs a whole turn outside the machine leaves these notes on
+// the input it sent, because a turn that produced nothing, or ended on a tool
+// call, does not look finished to `ends_turn`.
+pub const TURN: &str = "turn";
+pub const SUBMITTED: &str = "submitted";
+pub const COMPLETED: &str = "completed";
+
+pub fn turn_completed(messages: &[Message]) -> bool {
+    messages
+        .iter()
+        .rev()
+        .find(|message| message.metadata.operation_note(TURN, SUBMITTED).is_some())
+        .is_some_and(|message| message.metadata.operation_note(TURN, COMPLETED).is_some())
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait Operation<S, E: MaybeSend + 'static = ConversationEffect>: MaybeSend + MaybeSync {

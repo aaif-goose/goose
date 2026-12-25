@@ -6,7 +6,7 @@ pub use resolver::{
     InventoryRegistration, InventoryResolvers,
 };
 
-use super::base::{ConfigKey, ModelInfo, Provider, ProviderType};
+use super::base::{ConfigKey, ModelInfo, ProviderType};
 use super::canonical::{
     map_to_canonical_model, maybe_get_canonical_model_with_variant_fallback, CanonicalModelRegistry,
 };
@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{Row, Sqlite, Transaction};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tokio::sync::watch;
@@ -626,13 +627,14 @@ impl ProviderInventoryService {
         }
     }
 
-    pub(crate) async fn refresh_with_provider(
+    pub(crate) async fn refresh_with<F>(
         &self,
         provider_name: &str,
-        provider: &Arc<dyn Provider>,
-        inventory: &mut ProviderInventoryEntry,
         context: &str,
-    ) {
+        fetch: impl FnOnce(bool) -> F,
+    ) where
+        F: Future<Output = Result<Vec<String>>>,
+    {
         let provider_id = provider_name.to_string();
         match self
             .plan_refresh_jobs(std::slice::from_ref(&provider_id))
@@ -655,18 +657,12 @@ impl ProviderInventoryService {
                         match ensure_refresh_identity_current(&provider_id, &refresh_job.identity)
                             .await
                         {
-                            Ok(()) => {
-                                match AssertUnwindSafe(provider.fetch_recommended_models(toolshim))
-                                    .catch_unwind()
-                                    .await
-                                {
-                                    Ok(Ok(models)) => Ok(models),
-                                    Ok(Err(error)) => Err(anyhow::anyhow!(error.to_string())),
-                                    Err(_) => Err(anyhow::anyhow!(
-                                        "provider inventory refresh task panicked"
-                                    )),
-                                }
-                            }
+                            Ok(()) => AssertUnwindSafe(fetch(toolshim))
+                                .catch_unwind()
+                                .await
+                                .unwrap_or_else(|_| {
+                                    Err(anyhow::anyhow!("provider inventory refresh task panicked"))
+                                }),
                             Err(error) => Err(error),
                         };
                     match fetch_result {
@@ -720,10 +716,6 @@ impl ProviderInventoryService {
                 error = %error,
                 "failed to plan provider inventory refresh"
             ),
-        }
-
-        if let Some(refreshed_inventory) = self.find_entry_for_provider(provider_name).await {
-            *inventory = refreshed_inventory;
         }
     }
 

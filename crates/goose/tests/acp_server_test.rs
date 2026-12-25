@@ -3,18 +3,21 @@
 #[path = "acp_common_tests/mod.rs"]
 mod common_tests;
 use agent_client_protocol::schema::v1::{
-    ContentBlock, HttpHeader, ListSessionsRequest, ListSessionsResponse, McpServer, McpServerHttp,
-    NewSessionRequest, PromptRequest, SessionConfigKind, SessionConfigOptionCategory,
-    SessionConfigOptionValue, SessionInfo, SessionUpdate, SetSessionConfigOptionRequest,
-    StopReason, TextContent, ToolCallStatus,
+    ContentBlock, ContentChunk, HttpHeader, InitializeRequest, ListSessionsRequest,
+    ListSessionsResponse, LoadSessionRequest, McpServer, McpServerHttp, NewSessionRequest,
+    PromptRequest, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
+    SessionConfigOptionValue, SessionConfigSelectOption, SessionConfigSelectOptions, SessionId,
+    SessionInfo, SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, StopReason,
+    TextContent, ToolCallStatus, UsageUpdate,
 };
-use agent_client_protocol::ErrorCode;
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::{Agent, ByteStreams, Client, ConnectionTo, ErrorCode};
 use common_tests::fixtures::server::{
     assert_session_response_precedes_available_commands, AcpServerConnection,
 };
 use common_tests::fixtures::{
-    assert_notifications, run_test, spawn_acp_server_in_process, Connection, Notification,
-    OpenAiFixture, PermissionDecision, Session, SessionData, TestConnectionConfig,
+    assert_notifications, run_test, spawn_acp_server_in_process, start_test_acp_server, Connection,
+    Notification, OpenAiFixture, PermissionDecision, Session, SessionData, TestConnectionConfig,
 };
 #[cfg(feature = "code-mode")]
 use common_tests::run_prompt_codemode;
@@ -29,6 +32,8 @@ use common_tests::{
     run_prompt_model_mismatch, run_prompt_skill, run_session_name_update_notification, run_shell,
     run_write_file, GENERATED_SESSION_TITLE, OPENAI_SESSION_NAME_RESPONSE, TURN_CONTEXT_OPEN,
 };
+use goose::acp::{AgentConfig, AgentSession, ACP_CURRENT_MODEL};
+use goose::agents::provider_manager::Backend;
 use goose::config::GooseMode;
 use goose::conversation::message::{Message, MessageMetadata};
 use goose::custom_requests::{
@@ -37,8 +42,14 @@ use goose::custom_requests::{
 use goose::recipe::{Recipe, Settings};
 use goose::recipe_deeplink;
 use goose::session::{SessionManager, SessionType};
-use goose_test_support::{McpFixture, FAKE_CODE};
-use std::path::Path;
+use goose_test_support::{McpFixture, FAKE_CODE, TEST_MODEL};
+use oi_kit_acp::client::testing::{MockAgent, Step};
+use oi_kit_acp::client::AcpAgent;
+use oi_kit_providers::model::ModelConfig;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 tests_config_option_set_error!(AcpServerConnection);
 tests_mode_set_error!(AcpServerConnection);
@@ -1070,6 +1081,186 @@ fn test_load_session_resumes_pending_approval_except_for_subagents() {
                 "{session_type:?}"
             );
         }
+    });
+}
+
+fn select_option(id: &str, values: &[&str]) -> SessionConfigOption {
+    SessionConfigOption::select(
+        id.to_string(),
+        id.to_string(),
+        values[0].to_string(),
+        values
+            .iter()
+            .map(|value| SessionConfigSelectOption::new(value.to_string(), *value))
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn thinking_effort_choices(config_options: &[SessionConfigOption]) -> Vec<String> {
+    let option = config_options
+        .iter()
+        .find(|option| option.id.0.as_ref() == "thinking_effort")
+        .expect("thinking_effort option");
+    let SessionConfigKind::Select(select) = &option.kind else {
+        panic!("thinking_effort should be a select option");
+    };
+    let SessionConfigSelectOptions::Ungrouped(choices) = &select.options else {
+        panic!("thinking_effort choices should not be grouped");
+    };
+    choices
+        .iter()
+        .map(|choice| choice.value.0.to_string())
+        .collect()
+}
+
+/// The agent is pinned on the session because the server can only start registered agents,
+/// which are real programs. It has the name of one because config options list that
+/// agent's models.
+#[test]
+fn test_session_on_an_acp_agent_is_served_by_the_agent() {
+    run_test(async {
+        let data_root = tempfile::tempdir().unwrap();
+        let session_id = seed_session_awaiting_approval(data_root.path(), SessionType::Acp).await;
+        let openai = OpenAiFixture::new(
+            vec![],
+            <AcpServerConnection as Connection>::expected_session_id(),
+        )
+        .await;
+        let server = start_test_acp_server(
+            openai.uri(),
+            &[],
+            data_root.path(),
+            GooseMode::default(),
+            None,
+            TEST_MODEL,
+            true,
+        )
+        .await;
+
+        let (mock, outgoing, incoming) = MockAgent {
+            config_options: vec![
+                select_option("model", &["sonnet", "opus"])
+                    .category(SessionConfigOptionCategory::Model),
+                select_option("effort", &["default", "high"]),
+            ],
+            opening_updates: vec![SessionUpdate::UsageUpdate(UsageUpdate::new(1_000, 123_456))],
+            prompts: vec![vec![Step::Update(SessionUpdate::AgentMessageChunk(
+                ContentChunk::new("hello from the agent".into()),
+            ))]],
+            ..Default::default()
+        }
+        .start();
+        let agent = AgentSession::open(
+            "claude-acp".to_string(),
+            GooseMode::default(),
+            AgentConfig {
+                command: PathBuf::new(),
+                args: vec![],
+                env_remove: vec![],
+                work_dir: data_root.path().to_path_buf(),
+                mcp_servers: vec![],
+                session_config_options: vec![],
+                model_config_option_id: Some("model".to_string()),
+                mode_mapping: HashMap::new(),
+            },
+            AcpAgent::connect_with_streams(outgoing, incoming)
+                .await
+                .unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        server
+            .services
+            .providers
+            .set_backend(&session_id, Backend::Agent(Arc::new(agent)))
+            .await;
+        server
+            .services
+            .switch_provider(
+                &session_id,
+                "claude-acp",
+                ModelConfig::new(ACP_CURRENT_MODEL),
+            )
+            .await
+            .unwrap();
+
+        let (transport, _server_task) = server.serve_client().await;
+        let (outgoing, incoming) = transport.into_parts();
+        let (updates_tx, mut updates) = tokio::sync::mpsc::unbounded_channel();
+        Client
+            .builder()
+            .on_receive_notification(
+                async move |notification: SessionNotification, _cx| {
+                    let _ = updates_tx.send(notification.update);
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_notification!(),
+            )
+            .connect_with(
+                ByteStreams::new(outgoing, incoming),
+                async move |cx: ConnectionTo<Agent>| {
+                    cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                        .block_task()
+                        .await?;
+                    let session = SessionId::new(session_id);
+
+                    let loaded = cx
+                        .send_request(LoadSessionRequest::new(session.clone(), data_root.path()))
+                        .block_task()
+                        .await?;
+                    assert_eq!(
+                        thinking_effort_choices(&loaded.config_options.unwrap()),
+                        ["default", "high"]
+                    );
+                    let mut sent_with_the_load = Vec::new();
+                    let context_size = loop {
+                        match tokio::time::timeout(Duration::from_secs(5), updates.recv())
+                            .await
+                            .expect("timed out waiting for the usage update")
+                            .unwrap()
+                        {
+                            SessionUpdate::UsageUpdate(usage) => break usage.size,
+                            update => sent_with_the_load.push(update),
+                        }
+                    };
+                    assert_eq!(context_size, 123_456);
+                    assert!(
+                        !starts_a_run(&sent_with_the_load),
+                        "an approval card saved on an agent session has no turn to resume"
+                    );
+
+                    let response = cx
+                        .send_request(PromptRequest::new(
+                            session.clone(),
+                            vec![ContentBlock::Text(TextContent::new("hello"))],
+                        ))
+                        .block_task()
+                        .await?;
+                    assert_eq!(response.stop_reason, StopReason::EndTurn);
+                    assert_eq!(mock.received("session/prompt").len(), 1);
+
+                    let response = cx
+                        .send_request(SetSessionConfigOptionRequest::new(session, "model", "opus"))
+                        .block_task()
+                        .await?;
+                    assert_eq!(
+                        mock.received("session/set_config_option"),
+                        [serde_json::json!({
+                            "sessionId": "mock-session",
+                            "configId": "model",
+                            "value": "opus",
+                        })]
+                    );
+                    assert_eq!(
+                        thinking_effort_choices(&response.config_options),
+                        ["default", "high"]
+                    );
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
     });
 }
 
