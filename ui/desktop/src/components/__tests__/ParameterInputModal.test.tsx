@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, type RenderOptions, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, type RenderOptions, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ParameterInputModal from '../ParameterInputModal';
 import { IntlTestWrapper } from '../../i18n/test-utils';
@@ -609,6 +610,138 @@ describe('ParameterInputModal', () => {
         enabled: 'false',
         iterations: '1.5e2',
       });
+    });
+  });
+
+  describe('Initial Focus', () => {
+    const [textParam, selectParam, booleanParam] = mockParameters;
+    const fileParam: Parameter = {
+      key: 'document',
+      description: 'Document',
+      input_type: 'file',
+      requirement: 'required',
+    };
+    const singleFieldProps = {
+      ...defaultProps,
+      parameters: [textParam],
+      initialValues: { param1: 'from a link' },
+    };
+
+    it.each([
+      { name: 'fills an empty text field', parameter: textParam, prefill: '', typed: 'hello' },
+      { name: 'replaces a prefilled text', parameter: textParam, prefill: 'old', typed: 'hello' },
+      {
+        name: 'replaces a prefilled number',
+        parameter: { ...textParam, input_type: 'number' } as Parameter,
+        prefill: '5',
+        typed: '42',
+      },
+    ])('typing $name when the chat box had the focus', async ({ parameter, prefill, typed }) => {
+      const user = userEvent.setup();
+      renderWithIntl(
+        <>
+          <textarea autoFocus />
+          <ParameterInputModal
+            {...defaultProps}
+            parameters={[parameter]}
+            initialValues={{ param1: prefill }}
+          />
+        </>
+      );
+
+      await user.keyboard(typed);
+
+      expect(screen.getByLabelText(/test parameter 1/i)).toHaveDisplayValue(typed);
+    });
+
+    it.each([
+      { name: 'a leading select', parameters: [selectParam, textParam], focused: selectParam },
+      { name: 'a leading boolean', parameters: [booleanParam, textParam], focused: booleanParam },
+      { name: 'the first non-file field', parameters: [fileParam, textParam], focused: textParam },
+      { name: 'a file field if there is no other', parameters: [fileParam], focused: fileParam },
+    ])('focuses $name', ({ parameters, focused }) => {
+      renderWithIntl(<ParameterInputModal {...defaultProps} parameters={parameters} />);
+
+      expect(screen.getByLabelText(new RegExp(`^${focused.description}`))).toHaveFocus();
+    });
+
+    it('ignores an Enter that has been held down since before the form opened', async () => {
+      const user = userEvent.setup();
+      const ConsentThenForm = () => {
+        const [trusted, setTrusted] = useState(false);
+        return trusted ? (
+          <ParameterInputModal {...singleFieldProps} />
+        ) : (
+          <button autoFocus onClick={() => setTrusted(true)}>
+            Trust and Execute
+          </button>
+        );
+      };
+      renderWithIntl(<ConsentThenForm />);
+
+      await user.keyboard('{Enter>3/}');
+
+      expect(screen.getByLabelText(/test parameter 1/i)).toHaveFocus();
+      expect(defaultProps.onSubmit).not.toHaveBeenCalled();
+    });
+
+    it('ignores Enter until the user types or clicks in the form', async () => {
+      const user = userEvent.setup();
+      const { unmount } = renderWithIntl(<ParameterInputModal {...singleFieldProps} />);
+      await user.keyboard('{Enter}{Shift>}{Enter}{/Shift}');
+      expect(defaultProps.onSubmit).not.toHaveBeenCalled();
+      await user.keyboard('hello{Enter}');
+      expect(defaultProps.onSubmit).toHaveBeenLastCalledWith({ param1: 'hello' });
+      unmount();
+
+      renderWithIntl(<ParameterInputModal {...singleFieldProps} />);
+      await user.click(screen.getByLabelText(/test parameter 1/i));
+      await user.keyboard('{Enter}');
+      expect(defaultProps.onSubmit).toHaveBeenLastCalledWith({ param1: 'from a link' });
+    });
+
+    it('accepts Enter after the prefilled value is typed again', async () => {
+      const user = userEvent.setup();
+      renderWithIntl(<ParameterInputModal {...singleFieldProps} initialValues={{ param1: '5' }} />);
+
+      await user.keyboard('5{Enter}');
+
+      expect(defaultProps.onSubmit).toHaveBeenCalledWith({ param1: '5' });
+    });
+
+    it('leaves Enter to a leading dropdown', () => {
+      renderWithIntl(<ParameterInputModal {...defaultProps} parameters={[selectParam]} />);
+
+      expect(fireEvent.keyDown(screen.getByLabelText(/test parameter 2/i), { key: 'Enter' })).toBe(
+        true
+      );
+    });
+
+    it('starts over when "Back to Parameter Form" is clicked', async () => {
+      const user = userEvent.setup();
+      renderWithIntl(<ParameterInputModal {...singleFieldProps} />);
+
+      await user.keyboard('my text');
+      await user.click(screen.getByText('Cancel'));
+      await user.click(screen.getByText('Back to Parameter Form'));
+      await user.keyboard('{Enter}');
+      expect(defaultProps.onSubmit).not.toHaveBeenCalled();
+
+      await user.keyboard('hello');
+      expect(screen.getByLabelText(/test parameter 1/i)).toHaveValue('hello');
+    });
+
+    it('does not move the focus when the values are filled in again', async () => {
+      const user = userEvent.setup();
+      const { rerender } = renderWithIntl(
+        <ParameterInputModal {...defaultProps} initialValues={{ param1: 'initial value' }} />
+      );
+
+      await user.tab();
+      rerender(<ParameterInputModal {...defaultProps} parameters={[...mockParameters]} />);
+
+      expect(screen.getByLabelText(/test parameter 1/i)).toHaveValue('');
+      expect(screen.getByLabelText(/test parameter 2/i)).toHaveFocus();
     });
   });
 });
