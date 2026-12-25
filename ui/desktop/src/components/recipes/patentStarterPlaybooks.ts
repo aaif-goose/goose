@@ -362,6 +362,73 @@ export const PATENT_STARTER_PLAYBOOKS: readonly PatentStarterPlaybook[] = Object
     },
   },
   {
+    id: 'opposition-defence',
+    category: 'prosecution',
+    badge: 'Patent owner · EPO · DE',
+    skills: ['opposition-defence', 'claim-chart', 'amendment-basis-audit'],
+    deliverables: [
+      'Check of every attack',
+      '2–4 defence packages to choose from',
+      'Reply and auxiliary requests with basis',
+      'Optional client letter',
+    ],
+    recipe: {
+      version: '1.0.0',
+      title: 'Opposition Defence',
+      description:
+        'For the patent owner: check every attack in the opposition, then choose a defence: as granted, with fallbacks, limited now, or given up.',
+      author: {
+        contact: 'PatBeam',
+        metadata: 'Built-in starter patent playbook',
+      },
+      instructions: [
+        'Load `load_skill("opposition-defence")` before you start, `load_skill("claim-chart")` when you check an attack on novelty or inventive step, and `load_skill("amendment-basis-audit")` before you word a fallback. Follow the active `patent_doctrine.md` and `firm_style.md` guidance.',
+        'List every attack of every opponent. Check each cited passage in the document itself (`read_pdf`), verify quotes with `find_passage`, and attach clickable `patbeam://open` links. Also name the weak points that no opponent raised. They are for the attorney only and never go into a draft without their word.',
+        'State the period to reply and what the documents say about parallel court cases. The attorney must confirm the period in the docketing system.',
+        'Before you draft anything, show the attorney 2 to 4 complete packages with `offer_defence_packages`. Each package answers every attack and lists its requests in order. Every amended request answers an attack, has verbatim basis in the application as filed, and is not broader than the granted claims. Recommend one, then stop and wait for the choice.',
+        'After the attorney chooses, prepare exactly that package with the chosen options and extras. Stage changes in an existing `.docx` strictly via `propose_docx_changes` (never overwrite), and use `write_docx` only for a brand-new document. File nothing.',
+      ].join('\n\n'),
+      prompt:
+        'We defend the patent against {{ opposition_file }}, using jurisdiction setting "{{ jurisdiction }}". What matters most to the owner: {{ priority }}. Start with the period and the grounds, then check every attack against the cited documents. Then show me complete defence packages to choose from. Draft nothing before I choose.',
+      activities: [
+        'Check every attack in the opposition',
+        'Show me defence packages to choose from',
+        'Find fallback claims with basis',
+      ],
+      parameters: [
+        {
+          key: 'opposition_file',
+          input_type: 'string',
+          requirement: 'optional',
+          default: 'the notices of opposition in this matter',
+          description: 'Notice of opposition, or several, in the matter folder',
+        },
+        {
+          key: 'jurisdiction',
+          input_type: 'select',
+          requirement: 'optional',
+          default: 'Auto-detect from matter',
+          options: ['Auto-detect from matter', 'EPO', 'DPMA (DE)'],
+          description: 'Patent office framework to apply (or auto-detect from the document)',
+        },
+        {
+          key: 'priority',
+          input_type: 'select',
+          requirement: 'optional',
+          default: 'Not decided, recommend a balance',
+          options: [
+            'Not decided, recommend a balance',
+            'Keep the broadest claims',
+            'Cover a specific product (I will name it)',
+            'Fast decision',
+            'Low cost',
+          ],
+          description: 'What matters most to the owner. The recommendation follows it.',
+        },
+      ],
+    },
+  },
+  {
     id: 'invalidity-opposition-attack',
     category: 'prosecution',
     badge: 'Opposition · IPR · Nullity',

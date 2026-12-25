@@ -74,6 +74,18 @@ const WORDS: Record<PackageOffer['kind'], OfferWords> = {
     button: 'Prepare package',
     placeholder: 'Your own corrections, claim wording, or parts of another package',
   },
+  defence: {
+    region: 'Defence packages',
+    title: 'Choose how to defend the patent',
+    point: 'Attack',
+    pack: 'package',
+    protection: 'Protection that remains',
+    answers: 'Answer to each attack',
+    drafts: 'PatBeam then drafts',
+    noBasis: 'No basis found yet. Check it before you use this wording.',
+    button: 'Prepare package',
+    placeholder: 'Your own fallback wording, points not to argue, or parts of another package',
+  },
 };
 
 function DateNote({ offer }: { offer: PackageOffer }) {
@@ -268,6 +280,9 @@ function PackageDetails({
   return (
     <div className="flex flex-col gap-3 border-t border-border-secondary px-3 py-3 text-xs leading-[17px] text-text-secondary">
       <Lines title={words.protection} lines={[pack.protection]} />
+      {pack.requests && pack.requests.length > 0 && (
+        <Lines title="Requests, in this order" lines={pack.requests} />
+      )}
       {pack.choices.map((choice) => (
         <Choice
           key={choice.id}

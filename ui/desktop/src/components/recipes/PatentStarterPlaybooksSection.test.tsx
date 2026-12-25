@@ -113,7 +113,7 @@ function makeSession(overrides: Partial<Session> = {}): Session {
 }
 
 describe('PatentStarterPlaybooksSection', () => {
-  it('renders all 7 starter patent playbooks by default and filters accurately by category', () => {
+  it('renders all 8 starter patent playbooks by default and filters accurately by category', () => {
     render(
       <PatentStarterPlaybooksSection
         savedRecipeTitles={new Set()}

@@ -50,6 +50,8 @@ PatBeam says "playbook" where Goose says "recipe". Only the visible words differ
 
 **Grant & Divisional** uses `offer_grant_packages` for a case that the office wants to grant: approve, correct, or also file a divisional or continuation. The tool refuses an offer that does not say whether the office text was compared with the last filed text, or until when a further application can be filed. The rules are in `packages/patbeam-craft/src/grant/`, the method in the built-in skill `grant-review`.
 
+**Opposition Defence** uses `offer_defence_packages` for the owner of an opposed patent (EPO and DPMA): defend as granted, add fallbacks, limit now, or give the patent up. Each package lists its requests in order. The tool refuses an amended request that answers no attack, and an offer that does not say which texts were read or what is known about parallel court cases. The rules are in `packages/patbeam-craft/src/opposition/`, the method in the built-in skill `opposition-defence`.
+
 These tools share the chooser and the common rules in `packages/patbeam-craft/src/offer/`. A new playbook needs only its own input schema, an entry in `offer/tools.ts`, and its own words in the chooser.
 
 ## Staying Cleanly Synced with Upstream Goose
