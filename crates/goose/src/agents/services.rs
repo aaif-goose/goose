@@ -1150,19 +1150,15 @@ impl StateMachineServices {
         self.emit_hooks_for_saved_prompt(&session_config.id).await?;
 
         if !self.disable_session_naming {
-            let provider = match self.backend(&session_config.id).await? {
-                Backend::Provider(provider) => Some(provider),
-                Backend::Agent(agent) => {
-                    agent
-                        .title_followed
-                        .call_once(|| self.follow_title(&session_id, &agent));
-                    None
-                }
+            let backend = self.backend(&session_config.id).await?;
+            let provider = match &backend {
+                Backend::Provider(provider) => Some(provider.clone()),
+                Backend::Agent(_) => None,
             };
             let manager = session_manager.clone();
             let tx = self.runtime.session_names(&session_id);
             let id = session_id.clone();
-            tokio::spawn(async move {
+            let name_session = async move {
                 match manager.maybe_update_name(&id, provider).await {
                     Ok(Some(update)) => {
                         if let Some(tx) = tx {
@@ -1174,7 +1170,23 @@ impl StateMachineServices {
                     Ok(None) => {}
                     Err(e) => tracing::warn!("Failed to generate session description: {}", e),
                 }
-            });
+            };
+            match backend {
+                Backend::Provider(_) => {
+                    tokio::spawn(name_session);
+                }
+                // The name made from the first message is written before the agent's
+                // title is followed, and not at all once there is a title, so it cannot
+                // land on top of one.
+                Backend::Agent(agent) => {
+                    if agent.agent.snapshot().title.is_none() {
+                        name_session.await;
+                    }
+                    agent
+                        .title_followed
+                        .call_once(|| self.follow_title(&session_id, &agent));
+                }
+            }
         }
 
         Ok(self.turn(session_config, cancel, turn_guard, true))

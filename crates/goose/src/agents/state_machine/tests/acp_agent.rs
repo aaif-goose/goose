@@ -416,6 +416,28 @@ async fn the_session_takes_the_agents_title_until_the_user_renames_it() -> Resul
     Ok(())
 }
 
+#[tokio::test]
+async fn a_title_the_agent_opens_with_is_not_replaced_by_the_first_message() -> Result<()> {
+    let harness = Harness::open(Setup {
+        mock: MockAgent {
+            opening_updates: vec![SessionUpdate::SessionInfoUpdate(
+                SessionInfoUpdate::new().title("Fixing the build".to_string()),
+            )],
+            prompts: vec![vec![says("looking")], vec![says("welcome")]],
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .await?;
+
+    harness.run("the build is broken").await?;
+    harness.named("Fixing the build").await;
+    harness.run("thanks").await?;
+
+    assert_eq!(harness.name().await, "Fixing the build");
+    Ok(())
+}
+
 fn host_settings(stop_hook_block_cap: u32) -> TurnSettings {
     TurnSettings {
         max_turns: 1,
