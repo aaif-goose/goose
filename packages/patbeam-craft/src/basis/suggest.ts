@@ -42,12 +42,25 @@ export type BasisSuggestions =
       suggestions: BasisSuggestion[];
       /** The `key` of each row with no usable answer. It is not the same as "no passage". */
       unanswered: string[];
+      /** The `key` of each row that was not in the question, because the claims changed since. */
+      notAsked: string[];
       /** How many passages PatBeam refused, because the application does not have the quoted words. */
       falseQuotes: number;
     }
   | { ok: false; reason: 'unreadable-answer' };
 
+/** An answer as it came, to read it again later. */
+export interface BasisAnswer {
+  /** SHA-256 of the application in the question. */
+  sha256: string;
+  /** The `key` of each row, in the order of the question. */
+  keys: string[];
+  answer: string;
+}
+
 export interface BasisSuggestionRequest {
+  /** The `key` of each row, in the order of the question. */
+  keys: string[];
   /** The task for the AI service. It is the same for each matter. */
   instructions: string;
   /** All text of the matter that goes to the AI service. */
@@ -104,6 +117,8 @@ const RowIdSchema = z.object({ id: z.number().int() });
 const NO_WEAK_POINT_RE = /^none(?: seen)?\.?$/i;
 const PARAGRAPH_NUMBER_RE = /^\s*\[\d{3,5}\]\s*/;
 const QUOTED_RE = /["“”„«»]([^"“”„«»]+)["“”„«»]/g;
+/** A single mark inside or directly after a word is an apostrophe. */
+const SINGLE_QUOTED_RE = /(?<![\p{L}\p{N}])['‘’‚‹›]((?:[^'‘’‚‹›]|['‘’‚‹›](?=[\p{L}\p{N}]))+)['‘’‚‹›](?![\p{L}\p{N}])/gu;
 
 /** The array of the answer, also when the AI service writes a sentence or a code fence around it. */
 function readArray(answer: string): unknown[] | undefined {
@@ -120,31 +135,115 @@ function readArray(answer: string): unknown[] | undefined {
 
 /** Quoted words in a text of the AI are a quote too, so they must be in the application or in the claims. */
 function hasOnlyTrueQuotes(text: string, finders: readonly WordFinder[]): boolean {
-  return [...text.matchAll(QUOTED_RE)]
+  return [...text.matchAll(QUOTED_RE), ...text.matchAll(SINGLE_QUOTED_RE)]
     .flatMap(([, quoted]) => quoted.split(/…|\.{3}/))
     .every((part) => countWords(part) === 0 || finders.some((finder) => finder.find(part)));
+}
+
+type CheckedResult = Extract<BasisCheckResult, { ok: true }>;
+
+function askedItems(model: RedlineModel, result: CheckedResult) {
+  const { claims } = readAmendments(model, result.language);
+  // Text before the first claim can be a letter head with a name or a file number. It stays here.
+  return { claims, asked: result.items.filter(isAsked).filter((item) => claims.size === 0 || item.claim !== undefined) };
+}
+
+/** The rows that a question to an AI service is about. */
+export function basisRowsToAsk(model: RedlineModel, result: CheckedResult): BasisItem[] {
+  return askedItems(model, result).asked;
+}
+
+/**
+ * The suggestions of an answer for the claims and the application as they are now. Each quote is
+ * looked for again, so a kept answer can be read after a change. `result` must be the result for
+ * `model` and `source`. `undefined` when the answer is about another version of the application.
+ */
+export function readBasisAnswer(model: RedlineModel, source: BasisSource, result: CheckedResult, given: BasisAnswer): BasisSuggestions | undefined {
+  if (given.sha256 !== source.sha256) return undefined;
+  const answers = readArray(given.answer);
+  if (!answers) return { ok: false, reason: 'unreadable-answer' };
+
+  const { claims, asked } = askedItems(model, result);
+  const index = indexFiled(source.text, result.language);
+  const application = wordFinderIn(index);
+  const textOfClaim = claimWithParents(claims);
+  const finderOfText = (text: string) => createWordFinder({ kind: 'docx', paragraphs: [text] });
+  const givenTexts = [application, finderOfText([numberedClaims(claims), ...asked.flatMap((item) => [item.phrase, ...item.replaces])].join('\n\n'))];
+
+  const answerOf = new Map<string, unknown>();
+  for (const row of answers) {
+    const id = RowIdSchema.safeParse(row).data?.id;
+    const key = id === undefined ? undefined : given.keys[id - 1];
+    if (key !== undefined && !answerOf.has(key)) answerOf.set(key, row);
+  }
+  let falseQuotes = 0;
+
+  const placeOf = ({ sheet, quote }: z.infer<typeof PassageSchema>, texts: readonly string[]): BasisPlace | undefined => {
+    const words = quote.replace(PARAGRAPH_NUMBER_RE, '');
+    if (countWords(words) < MIN_QUOTE_WORDS) return undefined;
+    const places = application.find(words)?.places;
+    if (!places || !texts.every((text) => hasOnlyTrueQuotes(text, givenTexts))) {
+      falseQuotes += 1;
+      return undefined;
+    }
+    return places.find((place) => place.parts.some((part) => part.sheet === sheet)) ?? places[0];
+  };
+
+  const optionsOf = (values: readonly unknown[]): BasisOption[] => {
+    const options = new Map<string, BasisOption>();
+    for (const value of values) {
+      const option = OptionSchema.safeParse(value).data;
+      const place = option && placeOf(option, [option.meaning, option.weak_point]);
+      if (!place) continue;
+      const id = `${describeBasisPlace(place)}\n${place.parts.map((part) => `${part.prefix}${part.quote}`).join('\n')}`;
+      if (options.has(id)) continue;
+      options.set(id, { place, meaning: option.meaning, ...(NO_WEAK_POINT_RE.test(option.weak_point) ? {} : { weakPoint: option.weak_point }) });
+    }
+    return [...options.values()].slice(0, MAX_OPTIONS);
+  };
+
+  const suggestionFor = (item: AskedItem, value: unknown): BasisSuggestion | undefined => {
+    const { key } = item;
+    if (item.result === 'same-words') {
+      const row = NoteAnswerSchema.safeParse(value).data;
+      if (!row) return undefined;
+      if (row.note === null) return { key, kind: 'no-note' };
+      const note = NoteSchema.safeParse(row.note).data;
+      const place = note && placeOf(note, [note.text]);
+      if (!place) return undefined;
+      const claimText = item.claim === undefined ? item.phrase : textOfClaim(item.claim);
+      return finderOfText(claimText).find(note.quote) ? { key, kind: 'no-note' } : { key, kind: 'note', note: { place, text: note.text } };
+    }
+    const row = OpenAnswerSchema.safeParse(value).data;
+    if (!row) return undefined;
+    if (row.options.length === 0) {
+      const reason = row.none_reason;
+      return reason && hasOnlyTrueQuotes(reason, givenTexts) ? { key, kind: 'no-passage', reason } : undefined;
+    }
+    const options = optionsOf(row.options);
+    return options.length > 0 ? { key, kind: 'options', options } : undefined;
+  };
+
+  const wasAsked = new Set(given.keys);
+  const inQuestion = asked.filter((item) => wasAsked.has(item.key));
+  const found = inQuestion.map((item) => suggestionFor(item, answerOf.get(item.key)));
+  return {
+    ok: true,
+    sha256: source.sha256,
+    suggestions: found.filter((suggestion) => suggestion !== undefined),
+    unanswered: inQuestion.flatMap((item, at) => (found[at] ? [] : [item.key])),
+    notAsked: asked.flatMap((item) => (wasAsked.has(item.key) ? [] : [item.key])),
+    falseQuotes,
+  };
 }
 
 /**
  * The question to an AI service about the additions of a basis check. `result` must be the result
  * for the same claims and the same application. `undefined` when no row needs a suggestion.
  */
-export function requestBasisSuggestions(
-  model: RedlineModel,
-  source: BasisSource,
-  result: Extract<BasisCheckResult, { ok: true }>,
-): BasisSuggestionRequest | undefined {
-  const { claims } = readAmendments(model, result.language);
-  // Text before the first claim can be a letter head with a name or a file number. It stays here.
-  const asked = result.items.filter(isAsked).filter((item) => claims.size === 0 || item.claim !== undefined);
+export function requestBasisSuggestions(model: RedlineModel, source: BasisSource, result: CheckedResult): BasisSuggestionRequest | undefined {
+  const { claims, asked } = askedItems(model, result);
   if (asked.length === 0) return undefined;
-
-  const index = indexFiled(source.text, result.language);
-  const application = wordFinderIn(index);
-  const claimsText = numberedClaims(claims);
-  const textOfClaim = claimWithParents(claims);
-  const finderOfText = (text: string) => createWordFinder({ kind: 'docx', paragraphs: [text] });
-  const givenTexts = [application, finderOfText([claimsText, ...asked.flatMap((item) => [item.phrase, ...item.replaces])].join('\n\n'))];
 
   const rows = asked.map((item, at) => ({
     id: at + 1,
@@ -156,83 +255,19 @@ export function requestBasisSuggestions(
     ...(item.result === 'same-words' ? { found_on_sheets: [...new Set(item.places.flatMap((place) => place.parts[0].sheet ?? []))].slice(0, MAX_SHEETS) } : {}),
   }));
 
-  const read = (answer: string): BasisSuggestions => {
-    const answers = readArray(answer);
-    if (!answers) return { ok: false, reason: 'unreadable-answer' };
-    const answerOf = new Map<number, unknown>();
-    for (const row of answers) {
-      const id = RowIdSchema.safeParse(row).data?.id;
-      if (id !== undefined && !answerOf.has(id)) answerOf.set(id, row);
-    }
-    let falseQuotes = 0;
-
-    const placeOf = ({ sheet, quote }: z.infer<typeof PassageSchema>, texts: readonly string[]): BasisPlace | undefined => {
-      const words = quote.replace(PARAGRAPH_NUMBER_RE, '');
-      if (countWords(words) < MIN_QUOTE_WORDS) return undefined;
-      const places = application.find(words)?.places;
-      if (!places || !texts.every((text) => hasOnlyTrueQuotes(text, givenTexts))) {
-        falseQuotes += 1;
-        return undefined;
-      }
-      return places.find((place) => place.parts.some((part) => part.sheet === sheet)) ?? places[0];
-    };
-
-    const optionsOf = (given: readonly unknown[]): BasisOption[] => {
-      const options = new Map<string, BasisOption>();
-      for (const value of given) {
-        const option = OptionSchema.safeParse(value).data;
-        const place = option && placeOf(option, [option.meaning, option.weak_point]);
-        if (!place) continue;
-        const id = `${describeBasisPlace(place)}\n${place.parts.map((part) => `${part.prefix}${part.quote}`).join('\n')}`;
-        if (options.has(id)) continue;
-        options.set(id, { place, meaning: option.meaning, ...(NO_WEAK_POINT_RE.test(option.weak_point) ? {} : { weakPoint: option.weak_point }) });
-      }
-      return [...options.values()].slice(0, MAX_OPTIONS);
-    };
-
-    const suggestionFor = (item: AskedItem, given: unknown): BasisSuggestion | undefined => {
-      const { key } = item;
-      if (item.result === 'same-words') {
-        const row = NoteAnswerSchema.safeParse(given).data;
-        if (!row) return undefined;
-        if (row.note === null) return { key, kind: 'no-note' };
-        const note = NoteSchema.safeParse(row.note).data;
-        const place = note && placeOf(note, [note.text]);
-        if (!place) return undefined;
-        const claimText = item.claim === undefined ? item.phrase : textOfClaim(item.claim);
-        return finderOfText(claimText).find(note.quote) ? { key, kind: 'no-note' } : { key, kind: 'note', note: { place, text: note.text } };
-      }
-      const row = OpenAnswerSchema.safeParse(given).data;
-      if (!row) return undefined;
-      if (row.options.length === 0) {
-        const reason = row.none_reason;
-        return reason && hasOnlyTrueQuotes(reason, givenTexts) ? { key, kind: 'no-passage', reason } : undefined;
-      }
-      const options = optionsOf(row.options);
-      return options.length > 0 ? { key, kind: 'options', options } : undefined;
-    };
-
-    const found = asked.map((item, at) => suggestionFor(item, answerOf.get(at + 1)));
-    return {
-      ok: true,
-      sha256: source.sha256,
-      suggestions: found.filter((suggestion) => suggestion !== undefined),
-      unanswered: asked.flatMap((item, at) => (found[at] ? [] : [item.key])),
-      falseQuotes,
-    };
-  };
-
-  const pages = index.filedPages.filter(({ text }) => text.trim());
+  const keys = asked.map((item) => item.key);
+  const pages = indexFiled(source.text, result.language).filedPages.filter(({ text }) => text.trim());
   return {
+    keys,
     instructions: INSTRUCTIONS,
     text: [
       '##### APPLICATION AS FILED #####',
       ...pages.map(({ sheet, text }) => (sheet === undefined ? text : `=== sheet ${sheet} ===\n${text}`)),
       '##### AMENDED CLAIMS #####',
-      claimsText,
+      numberedClaims(claims),
       '##### ROWS #####',
       JSON.stringify(rows, null, 1),
     ].join('\n\n'),
-    read,
+    read: (answer) => readBasisAnswer(model, source, result, { sha256: source.sha256, keys, answer }) ?? { ok: false, reason: 'unreadable-answer' },
   };
 }

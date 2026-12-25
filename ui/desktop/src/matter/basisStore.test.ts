@@ -20,7 +20,7 @@ describe('BasisStore', () => {
   afterEach(() => fs.rm(folder, { recursive: true, force: true }));
 
   it('keeps the mark with the SHA-256 of the file at that time', async () => {
-    expect(await store.read()).toEqual({ source: null, choices: [] });
+    expect(await store.read()).toEqual({ source: null, choices: [], answers: [] });
     await store.markSource('Application.pdf');
     await fs.writeFile(path.join(folder, 'Application.pdf'), 'changed');
     const { source } = await new BasisStore(folder).read();
@@ -75,6 +75,32 @@ describe('BasisStore', () => {
     await expect(
       store.saveChoice({ document: 'Claims.docx', key: '../x', sha256: sha('x'), quote: 'x' })
     ).rejects.toThrow();
+  });
+
+  it('keeps the last answer of the AI service for each document, apart from the choices', async () => {
+    const answer = {
+      document: 'Claims.docx',
+      sha256: sha('x'),
+      keys: [KEY],
+      unreadSheets: [],
+      answer: '[]',
+      modelId: 'm',
+    };
+    await store.saveAnswer(answer);
+    await store.saveAnswer({ ...answer, document: 'Other.docx' });
+    const { answers, choices } = await store.saveAnswer({ ...answer, answer: '[1]' });
+    expect(answers.map(({ document, answer: text }) => `${document}: ${text}`).sort()).toEqual([
+      'Claims.docx: [1]',
+      'Other.docx: []',
+    ]);
+    expect(choices).toEqual([]);
+
+    const old = { ...answer, answer: '[2]', answeredAt: '2020-01-01T10:00:00Z' };
+    const copy = '.patbeam/basis/suggestions/0 (conflicted copy).json';
+    await fs.writeFile(path.join(folder, copy), JSON.stringify(old));
+    const read = (await store.read()).answers.find(({ document }) => document === 'Claims.docx');
+    expect(read?.answer).toBe('[1]');
+    await expect(store.saveAnswer({ ...answer, document: '../Claims.docx' })).rejects.toThrow();
   });
 
   it('ignores a damaged file', async () => {

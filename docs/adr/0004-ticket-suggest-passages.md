@@ -62,9 +62,9 @@ The 3 notes on "Same words" rows were all true. One repeats another. One names t
 1. **Rules** — `packages/patbeam-craft/src/basis/suggest.ts`. Pure functions: make the question, read the answer, check each quote, drop what fails. A choice can hold more than one passage: an optional field `more` in the choice file. An older PatBeam then still reads the first passage.
 2. **The call** — one new app method in `crates/goose`: a single question to the AI service that the person already uses, with no tools and no chat. `complete_one_shot` exists, but it turns thinking off, so the method needs its own setting. List it in `PATBEAM.md`.
 3. **Measure** — a script runs the five cases through this call and writes a sheet for the attorney. **Stop here if the result is clearly worse than the test.**
-4. **Screen** — the question before the first use, the button, the options, the notes and the choice of several passages, in `ui/desktop/src/workbench/basis/`. With an AI service that runs its own agent, the button shows which kind of service to connect. The suggestions stay in `.patbeam/basis/suggestions/`, so nobody pays twice.
+4. **Screen** — the question before the first use, the button, the options, the notes and the choice of several passages, in `ui/desktop/src/workbench/basis/`. With an AI service that runs its own agent, the button shows which kind of service to connect. The answer stays in `.patbeam/basis/suggestions/` as it came, so nobody pays twice. PatBeam looks for each quote again each time it reads the answer, because the claims can change and another person can change the file.
 
-Requests 1 to 3 do not depend on the attorney's answers. Request 4 does.
+Requests 1 to 3 do not depend on the attorney's answers. Request 4 does, so its texts and its order can change after them.
 
 ## Tests
 
@@ -92,4 +92,4 @@ A legal verdict, other claim words, the text of the reply letter, explanations o
 
 1. **"Same words" rows get AI notes in the first version.** The most useful finding of the test was there: the claim leaves out "between 2 and 5 seconds".
 2. **AI is turned on for each matter,** not one time for all. The secrecy is different for each client.
-3. **Requests 1 to 3 start before the attorney answers.** Request 4 waits for the answers.
+3. **Requests 1 to 3 start before the attorney answers.** Request 4 waits for the answers. *Changed later on the same day:* request 4 starts without them. The two points under "Before the release" stay.

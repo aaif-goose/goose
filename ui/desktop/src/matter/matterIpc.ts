@@ -162,7 +162,10 @@ function parseDarklinePdfRelativePath(rawRelativePath: unknown, purpose: string)
 
 function parseDarklineOcrRequest(input: unknown): { relativePath: string; pageNumber: number } {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new DarklineConfinementError('INVALID_ARGUMENT', 'OCR request payload must be an object.');
+    throw new DarklineConfinementError(
+      'INVALID_ARGUMENT',
+      'OCR request payload must be an object.'
+    );
   }
   const record = input as { relativePath?: unknown; pageNumber?: unknown };
   const normalized = parseDarklinePdfRelativePath(record.relativePath, 'OCR');
@@ -222,7 +225,11 @@ export function registerMatterIpcHandlers(): void {
     watchersBySender.delete(senderId);
   };
 
-  const watchForSender = (event: IpcMainInvokeEvent, store: MatterStore, matterId: string): void => {
+  const watchForSender = (
+    event: IpcMainInvokeEvent,
+    store: MatterStore,
+    matterId: string
+  ): void => {
     const sender = event.sender;
     const senderId = sender.id;
     stopWatcherForSender(senderId);
@@ -320,9 +327,7 @@ export function registerMatterIpcHandlers(): void {
     );
     const candidateJobId = preferredJobId ?? recentEntry?.lastJobId;
     const activeJobId =
-      candidateJobId && jobs.some((job) => job.id === candidateJobId)
-        ? candidateJobId
-        : jobs[0].id;
+      candidateJobId && jobs.some((job) => job.id === candidateJobId) ? candidateJobId : jobs[0].id;
 
     const jobStatesEntries = await Promise.all(
       jobs.map(async (job): Promise<[string, PersonJobState]> => [
@@ -815,6 +820,15 @@ export function registerMatterIpcHandlers(): void {
     'basis:remove-choice',
     (event, document: unknown, key: unknown): Promise<MatterBasis> =>
       new BasisStore(requireOpenReview(event).folderPath).removeChoice(document, key)
+  );
+
+  ipcMain.handle(
+    'basis:save-answer',
+    async (event, folderPath: unknown, answer: unknown): Promise<MatterBasis> => {
+      const open = requireOpenReview(event);
+      if (open.folderPath !== folderPath) throw new Error('This matter is not open any more.');
+      return new BasisStore(open.folderPath).saveAnswer(answer);
+    }
   );
 
   ipcMain.handle(

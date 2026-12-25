@@ -1,6 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   act,
   cleanup,
@@ -12,13 +9,7 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  type BasisItem,
-  acceptDocxChanges,
-  buildRedlineModel,
-  proposeDocxChanges,
-  readDocxParagraphs,
-} from '@patbeam/craft';
+import { type BasisItem, buildRedlineModel } from '@patbeam/craft';
 import { docxRedlineOf } from '../../matter/docxReview';
 import type { HistoryVersion } from '../../history/historyTypes';
 import type { MatterBasis, MatterBasisChoice, MatterElectronAPI } from '../../matter/types';
@@ -26,60 +17,12 @@ import { ReviewPane } from '../docx/ReviewPane';
 import { FilesMenu } from '../files';
 import { IntlTestWrapper } from '../../i18n/test-utils';
 import { askAgentAboutBasis } from './askAgent';
-import { BasisList, sheetRanges } from './BasisList';
+import { BasisList } from './BasisList';
 import { BasisContext, type BasisContextValue } from './basisContext';
 import { sha256Of } from './basisSource';
+import { sheetRanges } from './sheetRanges';
+import { acceptAll, CLAIMS, FILED } from './testClaims';
 import { useMatterBasis } from './useMatterBasis';
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const ORIGINAL = new Uint8Array(
-  fs.readFileSync(
-    path.resolve(here, '../../../../../packages/patbeam-craft/fixtures/claims-with-comments.docx')
-  )
-);
-
-function acceptAll(docx: Uint8Array): Uint8Array {
-  const ids = buildRedlineModel(docx).changes.flatMap((change) => change.revisionIds);
-  const accepted = acceptDocxChanges(docx, ids, { removeAttachedComments: true });
-  if (!accepted.ok) throw new Error(JSON.stringify(accepted.refusals));
-  return accepted.docx;
-}
-
-/** No claim has "wired". */
-const FILED = acceptAll(ORIGINAL);
-
-function stage(
-  edits: { start: string; targetText: string; newText: string; kind: 'insert' | 'replace' }[]
-): Uint8Array {
-  const paragraphs = readDocxParagraphs(ORIGINAL);
-  const staged = proposeDocxChanges(
-    ORIGINAL,
-    edits.map(({ start, ...operation }) => {
-      const found = paragraphs.find((paragraph) => paragraph.baseText.startsWith(start));
-      if (!found) throw new Error(`No paragraph starts with "${start}"`);
-      return { paraId: found.paraId, baseTextHash: found.baseTextHash, operations: [operation] };
-    }),
-    'Claude',
-    '2026-12-20T10:00:00Z'
-  );
-  if (!staged.ok) throw new Error(JSON.stringify(staged.refusals));
-  return staged.docx;
-}
-
-const CLAIMS = stage([
-  {
-    kind: 'insert',
-    start: 'a temperature sensor',
-    targetText: 'a temperature sensor (18)',
-    newText: ' arranged in the housing (12)',
-  },
-  {
-    kind: 'replace',
-    start: 'a wireless transmitter',
-    targetText: 'wireless',
-    newText: 'wired',
-  },
-]);
 
 const SOURCE_PATH = 'filed/application.docx';
 const CLAIMS_PATH = 'claims.docx';
@@ -94,6 +37,16 @@ async function makeBasis(changes: Partial<BasisContextValue> = {}): Promise<Basi
     sourceName: 'application.docx',
     sourceRevision: 1,
     choices: [],
+    answers: [],
+    ai: {
+      state: null,
+      isOn: false,
+      ask: vi.fn(),
+      allow: vi.fn(),
+      saveAgain: vi.fn(),
+      dismiss: vi.fn(),
+      turnOff: vi.fn(),
+    },
     files: { loadBytes: async () => FILED } as unknown as BasisContextValue['files'],
     candidate: null,
     choosing: null,
@@ -104,6 +57,7 @@ async function makeBasis(changes: Partial<BasisContextValue> = {}): Promise<Basi
     startChoosing: vi.fn(),
     cancelChoosing: vi.fn(),
     chooseQuote: vi.fn(),
+    choosePlaces: vi.fn(),
     removeChoice: vi.fn(),
     makeTable: vi.fn(async () => true),
     askAgent: vi.fn(),
@@ -470,6 +424,7 @@ describe('the "Basis" list of the review pane', () => {
         documentPath={CLAIMS_PATH}
         state={{
           status: 'done',
+          checked: null,
           result: {
             ok: true,
             items,
@@ -565,10 +520,11 @@ describe('useMatterBasis', () => {
     const marked = (document: string): MatterBasis => ({
       source: { document, sha256: '0'.repeat(64), markedAt: '2026-12-20T10:00:00Z' },
       choices: [],
+      answers: [],
     });
     folder = '/b';
     rerender({ path: '/b' });
-    await act(async () => answers.get('/b')?.({ source: null, choices: [] }));
+    await act(async () => answers.get('/b')?.({ source: null, choices: [], answers: [] }));
     await act(async () => answers.get('/a')?.(marked('a.pdf')));
     expect(result.current.source).toBeNull();
   });
@@ -576,7 +532,7 @@ describe('useMatterBasis', () => {
   it('reports a mark that was not saved', async () => {
     const onError = vi.fn();
     const api = {
-      readBasis: async () => ({ source: null, choices: [] }),
+      readBasis: async () => ({ source: null, choices: [], answers: [] }),
       markBasisSource: async () => {
         throw new Error('The disk is full.');
       },

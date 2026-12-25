@@ -210,6 +210,8 @@ export interface MatterBasisSource {
 
 export interface MatterBasisPassage {
   sheet?: number;
+  /** The place of the paragraph in a Word file, from 1. */
+  documentParagraph?: number;
   quote: string;
 }
 
@@ -227,9 +229,26 @@ export interface MatterBasisChoice extends MatterBasisPassage {
 
 export type SaveBasisChoicePayload = Omit<MatterBasisChoice, 'chosenAt'>;
 
+/** The last answer of an AI service about the additions of `document`, as it came. */
+export interface MatterBasisAnswer {
+  document: string;
+  /** SHA-256 of the application in the question. */
+  sha256: string;
+  /** The `key` of each addition, in the order of the question. */
+  keys: string[];
+  /** The pages that had no text in the question. */
+  unreadSheets: number[];
+  answer: string;
+  modelId: string;
+  answeredAt: string;
+}
+
+export type SaveBasisAnswerPayload = Omit<MatterBasisAnswer, 'answeredAt'>;
+
 export interface MatterBasis {
   source: MatterBasisSource | null;
   choices: MatterBasisChoice[];
+  answers: MatterBasisAnswer[];
 }
 
 export interface FilingPairStatsSummary {
@@ -399,6 +418,11 @@ export interface MatterElectronAPI {
   markBasisSource: (relativePath: string | null) => Promise<MatterBasis>;
   saveBasisChoice: (choice: SaveBasisChoicePayload) => Promise<MatterBasis>;
   removeBasisChoice: (document: string, key: string) => Promise<MatterBasis>;
+  /**
+   * Takes the place of the answer that the matter has for this document. The answer can come after
+   * the person opened another matter, so a call for a folder that is not open is refused.
+   */
+  saveBasisAnswer: (folderPath: string, answer: SaveBasisAnswerPayload) => Promise<MatterBasis>;
   /**
    * Writes the basis table as a new Word file beside the claims, and gives its path. It never
    * writes over a file.

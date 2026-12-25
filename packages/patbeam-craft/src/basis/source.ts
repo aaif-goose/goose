@@ -498,8 +498,10 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
     };
   };
 
-  const placeOfQuote = ({ sheet, quote }: { sheet?: number; quote: string }): BasisPlace | undefined => {
-    const found = pages.filter((page) => (sheet === undefined || page.sheet === sheet) && quoteOf(page.text).includes(quoteOf(quote)));
+  const placeOfQuote = ({ sheet, documentParagraph, quote }: { sheet?: number; documentParagraph?: number; quote: string }): BasisPlace | undefined => {
+    const isGivenPage = (page: IndexedPage, at: number) =>
+      source.kind === 'docx' ? documentParagraph === undefined || documentParagraph === at + 1 : sheet === undefined || page.sheet === sheet;
+    const found = pages.filter((page, at) => isGivenPage(page, at) && quoteOf(page.text).includes(quoteOf(quote)));
     if (!quoteOf(quote) || found.length === 0 || (sheet === undefined && found.length > 1)) return undefined;
     const [page] = found;
     const pageIndex = pages.indexOf(page);
@@ -508,9 +510,12 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
     const isInWord = (offset: number) => /^[\p{L}\p{N}]{2}$/u.test(page.text.slice(offset - 1, offset + 1));
     let wholeWords = '';
     let reading: { reading?: string } = {};
-    const parts = quoteOf(quote).split(' ').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    for (const match of page.text.matchAll(new RegExp(parts.join('[\\s\u00ad]+'), 'gu'))) {
-      if (isInLaterClaims(pageIndex, match.index)) continue;
+    // `quoteOf` takes out soft hyphens, so the page can have one inside a word.
+    const parts = quoteOf(quote).split(' ').map((part) => [...part].map((char) => char.replace(/[.*+?^${}()|[\]\\]/, '\\$&')).join('\u00ad*'));
+    const matches = [...page.text.matchAll(new RegExp(parts.join('[\\s\u00ad]+'), 'gu'))].filter((match) => !isInLaterClaims(pageIndex, match.index));
+    // "adhesive" is also in "nonadhesive", so a place with whole words comes first.
+    const whole = matches.filter((match) => !isInWord(match.index) && !isInWord(match.index + match[0].length));
+    for (const match of whole.length > 0 ? whole : matches) {
       offsets.push(match.index);
       let start = match.index;
       let end = start + match[0].length;

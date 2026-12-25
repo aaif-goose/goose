@@ -26,6 +26,7 @@ import {
   basisTableDocx,
   shouldTrackInHistory,
   type BasisItem,
+  type BasisPlace,
   type BasisPlacePart,
   type BasisTable,
   type WorkbenchLayout,
@@ -127,6 +128,8 @@ import {
   BasisContext,
   type BasisChoosing,
   type BasisContextValue,
+  passagesOfPlaces,
+  useBasisAi,
   useMatterBasis,
 } from './basis';
 import { DEFAULT_PATLEAP_URL, WebPane, normalizeWebUrl } from './web';
@@ -1063,7 +1066,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   // ───── The basis check ─────
 
   const matterBasis = useMatterBasis(workbench.folderPath, window.electron?.matter, showBasisError);
-  const { source: basisSource, saveChoice, removeChoice, markSource } = matterBasis;
+  const { source: basisSource, saveChoice, removeChoice, saveAnswer, markSource } = matterBasis;
+  const basisAi = useBasisAi(workbench.folderPath, saveAnswer);
   const basisSourcePath = basisSource?.document;
   const [basisChoosing, setBasisChoosing] = useState<BasisChoosing | null>(null);
   useEffect(() => setBasisChoosing(null), [currentJobKey, basisSourcePath]);
@@ -1116,6 +1120,18 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       });
     },
     [basisChoosing, basisSource, saveChoice]
+  );
+  const chooseBasisPlaces = useCallback(
+    (choosing: BasisChoosing, places: readonly BasisPlace[]) => {
+      if (!basisSource || places.length === 0) return;
+      setBasisChoosing(null);
+      void saveChoice({
+        ...choosing,
+        sha256: basisSource.sha256,
+        ...passagesOfPlaces(places),
+      });
+    },
+    [basisSource, saveChoice]
   );
   const handleUseAsBasis = useCallback(
     (draft: AnnotationDraft) => {
@@ -1178,6 +1194,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       sourceName: basisSourcePath?.split('/').pop() ?? '',
       sourceRevision: basisSourcePath ? workbench.fileRevisions[basisSourcePath] : undefined,
       choices: matterBasis.choices,
+      answers: matterBasis.answers,
+      ai: basisAi,
       files: paneFileAccess,
       history: window.electron.matter,
       candidate:
@@ -1196,6 +1214,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       },
       cancelChoosing: () => setBasisChoosing(null),
       chooseQuote: chooseBasisQuote,
+      choosePlaces: chooseBasisPlaces,
       removeChoice: ({ document, key }) => void removeChoice(document, key),
       makeTable: makeBasisTable,
       askAgent: askAgentAboutBasisRow,
@@ -1206,6 +1225,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     basisSource,
     basisSourcePath,
     matterBasis.choices,
+    matterBasis.answers,
+    basisAi,
     matterBasis.refresh,
     paneFileAccess,
     basisCandidatePath,
@@ -1215,6 +1236,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     removeChoice,
     showBasisPlace,
     chooseBasisQuote,
+    chooseBasisPlaces,
     makeBasisTable,
     askAgentAboutBasisRow,
     openMatterFile,
