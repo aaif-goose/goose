@@ -393,6 +393,8 @@ const electronAPI: ElectronAPI = {
       ipcRenderer.invoke('matter:add-job-chat', matterId, jobId, chatId, setActive),
     setActiveJobChat: (matterId, jobId, chatId) =>
       ipcRenderer.invoke('matter:set-active-job-chat', matterId, jobId, chatId),
+    removeJobChat: (matterId, jobId, chatId) =>
+      ipcRenderer.invoke('matter:remove-job-chat', matterId, jobId, chatId),
     saveArrangement: (matterId, jobId, arrangement) =>
       ipcRenderer.invoke('matter:save-arrangement', matterId, jobId, arrangement),
     setLastJob: (folderPath, jobId) => ipcRenderer.invoke('matter:set-last-job', folderPath, jobId),

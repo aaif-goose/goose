@@ -71,6 +71,12 @@ interface AgentPanelProps {
   hidden?: boolean;
   /** The zoom button of the header. Absent: no button (a zoom would give the panel no more room). */
   onToggleZoom?: () => void;
+  /** When true, the left chat sidebar is open beside the panel, so the header hides the redundant History popover button. */
+  chatSidebarOpen?: boolean;
+  /** Optional external chat titles owned by the shell so sidebar renames reflect immediately. */
+  externalSessionTitles?: Record<string, string>;
+  /** Notifies the shell when an active chat learns or updates its title. */
+  onSessionTitleChange?: (sessionId: string, title: string) => void;
 }
 
 const MAX_FRESH_CHAT_CARDS = 8;
@@ -134,6 +140,9 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
   zoomed = false,
   hidden = false,
   onToggleZoom,
+  chatSidebarOpen = false,
+  externalSessionTitles,
+  onSessionTitleChange,
 }) => {
   const { extensionsList } = useConfig();
   const setView = useNavigation();
@@ -243,9 +252,15 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
     }
   }, [activeChatId, activeSessions]);
 
-  const handleSessionTitleChange = useCallback((sessionId: string, title: string) => {
-    setSessionTitles((prev) => (prev[sessionId] === title ? prev : { ...prev, [sessionId]: title }));
-  }, []);
+  const handleSessionTitleChange = useCallback(
+    (sessionId: string, title: string) => {
+      setSessionTitles((prev) =>
+        prev[sessionId] === title ? prev : { ...prev, [sessionId]: title }
+      );
+      onSessionTitleChange?.(sessionId, title);
+    },
+    [onSessionTitleChange]
+  );
 
   const handleStartNewChatSubmit = useCallback(
     async (input: UserInput) => {
@@ -321,7 +336,9 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
   }, [job.documents, matterFiles]);
 
   const isMac = (window?.electron?.platform || 'darwin') === 'darwin';
-  const headerTitle = activeChatId ? sessionTitles[activeChatId] || job.title : job.title;
+  const resolvedTitle = (chatId: string) =>
+    externalSessionTitles?.[chatId] ?? sessionTitles[chatId];
+  const headerTitle = activeChatId ? resolvedTitle(activeChatId) || job.title : job.title;
   const fillsWorkspace = !isSidePanel || zoomed;
 
   return (
@@ -348,21 +365,23 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
         <span className="flex-1" />
 
         <div ref={chatsMenuRef} className="relative flex flex-none items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => setChatsMenuOpen((prev) => !prev)}
-            aria-haspopup="menu"
-            aria-expanded={chatsMenuOpen}
-            aria-label="Chats of this job"
-            title="Chats of this job"
-            className={cn(
-              'flex h-7 w-7 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-background-tertiary hover:text-text-primary',
-              chatsMenuOpen && 'bg-background-tertiary text-text-primary'
-            )}
-            data-testid="job-chats-button"
-          >
-            <History className="h-3.5 w-3.5" />
-          </button>
+          {!chatSidebarOpen && (
+            <button
+              type="button"
+              onClick={() => setChatsMenuOpen((prev) => !prev)}
+              aria-haspopup="menu"
+              aria-expanded={chatsMenuOpen}
+              aria-label="Chats of this job"
+              title="Chats of this job"
+              className={cn(
+                'flex h-7 w-7 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-background-tertiary hover:text-text-primary',
+                chatsMenuOpen && 'bg-background-tertiary text-text-primary'
+              )}
+              data-testid="job-chats-button"
+            >
+              <History className="h-3.5 w-3.5" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -439,7 +458,7 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
                   jobState.chats.map((chatId, idx) => {
                     const isCurrent = chatId === activeChatId;
                     const label =
-                      sessionTitles[chatId] || `Chat ${jobState.chats.length - idx}`;
+                      resolvedTitle(chatId) || `Chat ${jobState.chats.length - idx}`;
                     return (
                       <button
                         key={chatId}

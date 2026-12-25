@@ -464,6 +464,13 @@ export function registerMatterIpcHandlers(): void {
   );
 
   ipcMain.handle(
+    'matter:remove-job-chat',
+    async (_event, matterId: string, jobId: string, chatId: string) => {
+      return personStore.removeChatFromJob(matterId, jobId, chatId);
+    }
+  );
+
+  ipcMain.handle(
     'matter:save-arrangement',
     async (_event, matterId: string, jobId: string, arrangement: Arrangement) => {
       return personStore.saveArrangement(matterId, jobId, arrangement);

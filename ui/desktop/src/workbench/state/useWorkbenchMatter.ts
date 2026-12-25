@@ -50,7 +50,8 @@ export interface WorkbenchMatterState {
   addJobDocument: (jobId: string, relativePath: string) => Promise<Job | null>;
   removeJobDocument: (jobId: string, relativePath: string) => Promise<Job | null>;
   recordJobChat: (sessionId: string) => Promise<void>;
-  selectJobChat: (chatId: string | undefined) => Promise<void>;
+  selectJobChat: (chatId: string | undefined, targetJobId?: string) => Promise<void>;
+  removeJobChat: (chatId: string, targetJobId?: string) => Promise<void>;
   updateArrangement: (updater: Arrangement | ((prev: Arrangement) => Arrangement)) => void;
   refreshRecent: () => Promise<void>;
 }
@@ -476,21 +477,28 @@ export function useWorkbenchMatter(): WorkbenchMatterState {
     }
   }, []);
 
-  const selectJobChat = useCallback(async (chatId: string | undefined) => {
+  const selectJobChat = useCallback(async (chatId: string | undefined, targetJobId?: string) => {
     const api = getMatterApi();
+    const currentFolder = folderPathRef.current;
     const currentMatter = matterRef.current;
-    const currentJobId = activeJobIdRef.current;
-    if (!currentJobId) {
+    const jobId = targetJobId ?? activeJobIdRef.current;
+    if (!jobId) {
       return;
     }
 
+    const switchingJob = jobId !== activeJobIdRef.current;
+    if (switchingJob) {
+      activeJobIdRef.current = jobId;
+      setActiveJobId(jobId);
+    }
+
     setJobStates((prev) => {
-      const current = prev[currentJobId] ?? EMPTY_JOB_STATE;
+      const current = prev[jobId] ?? EMPTY_JOB_STATE;
       const chats =
         chatId && !current.chats.includes(chatId) ? [chatId, ...current.chats] : current.chats;
       return {
         ...prev,
-        [currentJobId]: {
+        [jobId]: {
           ...current,
           chats,
           activeChatId: chatId,
@@ -502,10 +510,46 @@ export function useWorkbenchMatter(): WorkbenchMatterState {
       return;
     }
     try {
-      const updated = await api.setActiveJobChat(currentMatter.id, currentJobId, chatId);
-      setJobStates((prev) => ({ ...prev, [currentJobId]: updated }));
+      if (switchingJob && currentFolder) {
+        await api.setLastJob(currentFolder, jobId);
+      }
+      const updated = await api.setActiveJobChat(currentMatter.id, jobId, chatId);
+      setJobStates((prev) => ({ ...prev, [jobId]: updated }));
     } catch (err) {
       console.error('Failed to set active chat on job:', err);
+    }
+  }, []);
+
+  const removeJobChat = useCallback(async (chatId: string, targetJobId?: string) => {
+    const api = getMatterApi();
+    const currentMatter = matterRef.current;
+    const jobId = targetJobId ?? activeJobIdRef.current;
+    if (!jobId) {
+      return;
+    }
+
+    setJobStates((prev) => {
+      const current = prev[jobId] ?? EMPTY_JOB_STATE;
+      const chats = current.chats.filter((id) => id !== chatId);
+      const activeChatId = current.activeChatId === chatId ? chats[0] : current.activeChatId;
+      return {
+        ...prev,
+        [jobId]: {
+          ...current,
+          chats,
+          activeChatId,
+        },
+      };
+    });
+
+    if (!api || !currentMatter || typeof api.removeJobChat !== 'function') {
+      return;
+    }
+    try {
+      const updated = await api.removeJobChat(currentMatter.id, jobId, chatId);
+      setJobStates((prev) => ({ ...prev, [jobId]: updated }));
+    } catch (err) {
+      console.error('Failed to remove chat from job:', err);
     }
   }, []);
 
@@ -600,6 +644,7 @@ export function useWorkbenchMatter(): WorkbenchMatterState {
     removeJobDocument,
     recordJobChat,
     selectJobChat,
+    removeJobChat,
     updateArrangement,
     refreshRecent,
   };

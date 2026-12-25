@@ -45,6 +45,13 @@ import { AppEvents } from '../constants/events';
 import { toastError, toastSuccess } from '../toasts';
 import { listMcpApps } from '../acp/mcp-apps';
 import { listTools } from '../acp/permissions';
+import {
+  acpGetSessionListItem,
+  acpListRecentSessions,
+  acpRenameSession,
+  type SessionListItem,
+} from '../acp/sessions';
+import { formatAcpError } from '../acp/errors';
 import { isRetiredGooseChatApp } from '../utils/retiredApps';
 import { cn } from '../utils';
 import { useWorkbenchMatter } from './state/useWorkbenchMatter';
@@ -62,6 +69,14 @@ import {
   type WorkbenchControlContextValue,
 } from './WorkbenchControlContext';
 import { AgentPanel, type ActiveWorkbenchSession } from './agent/AgentPanel';
+import {
+  CHAT_SIDEBAR_BOUNDS,
+  CHAT_SIDEBAR_WIDTH_VARIABLE,
+  ChatSidebar,
+  sessionMetaFromListItem,
+  useChatSidebarState,
+  type ChatSessionMeta,
+} from './sidebar';
 import {
   DEFAULT_SPLIT,
   PANEL_BOUNDS,
@@ -456,13 +471,17 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const mainRef = useRef<HTMLElement>(null);
   const documentsAreaRef = useRef<HTMLDivElement>(null);
   const [panelWidths, setPanelWidth] = usePanelWidths();
+  const chatSidebar = useChatSidebarState();
+  const [sessionMetaById, setSessionMetaById] = useState<Record<string, ChatSessionMeta>>({});
+  const attemptedChatMetaIdsRef = useRef<Set<string>>(new Set());
   const panelWidthStyle = useMemo(
     () =>
       ({
+        [CHAT_SIDEBAR_WIDTH_VARIABLE]: `${chatSidebar.width}px`,
         [PANEL_WIDTH_VARIABLES.agent]: `${panelWidths.agent}px`,
         [PANEL_WIDTH_VARIABLES.drawer]: `${panelWidths.drawer}px`,
       }) as React.CSSProperties,
-    [panelWidths]
+    [chatSidebar.width, panelWidths]
   );
   const flashSeqRef = useRef(0);
   const composerAttachmentSeqRef = useRef(0);
@@ -470,6 +489,95 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const darklineOcrUnavailableRef = useRef(false);
 
   const activeChatId = workbench.activeJobState.activeChatId;
+
+  const allMatterChatIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const jobState of Object.values(workbench.jobStates)) {
+      for (const chatId of jobState.chats) {
+        ids.add(chatId);
+      }
+    }
+    for (const chatId of workbench.activeJobState.chats) {
+      ids.add(chatId);
+    }
+    return Array.from(ids);
+  }, [workbench.jobStates, workbench.activeJobState.chats]);
+
+  useEffect(() => {
+    if (allMatterChatIds.length === 0) {
+      return;
+    }
+    let mounted = true;
+    const missingIds = allMatterChatIds.filter((id) => !attemptedChatMetaIdsRef.current.has(id));
+    if (missingIds.length === 0) {
+      return;
+    }
+    for (const id of missingIds) {
+      attemptedChatMetaIdsRef.current.add(id);
+    }
+
+    const loadMeta = async () => {
+      try {
+        const recent = await acpListRecentSessions(100);
+        const byId = new Map<string, SessionListItem>(recent.map((item) => [item.id, item]));
+        const nextMeta: Record<string, ChatSessionMeta> = {};
+
+        for (const id of missingIds) {
+          const matched = byId.get(id);
+          if (matched) {
+            nextMeta[id] = sessionMetaFromListItem(matched);
+          } else {
+            try {
+              const info = await acpGetSessionListItem(id);
+              nextMeta[id] = sessionMetaFromListItem(info);
+            } catch {
+              // Session may not be loaded yet
+            }
+          }
+        }
+
+        if (mounted && Object.keys(nextMeta).length > 0) {
+          setSessionMetaById((prev) => ({ ...prev, ...nextMeta }));
+        }
+      } catch {
+        for (const id of missingIds) {
+          attemptedChatMetaIdsRef.current.delete(id);
+        }
+      }
+    };
+
+    void loadMeta();
+    return () => {
+      mounted = false;
+    };
+  }, [allMatterChatIds]);
+
+  const sessionTitlesById = useMemo(() => {
+    const titles: Record<string, string> = {};
+    for (const [id, meta] of Object.entries(sessionMetaById)) {
+      if (meta.title) {
+        titles[id] = meta.title;
+      }
+    }
+    return titles;
+  }, [sessionMetaById]);
+
+  const handleSessionTitleChange = useCallback((sessionId: string, title: string) => {
+    setSessionMetaById((prev) => {
+      const existing = prev[sessionId];
+      if (existing?.title === title) {
+        return prev;
+      }
+      return {
+        ...prev,
+        [sessionId]: {
+          ...existing,
+          title,
+          updatedAt: existing?.updatedAt ?? new Date().toISOString(),
+        },
+      };
+    });
+  }, []);
 
   const availableViewsByUri = useMemo(
     () => new Map(availableViews.map((view) => [view.resourceUri, view])),
@@ -2083,7 +2191,59 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     }));
   }, [updateArrangement]);
 
-  // Keyboard shortcut: ⌘\ (macOS) or Ctrl+\ (Windows/Linux) toggles agent panel visibility
+  const toggleChatSidebar = useCallback(() => {
+    if (!chatSidebar.open && zoom.zoom !== null) {
+      dispatchPanes(zoomActions.clear());
+    }
+    chatSidebar.toggleOpen();
+  }, [chatSidebar, zoom.zoom]);
+
+  const handleSidebarSelectChat = useCallback(
+    (jobId: string, chatId: string) => {
+      void workbench.selectJobChat(chatId, jobId);
+      if (!isAgentVisible || zoomCoversAgent) {
+        focusAgent();
+      }
+      if (typeof window !== 'undefined' && window.innerWidth < 930) {
+        chatSidebar.setOpen(false);
+      }
+    },
+    [workbench.selectJobChat, isAgentVisible, zoomCoversAgent, focusAgent, chatSidebar]
+  );
+
+  const handleSidebarNewChat = useCallback(
+    (jobId: string) => {
+      void workbench.selectJobChat(undefined, jobId);
+      focusAgent();
+      if (typeof window !== 'undefined' && window.innerWidth < 930) {
+        chatSidebar.setOpen(false);
+      }
+    },
+    [workbench.selectJobChat, focusAgent, chatSidebar]
+  );
+
+  const handleSidebarRenameChat = useCallback(async (chatId: string, newTitle: string) => {
+    const trimmed = newTitle.trim();
+    if (!trimmed) return;
+    setSessionMetaById((prev) => ({
+      ...prev,
+      [chatId]: { ...prev[chatId], title: trimmed },
+    }));
+    try {
+      await acpRenameSession(chatId, trimmed);
+    } catch (error) {
+      toastError({ title: "Couldn't rename chat", msg: formatAcpError(error) });
+    }
+  }, []);
+
+  const handleSidebarRemoveChat = useCallback(
+    async (jobId: string, chatId: string) => {
+      await workbench.removeJobChat(chatId, jobId);
+    },
+    [workbench.removeJobChat]
+  );
+
+  // Keyboard shortcuts: ⌘\ (Ctrl+\) toggles Agent panel; ⌘B (Ctrl+B) toggles chat sidebar
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isControlView) {
@@ -2093,11 +2253,33 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       if (modifier && !event.shiftKey && !event.altKey && event.key === '\\') {
         event.preventDefault();
         toggleAgentHidden();
+        return;
+      }
+      if (
+        modifier &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'b' &&
+        workbench.matter &&
+        workbench.activeJob
+      ) {
+        if (event.target instanceof HTMLElement && event.target.isContentEditable) {
+          return;
+        }
+        event.preventDefault();
+        toggleChatSidebar();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isMac, isControlView, toggleAgentHidden]);
+  }, [
+    isMac,
+    isControlView,
+    toggleAgentHidden,
+    toggleChatSidebar,
+    workbench.matter,
+    workbench.activeJob,
+  ]);
 
   const handleOpenSettings = useCallback(
     (section?: string) => {
@@ -2282,7 +2464,25 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           </div>
         )}
 
-        <div className={cn('flex min-w-0 items-center', isControlView && 'hidden')}>
+        <div className={cn('flex min-w-0 items-center gap-1', isControlView && 'hidden')}>
+          {workbench.matter && workbench.activeJob && (
+            <button
+              type="button"
+              onClick={toggleChatSidebar}
+              aria-label="Toggle chat sidebar"
+              aria-pressed={chatSidebar.open && zoom.zoom === null}
+              title={isMac ? 'Toggle chat sidebar (⌘B)' : 'Toggle chat sidebar (Ctrl+B)'}
+              data-testid="toggle-chat-sidebar-button"
+              className={cn(
+                'no-drag flex h-7 w-7 flex-none items-center justify-center rounded-full transition-colors',
+                chatSidebar.open && zoom.zoom === null
+                  ? 'bg-background-tertiary text-text-primary'
+                  : 'text-text-tertiary hover:bg-background-tertiary hover:text-text-primary'
+              )}
+            >
+              <PanelLeft className="h-3.5 w-3.5" />
+            </button>
+          )}
           <MatterJobSelector
             matter={workbench.matter}
             folderPath={workbench.folderPath}
@@ -2481,6 +2681,38 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               </div>
             ) : (
               <>
+                <ChatSidebar
+                  matterName={workbench.matter.name}
+                  jobs={workbench.jobs}
+                  activeJobId={workbench.activeJobId}
+                  activeChatId={activeChatId}
+                  jobStates={workbench.jobStates}
+                  sessionMetaById={sessionMetaById}
+                  open={chatSidebar.open}
+                  hidden={zoom.zoom !== null}
+                  onClose={() => chatSidebar.setOpen(false)}
+                  onSelectChat={handleSidebarSelectChat}
+                  onNewChat={handleSidebarNewChat}
+                  onRenameChat={handleSidebarRenameChat}
+                  onRemoveChat={handleSidebarRemoveChat}
+                  onCreateJob={workbench.createJob}
+                />
+
+                {chatSidebar.open && (
+                  <PanelResizeHandle
+                    label="Width of the chat sidebar"
+                    edge="right"
+                    width={chatSidebar.width}
+                    bounds={CHAT_SIDEBAR_BOUNDS}
+                    variable={CHAT_SIDEBAR_WIDTH_VARIABLE}
+                    containerRef={mainRef}
+                    getAvailableWidth={() => mainRef.current?.clientWidth}
+                    onWidthChange={chatSidebar.setWidth}
+                    onCollapse={() => chatSidebar.setOpen(false)}
+                    className={zoom.zoom === null ? 'hidden md:block' : 'hidden'}
+                  />
+                )}
+
                 {isAgentVisible && (
                   <AgentPanel
                     matter={workbench.matter}
@@ -2508,6 +2740,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                     zoomed={zoom.agentZoomed}
                     hidden={zoomCoversAgent}
                     onToggleZoom={zoom.canZoomAgent ? zoom.toggleAgentZoom : undefined}
+                    chatSidebarOpen={chatSidebar.open && zoom.zoom === null}
+                    externalSessionTitles={sessionTitlesById}
+                    onSessionTitleChange={handleSessionTitleChange}
                   />
                 )}
 

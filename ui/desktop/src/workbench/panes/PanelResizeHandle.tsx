@@ -23,8 +23,12 @@ export interface PanelResizeHandleProps {
   getAvailableWidth?: () => number | undefined;
   /** The drag ended, or a key or a double click changed the width. */
   onWidthChange: (width: number) => void;
+  /** Optional drag-past-minimum collapse callback (e.g. for the collapsible chat sidebar). */
+  onCollapse?: () => void;
   className?: string;
 }
+
+const COLLAPSE_DRAG_RATIO = 0.65;
 
 /**
  * The line on the edge of a panel. Drag it, or use the arrow keys; a double click or Enter gives
@@ -39,6 +43,7 @@ export function PanelResizeHandle({
   containerRef,
   getAvailableWidth,
   onWidthChange,
+  onCollapse,
   className,
 }: PanelResizeHandleProps) {
   const dragRef = useRef<{
@@ -47,6 +52,7 @@ export function PanelResizeHandle({
     startWidth: number;
     available: number | undefined;
     latest: number;
+    willCollapse: boolean;
     moved: boolean;
   } | null>(null);
 
@@ -68,6 +74,7 @@ export function PanelResizeHandle({
       startWidth,
       available,
       latest: startWidth,
+      willCollapse: false,
       moved: false,
     };
   };
@@ -76,11 +83,15 @@ export function PanelResizeHandle({
     const drag = dragRef.current;
     if (!drag) return;
     drag.moved = true;
-    drag.latest = clampPanelWidth(
-      bounds,
-      drag.startWidth + direction * (event.clientX - drag.startX),
-      drag.available
-    );
+    const rawWidth = drag.startWidth + direction * (event.clientX - drag.startX);
+    const collapseThreshold = Math.round(bounds.min * COLLAPSE_DRAG_RATIO);
+    drag.willCollapse = Boolean(onCollapse) && rawWidth < collapseThreshold;
+    if (drag.willCollapse) {
+      event.currentTarget.dataset.collapseReady = 'true';
+    } else {
+      delete event.currentTarget.dataset.collapseReady;
+    }
+    drag.latest = clampPanelWidth(bounds, rawWidth, drag.available);
     if (drag.frame) return;
     drag.frame = window.requestAnimationFrame(() => {
       drag.frame = 0;
@@ -94,9 +105,15 @@ export function PanelResizeHandle({
     dragRef.current = null;
     if (drag.frame) window.cancelAnimationFrame(drag.frame);
     delete event.currentTarget.dataset.dragging;
+    delete event.currentTarget.dataset.collapseReady;
     containerRef.current?.removeAttribute('data-resizing');
     // A click with no move keeps the width, also when the window now shows the panel narrower.
     if (!drag.moved) return;
+    if (drag.willCollapse && onCollapse) {
+      containerRef.current?.style.setProperty(variable, `${width}px`);
+      onCollapse();
+      return;
+    }
     containerRef.current?.style.setProperty(variable, `${drag.latest}px`);
     onWidthChange(drag.latest);
   };

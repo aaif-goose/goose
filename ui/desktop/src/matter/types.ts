@@ -329,6 +329,7 @@ export interface MatterElectronAPI {
     jobId: string,
     chatId: string | undefined
   ) => Promise<PersonJobState>;
+  removeJobChat: (matterId: string, jobId: string, chatId: string) => Promise<PersonJobState>;
   saveArrangement: (
     matterId: string,
     jobId: string,
