@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { EXAMPLE_OFFER } from './fixture.js';
-import {
-  ResponseOfferSchema,
-  responseSelectionHeading,
-  responseSelectionMessage,
-} from './packages.js';
+import { selectionHeading, selectionMessage } from '../offer/offer.js';
+import { ResponseOfferSchema, responsePackageOffer } from './packages.js';
 
-const offer = ResponseOfferSchema.parse(EXAMPLE_OFFER);
+const offer = responsePackageOffer(ResponseOfferSchema.parse(EXAMPLE_OFFER));
 
 function messagesFor(change: (draft: typeof EXAMPLE_OFFER) => void): string[] {
   const draft = structuredClone(EXAMPLE_OFFER);
@@ -59,9 +56,9 @@ describe('ResponseOfferSchema', () => {
   });
 });
 
-describe('responseSelectionMessage', () => {
+describe('selectionMessage', () => {
   it('gives the package, the chosen wording, the extras and the instructions', () => {
-    const message = responseSelectionMessage(offer, {
+    const message = selectionMessage(offer, {
       packageId: 'B',
       options: { feature: '2' },
       extraIds: ['client'],
@@ -80,12 +77,12 @@ describe('responseSelectionMessage', () => {
         'My instructions: Keep claim 7.',
       ].join('\n')
     );
-    expect(message.startsWith(responseSelectionHeading(offer, offer.packages[1]))).toBe(true);
+    expect(message.startsWith(selectionHeading(offer, offer.packages[1]))).toBe(true);
   });
 
   it('uses the suggested option when the attorney did not change it', () => {
     expect(
-      responseSelectionMessage(offer, { packageId: 'B', options: {}, extraIds: [], note: '' })
+      selectionMessage(offer, { packageId: 'B', options: {}, extraIds: [], note: '' })
     ).toContain('ceramic coating');
   });
 });

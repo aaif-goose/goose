@@ -1,15 +1,19 @@
 ---
 name: idf-triage
-description: "First-pass Invention Disclosure Form (IDF) evaluation across six screens: urgent bar-date and public-disclosure risk (EP absolute novelty vs. US 1-year grace), novelty signals, Art. 52/§101 eligibility, detectability vs. trade secret, claimable features, and inventor gaps. Use when triaging a new invention disclosure."
+description: "First-pass Invention Disclosure Form (IDF) evaluation across six screens: urgent bar-date and public-disclosure risk (EP absolute novelty vs. US 1-year grace), novelty signals, Art. 52/§101 eligibility, detectability vs. trade secret, claimable features, and inventor gaps. Then offers complete filing plans with broad to narrow claims to choose from. Use when triaging a new invention disclosure."
 metadata:
-  last_verified: "2026-12-21"
+  last_verified: "2026-12-25"
   freshness_window: "180d"
   jurisdictions: "EPO, USPTO, DE, PCT"
 ---
 
 # Invention Disclosure Form (IDF) Triage
 
-Perform a disciplined six-screen intake evaluation of a new Invention Disclosure Form (IDF) to help patent counsel decide whether to **PURSUE**, **INVESTIGATE**, or **DECLINE** patent protection — surfacing urgent public-disclosure bar dates at the very top of the memo.
+Perform a disciplined six-screen intake evaluation of a new Invention Disclosure Form (IDF) to help patent counsel decide whether to **PURSUE**, **INVESTIGATE**, or **DECLINE** patent protection — surfacing urgent public-disclosure bar dates at the very top of the memo. Then put complete **filing plans** in front of the attorney, who chooses before anything is drafted.
+
+## Reference Module (Load Before You Offer the Plans)
+
+- `load_skill(name: "idf-triage/references/filing-plans.md")` — which plans fit which situation, grace periods after a publication (including the German utility model), broad to narrow claim options, strength, extras.
 
 ## Intake & Confidentiality First
 
@@ -26,9 +30,10 @@ Perform a disciplined six-screen intake evaluation of a new Invention Disclosure
 Extract every past, pending, or planned external event from the IDF (conference papers, arXiv preprints, theses, GitHub/open-source commits, trade-show demos, customer pitches without NDA, beta deployments, commercial offers/sales, standards submissions):
 
 - **EP / DE / PCT (EPC Art. 54(2), Art. 55; PatG §3):** **Strict absolute novelty — ZERO general grace period.** Any non-confidential disclosure anywhere in the world before the filing/priority date destroys novelty (only narrow 6-month exceptions exist for evident abuse or an officially recognized international exhibition under the Paris Convention).
-  - If a public disclosure already occurred -> flag **EP/DE/CN/JP patentability likely barred** (`RED [review]`).
+  - If a public disclosure already occurred -> flag **EP, DE and CN patents likely barred** for what was shown (`RED [review]`).
+  - **Then check what is still open.** A **German utility model** disregards the applicant's own disclosure in the 6 months before filing (§3(1) GebrMG), but not for processes. Japan and Korea have a conditional 1-year grace period. Details in `references/filing-plans.md`.
   - If a disclosure is scheduled (e.g., paper camera-ready, talk, launch) -> flag **hard pre-disclosure filing deadline** (`AMBER/RED`).
-- **US (35 U.S.C. §102(b)(1)):** Conditional **1-year grace period** for inventor-originated public disclosures (and third-party disclosures following an inventor public disclosure). Even when US §102(b)(1) may remain open, explicitly warn that: (a) foreign absolute-novelty rights (EP/DE/CN/JP) are already lost on publication, (b) intervening independent third-party filings/disclosures create risk, and (c) on-sale / public-use bars under §102(a)(1) require immediate counsel review.
+- **US (35 U.S.C. §102(b)(1)):** Conditional **1-year grace period** for inventor-originated public disclosures (and third-party disclosures following an inventor public disclosure). Even when US §102(b)(1) may remain open, explicitly warn that: (a) patent rights in EP, DE and CN are likely already lost on publication, (b) intervening independent third-party filings/disclosures create risk, and (c) on-sale / public-use bars under §102(a)(1) require immediate counsel review.
 - **Missing disclosure dates:** If the IDF omits disclosure history, flag `AMBER — DISCLOSURE STATUS UNCONFIRMED` and place disclosure confirmation as Question #1 for the inventors.
 
 ---
@@ -89,17 +94,42 @@ List concise, numbered questions the attorney should put to the inventors before
 
 ---
 
-## Triage Verdict & Deliverable Format
+## Triage Memo
 
-Deliver the memo directly in your reply (and optionally generate a new `.docx` via `write_docx` only if asked; never overwrite an existing `.docx`):
+Deliver the memo in your reply, short enough to read before the plans:
 
 1. **URGENT Bar-Date & Public-Disclosure Banner** (Screen 1 — always first).
-2. **Triage Recommendation:** exactly one of:
-   - **`PURSUE`** — No fatal bar identified, plausible technical delta, workable eligibility and detectability posture (specify recommended next step: provisional/priority filing, EP/DE/US drafting, or targeted prior-art search).
-   - **`INVESTIGATE`** — Promising technical core, but decision depends on resolving specific inventor gaps, disclosure timing, eligibility hooks, or a deeper `prior-art-search`.
+2. **Triage recommendation:** exactly one of:
+   - **`PURSUE`** — No fatal bar identified, plausible technical delta, workable eligibility and detectability posture.
+   - **`INVESTIGATE`** — Promising technical core, but the decision depends on specific inventor gaps, disclosure timing, eligibility hooks, or a deeper `prior-art-search`.
    - **`DECLINE` (or `TRADE SECRET`)** — Apparent knockout art, fatal bar date across target markets, non-technical/ineligible core with no technical hook, or undetectable internal know-how better held as a trade secret.
-3. **Screens 2–6 Summary Tables & Inventor Questions.**
+3. **Screens 2–6 summary tables & inventor questions.**
 4. **Disclaimer:** preliminary analytical triage for qualified patent counsel review — not a patentability determination or legal advice.
+
+---
+
+## Offer Filing Plans (STOP BEFORE DRAFTING)
+
+The attorney decides where, when and how broadly to file. Your job is to put complete, checked alternatives in front of them. Write no claim set and no document before they choose.
+
+1. **Load** `idf-triage/references/filing-plans.md`, and the reference module of `claim-drafting` for the wording of the claim options.
+2. **Name the questions** that decide between the plans: publication, closest prior art, eligibility, detectability, missing facts. Give your finding for each one.
+3. **Build 2–4 plans** that lead to different results. Each plan deals with **every** question, and says which protection the client can get, what it risks, and what you will prepare. The recommended plan must agree with the triage recommendation.
+4. **Give each plan that files a choice of scope**: broad, middle and narrow wording for claim 1. Quote the passage of the disclosure behind each wording. If there is none, leave the basis empty.
+5. **Show them** with `offer_filing_plans`. PatBeam displays a chooser. If the tool refuses the offer, correct what it names and call it again. If the tool is not available, write the same content in your reply: a comparison table (questions × plans), then the choices, then the recommendation.
+6. **Stop.** Say in two or three sentences which plan you recommend and why, and wait.
+
+> **Confirmation Gate**: Continue only after the attorney chooses. Their message names the plan, the scope, the exact claim wording, the extras, and their own instructions. Their instructions win over the plan. If they combine plans or give their own wording, check it against the disclosure and the art first, and tell them the result.
+
+## After the Choice
+
+Prepare exactly the plan that the attorney chose:
+
+- **A plan that files:** load `claim-drafting` and build the claim set around the chosen claim 1. The choice answers its confirmation gate, so ask only what still blocks the draft. Use the broader and narrower options as a guide for the dependent claims.
+- **A plan that searches first:** load `prior-art-search`. Then offer the plans again with the new findings.
+- **A plan that keeps it secret or does not file:** a short memo with the reasons, what stays open, and until when.
+
+Create a new `.docx` with `write_docx`. **Never** overwrite an existing `.docx`: stage changes with `propose_docx_changes`.
 
 ## What This Skill Does Not Do
 

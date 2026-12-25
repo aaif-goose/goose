@@ -1,12 +1,12 @@
 import { useId, useMemo, useState } from 'react';
 import {
+  type OfferedPackage,
+  type PackageOffer,
   type ResponseChoice,
   type ResponseChoiceOption,
-  type ResponseOffer,
-  type ResponsePackage,
   type ResponseStrength,
-  responseSelectionHeading,
-  responseSelectionMessage,
+  selectionHeading,
+  selectionMessage,
 } from '@patbeam/craft';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../utils';
@@ -24,6 +24,59 @@ const STRENGTH: Record<ResponseStrength, { label: string; dot: string }> = {
   weak: { label: 'Weak', dot: 'bg-background-danger' },
 };
 
+interface OfferWords {
+  region: string;
+  title: string;
+  point: string;
+  pack: string;
+  protection: string;
+  answers: string;
+  drafts: string;
+  noBasis: string;
+  button: string;
+  placeholder: string;
+}
+
+const WORDS: Record<PackageOffer['kind'], OfferWords> = {
+  response: {
+    region: 'Response packages',
+    title: 'Choose a response package',
+    point: 'Objection',
+    pack: 'package',
+    protection: 'Protection that remains',
+    answers: 'Answer to each objection',
+    drafts: 'PatBeam then drafts',
+    noBasis: 'No basis found yet. Check it before you use this wording.',
+    button: 'Draft package',
+    placeholder: 'Your own claim wording, points not to argue, or parts of another package',
+  },
+  filing: {
+    region: 'Filing plans',
+    title: 'Choose a filing plan',
+    point: 'Question',
+    pack: 'plan',
+    protection: 'Protection you can get',
+    answers: 'How it deals with each question',
+    drafts: 'PatBeam then prepares',
+    noBasis: 'Not found in the disclosure yet. Ask the inventors before you use this wording.',
+    button: 'Prepare plan',
+    placeholder: 'Your own claim wording, countries, budget, or parts of another plan',
+  },
+};
+
+function DateNote({ offer }: { offer: PackageOffer }) {
+  if (!offer.dateNote) return null;
+  return offer.kind === 'filing' ? (
+    <p className="mt-0.5 text-xs leading-[17px] text-text-primary">
+      {offer.dateNote} Confirm it with the inventors.
+    </p>
+  ) : (
+    <p className="mt-0.5 text-xs leading-[17px] text-text-secondary">
+      Response period: {offer.dateNote}. Computed by PatBeam. Confirm it in your docketing system.
+    </p>
+  );
+}
+
 function Strength({ value }: { value: ResponseStrength }) {
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
@@ -36,14 +89,14 @@ function Strength({ value }: { value: ResponseStrength }) {
   );
 }
 
-function Comparison({ offer, selectedId }: { offer: ResponseOffer; selectedId: string }) {
+function Comparison({ offer, selectedId }: { offer: PackageOffer; selectedId: string }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-collapse text-xs leading-[17px]">
         <thead>
           <tr className="text-left text-text-secondary">
             <th scope="col" className="py-1.5 pr-3 font-medium">
-              Objection
+              {WORDS[offer.kind].point}
             </th>
             {offer.packages.map(({ id }) => (
               <th
@@ -57,14 +110,14 @@ function Comparison({ offer, selectedId }: { offer: ResponseOffer; selectedId: s
           </tr>
         </thead>
         <tbody>
-          {offer.objections.map((objection) => (
-            <tr key={objection.id} className="border-t border-border-secondary align-top">
+          {offer.points.map((point) => (
+            <tr key={point.id} className="border-t border-border-secondary align-top">
               <th scope="row" className="py-2 pr-3 text-left text-text-primary [font-weight:400]">
-                {objection.title}
-                <span className="mt-0.5 block text-text-secondary">{objection.finding}</span>
+                {point.title}
+                <span className="mt-0.5 block text-text-secondary">{point.finding}</span>
               </th>
               {offer.packages.map((pack) => {
-                const answer = pack.answers.find((item) => item.objection === objection.id);
+                const answer = pack.answers.find((item) => item.point === point.id);
                 return (
                   <td
                     key={pack.id}
@@ -85,11 +138,9 @@ function Comparison({ offer, selectedId }: { offer: ResponseOffer; selectedId: s
   );
 }
 
-function Basis({ option }: { option: ResponseChoiceOption }) {
+function Basis({ option, noBasis }: { option: ResponseChoiceOption; noBasis: string }) {
   if (option.basis.length === 0) {
-    return option.claim_wording ? (
-      <p className="text-text-primary">No basis found yet. Check it before you use this wording.</p>
-    ) : null;
+    return option.claim_wording ? <p className="text-text-primary">{noBasis}</p> : null;
   }
   return (
     <ul className="flex flex-col gap-0.5">
@@ -126,10 +177,12 @@ function Basis({ option }: { option: ResponseChoiceOption }) {
 
 function Choice({
   choice,
+  noBasis,
   value,
   onChange,
 }: {
   choice: ResponseChoice;
+  noBasis: string;
   value: string;
   onChange: (optionId: string) => void;
 }) {
@@ -164,7 +217,7 @@ function Choice({
               <p className="text-text-primary [overflow-wrap:anywhere]">“{option.claim_wording}”</p>
             )}
             <p>{option.effect}</p>
-            <Basis option={option} />
+            <Basis option={option} noBasis={noBasis} />
             {option.risks.map((risk) => (
               <p key={risk}>Risk: {risk}</p>
             ))}
@@ -194,53 +247,54 @@ function PackageDetails({
   options,
   onOption,
 }: {
-  offer: ResponseOffer;
-  pack: ResponsePackage;
+  offer: PackageOffer;
+  pack: OfferedPackage;
   options: Readonly<Record<string, string>>;
   onOption: (choiceId: string, optionId: string) => void;
 }) {
+  const words = WORDS[offer.kind];
   return (
     <div className="flex flex-col gap-3 border-t border-border-secondary px-3 py-3 text-xs leading-[17px] text-text-secondary">
-      <Lines title="Protection that remains" lines={[pack.protection]} />
+      <Lines title={words.protection} lines={[pack.protection]} />
       {pack.choices.map((choice) => (
         <Choice
           key={choice.id}
           choice={choice}
+          noBasis={words.noBasis}
           value={options[choice.id] ?? choice.suggested}
           onChange={(optionId) => onOption(choice.id, optionId)}
         />
       ))}
       <Lines
-        title="Answer to each objection"
-        lines={pack.answers.map(({ objection, how }) => {
-          const title = offer.objections.find(({ id }) => id === objection)?.title ?? objection;
-          return `${title}: ${how}`;
+        title={words.answers}
+        lines={pack.answers.map(({ point, how }) => {
+          const title = offer.points.find(({ id }) => id === point)?.title ?? point;
+          return title.endsWith('?') ? `${title} ${how}` : `${title}: ${how}`;
         })}
       />
       <Lines title="Advantages" lines={pack.advantages} />
       <Lines title="Risks" lines={pack.risks} />
-      <Lines title="PatBeam then drafts" lines={pack.drafts} />
+      <Lines title={words.drafts} lines={pack.drafts} />
     </div>
   );
 }
 
 export interface ResponsePackagesProps {
-  offer: ResponseOffer;
+  offer: PackageOffer;
   /** Sends the choice to the agent. Left out where the chat cannot take a message. */
   onChoose?: (message: string) => void;
 }
 
-/** The response packages for one office action. The attorney chooses, and only then the agent drafts. */
+/** The packages for one office action, or the filing plans for one invention. The attorney chooses, and only then the agent drafts. */
 export function ResponsePackages({ offer, onChoose }: ResponsePackagesProps) {
   const { isAgentWorking, isReadOnly, sentTexts } = useResponseChat();
+  const words = WORDS[offer.kind];
   const packageName = useId();
   const noteId = useId();
 
   const sentPackage = useMemo(() => {
     for (const text of sentTexts) {
-      const sent = offer.packages.find((pack) =>
-        text.startsWith(responseSelectionHeading(offer, pack))
-      );
+      const sent = offer.packages.find((pack) => text.startsWith(selectionHeading(offer, pack)));
       if (sent) return sent;
     }
     return undefined;
@@ -255,7 +309,7 @@ export function ResponsePackages({ offer, onChoose }: ResponsePackagesProps) {
 
   const choose = () =>
     onChoose?.(
-      responseSelectionMessage(offer, {
+      selectionMessage(offer, {
         packageId: selectedId,
         options: options[selectedId] ?? {},
         extraIds,
@@ -265,21 +319,16 @@ export function ResponsePackages({ offer, onChoose }: ResponsePackagesProps) {
 
   return (
     <section
-      aria-label="Response packages"
+      aria-label={words.region}
       className="mt-3 flex flex-col gap-3 rounded-xl border border-border-secondary bg-background-primary p-3 font-sans"
     >
       <header>
-        <h3 className="text-sm font-medium text-text-primary">Choose a response package</h3>
-        <p className="mt-0.5 text-xs leading-[17px] text-text-secondary">{offer.office_action}</p>
-        {offer.response_window && (
-          <p className="mt-0.5 text-xs leading-[17px] text-text-secondary">
-            Response period: {offer.response_window}. Computed by PatBeam. Confirm it in your
-            docketing system.
-          </p>
-        )}
-        {offer.not_read.length > 0 && (
+        <h3 className="text-sm font-medium text-text-primary">{words.title}</h3>
+        <p className="mt-0.5 text-xs leading-[17px] text-text-secondary">{offer.subject}</p>
+        <DateNote offer={offer} />
+        {offer.notRead.length > 0 && (
           <p className="mt-0.5 text-xs leading-[17px] text-text-primary">
-            Not read: {offer.not_read.join(', ')}
+            Not read: {offer.notRead.join(', ')}
           </p>
         )}
       </header>
@@ -291,7 +340,7 @@ export function ResponsePackages({ offer, onChoose }: ResponsePackagesProps) {
         changes if: {offer.recommendation.unless}
       </p>
 
-      <div role="radiogroup" aria-label="Package" className="flex flex-col gap-2">
+      <div role="radiogroup" aria-label={words.region} className="flex flex-col gap-2">
         {offer.packages.map((pack) => {
           const isSelected = pack.id === selectedId;
           return (
@@ -381,7 +430,7 @@ export function ResponsePackages({ offer, onChoose }: ResponsePackagesProps) {
             value={note}
             onChange={(event) => setNote(event.target.value)}
             rows={2}
-            placeholder="Your own claim wording, points not to argue, or parts of another package"
+            placeholder={words.placeholder}
             className={cn(
               'w-full resize-y rounded-lg border border-border-secondary bg-background-primary px-2.5 py-1.5 text-[13px] leading-[18px] text-text-primary placeholder:text-text-tertiary',
               focusClass
@@ -389,13 +438,13 @@ export function ResponsePackages({ offer, onChoose }: ResponsePackagesProps) {
           />
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" size="sm" disabled={isAgentWorking} onClick={choose}>
-              Draft package {selectedId}
+              {words.button} {selectedId}
             </Button>
             <span role="status" className="text-xs leading-[17px] text-text-secondary">
               {isAgentWorking
                 ? 'You can choose when the agent is done.'
                 : sentPackage
-                  ? `You chose package ${sentPackage.id}. You can still choose another one.`
+                  ? `You chose ${words.pack} ${sentPackage.id}. You can still choose another one.`
                   : 'Nothing is drafted before you choose.'}
             </span>
           </div>
@@ -405,7 +454,7 @@ export function ResponsePackages({ offer, onChoose }: ResponsePackagesProps) {
   );
 }
 
-/** The chooser below an accepted `offer_response_packages` call, and nothing below any other call. */
+/** The chooser below an accepted `offer_response_packages` or `offer_filing_plans` call, and nothing below any other call. */
 export function ToolCallResponsePackages({
   toolName,
   toolArguments,
