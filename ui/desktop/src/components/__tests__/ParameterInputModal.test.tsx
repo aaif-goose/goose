@@ -48,7 +48,7 @@ describe('ParameterInputModal', () => {
     it('renders modal with parameters', () => {
       renderWithIntl(<ParameterInputModal {...defaultProps} />);
 
-      expect(screen.getByText('Recipe Parameters')).toBeInTheDocument();
+      expect(screen.getByText('Playbook Parameters')).toBeInTheDocument();
       expect(screen.getByText('Test parameter 1')).toBeInTheDocument();
       expect(screen.getByText('Test parameter 2')).toBeInTheDocument();
       expect(screen.getByText('Boolean parameter')).toBeInTheDocument();
@@ -70,7 +70,7 @@ describe('ParameterInputModal', () => {
       await user.type(screen.getByLabelText(/test parameter 1/i), 'test value');
       await user.selectOptions(screen.getByLabelText(/test parameter 2/i), 'option2');
 
-      const submitButton = screen.getByText('Start Recipe');
+      const submitButton = screen.getByText('Start Playbook');
       await user.click(submitButton);
 
       expect(defaultProps.onSubmit).toHaveBeenCalledWith({
@@ -108,7 +108,7 @@ describe('ParameterInputModal', () => {
       const user = userEvent.setup();
       renderWithIntl(<ParameterInputModal {...defaultProps} />);
 
-      const submitButton = screen.getByText('Start Recipe');
+      const submitButton = screen.getByText('Start Playbook');
       await user.click(submitButton);
 
       await waitFor(() => {
@@ -133,7 +133,7 @@ describe('ParameterInputModal', () => {
         />
       );
 
-      const submitButton = screen.getByText('Start Recipe');
+      const submitButton = screen.getByText('Start Playbook');
       await user.click(submitButton);
 
       await waitFor(() => {
@@ -205,7 +205,7 @@ describe('ParameterInputModal', () => {
         expect(screen.getByLabelText(new RegExp(`^${parameter.description}`))).toHaveValue(
           visibleValue
         );
-        await user.click(screen.getByText('Start Recipe'));
+        await user.click(screen.getByText('Start Playbook'));
 
         expect(onSubmit).not.toHaveBeenCalled();
       }
@@ -230,7 +230,7 @@ describe('ParameterInputModal', () => {
       );
 
       await user.type(screen.getByLabelText(/^Mode/), 'custom value');
-      await user.click(screen.getByText('Start Recipe'));
+      await user.click(screen.getByText('Start Playbook'));
 
       expect(onSubmit).toHaveBeenCalledWith({ mode: 'custom value' });
     });
@@ -254,7 +254,7 @@ describe('ParameterInputModal', () => {
         />
       );
 
-      await user.click(screen.getByText('Start Recipe'));
+      await user.click(screen.getByText('Start Playbook'));
 
       expect(onSubmit).toHaveBeenCalledWith({ topic: 'declared value' });
     });
@@ -298,7 +298,7 @@ describe('ParameterInputModal', () => {
         <ParameterInputModal {...defaultProps} onSubmit={onSubmit} parameters={[parameter]} />
       );
 
-      await user.click(screen.getByText('Start Recipe'));
+      await user.click(screen.getByText('Start Playbook'));
 
       expect(screen.getByText(`${parameter.description} has an invalid value`)).toBeInTheDocument();
       expect(onSubmit).not.toHaveBeenCalled();
@@ -325,7 +325,7 @@ describe('ParameterInputModal', () => {
       );
 
       await user.selectOptions(screen.getByLabelText('Mode'), 'safe');
-      await user.click(screen.getByText('Start Recipe'));
+      await user.click(screen.getByText('Start Playbook'));
 
       expect(onSubmit).toHaveBeenCalledWith({ mode: 'safe' });
     });
@@ -352,7 +352,7 @@ describe('ParameterInputModal', () => {
         );
 
         await user.clear(screen.getByLabelText('Topic'));
-        await user.click(screen.getByText('Start Recipe'));
+        await user.click(screen.getByText('Start Playbook'));
 
         expect(onSubmit).toHaveBeenCalledWith({ topic: '' });
       }
@@ -379,7 +379,7 @@ describe('ParameterInputModal', () => {
       );
 
       await user.selectOptions(screen.getByLabelText('Mode'), '');
-      await user.click(screen.getByText('Start Recipe'));
+      await user.click(screen.getByText('Start Playbook'));
 
       expect(screen.getByText('Mode has an invalid value')).toBeInTheDocument();
       expect(onSubmit).not.toHaveBeenCalled();
@@ -408,7 +408,7 @@ describe('ParameterInputModal', () => {
         );
 
         expect(screen.getByLabelText(/^Reserved parameter/)).toHaveValue('safe');
-        await user.click(screen.getByText('Start Recipe'));
+        await user.click(screen.getByText('Start Playbook'));
 
         const submittedValues = onSubmit.mock.calls[0][0];
         expect(Object.prototype.hasOwnProperty.call(submittedValues, key)).toBe(true);
@@ -435,7 +435,7 @@ describe('ParameterInputModal', () => {
       );
 
       await user.type(screen.getByLabelText(/^Prototype parameter/), 'safe');
-      await user.click(screen.getByText('Start Recipe'));
+      await user.click(screen.getByText('Start Playbook'));
 
       const submittedValues = onSubmit.mock.calls[0][0];
       expect(Object.prototype.hasOwnProperty.call(submittedValues, '__proto__')).toBe(true);
@@ -451,7 +451,7 @@ describe('ParameterInputModal', () => {
       const cancelButton = screen.getByText('Cancel');
       await user.click(cancelButton);
 
-      expect(screen.getByText('Cancel Recipe Setup')).toBeInTheDocument();
+      expect(screen.getByText('Cancel Playbook Setup')).toBeInTheDocument();
       expect(screen.getByText('What would you like to do?')).toBeInTheDocument();
     });
 
@@ -470,7 +470,7 @@ describe('ParameterInputModal', () => {
       renderWithIntl(<ParameterInputModal {...defaultProps} />);
 
       await user.click(screen.getByText('Cancel'));
-      await user.click(screen.getByText('Start New Chat (No Recipe)'));
+      await user.click(screen.getByText('Start New Chat (No Playbook)'));
 
       expect(defaultProps.onClose).toHaveBeenCalledTimes(1);
     });
@@ -485,7 +485,7 @@ describe('ParameterInputModal', () => {
       const backButton = screen.getByText('Back to Parameter Form');
       await user.click(backButton);
 
-      expect(screen.getByText('Recipe Parameters')).toBeInTheDocument();
+      expect(screen.getByText('Playbook Parameters')).toBeInTheDocument();
       expect(defaultProps.onClose).not.toHaveBeenCalled();
     });
   });
@@ -537,7 +537,7 @@ describe('ParameterInputModal', () => {
       expect(screen.getByLabelText(/^Topic/)).toHaveValue('release notes');
 
       await user.type(screen.getByLabelText(/^Document/), '/tmp/selected.txt');
-      await user.click(screen.getByText('Start Recipe'));
+      await user.click(screen.getByText('Start Playbook'));
 
       expect(onSubmit).toHaveBeenCalledWith({
         document: '/tmp/selected.txt',
@@ -602,7 +602,7 @@ describe('ParameterInputModal', () => {
       expect(screen.getByLabelText(/^Enabled/)).toHaveValue('false');
       expect(screen.getByLabelText(/^Iterations/)).toHaveValue(150);
 
-      await user.click(screen.getByText('Start Recipe'));
+      await user.click(screen.getByText('Start Playbook'));
 
       expect(onSubmit).toHaveBeenCalledWith({
         mode: 'safe',

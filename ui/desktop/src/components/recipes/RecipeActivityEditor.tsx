@@ -9,7 +9,7 @@ const i18n = defineMessages({
   },
   activitiesDescription: {
     id: 'recipeActivityEditor.activitiesDescription',
-    defaultMessage: 'The top-line prompts and activity buttons that will display in the recipe chat window.',
+    defaultMessage: 'The top-line prompts and activity buttons that will display in the playbook chat window.',
   },
   messageLabel: {
     id: 'recipeActivityEditor.messageLabel',
@@ -17,11 +17,11 @@ const i18n = defineMessages({
   },
   messageDescription: {
     id: 'recipeActivityEditor.messageDescription',
-    defaultMessage: 'A formatted message that will appear at the top of the recipe. Supports markdown formatting.',
+    defaultMessage: 'A formatted message that will appear at the top of the playbook. Supports markdown formatting.',
   },
   messagePlaceholder: {
     id: 'recipeActivityEditor.messagePlaceholder',
-    defaultMessage: 'Enter a user facing introduction message for your recipe (supports **bold**, *italic*, `code`, etc.)',
+    defaultMessage: 'Enter a user facing introduction message for your playbook (supports **bold**, *italic*, `code`, etc.)',
   },
   activityButtonsLabel: {
     id: 'recipeActivityEditor.activityButtonsLabel',
@@ -29,7 +29,7 @@ const i18n = defineMessages({
   },
   activityButtonsDescription: {
     id: 'recipeActivityEditor.activityButtonsDescription',
-    defaultMessage: 'Clickable buttons that will appear below the message to help users interact with your recipe.',
+    defaultMessage: 'Clickable buttons that will appear below the message to help users interact with your playbook.',
   },
   addNewActivityPlaceholder: {
     id: 'recipeActivityEditor.addNewActivityPlaceholder',

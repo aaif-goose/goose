@@ -5,7 +5,7 @@ import { useAiProvider } from './AiProviderContext';
 const i18n = defineMessages({
   recipesTitle: {
     id: 'connectProviderNotice.recipesTitle',
-    defaultMessage: 'Playbooks and recipes need an AI provider to run',
+    defaultMessage: 'Playbooks need an AI provider to run',
   },
   recipesDescription: {
     id: 'connectProviderNotice.recipesDescription',

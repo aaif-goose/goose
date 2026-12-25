@@ -14,7 +14,7 @@ const i18n = defineMessages({
   description: {
     id: 'recipeExtensionSelector.description',
     defaultMessage:
-      'Select which extensions should be available when running this recipe. Leave empty to use default extensions.',
+      'Select which extensions should be available when running this playbook. Leave empty to use default extensions.',
   },
   searchPlaceholder: {
     id: 'recipeExtensionSelector.searchPlaceholder',

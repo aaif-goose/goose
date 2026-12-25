@@ -81,7 +81,7 @@ vi.mock('./ImportRecipeForm', () => ({
   default: () => null,
   ImportRecipeButton: ({ onClick }: { onClick: () => void }) => (
     <button type="button" onClick={onClick}>
-      Import Recipe
+      Import Playbook
     </button>
   ),
 }));
@@ -323,10 +323,10 @@ describe('RecipesView starter playbooks & workbench launch', () => {
 
     // The list mounts again when the page fades in, so a button from before that is stale.
     await waitFor(
-      () => expect(screen.getByTitle('Use recipe').closest('.opacity-100')).not.toBeNull(),
+      () => expect(screen.getByTitle('Use playbook').closest('.opacity-100')).not.toBeNull(),
       { timeout: 2000 }
     );
-    fireEvent.click(screen.getByTitle('Use recipe'));
+    fireEvent.click(screen.getByTitle('Use playbook'));
 
     await waitFor(() => {
       expect(mocks.createSession).toHaveBeenCalledWith(matterDir, { recipeId: 'saved-custom-1' });
@@ -448,8 +448,8 @@ describe('RecipesView starter playbooks & workbench launch', () => {
 
     const playbook = PATENT_STARTER_PLAYBOOKS[0];
     expect(await screen.findByTitle(`Run ${playbook.recipe.title}`)).toBeDisabled();
-    expect(screen.getByTitle('Use recipe')).toBeDisabled();
+    expect(screen.getByTitle('Use playbook')).toBeDisabled();
     expect(screen.getByTitle('Open in new window')).toBeDisabled();
-    expect(screen.getByTitle(`Save ${playbook.recipe.title} to your recipes`)).toBeEnabled();
+    expect(screen.getByTitle(`Save ${playbook.recipe.title} to your playbooks`)).toBeEnabled();
   });
 });

@@ -25,7 +25,7 @@ const i18n = defineMessages({
   sourceLabel: { id: 'scheduleModal.sourceLabel', defaultMessage: 'Source:' },
   yaml: { id: 'scheduleModal.yaml', defaultMessage: 'YAML' },
   deepLink: { id: 'scheduleModal.deepLink', defaultMessage: 'Deep link' },
-  savedRecipes: { id: 'scheduleModal.savedRecipes', defaultMessage: 'Saved recipes' },
+  savedRecipes: { id: 'scheduleModal.savedRecipes', defaultMessage: 'Saved playbooks' },
   browseYaml: { id: 'scheduleModal.browseYaml', defaultMessage: 'Browse for YAML file...' },
   selected: { id: 'scheduleModal.selected', defaultMessage: 'Selected: {path}' },
   deepLinkPlaceholder: {
@@ -34,7 +34,7 @@ const i18n = defineMessages({
   },
   selectRecipePlaceholder: {
     id: 'scheduleModal.selectRecipePlaceholder',
-    defaultMessage: 'Select a saved recipe',
+    defaultMessage: 'Select a saved playbook',
   },
   alreadyScheduledOption: {
     id: 'scheduleModal.alreadyScheduledOption',
@@ -42,15 +42,15 @@ const i18n = defineMessages({
   },
   recipeAlreadyScheduled: {
     id: 'scheduleModal.recipeAlreadyScheduled',
-    defaultMessage: 'This recipe already has a schedule. Edit it from the Recipes list.',
+    defaultMessage: 'This playbook already has a schedule. Edit it from the Playbooks list.',
   },
-  loadingRecipes: { id: 'scheduleModal.loadingRecipes', defaultMessage: 'Loading recipes...' },
-  noSavedRecipes: { id: 'scheduleModal.noSavedRecipes', defaultMessage: 'No saved recipes found.' },
+  loadingRecipes: { id: 'scheduleModal.loadingRecipes', defaultMessage: 'Loading playbooks...' },
+  noSavedRecipes: { id: 'scheduleModal.noSavedRecipes', defaultMessage: 'No saved playbooks found.' },
   failedLoadRecipes: {
     id: 'scheduleModal.failedLoadRecipes',
-    defaultMessage: 'Failed to load recipes.',
+    defaultMessage: 'Failed to load playbooks.',
   },
-  recipeParsed: { id: 'scheduleModal.recipeParsed', defaultMessage: 'Recipe parsed successfully' },
+  recipeParsed: { id: 'scheduleModal.recipeParsed', defaultMessage: 'Playbook parsed successfully' },
   recipeTitle: { id: 'scheduleModal.recipeTitle', defaultMessage: 'Title: {title}' },
   recipeDescription: {
     id: 'scheduleModal.recipeDescription',
@@ -72,7 +72,7 @@ const i18n = defineMessages({
   },
   failedParseRecipe: {
     id: 'scheduleModal.failedParseRecipe',
-    defaultMessage: 'Failed to parse recipe from file.',
+    defaultMessage: 'Failed to parse playbook from file.',
   },
   invalidFileType: {
     id: 'scheduleModal.invalidFileType',
@@ -84,7 +84,7 @@ const i18n = defineMessages({
   },
   provideValidRecipe: {
     id: 'scheduleModal.provideValidRecipe',
-    defaultMessage: 'Please provide a valid recipe source.',
+    defaultMessage: 'Please provide a valid playbook source.',
   },
 });
 

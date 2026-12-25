@@ -68,21 +68,21 @@ describe('ScheduleModal', () => {
     await user.type(screen.getByLabelText(/name/i), 'my-job');
     await user.click(screen.getByRole('button', { name: 'Create Schedule' }));
     await waitFor(() => {
-      expect(screen.getByText('Please provide a valid recipe source.')).toBeInTheDocument();
+      expect(screen.getByText('Please provide a valid playbook source.')).toBeInTheDocument();
     });
 
     rerender(<ScheduleModal {...baseProps} isOpen={false} schedule={null} />);
     rerender(<ScheduleModal {...baseProps} isOpen schedule={existingSchedule} />);
 
     expect(screen.getByText('Edit Schedule')).toBeInTheDocument();
-    expect(screen.queryByText('Please provide a valid recipe source.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Please provide a valid playbook source.')).not.toBeInTheDocument();
   });
 
   it('loads saved recipes into a picker and creates a schedule from the selected one', async () => {
     const user = userEvent.setup();
     renderWithIntl(<ScheduleModal {...baseProps} isOpen schedule={null} />);
 
-    await user.click(screen.getByRole('button', { name: 'Saved recipes' }));
+    await user.click(screen.getByRole('button', { name: 'Saved playbooks' }));
 
     await waitFor(() => {
       expect(listSavedRecipes).toHaveBeenCalledTimes(1);
@@ -117,10 +117,10 @@ describe('ScheduleModal', () => {
     const user = userEvent.setup();
     renderWithIntl(<ScheduleModal {...baseProps} isOpen schedule={null} />);
 
-    await user.click(screen.getByRole('button', { name: 'Saved recipes' }));
+    await user.click(screen.getByRole('button', { name: 'Saved playbooks' }));
 
     await waitFor(() => {
-      expect(screen.getByText('No saved recipes found.')).toBeInTheDocument();
+      expect(screen.getByText('No saved playbooks found.')).toBeInTheDocument();
     });
   });
 
@@ -129,12 +129,12 @@ describe('ScheduleModal', () => {
     const user = userEvent.setup();
     renderWithIntl(<ScheduleModal {...baseProps} isOpen schedule={null} />);
 
-    await user.click(screen.getByRole('button', { name: 'Saved recipes' }));
+    await user.click(screen.getByRole('button', { name: 'Saved playbooks' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Failed to load recipes.')).toBeInTheDocument();
+      expect(screen.getByText('Failed to load playbooks.')).toBeInTheDocument();
     });
-    expect(screen.queryByText('No saved recipes found.')).not.toBeInTheDocument();
+    expect(screen.queryByText('No saved playbooks found.')).not.toBeInTheDocument();
   });
 
   it('blocks creating a schedule from an already-scheduled recipe', async () => {
@@ -142,7 +142,7 @@ describe('ScheduleModal', () => {
     const user = userEvent.setup();
     renderWithIntl(<ScheduleModal {...baseProps} isOpen schedule={null} />);
 
-    await user.click(screen.getByRole('button', { name: 'Saved recipes' }));
+    await user.click(screen.getByRole('button', { name: 'Saved playbooks' }));
     await waitFor(() => {
       expect(listSavedRecipes).toHaveBeenCalled();
     });
@@ -155,7 +155,7 @@ describe('ScheduleModal', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText('This recipe already has a schedule. Edit it from the Recipes list.')
+        screen.getByText('This playbook already has a schedule. Edit it from the Playbooks list.')
       ).toBeInTheDocument();
     });
     expect(baseProps.onSubmit).not.toHaveBeenCalled();
@@ -168,7 +168,7 @@ describe('ScheduleModal', () => {
     const user = userEvent.setup();
     renderWithIntl(<ScheduleModal {...baseProps} isOpen schedule={null} />);
 
-    await user.click(screen.getByRole('button', { name: 'Saved recipes' }));
+    await user.click(screen.getByRole('button', { name: 'Saved playbooks' }));
     await waitFor(() => {
       expect(listSavedRecipes).toHaveBeenCalled();
     });
@@ -188,7 +188,7 @@ describe('ScheduleModal', () => {
     await user.click(screen.getByRole('button', { name: 'Create Schedule' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Please provide a valid recipe source.')).toBeInTheDocument();
+      expect(screen.getByText('Please provide a valid playbook source.')).toBeInTheDocument();
     });
     expect(baseProps.onSubmit).not.toHaveBeenCalled();
   });

@@ -26,6 +26,7 @@ import {
   extractAgentViewFromToolCall,
   type AgentViewDescriptor,
 } from '../workbench/views/agentViewExtractor';
+import { ToolCallResponsePackages } from '../workbench/response';
 
 type LoadingStatus = 'loading' | 'success' | 'error';
 
@@ -340,6 +341,13 @@ export default function ToolCallWithResponse({
           </div>
         )}
       </div>
+
+      <ToolCallResponsePackages
+        toolName={toolCall.name}
+        toolArguments={toolCall.arguments}
+        toolResult={toolResponse?.toolResult}
+        onChoose={append}
+      />
 
       {/* MCP App */}
       {shouldShowMcpContent && hasMcpAppResourceURI && sessionId && (

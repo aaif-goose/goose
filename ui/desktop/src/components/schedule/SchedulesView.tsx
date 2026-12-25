@@ -45,7 +45,7 @@ const i18n = defineMessages({
   description: {
     id: 'schedulesView.description',
     defaultMessage:
-      'Create and manage scheduled tasks to run recipes automatically at specified times.',
+      'Create and manage scheduled tasks to run playbooks automatically at specified times.',
   },
   errorPrefix: { id: 'schedulesView.errorPrefix', defaultMessage: 'Error: {error}' },
   noSchedules: { id: 'schedulesView.noSchedules', defaultMessage: 'No schedules yet' },
@@ -56,7 +56,7 @@ const i18n = defineMessages({
   },
   confirmDelete: {
     id: 'schedulesView.confirmDelete',
-    defaultMessage: 'Remove schedule "{id}"? The recipe will be kept.',
+    defaultMessage: 'Remove schedule "{id}"? The playbook will be kept.',
   },
   schedulePaused: { id: 'schedulesView.schedulePaused', defaultMessage: 'Schedule Paused' },
   schedulePausedMsg: {

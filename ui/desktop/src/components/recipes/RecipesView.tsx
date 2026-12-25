@@ -78,7 +78,7 @@ import { defineMessages, useIntl } from '../../i18n';
 const i18n = defineMessages({
   deleteRecipeTitle: {
     id: 'recipesView.deleteRecipeTitle',
-    defaultMessage: 'Delete Recipe',
+    defaultMessage: 'Delete Playbook',
   },
   deleteRecipeConfirm: {
     id: 'recipesView.deleteRecipeConfirm',
@@ -86,11 +86,11 @@ const i18n = defineMessages({
   },
   deleteRecipeDetail: {
     id: 'recipesView.deleteRecipeDetail',
-    defaultMessage: 'Recipe file will be deleted.',
+    defaultMessage: 'Playbook file will be deleted.',
   },
   recipeDeletedSuccess: {
     id: 'recipesView.recipeDeletedSuccess',
-    defaultMessage: 'Recipe deleted successfully',
+    defaultMessage: 'Playbook deleted successfully',
   },
   deeplinkCopiedTitle: {
     id: 'recipesView.deeplinkCopiedTitle',
@@ -98,7 +98,7 @@ const i18n = defineMessages({
   },
   deeplinkCopiedMsg: {
     id: 'recipesView.deeplinkCopiedMsg',
-    defaultMessage: 'Recipe deeplink has been copied to clipboard',
+    defaultMessage: 'Playbook deeplink has been copied to clipboard',
   },
   copyFailedTitle: {
     id: 'recipesView.copyFailedTitle',
@@ -114,15 +114,15 @@ const i18n = defineMessages({
   },
   yamlCopiedMsg: {
     id: 'recipesView.yamlCopiedMsg',
-    defaultMessage: 'Recipe YAML has been copied to clipboard',
+    defaultMessage: 'Playbook YAML has been copied to clipboard',
   },
   copyYamlFailedMsg: {
     id: 'recipesView.copyYamlFailedMsg',
-    defaultMessage: 'Failed to copy recipe YAML to clipboard',
+    defaultMessage: 'Failed to copy playbook YAML to clipboard',
   },
   exportRecipeDialogTitle: {
     id: 'recipesView.exportRecipeDialogTitle',
-    defaultMessage: 'Export Recipe',
+    defaultMessage: 'Export Playbook',
   },
   yamlFiles: {
     id: 'recipesView.yamlFiles',
@@ -134,11 +134,11 @@ const i18n = defineMessages({
   },
   recipeExportedTitle: {
     id: 'recipesView.recipeExportedTitle',
-    defaultMessage: 'Recipe exported',
+    defaultMessage: 'Playbook exported',
   },
   recipeExportedMsg: {
     id: 'recipesView.recipeExportedMsg',
-    defaultMessage: 'Recipe saved to {filePath}',
+    defaultMessage: 'Playbook saved to {filePath}',
   },
   exportFailedTitle: {
     id: 'recipesView.exportFailedTitle',
@@ -146,7 +146,7 @@ const i18n = defineMessages({
   },
   exportFailedMsg: {
     id: 'recipesView.exportFailedMsg',
-    defaultMessage: 'Failed to export recipe to file',
+    defaultMessage: 'Failed to export playbook to file',
   },
   scheduleSavedTitle: {
     id: 'recipesView.scheduleSavedTitle',
@@ -154,7 +154,7 @@ const i18n = defineMessages({
   },
   scheduleSavedMsg: {
     id: 'recipesView.scheduleSavedMsg',
-    defaultMessage: 'Recipe will run {schedule}',
+    defaultMessage: 'Playbook will run {schedule}',
   },
   scheduleRemovedTitle: {
     id: 'recipesView.scheduleRemovedTitle',
@@ -162,7 +162,7 @@ const i18n = defineMessages({
   },
   scheduleRemovedMsg: {
     id: 'recipesView.scheduleRemovedMsg',
-    defaultMessage: 'Recipe will no longer run automatically',
+    defaultMessage: 'Playbook will no longer run automatically',
   },
   slashCommandSavedTitle: {
     id: 'recipesView.slashCommandSavedTitle',
@@ -170,7 +170,7 @@ const i18n = defineMessages({
   },
   slashCommandSavedMsg: {
     id: 'recipesView.slashCommandSavedMsg',
-    defaultMessage: 'Use /{command} to run this recipe',
+    defaultMessage: 'Use /{command} to run this playbook',
   },
   slashCommandRemovedTitle: {
     id: 'recipesView.slashCommandRemovedTitle',
@@ -178,7 +178,7 @@ const i18n = defineMessages({
   },
   slashCommandRemovedMsg: {
     id: 'recipesView.slashCommandRemovedMsg',
-    defaultMessage: 'Recipe slash command has been removed',
+    defaultMessage: 'Playbook slash command has been removed',
   },
   runs: {
     id: 'recipesView.runs',
@@ -194,7 +194,7 @@ const i18n = defineMessages({
   },
   useRecipe: {
     id: 'recipesView.useRecipe',
-    defaultMessage: 'Use recipe',
+    defaultMessage: 'Use playbook',
   },
   openInNewWindow: {
     id: 'recipesView.openInNewWindow',
@@ -202,11 +202,11 @@ const i18n = defineMessages({
   },
   editRecipe: {
     id: 'recipesView.editRecipe',
-    defaultMessage: 'Edit recipe',
+    defaultMessage: 'Edit playbook',
   },
   shareRecipe: {
     id: 'recipesView.shareRecipe',
-    defaultMessage: 'Share recipe',
+    defaultMessage: 'Share playbook',
   },
   copyDeeplink: {
     id: 'recipesView.copyDeeplink',
@@ -230,11 +230,11 @@ const i18n = defineMessages({
   },
   deleteRecipe: {
     id: 'recipesView.deleteRecipe',
-    defaultMessage: 'Delete recipe',
+    defaultMessage: 'Delete playbook',
   },
   errorLoadingRecipes: {
     id: 'recipesView.errorLoadingRecipes',
-    defaultMessage: 'Error Loading Recipes',
+    defaultMessage: 'Error Loading Playbooks',
   },
   tryAgain: {
     id: 'recipesView.tryAgain',
@@ -242,15 +242,15 @@ const i18n = defineMessages({
   },
   noSavedRecipes: {
     id: 'recipesView.noSavedRecipes',
-    defaultMessage: 'No saved recipes',
+    defaultMessage: 'No saved playbooks',
   },
   noSavedRecipesDescription: {
     id: 'recipesView.noSavedRecipesDescription',
-    defaultMessage: 'Saved recipes will show up here.',
+    defaultMessage: 'Saved playbooks will show up here.',
   },
   noMatchingRecipes: {
     id: 'recipesView.noMatchingRecipes',
-    defaultMessage: 'No matching recipes found',
+    defaultMessage: 'No matching playbooks found',
   },
   adjustSearchTerms: {
     id: 'recipesView.adjustSearchTerms',
@@ -258,20 +258,20 @@ const i18n = defineMessages({
   },
   recipesTitle: {
     id: 'recipesView.recipesTitle',
-    defaultMessage: 'Recipes',
+    defaultMessage: 'Playbooks',
   },
   createRecipe: {
     id: 'recipesView.createRecipe',
-    defaultMessage: 'Create Recipe',
+    defaultMessage: 'Create Playbook',
   },
   recipesDescription: {
     id: 'recipesView.recipesDescription',
     defaultMessage:
-      'View and manage your saved recipes to quickly start new sessions with predefined configurations. {shortcut} to search.',
+      'View and manage your saved playbooks to quickly start new sessions with predefined configurations. {shortcut} to search.',
   },
   searchRecipesPlaceholder: {
     id: 'recipesView.searchRecipesPlaceholder',
-    defaultMessage: 'Search recipes...',
+    defaultMessage: 'Search playbooks...',
   },
   scheduleDialogTitle: {
     id: 'recipesView.scheduleDialogTitle',
@@ -295,7 +295,7 @@ const i18n = defineMessages({
   },
   slashCommandDescription: {
     id: 'recipesView.slashCommandDescription',
-    defaultMessage: 'Set a slash command to quickly run this recipe from any chat',
+    defaultMessage: 'Set a slash command to quickly run this playbook from any chat',
   },
   slashCommandPlaceholder: {
     id: 'recipesView.slashCommandPlaceholder',
@@ -303,7 +303,7 @@ const i18n = defineMessages({
   },
   slashCommandUsageHint: {
     id: 'recipesView.slashCommandUsageHint',
-    defaultMessage: 'Use /{command} in any chat to run this recipe',
+    defaultMessage: 'Use /{command} in any chat to run this playbook',
   },
   remove: {
     id: 'recipesView.remove',
@@ -411,7 +411,7 @@ export default function RecipesView({ workingDir, onSessionCreated }: RecipesVie
       const recipeManifestResponses = await listSavedRecipes();
       setSavedRecipes(recipeManifestResponses);
     } catch (err) {
-      setError(errorMessage(err, 'Failed to load recipes'));
+      setError(errorMessage(err, 'Failed to load playbooks'));
       console.error('Failed to load saved recipes:', err);
     } finally {
       setLoading(false);
@@ -457,7 +457,7 @@ export default function RecipesView({ workingDir, onSessionCreated }: RecipesVie
         return;
       }
       console.error('Failed to load recipe:', error);
-      const errorMsg = errorMessage(error, 'Failed to load recipe');
+      const errorMsg = errorMessage(error, 'Failed to load playbook');
       trackRecipeStarted(false, getErrorType(error), false);
       toastError({ title: intl.formatMessage(i18n.errorLoadingRecipes), msg: errorMsg });
     }
@@ -480,7 +480,7 @@ export default function RecipesView({ workingDir, onSessionCreated }: RecipesVie
         return;
       }
       console.error('Failed to start starter playbook:', error);
-      const errorMsg = errorMessage(error, 'Failed to load recipe');
+      const errorMsg = errorMessage(error, 'Failed to load playbook');
       trackRecipeStarted(false, getErrorType(error), false);
       toastError({ title: intl.formatMessage(i18n.errorLoadingRecipes), msg: errorMsg });
     } finally {
@@ -502,7 +502,7 @@ export default function RecipesView({ workingDir, onSessionCreated }: RecipesVie
       setSavedRecipes(refreshed);
       toastSuccess({
         title: playbook.recipe.title,
-        msg: 'Saved to your recipes. You can now edit, schedule, or add a slash command.',
+        msg: 'Saved to your playbooks. You can now edit, schedule, or add a slash command.',
       });
     } catch (err) {
       console.error('Failed to save starter playbook:', err);
@@ -553,7 +553,7 @@ export default function RecipesView({ workingDir, onSessionCreated }: RecipesVie
       });
     } catch (err) {
       console.error('Failed to delete recipe:', err);
-      const errorMsg = errorMessage(err, 'Failed to delete recipe');
+      const errorMsg = errorMessage(err, 'Failed to delete playbook');
       trackRecipeDeleted(false, getErrorType(err));
       setError(errorMsg);
     }

@@ -40,6 +40,12 @@ Rather than bloating `system.md` (which causes merge conflicts with upstream Goo
 - **Full 15-method catalog**: vendored from [flowleap-ai/flowleap-methods](https://github.com/flowleap-ai/flowleap-methods) (MIT) into `.agents/skills/` for in-repo discovery, or installable globally into `~/.agents/skills/`.
 - **User copy wins**: placing any edited `SKILL.md` under `~/.agents/skills/<name>/SKILL.md` overrides the built-in copy.
 
+## Playbooks
+
+PatBeam says "playbook" where Goose says "recipe". Only the visible words differ (English, German and French; the other languages still use the word of Goose). Code names, the `goose://recipe` links, the CLI command `recipe`, the YAML format and the folders stay as upstream has them, so a Goose recipe opens as a playbook and merges stay small.
+
+**Office Action Response** offers the attorney 2 to 4 complete response packages before it drafts anything. The agent calls `offer_response_packages` (`packages/patbeam-mcp`), which refuses a package that leaves an objection out and a linked basis quote that is not in the PDF. The Agent panel shows the call as a chooser (`ui/desktop/src/workbench/response/`), and the choice goes back to the agent as a normal chat message. The rules of an offer are in `packages/patbeam-craft/src/response/`.
+
 ## Staying Cleanly Synced with Upstream Goose
 
 Fork changes stay isolated to a minimal surface:
@@ -52,10 +58,11 @@ Fork changes stay isolated to a minimal surface:
 - `crates/goose/src/acp/server/provider_question.rs` (`_goose/unstable/providers/question/ask`: one question to an AI service with no session and no tools, for suggested passages) + its types in `crates/goose-acp-types/src/custom_requests.rs`, one entry in `custom_dispatch.rs`, one line in `server.rs`, `pub(crate)` on `CODEX_PROVIDER_NAME`, and the generated ACP schema and client. On a conflict in generated files, run `just generate-acp-types`
 - `crates/goose-cli/Cargo.toml` + `crates/goose-cli/src/bin/patbeam.rs`
 - `ui/desktop/` packaging metadata & primary UI strings
+- the visible words of `ui/desktop/src/components/recipes/`, `schedule/` and `src/i18n/messages/{en,de,fr}.json` ("playbook" in place of "recipe")
 - `ui/desktop/src/App.tsx` (routes `/` and `/pair` to PatBeam's `WorkbenchShell`; `/extensions`, `/skills`, `/recipes`, `/schedules` and `/settings` show Goose's real views inside the same workbench frame, beside its rail, while the workbench stays mounted behind them)
 - `ui/desktop/src/components/ChatInput.tsx` (optional `hideDirectoryAndBranch` prop, default `false`; optional `appendAttachment` / `onAppendAttachmentConsumed` props for annotation quote & figure-crop injection)
 - `ui/desktop/src/components/McpApps/McpAppRenderer.tsx` (`handleOpenLink` classifies links via `classifyAppLink`, dispatching bubbling `PATBEAM_VIEW_OPEN_LINK_EVENT` for `patbeam://open?...` and blocking unsafe schemes while preserving `openExternal` for `http(s)://`)
-- `ui/desktop/src/components/GooseMessage.tsx`, `ui/desktop/src/components/MessageList.tsx`, & `ui/desktop/src/components/ToolCallWithResponse.tsx` (optional `onOpenSourceChip` prop for clickable `patbeam://open?...` source chips and optional `onOpenView` prop for "Open in tab" on inline MCP App / Goose App cards)
+- `ui/desktop/src/components/GooseMessage.tsx`, `ui/desktop/src/components/MessageList.tsx`, & `ui/desktop/src/components/ToolCallWithResponse.tsx` (`<ToolCallResponsePackages />` below a tool call; optional `onOpenSourceChip` prop for clickable `patbeam://open?...` source chips and optional `onOpenView` prop for "Open in tab" on inline MCP App / Goose App cards)
 - `ui/desktop/src/components/recipes/RecipesView.tsx` (optional `workingDir` & `onSessionCreated` props + `WorkbenchControlContext` hook for launching playbooks/recipes in the active matter's Agent panel, plus `<PatentStarterPlaybooksSection />`)
 - `ui/desktop/src/main.ts` & `ui/desktop/src/preload.ts` (additive PatBeam matter/job/history IPC registration, main-window `webviewTag: true`, and `registerWebviewSecurityGuards()` in `appMain()`)
 - `ui/desktop/forge.config.ts` (`prePackage` hook), `ui/desktop/package.json` (`install:patbeam-mcp`) & `.github/workflows/ci.yml` (`patbeam-packages` job): build and test the self-contained patent server that ships in the app

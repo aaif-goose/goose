@@ -34,7 +34,7 @@ export type WorkbenchControlSection =
 export const WORKBENCH_CONTROL_TITLES: Record<WorkbenchControlSection, string> = {
   extensions: 'MCP & Extensions',
   skills: 'Skills',
-  recipes: 'Playbooks & Recipes',
+  recipes: 'Playbooks',
   schedules: 'Scheduler',
   settings: 'Settings',
 };

@@ -101,16 +101,16 @@ export async function parseDeeplink(deeplink: string): Promise<Recipe | null> {
     const recipeEncoded = cleanLink.replace('goose://recipe?config=', '');
 
     if (!recipeEncoded) {
-      throw new Error('No recipe configuration found in deeplink');
+      throw new Error('No playbook configuration found in deeplink');
     }
     const recipe = await decodeRecipe(recipeEncoded);
 
     if (!recipe.title || !recipe.description) {
-      throw new Error('Recipe is missing required fields (title, description)');
+      throw new Error('Playbook is missing required fields (title, description)');
     }
 
     if (!recipe.instructions && !recipe.prompt) {
-      throw new Error('Recipe must have either instructions or prompt');
+      throw new Error('Playbook must have either instructions or prompt');
     }
 
     return recipe;

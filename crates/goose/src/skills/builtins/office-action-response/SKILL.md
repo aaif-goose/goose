@@ -1,8 +1,8 @@
 ---
 name: office-action-response
-description: "Analyze and draft responses to EPO (EESR, Art. 94(3), Summons), USPTO (Non-Final, Final, Advisory), and DE (DPMA) office actions. Deconstructs rejections, verifies cited prior art and claim basis, recommends amendment and argument strategies, and stages Word tracked changes via propose_docx_changes."
+description: "Analyze and draft responses to EPO (EESR, Art. 94(3), Summons), USPTO (Non-Final, Final, Advisory), and DE (DPMA) office actions. Deconstructs rejections, verifies cited prior art and claim basis, offers complete response packages with alternatives to choose from, and stages Word tracked changes via propose_docx_changes."
 metadata:
-  last_verified: "2026-12-21"
+  last_verified: "2026-12-25"
   freshness_window: "180d"
   jurisdictions: "EPO, USPTO, DE, PCT"
 ---
@@ -13,7 +13,7 @@ Structured, attorney-supervised workflow for analyzing official communications f
 
 ## Reference Modules (Load On Demand)
 
-Load only the references matching the detected jurisdiction and procedural posture before running Pass 2:
+Load only the references matching the detected jurisdiction and procedural posture before running Pass 2, and the response packages before Pass 3:
 
 - **EPO / DE / Euro-PCT substantive tests** (Art. 52/Comvik, 54, 56 PSA, 83, 84, 123(2), R. 43, R. 137(4)/(5), G 1/19, G 1/23, G 1/24, PatG deltas):
   `load_skill(name: "office-action-response/references/epo-legal-tests.md")`
@@ -21,6 +21,9 @@ Load only the references matching the detected jurisdiction and procedural postu
   `load_skill(name: "office-action-response/references/uspto-legal-tests.md")`
 - **Action types, posture & deadlines** (EPO Nov 2023 10-day rule abolition, R. 126(2)/131, USPTO 37 CFR 1.134/1.136 extensions, AFCP 2.0 closure Dec 2024, DPMA posture):
   `load_skill(name: "office-action-response/references/deadlines-and-actions.md")`
+
+- **Response packages** (which packages fit each office and posture, alternatives, strength, extras):
+  `load_skill(name: "office-action-response/references/response-packages.md")`
 
 For heavy added-matter risk or multi-reference element mapping, also load `amendment-basis-audit` or `claim-chart`.
 
@@ -59,26 +62,27 @@ Analyze **every** rejection and objection in the office action — do not skip f
 
 ---
 
-## Pass 3 — Amendment Strategy & Confirmation Gate (STOP BEFORE DRAFTING)
+## Pass 3 — Offer Response Packages (STOP BEFORE DRAFTING)
 
-Before drafting full response prose or modifying any Word document, present concise strategic options and **wait for attorney confirmation**:
+The attorney decides the strategy. Your job is to put complete, checked alternatives in front of them. Draft no response prose and change no Word document before they choose.
 
-1. **Present 2–3 actionable tracks**:
-   - **Track A (Arguments / Traverse Only)**: Strongest traversal points with exact prior-art contradictions and low estoppel footprint.
-   - **Track B (Targeted Amendment + Arguments)**: Candidate fallback features (from dependent claims or specification) presented as neutral options — let the attorney choose scope.
-   - **Track C (Procedural / Multi-Request)**: EPO Main Request + Auxiliary Request(s); USPTO Examiner Interview agenda (MPEP 713), RCE (37 CFR 1.114), Appeal, or continuation fallback (never propose closed AFCP 2.0).
-2. **Pre-audit every candidate amendment**:
-   - Supply verbatim **as-filed** specification/claim/figure support for each candidate feature (`[matter: <file>, p. X]` + `patbeam://open?...`).
-   - Flag Art. 123(2) intermediate generalization, Rule 137(5) unsearched subject-matter, and US *Festo* / argument-based prosecution disclaimer risks inline with `[review]`.
-   - For complex or spec-sourced amendments, recommend running `amendment-basis-audit`.
+1. **Load the menu**: `load_skill(name: "office-action-response/references/response-packages.md")` for the packages that fit the office and the posture, the alternatives inside a package, and the extras.
+2. **Build 2–4 packages** that lead to different results. Each package answers **every** objection of the Rejection Ledger, and says which protection remains, what it risks, and what you will draft.
+3. **Add the choices that belong to the attorney** inside a package: which feature goes into claim 1, which wording, which line of argument, which order of auxiliary requests. Suggest one option for each choice.
+4. **Pre-audit every candidate amendment**:
+   - Find the verbatim **as-filed** basis with `find_passage` and pass its quote, place and `patbeam://open?...` link. If `find_passage` does not find the words, leave the link out. If there is no basis, leave the basis empty. Never fill the gap.
+   - Name the risks: Art. 123(2) intermediate generalization, Rule 137(5) unsearched subject-matter, *Festo* / argument-based estoppel.
+   - For complex or spec-sourced amendments, also run `amendment-basis-audit`.
+5. **Show them** with `offer_response_packages`. PatBeam displays a chooser: a comparison of the packages by objection, the alternatives, the extras, and your recommendation. If the tool refuses the offer, correct what it names and call it again. If the tool is not available, write the same content in your reply: a comparison table (objections × packages), then the choices, then the recommendation.
+6. **Stop.** Say in two or three sentences which package you recommend and why, and wait.
 
-> **Confirmation Gate**: Ask the attorney which track, claim amendment set (Main / Auxiliary requests), and procedural actions to draft before proceeding to Pass 4.
+> **Confirmation Gate**: Go to Pass 4 only after the attorney chooses. Their message names the package, the option for each choice, the exact claim wording, the extras, and their own instructions. Their instructions win over the package. If they combine packages or give their own wording, check the basis of the new wording first and tell them the result.
 
 ---
 
 ## Pass 4 — Response Drafting, Staged `.docx` Edits & Optional View
 
-Once the attorney confirms the strategy:
+Draft exactly the package that the attorney chose, with the wording of the options they chose. Do not add an amendment or a request that they did not choose. If you find a problem while you draft (for example a passage in D1 that defeats the argument), stop and tell them before you continue.
 
 1. **Draft a complete response** addressing **every** ground of objection and rejection (37 CFR 1.111(b)–(c) / EPO Guidelines):
    - **EPO / DE**: Formalities & request summary → **Rule 137(4) Amendment & Verbatim Basis Table** (identifying every change and exact as-filed basis) → Claim interpretation (if disputed) → Novelty (Art. 54) → Inventive step (full 5-step PSA) → Clarity/formalities (Art. 84, R. 43) → Auxiliary Request(s) (if instructed) → Precautionary request for Oral Proceedings (Art. 116 EPC, if appropriate).
@@ -96,7 +100,7 @@ Once the attorney confirms the strategy:
 - **Header Block**: Application/publication number (with kind code), jurisdiction, action type, mailing/document date, computed response window *(with non-system-of-record caveat)*, and exact document read coverage.
 - **Rejection Ledger Table**: Ground | Claims | Cited Art & Examiner Pin-Cite | Verification Finding (`Confirmed / Mischaracterized / Gap / [review]`).
 - **Substantive Analysis**: Organized by claim & statutory ground using the jurisdiction's exact legal test, with verified `patbeam://open?...` links.
-- **Strategic Options & Basis Table** (Pass 3) → **Full Draft Response + Staged `.docx` Summary** (Pass 4).
+- **Response Packages** (Pass 3, in the chooser) → **Full Draft Response + Basis Table + Staged `.docx` Summary** for the chosen package, and each extra that was chosen (Pass 4).
 - **Brief Disclaimer**: Analytical work product for qualified patent counsel review only; not legal advice or a final filing.
 
 ## Self-Validation Checklist
@@ -107,6 +111,7 @@ Before delivering any pass, verify:
 - [ ] Every local PDF quote was verified via `find_passage` and linked with `patbeam://open?...`.
 - [ ] Every proposed amendment has verbatim as-filed support and `[review]` flags for intermediate generalization, R. 137(5), or *Festo* estoppel.
 - [ ] No closed programs (AFCP 2.0) or repealed rules (EPO 10-day rule) were applied.
+- [ ] Every package answers every objection, and no draft or tracked change was made before the attorney chose.
 - [ ] Existing `.docx` files were edited solely via `propose_docx_changes`.
 
 ## What This Skill Does Not Do
@@ -120,4 +125,4 @@ Before delivering any pass, verify:
 
 End substantive memos with:
 - **One question I'd ask that isn't in my checklist:** *(surface the single sharpest prosecution, commercial, or estoppel issue unique to this file; omit if none).*
-- **Next steps:** *(e.g., confirm Track A/B/C, run `amendment-basis-audit`, stage `.docx` tracked changes, or build an interactive Rejection Matrix View).*
+- **Next steps:** *(e.g., choose a response package, run `amendment-basis-audit`, stage `.docx` tracked changes, or build an interactive Rejection Matrix View).*
