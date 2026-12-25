@@ -7,9 +7,9 @@ use std::time::Duration;
 use agent_client_protocol::schema::v1::{
     AgentCapabilities, ContentChunk, CurrentModeUpdate, PermissionOption, PermissionOptionKind,
     RequestPermissionRequest, SessionConfigOption, SessionConfigOptionCategory,
-    SessionConfigSelectOption, SessionMode, SessionModeId, SessionModeState, SessionUpdate,
-    StopReason, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
-    UsageUpdate,
+    SessionConfigSelectOption, SessionInfoUpdate, SessionMode, SessionModeId, SessionModeState,
+    SessionUpdate, StopReason, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+    ToolKind, UsageUpdate,
 };
 use anyhow::Result;
 use futures::stream::BoxStream;
@@ -39,6 +39,8 @@ use crate::hooks::HookManager;
 use crate::permission::Permission;
 use crate::recipe::{Recipe, Response};
 use crate::session::{SessionManager, SessionType};
+use crate::slash_commands::slash_command::list_agent_session_commands;
+use crate::slash_commands::types::SlashCommandSource;
 use crate::token_counter::create_token_counter;
 
 const AGENT: &str = "acp-test";
@@ -145,6 +147,24 @@ impl Harness {
 
     async fn run(&self, text: &str) -> Result<Vec<String>> {
         Ok(rest(&mut self.start(text).await?).await)
+    }
+
+    async fn named(&self, name: &str) {
+        within(async {
+            while self.name().await != name {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+    }
+
+    async fn name(&self) -> String {
+        self.services
+            .session_manager
+            .get_session(&self.session_id, false)
+            .await
+            .unwrap()
+            .name
     }
 
     async fn saved(&self) -> Result<Vec<String>> {
@@ -343,6 +363,78 @@ async fn the_stop_hook_is_asked_after_a_turn_that_ends_without_a_reply() -> Resu
         }
     })
     .await;
+    Ok(())
+}
+
+fn titled(title: &str) -> Step {
+    Step::Update(SessionUpdate::SessionInfoUpdate(
+        SessionInfoUpdate::new().title(title.to_string()),
+    ))
+}
+
+#[tokio::test]
+async fn the_session_takes_the_agents_title_until_the_user_renames_it() -> Result<()> {
+    let harness = Harness::open(Setup {
+        mock: MockAgent {
+            prompts: vec![
+                vec![titled("Fixing the build")],
+                vec![
+                    Step::End(StopReason::EndTurn, None),
+                    titled("The build is fixed"),
+                ],
+                vec![titled("Not the user's")],
+            ],
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .await?;
+
+    harness.run("the build is broken").await?;
+    harness.named("Fixing the build").await;
+
+    harness.run("thanks").await?;
+    harness.named("The build is fixed").await;
+
+    harness
+        .services
+        .session_manager
+        .update(&harness.session_id)
+        .user_provided_name("Mine")
+        .apply()
+        .await?;
+    harness.run("one more thing").await?;
+    let Backend::Agent(agent) = harness.services.backend(&harness.session_id).await? else {
+        panic!("the session runs on an agent");
+    };
+    assert_eq!(
+        agent.agent.snapshot().title.as_deref(),
+        Some("Not the user's")
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(harness.name().await, "Mine");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_title_the_agent_opens_with_is_not_replaced_by_the_first_message() -> Result<()> {
+    let harness = Harness::open(Setup {
+        mock: MockAgent {
+            opening_updates: vec![SessionUpdate::SessionInfoUpdate(
+                SessionInfoUpdate::new().title("Fixing the build".to_string()),
+            )],
+            prompts: vec![vec![says("looking")], vec![says("welcome")]],
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .await?;
+
+    harness.run("the build is broken").await?;
+    harness.named("Fixing the build").await;
+    harness.run("thanks").await?;
+
+    assert_eq!(harness.name().await, "Fixing the build");
     Ok(())
 }
 
@@ -773,7 +865,15 @@ async fn goose_answers_its_own_commands_and_the_agent_gets_the_rest() -> Result<
              - model: sonnet (offers sonnet, opus)",
         ]
     );
-    assert!(harness.prompts().is_empty());
+    for offered in list_agent_session_commands() {
+        if offered.source == SlashCommandSource::Builtin {
+            harness.run(&format!("/{}", offered.name)).await?;
+        }
+    }
+    assert!(
+        harness.prompts().is_empty(),
+        "a command goose offers as its own went to the agent"
+    );
 
     assert_eq!(harness.run("/review the diff").await?, ["agent: reviewing"]);
     harness.run("/clear").await?;

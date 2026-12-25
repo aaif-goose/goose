@@ -28,6 +28,22 @@ pub fn list_acp_commands(working_dir: Option<&Path>) -> Vec<SlashCommandEntry> {
     )
 }
 
+/// What goose answers itself on a session that runs on an agent. The agent gets the rest.
+pub fn list_agent_session_commands() -> Vec<SlashCommandEntry> {
+    let mut commands = merge_command_sources(
+        list_builtin_commands(),
+        super::recipe_slash_command::commands_from_mappings(
+            super::recipe_slash_command::list_commands(),
+        ),
+        Vec::new(),
+    );
+    commands.retain(|command| match command.source {
+        SlashCommandSource::Builtin => matches!(command.name.as_str(), "doctor" | "status"),
+        _ => !is_builtin_command(&command.name),
+    });
+    commands
+}
+
 pub fn is_builtin_command(command: &str) -> bool {
     let command = normalize_command_name(command);
     // The static list leaves out aliases, and `summarize` is an alias of `compact`.
@@ -184,6 +200,22 @@ mod tests {
             assert!(!runs_as_skill(command, tmp.path()), "{command}");
         }
         assert!(!is_builtin_command("review"));
+    }
+
+    #[test]
+    fn an_agent_session_is_offered_only_the_recipes_goose_runs() {
+        let tmp = TempDir::new().unwrap();
+        let mappings = recipe_mappings(tmp.path(), &["compact", "summarize", "review"]);
+        let _guard = env_lock::lock_env([("SLASH_COMMANDS", Some(mappings.as_str()))]);
+
+        let offered = list_agent_session_commands();
+
+        let names: Vec<_> = offered
+            .iter()
+            .map(|command| command.name.as_str())
+            .collect();
+        assert_eq!(names, ["doctor", "status", "review"]);
+        assert!(runs_as_recipe("review"));
     }
 
     #[test]
