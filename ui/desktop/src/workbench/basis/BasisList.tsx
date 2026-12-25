@@ -6,6 +6,7 @@ import {
   type BasisPlace,
   type BasisTable,
   basisTable,
+  coverPageNote,
   describeBasisPlace,
   laterClaimsNote,
   renumberingNote,
@@ -86,11 +87,10 @@ export function sheetRanges(sheets: readonly number[]): string {
 export function firstPlaceOf(item: BasisItem): BasisPlace | undefined {
   switch (item.result) {
     case 'same-words':
+    case 'chosen':
       return item.places[0];
     case 'different-context':
       return item.longest?.places[0] ?? item.parts?.[0]?.place;
-    case 'chosen':
-      return item.place;
     default:
       return undefined;
   }
@@ -120,13 +120,12 @@ function Places({
 function placesOf(item: BasisItem): { place: BasisPlace; label?: string }[] {
   switch (item.result) {
     case 'same-words':
+    case 'chosen':
       return item.places.map((place) => ({ place }));
     case 'different-context':
       return item.longest
         ? item.longest.places.map((place) => ({ place }))
         : (item.parts ?? []).map(({ text, place }) => ({ place, label: `“${text}”` }));
-    case 'chosen':
-      return [{ place: item.place }];
     default:
       return [];
   }
@@ -491,6 +490,11 @@ export function BasisList({
             {result.laterClaimsSheet !== undefined && (
               <p className="mx-2 mt-2 rounded-lg bg-background-secondary px-2.5 py-2 text-xs leading-[17px] text-text-primary">
                 {laterClaimsNote(result.laterClaimsSheet)}
+              </p>
+            )}
+            {result.coverSheet !== undefined && (
+              <p className="mx-2 mt-2 px-2.5 text-xs leading-[17px] text-text-secondary">
+                {coverPageNote(result.coverSheet)}
               </p>
             )}
             <ul className="flex flex-col gap-0.5 p-1.5">

@@ -89,6 +89,8 @@ export interface SourceIndex {
   /** The first page with claims from after the filing, when the file has them. They are not in the index. */
   laterClaimsSheet?: number;
   hasOcr: boolean;
+  /** The text of each page, or of each paragraph of a Word file, without the claims from after the filing. */
+  filedPages: { sheet?: number; text: string }[];
   find(phrase: readonly Token[], limit?: number): Match[];
   /** The words of the phrase show how to join a word that a line end divides. */
   placeOf(match: Match, phrase: readonly Token[]): BasisPlace;
@@ -560,11 +562,35 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
     unreadSheets,
     ...(laterClaims ? { laterClaimsSheet: pages[laterClaims.page].sheet } : {}),
     hasOcr: pages.some((page) => page.fromOcr),
+    filedPages: pages.map(({ sheet, text }, page) => ({
+      ...(sheet === undefined ? {} : { sheet }),
+      text: isInLaterClaims(page, text.length) ? text.slice(0, page === laterClaims?.page ? laterClaims.offset : 0) : text,
+    })),
     find,
     placeOf,
     placeOfQuote,
     partsInSentence,
   };
+}
+
+/** Each publication gives the application number, the filing date and the title these codes. */
+const COVER_CODES = [21, 22, 54].map((code) => new RegExp(`^[ \\t]*\\(${code}\\)`, 'm'));
+
+function coverSheetOf(source: BasisSourceText): number | undefined {
+  if (source.kind !== 'pdf' || source.pages.length === 0) return undefined;
+  const first = source.pages.reduce((a, b) => (b.sheet < a.sheet ? b : a));
+  return COVER_CODES.every((code) => code.test(first.text)) ? first.sheet : undefined;
+}
+
+/**
+ * The index of an application as filed. The cover page of a publication is not in it: the abstract
+ * is only technical information (Article 85 EPC), so it is not a basis. For another use of the
+ * file, for example as prior art, `indexSource` has all pages.
+ */
+export function indexFiled(source: BasisSourceText, language: BasisLanguage): SourceIndex & { coverSheet?: number } {
+  const coverSheet = coverSheetOf(source);
+  if (source.kind !== 'pdf' || coverSheet === undefined) return indexSource(source, language);
+  return { ...indexSource({ ...source, pages: source.pages.filter(({ sheet }) => sheet !== coverSheet) }, language), coverSheet };
 }
 
 /** The text of a Word file as filed, or `undefined` when it holds tracked changes and so has no single text. */

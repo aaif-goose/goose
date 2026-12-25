@@ -3034,6 +3034,53 @@
         "already_refreshing"
       ]
     },
+    "ProviderQuestionRequest_unstable": {
+      "type": "object",
+      "properties": {
+        "providerId": {
+          "type": "string"
+        },
+        "modelId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The configured model of the provider when absent."
+        },
+        "instructions": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "providerId",
+        "instructions",
+        "text"
+      ],
+      "description": "Ask a provider one question outside any session. The provider gets only `instructions` and\n`text`, and no tools. Providers that run their own agent are refused.",
+      "x-side": "agent",
+      "x-method": "_goose/unstable/providers/question/ask"
+    },
+    "ProviderQuestionResponse_unstable": {
+      "type": "object",
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "modelId": {
+          "type": "string",
+          "description": "The model that the question went to."
+        }
+      },
+      "required": [
+        "answer",
+        "modelId"
+      ],
+      "x-side": "agent",
+      "x-method": "_goose/unstable/providers/question/ask"
+    },
     "ProviderReadinessCheckRequest_unstable": {
       "type": "object",
       "properties": {
@@ -7670,6 +7717,15 @@
                 {
                   "allOf": [
                     {
+                      "$ref": "#/$defs/ProviderQuestionRequest_unstable"
+                    }
+                  ],
+                  "description": "Params for _goose/unstable/providers/question/ask",
+                  "title": "ProviderQuestionRequest_unstable"
+                },
+                {
+                  "allOf": [
+                    {
                       "$ref": "#/$defs/ProviderReadinessCheckRequest_unstable"
                     }
                   ],
@@ -8602,6 +8658,14 @@
                         }
                       ],
                       "title": "RefreshProviderInventoryResponse_unstable"
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/$defs/ProviderQuestionResponse_unstable"
+                        }
+                      ],
+                      "title": "ProviderQuestionResponse_unstable"
                     },
                     {
                       "allOf": [

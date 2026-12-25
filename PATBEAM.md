@@ -57,6 +57,7 @@ Fork changes stay isolated to a minimal surface:
 - `crates/goose/src/agents/state_machine/ops_patent.rs` (+ 1-line registration in `mod.rs`, `state_machine_builder.rs`, `context_report.rs`)
 - `crates/goose/src/agents/platform_extensions/apps.rs` & `apps_store.rs` (two-folder `AppStore` scoping matter-created views to `<matter>/.patbeam/views/` vs global kept library; zero tool-name or schema changes)
 - `crates/goose/src/skills/builtins/patent_search_method.md`
+- `crates/goose/src/acp/server/provider_question.rs` (`_goose/unstable/providers/question/ask`: one question to an AI service with no session and no tools, for suggested passages) + its types in `crates/goose-acp-types/src/custom_requests.rs`, one entry in `custom_dispatch.rs`, one line in `server.rs`, `pub(crate)` on `CODEX_PROVIDER_NAME`, and the generated ACP schema and client. On a conflict in generated files, run `just generate-acp-types`
 - `crates/goose-cli/Cargo.toml` + `crates/goose-cli/src/bin/patbeam.rs`
 - `ui/desktop/` packaging metadata & primary UI strings
 - the visible words of `ui/desktop/src/components/recipes/`, `schedule/` and `src/i18n/messages/{en,de,fr}.json` ("playbook" in place of "recipe")

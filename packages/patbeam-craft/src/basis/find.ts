@@ -39,8 +39,10 @@ export function longestFound(index: SourceIndex, tokens: readonly Token[]): { st
 /** Finds words in a document with the rules of the basis check, so the two never disagree. */
 export function createWordFinder(source: BasisSourceText): WordFinder {
   const all = source.kind === 'pdf' ? source.pages.map((page) => page.text).join('\n') : source.paragraphs.join('\n');
-  const index = indexSource(source, detectBasisLanguage(all));
+  return wordFinderIn(indexSource(source, detectBasisLanguage(all)));
+}
 
+export function wordFinderIn(index: SourceIndex): WordFinder {
   const phraseOf = (text: string): Token[] => {
     const tokens = tokenize(text, index.language);
     const isText = tokens.map((token) => token.kind !== 'mark');

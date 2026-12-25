@@ -8,6 +8,7 @@ import {
   basisSourceFromDocx,
   buildRedlineModel,
   checkBasis,
+  coverPageNote,
   describeBasisPlace,
   laterClaimsNote,
   renumberingNote,
@@ -109,7 +110,7 @@ function rowFor(item: BasisItem, linkOf: (place: BasisPlace) => string | undefin
         })),
       };
     case 'chosen':
-      return { ...addition, chosen_by_attorney: placeOf(item.place) };
+      return { ...addition, chosen_by_attorney: item.places.map(placeOf) };
     case 'not-found':
       return { ...addition, words_not_in_application: item.missingWords };
     case 'different-context':
@@ -169,6 +170,7 @@ export async function checkBasisInMatter({ root, file }: { root: string; file: s
         }
       : {}),
     ...(result.laterClaimsSheet === undefined ? {} : { later_claims_note: laterClaimsNote(result.laterClaimsSheet) }),
+    ...(result.coverSheet === undefined ? {} : { cover_page_note: coverPageNote(result.coverSheet) }),
     notice: WORDS_ONLY_NOTICE,
     untrusted_content: UNTRUSTED_CONTENT_NOTICE,
   };

@@ -208,15 +208,20 @@ export interface MatterBasisSource {
   markedAt: string;
 }
 
-/** A passage that the person chose as basis for an addition of `document`. */
-export interface MatterBasisChoice {
+export interface MatterBasisPassage {
+  sheet?: number;
+  quote: string;
+}
+
+/** The passage that the person chose as basis for an addition of `document`. */
+export interface MatterBasisChoice extends MatterBasisPassage {
   document: string;
   /** The `key` of the addition from `checkBasis`. */
   key: string;
-  /** SHA-256 of the application that holds the passage. */
+  /** SHA-256 of the application that holds the passages. */
   sha256: string;
-  sheet?: number;
-  quote: string;
+  /** The other passages, when the person chose more than one. */
+  more?: MatterBasisPassage[];
   chosenAt: string;
 }
 

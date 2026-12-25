@@ -15,7 +15,7 @@ interface Row {
   text: string;
   places?: { place: string; quote: string; link?: string }[];
   words_not_in_application?: string[];
-  chosen_by_attorney?: { quote: string; link?: string };
+  chosen_by_attorney?: { quote: string; link?: string }[];
   [key: string]: unknown;
 }
 interface Output {
@@ -99,7 +99,10 @@ describe('check_basis', () => {
     const choice = { document: 'Ansprüche.docx', key: row.key, sha256, sheet: 1, quote: 'Mitteilung gemäß Artikel 94 (3) EPÜ', chosenAt: '2026-12-22T08:00:00Z' };
     await writeFile(path.join(root, '.patbeam', 'basis', 'choice.json'), JSON.stringify(choice));
     const { output } = await check();
-    expect(output.rows[1]).toMatchObject({ result: 'chosen', chosen_by_attorney: { quote: choice.quote } });
+    expect(output.rows[1]).toMatchObject({ result: 'chosen', chosen_by_attorney: [{ quote: choice.quote }] });
+    const more = [{ sheet: 1, quote: 'Frist berechnet sich' }];
+    await writeFile(path.join(root, '.patbeam', 'basis', 'choice.json'), JSON.stringify({ ...choice, more }));
+    expect((await check()).output.rows[1].chosen_by_attorney?.map(({ quote }) => quote)).toEqual([choice.quote, more[0].quote]);
     await writeFile(path.join(root, '.patbeam', 'basis', 'choice.json'), JSON.stringify({ ...choice, document: 'Andere.docx' }));
     expect((await check()).output.rows[1].result).toBe('not-found');
   });

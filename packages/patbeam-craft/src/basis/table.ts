@@ -18,8 +18,11 @@ export interface BasisTableRow {
   deleted: string[];
   /** The full claim is deleted, so the row needs no basis. */
   isClaimDeleted?: true;
-  /** Absent when no passage has the words: the attorney must add the basis. */
-  basis?: { quote: string; place: string };
+  /**
+   * One entry for the same words, with all their places. One entry for each passage that the
+   * attorney chose. Absent when there is none: the attorney must add the basis.
+   */
+  basis?: { quote: string; place: string }[];
 }
 
 type CheckedBasis = Extract<BasisCheckResult, { ok: true }>;
@@ -37,26 +40,30 @@ function quoteOfPlace(place: BasisPlace): string {
 }
 
 function placesOf(item: BasisItem): BasisPlace[] {
-  if (item.result === 'same-words') return item.places;
-  return item.result === 'chosen' ? [item.place] : [];
+  return item.result === 'same-words' || item.result === 'chosen' ? item.places : [];
+}
+
+function basisOf(item: BasisItem, words: BasisWords): BasisTableRow['basis'] {
+  const places = placesOf(item);
+  if (places.length === 0) return undefined;
+  if (item.result === 'chosen') return places.map((place) => ({ quote: quoteOfPlace(place), place: describePlaceIn(words, place) }));
+  const names = [...new Set(places.map((place) => describePlaceIn(words, place)))];
+  const more = names.length - MAX_PLACES;
+  return [{ quote: quoteOfPlace(places[0]), place: names.slice(0, MAX_PLACES).join('; ') + (more > 0 ? `; ${words.more(more)}` : '') }];
 }
 
 function tableRow(item: BasisItem, words: BasisWords): BasisTableRow {
   const isClaimDeleted = item.result === 'deletion' && item.isClaimDeleted;
   const claim = item.claim === undefined ? {} : { claim: isClaimDeleted ? words.deletedClaim(item.claim) : String(item.claim) };
   if (item.result === 'deletion') return { ...claim, before: '', added: '', after: '', deleted: [item.text], ...(isClaimDeleted ? { isClaimDeleted } : {}) };
-  const places = placesOf(item);
-  const names = [...new Set(places.map((place) => describePlaceIn(words, place)))];
-  const more = names.length - MAX_PLACES;
+  const basis = basisOf(item, words);
   return {
     ...claim,
     before: item.before,
     added: item.text,
     after: item.after,
     deleted: item.replaces,
-    ...(places.length > 0
-      ? { basis: { quote: quoteOfPlace(places[0]), place: names.slice(0, MAX_PLACES).join('; ') + (more > 0 ? `; ${words.more(more)}` : '') } }
-      : {}),
+    ...(basis ? { basis } : {}),
   };
 }
 
@@ -66,6 +73,10 @@ function count(number: number, one: string, many: string): string {
 
 export function laterClaimsNote(sheet: number): string {
   return `The PDF also has claims from after the filing. They start on page ${sheet} and are not a basis, so PatBeam did not use them.`;
+}
+
+export function coverPageNote(sheet: number): string {
+  return `Page ${sheet} is the cover page of the publication. Its abstract is not a basis (Article 85 EPC), so PatBeam did not use this page.`;
 }
 
 /** Each text one time: a reference sign can be in most of the claims. */
@@ -141,7 +152,7 @@ export function basisTableDocx({ words, rows, notes }: BasisTable, names: { sour
       tableRowXml([
         paragraph(run(row.claim ?? '–')),
         amendmentXml(row, words),
-        row.basis ? paragraph(run(words.quote(row.basis.quote))) + paragraph(run(row.basis.place, 'grey')) : row.isClaimDeleted ? paragraph(run(words.claimDeleted)) : paragraph(run(words.basisToAdd, 'bold')),
+        row.basis ? row.basis.map(({ quote, place }) => paragraph(run(words.quote(quote))) + paragraph(run(place, 'grey'))).join('') : row.isClaimDeleted ? paragraph(run(words.claimDeleted)) : paragraph(run(words.basisToAdd, 'bold')),
       ]),
     ),
     '</w:tbl>',

@@ -1824,6 +1824,31 @@ pub struct ProviderReadinessCheckResponse {
     pub error: Option<String>,
 }
 
+/// Ask a provider one question outside any session. The provider gets only `instructions` and
+/// `text`, and no tools. Providers that run their own agent are refused.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
+#[request(
+    method = "_goose/unstable/providers/question/ask",
+    response = ProviderQuestionResponse
+)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderQuestionRequest {
+    pub provider_id: String,
+    /// The configured model of the provider when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    pub instructions: String,
+    pub text: String,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderQuestionResponse {
+    pub answer: String,
+    /// The model that the question went to.
+    pub model_id: String,
+}
+
 /// List the raw model identifiers returned by a provider's live supported-models API.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
 #[request(

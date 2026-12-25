@@ -1,49 +1,18 @@
-import { strToU8, zipSync } from 'fflate';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   basisSourceFromDocx,
   buildRedlineModel,
   checkBasis,
+  createWordFinder,
   describeBasisPlace,
   type BasisCheckResult,
+  type BasisChoice,
   type BasisItem,
   type BasisSourcePage,
   type BasisSourceText,
 } from '../index.js';
-
-const escapeXml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-/** A Word file from marked text: `{+added+}`, `{-deleted-}`, `^superscript^`. One line is one paragraph. */
-function docx(marked: string): Uint8Array {
-  let id = 100;
-  const run = (text: string, tag: 't' | 'delText') =>
-    text
-      .split('^')
-      .map((part, index) => part && `<w:r>${index % 2 ? '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr>' : ''}<w:${tag} xml:space="preserve">${escapeXml(part)}</w:${tag}></w:r>`)
-      .join('');
-  const paragraphs = marked.split('\n').map((line) => {
-    const runs = line.split(/(\{\+.*?\+\}|\{-.*?-\})/).map((part) => {
-      const attributes = `w:id="${id}" w:author="Mara Keller" w:date="2026-12-21T09:00:00Z"`;
-      if (part.startsWith('{+')) return (id += 1) && `<w:ins ${attributes}>${run(part.slice(2, -2), 't')}</w:ins>`;
-      if (part.startsWith('{-')) return (id += 1) && `<w:del ${attributes}>${run(part.slice(2, -2), 'delText')}</w:del>`;
-      return run(part, 't');
-    });
-    return `<w:p>${runs.join('')}</w:p>`;
-  });
-  const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
-  return zipSync({
-    '[Content_Types].xml': strToU8(
-      `${xml}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
-    ),
-    '_rels/.rels': strToU8(
-      `${xml}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
-    ),
-    'word/document.xml': strToU8(
-      `${xml}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs.join('')}</w:body></w:document>`,
-    ),
-  });
-}
+import { docx } from './testDocx.js';
 
 const pdf = (...pages: (string | Partial<BasisSourcePage>)[]): BasisSourceText => ({
   kind: 'pdf',
@@ -235,6 +204,41 @@ describe('basis check: the cover page', () => {
   });
 });
 
+describe('basis check: the cover page of a publication', () => {
+  const COVER = '(11) EP 1 234 567 A1\n(21) Application number: 15186929.4\n(22) Date of filing: 25.09.2015\n(54) GRIPPER\n(57) A gripper has a pad made of soft silicone.';
+  const CLAIM = '1. A gripper, wherein {+the pad is made of soft silicone+}.';
+  const FILED = 'The pad is made of soft silicone.';
+
+  it('is not a basis, because the abstract is only technical information', () => {
+    const claim = '1. A gripper {+has a pad made of soft silicone+}.';
+    expect(check(claim, pdf(COVER, 'The gripper has an arm.'))).toMatchObject({ coverSheet: 1, unreadSheets: [], items: [{ result: 'not-found' }] });
+  });
+
+  it('is never the first place, and the other pages keep their numbers', () => {
+    const [item] = itemsOf(check(CLAIM, pdf(`${COVER}\n${FILED}`, FILED)));
+    expect(sameWords(item).places.map((place) => place.parts[0].sheet)).toEqual([2]);
+  });
+
+  it('cannot be chosen by hand', () => {
+    const text = pdf(COVER, 'The gripper has an arm.');
+    const [open] = itemsOf(check(CLAIM, text));
+    if (open.result === 'deletion') throw new Error('no addition');
+    const choice = { key: open.key, sha256: 'a', sheet: 1, quote: 'pad made of soft silicone' };
+    expect(itemsOf(checkBasis(buildRedlineModel(docx(CLAIM)), { markedSha256: 'a', sha256: 'a', text }, [choice]))[0].result).not.toBe('chosen');
+  });
+
+  it('is only the first page, and only with the codes of a publication', () => {
+    const signs = `The assembly\n(22) has a cap\n(24) and a pin\n(26) on a rod\n(28). ${FILED}`;
+    expect(check(CLAIM, pdf(signs))).not.toHaveProperty('coverSheet');
+    expect(results(CLAIM, pdf(signs))).toEqual(['same-words']);
+    expect(results(CLAIM, pdf('Description', `${COVER}\n${FILED}`))).toEqual(['same-words']);
+  });
+
+  it('stays in a search for words, because an abstract can be prior art', () => {
+    expect(createWordFinder(pdf(COVER, 'The gripper has an arm.')).find('a pad made of soft silicone')?.places).toHaveLength(1);
+  });
+});
+
 describe('basis check: context', () => {
   // Must reject: a search for the added words only.
   it.each([
@@ -370,7 +374,7 @@ describe('basis check: places', () => {
         const choice = { key: open.key, sha256: 'a', sheet: 1, quote: 'an adhe- sive layer' };
         const [item] = itemsOf(checkBasis(buildRedlineModel(docx(claims)), { markedSha256: 'a', sha256: 'a', text: pdf(text) }, [choice]));
         if (item.result !== 'chosen') throw new Error(item.result);
-        return item.place.parts[0].reading;
+        return item.places[0].parts[0].reading;
       };
       expect(chosen('The arm has an adhe-\nsive layer. The adhesive is long.')).toBe('an adhesive layer');
       expect(chosen('The arm has an adhe-\nsive layer.')).toBeUndefined();
@@ -389,7 +393,7 @@ describe('basis check: places', () => {
     if (open.result === 'deletion') throw new Error('no addition');
     const choice = { key: open.key, sha256: 'a', sheet: 1, quote: 'n place of the spring 26, an adhes' };
     const [item] = itemsOf(checkBasis(buildRedlineModel(docx(claims)), { markedSha256: 'a', sha256: 'a', text }, [choice]));
-    expect(item).toMatchObject({ result: 'chosen', place: { paragraph: '0036', parts: [{ quote: 'In place of the spring 26, an adhesive' }] } });
+    expect(item).toMatchObject({ result: 'chosen', places: [{ paragraph: '0036', parts: [{ quote: 'In place of the spring 26, an adhesive' }] }] });
   });
 
   it('gives the text around each place, so that equal words on one page are not mixed', () => {
@@ -533,7 +537,7 @@ describe('basis check: the source', () => {
 });
 
 describe('basis check: a passage that the person chose', () => {
-  const choose = (claims: string, source: BasisSourceText, quote: string, extra: { sheet?: number; sha256?: string } = {}) => {
+  const choose = (claims: string, source: BasisSourceText, quote: string, extra: Partial<BasisChoice> = {}) => {
     const model = buildRedlineModel(docx(claims));
     const input = { markedSha256: 'a', sha256: 'a', text: source };
     const first = itemsOf(checkBasis(model, input)).find((item) => 'key' in item);
@@ -544,12 +548,22 @@ describe('basis check: a passage that the person chose', () => {
 
   it('gives its place, and does not call it the same words', () => {
     const { items } = choose(GLUED, APPLICATION, 'pad 14 then adapts to the shape', { sheet: 10 });
-    expect(items()).toMatchObject([{ result: 'chosen', text: 'glued', replaces: ['clamped'], place: { paragraph: '0023', printedPage: 8 } }]);
+    expect(items()).toMatchObject([{ result: 'chosen', text: 'glued', replaces: ['clamped'], places: [{ paragraph: '0023', printedPage: 8 }] }]);
+  });
+
+  it('gives all passages in the order of the choice', () => {
+    const { items } = choose(GLUED, APPLICATION, 'elastomer has a Shore', { sheet: 10, more: [{ sheet: 10, quote: 'pad 14 then adapts' }] });
+    expect(items()).toMatchObject([{ result: 'chosen', places: [{ paragraph: '0024' }, { paragraph: '0023' }] }]);
+  });
+
+  it('is open again when one of its passages is not in the application', () => {
+    const { items } = choose(GLUED, APPLICATION, 'pad 14 then adapts', { sheet: 10, more: [{ sheet: 10, quote: 'an adhesive' }] });
+    expect(items()[0].result).toBe('not-found');
   });
 
   it('takes a selection that starts inside a word and goes over a line end', () => {
     const { items } = choose(GLUED, APPLICATION, 'licone elastomer has a Sho', { sheet: 10 });
-    expect(items()).toMatchObject([{ result: 'chosen', place: { paragraph: '0024' } }]);
+    expect(items()).toMatchObject([{ result: 'chosen', places: [{ paragraph: '0024' }] }]);
     expect(choose(GLUED, APPLICATION, 'made of a sili- cone', { sheet: 10 }).items()[0].result).toBe('chosen');
   });
 
