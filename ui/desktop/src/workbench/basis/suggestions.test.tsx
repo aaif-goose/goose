@@ -133,6 +133,9 @@ function Matter({
 const rows = () =>
   within(screen.getByRole('complementary', { name: 'Basis' })).getAllByRole('listitem');
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+/** The rows are on screen before the button of the suggestions. */
+const pressAsk = async (name: string | RegExp = 'Suggest passages') =>
+  fireEvent.click(await screen.findByRole('button', { name }));
 const select = (row: number) => fireEvent.click(within(rows()[row]).getAllByRole('button')[0]);
 
 async function openMatter(props: Partial<MatterProps> = {}) {
@@ -146,7 +149,7 @@ async function openMatter(props: Partial<MatterProps> = {}) {
   };
 }
 async function suggest() {
-  press('Suggest passages');
+  await pressAsk();
   fireEvent.click(await screen.findByRole('button', { name: 'Turn on for this matter' }));
 }
 
@@ -159,7 +162,7 @@ beforeEach(() => {
 describe('AI for a matter', () => {
   it('sends nothing before the person says yes to the named service', async () => {
     await openMatter();
-    press('Suggest passages');
+    await pressAsk();
     const dialog = await screen.findByRole('dialog', { name: 'Turn on AI for this matter?' });
     expect(dialog).toHaveTextContent('Service One');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Not now' }));
@@ -184,7 +187,7 @@ describe('AI for a matter', () => {
 
   it('asks again for another service, for another matter and after "Turn off"', async () => {
     const allowed = async () => {
-      press(/^(Suggest passages|Ask again)$/);
+      await pressAsk(/^(Suggest passages|Ask again)$/);
       const asked = await Promise.race([
         screen.findByRole('dialog').then(() => false),
         waitFor(() => expect(server.ask).toHaveBeenCalled()).then(() => true),
@@ -223,7 +226,7 @@ describe('AI for a matter', () => {
   it('sends nothing to a service that runs its own agent, and names the kind that works', async () => {
     server.service = { providerId: 'claude-acp', providerName: 'Claude Code', acp: true };
     await openMatter();
-    press('Suggest passages');
+    await pressAsk();
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /Claude Code runs its own agent.*sent nothing.*API key/
     );
@@ -266,7 +269,7 @@ describe('AI for a matter', () => {
     press('Stop waiting');
     finish(reply(answerWith([COUPLED])));
 
-    press('Suggest passages');
+    await pressAsk();
     await waitFor(() => expect(server.ask).toHaveBeenCalledTimes(2));
     change({ folder: '/other', onAnswer });
     finish(reply(answerWith([COUPLED])));
@@ -381,7 +384,6 @@ it('reads the kept answer of the matter again, and only for the same application
   withOcr.unmount();
 
   await openMatter({ answers: [{ ...kept[0], sha256: '0'.repeat(64) }] });
-  await new Promise((resolve) => window.setTimeout(resolve, 50));
+  expect(await screen.findByRole('button', { name: 'Suggest passages' })).toBeEnabled();
   expect(screen.queryByText(/suggested by AI/)).toBeNull();
-  expect(screen.getByRole('button', { name: 'Suggest passages' })).toBeEnabled();
 });
