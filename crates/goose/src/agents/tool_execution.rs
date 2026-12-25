@@ -132,7 +132,7 @@ impl ToolAccess for ToolCallContext {
         self.tool_snapshot
             .as_ref()
             .expect("platform calls carry a snapshot")
-            .call(call, request, cancellation, services)
+            .call_nested(call, request, cancellation, services)
             .await
     }
 }

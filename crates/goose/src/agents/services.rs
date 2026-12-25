@@ -750,6 +750,8 @@ impl StateMachineServices {
 
     async fn release(&self, session_id: &str) {
         self.runtime.forget(session_id);
+        self.tool_inspection_manager
+            .release_shell_policy(session_id);
         self.session_manager
             .action_required()
             .forget_forwarded_from(session_id);
@@ -985,6 +987,8 @@ impl StateMachineServices {
         steer_queue: SteerQueue,
         tool_snapshot: Arc<StdMutex<Option<Arc<ToolSnapshot>>>>,
     ) -> Result<StateMachine<'_, Session, GooseEffect>> {
+        self.tool_inspection_manager
+            .shell_policy(&session_config.id);
         let settings = match &self.turn_settings {
             Some(settings) => settings.clone(),
             None => TurnSettings::from_config(provider.as_ref(), &model_config),
@@ -1178,6 +1182,7 @@ impl StateMachineServices {
     /// Runs a subagent on the conversation saved for it.
     pub(super) async fn run_subagent_turn(
         self: &Arc<Self>,
+        parent_id: &str,
         session_config: SessionConfig,
         cancel: CancellationToken,
     ) -> Result<BoxStream<'static, Result<AgentEvent>>> {
@@ -1187,6 +1192,8 @@ impl StateMachineServices {
             .session(&session_config.id)
             .try_start_turn()?;
         turn_guard.state().start_new_turn();
+        self.tool_inspection_manager
+            .inherit_shell_policy(parent_id, &session_config.id)?;
         self.emit_hooks_for_saved_prompt(&session_config.id).await?;
         Ok(self.turn(session_config, cancel, turn_guard, true))
     }
