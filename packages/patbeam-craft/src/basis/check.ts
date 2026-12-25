@@ -3,7 +3,7 @@ import { hashDocxText } from '../ooxml/paragraphs.js';
 import type { RedlineModel } from '../ooxml/review.js';
 import { readAmendments, type BasisAddition, type BasisUncompared } from './additions.js';
 import { longestFound } from './find.js';
-import { indexSource, type BasisPlace, type BasisSourceText, type Match, type SourceIndex } from './source.js';
+import { indexFiled, type BasisPlace, type BasisSourceText, type Match, type SourceIndex } from './source.js';
 import type { BasisRenumbering } from './renumbering.js';
 import { basisWords, type BasisWords } from './words.js';
 import { detectBasisLanguage, tokenize, type BasisLanguage, type Token } from './tokens.js';
@@ -112,6 +112,8 @@ export type BasisCheckResult =
       unreadSheets: number[];
       /** The first page with claims from after the filing. The check did not use them. */
       laterClaimsSheet?: number;
+      /** The cover page of a publication. The check did not use it. */
+      coverSheet?: number;
       hasOcrText: boolean;
       language: BasisLanguage;
     }
@@ -191,7 +193,7 @@ export function checkBasis(model: RedlineModel, source: BasisSource, choices: re
   }
   const language = sourceLanguage === 'unknown' ? claimsLanguage : sourceLanguage;
 
-  const index = indexSource(source.text, language);
+  const index = indexFiled(source.text, language);
   const { items, uncompared, claims, renumbering } = readAmendments(model, language);
   const textOfClaim = claimWithParents(claims);
 
@@ -274,6 +276,7 @@ export function checkBasis(model: RedlineModel, source: BasisSource, choices: re
     ...(renumbering ? { renumbering } : {}),
     unreadSheets: index.unreadSheets,
     ...(index.laterClaimsSheet === undefined ? {} : { laterClaimsSheet: index.laterClaimsSheet }),
+    ...(index.coverSheet === undefined ? {} : { coverSheet: index.coverSheet }),
     hasOcrText: index.hasOcr,
     language,
   };

@@ -573,6 +573,26 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
   };
 }
 
+/** Each publication gives the application number, the filing date and the title these codes. */
+const COVER_CODES = [21, 22, 54].map((code) => new RegExp(`^[ \\t]*\\(${code}\\)`, 'm'));
+
+function coverSheetOf(source: BasisSourceText): number | undefined {
+  if (source.kind !== 'pdf' || source.pages.length === 0) return undefined;
+  const first = source.pages.reduce((a, b) => (b.sheet < a.sheet ? b : a));
+  return COVER_CODES.every((code) => code.test(first.text)) ? first.sheet : undefined;
+}
+
+/**
+ * The index of an application as filed. The cover page of a publication is not in it: the abstract
+ * is only technical information (Article 85 EPC), so it is not a basis. For another use of the
+ * file, for example as prior art, `indexSource` has all pages.
+ */
+export function indexFiled(source: BasisSourceText, language: BasisLanguage): SourceIndex & { coverSheet?: number } {
+  const coverSheet = coverSheetOf(source);
+  if (source.kind !== 'pdf' || coverSheet === undefined) return indexSource(source, language);
+  return { ...indexSource({ ...source, pages: source.pages.filter(({ sheet }) => sheet !== coverSheet) }, language), coverSheet };
+}
+
 /** The text of a Word file as filed, or `undefined` when it holds tracked changes and so has no single text. */
 export function basisSourceFromDocx(docx: Uint8Array): BasisSourceText | undefined {
   const model = buildRedlineModel(docx);

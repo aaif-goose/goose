@@ -6,7 +6,7 @@ export { basisSourceFromDocx } from './source.js';
 export type { BasisPlace, BasisPlacePart, BasisSourcePage, BasisSourceText } from './source.js';
 export type { BasisUncompared } from './additions.js';
 export type { BasisLanguage } from './tokens.js';
-export { basisTable, basisTableDocx, laterClaimsNote, uncomparedTexts } from './table.js';
+export { basisTable, basisTableDocx, coverPageNote, laterClaimsNote, uncomparedTexts } from './table.js';
 export type { BasisTable, BasisTableRow } from './table.js';
 export { basisWords } from './words.js';
 export type { BasisWords } from './words.js';

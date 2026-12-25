@@ -6,6 +6,7 @@ import {
   type BasisPlace,
   type BasisTable,
   basisTable,
+  coverPageNote,
   describeBasisPlace,
   laterClaimsNote,
   renumberingNote,
@@ -489,6 +490,11 @@ export function BasisList({
             {result.laterClaimsSheet !== undefined && (
               <p className="mx-2 mt-2 rounded-lg bg-background-secondary px-2.5 py-2 text-xs leading-[17px] text-text-primary">
                 {laterClaimsNote(result.laterClaimsSheet)}
+              </p>
+            )}
+            {result.coverSheet !== undefined && (
+              <p className="mx-2 mt-2 px-2.5 text-xs leading-[17px] text-text-secondary">
+                {coverPageNote(result.coverSheet)}
               </p>
             )}
             <ul className="flex flex-col gap-0.5 p-1.5">
