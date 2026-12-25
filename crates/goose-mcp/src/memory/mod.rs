@@ -12,7 +12,7 @@ use rmcp::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     fs,
     io::{self, Read, Write},
     path::PathBuf,
@@ -218,7 +218,7 @@ impl MemoryServer {
         &self,
         is_global: bool,
         working_dir: Option<&PathBuf>,
-    ) -> io::Result<HashMap<String, Vec<String>>> {
+    ) -> io::Result<BTreeMap<String, Vec<String>>> {
         let base_dir = if is_global {
             self.global_memory_dir.clone()
         } else {
@@ -228,7 +228,7 @@ impl MemoryServer {
                 .unwrap_or_else(|| PathBuf::from("."));
             local_base.join(".goose").join("memory")
         };
-        let mut memories = HashMap::new();
+        let mut memories = BTreeMap::new();
         if base_dir.exists() {
             for entry in fs::read_dir(&base_dir)? {
                 let entry = entry?;
@@ -289,17 +289,17 @@ impl MemoryServer {
         category: &str,
         is_global: bool,
         working_dir: Option<&PathBuf>,
-    ) -> io::Result<HashMap<String, Vec<String>>> {
+    ) -> io::Result<BTreeMap<String, Vec<String>>> {
         let memory_file_path = self.get_memory_file(category, is_global, working_dir)?;
         if !memory_file_path.exists() {
-            return Ok(HashMap::new());
+            return Ok(BTreeMap::new());
         }
 
         let mut file = fs::File::open(memory_file_path)?;
         let mut content = String::new();
         file.read_to_string(&mut content)?;
 
-        let mut memories = HashMap::new();
+        let mut memories = BTreeMap::new();
         for entry in content.split("\n\n") {
             let mut lines = entry.lines();
             if let Some(first_line) = lines.next() {
