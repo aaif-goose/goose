@@ -33,15 +33,25 @@ impl AcpConnection {
             .filter(|path| !path.is_empty())
             .map(PathBuf::from)
             .or(session.as_ref().map(|session| session.working_dir.clone()));
-        let backend = match &session {
-            Some(session) => self.services.providers.pinned(session).await,
-            None => None,
+        // Asking for the list does not start an agent that is not running.
+        let agent_commands = match &session {
+            Some(session) if self.services.runs_on_agent(session).await => Some(
+                self.services
+                    .providers
+                    .pinned(session)
+                    .await
+                    .as_ref()
+                    .and_then(Backend::agent)
+                    .map(|agent| agent.agent.snapshot().commands)
+                    .unwrap_or_default(),
+            ),
+            _ => None,
         };
 
         Ok(ListSlashCommandsResponse {
             available_commands: crate::acp::response_builder::available_commands(
                 cwd.as_deref(),
-                backend.as_ref().and_then(Backend::agent),
+                agent_commands,
             ),
         })
     }

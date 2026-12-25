@@ -4168,6 +4168,7 @@ print(\"hello, world\")
         );
 
         let session_id = &session.id;
+        let evicting = server.clone();
         with_backend_updates_forwarded(server, session_id, |mut notifications| async move {
             let mut turn = agent
                 .agent
@@ -4195,6 +4196,20 @@ print(\"hello, world\")
             );
         })
         .await;
+
+        evicting.services.providers.release(session_id);
+        let listed = evicting
+            .on_list_slash_commands(ListSlashCommandsRequest {
+                cwd: None,
+                session_id: Some(session_id.clone()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            built_in(&listed.available_commands),
+            [("doctor", GOOSE), ("status", GOOSE)],
+            "an agent session whose agent is not running is not offered what a provider session is"
+        );
     }
 
     #[tokio::test]

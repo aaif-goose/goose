@@ -14,13 +14,14 @@ use agent_client_protocol::schema::v1::{
     SessionModeId, SessionModeState, SessionNotification, SessionUpdate, UnstructuredCommandInput,
 };
 use agent_client_protocol::{Client, ConnectionTo};
+use oi_kit_acp::client::AgentCommand;
 use oi_kit_providers::model::ModelConfig;
 use oi_kit_providers::thinking::{ThinkingEffort, ThinkingEffortCapability, ThinkingEffortSupport};
 use serde::Serialize;
 use std::collections::HashSet;
 use strum::{EnumMessage, VariantNames};
 
-use super::agent_session::{resolve_effort_value, AgentSession};
+use super::agent_session::resolve_effort_value;
 use super::server::{
     build_usage_updates, DEFAULT_PROVIDER_ID, DEFAULT_PROVIDER_LABEL, UNSET_MODEL_ID,
 };
@@ -518,30 +519,28 @@ fn slash_command_to_available_command(entry: SlashCommandEntry) -> AvailableComm
     command.meta(meta)
 }
 
-/// On an agent session goose's own commands come first and win a clash of names, as they
-/// do when the command is run.
+/// `agent_commands` is what the agent of an agent session advertises, which is nothing
+/// while that agent is not running. goose's own commands come first and win a clash of
+/// names, as they do when the command is run.
 pub(super) fn available_commands(
     working_dir: Option<&std::path::Path>,
-    agent: Option<&AgentSession>,
+    agent_commands: Option<Vec<AgentCommand>>,
 ) -> Vec<AvailableCommand> {
     let mut commands = match (
         crate::agents::execute_commands::slash_commands_enabled(),
-        agent,
+        &agent_commands,
     ) {
         (false, _) => Vec::new(),
         (true, None) => slash_command::list_acp_commands(working_dir),
         (true, Some(_)) => slash_command::list_agent_session_commands(),
     };
-    if let Some(agent) = agent {
+    if let Some(agent_commands) = agent_commands {
         let taken: HashSet<String> = commands
             .iter()
             .map(|command| normalize_command_name(&command.name))
             .collect();
         commands.extend(
-            agent
-                .agent
-                .snapshot()
-                .commands
+            agent_commands
                 .into_iter()
                 .filter(|command| !taken.contains(&normalize_command_name(&command.name)))
                 .map(|command| SlashCommandEntry {
@@ -567,7 +566,7 @@ pub(super) fn available_commands_notification(
         SessionId::new(session.id.clone()),
         SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(available_commands(
             Some(&session.working_dir),
-            backend.agent(),
+            backend.agent().map(|agent| agent.agent.snapshot().commands),
         ))),
     )
 }
