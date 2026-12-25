@@ -93,6 +93,8 @@ export interface OfferedPackage {
   name: string;
   summary: string;
   protection: string;
+  /** What gets decided, in this order. Only where the order is part of the choice. */
+  requests?: string[];
   /** One answer for each point of the offer. */
   answers: { point: string; how: string; strength: ResponseStrength }[];
   choices: ResponseChoice[];
@@ -103,7 +105,7 @@ export interface OfferedPackage {
 
 /** What the chooser shows, whatever tool the agent called. */
 export interface PackageOffer {
-  kind: 'response' | 'filing' | 'grant';
+  kind: 'response' | 'filing' | 'grant' | 'defence';
   subject: string;
   /** The date or the fact that the attorney has to confirm first. */
   dateNote?: string;
@@ -184,6 +186,7 @@ const HEADING: Record<PackageOffer['kind'], string> = {
   response: 'Draft response package',
   filing: 'Prepare filing plan',
   grant: 'Prepare grant package',
+  defence: 'Prepare defence package',
 };
 
 /** The first line of the message, by which the workbench knows a choice that was already sent. */

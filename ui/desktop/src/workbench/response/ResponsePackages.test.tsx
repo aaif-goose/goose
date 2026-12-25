@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { EXAMPLE_FILING_OFFER } from '../../../../../packages/patbeam-craft/src/disclosure/fixture';
 import { EXAMPLE_GRANT_OFFER } from '../../../../../packages/patbeam-craft/src/grant/fixture';
+import { EXAMPLE_DEFENCE_OFFER } from '../../../../../packages/patbeam-craft/src/opposition/fixture';
 import { EXAMPLE_OFFER } from '../../../../../packages/patbeam-craft/src/response/fixture';
 import { PATBEAM_VIEW_OPEN_LINK_EVENT } from '../views/patbeamLinkRouter';
 import { ToolCallResponsePackages } from './ResponsePackages';
@@ -149,5 +150,17 @@ describe('ToolCallResponsePackages', () => {
     expect(screen.getByText(/^Divisional or continuation: possible until/)).toBeVisible();
     expect(screen.getByText(/^Response period: 4 months/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Prepare package C' })).toBeEnabled();
+  });
+
+  it('shows for a defence the requests in order, and what is known about court cases', () => {
+    renderOffer({
+      toolName: 'patbeam-mcp__offer_defence_packages',
+      toolArguments: EXAMPLE_DEFENCE_OFFER,
+    });
+    const requests = screen.getAllByText(/request( \d)?: .*granted\)$/).map((item) => item.textContent);
+    expect(requests[0]).toBe('Main request: Claims 1 to 9 (as granted)');
+    expect(requests).toHaveLength(3);
+    expect(screen.getByText(/^Parallel court cases: none named/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Prepare package B' })).toBeEnabled();
   });
 });

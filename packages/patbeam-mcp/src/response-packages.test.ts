@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EXAMPLE_FILING_OFFER } from '../../patbeam-craft/src/disclosure/fixture.js';
 import { EXAMPLE_GRANT_OFFER } from '../../patbeam-craft/src/grant/fixture.js';
+import { EXAMPLE_DEFENCE_OFFER } from '../../patbeam-craft/src/opposition/fixture.js';
 import { EXAMPLE_OFFER } from '../../patbeam-craft/src/response/fixture.js';
 import { findPassageInPdf } from './pdf-passages.js';
 import { createPatBeamMcpServer } from './server.js';
@@ -118,5 +119,16 @@ describe('offer_grant_packages', () => {
     expect(result.isError).toBe(false);
     expect(result.recommended).toBe('C');
     expect(result.options_without_basis).toEqual(['Package C, option “Any coating”']);
+  });
+});
+
+describe('offer_defence_packages', () => {
+  it('accepts the packages, and names the fallback that has no basis', async () => {
+    const result = await call(EXAMPLE_DEFENCE_OFFER, 'offer_defence_packages');
+    expect(result.isError).toBe(false);
+    expect(result.recommended).toBe('B');
+    expect(result.options_without_basis).toEqual([
+      'Package B, option “The pressure range of the description”',
+    ]);
   });
 });

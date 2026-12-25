@@ -1,6 +1,6 @@
 ---
 name: invalidity-analysis
-description: "Structured patent invalidity attack and fallback-claim stress test for EPO opposition, UPC/DE nullity, and USPTO IPR/PGR. Use when decomposing claims, applying EPC G 1/24 or US claim construction, running examiner-baseline and targeted prior-art searches, or charting Art. 54/56/123(2)/83/84 and §§102/103/112 attacks."
+description: "Structured patent invalidity attack and fallback-claim stress test for EPO opposition, UPC/DE nullity, and USPTO IPR/PGR. For the owner of an opposed patent, use opposition-defence. Use when decomposing claims, applying EPC G 1/24 or US claim construction, running examiner-baseline and targeted prior-art searches, or charting Art. 54/56/123(2)/83/84 and §§102/103/112 attacks."
 metadata:
   last_verified: "2026-12-21"
   freshness_window: "180d"

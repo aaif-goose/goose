@@ -254,6 +254,14 @@ export { GRANT_PACKAGES_TOOL, GrantOfferSchema, grantPackageOffer } from './gran
 
 export type { GrantOffer } from './grant/packages.js';
 
+export {
+  DEFENCE_PACKAGES_TOOL,
+  DefenceOfferSchema,
+  defencePackageOffer,
+} from './opposition/packages.js';
+
+export type { DefenceOffer } from './opposition/packages.js';
+
 export { OFFER_READERS } from './offer/tools.js';
 
 export type { OfferReadResult } from './offer/tools.js';

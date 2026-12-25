@@ -17,6 +17,8 @@ import {
 import {
   FILING_PLANS_TOOL,
   FilingOfferSchema,
+  DEFENCE_PACKAGES_TOOL,
+  DefenceOfferSchema,
   GRANT_PACKAGES_TOOL,
   GrantOfferSchema,
   RESPONSE_PACKAGES_TOOL,
@@ -388,6 +390,7 @@ const offerRoot = {
 const offerResponsePackagesInput = ResponseOfferSchema.safeExtend(offerRoot);
 const offerFilingPlansInput = FilingOfferSchema.safeExtend(offerRoot);
 const offerGrantPackagesInput = GrantOfferSchema.safeExtend(offerRoot);
+const offerDefencePackagesInput = DefenceOfferSchema.safeExtend(offerRoot);
 
 const matterRootInput = z.object({ root: z.string().min(1).optional().catch(undefined) });
 
@@ -821,6 +824,25 @@ export function createCraftMcpTools(env: Env = process.env): McpToolEntry[] {
         try {
           const { root } = matterRootInput.parse(args ?? {});
           return textResult(await offerPackages(resolveMatterRoot(root, env), GRANT_PACKAGES_TOOL, args ?? {}));
+        } catch (err) {
+          return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
+        }
+      },
+    },
+    {
+      name: DEFENCE_PACKAGES_TOOL,
+      description:
+        'Show the attorney of the patent owner 2 to 4 packages to defend an opposed patent (EPO or DPMA opposition) as a chooser: how each package answers every attack, its requests in order with the scope against the granted claims, fallback wording with its basis in the application as filed, the risks and your recommendation. Call it after you checked the attacks and before you draft anything. Refuses a package that leaves an attack out, an amended request that answers no attack, and a linked basis quote that is not word for word in the PDF. Read-only: it files nothing.',
+      inputSchema: toSchema(offerDefencePackagesInput),
+      annotations: {
+        title: 'Offer Defence Packages',
+        readOnlyHint: true,
+        destructiveHint: false,
+      },
+      async call(args) {
+        try {
+          const { root } = matterRootInput.parse(args ?? {});
+          return textResult(await offerPackages(resolveMatterRoot(root, env), DEFENCE_PACKAGES_TOOL, args ?? {}));
         } catch (err) {
           return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
         }

@@ -420,6 +420,7 @@ mod tests {
             "idf-triage",
             "fto-triage",
             "invalidity-analysis",
+            "opposition-defence",
             "spec-quality-check",
         ];
 

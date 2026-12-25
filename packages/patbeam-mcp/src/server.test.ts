@@ -25,7 +25,7 @@ describe('patbeam-mcp server', () => {
     const { tools } = createPatBeamMcpServer({ env: {} });
     const names = new Set(tools.map((t) => t.name));
 
-    expect(tools.length).toBe(51);
+    expect(tools.length).toBe(52);
     expect(names.has('search_patents')).toBe(true);
     expect(names.has('get_claims')).toBe(true);
     expect(names.has('get_patent_image')).toBe(true);
@@ -43,6 +43,7 @@ describe('patbeam-mcp server', () => {
     expect(names.has('offer_response_packages')).toBe(true);
     expect(names.has('offer_filing_plans')).toBe(true);
     expect(names.has('offer_grant_packages')).toBe(true);
+    expect(names.has('offer_defence_packages')).toBe(true);
     expect(names.has('search_dpma_register')).toBe(false);
   });
 
@@ -54,7 +55,7 @@ describe('patbeam-mcp server', () => {
       },
     });
     const names = new Set(tools.map((t) => t.name));
-    expect(tools.length).toBe(54);
+    expect(tools.length).toBe(55);
     expect(names.has('search_dpma_register')).toBe(true);
     expect(names.has('get_dpma_register_record')).toBe(true);
     expect(names.has('get_dpma_search_syntax')).toBe(true);
