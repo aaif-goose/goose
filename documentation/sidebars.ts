@@ -12,6 +12,7 @@ const sidebars: SidebarsConfig = {
       items: [
         "oi-kit/demos/lifewiki",
         "oi-kit/demos/goosebusters",
+        "oi-kit/demos/durable-oi",
         "oi-kit/demos/huddle",
         "oi-kit/demos/perception",
         "oi-kit/demos/top-goose",
