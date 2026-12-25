@@ -44,7 +44,9 @@ Rather than bloating `system.md` (which causes merge conflicts with upstream Goo
 
 PatBeam says "playbook" where Goose says "recipe". Only the visible words differ (English, German and French; the other languages still use the word of Goose). Code names, the `goose://recipe` links, the CLI command `recipe`, the YAML format and the folders stay as upstream has them, so a Goose recipe opens as a playbook and merges stay small.
 
-**Office Action Response** offers the attorney 2 to 4 complete response packages before it drafts anything. The agent calls `offer_response_packages` (`packages/patbeam-mcp`), which refuses a package that leaves an objection out and a linked basis quote that is not in the PDF. The Agent panel shows the call as a chooser (`ui/desktop/src/workbench/response/`), and the choice goes back to the agent as a normal chat message. The rules of an offer are in `packages/patbeam-craft/src/response/`.
+**Office Action Response** offers the attorney 2 to 4 complete response packages before it drafts anything. The agent calls `offer_response_packages` (`packages/patbeam-mcp`), which refuses a package that leaves an objection out and a linked basis quote that is not in the PDF. The Agent panel shows the call as a chooser (`ui/desktop/src/workbench/response/`), and the choice goes back to the agent as a normal chat message. The rules of this offer are in `packages/patbeam-craft/src/response/`.
+
+**Invention Disclosure & Filing Plan** works the same way with `offer_filing_plans`: 2 to 4 filing plans, each with a broad, a middle and a narrow claim 1. The tool refuses a plan that leaves an open question out, and an offer that does not say whether the invention is already public. The rules are in `packages/patbeam-craft/src/disclosure/`. Both tools share the chooser and the common rules in `packages/patbeam-craft/src/offer/`, so a new playbook needs only its own input schema and its own words.
 
 ## Staying Cleanly Synced with Upstream Goose
 

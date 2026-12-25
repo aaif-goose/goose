@@ -14,7 +14,12 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
-import { RESPONSE_PACKAGES_TOOL, ResponseOfferSchema } from '@patbeam/craft';
+import {
+  FILING_PLANS_TOOL,
+  FilingOfferSchema,
+  RESPONSE_PACKAGES_TOOL,
+  ResponseOfferSchema,
+} from '@patbeam/craft';
 import mammoth from 'mammoth';
 import { PDFParse } from 'pdf-parse';
 import { z } from 'zod';
@@ -31,7 +36,7 @@ import {
   findPassageInPdf,
   readAnnotationWithContext,
 } from './pdf-passages.js';
-import { ResponseOfferError, offerResponsePackages } from './response-packages.js';
+import { offerFilingPlans, offerResponsePackages } from './response-packages.js';
 
 function textResult(data: unknown, isError = false) {
   return {
@@ -371,13 +376,15 @@ const checkBasisInput = z.object({
     .describe('Optional matter folder root directory. Defaults to PATBEAM_MATTER_ROOT or current working directory.'),
 });
 
-const offerResponsePackagesInput = ResponseOfferSchema.safeExtend({
+const offerRoot = {
   root: z
     .string()
     .min(1)
     .optional()
     .describe('Optional matter folder root directory. Defaults to PATBEAM_MATTER_ROOT or current working directory.'),
-});
+};
+const offerResponsePackagesInput = ResponseOfferSchema.safeExtend(offerRoot);
+const offerFilingPlansInput = FilingOfferSchema.safeExtend(offerRoot);
 
 const matterRootInput = z.object({ root: z.string().min(1).optional().catch(undefined) });
 
@@ -774,7 +781,25 @@ export function createCraftMcpTools(env: Env = process.env): McpToolEntry[] {
           const { root } = matterRootInput.parse(args ?? {});
           return textResult(await offerResponsePackages(resolveMatterRoot(root, env), args ?? {}));
         } catch (err) {
-          if (err instanceof ResponseOfferError) return textResult({ error: err.message }, true);
+          return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
+        }
+      },
+    },
+    {
+      name: FILING_PLANS_TOOL,
+      description:
+        'Show the attorney 2 to 4 filing plans for one invention disclosure as a chooser: how each plan deals with every open question (publication, closest prior art, eligibility, detectability), broad to narrow claim wording inside it, the passages of the disclosure behind that wording, the risks and your recommendation. Call it after you read the disclosure and before you draft anything. Refuses a plan that leaves a question out, and a linked quote that is not word for word in the PDF. Read-only, and sends nothing to any office.',
+      inputSchema: toSchema(offerFilingPlansInput),
+      annotations: {
+        title: 'Offer Filing Plans',
+        readOnlyHint: true,
+        destructiveHint: false,
+      },
+      async call(args) {
+        try {
+          const { root } = matterRootInput.parse(args ?? {});
+          return textResult(await offerFilingPlans(resolveMatterRoot(root, env), args ?? {}));
+        } catch (err) {
           return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
         }
       },

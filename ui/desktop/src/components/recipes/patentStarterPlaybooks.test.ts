@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { RESPONSE_PACKAGES_TOOL } from '@patbeam/craft';
+import { FILING_PLANS_TOOL, RESPONSE_PACKAGES_TOOL } from '@patbeam/craft';
 import {
   PATENT_PLAYBOOK_CATEGORIES,
   PATENT_STARTER_PLAYBOOKS,
@@ -240,6 +240,11 @@ describe('PATENT_STARTER_PLAYBOOKS catalog integrity', () => {
     const officeAction = byId.get('office-action-response-playbook')!.recipe;
     expect(officeAction.instructions).toContain(RESPONSE_PACKAGES_TOOL);
     expect(officeAction.prompt).toContain('Draft nothing before I choose');
+
+    // The attorney chooses the filing plan before the disclosure playbook drafts anything.
+    const disclosure = byId.get('idf-triage-first-claims')!.recipe;
+    expect(disclosure.instructions).toContain(FILING_PLANS_TOOL);
+    expect(disclosure.prompt).toContain('Draft nothing before I choose');
 
     // IDF triage playbook must prioritize bar-date / public-disclosure emergency checks.
     const idf = byId.get('idf-triage-first-claims');

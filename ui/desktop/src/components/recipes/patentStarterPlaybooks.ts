@@ -139,30 +139,36 @@ export const PATENT_STARTER_PLAYBOOKS: readonly PatentStarterPlaybook[] = Object
   {
     id: 'idf-triage-first-claims',
     category: 'drafting',
-    badge: 'EP · US · PCT',
+    badge: 'EP · US · DE · PCT',
     skills: ['idf-triage', 'claim-drafting'],
-    deliverables: ['Bar-date & 6-screen triage memo', 'Layered draft claim set', 'Optional .docx export'],
+    deliverables: [
+      'Bar-date & 6-screen triage memo',
+      '2–4 filing plans to choose from',
+      'Claim set in the scope you choose',
+      'Optional questions for the inventors',
+    ],
     recipe: {
       version: '1.0.0',
-      title: 'IDF Triage & First Draft Claims',
+      title: 'Invention Disclosure & Filing Plan',
       description:
-        'Screen a new invention disclosure for urgent bar-date risks and patentability across six intake screens, surface inventor gaps, and draft a layered multi-office claim set.',
+        'Check a new invention disclosure for publication risks and patentability, choose between complete filing plans with broad to narrow claims, then get the claim set for the plan you chose.',
       author: {
         contact: 'PatBeam',
         metadata: 'Built-in starter patent playbook',
       },
       instructions: [
-        'Load `load_skill("idf-triage")` and `load_skill("claim-drafting")` before triaging or drafting, and follow the active `patent_doctrine.md` and `firm_style.md` guidance.',
-        'Lead with an urgent public-disclosure and statutory bar-date check (EP absolute novelty vs. US 1-year grace period). Treat the IDF as strictly confidential unfiled matter and generalize proprietary terms before any external query.',
-        'Read the full disclosure (`read_pdf` / `read_docx`), verify quoted passages via `find_passage` with `patbeam://open` links, capture technical gap questions for the inventors, and draft layered independent and dependent claims tailored to the target offices.',
-        'Deliver the triage memo and claim set in chat; export a brand-new `.docx` claim set via `write_docx` when requested, or stage revisions to an existing `.docx` strictly via `propose_docx_changes` (never overwrite).',
+        'Load `load_skill("idf-triage")` before triaging and `load_skill("claim-drafting")` before you word a claim, and follow the active `patent_doctrine.md` and `firm_style.md` guidance.',
+        'Lead with an urgent public-disclosure and statutory bar-date check (EP absolute novelty, US 1-year grace period, German utility model 6-month grace period). Treat the disclosure as strictly confidential unfiled matter and generalize proprietary terms before any external query.',
+        'Read the full disclosure (`read_pdf` / `read_docx`), verify quoted PDF passages via `find_passage` with `patbeam://open` links, and list the technical gap questions for the inventors.',
+        'Before you draft anything, show the attorney 2 to 4 complete filing plans with `offer_filing_plans`. Each plan deals with every open question, and each plan that files gives a broad, a middle and a narrow claim 1 with the passages of the disclosure behind it. Recommend one, then stop and wait for the choice.',
+        'After the attorney chooses, prepare exactly that plan with the chosen scope and extras. Write a brand-new claim set with `write_docx`, or stage revisions to an existing `.docx` strictly via `propose_docx_changes` (never overwrite).',
       ].join('\n\n'),
       prompt:
-        'Triage {{ disclosure_file }} for target filing offices "{{ target_offices }}". Start with an immediate bar-date and public-disclosure risk check, complete the six-screen intake triage and inventor gap list, and prepare a first layered draft claim set.',
+        'Triage {{ disclosure_file }} for the target filing offices "{{ target_offices }}". What matters most in this case: {{ priority }}. Start with an immediate bar-date and public-disclosure risk check, then the six-screen triage and the gaps that the inventors have to fill. Then show me complete filing plans to choose from. Draft nothing before I choose.',
       activities: [
         'Check bar dates & public-disclosure risk',
-        'Run 6-screen IDF triage & inventor gap list',
-        'Draft layered independent & dependent claims',
+        'Show me filing plans to choose from',
+        'List the questions for the inventors',
       ],
       parameters: [
         {
@@ -178,6 +184,20 @@ export const PATENT_STARTER_PLAYBOOKS: readonly PatentStarterPlaybook[] = Object
           requirement: 'optional',
           default: 'EP, US, PCT',
           description: 'Target filing offices or dual-filing strategy (e.g., EP, US, PCT, DE)',
+        },
+        {
+          key: 'priority',
+          input_type: 'select',
+          requirement: 'optional',
+          default: 'Not decided, recommend a balance',
+          options: [
+            'Not decided, recommend a balance',
+            'Broad protection',
+            'Earliest filing date',
+            'Low cost',
+            'Cover a specific product (I will name it)',
+          ],
+          description: 'What matters most in this case. The recommendation follows it.',
         },
       ],
     },

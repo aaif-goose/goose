@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { EXAMPLE_FILING_OFFER } from '../../patbeam-craft/src/disclosure/fixture.js';
 import { EXAMPLE_OFFER } from '../../patbeam-craft/src/response/fixture.js';
 import { findPassageInPdf } from './pdf-passages.js';
 import { createPatBeamMcpServer } from './server.js';
@@ -33,9 +34,9 @@ function offerWithBasis(basis: { quote: string; place: string; link?: string }[]
   return offer;
 }
 
-async function call(offer: unknown) {
+async function call(offer: unknown, toolName = 'offer_response_packages') {
   const { tools } = createPatBeamMcpServer({ env: { PATBEAM_MATTER_ROOT: root } });
-  const tool = tools.find(({ name }) => name === 'offer_response_packages')!;
+  const tool = tools.find(({ name }) => name === toolName)!;
   const result = await tool.call(offer as Record<string, unknown>);
   const text = result.content[0].type === 'text' ? result.content[0].text : '{}';
   return { isError: result.isError === true, ...JSON.parse(text) };
@@ -85,5 +86,27 @@ describe('offer_response_packages', () => {
       'packages',
       'recommendation',
     ]);
+  });
+});
+
+describe('offer_filing_plans', () => {
+  const callPlans = (offer: unknown) => call(offer, 'offer_filing_plans');
+
+  it('accepts the plans, and names the claim wording that the disclosure does not carry', async () => {
+    const result = await callPlans(EXAMPLE_FILING_OFFER);
+    expect(result.isError).toBe(false);
+    expect(result.recommended).toBe('A');
+    expect(result.options_without_basis).toEqual([
+      'Plan A, option “Broad: any elastic locking element”',
+    ]);
+    expect(result.next).toContain('name the plan that you recommend');
+  });
+
+  it('refuses a linked quote that the disclosure does not have', async () => {
+    const offer = structuredClone(EXAMPLE_FILING_OFFER);
+    offer.plans[0].choices![0].options[1].basis![0].link = link;
+    const result = await callPlans(offer);
+    expect(result.isError).toBe(true);
+    expect(result.error).toContain('Plan A, option “Middle: a spring ring in a groove”');
   });
 });

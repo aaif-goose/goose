@@ -215,19 +215,25 @@ export type {
   WordFinder,
 } from './basis/index.js';
 
-export {
-  RESPONSE_PACKAGES_TOOL,
-  RESPONSE_STRENGTHS,
-  ResponseOfferSchema,
-  responseSelectionHeading,
-  responseSelectionMessage,
-} from './response/packages.js';
+export { RESPONSE_STRENGTHS, selectionHeading, selectionMessage } from './offer/offer.js';
 
 export type {
+  OfferedPackage,
+  OfferSelection,
+  PackageOffer,
   ResponseChoice,
   ResponseChoiceOption,
-  ResponseOffer,
-  ResponsePackage,
-  ResponseSelection,
   ResponseStrength,
+} from './offer/offer.js';
+
+export {
+  RESPONSE_PACKAGES_TOOL,
+  ResponseOfferSchema,
+  responsePackageOffer,
 } from './response/packages.js';
+
+export type { ResponseOffer } from './response/packages.js';
+
+export { FILING_PLANS_TOOL, FilingOfferSchema, filingPlanOffer } from './disclosure/plans.js';
+
+export type { FilingOffer } from './disclosure/plans.js';

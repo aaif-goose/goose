@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { EXAMPLE_FILING_OFFER } from '../../../../../packages/patbeam-craft/src/disclosure/fixture';
 import { EXAMPLE_OFFER } from '../../../../../packages/patbeam-craft/src/response/fixture';
 import { PATBEAM_VIEW_OPEN_LINK_EVENT } from '../views/patbeamLinkRouter';
 import { ToolCallResponsePackages } from './ResponsePackages';
@@ -11,10 +12,12 @@ function renderOffer(
   {
     chat = {},
     toolName = 'patbeam-mcp__offer_response_packages',
+    toolArguments = EXAMPLE_OFFER as unknown,
     toolResult = ACCEPTED as unknown,
   } = {} as {
     chat?: Partial<ResponseChatContextValue>;
     toolName?: string;
+    toolArguments?: unknown;
     toolResult?: unknown;
   }
 ) {
@@ -25,7 +28,7 @@ function renderOffer(
     >
       <ToolCallResponsePackages
         toolName={toolName}
-        toolArguments={EXAMPLE_OFFER}
+        toolArguments={toolArguments}
         toolResult={toolResult}
         onChoose={onChoose}
       />
@@ -116,5 +119,23 @@ describe('ToolCallResponsePackages', () => {
       expect(container).toBeEmptyDOMElement();
       unmount();
     }
+  });
+
+  it('shows filing plans in their own words, with the publication first', () => {
+    const { onChoose } = renderOffer({
+      toolName: 'patbeam-mcp__offer_filing_plans',
+      toolArguments: EXAMPLE_FILING_OFFER,
+    });
+    expect(screen.getByRole('heading', { name: 'Choose a filing plan' })).toBeInTheDocument();
+    expect(screen.getByText(/^Already public: .* Confirm it with the inventors\.$/)).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'Question' })).toBeInTheDocument();
+    expect(screen.getByText(/Not found in the disclosure yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/objection|response/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('radio', { name: /^Narrow/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Prepare plan A' }));
+    expect(onChoose.mock.calls[0][0]).toMatch(
+      /^Prepare filing plan A, .*\n[^]*a slotted spring ring/
+    );
   });
 });
