@@ -57,6 +57,13 @@ describe('suggested passages: the question', () => {
     expect(text).not.toContain('sheet 4');
   });
 
+  it('has no cover page, which names the applicant and the inventors', () => {
+    const cover = '(21) Application number: 1\n(22) Date of filing: 2\n(72) Inventor: Mara Keller\n(54) GRIPPER';
+    const { text } = request(GLUED, { kind: 'pdf', pages: [{ sheet: 1, text: cover }, { sheet: 2, text: DESCRIPTION }] });
+    expect(text).toContain('=== sheet 2 ===');
+    expect(text).not.toMatch(/sheet 1 |Keller/);
+  });
+
   it('has no text from before the claims, and no name of an author', () => {
     const { text } = request(`{+Letter of Mara Keller, file K-1234+}\nClaims\n${GLUED}`);
     expect(text).toContain('glued');

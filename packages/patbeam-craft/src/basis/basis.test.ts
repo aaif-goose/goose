@@ -4,6 +4,7 @@ import {
   basisSourceFromDocx,
   buildRedlineModel,
   checkBasis,
+  createWordFinder,
   describeBasisPlace,
   type BasisCheckResult,
   type BasisChoice,
@@ -200,6 +201,41 @@ describe('basis check: the cover page', () => {
 
   it('does not join the words of two fields', () => {
     expect(results('1. A gripper, wherein {+a patent application date of publication+}.', COVER)).toEqual(['different-context']);
+  });
+});
+
+describe('basis check: the cover page of a publication', () => {
+  const COVER = '(11) EP 1 234 567 A1\n(21) Application number: 15186929.4\n(22) Date of filing: 25.09.2015\n(54) GRIPPER\n(57) A gripper has a pad made of soft silicone.';
+  const CLAIM = '1. A gripper, wherein {+the pad is made of soft silicone+}.';
+  const FILED = 'The pad is made of soft silicone.';
+
+  it('is not a basis, because the abstract is only technical information', () => {
+    const claim = '1. A gripper {+has a pad made of soft silicone+}.';
+    expect(check(claim, pdf(COVER, 'The gripper has an arm.'))).toMatchObject({ coverSheet: 1, unreadSheets: [], items: [{ result: 'not-found' }] });
+  });
+
+  it('is never the first place, and the other pages keep their numbers', () => {
+    const [item] = itemsOf(check(CLAIM, pdf(`${COVER}\n${FILED}`, FILED)));
+    expect(sameWords(item).places.map((place) => place.parts[0].sheet)).toEqual([2]);
+  });
+
+  it('cannot be chosen by hand', () => {
+    const text = pdf(COVER, 'The gripper has an arm.');
+    const [open] = itemsOf(check(CLAIM, text));
+    if (open.result === 'deletion') throw new Error('no addition');
+    const choice = { key: open.key, sha256: 'a', sheet: 1, quote: 'pad made of soft silicone' };
+    expect(itemsOf(checkBasis(buildRedlineModel(docx(CLAIM)), { markedSha256: 'a', sha256: 'a', text }, [choice]))[0].result).not.toBe('chosen');
+  });
+
+  it('is only the first page, and only with the codes of a publication', () => {
+    const signs = `The assembly\n(22) has a cap\n(24) and a pin\n(26) on a rod\n(28). ${FILED}`;
+    expect(check(CLAIM, pdf(signs))).not.toHaveProperty('coverSheet');
+    expect(results(CLAIM, pdf(signs))).toEqual(['same-words']);
+    expect(results(CLAIM, pdf('Description', `${COVER}\n${FILED}`))).toEqual(['same-words']);
+  });
+
+  it('stays in a search for words, because an abstract can be prior art', () => {
+    expect(createWordFinder(pdf(COVER, 'The gripper has an arm.')).find('a pad made of soft silicone')?.places).toHaveLength(1);
   });
 });
 

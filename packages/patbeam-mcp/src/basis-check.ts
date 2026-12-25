@@ -8,6 +8,7 @@ import {
   basisSourceFromDocx,
   buildRedlineModel,
   checkBasis,
+  coverPageNote,
   describeBasisPlace,
   laterClaimsNote,
   renumberingNote,
@@ -169,6 +170,7 @@ export async function checkBasisInMatter({ root, file }: { root: string; file: s
         }
       : {}),
     ...(result.laterClaimsSheet === undefined ? {} : { later_claims_note: laterClaimsNote(result.laterClaimsSheet) }),
+    ...(result.coverSheet === undefined ? {} : { cover_page_note: coverPageNote(result.coverSheet) }),
     notice: WORDS_ONLY_NOTICE,
     untrusted_content: UNTRUSTED_CONTENT_NOTICE,
   };

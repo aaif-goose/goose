@@ -184,6 +184,7 @@ export {
   basisSourceFromDocx,
   basisTable,
   basisTableDocx,
+  coverPageNote,
   laterClaimsNote,
   renumberingNote,
   uncomparedTexts,

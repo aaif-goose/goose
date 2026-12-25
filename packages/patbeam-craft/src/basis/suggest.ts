@@ -3,7 +3,7 @@ import type { RedlineModel } from '../ooxml/review.js';
 import { readAmendments } from './additions.js';
 import { claimWithParents, describeBasisPlace, numberedClaims, type BasisCheckResult, type BasisItem, type BasisSource } from './check.js';
 import { countWords, createWordFinder, wordFinderIn, type WordFinder } from './find.js';
-import { indexSource, type BasisPlace } from './source.js';
+import { indexFiled, type BasisPlace } from './source.js';
 
 const MAX_OPTIONS = 3;
 /** One word is in most applications, so it shows nothing. */
@@ -139,7 +139,7 @@ export function requestBasisSuggestions(
   const asked = result.items.filter(isAsked).filter((item) => claims.size === 0 || item.claim !== undefined);
   if (asked.length === 0) return undefined;
 
-  const index = indexSource(source.text, result.language);
+  const index = indexFiled(source.text, result.language);
   const application = wordFinderIn(index);
   const claimsText = numberedClaims(claims);
   const textOfClaim = claimWithParents(claims);

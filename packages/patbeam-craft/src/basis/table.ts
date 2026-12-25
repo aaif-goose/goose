@@ -75,6 +75,10 @@ export function laterClaimsNote(sheet: number): string {
   return `The PDF also has claims from after the filing. They start on page ${sheet} and are not a basis, so PatBeam did not use them.`;
 }
 
+export function coverPageNote(sheet: number): string {
+  return `Page ${sheet} is the cover page of the publication. Its abstract is not a basis (Article 85 EPC), so PatBeam did not use this page.`;
+}
+
 /** Each text one time: a reference sign can be in most of the claims. */
 export function uncomparedTexts(uncompared: readonly BasisUncompared[]): string[] {
   return [...new Set(uncompared.map(({ text }) => text.trim()))];
