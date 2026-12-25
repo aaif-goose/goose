@@ -10,6 +10,7 @@ use agent_client_protocol::schema::v1::{
 use agent_client_protocol::schema::{MaybeUndefined, ProtocolVersion};
 use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, ConnectionTo, Responder};
 use anyhow::{Context, Result};
+use process_wrap::tokio::ChildWrapper;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -243,19 +244,19 @@ pub(crate) async fn spawn(
 }
 
 async fn run_with_child(
-    mut child: tokio::process::Child,
+    mut child: Box<dyn ChildWrapper>,
     shared: Arc<Shared>,
     rx: &mut mpsc::Receiver<ClientRequest>,
     init_tx: oneshot::Sender<Result<()>>,
 ) -> Result<()> {
-    let stdin = child.stdin.take().context("no stdin")?;
-    let stdout = child.stdout.take().context("no stdout")?;
-    if let Some(stderr) = child.stderr.take() {
+    let stdin = child.stdin().take().context("no stdin")?;
+    let stdout = child.stdout().take().context("no stdout")?;
+    if let Some(stderr) = child.stderr().take() {
         tokio::spawn(process::forward_child_stderr(stderr));
     }
     let transport = ByteStreams::new(stdin.compat_write(), stdout.compat());
     let result = run(transport, shared, None, rx, init_tx).await;
-    let _ = child.kill().await;
+    let _ = Box::into_pin(child.kill()).await;
     let _ = child.wait().await;
     result
 }
