@@ -195,6 +195,7 @@ export {
   countWords,
   createWordFinder,
   describeBasisPlace,
+  basisRowsToAsk,
   readBasisAnswer,
   requestBasisSuggestions,
 } from './basis/index.js';

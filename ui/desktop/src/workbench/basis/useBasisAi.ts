@@ -11,13 +11,17 @@ export interface BasisQuestion {
   document: string;
   /** SHA-256 of the application in the question. */
   sha256: string;
+  /** The pages that have no text in the question. */
+  unreadSheets: number[];
   request: BasisSuggestionRequest;
 }
 
 export type BasisAiProblem =
   | { reason: 'no-service' | 'unreadable-answer' }
   | { reason: 'own-agent'; serviceName: string }
-  | { reason: 'failed'; message: string };
+  | { reason: 'failed'; message: string }
+  /** The answer is here, but the matter does not have it. */
+  | { reason: 'not-saved'; answer: SaveBasisAnswerPayload };
 
 /** What happens with the last question. Null when nothing happens. */
 export type BasisAiState =
@@ -34,6 +38,8 @@ export interface BasisAi {
   ask: (question: BasisQuestion) => void;
   /** The person says yes to the service and the text that `needs-yes` names. */
   allow: () => void;
+  /** Saves the answer of `not-saved` again, with no new question. */
+  saveAgain: () => void;
   /** Closes the question or the problem. An answer that is still to come is not kept. */
   dismiss: () => void;
   turnOff: () => void;
@@ -42,7 +48,7 @@ export interface BasisAi {
 /** The questions to the AI service about the open matter, one at a time. */
 export function useBasisAi(
   folder: string | null | undefined,
-  saveAnswer: (answer: SaveBasisAnswerPayload) => Promise<void>
+  saveAnswer: (answer: SaveBasisAnswerPayload) => Promise<boolean>
 ): BasisAi {
   const [state, setState] = useState<BasisAiState | null>(null);
   const [isOn, setIsOn] = useState(false);
@@ -57,9 +63,19 @@ export function useBasisAi(
     };
   }, [folder]);
 
+  const save = useCallback(
+    async (question: BasisQuestion, answer: SaveBasisAnswerPayload, run: number) => {
+      const isSaved = await saveAnswer(answer);
+      if (runRef.current !== run) return;
+      const problem = { reason: 'not-saved', answer } as const;
+      setState(isSaved ? null : { status: 'problem', question, problem });
+    },
+    [saveAnswer]
+  );
+
   const send = useCallback(
     async (service: AiService, question: BasisQuestion, run: number) => {
-      const { document, sha256, request } = question;
+      const { document, sha256, unreadSheets, request } = question;
       const stop = (problem: BasisAiProblem) => {
         if (runRef.current === run) setState({ status: 'problem', question, problem });
       };
@@ -68,8 +84,8 @@ export function useBasisAi(
         const { answer, modelId } = await askAiService(service, request);
         if (runRef.current !== run) return;
         if (!request.read(answer).ok) return stop({ reason: 'unreadable-answer' });
-        await saveAnswer({ document, sha256, keys: request.keys, answer, modelId });
-        if (runRef.current === run) setState(null);
+        const { keys } = request;
+        await save(question, { document, sha256, keys, unreadSheets, answer, modelId }, run);
       } catch (error) {
         stop(
           isOwnAgentError(error)
@@ -78,7 +94,7 @@ export function useBasisAi(
         );
       }
     },
-    [saveAnswer]
+    [save]
   );
 
   const ask = useCallback(
@@ -117,6 +133,11 @@ export function useBasisAi(
     void send(state.service, state.question, ++runRef.current);
   }, [folder, state, send]);
 
+  const saveAgain = useCallback(() => {
+    if (state?.status !== 'problem' || state.problem.reason !== 'not-saved') return;
+    void save(state.question, state.problem.answer, runRef.current);
+  }, [state, save]);
+
   const dismiss = useCallback(() => {
     runRef.current += 1;
     setState(null);
@@ -129,7 +150,7 @@ export function useBasisAi(
   }, [folder, dismiss]);
 
   return useMemo(
-    () => ({ state, isOn, ask, allow, dismiss, turnOff }),
-    [state, isOn, ask, allow, dismiss, turnOff]
+    () => ({ state, isOn, ask, allow, saveAgain, dismiss, turnOff }),
+    [state, isOn, ask, allow, saveAgain, dismiss, turnOff]
   );
 }

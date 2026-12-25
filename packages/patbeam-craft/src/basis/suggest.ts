@@ -117,6 +117,8 @@ const RowIdSchema = z.object({ id: z.number().int() });
 const NO_WEAK_POINT_RE = /^none(?: seen)?\.?$/i;
 const PARAGRAPH_NUMBER_RE = /^\s*\[\d{3,5}\]\s*/;
 const QUOTED_RE = /["“”„«»]([^"“”„«»]+)["“”„«»]/g;
+/** A single mark inside or directly after a word is an apostrophe. */
+const SINGLE_QUOTED_RE = /(?<![\p{L}\p{N}])['‘’‚‹›]((?:[^'‘’‚‹›]|['‘’‚‹›](?=[\p{L}\p{N}]))+)['‘’‚‹›](?![\p{L}\p{N}])/gu;
 
 /** The array of the answer, also when the AI service writes a sentence or a code fence around it. */
 function readArray(answer: string): unknown[] | undefined {
@@ -133,7 +135,7 @@ function readArray(answer: string): unknown[] | undefined {
 
 /** Quoted words in a text of the AI are a quote too, so they must be in the application or in the claims. */
 function hasOnlyTrueQuotes(text: string, finders: readonly WordFinder[]): boolean {
-  return [...text.matchAll(QUOTED_RE)]
+  return [...text.matchAll(QUOTED_RE), ...text.matchAll(SINGLE_QUOTED_RE)]
     .flatMap(([, quoted]) => quoted.split(/…|\.{3}/))
     .every((part) => countWords(part) === 0 || finders.some((finder) => finder.find(part)));
 }
@@ -144,6 +146,11 @@ function askedItems(model: RedlineModel, result: CheckedResult) {
   const { claims } = readAmendments(model, result.language);
   // Text before the first claim can be a letter head with a name or a file number. It stays here.
   return { claims, asked: result.items.filter(isAsked).filter((item) => claims.size === 0 || item.claim !== undefined) };
+}
+
+/** The rows that a question to an AI service is about. */
+export function basisRowsToAsk(model: RedlineModel, result: CheckedResult): BasisItem[] {
+  return askedItems(model, result).asked;
 }
 
 /**

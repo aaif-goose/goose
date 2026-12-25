@@ -17,9 +17,10 @@ import { ReviewPane } from '../docx/ReviewPane';
 import { FilesMenu } from '../files';
 import { IntlTestWrapper } from '../../i18n/test-utils';
 import { askAgentAboutBasis } from './askAgent';
-import { BasisList, sheetRanges } from './BasisList';
+import { BasisList } from './BasisList';
 import { BasisContext, type BasisContextValue } from './basisContext';
 import { sha256Of } from './basisSource';
+import { sheetRanges } from './sheetRanges';
 import { acceptAll, CLAIMS, FILED } from './testClaims';
 import { useMatterBasis } from './useMatterBasis';
 
@@ -42,6 +43,7 @@ async function makeBasis(changes: Partial<BasisContextValue> = {}): Promise<Basi
       isOn: false,
       ask: vi.fn(),
       allow: vi.fn(),
+      saveAgain: vi.fn(),
       dismiss: vi.fn(),
       turnOff: vi.fn(),
     },

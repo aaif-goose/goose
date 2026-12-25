@@ -13,7 +13,12 @@ import type { z } from 'zod';
 import { computeMatterFileSha256 } from './annotationStore';
 import { readJsonFile, writeJsonAtomic } from './atomicFile';
 import { PATBEAM_DIR_NAME } from './matterStore';
-import type { MatterBasis, SaveBasisAnswerPayload, SaveBasisChoicePayload } from './types';
+import type {
+  MatterBasis,
+  MatterBasisAnswer,
+  SaveBasisAnswerPayload,
+  SaveBasisChoicePayload,
+} from './types';
 
 /**
  * What the basis check keeps in the matter: `.patbeam/basis/source.json` (the file that the person
@@ -43,6 +48,14 @@ export function canBeMarkedAsFiled(relativePath: string): boolean {
   return /\.(pdf|docx)$/i.test(relativePath);
 }
 
+/** A shared folder can add a copy of a file when two people save at the same time. */
+function latestAnswers(answers: readonly MatterBasisAnswer[]): MatterBasisAnswer[] {
+  const oldestFirst = [...answers].sort(
+    (a, b) => Date.parse(a.answeredAt) - Date.parse(b.answeredAt)
+  );
+  return [...new Map(oldestFirst.map((answer) => [answer.document, answer])).values()];
+}
+
 function documentId(document: string): string {
   return crypto.createHash('sha256').update(document).digest('hex').slice(0, 16);
 }
@@ -63,7 +76,7 @@ export class BasisStore {
         BasisSourceFileSchema
       ),
       choices: await readAll(this.directory, BasisChoiceFileSchema),
-      answers: await readAll(this.answersDirectory, BasisAnswerFileSchema),
+      answers: latestAnswers(await readAll(this.answersDirectory, BasisAnswerFileSchema)),
     };
   }
 

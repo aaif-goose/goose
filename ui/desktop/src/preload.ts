@@ -487,7 +487,8 @@ const electronAPI: ElectronAPI = {
     markBasisSource: (relativePath) => ipcRenderer.invoke('basis:mark-source', relativePath),
     saveBasisChoice: (choice) => ipcRenderer.invoke('basis:save-choice', choice),
     removeBasisChoice: (document, key) => ipcRenderer.invoke('basis:remove-choice', document, key),
-    saveBasisAnswer: (answer) => ipcRenderer.invoke('basis:save-answer', answer),
+    saveBasisAnswer: (folderPath, answer) =>
+      ipcRenderer.invoke('basis:save-answer', folderPath, answer),
     writeBasisTable: (claimsPath, docx) =>
       ipcRenderer.invoke('basis:write-table', claimsPath, docx),
     readDocxRedline: (relativePath) => ipcRenderer.invoke('docx:read-redline', relativePath),

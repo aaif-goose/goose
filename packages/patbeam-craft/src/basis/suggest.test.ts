@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRedlineModel, checkBasis, readBasisAnswer, requestBasisSuggestions, type BasisSourceText } from '../index.js';
+import { basisRowsToAsk, buildRedlineModel, checkBasis, readBasisAnswer, requestBasisSuggestions, type BasisSourceText } from '../index.js';
 import { docx } from './testDocx.js';
 
 const DESCRIPTION = [
@@ -68,6 +68,14 @@ describe('suggested passages: the question', () => {
     const { text } = request(`{+Letter of Mara Keller, file K-1234+}\nClaims\n${GLUED}`);
     expect(text).toContain('glued');
     expect(text).not.toMatch(/K-1234|Keller/);
+
+    const model = buildRedlineModel(docx(`{+Letter of Mara Keller+}\nClaims\n1. A gripper with a pad.`));
+    const source = { markedSha256: 'a', sha256: 'a', text: APPLICATION };
+    const result = checkBasis(model, source);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.items).toHaveLength(1);
+    expect(basisRowsToAsk(model, result)).toEqual([]);
+    expect(requestBasisSuggestions(model, source, result)).toBeUndefined();
   });
 
   it('is not made when each row has a passage that the attorney chose', () => {
@@ -97,6 +105,15 @@ describe('suggested passages: the answer', () => {
   it('keeps a weak point that quotes the application or the claim', () => {
     const weak_point = 'The text says "by an adhesive … 16", and the claim says "glued" in place of "clamped".';
     expect(read([{ ...GOOD, weak_point }]).suggestions).toMatchObject([{ options: [{ weakPoint: weak_point }] }]);
+  });
+
+  it('refuses a false quote in single marks, and does not take an apostrophe for one', () => {
+    for (const weak_point of ["The text says 'only by a screw'.", 'The text says ‘only by a screw’.', 'The text says ‚only by a screw‘.', "It says 'the finger's screw'."]) {
+      expect(read([{ ...GOOD, weak_point }])).toMatchObject({ suggestions: [], falseQuotes: 1 });
+    }
+    for (const weak_point of ["The passage says 'by an adhesive layer'.", "The claims' pad and the fingers' end differ.", 'L’exemple n’a qu’une couche.']) {
+      expect(read([{ ...GOOD, weak_point }])).toMatchObject({ suggestions: [{ options: [{ weakPoint: weak_point }] }] });
+    }
   });
 
   it('refuses one word, which shows nothing', () => {
@@ -226,6 +243,25 @@ describe('suggested passages: a kept answer', () => {
     const model = buildRedlineModel(docx(GLUED));
     const chosen = checkBasis(model, { markedSha256: 'a', sha256: 'a', text }, [{ key: keys[0], sha256: 'a', ...first, more }]);
     expect(chosen).toMatchObject({ items: [{ result: 'chosen', places: [{ parts: [{ sheet: 1 }] }, { parts: [{ sheet: 2 }] }] }] });
+  });
+
+  it('keeps the words of a passage that has one word before the page ends', () => {
+    const text: BasisSourceText = {
+      kind: 'pdf',
+      pages: [
+        { sheet: 1, text: 'The gripper has nonadhesive parts. The pad is fastened by an adhesive' },
+        { sheet: 2, text: 'layer that is thin. The finger is long.' },
+      ],
+    };
+    const passages = [{ sheet: 1, quote: 'adhesive' }, { sheet: 2, quote: 'layer that is thin' }];
+    const chosen = checkBasis(buildRedlineModel(docx(GLUED)), { markedSha256: 'a', sha256: 'a', text }, [{ key: keys[0], sha256: 'a', ...passages[0], more: [passages[1]] }]);
+    expect(chosen).toMatchObject({ items: [{ result: 'chosen', places: [{ parts: [{ quote: 'adhesive' }] }, { parts: [{ quote: 'layer that is thin' }] }] }] });
+  });
+
+  it('gives a passage that is a basis when its text has a soft hyphen in a word', () => {
+    const text: BasisSourceText = { kind: 'docx', paragraphs: ['The pad 14 is fas\u00adtened to the finger 12 by an adhesive layer 16.'] };
+    const chosen = checkBasis(buildRedlineModel(docx(GLUED)), { markedSha256: 'a', sha256: 'a', text }, [{ key: keys[0], sha256: 'a', quote: 'pad 14 is fastened to the finger' }]);
+    expect(chosen).toMatchObject({ items: [{ result: 'chosen' }] });
   });
 
   it('gives a passage of a Word file that is a basis, also when two paragraphs have its words', () => {

@@ -1124,6 +1124,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const chooseBasisPlaces = useCallback(
     (choosing: BasisChoosing, places: readonly BasisPlace[]) => {
       if (!basisSource || places.length === 0) return;
+      setBasisChoosing(null);
       void saveChoice({
         ...choosing,
         sha256: basisSource.sha256,

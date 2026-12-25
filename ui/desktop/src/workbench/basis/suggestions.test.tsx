@@ -60,7 +60,8 @@ interface MatterProps {
   claims?: Uint8Array;
   sourceSha256: string;
   answers?: MatterBasisAnswer[];
-  onAnswer?: (answer: MatterBasisAnswer) => void;
+  /** False: the matter could not save it. */
+  onAnswer?: (answer: MatterBasisAnswer) => unknown;
 }
 
 /** The parts of the shell that the suggestions need, with a store in memory. */
@@ -75,8 +76,9 @@ function Matter({
   const [choices, setChoices] = useState<MatterBasisChoice[]>([]);
   const [saveAnswer] = useState(() => async (given: Omit<MatterBasisAnswer, 'answeredAt'>) => {
     const answer = { ...given, answeredAt: '2026-12-25T10:00:00Z' };
+    if (onAnswer?.(answer) === false) return false;
     setAnswers([answer]);
-    onAnswer?.(answer);
+    return true;
   });
   const [files] = useState(
     () => ({ loadBytes: async () => FILED }) as unknown as BasisContextValue['files']
@@ -244,6 +246,16 @@ describe('AI for a matter', () => {
     expect(rows()).toHaveLength(3);
   });
 
+  it('saves an answer again with no new question when the matter could not save it', async () => {
+    const onAnswer = vi.fn().mockReturnValueOnce(false);
+    await openMatter({ onAnswer });
+    await suggest();
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not save it');
+    press('Save again');
+    await screen.findByText('2 passages suggested by AI');
+    expect(server.ask).toHaveBeenCalledTimes(1);
+  });
+
   it('does not keep an answer that comes after "Stop waiting" or for another matter', async () => {
     let finish = (_answer: unknown) => {};
     server.ask.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
@@ -321,6 +333,21 @@ describe('the suggestions of a row', () => {
     expect(screen.getAllByRole('checkbox')).toHaveLength(2);
   });
 
+  it('keeps "None of these" when the person chooses a passage in another row', async () => {
+    const both = [1, 2].map((id) => ({ id, options: [COUPLED, HOUSING] }));
+    server.ask.mockResolvedValue(reply(JSON.stringify([...both, { id: 3, note: null }])));
+    await openMatter();
+    await suggest();
+    await waitFor(() => expect(screen.getAllByText('2 passages suggested by AI')).toHaveLength(2));
+    select(0);
+    press('None of these');
+    select(1);
+    fireEvent.click(screen.getByRole('checkbox', { name: /^A\./ }));
+    press('Use A as basis');
+    await waitFor(() => expect(rows()[1]).toHaveTextContent('Chosen by you'));
+    await waitFor(() => expect(rows()[0]).toHaveTextContent('No suggestion fits'));
+  });
+
   it('does not give an answer to the wrong row when the claims change before it comes', async () => {
     let finish = (_answer: unknown) => {};
     server.ask.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
@@ -347,6 +374,11 @@ it('reads the kept answer of the matter again, and only for the same application
   expect(await screen.findByText('2 passages suggested by AI')).toBeInTheDocument();
   expect(server.ask).toHaveBeenCalledTimes(1);
   again.unmount();
+
+  const withOcr = await openMatter({ answers: [{ ...kept[0], unreadSheets: [3, 4] }] });
+  await screen.findByText(/AI did not see the text of these pages: 3 to 4 of the PDF/);
+  expect(screen.getByRole('button', { name: 'Ask again' })).toBeEnabled();
+  withOcr.unmount();
 
   await openMatter({ answers: [{ ...kept[0], sha256: '0'.repeat(64) }] });
   await new Promise((resolve) => window.setTimeout(resolve, 50));

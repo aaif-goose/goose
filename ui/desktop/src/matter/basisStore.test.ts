@@ -82,6 +82,7 @@ describe('BasisStore', () => {
       document: 'Claims.docx',
       sha256: sha('x'),
       keys: [KEY],
+      unreadSheets: [],
       answer: '[]',
       modelId: 'm',
     };
@@ -93,6 +94,12 @@ describe('BasisStore', () => {
       'Other.docx: []',
     ]);
     expect(choices).toEqual([]);
+
+    const old = { ...answer, answer: '[2]', answeredAt: '2020-01-01T10:00:00Z' };
+    const copy = '.patbeam/basis/suggestions/0 (conflicted copy).json';
+    await fs.writeFile(path.join(folder, copy), JSON.stringify(old));
+    const read = (await store.read()).answers.find(({ document }) => document === 'Claims.docx');
+    expect(read?.answer).toBe('[1]');
     await expect(store.saveAnswer({ ...answer, document: '../Claims.docx' })).rejects.toThrow();
   });
 

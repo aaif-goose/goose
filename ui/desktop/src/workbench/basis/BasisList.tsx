@@ -4,7 +4,6 @@ import {
   type BasisCheckResult,
   type BasisItem,
   type BasisPlace,
-  type BasisSuggestion,
   type BasisTable,
   basisTable,
   coverPageNote,
@@ -15,9 +14,10 @@ import {
 } from '@patbeam/craft';
 import { cn } from '../../utils';
 import { BasisTableDialog } from './BasisTableDialog';
+import { sheetRanges } from './sheetRanges';
 import { actionClass, placeClass } from './styles';
 import { RowSuggestion, SuggestCard, TurnOnAiDialog } from './Suggestions';
-import { useBasisSuggestions } from './useBasisSuggestions';
+import { type BasisSuggestionsState, useBasisSuggestions } from './useBasisSuggestions';
 import type { BasisContextValue } from './basisContext';
 import type { BasisCheckState, OcrState } from './useBasisCheck';
 import type { VersionComparison } from './useVersionComparison';
@@ -70,17 +70,6 @@ function countText(items: readonly BasisItem[]): string {
   return `${plural(additions, 'addition')}, ${plural(deletions, 'deletion')}`;
 }
 
-/** "12 to 14, 20" */
-export function sheetRanges(sheets: readonly number[]): string {
-  const ranges: [number, number][] = [];
-  for (const sheet of sheets) {
-    const last = ranges.at(-1);
-    if (last && sheet === last[1] + 1) last[1] = sheet;
-    else ranges.push([sheet, sheet]);
-  }
-  return ranges.map(([from, to]) => (from === to ? `${from}` : `${from} to ${to}`)).join(', ');
-}
-
 /** The first place of a row: a click on the row goes there. */
 export function firstPlaceOf(item: BasisItem): BasisPlace | undefined {
   switch (item.result) {
@@ -131,7 +120,7 @@ function placesOf(item: BasisItem): { place: BasisPlace; label?: string }[] {
 
 interface RowProps {
   item: BasisItem;
-  suggestion?: BasisSuggestion;
+  suggestions: BasisSuggestionsState;
   isCurrent: boolean;
   isIncomplete: boolean;
   isChoosing: boolean;
@@ -142,7 +131,7 @@ interface RowProps {
 
 function Row({
   item,
-  suggestion,
+  suggestions,
   isCurrent,
   isIncomplete,
   isChoosing,
@@ -160,6 +149,7 @@ function Row({
     basis.showPlace(place.parts[0]);
   };
   const first = firstPlaceOf(item);
+  const suggestion = 'key' in item ? suggestions.suggestions?.of.get(item.key) : undefined;
   const parts =
     item.result === 'same-words'
       ? [
@@ -216,6 +206,8 @@ function Row({
       {suggestion && (
         <RowSuggestion
           suggestion={suggestion}
+          draft={suggestions.draftOf(suggestion.key)}
+          onDraft={(draft) => suggestions.setDraft(suggestion.key, draft)}
           isCurrent={isCurrent}
           onShow={show}
           onUse={(places) =>
@@ -418,7 +410,7 @@ export function BasisList({
 }: BasisListProps) {
   const result = state.status === 'done' && state.result.ok ? state.result : null;
   const { choosing, ai } = basis;
-  const { suggestions, ask } = useBasisSuggestions(
+  const suggestions = useBasisSuggestions(
     basis,
     documentPath,
     state.status === 'done' ? state.checked : null
@@ -512,19 +504,13 @@ export function BasisList({
                 {coverPageNote(result.coverSheet)}
               </p>
             )}
-            <SuggestCard
-              ai={ai}
-              documentPath={documentPath}
-              items={result.items}
-              suggestions={suggestions}
-              onAsk={ask}
-            />
+            <SuggestCard ai={ai} documentPath={documentPath} state={suggestions} />
             <ul className="flex flex-col gap-0.5 p-1.5">
               {result.items.map((item, index) => (
                 <Row
                   key={index}
                   item={item}
-                  suggestion={'key' in item ? suggestions?.of.get(item.key) : undefined}
+                  suggestions={suggestions}
                   isCurrent={index === currentIndex}
                   isIncomplete={unread.length > 0}
                   isChoosing={
@@ -560,7 +546,7 @@ export function BasisList({
       <div className="flex flex-none flex-col items-start gap-2 border-t border-border-secondary px-3 py-2">
         <p className="text-xs leading-[17px] text-text-secondary">
           Compares words only. It does not decide if an amendment is allowed.
-          {suggestions &&
+          {suggestions.suggestions &&
             ' AI can miss a passage. PatBeam checked that each quote is in the application. You decide if it is a basis.'}
         </p>
         {ai.isOn && (

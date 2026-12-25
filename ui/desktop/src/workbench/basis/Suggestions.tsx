@@ -1,11 +1,6 @@
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useId } from 'react';
 import { LoaderCircle } from 'lucide-react';
-import {
-  type BasisItem,
-  type BasisPlace,
-  type BasisSuggestion,
-  describeBasisPlace,
-} from '@patbeam/craft';
+import { type BasisPlace, type BasisSuggestion, describeBasisPlace } from '@patbeam/craft';
 import { Button } from '../../components/ui/button';
 import {
   Dialog,
@@ -19,7 +14,8 @@ import { cn } from '../../utils';
 import type { AiService } from './aiService';
 import { actionClass, placeClass } from './styles';
 import type { BasisAi, BasisAiProblem } from './useBasisAi';
-import type { RowSuggestions } from './useBasisSuggestions';
+import { sheetRanges } from './sheetRanges';
+import type { BasisSuggestionsState, RowDraft } from './useBasisSuggestions';
 
 const LETTERS = 'ABC';
 const cardClass =
@@ -38,6 +34,8 @@ function problemText(problem: BasisAiProblem): string {
       return 'PatBeam could not read the answer of the AI service. You can try again.';
     case 'failed':
       return `The AI service gave no answer: ${problem.message}`;
+    case 'not-saved':
+      return 'The answer of the AI service is here, but PatBeam could not save it in the matter folder. You can save it again without a new question.';
   }
 }
 
@@ -45,19 +43,15 @@ function problemText(problem: BasisAiProblem): string {
 export function SuggestCard({
   ai,
   documentPath,
-  items,
-  suggestions,
-  onAsk,
+  state: { rows, suggestions, ask },
 }: {
   ai: BasisAi;
   documentPath: string;
-  items: readonly BasisItem[];
-  suggestions: RowSuggestions | null;
-  onAsk: () => void;
+  state: BasisSuggestionsState;
 }) {
-  const { state } = ai;
-  const isBusy = state?.status === 'starting' || state?.status === 'reading';
-  if (isBusy && state.question.document === documentPath) {
+  const { state: question } = ai;
+  const isBusy = question?.status === 'starting' || question?.status === 'reading';
+  if (isBusy && question.question.document === documentPath) {
     return (
       <div role="status" className={cardClass}>
         <span className="flex items-center gap-1.5 font-medium">
@@ -72,16 +66,22 @@ export function SuggestCard({
     );
   }
   const askButton = (label: string) => (
-    <button type="button" className={actionClass} disabled={isBusy} onClick={onAsk}>
+    <button type="button" className={actionClass} disabled={isBusy} onClick={ask}>
       {label}
     </button>
   );
-  if (state?.status === 'problem' && state.question.document === documentPath) {
+  if (question?.status === 'problem' && question.question.document === documentPath) {
     return (
       <div role="alert" className={cardClass}>
-        <span className="[overflow-wrap:anywhere]">{problemText(state.problem)}</span>
+        <span className="[overflow-wrap:anywhere]">{problemText(question.problem)}</span>
         <span className="flex flex-wrap gap-1.5">
-          {askButton('Try again')}
+          {question.problem.reason === 'not-saved' ? (
+            <button type="button" className={actionClass} onClick={ai.saveAgain}>
+              Save again
+            </button>
+          ) : (
+            askButton('Try again')
+          )}
           <button type="button" className={actionClass} onClick={ai.dismiss}>
             Close
           </button>
@@ -89,24 +89,34 @@ export function SuggestCard({
       </div>
     );
   }
+  if (!rows || rows.open + rows.sameWords === 0) return null;
   if (suggestions) {
-    if (suggestions.missing === 0) return null;
+    const { missing, newSheets, lostSheets } = suggestions;
+    if (lostSheets.length > 0) {
+      return (
+        <div className={cardClass}>
+          Some suggestions can be about pages that have no text now: {sheetRanges(lostSheets)} of
+          the PDF. Read these pages with OCR to see them again.
+        </div>
+      );
+    }
+    if (missing === 0 && newSheets.length === 0) return null;
     return (
       <div className={cardClass}>
         <span>
-          {suggestions.missing === 1
-            ? '1 row has no answer from AI.'
-            : `${suggestions.missing} rows have no answer from AI.`}{' '}
+          {newSheets.length > 0 &&
+            `AI did not see the text of these pages: ${sheetRanges(newSheets)} of the PDF. `}
+          {missing > 0 &&
+            (missing === 1
+              ? '1 row has no answer from AI. '
+              : `${missing} rows have no answer from AI. `)}
           A new question is about all rows and takes the place of these suggestions.
         </span>
         {askButton('Ask again')}
       </div>
     );
   }
-  const open = items.filter(
-    ({ result }) => result === 'different-context' || result === 'not-found'
-  ).length;
-  if (open === 0 && !items.some(({ result }) => result === 'same-words')) return null;
+  const { open } = rows;
   return (
     <div className={cardClass}>
       {open > 0 && (
@@ -177,22 +187,22 @@ type Options = Extract<BasisSuggestion, { kind: 'options' }>['options'];
 
 function OptionList({
   options,
+  picked,
+  onPick,
   onShow,
   onUse,
   onNone,
 }: {
   options: Options;
+  picked: readonly number[];
+  onPick: (picked: readonly number[]) => void;
   onShow: (place: BasisPlace) => void;
   onUse: (places: BasisPlace[]) => void;
   onNone: () => void;
 }) {
-  /** In the order of the choice: the table has the passages in this order. */
-  const [picked, setPicked] = useState<readonly number[]>([]);
   const id = useId();
   const toggle = (index: number) =>
-    setPicked((now) =>
-      now.includes(index) ? now.filter((other) => other !== index) : [...now, index]
-    );
+    onPick(picked.includes(index) ? picked.filter((other) => other !== index) : [...picked, index]);
   return (
     <div className="mt-1.5 flex flex-col gap-1.5 text-xs leading-[17px] text-text-primary">
       <Tag>{options.length > 1 ? 'Suggested by AI. Choose one or more.' : 'Suggested by AI'}</Tag>
@@ -250,16 +260,19 @@ function OptionList({
 /** What AI suggests for one row: short, and in full for the row that is selected. */
 export function RowSuggestion({
   suggestion,
+  draft,
+  onDraft,
   isCurrent,
   onShow,
   onUse,
 }: {
   suggestion: BasisSuggestion;
+  draft: RowDraft;
+  onDraft: (draft: RowDraft) => void;
   isCurrent: boolean;
   onShow: (place: BasisPlace) => void;
   onUse: (places: BasisPlace[]) => void;
 }) {
-  const [isRefused, setIsRefused] = useState(false);
   switch (suggestion.kind) {
     case 'no-note':
       return null;
@@ -289,7 +302,7 @@ export function RowSuggestion({
       );
     case 'options': {
       const { options } = suggestion;
-      if (isRefused) {
+      if (draft.isRefused) {
         return (
           <>
             <Tag>No suggestion fits</Tag>
@@ -297,7 +310,7 @@ export function RowSuggestion({
               <button
                 type="button"
                 className={cn(actionClass, 'mt-1.5')}
-                onClick={() => setIsRefused(false)}
+                onClick={() => onDraft({ ...draft, isRefused: false })}
               >
                 Show the suggestions again
               </button>
@@ -317,9 +330,11 @@ export function RowSuggestion({
       return (
         <OptionList
           options={options}
+          picked={draft.picked}
+          onPick={(picked) => onDraft({ ...draft, picked })}
           onShow={onShow}
           onUse={onUse}
-          onNone={() => setIsRefused(true)}
+          onNone={() => onDraft({ ...draft, isRefused: true })}
         />
       );
     }

@@ -13,5 +13,5 @@ export type { BasisWords } from './words.js';
 export { BASIS_DIR_NAME, BASIS_SOURCE_FILE, BasisAnswerFileSchema, BasisChoiceFileSchema, BasisSourceFileSchema } from './files.js';
 export { renumberingNote } from './renumbering.js';
 export type { BasisRenumbering } from './renumbering.js';
-export { readBasisAnswer, requestBasisSuggestions } from './suggest.js';
+export { basisRowsToAsk, readBasisAnswer, requestBasisSuggestions } from './suggest.js';
 export type { BasisAnswer, BasisNote, BasisOption, BasisSuggestion, BasisSuggestionRequest, BasisSuggestions } from './suggest.js';

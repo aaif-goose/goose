@@ -36,6 +36,8 @@ export const BasisAnswerFileSchema = z.object({
   document: RelativePathSchema,
   sha256: Sha256Schema,
   keys: z.array(BasisChoiceFileSchema.shape.key).min(1).max(5000),
+  /** The pages that had no text in the question. */
+  unreadSheets: z.array(z.number().int().positive()).max(10_000),
   /** The answer as it came. Nothing of it shows before `readBasisAnswer` checks it. */
   answer: z.string().min(1).max(2_000_000),
   modelId: z.string().max(200),
