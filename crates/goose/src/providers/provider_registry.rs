@@ -1,8 +1,9 @@
 use super::api_client::TlsConfig;
 use super::base::{ConfigKey, ModelInfo, Provider, ProviderDef, ProviderMetadata, ProviderType};
 use super::inventory::{InventoryIdentityInput, InventoryRegistration, InventoryResolvers};
+use crate::acp::AgentConfig;
 use crate::config::{DeclarativeProviderConfig, ExtensionConfig};
-use anyhow::Result;
+use anyhow::{bail, Result};
 use futures::future::BoxFuture;
 use oi_kit_providers::model::ModelConfig;
 use std::collections::HashMap;
@@ -22,12 +23,21 @@ pub type ProviderConstructor = Arc<
 
 pub type ProviderCleanup = Arc<dyn Fn() -> BoxFuture<'static, Result<()>> + Send + Sync>;
 
+/// Extensions, working directory, and whether to leave the agent on its own default model.
+pub type AgentConfigBuilder = fn(&[ExtensionConfig], PathBuf, bool) -> Result<AgentConfig>;
+
+#[derive(Clone)]
+enum Constructor {
+    Provider(ProviderConstructor),
+    Agent(AgentConfigBuilder),
+}
+
 #[derive(Clone)]
 pub struct ProviderEntry {
     metadata: ProviderMetadata,
     configured_model_list: Vec<ModelInfo>,
     pub(super) maps_all_responses_efforts: bool,
-    pub(crate) constructor: ProviderConstructor,
+    constructor: Constructor,
     pub(crate) inventory_identity: super::inventory::InventoryIdentityResolver,
     pub(crate) inventory_configured: super::inventory::InventoryConfiguredResolver,
     pub(crate) cleanup: Option<ProviderCleanup>,
@@ -122,15 +132,22 @@ impl ProviderEntry {
         )
     }
 
+    pub fn agent(&self) -> Option<AgentConfigBuilder> {
+        match self.constructor {
+            Constructor::Agent(agent_config) => Some(agent_config),
+            Constructor::Provider(_) => None,
+        }
+    }
+
     pub async fn create_with_default_model(
         &self,
         extensions: Vec<ExtensionConfig>,
     ) -> Result<Arc<dyn Provider>> {
-        (self.constructor)(extensions, None, self.tls_config.clone(), true).await
+        self.construct(extensions, None, true).await
     }
 
     pub async fn create(&self, extensions: Vec<ExtensionConfig>) -> Result<Arc<dyn Provider>> {
-        (self.constructor)(extensions, None, self.tls_config.clone(), false).await
+        self.construct(extensions, None, false).await
     }
 
     pub async fn create_with_working_dir(
@@ -138,13 +155,30 @@ impl ProviderEntry {
         extensions: Vec<ExtensionConfig>,
         working_dir: PathBuf,
     ) -> Result<Arc<dyn Provider>> {
-        (self.constructor)(
-            extensions,
-            Some(working_dir),
-            self.tls_config.clone(),
-            false,
-        )
-        .await
+        self.construct(extensions, Some(working_dir), false).await
+    }
+
+    async fn construct(
+        &self,
+        extensions: Vec<ExtensionConfig>,
+        working_dir: Option<PathBuf>,
+        use_default_model: bool,
+    ) -> Result<Arc<dyn Provider>> {
+        match &self.constructor {
+            Constructor::Provider(constructor) => {
+                constructor(
+                    extensions,
+                    working_dir,
+                    self.tls_config.clone(),
+                    use_default_model,
+                )
+                .await
+            }
+            Constructor::Agent(_) => bail!(
+                "'{}' is an ACP agent and has no model provider",
+                self.metadata.name
+            ),
+        }
     }
 }
 
@@ -197,19 +231,21 @@ impl ProviderRegistry {
                 metadata,
                 configured_model_list: vec![],
                 maps_all_responses_efforts: false,
-                constructor: Arc::new(|extensions, working_dir, tls_config, use_default_model| {
-                    Box::pin(async move {
-                        let provider = if use_default_model {
-                            F::from_env_with_default_model(extensions, tls_config).await?
-                        } else if let Some(working_dir) = working_dir {
-                            F::from_env_with_working_dir(extensions, working_dir, tls_config)
-                                .await?
-                        } else {
-                            F::from_env(extensions, tls_config).await?
-                        };
-                        Ok(Arc::new(provider) as Arc<dyn Provider>)
-                    })
-                }),
+                constructor: Constructor::Provider(Arc::new(
+                    |extensions, working_dir, tls_config, use_default_model| {
+                        Box::pin(async move {
+                            let provider = if use_default_model {
+                                F::from_env_with_default_model(extensions, tls_config).await?
+                            } else if let Some(working_dir) = working_dir {
+                                F::from_env_with_working_dir(extensions, working_dir, tls_config)
+                                    .await?
+                            } else {
+                                F::from_env(extensions, tls_config).await?
+                            };
+                            Ok(Arc::new(provider) as Arc<dyn Provider>)
+                        })
+                    },
+                )),
                 inventory_identity: inventory.identity,
                 has_custom_config_check,
                 inventory_configured: inventory.configured,
@@ -221,6 +257,42 @@ impl ProviderRegistry {
                 toolshim: false,
                 session_bound: F::SESSION_BOUND,
                 runs_own_tool_loop: F::RUNS_OWN_TOOL_LOOP,
+            },
+        );
+    }
+
+    pub fn register_agent(
+        &mut self,
+        metadata: ProviderMetadata,
+        inventory_registration: InventoryRegistration,
+        agent_config: AgentConfigBuilder,
+    ) {
+        let name = metadata.name.clone();
+        let catalog_provider_id = metadata
+            .catalog_provider_id
+            .clone()
+            .unwrap_or_else(|| name.clone());
+        let has_custom_config_check = inventory_registration.configured.is_some();
+        let inventory = InventoryResolvers::for_metadata(&metadata, Some(inventory_registration));
+
+        self.entries.insert(
+            name,
+            ProviderEntry {
+                metadata,
+                configured_model_list: vec![],
+                maps_all_responses_efforts: false,
+                constructor: Constructor::Agent(agent_config),
+                inventory_identity: inventory.identity,
+                has_custom_config_check,
+                inventory_configured: inventory.configured,
+                cleanup: None,
+                provider_type: ProviderType::Builtin,
+                catalog_provider_id,
+                supports_inventory_refresh: inventory.supports_refresh,
+                tls_config: None,
+                toolshim: false,
+                session_bound: true,
+                runs_own_tool_loop: true,
             },
         );
     }
@@ -363,13 +435,15 @@ impl ProviderRegistry {
                 metadata: custom_metadata,
                 configured_model_list: config.models.clone(),
                 maps_all_responses_efforts: config.openai_compat.map_responses_effort,
-                constructor: Arc::new(move |_extensions, _working_dir, tls_config, _| {
-                    let result = constructor(tls_config);
-                    Box::pin(async move {
-                        let provider = result?;
-                        Ok(Arc::new(provider) as Arc<dyn Provider>)
-                    })
-                }),
+                constructor: Constructor::Provider(Arc::new(
+                    move |_extensions, _working_dir, tls_config, _| {
+                        let result = constructor(tls_config);
+                        Box::pin(async move {
+                            let provider = result?;
+                            Ok(Arc::new(provider) as Arc<dyn Provider>)
+                        })
+                    },
+                )),
                 inventory_identity: Arc::new(inventory_identity),
                 has_custom_config_check: inventory_configured.is_some(),
                 inventory_configured: inventory_configured.unwrap_or(default_inventory_configured),

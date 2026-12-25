@@ -16,6 +16,12 @@ The issue is the source of truth for work intended for an upstream pull request.
 
 Maintainer-directed work, urgent security fixes, release automation, and local or exploratory changes do not require a Ready issue.
 
+### Bug scanners
+
+Don't use scanners to trawl the codebase for bugs that don't show up in production. A large codebase has plenty of potential bugs. Focus on problems that affect users.
+
+It's fine to use a scanner to look for a specific bug pattern. File one issue describing the pattern and its impact on users. Once the issue is **Ready**, submit one or more pull requests linked to that issue.
+
 ## MCP Server Directory
 
 goose is retiring its project-specific MCP server directory in favor of the [official MCP Registry](https://github.com/modelcontextprotocol/registry) and its `server.json` format.

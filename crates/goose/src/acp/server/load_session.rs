@@ -414,12 +414,14 @@ impl AcpConnection {
         let extension_results = self.prepare_acp_session(cx, &session).await?;
         self.pending_providers.lock().await.remove(&session_id_str);
         self.register_acp_session(session_id_str.clone()).await;
-        let provider = self
+        let backend = self
             .services
-            .provider(&session.id)
+            .backend(&session.id)
             .await
             .internal_err_ctx("Failed to get provider while loading ACP session")?;
-        resume_saved_provider_session(&provider, session.conversation.as_ref()).await;
+        if let Backend::Provider(provider) = &backend {
+            resume_saved_provider_session(provider, session.conversation.as_ref()).await;
+        }
         session = self
             .services
             .session_manager
@@ -450,7 +452,9 @@ impl AcpConnection {
 
         let is_subagent = session.session_type == SessionType::SubAgent;
         let already_running = self.runs().agent_run_id(&session_id_str).is_some();
-        if awaiting_confirmation && !is_subagent && !already_running {
+        // An agent session has no turn to resume, so the client would see a run start and stop.
+        let runs_on_agent = matches!(backend, Backend::Agent(_));
+        if awaiting_confirmation && !is_subagent && !already_running && !runs_on_agent {
             self.start_resumed_state_machine_turn(cx, &session_id_str, &pending_confirmations)
                 .await?;
         }

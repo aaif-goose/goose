@@ -30,11 +30,12 @@ use console::Color;
 use goose::agents::platform_extensions::developer::shell::{
     parse_shell_output_notification, ShellOutputNotificationParams, ShellOutputStream,
 };
+use goose::agents::provider_manager::Backend;
 use goose::agents::AgentEvent;
 use goose::agents::SUBAGENT_TOOL_REQUEST_TYPE;
 use goose::output_token_limit::OutputTokenLimitTracker;
 use goose::permission::Permission;
-use goose::providers::base::{Provider, ProviderUsage};
+use goose::providers::base::ProviderUsage;
 use goose::utils::safe_truncate;
 
 use anyhow::Result;
@@ -836,7 +837,7 @@ impl CliSession {
         history.save(editor);
         self.push_message(Message::user().with_text(content));
 
-        let _provider = self.services.provider(&self.session_id).await?;
+        self.services.backend(&self.session_id).await?;
 
         println!();
         output::run_status_hook("thinking");
@@ -932,8 +933,8 @@ impl CliSession {
     }
 
     async fn handle_model(&mut self, options: input::ModelCommandOptions) -> Result<()> {
-        let provider = self.services.provider(&self.session_id).await?;
-        let current_provider_name = provider.get_name().to_string();
+        let backend = self.services.backend(&self.session_id).await?;
+        let current_provider_name = backend.name().to_string();
         let current_model_config = self
             .services
             .model_config_for_session(&self.session_id)
@@ -979,7 +980,7 @@ impl CliSession {
             return Ok(());
         }
 
-        if provider.manages_own_context() {
+        if backend.manages_own_context() {
             output::render_error(&format!(
                 "Session model or provider switching is not supported for provider '{}' because it manages its own conversation context.",
                 current_provider_name
@@ -1045,20 +1046,18 @@ impl CliSession {
             return Ok(());
         }
 
-        let current_context_limit = goose::context_limit::get_context_limit(
-            provider.as_ref(),
-            &current_model_config.model_name,
-        )
-        .await?;
+        let current_context_limit = backend
+            .context_limit(&current_model_config.model_name)
+            .await?;
 
-        let new_provider = match session_provider(
+        let new_backend = match session_backend(
             &self.services,
             &self.session_id,
             target_provider_name,
         )
         .await
         {
-            Ok(p) => p,
+            Ok(backend) => backend,
             Err(e) => {
                 output::render_error(&format!(
                     "Cannot switch to provider '{}': {}\n\
@@ -1070,7 +1069,7 @@ impl CliSession {
             }
         };
 
-        if new_provider.manages_own_context() {
+        if new_backend.manages_own_context() {
             output::render_error(&format!(
                 "Session provider switching is not supported for '{}' because it manages its own conversation context.",
                 target_provider_name
@@ -1078,11 +1077,9 @@ impl CliSession {
             return Ok(());
         }
 
-        let new_context_limit = goose::context_limit::get_context_limit(
-            new_provider.as_ref(),
-            &new_model_config.model_name,
-        )
-        .await?;
+        let new_context_limit = new_backend
+            .context_limit(&new_model_config.model_name)
+            .await?;
         if new_context_limit < current_context_limit {
             eprintln!(
                 "{}",
@@ -1115,11 +1112,11 @@ impl CliSession {
     }
 
     async fn handle_clear(&mut self) -> Result<()> {
-        let provider = self.services.provider(&self.session_id).await?;
-        if provider.manages_own_context() {
+        let backend = self.services.backend(&self.session_id).await?;
+        if backend.manages_own_context() {
             output::render_error(&context_management_unsupported_message(
                 "clear",
-                provider.get_name(),
+                backend.name(),
             ));
             return Ok(());
         }
@@ -1160,11 +1157,11 @@ impl CliSession {
     }
 
     async fn handle_new(&mut self) -> Result<()> {
-        let provider = self.services.provider(&self.session_id).await?;
-        if provider.manages_own_context() {
+        let backend = self.services.backend(&self.session_id).await?;
+        if backend.manages_own_context() {
             output::render_error(&format!(
                 "Starting a new session is not supported for provider '{}' because it manages its own conversation context.",
-                provider.get_name()
+                backend.name()
             ));
             return Ok(());
         }
@@ -1324,11 +1321,11 @@ impl CliSession {
     }
 
     async fn handle_compact(&mut self) -> Result<()> {
-        let provider = self.services.provider(&self.session_id).await?;
-        if provider.manages_own_context() {
+        let backend = self.services.backend(&self.session_id).await?;
+        if backend.manages_own_context() {
             output::render_error(&context_management_unsupported_message(
                 "compact",
-                provider.get_name(),
+                backend.name(),
             ));
             return Ok(());
         }
@@ -1846,7 +1843,7 @@ impl CliSession {
             .list_prompts(CancellationToken::default())
             .await;
         let all_providers = goose::providers::providers().await;
-        let session_provider = services.provider(session_id).await?.get_name().to_string();
+        let session_provider = services.backend(session_id).await?.name().to_string();
 
         let provider_ids: Vec<String> = all_providers.iter().map(|(m, _)| m.name.clone()).collect();
         let inventory_models: HashMap<String, Vec<String>> = {
@@ -1966,14 +1963,16 @@ impl CliSession {
 
     /// Display enhanced context usage with session totals
     pub async fn display_context_usage(&self) -> Result<()> {
-        let provider = self.services.provider(&self.session_id).await?;
         let model_config = self
             .services
             .model_config_for_session(&self.session_id)
             .await?;
-        let context_limit =
-            goose::context_limit::get_context_limit(provider.as_ref(), &model_config.model_name)
-                .await?;
+        let context_limit = self
+            .services
+            .backend(&self.session_id)
+            .await?
+            .context_limit(&model_config.model_name)
+            .await?;
 
         let config = Config::global();
         let show_cost = config
@@ -2084,19 +2083,22 @@ impl CliSession {
     }
 }
 
-/// The provider `session_id` would get with `provider_name`, without switching
+/// The backend `session_id` would get with `provider_name`, without switching
 /// the session to it.
-pub(crate) async fn session_provider(
+pub(crate) async fn session_backend(
     services: &StateMachineServices,
     session_id: &str,
     provider_name: &str,
-) -> anyhow::Result<Arc<dyn Provider>> {
+) -> anyhow::Result<Backend> {
     let mut session = services
         .session_manager
         .get_session(session_id, false)
         .await?;
     session.provider_name = Some(provider_name.to_string());
-    services.providers.provider_for(&session).await
+    services
+        .providers
+        .backend_for(&session, &services.session_manager)
+        .await
 }
 
 async fn create_successor_session(
@@ -3407,10 +3409,7 @@ mod tests {
         }
     }
 
-    async fn session_with_loader(
-        extension_loading: Option<AbortOnDropHandle<Result<Vec<ExtensionFailure>>>>,
-        refresh_completions: bool,
-    ) -> CliSession {
+    async fn services_with_session() -> (Arc<StateMachineServices>, String) {
         let data_dir = tempfile::TempDir::new().unwrap().keep();
         let session_manager = SessionManager::new(data_dir.clone());
         let session = session_manager
@@ -3434,18 +3433,18 @@ mod tests {
                 goose::agents::GoosePlatform::GooseCli,
             ),
         );
-        services
-            .update_provider(
-                Arc::new(StubProvider),
-                oi_kit_providers::model::ModelConfig::new("stub-model"),
-                &session.id,
-            )
-            .await
-            .unwrap();
+        (services, session.id)
+    }
 
+    async fn cli_session(
+        services: Arc<StateMachineServices>,
+        session_id: String,
+        extension_loading: Option<AbortOnDropHandle<Result<Vec<ExtensionFailure>>>>,
+        refresh_completions: bool,
+    ) -> CliSession {
         CliSession::new(
             services,
-            session.id,
+            session_id,
             false,
             None,
             None,
@@ -3456,6 +3455,107 @@ mod tests {
             extension_loading,
         )
         .await
+    }
+
+    async fn session_with_loader(
+        extension_loading: Option<AbortOnDropHandle<Result<Vec<ExtensionFailure>>>>,
+        refresh_completions: bool,
+    ) -> CliSession {
+        let (services, session_id) = services_with_session().await;
+        services
+            .update_provider(
+                Arc::new(StubProvider),
+                oi_kit_providers::model::ModelConfig::new("stub-model"),
+                &session_id,
+            )
+            .await
+            .unwrap();
+        cli_session(services, session_id, extension_loading, refresh_completions).await
+    }
+
+    #[tokio::test]
+    async fn a_session_on_an_acp_agent_takes_messages_and_keeps_its_conversation() {
+        let (services, session_id) = services_with_session().await;
+        let (mock, outgoing, incoming) = oi_kit_acp::client::testing::MockAgent {
+            prompts: vec![vec![]],
+            ..Default::default()
+        }
+        .start();
+        let agent = goose::acp::AgentSession::open(
+            "acp-test".to_string(),
+            GooseMode::default(),
+            goose::acp::AgentConfig {
+                command: PathBuf::new(),
+                args: vec![],
+                env_remove: vec![],
+                work_dir: PathBuf::new(),
+                mcp_servers: vec![],
+                session_config_options: vec![],
+                model_config_option_id: None,
+                mode_mapping: HashMap::new(),
+            },
+            oi_kit_acp::client::AcpAgent::connect_with_streams(outgoing, incoming)
+                .await
+                .unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        services
+            .providers
+            .set_backend(&session_id, Backend::Agent(Arc::new(agent)))
+            .await;
+        services
+            .switch_provider(
+                &session_id,
+                "acp-test",
+                oi_kit_providers::model::ModelConfig::new(goose::acp::ACP_CURRENT_MODEL),
+            )
+            .await
+            .unwrap();
+        let mut session = cli_session(services.clone(), session_id.clone(), None, false).await;
+        let mut editor = session.create_editor().unwrap();
+        let state_dir = tempfile::tempdir().unwrap();
+        let history = HistoryManager {
+            history_file: state_dir.path().join("history.txt"),
+            old_history_file: state_dir.path().join("old-history.txt"),
+        };
+
+        session
+            .handle_input(
+                InputResult::Message("hello".to_string()),
+                &history,
+                &mut editor,
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(mock.received("session/prompt").len(), 1);
+
+        for refused in [InputResult::Clear, InputResult::New] {
+            session
+                .handle_input(refused, &history, &mut editor, &[])
+                .await
+                .unwrap();
+        }
+        assert_eq!(session.session_id, session_id);
+        let saved = services
+            .session_manager
+            .get_session(&session_id, true)
+            .await
+            .unwrap();
+        assert_eq!(saved.conversation.unwrap().messages().len(), 1);
+
+        session.display_context_usage().await.unwrap();
+        session.update_completion_cache().await.unwrap();
+        assert_eq!(
+            session
+                .completion_cache
+                .read()
+                .unwrap()
+                .current_session_provider,
+            "acp-test"
+        );
     }
 
     #[tokio::test]

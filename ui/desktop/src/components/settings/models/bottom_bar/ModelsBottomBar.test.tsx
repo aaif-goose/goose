@@ -1,10 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, type RenderOptions, screen } from '@testing-library/react';
 import ModelsBottomBar from './ModelsBottomBar';
+import { getProviderMetadata } from '../modelInterface';
+import type { ProviderMetadata } from '../../../../types/providers';
 import { IntlTestWrapper } from '../../../../i18n/test-utils';
 
 const renderWithIntl = (ui: React.ReactElement, options?: RenderOptions) =>
   render(ui, { wrapper: IntlTestWrapper, ...options });
+
+const providerMetadata = (name: string, displayName: string): ProviderMetadata => ({
+  name,
+  display_name: displayName,
+  description: '',
+  model_doc_link: '',
+  config_keys: [],
+});
 
 const createDropdownRef = (): React.RefObject<HTMLDivElement> =>
   ({ current: document.createElement('div') }) as React.RefObject<HTMLDivElement>;
@@ -161,6 +171,55 @@ describe('ModelsBottomBar', () => {
 
     const label = screen.getByTitle('session-provider/session-model');
     expect(label).toHaveTextContent('session-provider/session-model');
+  });
+
+  it('shows the provider display name instead of its id once the metadata loads', async () => {
+    vi.mocked(getProviderMetadata).mockResolvedValueOnce(
+      providerMetadata('custom_my_router_upstream', 'My Router')
+    );
+    renderWithIntl(
+      <ModelsBottomBar
+        sessionId="session-123"
+        dropdownRef={createDropdownRef()}
+        setView={vi.fn()}
+        sessionModel="session-model"
+        sessionProvider="custom_my_router_upstream"
+        onModelChanged={mockOnModelChanged}
+        sessionLoaded={true}
+        disabled={false}
+      />
+    );
+
+    const label = await screen.findByTitle('My Router/session-model');
+    expect(label).toHaveTextContent('My Router/session-model');
+    expect(screen.queryByText(/custom_my_router_upstream/)).not.toBeInTheDocument();
+  });
+
+  it('does not show the previous provider name while the new provider metadata loads', async () => {
+    vi.mocked(getProviderMetadata)
+      .mockResolvedValueOnce(providerMetadata('first-provider', 'First Provider'))
+      .mockReturnValueOnce(new Promise(() => {}));
+    const props = {
+      sessionId: 'session-123',
+      dropdownRef: createDropdownRef(),
+      setView: vi.fn(),
+      sessionModel: 'session-model',
+      onModelChanged: mockOnModelChanged,
+      sessionLoaded: true,
+      disabled: false,
+    };
+    const { rerender } = renderWithIntl(
+      <ModelsBottomBar {...props} sessionProvider="first-provider" />
+    );
+    await screen.findByTitle('First Provider/session-model');
+
+    rerender(<ModelsBottomBar {...props} sessionProvider="second-provider" />);
+
+    expect(screen.getByTitle('second-provider/session-model')).toHaveTextContent(
+      'second-provider/session-model'
+    );
+    expect(screen.getByText('Display session-model — second-provider')).toBeInTheDocument();
+    expect(screen.queryByText(/First Provider/)).not.toBeInTheDocument();
   });
 
   it('keeps the provider and the model in separate isolated parts of the button', () => {

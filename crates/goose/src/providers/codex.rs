@@ -1166,38 +1166,18 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"p
             )],
         )];
 
-        let result = crate::providers::cli_common::generate_simple_session_description(
-            "gpt-5.2-codex",
-            &messages,
-        );
-        assert!(result.is_ok());
+        let description =
+            crate::providers::cli_common::generate_simple_session_description(&messages);
 
-        let (message, usage) = result.unwrap();
-        assert_eq!(usage.model, "gpt-5.2-codex");
-        if let MessageContent::Text(text) = &message.content[0] {
-            let word_count = text.text.split_whitespace().count();
-            assert!(word_count <= 4);
-        } else {
-            panic!("Expected text content");
-        }
+        assert!(description.split_whitespace().count() <= 4);
     }
 
     #[test]
     fn test_session_description_empty_messages() {
-        let messages: Vec<Message> = vec![];
-
-        let result = crate::providers::cli_common::generate_simple_session_description(
-            "gpt-5.2-codex",
-            &messages,
+        assert_eq!(
+            crate::providers::cli_common::generate_simple_session_description(&[]),
+            "Simple task"
         );
-        assert!(result.is_ok());
-
-        let (message, _usage) = result.unwrap();
-        if let MessageContent::Text(text) = &message.content[0] {
-            assert_eq!(text.text, "Simple task");
-        } else {
-            panic!("Expected text content");
-        }
     }
 
     #[test]
