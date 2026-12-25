@@ -29,6 +29,7 @@ use crate::databricks_auth::{
 use crate::errors::ProviderError;
 use crate::formats::anthropic;
 use crate::formats::openai_responses;
+use crate::gemini_tool_schema;
 use crate::model::ModelConfig;
 use crate::openai_compatible::{handle_status, stream_openai_compat, stream_responses_compat};
 use crate::request_log::{start_log, LoggerHandleExt};
@@ -477,6 +478,8 @@ impl DatabricksV2Provider {
         // `reasoning_effort` for every Gemini model, but it does pass `thinking_config` through.
         // Gemini 1.x and 2.x keep `reasoning_effort` because they don't accept a thinking level.
         if Self::is_gemini_model(&model_config.model_name) {
+            gemini_tool_schema::sanitize_chat_tools(&mut payload)
+                .map_err(|error| ProviderError::RequestFailed(error.to_string()))?;
             let use_thinking_level = !Self::is_budget_thinking_gemini(&model_config.model_name);
             if let Some(object) = payload.as_object_mut() {
                 object.remove("stream_options");
@@ -1562,6 +1565,517 @@ mod tests {
                 .complete(&ModelConfig::new(model), "system", &[], &[])
                 .await
                 .expect("non-Gemini model service should keep stream_options");
+        }
+
+        fn schema_test_tool(schema: &Value) -> Tool {
+            Tool::new(
+                "channel_list",
+                "list channels",
+                std::sync::Arc::new(schema.as_object().unwrap().clone()),
+            )
+        }
+
+        fn schema_test_input() -> Value {
+            json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                    "types": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+                    "limit": {"type": ["integer", "null"]}
+                }
+            })
+        }
+
+        // Non-Gemini models get only the shared OpenAI normalization
+        // (single nullable types, an empty `required`), as before.
+        #[test_case::test_case(
+            "system.ai.gemini-4-neon",
+            json!({
+                "type": "object",
+                "properties": {
+                    "types": {"type": "array", "items": {"type": "string"}},
+                    "limit": {"type": "integer"}
+                },
+                "required": []
+            }) ; "gemini"
+        )]
+        #[test_case::test_case(
+            "system.ai.glm-5-3",
+            json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                    "types": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+                    "limit": {"type": "integer"}
+                },
+                "required": []
+            }) ; "not gemini"
+        )]
+        #[tokio::test]
+        async fn gemini_tool_schemas_drop_keys_gemini_rejects(model: &str, expected: Value) {
+            let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/ai-gateway/mlflow/v1/chat/completions"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_string(body)
+                        .append_header("content-type", "text/event-stream"),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            provider(server.uri())
+                .complete(
+                    &ModelConfig::new(model),
+                    "system",
+                    &[],
+                    &[schema_test_tool(&schema_test_input())],
+                )
+                .await
+                .expect("request should succeed");
+
+            let requests = server.received_requests().await.unwrap();
+            let request: Value = serde_json::from_slice(&requests[0].body).unwrap();
+            assert_eq!(request["tools"][0]["function"]["parameters"], expected);
+        }
+
+        #[tokio::test]
+        async fn claude_tool_schemas_are_sent_unchanged() {
+            let body = concat!(
+                r#"data: {"type":"message_start","message":{"id":"msg_1","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}"#,
+                "\n",
+                r#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}"#,
+                "\n",
+                r#"data: {"type":"message_stop"}"#,
+                "\n",
+            );
+
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/ai-gateway/anthropic/v1/messages"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_string(body)
+                        .append_header("content-type", "text/event-stream"),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            let schema = schema_test_input();
+            provider(server.uri())
+                .complete(
+                    &ModelConfig::new("databricks-claude-opus-4-7"),
+                    "system",
+                    &[Message::user().with_text("hi")],
+                    &[schema_test_tool(&schema)],
+                )
+                .await
+                .expect("request should succeed");
+
+            let requests = server.received_requests().await.unwrap();
+            let request: Value = serde_json::from_slice(&requests[0].body).unwrap();
+            assert_eq!(request["tools"][0]["input_schema"], schema);
+        }
+
+        #[test_case::test_case(
+            json!({
+                "$ref": "#/$defs/Args",
+                "$defs": {
+                    "Args": {
+                        "type": "object",
+                        "properties": {"path": {"type": "string"}, "depth": {"type": "integer"}},
+                        "required": ["path"]
+                    }
+                }
+            }),
+            json!({
+                "type": "object",
+                "properties": {"path": {"type": "string"}, "depth": {"type": "integer"}},
+                "required": ["path"]
+            }) ; "root ref"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {"ids": {"type": ["string", "array"], "items": {"type": "string"}}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {
+                    "ids": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}
+                },
+                "required": []
+            }) ; "type list with an array"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {"mode": {"$ref": "#/$defs/Mode%20Name"}},
+                "required": ["mode"],
+                "$defs": {"Mode Name": {"type": "string", "enum": ["fast", "slow"]}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {"mode": {"type": "string", "enum": ["fast", "slow"]}},
+                "required": ["mode"]
+            }) ; "percent-encoded ref"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {"mode": {"$ref": "#/$defs/Mode", "enum": ["safe"]}},
+                "required": ["mode"],
+                "$defs": {"Mode": {"type": "string", "enum": ["safe", "fast"]}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {"mode": {"type": "string", "enum": ["safe"]}},
+                "required": ["mode"]
+            }) ; "ref narrowed by a sibling enum"
+        )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "type": "object",
+                "properties": {"mode": {"$ref": "#/definitions/Mode", "const": "safe"}},
+                "required": ["mode"],
+                "definitions": {"Mode": {"type": "string", "enum": ["safe", "fast"]}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {"mode": {"type": "string", "enum": ["safe", "fast"]}},
+                "required": ["mode"]
+            }) ; "draft-07 ref ignores its siblings"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {"v": {"type": ["string", "integer"], "anyOf": [{"type": "string"}, {"type": "boolean"}]}},
+                "required": ["v"]
+            }),
+            json!({
+                "type": "object",
+                "properties": {"v": {"anyOf": [{"type": "string"}]}},
+                "required": ["v"]
+            }) ; "type list beside an anyOf"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {
+                    "mode": {"$schema": "http://json-schema.org/draft-04/schema#", "type": "string", "const": "safe"}
+                },
+                "required": ["mode"]
+            }),
+            json!({
+                "type": "object",
+                "properties": {"mode": {"type": "string"}},
+                "required": ["mode"]
+            }) ; "draft-04 resource ignores const"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {"id": {"$ref": "#/$defs/Id", "type": ["string", "integer"]}},
+                "required": ["id"],
+                "$defs": {"Id": {"type": ["string", "integer", "null"]}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {"id": {"anyOf": [{"type": "string"}, {"type": "integer"}]}},
+                "required": ["id"]
+            }) ; "ref sibling type list leaves null out"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {
+                    "count": {"allOf": [{"type": "number"}, {"type": "integer"}]},
+                    "limit": {"$ref": "#/$defs/Limit", "type": "integer"}
+                },
+                "required": ["count"],
+                "$defs": {"Limit": {"type": "number"}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {"count": {"type": "integer"}, "limit": {"type": "integer"}},
+                "required": ["count"]
+            }) ; "number beside integer narrows to integer"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {
+                    "v": {"type": ["string", "integer", "null"], "enum": ["a"]},
+                    "w": {"type": ["string", "null"], "const": "b"}
+                },
+                "required": ["v"]
+            }),
+            json!({
+                "type": "object",
+                "properties": {
+                    "v": {"anyOf": [{"type": "string"}, {"type": "integer"}], "enum": ["a"]},
+                    "w": {"type": "string", "enum": ["b"]}
+                },
+                "required": ["v"]
+            }) ; "string enum beside a type list leaves null out"
+        )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "type": "object",
+                "properties": {"mode": {"$ref": "#/definitions/Mode", "$id": "ignored.json"}},
+                "required": ["mode"],
+                "definitions": {"Mode": {"type": "string", "enum": ["fast", "slow"]}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {"mode": {"type": "string", "enum": ["fast", "slow"]}},
+                "required": ["mode"]
+            }) ; "draft-07 ref ignores its sibling id"
+        )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                    "pair": {"type": "array", "prefixItems": [{"type": "string"}], "items": {"type": "integer"}, "minItems": 2},
+                    "either": {"type": ["array", "string"], "prefixItems": [{"type": "string"}], "items": {"type": "integer"}}
+                },
+                "required": ["pair"]
+            }),
+            json!({
+                "type": "object",
+                "properties": {
+                    "pair": {"type": "array", "items": {}, "minItems": 2},
+                    "either": {"anyOf": [{"type": "array", "items": {}}, {"type": "string"}]}
+                },
+                "required": ["pair"]
+            }) ; "prefix items allow any item"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "x-ui": {"$dynamicRef": "#widget"},
+                "properties": {"mode": {"type": "string", "x-ui": {"$dynamicRef": "#widget"}}},
+                "required": ["mode"]
+            }),
+            json!({
+                "type": "object",
+                "properties": {"mode": {"type": "string"}},
+                "required": ["mode"]
+            }) ; "unused extension metadata is dropped"
+        )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "http://json-schema.org/draft-04/schema#",
+                "type": "object",
+                "properties": {
+                    "inner": {"$id": "inner.json", "type": "object", "properties": {"mode": {"$ref": "#/definitions/Mode"}}}
+                },
+                "required": ["inner"],
+                "definitions": {"Mode": {"type": "string", "enum": ["fast", "slow"]}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {
+                    "inner": {
+                        "type": "object",
+                        "properties": {"mode": {"type": "string", "enum": ["fast", "slow"]}},
+                        "required": []
+                    }
+                },
+                "required": ["inner"]
+            }) ; "draft-04 ignores a nested dollar id"
+        )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "type": "object",
+                "properties": {"name": {"type": "string", "$dynamicRef": "#unused"}},
+                "required": ["name"]
+            }),
+            json!({
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"]
+            }) ; "draft-07 drops an unknown dynamic ref"
+        )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "https://json-schema.org/draft/2019-09/schema",
+                "type": "object",
+                "properties": {
+                    "tags": {"type": "array", "items": {"type": "string"}, "prefixItems": [{"$recursiveRef": "#"}]}
+                },
+                "required": ["tags"]
+            }),
+            json!({
+                "type": "object",
+                "properties": {"tags": {"type": "array", "items": {"type": "string"}}},
+                "required": ["tags"]
+            }) ; "2019-09 drops prefix items it doesn't know"
+        )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {"id": {"$ref": "#/$defs/Id", "type": ["integer", "string"]}},
+                "required": ["id"],
+                "$defs": {"Id": {"type": ["string", "integer"]}}
+            }),
+            json!({
+                "type": "object",
+                "properties": {"id": {"anyOf": [{"type": "string"}, {"type": "integer"}]}},
+                "required": ["id"]
+            }) ; "ref sibling type list in another order"
+        )]
+        #[tokio::test]
+        async fn gemini_tool_schemas_keep_their_parameters(schema: Value, expected: Value) {
+            let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/ai-gateway/mlflow/v1/chat/completions"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_string(body)
+                        .append_header("content-type", "text/event-stream"),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            provider(server.uri())
+                .complete(
+                    &ModelConfig::new("system.ai.gemini-4-neon"),
+                    "system",
+                    &[],
+                    &[schema_test_tool(&schema)],
+                )
+                .await
+                .expect("request should succeed");
+
+            let requests = server.received_requests().await.unwrap();
+            let request: Value = serde_json::from_slice(&requests[0].body).unwrap();
+            assert_eq!(request["tools"][0]["function"]["parameters"], expected);
+        }
+
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {"tree": {"$ref": "#/$defs/Node"}},
+                "$defs": {"Node": {"type": "object", "properties": {"child": {"$ref": "#/$defs/Node"}}}}
+            }),
+            "$ref \"#/$defs/Node\" is recursive, which Gemini tool schemas can't express" ; "recursive"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "$defs": {"Mode": {"type": "string", "enum": ["fast", "slow"]}},
+                "properties": {
+                    "mode": {"$ref": "#/$defs/Mode"},
+                    "embedded": {
+                        "$id": "https://example.com/embedded",
+                        "$defs": {"Mode": {"type": "string", "enum": ["other"]}},
+                        "properties": {"inner": {"$ref": "#/$defs/Mode"}}
+                    }
+                }
+            }),
+            "$ref \"#/$defs/Mode\" is inside an embedded schema resource (a nested $id, draft-04 id or $schema), which Gemini tool schemas can't express" ; "embedded resource"
+        )]
+        #[test_case::test_case(
+            json!({
+                "type": "object",
+                "properties": {"x-ui": {"$dynamicRef": "#widget"}}
+            }),
+            "$dynamicRef \"#widget\" has no fixed target, which Gemini tool schemas can't express" ; "property named like metadata"
+        )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "https://example.org/draft-07/schema",
+                "type": "object",
+                "definitions": {"Mode": {"type": "string", "enum": ["fast", "slow"]}},
+                "properties": {"mode": {"$ref": "#/definitions/Mode", "$dynamicRef": "#unused"}}
+            }),
+            "$dynamicRef \"#unused\" has no fixed target, which Gemini tool schemas can't express" ; "dynamic ref in an unrecognized dialect"
+        )]
+        #[test_case::test_case(
+            json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                    "tags": {"type": "array", "items": {"type": "string"}, "prefixItems": [{"$dynamicRef": "#x"}]}
+                }
+            }),
+            "$dynamicRef \"#x\" has no fixed target, which Gemini tool schemas can't express" ; "2020-12 dynamic ref in prefix items"
+        )]
+        #[tokio::test]
+        async fn gemini_tool_schema_that_cannot_be_inlined_fails_before_sending(
+            schema: Value,
+            error: &str,
+        ) {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(200))
+                .expect(0)
+                .mount(&server)
+                .await;
+
+            let failure = provider(server.uri())
+                .complete(
+                    &ModelConfig::new("system.ai.gemini-4-neon"),
+                    "system",
+                    &[],
+                    &[schema_test_tool(&schema)],
+                )
+                .await
+                .expect_err("request should fail");
+
+            assert_eq!(
+                failure,
+                ProviderError::RequestFailed(format!("tool \"channel_list\": {error}"))
+            );
+        }
+
+        #[tokio::test]
+        async fn gemini_tool_schema_that_copies_too_much_fails_before_sending() {
+            // A few nodes whose `$ref`s copy a 1 MiB description past the 8 MiB budget.
+            let properties: serde_json::Map<String, Value> = (0..8)
+                .map(|index| (format!("p{index}"), json!({"$ref": "#/$defs/Note"})))
+                .collect();
+            let schema = json!({
+                "type": "object",
+                "properties": properties,
+                "$defs": {"Note": {"type": "string", "description": "n".repeat(1 << 20)}}
+            });
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(200))
+                .expect(0)
+                .mount(&server)
+                .await;
+
+            let failure = provider(server.uri())
+                .complete(
+                    &ModelConfig::new("system.ai.gemini-4-neon"),
+                    "system",
+                    &[],
+                    &[schema_test_tool(&schema)],
+                )
+                .await
+                .expect_err("request should fail");
+
+            assert_eq!(
+                failure,
+                ProviderError::RequestFailed(
+                    "tool \"channel_list\": parameters copy more than 8388608 bytes of schema data after inlining $refs".to_string()
+                )
+            );
         }
 
         #[tokio::test]
