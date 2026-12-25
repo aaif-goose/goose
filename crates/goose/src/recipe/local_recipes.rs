@@ -133,7 +133,10 @@ fn scan_directory_for_recipes(dir: &Path) -> Result<Vec<(PathBuf, Recipe)>> {
         if path.is_file() {
             if let Some(extension) = path.extension() {
                 if RECIPE_FILE_EXTENSIONS.contains(&extension.to_string_lossy().as_ref()) {
-                    match Recipe::from_file_path(&path) {
+                    let result = read_recipe_file(&path).and_then(|file| {
+                        Recipe::from_content_without_source_excerpt(&file.content)
+                    });
+                    match result {
                         Ok(recipe) => recipes.push((path.clone(), recipe)),
                         Err(e) => {
                             let error_message = format!(
