@@ -193,6 +193,7 @@ export {
   countWords,
   createWordFinder,
   describeBasisPlace,
+  requestBasisSuggestions,
 } from './basis/index.js';
 
 export type {
@@ -201,12 +202,18 @@ export type {
   BasisChoice,
   BasisItem,
   BasisLanguage,
+  BasisNote,
+  BasisOption,
   BasisPartialPhrase,
+  BasisPassage,
   BasisPlace,
   BasisPlacePart,
   BasisSource,
   BasisSourcePage,
   BasisSourceText,
+  BasisSuggestion,
+  BasisSuggestionRequest,
+  BasisSuggestions,
   BasisTable,
   BasisTableRow,
   BasisRenumbering,

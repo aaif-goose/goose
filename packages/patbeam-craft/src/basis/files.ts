@@ -17,11 +17,15 @@ export const BasisSourceFileSchema = z.object({
   markedAt: IsoTimestampSchema,
 });
 
-export const BasisChoiceFileSchema = z.object({
+const PassageSchema = z.object({
+  sheet: z.number().int().positive().optional(),
+  quote: z.string().trim().min(1).max(4000),
+});
+
+export const BasisChoiceFileSchema = PassageSchema.extend({
   document: RelativePathSchema,
   key: z.string().regex(/^[0-9a-f]{32}$/),
   sha256: Sha256Schema,
-  sheet: z.number().int().positive().optional(),
-  quote: z.string().trim().min(1).max(4000),
+  more: z.array(PassageSchema).max(9).optional(),
   chosenAt: IsoTimestampSchema,
 });

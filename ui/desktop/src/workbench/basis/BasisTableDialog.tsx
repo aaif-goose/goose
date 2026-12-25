@@ -79,10 +79,12 @@ export function BasisTableDialog({ table, sourceName, onMake, onClose }: BasisTa
                   </td>
                   <td className={cellClass}>
                     {row.basis ? (
-                      <>
-                        {words.quote(row.basis.quote)}
-                        <span className="mt-0.5 block text-text-secondary">{row.basis.place}</span>
-                      </>
+                      row.basis.map(({ quote, place }, at) => (
+                        <div key={at} className={at > 0 ? 'mt-2' : undefined}>
+                          {words.quote(quote)}
+                          <span className="mt-0.5 block text-text-secondary">{place}</span>
+                        </div>
+                      ))
                     ) : row.isClaimDeleted ? (
                       words.claimDeleted
                     ) : (

@@ -360,6 +360,39 @@ describe('the "Basis" list of the review pane', () => {
     expect(basis.removeChoice).toHaveBeenCalledWith(choosing);
   });
 
+  it('shows each chosen passage in the row, in the table and in the message', async () => {
+    const basis = await makeBasis({ makeTable: vi.fn(async () => false) });
+    const { rerender } = render(<IntlTestWrapper>{pane(basis)}</IntlTestWrapper>);
+    const list = await openList();
+    await waitFor(() => expect(rowsOf(list)).toHaveLength(3));
+    fireEvent.click(within(rowsOf(list)[1]).getAllByRole('button')[0]);
+    fireEvent.click(within(rowsOf(list)[1]).getByRole('button', { name: 'Choose a passage' }));
+    const choice: MatterBasisChoice = {
+      ...vi.mocked(basis.startChoosing).mock.calls[0][0],
+      sha256: basis.source?.sha256 ?? '',
+      quote: 'arranged in the housing',
+      more: [{ quote: 'coupled to the controller (16)' }],
+      chosenAt: '2026-12-25T10:00:00Z',
+    };
+    rerender(<IntlTestWrapper>{pane({ ...basis, choices: [choice] })}</IntlTestWrapper>);
+    await waitFor(() => expect(rowsOf(list)[1]).toHaveTextContent('Chosen by you'));
+    expect(
+      within(rowsOf(list)[1]).getAllByRole('button', { name: /of the Word file/ })
+    ).toHaveLength(2);
+
+    fireEvent.click(within(rowsOf(list)[1]).getByRole('button', { name: 'Ask the agent' }));
+    const [document, item] = vi.mocked(basis.askAgent).mock.calls[0];
+    expect(askAgentAboutBasis(document, SOURCE_PATH, item).quote).toMatch(
+      /I chose these passages as basis\. Places: .+; .+\./
+    );
+
+    fireEvent.click(within(list).getByRole('button', { name: 'Make basis table' }));
+    const row = within(await screen.findByRole('dialog', { name: 'Basis table' })).getAllByRole(
+      'row'
+    )[2];
+    expect(row).toHaveTextContent(/“arranged in the housing”.*“coupled to the controller/);
+  });
+
   it('shows the table first, and makes the Word file only on request', async () => {
     const basis = await makeBasis({ makeTable: vi.fn(async () => false) });
     render(<IntlTestWrapper>{pane(basis)}</IntlTestWrapper>);
