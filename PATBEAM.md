@@ -60,7 +60,8 @@ Fork changes stay isolated to a minimal surface:
 
 - `crates/goose/src/prompts/{system.md,patent_doctrine.md,firm_style.md,apps_create.md,apps_iterate.md,subagent_system.md}` (+ prompt snapshots & registry)
 - `crates/goose/src/skills/{builtin.rs,mod.rs}` & `crates/goose/src/agents/state_machine/ops_skills.rs` (lazy `builtin://` `references/*.md` supporting-file loading)
-- `crates/goose/src/agents/state_machine/ops_patent.rs` (+ 1-line registration in `mod.rs`, `state_machine_builder.rs`, `context_report.rs`)
+- `crates/goose/src/agents/state_machine/ops_patent.rs` (+ 1-line registration in `mod.rs`, `state_machine_builder.rs`, `context_report.rs`, and `format_acp_patent_preamble` used by `crates/goose/src/acp/provider.rs`)
+- `crates/goose/src/providers/{antigravity_acp.rs,vibe_acp.rs}` (+ registration in `providers/{mod.rs,init.rs,inventory/registrations.rs}` and Windows/bundled paths in `config/search_path.rs`)
 - `crates/goose/src/agents/platform_extensions/apps.rs` & `apps_store.rs` (two-folder `AppStore` scoping matter-created views to `<matter>/.patbeam/views/` vs global kept library; zero tool-name or schema changes)
 - `crates/goose/src/skills/builtins/patent_search_method.md`
 - `crates/goose/src/acp/server/provider_question.rs` (`_goose/unstable/providers/question/ask`: one question to an AI service with no session and no tools, for suggested passages) + its types in `crates/goose-acp-types/src/custom_requests.rs`, one entry in `custom_dispatch.rs`, one line in `server.rs`, `pub(crate)` on `CODEX_PROVIDER_NAME`, and the generated ACP schema and client. On a conflict in generated files, run `just generate-acp-types`
@@ -75,7 +76,8 @@ Fork changes stay isolated to a minimal surface:
 - `ui/desktop/src/main.ts` & `ui/desktop/src/preload.ts` (additive PatBeam matter/job/history IPC registration, main-window `webviewTag: true`, and `registerWebviewSecurityGuards()` in `appMain()`)
 - `ui/desktop/forge.config.ts` (`prePackage` hook), `ui/desktop/package.json` (`install:patbeam-mcp`) & `.github/workflows/ci.yml` (`patbeam-packages` job): build and test the self-contained patent server that ships in the app
 - `ui/desktop/index.html` & `ui/desktop/src/utils/csp.ts` (`patbeam-file:` in `connect-src`/`img-src` and `'wasm-unsafe-eval'` in `script-src` for pdf.js JBIG2 WASM decoding)
-- `ui/desktop/src/workbench/`, `ui/desktop/src/matter/`, `ui/desktop/src/history/`, `packages/patbeam-craft/`, `packages/patbeam-mcp/` (PatBeam-owned modules)
+- `ui/desktop/src/workbench/`, `ui/desktop/src/matter/`, `ui/desktop/src/history/`, `ui/desktop/src/cliProviders/`, `packages/patbeam-craft/`, `packages/patbeam-mcp/` (PatBeam-owned modules)
+- `ui/desktop/src/components/settings/providers/AcpReadinessPanel.tsx` & `subcomponents/ProviderCard.tsx` (delegates managed CLI providers `claude-acp`, `antigravity-acp`, and `vibe-acp` to `ManagedCliSetupPanel` and displays CLI update badges)
 - `.github/workflows/pr-smoke-test.yml` (the live provider tests run only when the repository has an `ANTHROPIC_API_KEY` secret)
 - `ui/desktop/src/utils/feedbackLinks.ts`, `Diagnostics.tsx` & `AppSettingsSection.tsx` (bug and feature links open the PatBeam repository, with a warning that the page is public; the app no longer advises to attach the diagnostics report, because it holds the full chat)
 - `crates/goose/Cargo.toml` & `crates/goose-cli/Cargo.toml` (the `telemetry` feature is not in the defaults, so usage data cannot go to the Goose project), with `TELEMETRY_UI_ENABLED = false` in `ui/desktop/src/updates.ts` and no usage-data question in `OnboardingSuccess.tsx`

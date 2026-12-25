@@ -27,6 +27,7 @@ mod ops_thinking_recovery;
 mod ops_tool_pair_compaction;
 mod ops_toolcalling;
 mod session;
+pub(crate) use ops_patent::format_acp_patent_preamble;
 pub(crate) use session::run as run_goose;
 mod tool_approval;
 mod tool_confirmation;

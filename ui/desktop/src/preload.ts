@@ -17,6 +17,7 @@ import type {
   MatterElectronAPI,
   MatterFilesChangedEvent,
 } from './matter/types';
+import type { CliProviderSnapshot, CliProvidersElectronAPI } from './cliProviders/types';
 
 // Mapping from settings keys to their old localStorage keys for lazy migration
 const localStorageKeyMap: Partial<Record<SettingKey, string>> = {
@@ -203,6 +204,7 @@ type ElectronAPI = {
   listGitBranches: (dir: string) => Promise<string[]>;
   switchGitBranch: (dir: string, branch: string) => Promise<{ success: boolean; error?: string }>;
   matter: MatterElectronAPI;
+  cliProviders: CliProvidersElectronAPI;
 };
 
 type AppConfigAPI = {
@@ -507,6 +509,30 @@ const electronAPI: ElectronAPI = {
       ipcRenderer.invoke('darkline:ocr-page', { relativePath, pageNumber }),
     diffPdfVersion: (versionId, relativePath) =>
       ipcRenderer.invoke('darkline:diff-pdf', { versionId, relativePath }),
+  },
+  cliProviders: {
+    probe: (providerId, options) => ipcRenderer.invoke('cli-providers:probe', providerId, options),
+    probeAll: (options) => ipcRenderer.invoke('cli-providers:probe-all', options),
+    install: (providerId) => ipcRenderer.invoke('cli-providers:install', providerId),
+    cancelInstall: (providerId) => ipcRenderer.invoke('cli-providers:cancel-install', providerId),
+    startLogin: (providerId, methodId) =>
+      ipcRenderer.invoke('cli-providers:start-login', providerId, methodId),
+    submitLoginCode: (providerId, code) =>
+      ipcRenderer.invoke('cli-providers:submit-login-code', providerId, code),
+    cancelLogin: (providerId) => ipcRenderer.invoke('cli-providers:cancel-login', providerId),
+    logout: (providerId) => ipcRenderer.invoke('cli-providers:logout', providerId),
+    checkUpdate: (providerId, options) =>
+      ipcRenderer.invoke('cli-providers:check-update', providerId, options),
+    runUpdate: (providerId) => ipcRenderer.invoke('cli-providers:run-update', providerId),
+    onStateChange: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, snapshot: CliProviderSnapshot) => {
+        callback(snapshot);
+      };
+      ipcRenderer.on('cli-providers:state', listener);
+      return () => {
+        ipcRenderer.removeListener('cli-providers:state', listener);
+      };
+    },
   },
 };
 

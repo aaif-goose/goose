@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, CircleAlert, LoaderCircle, RefreshCw } from 'lucide-react';
 import { acpEnableProvider, acpRefreshProviderDetails } from '../../../acp/providers';
+import { isManagedCliProvider } from '../../../cliProviders/types';
+import ManagedCliSetupPanel from '../../../workbench/cliProviders/ManagedCliSetupPanel';
 import { defineMessages, useIntl } from '../../../i18n';
 import type { ProviderDetails } from '../../../types/providers';
 import { errorMessage } from '../../../utils/conversionUtils';
@@ -62,6 +64,47 @@ function wasAborted(error: unknown) {
 }
 
 export default function AcpReadinessPanel({
+  provider,
+  actionLabel,
+  removeLabel,
+  onConfigured,
+  onRemove,
+  onError,
+}: {
+  provider: ProviderDetails;
+  actionLabel: string;
+  removeLabel?: string;
+  onConfigured: (provider: ProviderDetails) => void | Promise<void>;
+  onRemove?: () => void;
+  onError: (message: string | null) => void;
+}) {
+  if (isManagedCliProvider(provider.name) && window.electron?.cliProviders) {
+    return (
+      <ManagedCliSetupPanel
+        provider={provider}
+        providerId={provider.name}
+        actionLabel={actionLabel}
+        removeLabel={removeLabel}
+        onConfigured={onConfigured}
+        onRemove={onRemove}
+        onError={onError}
+      />
+    );
+  }
+
+  return (
+    <DefaultAcpReadinessPanel
+      provider={provider}
+      actionLabel={actionLabel}
+      removeLabel={removeLabel}
+      onConfigured={onConfigured}
+      onRemove={onRemove}
+      onError={onError}
+    />
+  );
+}
+
+function DefaultAcpReadinessPanel({
   provider,
   actionLabel,
   removeLabel,

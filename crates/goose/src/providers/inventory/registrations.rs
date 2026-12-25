@@ -5,6 +5,7 @@ use super::{
 use crate::config::{self, Config};
 use crate::providers::acp_tooling::{acp_adapter_installed, resolved_acp_command};
 use crate::providers::amp_acp::{AMP_ACP_BINARY, AMP_ACP_PROVIDER_NAME};
+use crate::providers::antigravity_acp::{ANTIGRAVITY_ACP_BINARY, ANTIGRAVITY_ACP_PROVIDER_NAME};
 use crate::providers::base::ProviderDescriptor;
 use crate::providers::chatgpt_codex::TokenCache as ChatGptCodexTokenCache;
 use crate::providers::claude_acp::{CLAUDE_ACP_BINARY, CLAUDE_ACP_PROVIDER_NAME};
@@ -21,6 +22,7 @@ use crate::providers::muse_code_def;
 use crate::providers::ollama::OLLAMA_PROVIDER_NAME;
 use crate::providers::openai::{OPEN_AI_DEFAULT_BASE_PATH, OPEN_AI_PROVIDER_NAME};
 use crate::providers::pi_acp::{PI_ACP_BINARY, PI_ACP_PROVIDER_NAME};
+use crate::providers::vibe_acp::{VIBE_ACP_BINARY, VIBE_ACP_PROVIDER_NAME};
 use crate::providers::xai_oauth::TokenCache as XaiOAuthTokenCache;
 use oi_kit_providers::azure_foundry::{endpoint_kind, EndpointKind, AZURE_FOUNDRY_PROVIDER_NAME};
 
@@ -249,6 +251,10 @@ pub fn amp_acp_inventory() -> InventoryRegistration {
     acp_inventory(AMP_ACP_PROVIDER_NAME, AMP_ACP_BINARY, false)
 }
 
+pub fn antigravity_acp_inventory() -> InventoryRegistration {
+    acp_inventory(ANTIGRAVITY_ACP_PROVIDER_NAME, ANTIGRAVITY_ACP_BINARY, true)
+}
+
 pub fn claude_acp_inventory() -> InventoryRegistration {
     acp_inventory(CLAUDE_ACP_PROVIDER_NAME, CLAUDE_ACP_BINARY, true)
 }
@@ -267,6 +273,10 @@ pub fn cursor_agent_inventory() -> InventoryRegistration {
 
 pub fn pi_acp_inventory() -> InventoryRegistration {
     acp_inventory(PI_ACP_PROVIDER_NAME, PI_ACP_BINARY, true)
+}
+
+pub fn vibe_acp_inventory() -> InventoryRegistration {
+    acp_inventory(VIBE_ACP_PROVIDER_NAME, VIBE_ACP_BINARY, true)
 }
 
 #[cfg(test)]

@@ -189,6 +189,46 @@ impl PatentKeyPresence {
     }
 }
 
+/// Renders PatBeam's patent doctrine, firm house style, per-matter style,
+/// live office-key presence, and matter context for ACP CLI agents that run
+/// their own tool loop and do not consume Goose's system prompt directly.
+pub fn format_acp_patent_preamble(working_dir: &Path) -> Option<String> {
+    format_acp_patent_preamble_with_probe(working_dir, || {
+        PatentKeyPresence::from_config(Config::global())
+    })
+}
+
+fn format_acp_patent_preamble_with_probe(
+    working_dir: &Path,
+    key_probe: fn() -> PatentKeyPresence,
+) -> Option<String> {
+    let doctrine =
+        prompt_template::render_template(PATENT_DOCTRINE_TEMPLATE, &serde_json::json!({})).ok()?;
+    let mut sections = vec![doctrine];
+
+    if let Ok(style) = prompt_template::render_template(FIRM_STYLE_TEMPLATE, &serde_json::json!({}))
+    {
+        if has_non_template_firm_rules(&style) {
+            sections.push(style);
+        }
+    }
+
+    if let Some(matter_style) = read_matter_firm_style(working_dir) {
+        sections.push(matter_style);
+    }
+
+    sections.push(key_probe().format_moim_block());
+
+    if let Some(matter_context) = format_matter_context_moim(working_dir) {
+        sections.push(matter_context);
+    }
+
+    Some(format!(
+        "<patbeam-instructions>\n{}\n</patbeam-instructions>",
+        sections.join("\n\n")
+    ))
+}
+
 pub struct PatentOperation {
     key_probe: fn() -> PatentKeyPresence,
 }
@@ -369,6 +409,35 @@ mod tests {
             moim_parts[1],
             "<matter-context>\nactive_matter: acme-lidar-fto\nmatter_style_override: none\n</matter-context>"
         );
+    }
+
+    #[test]
+    fn acp_patent_preamble_includes_doctrine_style_keys_and_matter_context() {
+        let temp = tempfile::tempdir().unwrap();
+        let patbeam = temp.path().join(".patbeam");
+        fs::create_dir_all(&patbeam).unwrap();
+        fs::write(patbeam.join("matter.json"), r#"{"name": "EP-2026-9999"}"#).unwrap();
+        fs::write(
+            patbeam.join("firm_style.md"),
+            "# Matter Style\n\nUse British spelling.",
+        )
+        .unwrap();
+
+        let preamble = format_acp_patent_preamble_with_probe(temp.path(), || PatentKeyPresence {
+            epo_ops: true,
+            uspto_odp: false,
+            mistral_ocr: false,
+            dpma: false,
+        })
+        .expect("expected ACP patent preamble");
+
+        assert!(preamble.starts_with("<patbeam-instructions>"));
+        assert!(preamble.ends_with("</patbeam-instructions>"));
+        assert!(preamble.contains("Zero fabrication"));
+        assert!(preamble.contains("Problem-Solution Approach"));
+        assert!(preamble.contains("Use British spelling."));
+        assert!(preamble.contains("epo_ops: configured"));
+        assert!(preamble.contains("active_matter: EP-2026-9999"));
     }
 
     #[tokio::test]

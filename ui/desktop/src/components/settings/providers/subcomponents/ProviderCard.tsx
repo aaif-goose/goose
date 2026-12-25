@@ -1,8 +1,11 @@
+import { useEffect, useState } from 'react';
+import { ArrowUpCircle } from 'lucide-react';
 import CardContainer from './CardContainer';
 import CardHeader from './CardHeader';
 import CardBody from './CardBody';
 import DefaultCardButtons from './buttons/DefaultCardButtons';
 import type { ProviderDetails } from '../../../../types/providers';
+import { isManagedCliProvider } from '../../../../cliProviders/types';
 import { defineMessages, useIntl } from '../../../../i18n';
 
 const i18n = defineMessages({
@@ -31,6 +34,36 @@ export const ProviderCard = function ProviderCard({
 }: ProviderCardProps) {
   const intl = useIntl();
   const metadata = provider.metadata;
+  const [updateVersion, setUpdateVersion] = useState<string | null>(null);
+
+  useEffect(() => {
+    const cliApi = window.electron?.cliProviders;
+    if (isOnboarding || !provider.is_configured || !isManagedCliProvider(provider.name) || !cliApi) {
+      setUpdateVersion(null);
+      return;
+    }
+    const providerId = provider.name;
+    let cancelled = false;
+    const unsubscribe = cliApi.onStateChange((snapshot) => {
+      if (!cancelled && snapshot.providerId === providerId) {
+        setUpdateVersion(snapshot.updateAvailable ? snapshot.latestVersion : null);
+      }
+    });
+    void cliApi
+      .probe(providerId, { checkUpdates: true })
+      .then((snapshot) => {
+        if (!cancelled) {
+          setUpdateVersion(snapshot.updateAvailable ? snapshot.latestVersion : null);
+        }
+      })
+      .catch(() => {
+        // non-blocking update check
+      });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [isOnboarding, provider.is_configured, provider.name]);
 
   const handleCardClick = () => {
     if (!isOnboarding) {
@@ -57,6 +90,14 @@ export const ProviderCard = function ProviderCard({
       }
       body={
         <CardBody>
+          {updateVersion && (
+            <div className="mb-2">
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                <ArrowUpCircle className="h-3 w-3" />
+                Update v{updateVersion}
+              </span>
+            </div>
+          )}
           <DefaultCardButtons
             provider={provider}
             onConfigure={onConfigure}

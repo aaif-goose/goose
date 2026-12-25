@@ -8,6 +8,7 @@ use super::local_inference::LocalInferenceProvider;
 use super::sagemaker_tgi::SageMakerTgiProvider;
 use super::{
     amp_acp::AmpAcpProvider,
+    antigravity_acp::AntigravityAcpProvider,
     avian::AvianProvider,
     azure::AzureProvider,
     base::{Provider, ProviderMetadata},
@@ -31,6 +32,7 @@ use super::{
     provider_registry::ProviderRegistry,
     snowflake_def::SnowflakeProviderDef,
     tetrate::TetrateProvider,
+    vibe_acp::VibeAcpProvider,
     xai::XaiProvider,
     xai_oauth::XaiOAuthProvider,
 };
@@ -67,6 +69,10 @@ fn init_registry() -> RwLock<ProviderRegistry> {
         registry.register_with_inventory::<AmpAcpProvider>(
             false,
             Some(registrations::amp_acp_inventory()),
+        );
+        registry.register_with_inventory::<AntigravityAcpProvider>(
+            false,
+            Some(registrations::antigravity_acp_inventory()),
         );
         registry.register_with_inventory::<AnthropicProviderDef>(
             true,
@@ -182,6 +188,10 @@ fn init_registry() -> RwLock<ProviderRegistry> {
         registry.register_with_inventory::<PiAcpProvider>(
             false,
             Some(registrations::pi_acp_inventory()),
+        );
+        registry.register_with_inventory::<VibeAcpProvider>(
+            false,
+            Some(registrations::vibe_acp_inventory()),
         );
         #[cfg(feature = "aws-providers")]
         registry.register_with_inventory::<SageMakerTgiProvider>(
@@ -635,6 +645,23 @@ mod tests {
         );
 
         std::env::remove_var("GOOSE_PATH_ROOT");
+    }
+
+    #[tokio::test]
+    async fn test_antigravity_and_vibe_acp_providers_registered() {
+        for (provider_name, display_name) in [
+            ("antigravity-acp", "Antigravity CLI"),
+            ("vibe-acp", "Mistral Vibe CLI"),
+        ] {
+            let entry = get_from_registry(provider_name)
+                .await
+                .unwrap_or_else(|e| panic!("{provider_name} should be registered: {e}"));
+            assert_eq!(entry.metadata().display_name, display_name);
+            assert!(entry.runs_own_tool_loop());
+            assert!(entry.session_bound());
+            assert!(entry.supports_inventory_refresh());
+            assert!(crate::providers::is_acp_provider(provider_name));
+        }
     }
 
     #[tokio::test]

@@ -1,5 +1,6 @@
 mod acp_tooling;
 pub mod amp_acp;
+pub mod antigravity_acp;
 pub mod anthropic {
     pub use oi_kit_providers::anthropic::*;
 }
@@ -95,6 +96,7 @@ pub mod tetrate;
 pub mod toolshim;
 pub mod usage_estimator;
 pub mod utils;
+pub mod vibe_acp;
 
 pub mod xai;
 pub mod xai_oauth;
@@ -103,11 +105,13 @@ pub fn is_acp_provider(name: &str) -> bool {
     matches!(
         name,
         amp_acp::AMP_ACP_PROVIDER_NAME
+            | antigravity_acp::ANTIGRAVITY_ACP_PROVIDER_NAME
             | claude_acp::CLAUDE_ACP_PROVIDER_NAME
             | codex_acp::CODEX_ACP_PROVIDER_NAME
             | copilot_acp::COPILOT_ACP_PROVIDER_NAME
             | cursor_agent::CURSOR_AGENT_PROVIDER_NAME
             | pi_acp::PI_ACP_PROVIDER_NAME
+            | vibe_acp::VIBE_ACP_PROVIDER_NAME
     )
 }
 

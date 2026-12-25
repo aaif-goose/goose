@@ -72,6 +72,7 @@ import {
 } from './desktopFileAccess';
 import { getWindowIconFilename } from './utils/windowIcon';
 import { registerMatterIpcHandlers } from './matter/matterIpc';
+import { registerCliProviderIpcHandlers } from './cliProviders/ipc';
 import { registerMatterFileProtocol, registerMatterFileScheme } from './matter/matterFiles';
 import { registerWebviewSecurityGuards } from './matter/webviewSecurity';
 
@@ -2979,6 +2980,7 @@ async function appMain() {
   });
 
   registerMatterIpcHandlers();
+  registerCliProviderIpcHandlers();
 
   ipcMain.handle('read-workspace-document', async (_event, dirPath: string, filePath: string) => {
     return readWorkspaceDocument(dirPath, filePath);

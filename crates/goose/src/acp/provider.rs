@@ -136,6 +136,10 @@ pub struct AcpProvider {
     /// True after the first ACP prompt completes with the handoff context committed.
     /// Failed or abandoned first prompts reset this so the next prompt can retry it.
     handoff_context_sent: Arc<AtomicBool>,
+    /// PatBeam patent doctrine + firm style + matter context injected on the first
+    /// ACP turn so external CLI agents follow PatBeam's patent rules.
+    patent_preamble: Option<String>,
+    patent_preamble_sent: Arc<AtomicBool>,
     pending_confirmations:
         Arc<TokioMutex<HashMap<String, oneshot::Sender<PermissionConfirmation>>>>,
     effort_updates: watch::Sender<ThinkingEffortSupport>,
@@ -161,7 +165,16 @@ impl AcpProvider {
             env_remove: config.env_remove.clone(),
         })
         .await?;
-        Self::from_agent(name, goose_mode, config, agent).await
+        let preamble = crate::agents::state_machine::format_acp_patent_preamble(&config.work_dir);
+        let mut provider = Self::from_agent(name, goose_mode, config, agent).await?;
+        provider.patent_preamble = preamble;
+        Ok(provider)
+    }
+
+    #[doc(hidden)]
+    pub fn with_patent_preamble(mut self, preamble: Option<String>) -> Self {
+        self.patent_preamble = preamble;
+        self
     }
 
     #[doc(hidden)]
@@ -189,6 +202,8 @@ impl AcpProvider {
             goose_mode: Mutex::new(goose_mode),
             applied_model: Mutex::new(applied_model),
             handoff_context_sent: Arc::new(AtomicBool::new(false)),
+            patent_preamble: None,
+            patent_preamble_sent: Arc::new(AtomicBool::new(false)),
             pending_confirmations: Arc::default(),
             effort_updates: watch::Sender::new(ThinkingEffortSupport::Unsupported),
         };
@@ -569,6 +584,13 @@ impl Provider for AcpProvider {
         let claim = self.claim_handoff_context(messages);
         let mut handoff_claim_guard =
             HandoffContextClaimGuard::new(self.handoff_context_sent.clone(), claim.first_prompt);
+        let include_preamble = self.patent_preamble.is_some()
+            && self
+                .patent_preamble_sent
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok();
+        let mut preamble_claim_guard =
+            HandoffContextClaimGuard::new(self.patent_preamble_sent.clone(), include_preamble);
         let memo = if claim.include_context {
             self.bounded_handoff_memo(model_config, messages, &current_prompt)
                 .await
@@ -581,11 +603,22 @@ impl Provider for AcpProvider {
             // oversized turn would otherwise cost the session its whole history.
             handoff_claim_guard.rollback();
         }
-        // A memo is only ever an estimate of what the agent will accept, so keep the bare
-        // prompt to retry with. Without it a bad estimate leaves the session unresumable.
-        let (prompt, mut bare_retry) = match memo {
-            Some(memo) => (
-                messages_to_prompt(messages, Some(memo)),
+        let prefix = match (
+            include_preamble
+                .then(|| self.patent_preamble.clone())
+                .flatten(),
+            memo,
+        ) {
+            (Some(preamble), Some(memo)) => Some(format!("{preamble}\n\n{memo}")),
+            (Some(preamble), None) => Some(preamble),
+            (None, Some(memo)) => Some(memo),
+            (None, None) => None,
+        };
+        // A memo or preamble is only ever an estimate of what the agent will accept, so keep the
+        // bare prompt to retry with. Without it a bad estimate leaves the session unresumable.
+        let (prompt, mut bare_retry) = match prefix {
+            Some(prefix) => (
+                messages_to_prompt(messages, Some(prefix)),
                 Some(current_prompt),
             ),
             None => (current_prompt, None),
@@ -598,6 +631,7 @@ impl Provider for AcpProvider {
                     // attempt added, so rebuilding it next time would reproduce the same
                     // rejection and leave the session permanently unresumable.
                     handoff_claim_guard.commit();
+                    preamble_claim_guard.commit();
                     self.agent
                         .prompt(&bare_prompt)
                         .await
@@ -656,8 +690,10 @@ impl Provider for AcpProvider {
                         // it, but treating an unprocessed handoff as delivered is unrecoverable.
                         if matches!(stop_reason.as_str(), "cancelled" | "refusal") {
                             handoff_claim_guard.rollback();
+                            preamble_claim_guard.rollback();
                         } else {
                             handoff_claim_guard.commit();
+                            preamble_claim_guard.commit();
                         }
                         if let Some(usage) = usage {
                             yield (None, Some(ProviderUsage::new(model_name.clone(), usage)));
@@ -670,6 +706,7 @@ impl Provider for AcpProvider {
                                 // seen and rejected this memo, so rebuilding it on a later
                                 // turn would reproduce the rejection forever.
                                 handoff_claim_guard.commit();
+                                preamble_claim_guard.commit();
                                 if let Ok(retry) = agent.prompt(&bare_prompt).await {
                                     tracing::error!(
                                         %error,
@@ -684,6 +721,7 @@ impl Provider for AcpProvider {
                         // Reset before yielding so an immediate retry can include the handoff even
                         // while the failed stream value is still alive.
                         handoff_claim_guard.rollback();
+                        preamble_claim_guard.rollback();
                         Err(provider_error_from_acp(error))?;
                     }
                 }
@@ -1667,6 +1705,42 @@ mod tests {
         assert!(matches!(result, Err(ProviderError::RequestFailed(_))));
         let next_claim = provider.claim_handoff_context(&messages);
         assert!(next_claim.first_prompt);
+    }
+
+    #[tokio::test]
+    async fn patent_preamble_sent_once_on_first_turn_only() {
+        let (provider, agent) = test_provider(MockAgent {
+            prompts: vec![
+                vec![Step::End(StopReason::EndTurn, None)],
+                vec![Step::End(StopReason::EndTurn, None)],
+            ],
+            ..Default::default()
+        })
+        .await;
+        let provider = provider.with_patent_preamble(Some(
+            "<patbeam-instructions>\nZero fabrication\n</patbeam-instructions>".to_string(),
+        ));
+
+        let turn1 = vec![Message::user().with_text("check claim 1")];
+        run_prompt(&provider, &ModelConfig::new("test-model"), &turn1).await;
+
+        let turn2 = vec![
+            Message::user().with_text("check claim 1"),
+            Message::assistant().with_text("done"),
+            Message::user().with_text("now check claim 2"),
+        ];
+        run_prompt(&provider, &ModelConfig::new("test-model"), &turn2).await;
+
+        let prompts = prompts_received(&agent);
+        assert_eq!(prompts.len(), 2);
+        assert_eq!(
+            prompts[0],
+            vec![
+                "<patbeam-instructions>\nZero fabrication\n</patbeam-instructions>",
+                "check claim 1",
+            ]
+        );
+        assert_eq!(prompts[1], vec!["now check claim 2"]);
     }
 
     #[tokio::test]

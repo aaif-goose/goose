@@ -18,7 +18,23 @@ impl SearchPaths {
             .get_goose_search_paths()
             .unwrap_or_default();
 
+        if let Ok(bundled_dir) = env::var("PATBEAM_BUNDLED_BIN_DIR") {
+            let trimmed = bundled_dir.trim();
+            if !trimmed.is_empty() {
+                paths.push(trimmed.to_string());
+            }
+        }
+
         paths.push("~/.local/bin".into());
+
+        #[cfg(windows)]
+        {
+            if let Ok(local_app_data) = env::var("LOCALAPPDATA") {
+                if !local_app_data.trim().is_empty() {
+                    paths.push(format!("{local_app_data}\\agy\\bin"));
+                }
+            }
+        }
 
         #[cfg(unix)]
         {
