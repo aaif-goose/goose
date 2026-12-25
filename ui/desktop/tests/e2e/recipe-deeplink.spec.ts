@@ -334,6 +334,7 @@ test('opens a parameterized link in the focused chat while its existing run cont
     await expect(second.getByRole('button', { name: 'Trust and Execute' })).toBeHidden();
     const topic = second.getByRole('textbox', { name: /topic/i });
     await expect(topic).toHaveValue('prefilled');
+    await expect(topic).toBeFocused();
     await topic.fill('resolved topic');
     await second.getByRole('button', { name: 'Start Recipe' }).click();
     await expect(second.getByText('Recipe Parameters', { exact: true })).toBeHidden();
