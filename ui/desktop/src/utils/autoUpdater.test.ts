@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const build = vi.hoisted(() => ({ updatesEnabled: true }));
+const failedInstall = vi.hoisted(() => ({
+  take: vi.fn<() => Promise<string | null>>().mockResolvedValue(null),
+  show: vi.fn(),
+}));
 
 vi.mock('../updates', () => ({
   get UPDATES_ENABLED() {
@@ -10,6 +14,11 @@ vi.mock('../updates', () => ({
 
 vi.mock('electron', () => ({
   ipcMain: { handle: vi.fn(), emit: vi.fn() },
+  Notification: vi.fn(
+    class {
+      show = failedInstall.show;
+    }
+  ),
   app: {
     getVersion: () => '1.0.0',
     getPath: () => '/tmp',
@@ -34,6 +43,7 @@ vi.mock('./logger', () => ({
 vi.mock('./githubUpdater', () => ({
   githubUpdater: { checkForUpdates: vi.fn() },
   isInstallerManaged: () => false,
+  takeInstallFailure: failedInstall.take,
 }));
 
 async function loadUpdater() {
@@ -93,5 +103,19 @@ describe('default build', () => {
     vi.runOnlyPendingTimers();
 
     expect(autoUpdater.checkForUpdates).toHaveBeenCalled();
+  });
+
+  it('shows the failed swap reason and current version on relaunch', async () => {
+    const { setupAutoUpdater } = await loadUpdater();
+    const { Notification } = await import('electron');
+    failedInstall.take.mockResolvedValueOnce('Goose could not copy the new install.');
+
+    setupAutoUpdater();
+
+    await vi.waitFor(() => expect(failedInstall.show).toHaveBeenCalledOnce());
+    expect(Notification).toHaveBeenCalledWith({
+      title: 'Update not installed',
+      body: 'Goose could not copy the new install. Goose is still on version 1.0.0.',
+    });
   });
 });

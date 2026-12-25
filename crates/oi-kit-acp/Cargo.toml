@@ -18,6 +18,7 @@ workspace = true
 agent-client-protocol = { workspace = true, features = ["unstable_end_turn_token_usage"] }
 anyhow.workspace = true
 async-stream.workspace = true
+async-trait.workspace = true
 chrono = { workspace = true, features = ["now"] }
 futures.workspace = true
 oi-kit-agent = { version = "0.1.0-alpha.17", path = "../oi-kit-agent", default-features = false }
@@ -30,9 +31,13 @@ tokio-util = { workspace = true, features = ["compat"] }
 tracing.workspace = true
 uuid.workspace = true
 
-# Cargo skips this target without the feature: `cargo test -p oi-kit-acp --features test-support`.
+# Cargo skips these targets without the feature: `cargo test -p oi-kit-acp --features test-support`.
 [[test]]
 name = "agent"
+required-features = ["test-support"]
+
+[[test]]
+name = "turn"
 required-features = ["test-support"]
 
 [target."cfg(windows)".dependencies]
