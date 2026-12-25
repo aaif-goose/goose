@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, type RenderOptions, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ParameterInputModal from '../ParameterInputModal';
@@ -43,6 +43,13 @@ describe('ParameterInputModal', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // jsdom has no layout, so say which element is on top: here a part of the form.
+    document.elementFromPoint = () => screen.queryByText('Recipe Parameters');
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   describe('Rendering', () => {
@@ -663,6 +670,62 @@ describe('ParameterInputModal', () => {
       renderWithIntl(<ParameterInputModal {...defaultProps} parameters={parameters} />);
 
       expect(screen.getByLabelText(new RegExp(`^${focused.description}`))).toHaveFocus();
+    });
+
+    // The positions of the field and of the layers above it are those in a window of 940x800.
+    const renderBelow = (layer: { left: number; top: number; right: number; bottom: number }) => {
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
+        new window.DOMRect(247, 344, 446, 50)
+      );
+      document.elementFromPoint = (x, y) =>
+        x >= layer.left && x < layer.right && y >= layer.top && y < layer.bottom
+          ? screen.getByLabelText('Other layer')
+          : screen.getByText('Recipe Parameters');
+      renderWithIntl(
+        <>
+          <input autoFocus aria-label="Other layer" />
+          <ParameterInputModal {...singleFieldProps} />
+        </>
+      );
+    };
+
+    it.each([
+      { name: 'the recipe editor', layer: { left: 0, top: 0, right: 940, bottom: 800 } },
+      { name: 'an enlarged app', layer: { left: 12, top: 44, right: 928, bottom: 788 } },
+      {
+        name: 'an app over the start of the field',
+        layer: { left: 140, top: 360, right: 540, bottom: 660 },
+      },
+    ])('leaves the focus to $name', async ({ layer }) => {
+      const user = userEvent.setup();
+      renderBelow(layer);
+
+      await user.keyboard('hi{Enter}');
+
+      expect(screen.getByLabelText('Other layer')).toHaveValue('hi');
+      expect(defaultProps.onSubmit).not.toHaveBeenCalled();
+    });
+
+    it('focuses the first field if an app lies only over the end of it', () => {
+      renderBelow({ left: 428, top: 360, right: 828, bottom: 660 });
+
+      expect(screen.getByLabelText(/test parameter 1/i)).toHaveFocus();
+    });
+
+    it('focuses the first field if it is below the visible part of the form', () => {
+      let top = 900;
+      Element.prototype.scrollIntoView = () => {
+        top = 344;
+      };
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
+        () => new window.DOMRect(247, top, 446, 50)
+      );
+      document.elementFromPoint = (_x, y) =>
+        y < 800 ? screen.getByText('Recipe Parameters') : null;
+
+      renderWithIntl(<ParameterInputModal {...defaultProps} parameters={[fileParam, textParam]} />);
+
+      expect(screen.getByLabelText(/test parameter 1/i)).toHaveFocus();
     });
 
     it('ignores an Enter that has been held down since before the form opened', async () => {

@@ -98,6 +98,7 @@ const ParameterInputModal: React.FC<ParameterInputModalProps> = ({
     useState<Record<string, string>>(createParameterValueMap);
   const [showCancelOptions, setShowCancelOptions] = useState(false);
   const [valuesInitialized, setValuesInitialized] = useState(false);
+  const modalRef = useRef<HTMLDivElement>(null);
   const firstFieldRef = useRef<HTMLDivElement>(null);
   const formTouchedRef = useRef(false);
   const firstParam = parameters.find((param) => param.input_type !== 'file') ?? parameters[0];
@@ -138,7 +139,19 @@ const ParameterInputModal: React.FC<ParameterInputModalProps> = ({
     const control = firstFieldRef.current?.querySelector<HTMLInputElement | HTMLSelectElement>(
       'input, select'
     );
-    control?.focus();
+    if (!control) {
+      return;
+    }
+
+    // The recipe editor or a Picture-in-Picture app can cover the start of the field, where the
+    // typed text appears. Then leave the focus where it is.
+    control.scrollIntoView({ block: 'nearest' });
+    const { left, top, height } = control.getBoundingClientRect();
+    if (!modalRef.current?.contains(document.elementFromPoint(left + 16, top + height / 2))) {
+      return;
+    }
+
+    control.focus();
     if (control instanceof HTMLInputElement) {
       control.select();
     }
@@ -216,7 +229,10 @@ const ParameterInputModal: React.FC<ParameterInputModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 backdrop-blur-sm z-50 flex justify-center items-center animate-[fadein_200ms_ease-in]">
+    <div
+      ref={modalRef}
+      className="fixed inset-0 backdrop-blur-sm z-50 flex justify-center items-center animate-[fadein_200ms_ease-in]"
+    >
       {showCancelOptions ? (
         <div className="bg-background-primary border border-border-primary rounded-xl p-8 shadow-2xl w-full max-w-md">
           <h2 className="text-xl font-bold text-text-primary mb-4">
