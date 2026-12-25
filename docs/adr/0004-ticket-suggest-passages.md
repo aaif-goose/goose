@@ -42,7 +42,7 @@ These are not the judgments of an attorney. The run was a full agent run. The ap
 5. **The list says that AI can miss a passage.**
 6. **AI is off until the person turns it on,** for this matter, on this computer and for this AI service. New claims can be secret, and so can an application before its publication. In a shared folder, the yes of one person does not count for another.
 7. **Only two texts go out:** the application as filed, without claims from after the filing, and the amended claims with their added texts. No file name, no matter name, no other file.
-8. **The question has no tools.** Text in a document cannot make the AI open or change something. The answer shows as plain text.
+8. **The question has no tools.** Text in a document cannot make the AI open or change something. The answer shows as plain text. An AI service that runs its own agent, such as Claude Code or Codex, has its own tools, so PatBeam refuses it before anything goes out.
 9. **A suggestion belongs to one version.** After a change of the claims, a row with other words has no suggestion. After a change of the application, all suggestions go.
 
 ## Work: four pull requests
@@ -50,7 +50,7 @@ These are not the judgments of an attorney. The run was a full agent run. The ap
 1. **Rules** — `packages/patbeam-craft/src/basis/suggest.ts`. Pure functions: make the question, read the answer, check each quote, drop what fails. A choice can hold more than one passage: an optional field `more` in the choice file. An older PatBeam then still reads the first passage.
 2. **The call** — one new app method in `crates/goose`: a single question to the AI service that the person already uses, with no tools and no chat. `complete_one_shot` exists, but it turns thinking off, so the method needs its own setting. List it in `PATBEAM.md`.
 3. **Measure** — a script runs the five cases through this call and writes a sheet for the attorney. **Stop here if the result is clearly worse than the test.**
-4. **Screen** — the question before the first use, the button, the options, the notes and the choice of several passages, in `ui/desktop/src/workbench/basis/`. The suggestions stay in `.patbeam/basis/suggestions/`, so nobody pays twice.
+4. **Screen** — the question before the first use, the button, the options, the notes and the choice of several passages, in `ui/desktop/src/workbench/basis/`. With an AI service that runs its own agent, the button shows which kind of service to connect. The suggestions stay in `.patbeam/basis/suggestions/`, so nobody pays twice.
 
 Requests 1 to 3 do not depend on the attorney's answers. Request 4 does.
 
