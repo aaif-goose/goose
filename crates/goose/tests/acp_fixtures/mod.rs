@@ -213,11 +213,29 @@ fn write_global_test_config(config_path: &Path, openai_base_url: &str) {
     fs::write(&global_config_path, serde_yaml::to_string(&config).unwrap()).unwrap();
 }
 
+type ExchangeQueue = Arc<Mutex<VecDeque<(String, &'static str)>>>;
+type RequestBodies = Arc<Mutex<Vec<serde_json::Value>>>;
+
+pub struct RequestObserver {
+    bodies: RequestBodies,
+    queue: ExchangeQueue,
+}
+
+impl RequestObserver {
+    pub fn take_requests(&self) -> Vec<serde_json::Value> {
+        std::mem::take(&mut *self.bodies.lock().unwrap())
+    }
+
+    pub fn remaining(&self) -> usize {
+        self.queue.lock().unwrap().len()
+    }
+}
+
 pub struct OpenAiFixture {
     _server: MockServer,
     base_url: String,
     exchanges: Vec<(String, &'static str)>,
-    queue: Arc<Mutex<VecDeque<(String, &'static str)>>>,
+    queue: ExchangeQueue,
 }
 
 impl OpenAiFixture {
@@ -234,6 +252,34 @@ impl OpenAiFixture {
         exchanges: Vec<(String, &'static str)>,
         expected_session_id: Arc<dyn ExpectedSessionId>,
         delay: Duration,
+    ) -> Self {
+        Self::start(exchanges, expected_session_id, delay, None).await
+    }
+
+    pub async fn observed(
+        exchanges: Vec<(String, &'static str)>,
+        expected_session_id: Arc<dyn ExpectedSessionId>,
+    ) -> (Self, RequestObserver) {
+        let bodies = RequestBodies::default();
+        let fixture = Self::start(
+            exchanges,
+            expected_session_id,
+            Duration::ZERO,
+            Some(bodies.clone()),
+        )
+        .await;
+        let observer = RequestObserver {
+            bodies,
+            queue: fixture.queue.clone(),
+        };
+        (fixture, observer)
+    }
+
+    async fn start(
+        exchanges: Vec<(String, &'static str)>,
+        expected_session_id: Arc<dyn ExpectedSessionId>,
+        delay: Duration,
+        bodies: Option<RequestBodies>,
     ) -> Self {
         let mock_server = MockServer::start().await;
         let queue = Arc::new(Mutex::new(VecDeque::from(exchanges.clone())));
@@ -255,6 +301,14 @@ impl OpenAiFixture {
                 let queue = queue.clone();
                 let expected_session_id = expected_session_id.clone();
                 move |req: &wiremock::Request| {
+                    if let Some(bodies) = &bodies {
+                        let Ok(json) = req.body_json() else {
+                            return ResponseTemplate::new(417).set_body_json(
+                                serde_json::json!({"error": {"message": "Invalid JSON request"}}),
+                            );
+                        };
+                        bodies.lock().unwrap().push(json);
+                    }
                     let body = std::str::from_utf8(&req.body).unwrap_or("");
 
                     // Validate session ID header
