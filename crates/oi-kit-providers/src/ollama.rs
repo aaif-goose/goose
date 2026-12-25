@@ -305,12 +305,31 @@ pub async fn fetch_ollama_model_names(
         .request("api/tags")
         .response_get()
         .await
-        .map_err(|e| ProviderError::RequestFailed(format!("Failed to fetch models: {}", e)))?;
+        .map_err(|error| {
+            // Getting the credentials can fail before any request, as not configured or rejected.
+            match error
+                .chain()
+                .find_map(|cause| cause.downcast_ref::<ProviderError>())
+            {
+                Some(provider_error) => provider_error.clone(),
+                None => ProviderError::RequestFailed(format!("Failed to fetch models: {error}")),
+            }
+        })?;
 
     if response.status() == StatusCode::NOT_FOUND {
         return Err(ProviderError::EndpointNotFound(
             "Ollama models endpoint not found".to_string(),
         ));
+    }
+
+    if matches!(
+        response.status(),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+    ) {
+        return Err(ProviderError::Authentication(format!(
+            "Failed to fetch models: HTTP {}",
+            response.status()
+        )));
     }
 
     if !response.status().is_success() {
@@ -513,6 +532,13 @@ impl Provider for OllamaProvider {
         .transient_only()
     }
 
+    async fn refresh_credentials(&self) -> Result<(), ProviderError> {
+        self.api_client
+            .refresh_credentials()
+            .await
+            .map_err(|error| ProviderError::Authentication(error.to_string()))
+    }
+
     async fn stream(
         &self,
         model_config: &ModelConfig,
@@ -705,6 +731,7 @@ mod tests {
             base_path: None,
             env_vars: None,
             auth: None,
+            oauth: None,
             dynamic_models,
             skip_canonical_filtering: false,
             model_doc_link: None,
@@ -787,6 +814,25 @@ mod tests {
             provider.fetch_supported_models().await,
             Err(ProviderError::EndpointNotFound(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn fetch_supported_models_reports_a_rejected_token_as_authentication() {
+        for status in [401, 403] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/api/tags"))
+                .respond_with(ResponseTemplate::new(status))
+                .mount(&server)
+                .await;
+
+            let models = provider_for(&server).fetch_supported_models().await;
+
+            assert!(
+                matches!(models, Err(ProviderError::Authentication(_))),
+                "{status}: {models:?}"
+            );
+        }
     }
 
     #[test]

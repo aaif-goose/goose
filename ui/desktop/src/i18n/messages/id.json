@@ -719,6 +719,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Penyedia ini memerlukan kunci API"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "Masuk"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "Login OAuth gagal: {error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "Jendela browser akan terbuka agar Anda dapat menyelesaikan proses masuk."
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "Sedang masuk..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "Gagal menyimpan penyedia. Harap periksa konfigurasi Anda dan coba lagi."
   },

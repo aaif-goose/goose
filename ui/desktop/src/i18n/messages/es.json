@@ -719,6 +719,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Este proveedor requiere una API key"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "Iniciar sesión"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "Falló el inicio de sesión con OAuth: {error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "Se abrirá una ventana del navegador para que completes el inicio de sesión."
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "Iniciando sesión..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "No se pudo guardar el proveedor. Revisa tu configuración e inténtalo de nuevo."
   },

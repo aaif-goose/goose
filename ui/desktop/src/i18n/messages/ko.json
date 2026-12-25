@@ -719,6 +719,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "이 제공업체에는 API 키가 필요합니다"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "로그인"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "OAuth 로그인 실패: {error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "로그인을 완료할 수 있는 브라우저 창이 열립니다."
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "로그인 중..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "제공업체를 저장하지 못했습니다. 설정을 확인하고 다시 시도하세요."
   },

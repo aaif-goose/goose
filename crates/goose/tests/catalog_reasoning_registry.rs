@@ -61,6 +61,7 @@ async fn catalog_reasoning_keeps_openai_request_shape_for_renamed_provider() {
             toolshim: false,
             preserves_thinking: None,
             auth: None,
+            oauth: None,
         })
         .unwrap();
         refresh_custom_providers().await.unwrap();

@@ -1,6 +1,7 @@
 use super::api_client::TlsConfig;
 use super::base::{ConfigKey, ModelInfo, Provider, ProviderDef, ProviderMetadata, ProviderType};
 use super::inventory::{InventoryIdentityInput, InventoryRegistration, InventoryResolvers};
+use super::oauth::OidcSignIn;
 use crate::acp::AgentConfig;
 use crate::config::{DeclarativeProviderConfig, ExtensionConfig};
 use anyhow::{bail, Result};
@@ -23,6 +24,8 @@ pub type ProviderConstructor = Arc<
 
 pub type ProviderCleanup = Arc<dyn Fn() -> BoxFuture<'static, Result<()>> + Send + Sync>;
 
+pub type ProviderSignIn = Arc<dyn Fn() -> BoxFuture<'static, Result<()>> + Send + Sync>;
+
 /// Extensions, working directory, and whether to leave the agent on its own default model.
 pub type AgentConfigBuilder = fn(&[ExtensionConfig], PathBuf, bool) -> Result<AgentConfig>;
 
@@ -41,6 +44,7 @@ pub struct ProviderEntry {
     pub(crate) inventory_identity: super::inventory::InventoryIdentityResolver,
     pub(crate) inventory_configured: super::inventory::InventoryConfiguredResolver,
     pub(crate) cleanup: Option<ProviderCleanup>,
+    sign_in: Option<ProviderSignIn>,
     provider_type: ProviderType,
     catalog_provider_id: String,
     supports_inventory_refresh: bool,
@@ -86,6 +90,12 @@ impl ProviderEntry {
 
     pub fn inventory_configured(&self) -> bool {
         (self.inventory_configured)()
+    }
+
+    /// Sign-in that goose runs itself instead of the provider's `configure_oauth`,
+    /// for declarative providers with `oauth`, whose engines don't sign in.
+    pub fn sign_in(&self) -> Option<BoxFuture<'static, Result<()>>> {
+        self.sign_in.as_ref().map(|sign_in| sign_in())
     }
 
     pub(crate) fn is_configured(&self, available: bool) -> bool {
@@ -250,6 +260,7 @@ impl ProviderRegistry {
                 has_custom_config_check,
                 inventory_configured: inventory.configured,
                 cleanup: None,
+                sign_in: None,
                 provider_type: ProviderType::Builtin,
                 catalog_provider_id,
                 supports_inventory_refresh: inventory.supports_refresh,
@@ -286,6 +297,7 @@ impl ProviderRegistry {
                 has_custom_config_check,
                 inventory_configured: inventory.configured,
                 cleanup: None,
+                sign_in: None,
                 provider_type: ProviderType::Builtin,
                 catalog_provider_id,
                 supports_inventory_refresh: inventory.supports_refresh,
@@ -381,7 +393,7 @@ impl ProviderRegistry {
             let mut config_keys = base_metadata.config_keys.clone();
 
             if let Some(api_key_index) = config_keys.iter().position(|key| key.secret) {
-                if !config.requires_auth || config.auth.is_some() {
+                if !config.requires_auth || config.auth.is_some() || config.oauth.is_some() {
                     config_keys.remove(api_key_index);
                 } else if !config.api_key_env.is_empty() {
                     config_keys[api_key_index] =
@@ -391,6 +403,23 @@ impl ProviderRegistry {
 
             config_keys
         };
+
+        let oidc_sign_in = config
+            .oauth
+            .as_ref()
+            .map(|oauth| OidcSignIn::new(&config.name, oauth));
+        if oidc_sign_in.is_some() {
+            config_keys.insert(
+                0,
+                ConfigKey::new_oauth(
+                    &format!("{}_OAUTH_TOKEN", config.name.to_uppercase()),
+                    true,
+                    true,
+                    None,
+                    false,
+                ),
+            );
+        }
 
         if let Some(ref env_vars) = config.env_vars {
             for ev in env_vars {
@@ -428,6 +457,39 @@ impl ProviderRegistry {
                 crate::config::Config::global(),
             )
         });
+        let inventory_configured = match oidc_sign_in.clone() {
+            Some(oidc) => {
+                // The tokens are kept in their own files, not in the config.
+                let other_keys: Vec<ConfigKey> = custom_metadata
+                    .config_keys
+                    .iter()
+                    .filter(|key| !key.oauth_flow)
+                    .cloned()
+                    .collect();
+                let signed_in_and_set_up: super::inventory::InventoryConfiguredResolver =
+                    Arc::new(move || {
+                        oidc.is_signed_in()
+                            && super::inventory::default_inventory_configured(
+                                &other_keys,
+                                crate::config::Config::global(),
+                            )
+                    });
+                Some(signed_in_and_set_up)
+            }
+            None => inventory_configured,
+        };
+        let cleanup = oidc_sign_in.clone().map(|oidc| {
+            Arc::new(move || {
+                let result = oidc.sign_out();
+                Box::pin(async move { result }) as BoxFuture<'static, Result<()>>
+            }) as ProviderCleanup
+        });
+        let sign_in = oidc_sign_in.map(|oidc| {
+            Arc::new(move || {
+                let oidc = oidc.clone();
+                Box::pin(async move { oidc.sign_in().await }) as BoxFuture<'static, Result<()>>
+            }) as ProviderSignIn
+        });
 
         self.entries.insert(
             config.name.clone(),
@@ -447,7 +509,8 @@ impl ProviderRegistry {
                 inventory_identity: Arc::new(inventory_identity),
                 has_custom_config_check: inventory_configured.is_some(),
                 inventory_configured: inventory_configured.unwrap_or(default_inventory_configured),
-                cleanup: None,
+                cleanup,
+                sign_in,
                 provider_type,
                 catalog_provider_id: config.catalog_id().to_string(),
                 supports_inventory_refresh,
@@ -530,6 +593,7 @@ mod tests {
             base_path: None,
             env_vars: None,
             auth: None,
+            oauth: None,
             dynamic_models: None,
             skip_canonical_filtering: false,
             model_doc_link: None,

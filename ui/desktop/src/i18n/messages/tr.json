@@ -719,6 +719,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Bu sağlayıcı bir API anahtarı gerektiriyor"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "Oturum aç"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "OAuth oturum açma işlemi başarısız oldu: {error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "Oturum açma işlemini tamamlamanız için bir tarayıcı penceresi açılacaktır."
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "Oturum açılıyor..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "Sağlayıcı kaydedilemedi. Lütfen yapılandırmanızı kontrol edip tekrar deneyin."
   },

@@ -719,6 +719,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "此供應商需要 API 金鑰"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "登入"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "OAuth 登入失敗：{error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "將開啟瀏覽器視窗供您完成登入。"
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "正在登入..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "無法儲存供應商。請檢查您的設定後再試一次。"
   },

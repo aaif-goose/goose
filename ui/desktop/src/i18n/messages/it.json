@@ -719,6 +719,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Questo provider richiede una chiave API"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "Accedi"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "Accesso OAuth non riuscito: {error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "Si aprirà una finestra del browser per completare l'accesso."
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "Accesso in corso..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "Impossibile salvare il provider. Controlla la configurazione e riprova."
   },

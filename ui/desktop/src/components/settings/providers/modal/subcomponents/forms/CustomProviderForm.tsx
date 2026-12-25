@@ -4,8 +4,9 @@ import { Select } from '../../../../../ui/Select';
 import { Button } from '../../../../../ui/button';
 import { SecureStorageNotice } from '../SecureStorageNotice';
 import type { UpdateCustomProviderRequest } from '../../../../../../types/providers';
-import { Plus, X, Trash2, AlertTriangle } from 'lucide-react';
+import { Plus, X, Trash2, AlertTriangle, LogIn } from 'lucide-react';
 import { cn } from '../../../../../../utils';
+import { errorMessage } from '../../../../../../utils/conversionUtils';
 import { defineMessages, useIntl } from '../../../../../../i18n';
 
 const i18n = defineMessages({
@@ -69,6 +70,22 @@ const i18n = defineMessages({
   requiresApiKey: {
     id: 'customProviderForm.requiresApiKey',
     defaultMessage: 'This provider requires an API key',
+  },
+  signIn: {
+    id: 'customProviderForm.signIn',
+    defaultMessage: 'Sign in',
+  },
+  signingIn: {
+    id: 'customProviderForm.signingIn',
+    defaultMessage: 'Signing in...',
+  },
+  signInHint: {
+    id: 'customProviderForm.signInHint',
+    defaultMessage: 'A browser window will open for you to complete the login.',
+  },
+  signInFailed: {
+    id: 'customProviderForm.signInFailed',
+    defaultMessage: 'OAuth login failed: {error}',
   },
   apiKey: {
     id: 'customProviderForm.apiKey',
@@ -200,6 +217,9 @@ interface CustomProviderFormProps {
   isActiveProvider?: boolean;
   initialData: UpdateCustomProviderRequest | null;
   isEditable: boolean;
+  /** Set for a provider that signs in with an OpenID Connect issuer instead of an API key. */
+  /** Gets the form values when they were edited, so that the edits are saved before signing in. */
+  onSignIn?: (edits?: UpdateCustomProviderRequest) => Promise<void>;
 }
 
 export default function CustomProviderForm({
@@ -209,6 +229,7 @@ export default function CustomProviderForm({
   isActiveProvider = false,
   initialData,
   isEditable,
+  onSignIn,
 }: CustomProviderFormProps) {
   const intl = useIntl();
   const engineOptions: { value: ProviderEngine; label: string }[] = [
@@ -236,6 +257,8 @@ export default function CustomProviderForm({
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [signInError, setSignInError] = useState<string | null>(null);
   const contextVersionRef = useRef(0);
 
   const clearSensitiveState = () => {
@@ -274,6 +297,102 @@ export default function CustomProviderForm({
   const handleCancel = () => {
     clearSensitiveState();
     onCancel();
+  };
+
+  const buildRequest = (): UpdateCustomProviderRequest | null => {
+    setValidationErrors({});
+
+    const errors: Record<string, string> = {};
+    if (!displayName) errors.displayName = intl.formatMessage(i18n.displayNameRequired);
+    if (!apiUrl) errors.apiUrl = intl.formatMessage(i18n.apiUrlRequired);
+    const existingHadAuth = initialData && initialData.requires_auth;
+    if (requiresAuth && !apiKey && !existingHadAuth)
+      errors.apiKey = intl.formatMessage(i18n.apiKeyRequired);
+    if (!models) errors.models = intl.formatMessage(i18n.modelsRequired);
+
+    if (Object.keys(errors).length > 0) {
+      setValidationErrors(errors);
+      return null;
+    }
+
+    const modelList = models
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean);
+
+    let allHeaders = [...headers];
+
+    if (newHeaderKey.trim() && newHeaderValue.trim()) {
+      const keyHasSpaces = newHeaderKey.includes(' ');
+      const normalizedPendingKey = newHeaderKey.trim().toLowerCase();
+      const isDuplicate = headers.some((h) => h.key.trim().toLowerCase() === normalizedPendingKey);
+
+      if (!keyHasSpaces && !isDuplicate) {
+        allHeaders.push({ key: newHeaderKey, value: newHeaderValue });
+      }
+    }
+
+    const headersObject = allHeaders.reduce(
+      (acc, header) => {
+        if (header.key.trim() && header.value.trim()) {
+          acc[header.key.trim()] = header.value.trim();
+        }
+        return acc;
+      },
+      {} as Record<string, string>
+    );
+
+    return {
+      engine,
+      display_name: displayName,
+      api_url: apiUrl,
+      api_key: apiKey,
+      models: modelList,
+      supports_streaming: supportsStreaming,
+      toolshim,
+      requires_auth: requiresAuth,
+      headers: headersObject,
+      catalog_provider_id: initialData?.catalog_provider_id ?? undefined,
+      base_path: basePath || undefined,
+    };
+  };
+
+  // Compared the way the form was filled from `initialData`. A definition the form can't save as
+  // is, such as one with a templated URL or without models, can still sign in unchanged.
+  const hasEdits = () => {
+    if (!initialData) return true;
+    const initialHeaders = Object.entries(initialData.headers ?? {}).map(([key, value]) => ({
+      key,
+      value,
+    }));
+    return (
+      engine !== normalizeEngine(initialData.engine) ||
+      displayName !== initialData.display_name ||
+      apiUrl !== initialData.api_url ||
+      basePath !== (initialData.base_path ?? '') ||
+      models !== initialData.models.join(', ') ||
+      supportsStreaming !== (initialData.supports_streaming ?? true) ||
+      toolshim !== initialData.toolshim ||
+      requiresAuth !== initialData.requires_auth ||
+      JSON.stringify(headers) !== JSON.stringify(initialHeaders) ||
+      newHeaderKey.trim() !== '' ||
+      newHeaderValue.trim() !== ''
+    );
+  };
+
+  const handleSignIn = async () => {
+    if (!onSignIn) return;
+    const edits = hasEdits() ? buildRequest() : undefined;
+    if (edits === null) return;
+    setIsSigningIn(true);
+    setSignInError(null);
+    try {
+      await onSignIn(edits);
+    } catch (error) {
+      setSignInError(intl.formatMessage(i18n.signInFailed, { error: errorMessage(error) }));
+    } finally {
+      setIsSigningIn(false);
+    }
   };
 
   const handleRequiresAuthChange = (checked: boolean) => {
@@ -353,62 +472,11 @@ export default function CustomProviderForm({
     e.preventDefault();
     const contextVersion = contextVersionRef.current;
     setSubmitError(null);
-    setValidationErrors({});
-
-    const errors: Record<string, string> = {};
-    if (!displayName) errors.displayName = intl.formatMessage(i18n.displayNameRequired);
-    if (!apiUrl) errors.apiUrl = intl.formatMessage(i18n.apiUrlRequired);
-    const existingHadAuth = initialData && initialData.requires_auth;
-    if (requiresAuth && !apiKey && !existingHadAuth)
-      errors.apiKey = intl.formatMessage(i18n.apiKeyRequired);
-    if (!models) errors.models = intl.formatMessage(i18n.modelsRequired);
-
-    if (Object.keys(errors).length > 0) {
-      setValidationErrors(errors);
-      return;
-    }
-
-    const modelList = models
-      .split(',')
-      .map((name) => name.trim())
-      .filter(Boolean);
-
-    let allHeaders = [...headers];
-
-    if (newHeaderKey.trim() && newHeaderValue.trim()) {
-      const keyHasSpaces = newHeaderKey.includes(' ');
-      const normalizedPendingKey = newHeaderKey.trim().toLowerCase();
-      const isDuplicate = headers.some((h) => h.key.trim().toLowerCase() === normalizedPendingKey);
-
-      if (!keyHasSpaces && !isDuplicate) {
-        allHeaders.push({ key: newHeaderKey, value: newHeaderValue });
-      }
-    }
-
-    const headersObject = allHeaders.reduce(
-      (acc, header) => {
-        if (header.key.trim() && header.value.trim()) {
-          acc[header.key.trim()] = header.value.trim();
-        }
-        return acc;
-      },
-      {} as Record<string, string>
-    );
+    const request = buildRequest();
+    if (!request) return;
 
     try {
-      await onSubmit({
-        engine,
-        display_name: displayName,
-        api_url: apiUrl,
-        api_key: apiKey,
-        models: modelList,
-        supports_streaming: supportsStreaming,
-        toolshim,
-        requires_auth: requiresAuth,
-        headers: headersObject,
-        catalog_provider_id: initialData?.catalog_provider_id ?? undefined,
-        base_path: basePath || undefined,
-      });
+      await onSubmit(request);
     } catch (error) {
       if (contextVersionRef.current !== contextVersion) return;
       console.error('Failed to save custom provider:', error);
@@ -540,7 +608,23 @@ export default function CustomProviderForm({
           </label>
         </div>
 
-        {requiresAuth && (
+        {requiresAuth && onSignIn && (
+          <div className="mt-3 flex flex-col items-start gap-2">
+            <Button
+              type="button"
+              onClick={handleSignIn}
+              disabled={isSigningIn}
+              className="flex items-center gap-2"
+            >
+              <LogIn size={16} />
+              {isSigningIn ? intl.formatMessage(i18n.signingIn) : intl.formatMessage(i18n.signIn)}
+            </Button>
+            <p className="text-xs text-text-secondary">{intl.formatMessage(i18n.signInHint)}</p>
+            {signInError && <p className="text-red-500 text-sm">{signInError}</p>}
+          </div>
+        )}
+
+        {requiresAuth && !onSignIn && (
           <div className="mt-3">
             <label
               htmlFor="api-key"

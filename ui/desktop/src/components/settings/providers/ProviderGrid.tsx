@@ -1,10 +1,11 @@
-import React, { memo, useEffect, useMemo, useCallback, useState } from 'react';
+import React, { memo, useEffect, useMemo, useCallback, useRef, useState } from 'react';
 import { ProviderCard } from './subcomponents/ProviderCard';
 import CardContainer from './subcomponents/CardContainer';
 import ProviderConfigurationModal from './modal/ProviderConfigurationModal';
 import type { CustomProviderConfigDto } from '@aaif/goose-acp-client';
 import type { ProviderDetails, UpdateCustomProviderRequest } from '../../../types/providers';
 import {
+  acpAuthenticateProvider,
   acpCreateCustomProviderFromRequest,
   acpGetCustomProvider,
   acpGetProviderDetails,
@@ -103,6 +104,8 @@ function ProviderCards({
   const [catalogProviders, setCatalogProviders] = useState<ProviderDetails[]>([]);
   const [configuringProvider, setConfiguringProvider] = useState<ProviderDetails | null>(null);
   const [showCustomProviderModal, setShowCustomProviderModal] = useState(false);
+  // The browser sign-in can outlast the form it started from, which the user may close.
+  const customProviderFormCloses = useRef(0);
   const [showSwitchModelModal, setShowSwitchModelModal] = useState(false);
   const [switchModelProvider, setSwitchModelProvider] = useState<string | null>(null);
   const [isActiveProvider, setIsActiveProvider] = useState(false);
@@ -112,6 +115,7 @@ function ProviderCards({
     config: CustomProviderConfigDto;
     isEditable: boolean;
     providerType: string;
+    signsIn: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -139,6 +143,7 @@ function ProviderCards({
             config: result.provider,
             isEditable: result.editable,
             providerType: provider.provider_type,
+            signsIn: provider.metadata.config_keys.some((key) => key.oauth_flow),
           });
 
           // Check if this is the active provider
@@ -175,6 +180,29 @@ function ProviderCards({
     [editingProvider, refreshProviders]
   );
 
+  const handleSignInCustomProvider = useCallback(
+    async (edits?: UpdateCustomProviderRequest) => {
+      if (!editingProvider) return;
+
+      const providerId = editingProvider.id;
+      const formCloses = customProviderFormCloses.current;
+      if (edits && editingProvider.isEditable) {
+        await acpUpdateCustomProviderFromRequest(providerId, edits);
+      }
+      await acpAuthenticateProvider(providerId);
+      if (formCloses !== customProviderFormCloses.current) {
+        refreshProviders();
+        return;
+      }
+      setShowCustomProviderModal(false);
+      setEditingProvider(null);
+      await refreshProviders();
+      setSwitchModelProvider(providerId);
+      setShowSwitchModelModal(true);
+    },
+    [editingProvider, refreshProviders]
+  );
+
   const handleDeleteCustomProvider = useCallback(async () => {
     if (!editingProvider) return;
 
@@ -186,6 +214,7 @@ function ProviderCards({
   }, [editingProvider, refreshProviders]);
 
   const handleCloseModal = useCallback(() => {
+    customProviderFormCloses.current += 1;
     setShowCustomProviderModal(false);
     setEditingProvider(null);
     setIsActiveProvider(false);
@@ -335,6 +364,7 @@ function ProviderCards({
               editingProvider?.providerType === 'Custom' ? handleDeleteCustomProvider : undefined
             }
             isActiveProvider={isActiveProvider}
+            onSignIn={editingProvider?.signsIn ? handleSignInCustomProvider : undefined}
           />
         </DialogContent>
       </Dialog>
