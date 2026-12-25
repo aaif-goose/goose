@@ -17,6 +17,8 @@ import {
 import {
   FILING_PLANS_TOOL,
   FilingOfferSchema,
+  GRANT_PACKAGES_TOOL,
+  GrantOfferSchema,
   RESPONSE_PACKAGES_TOOL,
   ResponseOfferSchema,
 } from '@patbeam/craft';
@@ -36,7 +38,7 @@ import {
   findPassageInPdf,
   readAnnotationWithContext,
 } from './pdf-passages.js';
-import { offerFilingPlans, offerResponsePackages } from './response-packages.js';
+import { offerPackages } from './response-packages.js';
 
 function textResult(data: unknown, isError = false) {
   return {
@@ -385,6 +387,7 @@ const offerRoot = {
 };
 const offerResponsePackagesInput = ResponseOfferSchema.safeExtend(offerRoot);
 const offerFilingPlansInput = FilingOfferSchema.safeExtend(offerRoot);
+const offerGrantPackagesInput = GrantOfferSchema.safeExtend(offerRoot);
 
 const matterRootInput = z.object({ root: z.string().min(1).optional().catch(undefined) });
 
@@ -779,7 +782,7 @@ export function createCraftMcpTools(env: Env = process.env): McpToolEntry[] {
       async call(args) {
         try {
           const { root } = matterRootInput.parse(args ?? {});
-          return textResult(await offerResponsePackages(resolveMatterRoot(root, env), args ?? {}));
+          return textResult(await offerPackages(resolveMatterRoot(root, env), RESPONSE_PACKAGES_TOOL, args ?? {}));
         } catch (err) {
           return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
         }
@@ -798,7 +801,26 @@ export function createCraftMcpTools(env: Env = process.env): McpToolEntry[] {
       async call(args) {
         try {
           const { root } = matterRootInput.parse(args ?? {});
-          return textResult(await offerFilingPlans(resolveMatterRoot(root, env), args ?? {}));
+          return textResult(await offerPackages(resolveMatterRoot(root, env), FILING_PLANS_TOOL, args ?? {}));
+        } catch (err) {
+          return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
+        }
+      },
+    },
+    {
+      name: GRANT_PACKAGES_TOOL,
+      description:
+        'Show the attorney 2 to 4 packages for a case that the office wants to grant (EPO Rule 71(3), US notice of allowance, DPMA grant) as a chooser: approve, correct, or also file a divisional or continuation. Says whether the office text was compared with the last filed text, how each package deals with every point, the claim of a further application with its basis, the risks and your recommendation. Call it after the comparison and before you draft anything. Refuses a package that leaves a point out, and a linked basis quote that is not word for word in the PDF. Read-only: it approves, pays and files nothing.',
+      inputSchema: toSchema(offerGrantPackagesInput),
+      annotations: {
+        title: 'Offer Grant Packages',
+        readOnlyHint: true,
+        destructiveHint: false,
+      },
+      async call(args) {
+        try {
+          const { root } = matterRootInput.parse(args ?? {});
+          return textResult(await offerPackages(resolveMatterRoot(root, env), GRANT_PACKAGES_TOOL, args ?? {}));
         } catch (err) {
           return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
         }

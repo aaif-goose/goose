@@ -415,6 +415,7 @@ mod tests {
             "claim-chart",
             "claim-drafting",
             "continuation-divisional",
+            "grant-review",
             "prior-art-search",
             "idf-triage",
             "fto-triage",

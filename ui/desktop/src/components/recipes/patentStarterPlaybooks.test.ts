@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { FILING_PLANS_TOOL, RESPONSE_PACKAGES_TOOL } from '@patbeam/craft';
+import { FILING_PLANS_TOOL, GRANT_PACKAGES_TOOL, RESPONSE_PACKAGES_TOOL } from '@patbeam/craft';
 import {
   PATENT_PLAYBOOK_CATEGORIES,
   PATENT_STARTER_PLAYBOOKS,
@@ -51,10 +51,10 @@ function readSkillFrontmatterName(skillFilePath: string): string | null {
 }
 
 describe('PATENT_STARTER_PLAYBOOKS catalog integrity', () => {
-  it('defines 6 frozen starter playbooks with valid categories, unique IDs, and unique titles', () => {
+  it('defines 7 frozen starter playbooks with valid categories, unique IDs, and unique titles', () => {
     expect(Object.isFrozen(PATENT_STARTER_PLAYBOOKS)).toBe(true);
     expect(Object.isFrozen(PATENT_PLAYBOOK_CATEGORIES)).toBe(true);
-    expect(PATENT_STARTER_PLAYBOOKS).toHaveLength(6);
+    expect(PATENT_STARTER_PLAYBOOKS).toHaveLength(7);
 
     const validCategories = new Set<PatentPlaybookCategory>(['prosecution', 'drafting', 'search-risk']);
     const categoryTabIds = PATENT_PLAYBOOK_CATEGORIES.map((tab) => tab.id);
@@ -245,6 +245,11 @@ describe('PATENT_STARTER_PLAYBOOKS catalog integrity', () => {
     const disclosure = byId.get('idf-triage-first-claims')!.recipe;
     expect(disclosure.instructions).toContain(FILING_PLANS_TOOL);
     expect(disclosure.prompt).toContain('Draft nothing before I choose');
+
+    const grant = byId.get('grant-and-divisional')!.recipe;
+    expect(grant.instructions).toContain(GRANT_PACKAGES_TOOL);
+    expect(grant.instructions).toContain('Approve, pay and file nothing');
+    expect(grant.prompt).toContain('Draft nothing before I choose');
 
     // IDF triage playbook must prioritize bar-date / public-disclosure emergency checks.
     const idf = byId.get('idf-triage-first-claims');

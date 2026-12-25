@@ -103,10 +103,12 @@ export interface OfferedPackage {
 
 /** What the chooser shows, whatever tool the agent called. */
 export interface PackageOffer {
-  kind: 'response' | 'filing';
+  kind: 'response' | 'filing' | 'grant';
   subject: string;
   /** The date or the fact that the attorney has to confirm first. */
   dateNote?: string;
+  /** Other facts that the attorney has to know before the choice. */
+  notes?: string[];
   notRead: string[];
   /** The objections or questions that every package has to answer. */
   points: { id: string; title: string; finding: string }[];
@@ -181,6 +183,7 @@ export interface OfferSelection {
 const HEADING: Record<PackageOffer['kind'], string> = {
   response: 'Draft response package',
   filing: 'Prepare filing plan',
+  grant: 'Prepare grant package',
 };
 
 /** The first line of the message, by which the workbench knows a choice that was already sent. */

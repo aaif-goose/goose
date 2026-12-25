@@ -46,7 +46,11 @@ PatBeam says "playbook" where Goose says "recipe". Only the visible words differ
 
 **Office Action Response** offers the attorney 2 to 4 complete response packages before it drafts anything. The agent calls `offer_response_packages` (`packages/patbeam-mcp`), which refuses a package that leaves an objection out and a linked basis quote that is not in the PDF. The Agent panel shows the call as a chooser (`ui/desktop/src/workbench/response/`), and the choice goes back to the agent as a normal chat message. The rules of this offer are in `packages/patbeam-craft/src/response/`.
 
-**Invention Disclosure & Filing Plan** works the same way with `offer_filing_plans`: 2 to 4 filing plans, each with a broad, a middle and a narrow claim 1. The tool refuses a plan that leaves an open question out, and an offer that does not say whether the invention is already public. The rules are in `packages/patbeam-craft/src/disclosure/`. Both tools share the chooser and the common rules in `packages/patbeam-craft/src/offer/`, so a new playbook needs only its own input schema and its own words.
+**Invention Disclosure & Filing Plan** works the same way with `offer_filing_plans`: 2 to 4 filing plans, each with a broad, a middle and a narrow claim 1. The tool refuses a plan that leaves an open question out, and an offer that does not say whether the invention is already public. The rules are in `packages/patbeam-craft/src/disclosure/`.
+
+**Grant & Divisional** uses `offer_grant_packages` for a case that the office wants to grant: approve, correct, or also file a divisional or continuation. The tool refuses an offer that does not say whether the office text was compared with the last filed text, or until when a further application can be filed. The rules are in `packages/patbeam-craft/src/grant/`, the method in the built-in skill `grant-review`.
+
+These tools share the chooser and the common rules in `packages/patbeam-craft/src/offer/`. A new playbook needs only its own input schema, an entry in `offer/tools.ts`, and its own words in the chooser.
 
 ## Staying Cleanly Synced with Upstream Goose
 

@@ -245,3 +245,11 @@ export type { ResponseOffer } from './response/packages.js';
 export { FILING_PLANS_TOOL, FilingOfferSchema, filingPlanOffer } from './disclosure/plans.js';
 
 export type { FilingOffer } from './disclosure/plans.js';
+
+export { GRANT_PACKAGES_TOOL, GrantOfferSchema, grantPackageOffer } from './grant/packages.js';
+
+export type { GrantOffer } from './grant/packages.js';
+
+export { OFFER_READERS } from './offer/tools.js';
+
+export type { OfferReadResult } from './offer/tools.js';
