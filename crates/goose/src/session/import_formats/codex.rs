@@ -141,6 +141,7 @@ pub fn convert(content: &str) -> Result<String> {
                 object: "response".to_string(),
                 created_at: created as f64,
                 status: "completed".to_string(),
+                incomplete_details: None,
                 model: String::new(),
                 output: vec![item],
                 reasoning: None,
