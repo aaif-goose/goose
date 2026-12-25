@@ -335,6 +335,14 @@ impl AcpConnection {
         self.on_refresh_provider_inventory(req).await
     }
 
+    #[custom_method(ProviderQuestionRequest)]
+    async fn dispatch_ask_provider_question(
+        &self,
+        req: ProviderQuestionRequest,
+    ) -> Result<ProviderQuestionResponse, agent_client_protocol::Error> {
+        self.on_ask_provider_question(req).await
+    }
+
     #[custom_method(ProviderReadinessCheckRequest)]
     async fn dispatch_check_provider_readiness(
         &self,

@@ -191,6 +191,11 @@
       "responseType": "RefreshProviderInventoryResponse_unstable"
     },
     {
+      "method": "_goose/unstable/providers/question/ask",
+      "requestType": "ProviderQuestionRequest_unstable",
+      "responseType": "ProviderQuestionResponse_unstable"
+    },
+    {
       "method": "_goose/unstable/providers/readiness/check",
       "requestType": "ProviderReadinessCheckRequest_unstable",
       "responseType": "ProviderReadinessCheckResponse_unstable"

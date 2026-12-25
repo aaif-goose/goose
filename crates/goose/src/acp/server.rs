@@ -122,6 +122,7 @@ mod message_meta;
 mod new_session;
 mod onboarding;
 mod prompts;
+mod provider_question;
 mod providers;
 mod recipe;
 mod resources;

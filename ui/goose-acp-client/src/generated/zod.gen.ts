@@ -968,6 +968,22 @@ export const zRefreshProviderInventoryResponse_unstable = z.object({
 });
 
 /**
+ * Ask a provider one question outside any session. The provider gets only `instructions` and
+ * `text`, and no tools. Providers that run their own agent are refused.
+ */
+export const zProviderQuestionRequest_unstable = z.object({
+    providerId: z.string(),
+    modelId: z.string().nullish(),
+    instructions: z.string(),
+    text: z.string()
+});
+
+export const zProviderQuestionResponse_unstable = z.object({
+    answer: z.string(),
+    modelId: z.string()
+});
+
+/**
  * Check whether an ACP provider can initialize and create a session.
  */
 export const zProviderReadinessCheckRequest_unstable = z.object({
@@ -2424,6 +2440,7 @@ export const zExtRequest = z.object({
             zCustomProviderUpdateRequest_unstable,
             zCustomProviderDeleteRequest_unstable,
             zRefreshProviderInventoryRequest_unstable,
+            zProviderQuestionRequest_unstable,
             zProviderReadinessCheckRequest_unstable,
             zProviderConfigReadRequest_unstable,
             zProviderConfigStatusRequest_unstable,
@@ -2538,6 +2555,7 @@ export const zExtResponse = z.union([
                 zCustomProviderUpdateResponse_unstable,
                 zCustomProviderDeleteResponse_unstable,
                 zRefreshProviderInventoryResponse_unstable,
+                zProviderQuestionResponse_unstable,
                 zProviderReadinessCheckResponse_unstable,
                 zProviderConfigReadResponse_unstable,
                 zProviderConfigStatusResponse_unstable,
