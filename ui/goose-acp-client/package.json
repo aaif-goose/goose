@@ -36,18 +36,18 @@
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.7.5",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
     "@agentclientprotocol/sdk": "^2.6.0"
   },
   "devDependencies": {
-    "@agentclientprotocol/sdk": "2.9.1",
+    "@agentclientprotocol/sdk": "2.16.0",
     "@hey-api/openapi-ts": "^0.99.0",
-    "@types/node": "^26.6.6",
-    "prettier": "^3.10.1",
-    "tsx": "^4.23.15",
+    "@types/node": "^26.6.12",
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.16",
     "typescript": "~6.0.3"
   }
 }
