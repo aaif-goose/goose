@@ -25,7 +25,7 @@ const i18n = defineMessages({
   },
   slashCommandsDescription: {
     id: 'settings.agentLoop.operations.slashCommands.description',
-    defaultMessage: 'Recognizes commands such as /compact, /skills, and recipe shortcuts.',
+    defaultMessage: 'Recognizes commands such as /compact, /skills, and playbook shortcuts.',
   },
   autoEffortTitle: {
     id: 'settings.agentLoop.operations.autoEffort.title',
@@ -34,7 +34,7 @@ const i18n = defineMessages({
   autoEffortDescription: {
     id: 'settings.agentLoop.operations.autoEffort.description',
     defaultMessage:
-      'Uses Jev to choose the thinking effort for each request. Request text is sent to TypeSafe AI; skill and recipe slash commands include their expanded local instructions.',
+      'Uses Jev to choose the thinking effort for each request. Request text is sent to TypeSafe AI; skill and playbook slash commands include their expanded local instructions.',
   },
   typesafeApiKeyLabel: {
     id: 'settings.agentLoop.operations.autoEffort.apiKey.label',
@@ -83,11 +83,11 @@ const i18n = defineMessages({
   },
   recipeRetryTitle: {
     id: 'settings.agentLoop.operations.recipeRetry.title',
-    defaultMessage: 'Recipe retry',
+    defaultMessage: 'Playbook retry',
   },
   recipeRetryDescription: {
     id: 'settings.agentLoop.operations.recipeRetry.description',
-    defaultMessage: 'Runs recipe checks again when a configured success check fails.',
+    defaultMessage: 'Runs playbook checks again when a configured success check fails.',
   },
   stopHooksTitle: {
     id: 'settings.agentLoop.operations.stopHooks.title',

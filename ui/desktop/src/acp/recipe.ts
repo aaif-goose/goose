@@ -44,7 +44,7 @@ export async function encodeRecipe(recipe: RecipeDto): Promise<string> {
     const response = await client.goose.recipesEncode_unstable({ recipe });
     return response.deeplink;
   } catch (error) {
-    throw normalizeAcpError(error, 'Failed to encode recipe');
+    throw normalizeAcpError(error, 'Failed to encode playbook');
   }
 }
 
@@ -54,7 +54,7 @@ export async function decodeRecipe(deeplink: string): Promise<RecipeDto> {
     const response = await client.goose.recipesDecode_unstable({ deeplink });
     return response.recipe;
   } catch (error) {
-    throw normalizeAcpError(error, 'Failed to decode recipe');
+    throw normalizeAcpError(error, 'Failed to decode playbook');
   }
 }
 
@@ -63,7 +63,7 @@ export async function scanRecipe(recipe: RecipeDto): Promise<ScanRecipeResponse_
     const client = await getAcpClient();
     return await client.goose.recipesScan_unstable({ recipe });
   } catch (error) {
-    throw normalizeAcpError(error, 'Failed to scan recipe');
+    throw normalizeAcpError(error, 'Failed to scan playbook');
   }
 }
 
@@ -73,7 +73,7 @@ export async function parseRecipe(content: string): Promise<RecipeDto> {
     const response = await client.goose.recipesParse_unstable({ content });
     return response.recipe;
   } catch (error) {
-    throw normalizeAcpError(error, 'Failed to parse recipe');
+    throw normalizeAcpError(error, 'Failed to parse playbook');
   }
 }
 
@@ -88,7 +88,7 @@ export async function saveRecipe(
       id,
     });
   } catch (error) {
-    throw normalizeAcpError(error, 'Failed to save recipe');
+    throw normalizeAcpError(error, 'Failed to save playbook');
   }
 }
 
@@ -103,7 +103,7 @@ export async function listRecipes(): Promise<RecipeListEntryDto[]> {
     const response = await client.goose.recipesList_unstable({});
     return response.recipes;
   })().catch((error) => {
-    throw normalizeAcpError(error, 'Failed to list recipes');
+    throw normalizeAcpError(error, 'Failed to list playbooks');
   });
 
   inFlightListRecipes = listPromise;
@@ -122,7 +122,7 @@ export async function deleteRecipe(id: string): Promise<void> {
     const client = await getAcpClient();
     await client.goose.recipesDelete_unstable({ id });
   } catch (error) {
-    throw normalizeAcpError(error, 'Failed to delete recipe');
+    throw normalizeAcpError(error, 'Failed to delete playbook');
   }
 }
 
@@ -131,7 +131,7 @@ export async function scheduleRecipe(id: string, cronSchedule: string | null): P
     const client = await getAcpClient();
     await client.goose.recipesSchedule_unstable({ id, cron_schedule: cronSchedule });
   } catch (error) {
-    throw normalizeAcpError(error, 'Failed to schedule recipe');
+    throw normalizeAcpError(error, 'Failed to schedule playbook');
   }
 }
 
@@ -143,7 +143,7 @@ export async function setRecipeSlashCommand(
     const client = await getAcpClient();
     await client.goose.recipesSlashCommand_unstable({ id, slash_command: slashCommand });
   } catch (error) {
-    throw normalizeAcpError(error, 'Failed to set recipe slash command');
+    throw normalizeAcpError(error, 'Failed to set playbook slash command');
   }
 }
 
@@ -153,6 +153,6 @@ export async function recipeToYaml(recipe: RecipeDto): Promise<string> {
     const response = await client.goose.recipesToYaml_unstable({ recipe });
     return response.yaml;
   } catch (error) {
-    throw normalizeAcpError(error, 'Failed to convert recipe to YAML');
+    throw normalizeAcpError(error, 'Failed to convert playbook to YAML');
   }
 }

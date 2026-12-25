@@ -208,8 +208,8 @@ export default function PatentStarterPlaybooksSection({
                     onClick={() => void onSavePlaybook(playbook)}
                     title={
                       isSaved
-                        ? `${playbook.recipe.title} is already in your saved recipes`
-                        : `Save ${playbook.recipe.title} to your recipes`
+                        ? `${playbook.recipe.title} is already in your saved playbooks`
+                        : `Save ${playbook.recipe.title} to your playbooks`
                     }
                     className={cn(
                       'h-8 gap-1.5 px-3 text-xs font-medium',

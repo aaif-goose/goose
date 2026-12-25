@@ -14,6 +14,7 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
+import { RESPONSE_PACKAGES_TOOL, ResponseOfferSchema } from '@patbeam/craft';
 import mammoth from 'mammoth';
 import { PDFParse } from 'pdf-parse';
 import { z } from 'zod';
@@ -30,6 +31,7 @@ import {
   findPassageInPdf,
   readAnnotationWithContext,
 } from './pdf-passages.js';
+import { ResponseOfferError, offerResponsePackages } from './response-packages.js';
 
 function textResult(data: unknown, isError = false) {
   return {
@@ -368,6 +370,16 @@ const checkBasisInput = z.object({
     .optional()
     .describe('Optional matter folder root directory. Defaults to PATBEAM_MATTER_ROOT or current working directory.'),
 });
+
+const offerResponsePackagesInput = ResponseOfferSchema.safeExtend({
+  root: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Optional matter folder root directory. Defaults to PATBEAM_MATTER_ROOT or current working directory.'),
+});
+
+const matterRootInput = z.object({ root: z.string().min(1).optional().catch(undefined) });
 
 function resolveMatterRoot(explicitRoot: string | undefined, env: Env): string {
   const candidate = explicitRoot?.trim() || env.PATBEAM_MATTER_ROOT?.trim() || process.cwd();
@@ -743,6 +755,26 @@ export function createCraftMcpTools(env: Env = process.env): McpToolEntry[] {
           if (err instanceof BasisReadError) {
             return textResult({ error: err.message, code: err.code }, true);
           }
+          return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
+        }
+      },
+    },
+    {
+      name: RESPONSE_PACKAGES_TOOL,
+      description:
+        'Show the attorney 2 to 4 complete response packages for one office action as a chooser: how each package answers every objection, the alternatives inside it (which feature, which wording, which fallback order), the basis, the risks and your recommendation. Call it after you checked the objections and before you draft anything. Refuses a package that leaves an objection out, and a linked basis quote that is not word for word in the PDF. Read-only.',
+      inputSchema: toSchema(offerResponsePackagesInput),
+      annotations: {
+        title: 'Offer Response Packages',
+        readOnlyHint: true,
+        destructiveHint: false,
+      },
+      async call(args) {
+        try {
+          const { root } = matterRootInput.parse(args ?? {});
+          return textResult(await offerResponsePackages(resolveMatterRoot(root, env), args ?? {}));
+        } catch (err) {
+          if (err instanceof ResponseOfferError) return textResult({ error: err.message }, true);
           return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
         }
       },

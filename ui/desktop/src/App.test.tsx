@@ -317,7 +317,7 @@ describe('App Component - Brand New State', () => {
 
     await waitFor(() => {
       expect(mockToastError).toHaveBeenCalledWith(
-        'The connected PatBeam server does not support securely scoped deeplink recipe parameters. Update the server and try again.'
+        'The connected PatBeam server does not support securely scoped deeplink playbook parameters. Update the server and try again.'
       );
     });
     expect(mockNavigate).toHaveBeenCalledWith('/');

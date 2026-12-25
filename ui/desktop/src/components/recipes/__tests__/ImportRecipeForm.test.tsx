@@ -21,7 +21,7 @@ function renderForm() {
 }
 
 function uploadFile(file: File) {
-  fireEvent.change(screen.getByLabelText('Recipe File'), {
+  fireEvent.change(screen.getByLabelText('Playbook File'), {
     target: { files: [file] },
   });
 }

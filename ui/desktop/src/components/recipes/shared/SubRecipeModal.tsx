@@ -10,19 +10,19 @@ import { defineMessages, useIntl } from '../../../i18n';
 const i18n = defineMessages({
   configureTitle: {
     id: 'subRecipeModal.configureTitle',
-    defaultMessage: 'Configure Subrecipe',
+    defaultMessage: 'Configure Sub-playbook',
   },
   addTitle: {
     id: 'subRecipeModal.addTitle',
-    defaultMessage: 'Add Subrecipe',
+    defaultMessage: 'Add Sub-playbook',
   },
   subtitle: {
     id: 'subRecipeModal.subtitle',
-    defaultMessage: 'Configure a subrecipe that can be called as a tool during recipe execution',
+    defaultMessage: 'Configure a sub-playbook that can be called as a tool during playbook execution',
   },
   closeModal: {
     id: 'subRecipeModal.closeModal',
-    defaultMessage: 'Close subrecipe modal',
+    defaultMessage: 'Close sub-playbook modal',
   },
   nameLabel: {
     id: 'subRecipeModal.nameLabel',
@@ -50,7 +50,7 @@ const i18n = defineMessages({
   },
   pathHint: {
     id: 'subRecipeModal.pathHint',
-    defaultMessage: 'Browse for an existing recipe file or enter a path manually',
+    defaultMessage: 'Browse for an existing playbook file or enter a path manually',
   },
   descriptionLabel: {
     id: 'subRecipeModal.descriptionLabel',
@@ -58,7 +58,7 @@ const i18n = defineMessages({
   },
   descriptionPlaceholder: {
     id: 'subRecipeModal.descriptionPlaceholder',
-    defaultMessage: 'Optional description of what this subrecipe does...',
+    defaultMessage: 'Optional description of what this sub-playbook does...',
   },
   sequentialLabel: {
     id: 'subRecipeModal.sequentialLabel',
@@ -66,7 +66,7 @@ const i18n = defineMessages({
   },
   sequentialHint: {
     id: 'subRecipeModal.sequentialHint',
-    defaultMessage: '(Forces sequential execution of multiple subrecipe instances)',
+    defaultMessage: '(Forces sequential execution of multiple sub-playbook instances)',
   },
   preconfiguredValues: {
     id: 'subRecipeModal.preconfiguredValues',
@@ -74,7 +74,7 @@ const i18n = defineMessages({
   },
   preconfiguredValuesHint: {
     id: 'subRecipeModal.preconfiguredValuesHint',
-    defaultMessage: 'Optional parameter values that are always passed to the subrecipe',
+    defaultMessage: 'Optional parameter values that are always passed to the sub-playbook',
   },
   cancel: {
     id: 'subRecipeModal.cancel',

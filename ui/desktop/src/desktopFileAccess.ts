@@ -250,7 +250,7 @@ export class DesktopFileAccess {
 export async function readSelectedRecipe(filePath: string): Promise<FileReadResult> {
   const extension = path.extname(filePath).toLowerCase();
   if (extension !== '.yaml' && extension !== '.yml') {
-    return failedRead(filePath, 'The selected recipe must be a YAML file');
+    return failedRead(filePath, 'The selected playbook must be a YAML file');
   }
 
   try {
@@ -259,7 +259,7 @@ export async function readSelectedRecipe(filePath: string): Promise<FileReadResu
     try {
       const metadata = await handle.stat();
       if (!metadata.isFile()) {
-        return failedRead(filePath, 'The selected recipe is not a regular file');
+        return failedRead(filePath, 'The selected playbook is not a regular file');
       }
       return {
         file: await handle.readFile('utf8'),
@@ -274,6 +274,6 @@ export async function readSelectedRecipe(filePath: string): Promise<FileReadResu
     if (isMissingFile(error)) {
       return missingFile(filePath);
     }
-    return failedRead(filePath, 'Unable to read the selected recipe');
+    return failedRead(filePath, 'Unable to read the selected playbook');
   }
 }

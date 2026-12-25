@@ -231,7 +231,7 @@
     "defaultMessage": "Unknown type"
   },
   "chatInput.viewEditRecipe": {
-    "defaultMessage": "View/Edit Recipe"
+    "defaultMessage": "View/Edit Playbook"
   },
   "chatInput.waitingForCancellation": {
     "defaultMessage": "Waiting for cancellation to finish"
@@ -342,7 +342,7 @@
     "defaultMessage": "You can read, save and edit them without it."
   },
   "connectProviderNotice.recipesTitle": {
-    "defaultMessage": "Playbooks and recipes need an AI provider to run"
+    "defaultMessage": "Playbooks need an AI provider to run"
   },
   "connectProviderNotice.schedulesDescription": {
     "defaultMessage": "You can create and edit them without it, but each run fails until you connect one."
@@ -444,13 +444,13 @@
     "defaultMessage": "Copy this link to share with friends or paste directly in Chrome to open"
   },
   "createEditRecipe.createRecipeTitle": {
-    "defaultMessage": "Create Recipe"
+    "defaultMessage": "Create Playbook"
   },
   "createEditRecipe.createSubtitle": {
-    "defaultMessage": "Create a new recipe to define agent behavior and capabilities for reusable chat sessions."
+    "defaultMessage": "Create a new playbook to define agent behavior and capabilities for reusable chat sessions."
   },
   "createEditRecipe.editSubtitle": {
-    "defaultMessage": "You can edit the recipe below to change the agent's behavior in a new session."
+    "defaultMessage": "You can edit the playbook below to change the agent's behavior in a new session."
   },
   "createEditRecipe.generatingDeeplink": {
     "defaultMessage": "Generating deeplink..."
@@ -459,28 +459,28 @@
     "defaultMessage": "Learn more"
   },
   "createEditRecipe.recipeSavedAndLaunchedMsg": {
-    "defaultMessage": "Recipe saved and launched successfully"
+    "defaultMessage": "Playbook saved and launched successfully"
   },
   "createEditRecipe.recipeSavedMsg": {
-    "defaultMessage": "Recipe saved successfully"
+    "defaultMessage": "Playbook saved successfully"
   },
   "createEditRecipe.saveAndRunFailed": {
     "defaultMessage": "Save and Run Failed"
   },
   "createEditRecipe.saveAndRunFailedMsg": {
-    "defaultMessage": "Failed to save and run recipe: {error}"
+    "defaultMessage": "Failed to save and run playbook: {error}"
   },
   "createEditRecipe.saveAndRunRecipe": {
-    "defaultMessage": "Save & Run Recipe"
+    "defaultMessage": "Save & Run Playbook"
   },
   "createEditRecipe.saveFailed": {
     "defaultMessage": "Save Failed"
   },
   "createEditRecipe.saveFailedMsg": {
-    "defaultMessage": "Failed to save recipe: {error}"
+    "defaultMessage": "Failed to save playbook: {error}"
   },
   "createEditRecipe.saveRecipe": {
-    "defaultMessage": "Save Recipe"
+    "defaultMessage": "Save Playbook"
   },
   "createEditRecipe.saving": {
     "defaultMessage": "Saving..."
@@ -492,19 +492,19 @@
     "defaultMessage": "Please fill in all required fields and ensure JSON schema is valid."
   },
   "createEditRecipe.viewEditRecipeTitle": {
-    "defaultMessage": "View/edit recipe"
+    "defaultMessage": "View/edit playbook"
   },
   "createSubRecipeInline.cancel": {
     "defaultMessage": "Cancel"
   },
   "createSubRecipeInline.closeModal": {
-    "defaultMessage": "Close create subrecipe modal"
+    "defaultMessage": "Close create sub-playbook modal"
   },
   "createSubRecipeInline.createAndAdd": {
-    "defaultMessage": "Create & Add Subrecipe"
+    "defaultMessage": "Create & Add Sub-playbook"
   },
   "createSubRecipeInline.createdSuccess": {
-    "defaultMessage": "Subrecipe created successfully"
+    "defaultMessage": "Sub-playbook created successfully"
   },
   "createSubRecipeInline.creating": {
     "defaultMessage": "Creating..."
@@ -513,13 +513,13 @@
     "defaultMessage": "Duplicate Name"
   },
   "createSubRecipeInline.duplicateNameMsg": {
-    "defaultMessage": "A subrecipe named \"{name}\" already exists. Please use a unique name."
+    "defaultMessage": "A sub-playbook named \"{name}\" already exists. Please use a unique name."
   },
   "createSubRecipeInline.instructionsLabel": {
     "defaultMessage": "Instructions"
   },
   "createSubRecipeInline.instructionsPlaceholder": {
-    "defaultMessage": "Instructions for the AI when this subrecipe is called..."
+    "defaultMessage": "Instructions for the AI when this sub-playbook is called..."
   },
   "createSubRecipeInline.nameHint": {
     "defaultMessage": "Unique identifier used to generate the tool name"
@@ -534,16 +534,16 @@
     "defaultMessage": "Pre-configured Values"
   },
   "createSubRecipeInline.preconfiguredValuesHint": {
-    "defaultMessage": "Optional parameter values that are always passed to the subrecipe"
+    "defaultMessage": "Optional parameter values that are always passed to the sub-playbook"
   },
   "createSubRecipeInline.recipeDescriptionLabel": {
-    "defaultMessage": "Recipe Description"
+    "defaultMessage": "Playbook Description"
   },
   "createSubRecipeInline.recipeDescriptionPlaceholder": {
-    "defaultMessage": "What this recipe does when executed"
+    "defaultMessage": "What this playbook does when executed"
   },
   "createSubRecipeInline.recipeTitleLabel": {
-    "defaultMessage": "Recipe Title"
+    "defaultMessage": "Playbook Title"
   },
   "createSubRecipeInline.recipeTitlePlaceholder": {
     "defaultMessage": "e.g., Security Analysis Tool"
@@ -552,7 +552,7 @@
     "defaultMessage": "Save Failed"
   },
   "createSubRecipeInline.saveFailedMsg": {
-    "defaultMessage": "Failed to save subrecipe: {error}"
+    "defaultMessage": "Failed to save sub-playbook: {error}"
   },
   "createSubRecipeInline.sequentialHint": {
     "defaultMessage": "(Forces sequential execution of multiple instances)"
@@ -561,10 +561,10 @@
     "defaultMessage": "Sequential when repeated"
   },
   "createSubRecipeInline.subtitle": {
-    "defaultMessage": "Create a simple recipe to use as a callable tool in your main recipe"
+    "defaultMessage": "Create a simple playbook to use as a callable tool in your main playbook"
   },
   "createSubRecipeInline.title": {
-    "defaultMessage": "Create New Subrecipe"
+    "defaultMessage": "Create New Sub-playbook"
   },
   "createSubRecipeInline.toolDescriptionLabel": {
     "defaultMessage": "Tool Description"
@@ -576,7 +576,7 @@
     "defaultMessage": "Validation Failed"
   },
   "createSubRecipeInline.validationMsg": {
-    "defaultMessage": "Name, title, recipe description, and instructions are required."
+    "defaultMessage": "Name, title, playbook description, and instructions are required."
   },
   "creditsExhaustedNotification.addCredits": {
     "defaultMessage": "Add credits"
@@ -1554,7 +1554,7 @@
     "defaultMessage": "Cancel"
   },
   "importRecipeForm.deeplinkHint": {
-    "defaultMessage": "Paste a recipe deeplink starting with \"goose://recipe?config=\""
+    "defaultMessage": "Paste a playbook deeplink starting with \"goose://recipe?config=\""
   },
   "importRecipeForm.deeplinkPlaceholder": {
     "defaultMessage": "Paste your goose://recipe?config=... deeplink here"
@@ -1563,13 +1563,13 @@
     "defaultMessage": "example"
   },
   "importRecipeForm.expectedRecipeStructure": {
-    "defaultMessage": "Expected Recipe Structure"
+    "defaultMessage": "Expected Playbook Structure"
   },
   "importRecipeForm.importRecipeButton": {
-    "defaultMessage": "Import Recipe"
+    "defaultMessage": "Import Playbook"
   },
   "importRecipeForm.importRecipeTitle": {
-    "defaultMessage": "Import Recipe"
+    "defaultMessage": "Import Playbook"
   },
   "importRecipeForm.importing": {
     "defaultMessage": "Importing..."
@@ -1578,16 +1578,16 @@
     "defaultMessage": "OR"
   },
   "importRecipeForm.recipeDeeplinkLabel": {
-    "defaultMessage": "Recipe Deeplink"
+    "defaultMessage": "Playbook Deeplink"
   },
   "importRecipeForm.recipeFileHint": {
-    "defaultMessage": "Upload a YAML or JSON file containing the recipe structure"
+    "defaultMessage": "Upload a YAML or JSON file containing the playbook structure"
   },
   "importRecipeForm.recipeFileLabel": {
-    "defaultMessage": "Recipe File"
+    "defaultMessage": "Playbook File"
   },
   "importRecipeForm.reviewWarning": {
-    "defaultMessage": "Ensure you review contents of recipe files before adding them to your PatBeam interface."
+    "defaultMessage": "Ensure you review contents of playbook files before adding them to your PatBeam interface."
   },
   "importRecipeForm.schemaDescription": {
     "defaultMessage": "Your YAML or JSON file should follow this structure. Required fields are: title, description, and either instructions or prompt."
@@ -2640,7 +2640,7 @@
     "defaultMessage": "Cancel"
   },
   "parameterInputModal.cancelRecipeSetup": {
-    "defaultMessage": "Cancel Recipe Setup"
+    "defaultMessage": "Cancel Playbook Setup"
   },
   "parameterInputModal.enterValue": {
     "defaultMessage": "Enter value for {key}..."
@@ -2649,7 +2649,7 @@
     "defaultMessage": "False"
   },
   "parameterInputModal.recipeParameters": {
-    "defaultMessage": "Recipe Parameters"
+    "defaultMessage": "Playbook Parameters"
   },
   "parameterInputModal.select": {
     "defaultMessage": "Select..."
@@ -2658,10 +2658,10 @@
     "defaultMessage": "Select an option..."
   },
   "parameterInputModal.startNewChat": {
-    "defaultMessage": "Start New Chat (No Recipe)"
+    "defaultMessage": "Start New Chat (No Playbook)"
   },
   "parameterInputModal.startRecipe": {
-    "defaultMessage": "Start Recipe"
+    "defaultMessage": "Start Playbook"
   },
   "parameterInputModal.true": {
     "defaultMessage": "True"
@@ -3087,13 +3087,13 @@
     "defaultMessage": "Submit"
   },
   "recipeActivityEditor.activitiesDescription": {
-    "defaultMessage": "The top-line prompts and activity buttons that will display in the recipe chat window."
+    "defaultMessage": "The top-line prompts and activity buttons that will display in the playbook chat window."
   },
   "recipeActivityEditor.activitiesLabel": {
     "defaultMessage": "Activities"
   },
   "recipeActivityEditor.activityButtonsDescription": {
-    "defaultMessage": "Clickable buttons that will appear below the message to help users interact with your recipe."
+    "defaultMessage": "Clickable buttons that will appear below the message to help users interact with your playbook."
   },
   "recipeActivityEditor.activityButtonsLabel": {
     "defaultMessage": "Activity Buttons"
@@ -3105,16 +3105,16 @@
     "defaultMessage": "Add new activity..."
   },
   "recipeActivityEditor.messageDescription": {
-    "defaultMessage": "A formatted message that will appear at the top of the recipe. Supports markdown formatting."
+    "defaultMessage": "A formatted message that will appear at the top of the playbook. Supports markdown formatting."
   },
   "recipeActivityEditor.messageLabel": {
     "defaultMessage": "Message"
   },
   "recipeActivityEditor.messagePlaceholder": {
-    "defaultMessage": "Enter a user facing introduction message for your recipe (supports **bold**, *italic*, `code`, etc.)"
+    "defaultMessage": "Enter a user facing introduction message for your playbook (supports **bold**, *italic*, `code`, etc.)"
   },
   "recipeExtensionSelector.description": {
-    "defaultMessage": "Select which extensions should be available when running this recipe. Leave empty to use default extensions."
+    "defaultMessage": "Select which extensions should be available when running this playbook. Leave empty to use default extensions."
   },
   "recipeExtensionSelector.extensionsSelected": {
     "defaultMessage": "{count,plural,one{# extension selected} other{# extensions selected}}"
@@ -3138,13 +3138,13 @@
     "defaultMessage": "Advanced Options"
   },
   "recipeFormFields.advancedOptionsHint": {
-    "defaultMessage": "Activities, parameters, model, extensions, response schema, subrecipes"
+    "defaultMessage": "Activities, parameters, model, extensions, response schema, sub-playbooks"
   },
   "recipeFormFields.descriptionLabel": {
     "defaultMessage": "Description"
   },
   "recipeFormFields.descriptionPlaceholder": {
-    "defaultMessage": "Brief description of what this recipe does"
+    "defaultMessage": "Brief description of what this playbook does"
   },
   "recipeFormFields.enterValueFor": {
     "defaultMessage": "Enter value for {key}"
@@ -3174,7 +3174,7 @@
     "defaultMessage": "(Optional - Instructions or Prompt are required)"
   },
   "recipeFormFields.promptPlaceholder": {
-    "defaultMessage": "Pre-filled prompt when the recipe starts"
+    "defaultMessage": "Pre-filled prompt when the playbook starts"
   },
   "recipeFormFields.responseJsonSchema": {
     "defaultMessage": "Response JSON Schema"
@@ -3183,16 +3183,16 @@
     "defaultMessage": "Define the expected structure of the AI's response using JSON Schema format"
   },
   "recipeFormFields.templateVarHint": {
-    "defaultMessage": "Use '{{parameter_name}}' to define parameters that can be filled in when running the recipe."
+    "defaultMessage": "Use '{{parameter_name}}' to define parameters that can be filled in when running the playbook."
   },
   "recipeFormFields.titleLabel": {
     "defaultMessage": "Title"
   },
   "recipeFormFields.titlePlaceholder": {
-    "defaultMessage": "Recipe title"
+    "defaultMessage": "Playbook title"
   },
   "recipeHeader.recipeLabel": {
-    "defaultMessage": "Recipe"
+    "defaultMessage": "Playbook"
   },
   "recipeModelSelector.backToModelList": {
     "defaultMessage": "Back to model list"
@@ -3237,19 +3237,19 @@
     "defaultMessage": "Description:"
   },
   "recipeWarningModal.firstTimeDescription": {
-    "defaultMessage": "You are about to execute a recipe that you haven't run before."
+    "defaultMessage": "You are about to execute a playbook that you haven't run before."
   },
   "recipeWarningModal.hiddenCharsWarning": {
-    "defaultMessage": "This recipe contains hidden characters that will be ignored for your safety, as they could be used for malicious purposes."
+    "defaultMessage": "This playbook contains hidden characters that will be ignored for your safety, as they could be used for malicious purposes."
   },
   "recipeWarningModal.instructionsLabel": {
     "defaultMessage": "Instructions:"
   },
   "recipeWarningModal.newRecipeWarningTitle": {
-    "defaultMessage": "⚠️ New Recipe Warning"
+    "defaultMessage": "⚠️ New Playbook Warning"
   },
   "recipeWarningModal.recipePreview": {
-    "defaultMessage": "Recipe Preview:"
+    "defaultMessage": "Playbook Preview:"
   },
   "recipeWarningModal.securityWarningTitle": {
     "defaultMessage": "⚠️ Security Warning"
@@ -3261,7 +3261,7 @@
     "defaultMessage": "Trust and Execute"
   },
   "recipeWarningModal.trustSource": {
-    "defaultMessage": "Only proceed if you trust the source of this recipe."
+    "defaultMessage": "Only proceed if you trust the source of this playbook."
   },
   "recipesView.addSchedule": {
     "defaultMessage": "Add schedule"
@@ -3291,31 +3291,31 @@
     "defaultMessage": "Copy YAML"
   },
   "recipesView.copyYamlFailedMsg": {
-    "defaultMessage": "Failed to copy recipe YAML to clipboard"
+    "defaultMessage": "Failed to copy playbook YAML to clipboard"
   },
   "recipesView.createRecipe": {
-    "defaultMessage": "Create Recipe"
+    "defaultMessage": "Create Playbook"
   },
   "recipesView.deeplinkCopiedMsg": {
-    "defaultMessage": "Recipe deeplink has been copied to clipboard"
+    "defaultMessage": "Playbook deeplink has been copied to clipboard"
   },
   "recipesView.deeplinkCopiedTitle": {
     "defaultMessage": "Deeplink copied"
   },
   "recipesView.deleteRecipe": {
-    "defaultMessage": "Delete recipe"
+    "defaultMessage": "Delete playbook"
   },
   "recipesView.deleteRecipeConfirm": {
     "defaultMessage": "Are you sure you want to delete \"{title}\"?"
   },
   "recipesView.deleteRecipeDetail": {
-    "defaultMessage": "Recipe file will be deleted."
+    "defaultMessage": "Playbook file will be deleted."
   },
   "recipesView.deleteRecipeTitle": {
-    "defaultMessage": "Delete Recipe"
+    "defaultMessage": "Delete Playbook"
   },
   "recipesView.editRecipe": {
-    "defaultMessage": "Edit recipe"
+    "defaultMessage": "Edit playbook"
   },
   "recipesView.editSchedule": {
     "defaultMessage": "Edit schedule"
@@ -3324,46 +3324,46 @@
     "defaultMessage": "Edit slash command"
   },
   "recipesView.errorLoadingRecipes": {
-    "defaultMessage": "Error Loading Recipes"
+    "defaultMessage": "Error Loading Playbooks"
   },
   "recipesView.exportFailedMsg": {
-    "defaultMessage": "Failed to export recipe to file"
+    "defaultMessage": "Failed to export playbook to file"
   },
   "recipesView.exportFailedTitle": {
     "defaultMessage": "Export failed"
   },
   "recipesView.exportRecipeDialogTitle": {
-    "defaultMessage": "Export Recipe"
+    "defaultMessage": "Export Playbook"
   },
   "recipesView.exportToFile": {
     "defaultMessage": "Export to File"
   },
   "recipesView.noMatchingRecipes": {
-    "defaultMessage": "No matching recipes found"
+    "defaultMessage": "No matching playbooks found"
   },
   "recipesView.noSavedRecipes": {
-    "defaultMessage": "No saved recipes"
+    "defaultMessage": "No saved playbooks"
   },
   "recipesView.noSavedRecipesDescription": {
-    "defaultMessage": "Saved recipes will show up here."
+    "defaultMessage": "Saved playbooks will show up here."
   },
   "recipesView.openInNewWindow": {
     "defaultMessage": "Open in new window"
   },
   "recipesView.recipeDeletedSuccess": {
-    "defaultMessage": "Recipe deleted successfully"
+    "defaultMessage": "Playbook deleted successfully"
   },
   "recipesView.recipeExportedMsg": {
-    "defaultMessage": "Recipe saved to {filePath}"
+    "defaultMessage": "Playbook saved to {filePath}"
   },
   "recipesView.recipeExportedTitle": {
-    "defaultMessage": "Recipe exported"
+    "defaultMessage": "Playbook exported"
   },
   "recipesView.recipesDescription": {
-    "defaultMessage": "View and manage your saved recipes to quickly start new sessions with predefined configurations. {shortcut} to search."
+    "defaultMessage": "View and manage your saved playbooks to quickly start new sessions with predefined configurations. {shortcut} to search."
   },
   "recipesView.recipesTitle": {
-    "defaultMessage": "Recipes"
+    "defaultMessage": "Playbooks"
   },
   "recipesView.remove": {
     "defaultMessage": "Remove"
@@ -3381,37 +3381,37 @@
     "defaultMessage": "{action} Schedule"
   },
   "recipesView.scheduleRemovedMsg": {
-    "defaultMessage": "Recipe will no longer run automatically"
+    "defaultMessage": "Playbook will no longer run automatically"
   },
   "recipesView.scheduleRemovedTitle": {
     "defaultMessage": "Schedule removed"
   },
   "recipesView.scheduleSavedMsg": {
-    "defaultMessage": "Recipe will run {schedule}"
+    "defaultMessage": "Playbook will run {schedule}"
   },
   "recipesView.scheduleSavedTitle": {
     "defaultMessage": "Schedule saved"
   },
   "recipesView.searchRecipesPlaceholder": {
-    "defaultMessage": "Search recipes..."
+    "defaultMessage": "Search playbooks..."
   },
   "recipesView.shareRecipe": {
-    "defaultMessage": "Share recipe"
+    "defaultMessage": "Share playbook"
   },
   "recipesView.slashCommandDescription": {
-    "defaultMessage": "Set a slash command to quickly run this recipe from any chat"
+    "defaultMessage": "Set a slash command to quickly run this playbook from any chat"
   },
   "recipesView.slashCommandPlaceholder": {
     "defaultMessage": "command-name"
   },
   "recipesView.slashCommandRemovedMsg": {
-    "defaultMessage": "Recipe slash command has been removed"
+    "defaultMessage": "Playbook slash command has been removed"
   },
   "recipesView.slashCommandRemovedTitle": {
     "defaultMessage": "Slash command removed"
   },
   "recipesView.slashCommandSavedMsg": {
-    "defaultMessage": "Use /{command} to run this recipe"
+    "defaultMessage": "Use /{command} to run this playbook"
   },
   "recipesView.slashCommandSavedTitle": {
     "defaultMessage": "Slash command saved"
@@ -3420,16 +3420,16 @@
     "defaultMessage": "Slash Command"
   },
   "recipesView.slashCommandUsageHint": {
-    "defaultMessage": "Use /{command} in any chat to run this recipe"
+    "defaultMessage": "Use /{command} in any chat to run this playbook"
   },
   "recipesView.tryAgain": {
     "defaultMessage": "Try Again"
   },
   "recipesView.useRecipe": {
-    "defaultMessage": "Use recipe"
+    "defaultMessage": "Use playbook"
   },
   "recipesView.yamlCopiedMsg": {
-    "defaultMessage": "Recipe YAML has been copied to clipboard"
+    "defaultMessage": "Playbook YAML has been copied to clipboard"
   },
   "recipesView.yamlCopiedTitle": {
     "defaultMessage": "YAML copied"
@@ -3555,7 +3555,7 @@
     "defaultMessage": "Recent Sessions"
   },
   "scheduleDetailView.recipeSource": {
-    "defaultMessage": "Recipe Source:"
+    "defaultMessage": "Playbook Source:"
   },
   "scheduleDetailView.runScheduleError": {
     "defaultMessage": "Run Schedule Error"
@@ -3636,10 +3636,10 @@
     "defaultMessage": "Edit Schedule"
   },
   "scheduleModal.failedLoadRecipes": {
-    "defaultMessage": "Failed to load recipes."
+    "defaultMessage": "Failed to load playbooks."
   },
   "scheduleModal.failedParseRecipe": {
-    "defaultMessage": "Failed to parse recipe from file."
+    "defaultMessage": "Failed to parse playbook from file."
   },
   "scheduleModal.failedReadFile": {
     "defaultMessage": "Failed to read the selected file."
@@ -3651,7 +3651,7 @@
     "defaultMessage": "Invalid file type: Please select a YAML file (.yaml or .yml)"
   },
   "scheduleModal.loadingRecipes": {
-    "defaultMessage": "Loading recipes..."
+    "defaultMessage": "Loading playbooks..."
   },
   "scheduleModal.nameLabel": {
     "defaultMessage": "Name:"
@@ -3660,25 +3660,25 @@
     "defaultMessage": "e.g., daily-summary-job"
   },
   "scheduleModal.noSavedRecipes": {
-    "defaultMessage": "No saved recipes found."
+    "defaultMessage": "No saved playbooks found."
   },
   "scheduleModal.provideValidRecipe": {
-    "defaultMessage": "Please provide a valid recipe source."
+    "defaultMessage": "Please provide a valid playbook source."
   },
   "scheduleModal.recipeAlreadyScheduled": {
-    "defaultMessage": "This recipe already has a schedule. Edit it from the Recipes list."
+    "defaultMessage": "This playbook already has a schedule. Edit it from the Playbooks list."
   },
   "scheduleModal.recipeDescription": {
     "defaultMessage": "Description: {description}"
   },
   "scheduleModal.recipeParsed": {
-    "defaultMessage": "Recipe parsed successfully"
+    "defaultMessage": "Playbook parsed successfully"
   },
   "scheduleModal.recipeTitle": {
     "defaultMessage": "Title: {title}"
   },
   "scheduleModal.savedRecipes": {
-    "defaultMessage": "Saved recipes"
+    "defaultMessage": "Saved playbooks"
   },
   "scheduleModal.scheduleIdRequired": {
     "defaultMessage": "Schedule ID is required."
@@ -3687,7 +3687,7 @@
     "defaultMessage": "Schedule:"
   },
   "scheduleModal.selectRecipePlaceholder": {
-    "defaultMessage": "Select a saved recipe"
+    "defaultMessage": "Select a saved playbook"
   },
   "scheduleModal.selected": {
     "defaultMessage": "Selected: {path}"
@@ -3705,13 +3705,13 @@
     "defaultMessage": "YAML"
   },
   "schedulesView.confirmDelete": {
-    "defaultMessage": "Remove schedule \"{id}\"? The recipe will be kept."
+    "defaultMessage": "Remove schedule \"{id}\"? The playbook will be kept."
   },
   "schedulesView.createSchedule": {
     "defaultMessage": "Create Schedule"
   },
   "schedulesView.description": {
-    "defaultMessage": "Create and manage scheduled tasks to run recipes automatically at specified times."
+    "defaultMessage": "Create and manage scheduled tasks to run playbooks automatically at specified times."
   },
   "schedulesView.edit": {
     "defaultMessage": "Edit"
@@ -4098,7 +4098,7 @@
     "defaultMessage": "Save key"
   },
   "settings.agentLoop.operations.autoEffort.description": {
-    "defaultMessage": "Uses Jev to choose the thinking effort for each request. Request text is sent to TypeSafe AI; skill and recipe slash commands include their expanded local instructions."
+    "defaultMessage": "Uses Jev to choose the thinking effort for each request. Request text is sent to TypeSafe AI; skill and playbook slash commands include their expanded local instructions."
   },
   "settings.agentLoop.operations.autoEffort.title": {
     "defaultMessage": "Automatic thinking effort"
@@ -4131,16 +4131,16 @@
     "defaultMessage": "Max turns"
   },
   "settings.agentLoop.operations.recipeRetry.description": {
-    "defaultMessage": "Runs recipe checks again when a configured success check fails."
+    "defaultMessage": "Runs playbook checks again when a configured success check fails."
   },
   "settings.agentLoop.operations.recipeRetry.title": {
-    "defaultMessage": "Recipe retry"
+    "defaultMessage": "Playbook retry"
   },
   "settings.agentLoop.operations.retryTimeout.label": {
     "defaultMessage": "Retry timeout"
   },
   "settings.agentLoop.operations.slashCommands.description": {
-    "defaultMessage": "Recognizes commands such as /compact, /skills, and recipe shortcuts."
+    "defaultMessage": "Recognizes commands such as /compact, /skills, and playbook shortcuts."
   },
   "settings.agentLoop.operations.slashCommands.title": {
     "defaultMessage": "Slash commands"
@@ -4455,25 +4455,25 @@
     "defaultMessage": "Add Existing"
   },
   "subRecipeEditor.createNew": {
-    "defaultMessage": "Create New Subrecipe"
+    "defaultMessage": "Create New Sub-playbook"
   },
   "subRecipeEditor.deleteSubrecipe": {
-    "defaultMessage": "Delete subrecipe {name}"
+    "defaultMessage": "Delete sub-playbook {name}"
   },
   "subRecipeEditor.description": {
-    "defaultMessage": "Subrecipes are recipes that can be called as tools during execution. They enable multi-step workflows and reusable components."
+    "defaultMessage": "Sub-playbooks are playbooks that can be called as tools during execution. They enable multi-step workflows and reusable components."
   },
   "subRecipeEditor.duplicateName": {
     "defaultMessage": "Duplicate Name"
   },
   "subRecipeEditor.duplicateNameMsg": {
-    "defaultMessage": "A subrecipe named \"{name}\" already exists. Please use a unique name."
+    "defaultMessage": "A sub-playbook named \"{name}\" already exists. Please use a unique name."
   },
   "subRecipeEditor.editSubrecipe": {
-    "defaultMessage": "Edit subrecipe {name}"
+    "defaultMessage": "Edit sub-playbook {name}"
   },
   "subRecipeEditor.label": {
-    "defaultMessage": "Subrecipes"
+    "defaultMessage": "Sub-playbooks"
   },
   "subRecipeEditor.preconfiguredValues": {
     "defaultMessage": "Pre-configured values:"
@@ -4482,7 +4482,7 @@
     "defaultMessage": "Sequential"
   },
   "subRecipeModal.addTitle": {
-    "defaultMessage": "Add Subrecipe"
+    "defaultMessage": "Add Sub-playbook"
   },
   "subRecipeModal.apply": {
     "defaultMessage": "Apply"
@@ -4494,16 +4494,16 @@
     "defaultMessage": "Cancel"
   },
   "subRecipeModal.closeModal": {
-    "defaultMessage": "Close subrecipe modal"
+    "defaultMessage": "Close sub-playbook modal"
   },
   "subRecipeModal.configureTitle": {
-    "defaultMessage": "Configure Subrecipe"
+    "defaultMessage": "Configure Sub-playbook"
   },
   "subRecipeModal.descriptionLabel": {
     "defaultMessage": "Description"
   },
   "subRecipeModal.descriptionPlaceholder": {
-    "defaultMessage": "Optional description of what this subrecipe does..."
+    "defaultMessage": "Optional description of what this sub-playbook does..."
   },
   "subRecipeModal.invalidFile": {
     "defaultMessage": "Invalid File"
@@ -4521,7 +4521,7 @@
     "defaultMessage": "e.g., security_scan"
   },
   "subRecipeModal.pathHint": {
-    "defaultMessage": "Browse for an existing recipe file or enter a path manually"
+    "defaultMessage": "Browse for an existing playbook file or enter a path manually"
   },
   "subRecipeModal.pathLabel": {
     "defaultMessage": "Path"
@@ -4533,16 +4533,16 @@
     "defaultMessage": "Pre-configured Values"
   },
   "subRecipeModal.preconfiguredValuesHint": {
-    "defaultMessage": "Optional parameter values that are always passed to the subrecipe"
+    "defaultMessage": "Optional parameter values that are always passed to the sub-playbook"
   },
   "subRecipeModal.sequentialHint": {
-    "defaultMessage": "(Forces sequential execution of multiple subrecipe instances)"
+    "defaultMessage": "(Forces sequential execution of multiple sub-playbook instances)"
   },
   "subRecipeModal.sequentialLabel": {
     "defaultMessage": "Sequential when repeated"
   },
   "subRecipeModal.subtitle": {
-    "defaultMessage": "Configure a subrecipe that can be called as a tool during recipe execution"
+    "defaultMessage": "Configure a sub-playbook that can be called as a tool during playbook execution"
   },
   "subagentSessionNotice.loadLatestProgress": {
     "defaultMessage": "Load latest progress"

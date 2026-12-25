@@ -14,7 +14,7 @@ const AUTH_REQUIRED_CODE = -32000;
 const RECIPE_PARAMS_CANCELLED_REASON = 'recipe_params_cancelled';
 
 export const RECIPE_PARAMETER_SCOPES_UNSUPPORTED_MESSAGE =
-  'The connected PatBeam server does not support securely scoped deeplink recipe parameters. Update the server and try again.';
+  'The connected PatBeam server does not support securely scoped deeplink playbook parameters. Update the server and try again.';
 
 export class RecipeParameterScopesUnsupportedError extends Error {
   constructor() {
@@ -31,7 +31,7 @@ export function isRecipeParameterScopesUnsupported(
 
 export class RecipeDeclinedError extends Error {
   constructor() {
-    super('Recipe was not trusted by the user');
+    super('Playbook was not trusted by the user');
     this.name = 'RecipeDeclinedError';
   }
 }

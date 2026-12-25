@@ -159,7 +159,7 @@ const i18n = defineMessages({
   },
   viewEditRecipe: {
     id: 'chatInput.viewEditRecipe',
-    defaultMessage: 'View/Edit Recipe',
+    defaultMessage: 'View/Edit Playbook',
   },
 });
 

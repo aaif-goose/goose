@@ -27,12 +27,17 @@ export const PATENT_STARTER_PLAYBOOKS: readonly PatentStarterPlaybook[] = Object
     category: 'prosecution',
     badge: 'EPO · USPTO · DE',
     skills: ['office-action-response', 'amendment-basis-audit'],
-    deliverables: ['Rejection & prior-art memo', 'Staged .docx tracked changes', 'Claim-chart View'],
+    deliverables: [
+      '2–4 response packages to choose from',
+      'Reply letter & staged .docx tracked changes',
+      'Basis table',
+      'Optional client letter',
+    ],
     recipe: {
       version: '1.0.0',
       title: 'Office Action Response',
       description:
-        'Deconstruct EPO, USPTO, or DPMA rejections against cited prior art, audit Art. 123(2)/§112(a) amendment basis, stage Word tracked changes, and build a clickable claim-chart View.',
+        'Check each objection against the cited art, choose between complete response packages with alternatives and basis, then get the reply letter and tracked changes for the package you chose.',
       author: {
         contact: 'PatBeam',
         metadata: 'Built-in starter patent playbook',
@@ -40,16 +45,17 @@ export const PATENT_STARTER_PLAYBOOKS: readonly PatentStarterPlaybook[] = Object
       instructions: [
         'Load `load_skill("office-action-response")` and `load_skill("amendment-basis-audit")` before starting substantive work, and follow the active `patent_doctrine.md` and `firm_style.md` guidance.',
         'Read the office action, pending claims, as-filed text, and cited references in the matter folder (`read_pdf` / `read_docx`). Verify every quoted local PDF passage with `find_passage` and attach clickable `patbeam://open` links.',
-        'Audit every proposed Main and Auxiliary Request claim amendment verbatim against the original application as filed before drafting arguments, flagging borderline shifts with `[review]`.',
+        'Before you draft anything, show the attorney 2 to 4 complete response packages with `offer_response_packages`. Each package answers every objection, and gives the alternatives that the attorney can choose from (feature, claim wording, line of argument, order of auxiliary requests) with verbatim as-filed basis and risks. Recommend one, then stop and wait for the choice.',
+        'After the attorney chooses, draft exactly that package with the chosen options and extras. Audit every claim amendment verbatim against the original application as filed, flagging borderline shifts with `[review]`.',
         'For any existing `.docx` claims or response template, stage native Word tracked changes strictly via `propose_docx_changes` — never overwrite an existing `.docx`. Use `write_docx` only for a brand-new response document.',
-        'Offer a matter-scoped interactive Rejection & Feature Matrix View via `create_app` for multi-reference rejections, and offer an optional `darkline` PDF preflight check when preparing filing PDFs if `darkline` is connected.',
+        'After the draft, offer a matter-scoped interactive Rejection & Feature Matrix View via `create_app` for multi-reference rejections, and offer an optional `darkline` PDF preflight check when preparing filing PDFs if `darkline` is connected.',
       ].join('\n\n'),
       prompt:
-        'Run an Office Action Response workflow on {{ office_action_file }} using jurisdiction setting "{{ jurisdiction }}". Start by summarizing deadlines, rejection grounds, and verified prior-art gaps, then propose Main and Auxiliary Request amendment options with verbatim as-filed basis before staging any `.docx` edits.',
+        'Prepare the response to {{ office_action_file }} using jurisdiction setting "{{ jurisdiction }}". What matters most in this case: {{ priority }}. Start with the response period, the objections, and what the cited passages really say. Then show me complete response packages to choose from. Draft nothing before I choose.',
       activities: [
-        'Analyze rejections & prior art',
-        'Draft Main + Auxiliary Request amendments',
-        'Build clickable claim-chart View',
+        'Check the objections against the cited art',
+        'Show me response packages to choose from',
+        'Explain the options in a letter to the client',
       ],
       parameters: [
         {
@@ -66,6 +72,20 @@ export const PATENT_STARTER_PLAYBOOKS: readonly PatentStarterPlaybook[] = Object
           default: 'Auto-detect from matter',
           options: ['Auto-detect from matter', 'EPO', 'USPTO', 'DPMA (DE)'],
           description: 'Patent office framework to apply (or auto-detect from the office action)',
+        },
+        {
+          key: 'priority',
+          input_type: 'select',
+          requirement: 'optional',
+          default: 'Not decided, recommend a balance',
+          options: [
+            'Not decided, recommend a balance',
+            'Broad protection',
+            'Fast grant',
+            'Low cost',
+            'Cover a specific product (I will name it)',
+          ],
+          description: 'What matters most in this case. The recommendation follows it.',
         },
       ],
     },

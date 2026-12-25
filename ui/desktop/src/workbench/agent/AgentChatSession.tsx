@@ -24,6 +24,7 @@ import LoadingGoose from '../../components/LoadingGoose';
 import { ScrollArea, type ScrollAreaHandle } from '../../components/ui/scroll-area';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../utils';
+import { ResponseChatContext, type ResponseChatContextValue } from '../response';
 import { NeedsProviderCard } from './NeedsProviderCard';
 
 const isUserMessage = (message: Message) => message.role === 'user';
@@ -39,7 +40,10 @@ export interface AgentChatSessionProps {
   onSessionTitleChange?: (sessionId: string, title: string) => void;
   onOpenDocument?: (filePath: string) => void;
   onOpenSourceChip?: (chip: SourceChip, options: { beside: boolean }) => void;
-  onOpenView?: (view: AgentViewDescriptor, options?: { autoOpen?: boolean; beside?: boolean }) => void;
+  onOpenView?: (
+    view: AgentViewDescriptor,
+    options?: { autoOpen?: boolean; beside?: boolean }
+  ) => void;
   appendAttachment?: ChatInputAttachment | null;
   onAppendAttachmentConsumed?: () => void;
 }
@@ -247,6 +251,15 @@ export const AgentChatSession: React.FC<AgentChatSessionProps> = ({
       .reverse();
   }, [messages]);
 
+  const responseChat = useMemo<ResponseChatContextValue>(
+    () => ({
+      isAgentWorking: chatState !== ChatState.Idle || acpRecovering,
+      isReadOnly: isSubagentSession,
+      sentTexts: commandHistory,
+    }),
+    [chatState, acpRecovering, isSubagentSession, commandHistory]
+  );
+
   const latestInference = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       const msg = messages[i];
@@ -379,22 +392,24 @@ export const AgentChatSession: React.FC<AgentChatSessionProps> = ({
         >
           {messages.length > 0 ? (
             <div ref={conversationRef} className="min-w-0">
-              <MessageList
-                messages={messages}
-                sessionId={sessionId}
-                toolCallNotifications={toolCallNotifications}
-                append={isSubagentSession ? undefined : appendToChat}
-                isUserMessage={isUserMessage}
-                isStreamingMessage={chatState !== ChatState.Idle}
-                onRenderingComplete={handleRenderingComplete}
-                onMessageUpdate={isSubagentSession ? undefined : onMessageUpdate}
-                submitElicitationResponse={submitElicitationResponse}
-                workspaceFiles={workspaceFiles}
-                workingDir={activeWorkingDir}
-                onOpenDocument={onOpenDocument}
-                onOpenSourceChip={onOpenSourceChip}
-                onOpenView={onOpenView ? handleOpenViewFromChat : undefined}
-              />
+              <ResponseChatContext.Provider value={responseChat}>
+                <MessageList
+                  messages={messages}
+                  sessionId={sessionId}
+                  toolCallNotifications={toolCallNotifications}
+                  append={isSubagentSession ? undefined : appendToChat}
+                  isUserMessage={isUserMessage}
+                  isStreamingMessage={chatState !== ChatState.Idle}
+                  onRenderingComplete={handleRenderingComplete}
+                  onMessageUpdate={isSubagentSession ? undefined : onMessageUpdate}
+                  submitElicitationResponse={submitElicitationResponse}
+                  workspaceFiles={workspaceFiles}
+                  workingDir={activeWorkingDir}
+                  onOpenDocument={onOpenDocument}
+                  onOpenSourceChip={onOpenSourceChip}
+                  onOpenView={onOpenView ? handleOpenViewFromChat : undefined}
+                />
+              </ResponseChatContext.Provider>
               <div className="block h-6" />
             </div>
           ) : (

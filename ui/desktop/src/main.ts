@@ -2230,10 +2230,10 @@ ipcMain.handle('select-recipe-file', async (event) => {
   }
 
   const result = await dialog.showOpenDialog(senderWindow, {
-    title: 'Select a recipe',
+    title: 'Select a playbook',
     defaultPath,
     properties: ['openFile'],
-    filters: [{ name: 'YAML recipes', extensions: ['yaml', 'yml'] }],
+    filters: [{ name: 'YAML playbooks', extensions: ['yaml', 'yml'] }],
   });
   if (result.canceled || result.filePaths.length === 0) {
     return null;

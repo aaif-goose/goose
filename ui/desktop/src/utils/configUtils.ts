@@ -8,7 +8,7 @@ export const configLabels: Record<string, string> = {
   GOOSE_TOOLSHIM_OLLAMA_MODEL: 'Tool Shim Ollama Model',
   GOOSE_CLI_MIN_PRIORITY: 'CLI Min Priority',
   GOOSE_ALLOWLIST: 'Allow List',
-  GOOSE_RECIPE_GITHUB_REPO: 'Recipe GitHub Repo',
+  GOOSE_RECIPE_GITHUB_REPO: 'Playbook GitHub Repo',
 
   // security settings
   SECURITY_PROMPT_ENABLED: 'Prompt Injection Detection Enabled',

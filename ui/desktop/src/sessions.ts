@@ -77,7 +77,7 @@ async function resolveRecipe(options?: CreateSessionOptions): Promise<Recipe | u
   if (options?.recipeId) {
     const entry = (await listSavedRecipes()).find((manifest) => manifest.id === options.recipeId);
     if (!entry) {
-      throw new Error(`Recipe ${options.recipeId} was not found in the recipe library`);
+      throw new Error(`Playbook ${options.recipeId} was not found in the playbook library`);
     }
     return entry.recipe;
   }

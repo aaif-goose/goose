@@ -214,3 +214,20 @@ export type {
   SameWords,
   WordFinder,
 } from './basis/index.js';
+
+export {
+  RESPONSE_PACKAGES_TOOL,
+  RESPONSE_STRENGTHS,
+  ResponseOfferSchema,
+  responseSelectionHeading,
+  responseSelectionMessage,
+} from './response/packages.js';
+
+export type {
+  ResponseChoice,
+  ResponseChoiceOption,
+  ResponseOffer,
+  ResponsePackage,
+  ResponseSelection,
+  ResponseStrength,
+} from './response/packages.js';

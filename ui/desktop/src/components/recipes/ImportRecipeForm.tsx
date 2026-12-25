@@ -15,11 +15,11 @@ import { defineMessages, useIntl } from '../../i18n';
 const i18n = defineMessages({
   importRecipeTitle: {
     id: 'importRecipeForm.importRecipeTitle',
-    defaultMessage: 'Import Recipe',
+    defaultMessage: 'Import Playbook',
   },
   recipeDeeplinkLabel: {
     id: 'importRecipeForm.recipeDeeplinkLabel',
-    defaultMessage: 'Recipe Deeplink',
+    defaultMessage: 'Playbook Deeplink',
   },
   deeplinkPlaceholder: {
     id: 'importRecipeForm.deeplinkPlaceholder',
@@ -27,7 +27,7 @@ const i18n = defineMessages({
   },
   deeplinkHint: {
     id: 'importRecipeForm.deeplinkHint',
-    defaultMessage: 'Paste a recipe deeplink starting with "goose://recipe?config="',
+    defaultMessage: 'Paste a playbook deeplink starting with "goose://recipe?config="',
   },
   or: {
     id: 'importRecipeForm.or',
@@ -35,11 +35,11 @@ const i18n = defineMessages({
   },
   recipeFileLabel: {
     id: 'importRecipeForm.recipeFileLabel',
-    defaultMessage: 'Recipe File',
+    defaultMessage: 'Playbook File',
   },
   recipeFileHint: {
     id: 'importRecipeForm.recipeFileHint',
-    defaultMessage: 'Upload a YAML or JSON file containing the recipe structure',
+    defaultMessage: 'Upload a YAML or JSON file containing the playbook structure',
   },
   example: {
     id: 'importRecipeForm.example',
@@ -47,7 +47,7 @@ const i18n = defineMessages({
   },
   reviewWarning: {
     id: 'importRecipeForm.reviewWarning',
-    defaultMessage: 'Ensure you review contents of recipe files before adding them to your PatBeam interface.',
+    defaultMessage: 'Ensure you review contents of playbook files before adding them to your PatBeam interface.',
   },
   cancel: {
     id: 'importRecipeForm.cancel',
@@ -59,11 +59,11 @@ const i18n = defineMessages({
   },
   importRecipeButton: {
     id: 'importRecipeForm.importRecipeButton',
-    defaultMessage: 'Import Recipe',
+    defaultMessage: 'Import Playbook',
   },
   expectedRecipeStructure: {
     id: 'importRecipeForm.expectedRecipeStructure',
-    defaultMessage: 'Expected Recipe Structure',
+    defaultMessage: 'Expected Playbook Structure',
   },
   schemaDescription: {
     id: 'importRecipeForm.schemaDescription',
@@ -97,7 +97,7 @@ const importRecipeSchema = z
       }, 'File is too large, max size is 1MB'),
   })
   .refine((data) => (data.deeplink && data.deeplink.trim()) || data.recipeUploadFile, {
-    message: 'Either of deeplink or recipe file are required',
+    message: 'Paste a deeplink or choose a playbook file',
     path: ['deeplink'],
   });
 
@@ -125,7 +125,7 @@ export default function ImportRecipeForm({ isOpen, onClose, onSuccess }: ImportR
         if (value.deeplink && value.deeplink.trim()) {
           const parsedRecipe = await parseDeeplink(value.deeplink.trim());
           if (!parsedRecipe) {
-            throw new Error('Invalid deeplink or recipe format');
+            throw new Error('Invalid deeplink or playbook format');
           }
           recipe = parsedRecipe;
         } else {
@@ -150,7 +150,7 @@ export default function ImportRecipeForm({ isOpen, onClose, onSuccess }: ImportR
 
         toastSuccess({
           title: recipe.title.trim(),
-          msg: 'Recipe imported successfully',
+          msg: 'Playbook imported successfully',
         });
       } catch (error) {
         console.error('Failed to import recipe:', error);
@@ -204,7 +204,7 @@ export default function ImportRecipeForm({ isOpen, onClose, onSuccess }: ImportR
         await parseRecipeFromFile(fileContent);
       } catch (error) {
         toastError({
-          title: 'Invalid Recipe File',
+          title: 'Invalid Playbook File',
           msg: errorMessage(error, 'Unknown error'),
         });
       }
