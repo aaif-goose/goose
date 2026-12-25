@@ -498,8 +498,10 @@ export function indexSource(source: BasisSourceText, language: BasisLanguage): S
     };
   };
 
-  const placeOfQuote = ({ sheet, quote }: { sheet?: number; quote: string }): BasisPlace | undefined => {
-    const found = pages.filter((page) => (sheet === undefined || page.sheet === sheet) && quoteOf(page.text).includes(quoteOf(quote)));
+  const placeOfQuote = ({ sheet, documentParagraph, quote }: { sheet?: number; documentParagraph?: number; quote: string }): BasisPlace | undefined => {
+    const isGivenPage = (page: IndexedPage, at: number) =>
+      source.kind === 'docx' ? documentParagraph === undefined || documentParagraph === at + 1 : sheet === undefined || page.sheet === sheet;
+    const found = pages.filter((page, at) => isGivenPage(page, at) && quoteOf(page.text).includes(quoteOf(quote)));
     if (!quoteOf(quote) || found.length === 0 || (sheet === undefined && found.length > 1)) return undefined;
     const [page] = found;
     const pageIndex = pages.indexOf(page);

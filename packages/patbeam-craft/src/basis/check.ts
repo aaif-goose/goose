@@ -50,6 +50,8 @@ interface BasisAdditionRow extends BasisRow {
 export interface BasisPassage {
   /** The page of the file. Absent for a Word file. */
   sheet?: number;
+  /** The place of the paragraph in a Word file, from 1. Without it, a quote in two paragraphs has no place. */
+  documentParagraph?: number;
   quote: string;
 }
 

@@ -179,6 +179,7 @@ export type {
 export {
   BASIS_DIR_NAME,
   BASIS_SOURCE_FILE,
+  BasisAnswerFileSchema,
   BasisChoiceFileSchema,
   BasisSourceFileSchema,
   basisSourceFromDocx,
@@ -194,10 +195,12 @@ export {
   countWords,
   createWordFinder,
   describeBasisPlace,
+  readBasisAnswer,
   requestBasisSuggestions,
 } from './basis/index.js';
 
 export type {
+  BasisAnswer,
   BasisCheckRefusal,
   BasisCheckResult,
   BasisChoice,

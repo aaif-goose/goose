@@ -10,8 +10,8 @@ export { basisTable, basisTableDocx, coverPageNote, laterClaimsNote, uncomparedT
 export type { BasisTable, BasisTableRow } from './table.js';
 export { basisWords } from './words.js';
 export type { BasisWords } from './words.js';
-export { BASIS_DIR_NAME, BASIS_SOURCE_FILE, BasisChoiceFileSchema, BasisSourceFileSchema } from './files.js';
+export { BASIS_DIR_NAME, BASIS_SOURCE_FILE, BasisAnswerFileSchema, BasisChoiceFileSchema, BasisSourceFileSchema } from './files.js';
 export { renumberingNote } from './renumbering.js';
 export type { BasisRenumbering } from './renumbering.js';
-export { requestBasisSuggestions } from './suggest.js';
-export type { BasisNote, BasisOption, BasisSuggestion, BasisSuggestionRequest, BasisSuggestions } from './suggest.js';
+export { readBasisAnswer, requestBasisSuggestions } from './suggest.js';
+export type { BasisAnswer, BasisNote, BasisOption, BasisSuggestion, BasisSuggestionRequest, BasisSuggestions } from './suggest.js';

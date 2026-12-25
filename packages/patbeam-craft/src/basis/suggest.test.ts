@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRedlineModel, checkBasis, requestBasisSuggestions, type BasisSourceText } from '../index.js';
+import { buildRedlineModel, checkBasis, readBasisAnswer, requestBasisSuggestions, type BasisSourceText } from '../index.js';
 import { docx } from './testDocx.js';
 
 const DESCRIPTION = [
@@ -174,5 +174,70 @@ describe('suggested passages: the note on "Same words"', () => {
   it('refuses a false quote and a row with no note', () => {
     expect(readNote({ ...note, quote: 'for 2 to 6 seconds' })).toMatchObject({ suggestions: [], falseQuotes: 1 });
     expect(readNote(undefined)).toMatchObject({ suggestions: [], unanswered: [expect.any(String)] });
+  });
+});
+
+describe('suggested passages: a kept answer', () => {
+  const NOTE = { sheet: 2, quote: 'for 2 to 5 seconds', text: 'The claim leaves out this time.' };
+  const { keys } = request(`${GLUED}\n${SAME}`);
+  const kept = { sha256: 'a', keys, answer: JSON.stringify([{ id: 1, options: [GOOD] }, { id: 2, note: NOTE }]) };
+  const readKept = (claims: string, text = APPLICATION, sha256 = 'a') => {
+    const model = buildRedlineModel(docx(claims));
+    const source = { markedSha256: sha256, sha256, text };
+    const result = checkBasis(model, source);
+    if (!result.ok) throw new Error(result.reason);
+    return { result, read: readBasisAnswer(model, source, result, kept) };
+  };
+
+  it('stays with its row, also when another row comes before it', () => {
+    const { read: again, result } = readKept(`1. A gripper {+with a long arm+}, wherein the pad is {-clamped-}{+glued+} to the finger.\n${SAME}`);
+    const [arm, glued] = result.items.flatMap((item) => ('key' in item ? [item.key] : []));
+    expect(glued).toBe(keys[0]);
+    expect(again).toMatchObject({ suggestions: [{ key: keys[0], kind: 'options' }, { key: keys[1], kind: 'note' }], unanswered: [], notAsked: [arm] });
+  });
+
+  it('gives nothing for a row with other words', () => {
+    expect(readKept(GLUED.replace('glued', 'bonded')).read).toMatchObject({ suggestions: [], notAsked: [expect.any(String)] });
+  });
+
+  it('gives no note when the claim now has the words that it left out', () => {
+    const { read: again } = readKept(`${GLUED.replace('A gripper', 'A gripper with a pad for 2 to 5 seconds')}\n${SAME}`);
+    expect(again).toMatchObject({ suggestions: [{ kind: 'options' }, { key: keys[1], kind: 'no-note' }] });
+  });
+
+  it('does not count for another version of the application', () => {
+    expect(readKept(GLUED, APPLICATION, 'b').read).toBeUndefined();
+  });
+
+  it('gives a passage that is a basis when the attorney chooses it, also over two pages', () => {
+    const text: BasisSourceText = {
+      kind: 'pdf',
+      pages: [
+        { sheet: 1, text: 'The gripper has a finger 12. The pad 14 is fastened' },
+        { sheet: 2, text: 'to the finger 12 by an adhesive layer 16. The finger is long.' },
+      ],
+    };
+    const { read: again } = readKept(GLUED, text);
+    const [suggestion] = again?.ok ? again.suggestions : [];
+    if (suggestion?.kind !== 'options') throw new Error('no option');
+    const { parts } = suggestion.options[0].place;
+    expect(parts).toHaveLength(2);
+    const [first, ...more] = parts.map(({ sheet, quote }) => ({ sheet, quote }));
+    const model = buildRedlineModel(docx(GLUED));
+    const chosen = checkBasis(model, { markedSha256: 'a', sha256: 'a', text }, [{ key: keys[0], sha256: 'a', ...first, more }]);
+    expect(chosen).toMatchObject({ items: [{ result: 'chosen', places: [{ parts: [{ sheet: 1 }] }, { parts: [{ sheet: 2 }] }] }] });
+  });
+
+  it('gives a passage of a Word file that is a basis, also when two paragraphs have its words', () => {
+    const line = 'The pad 14 is fastened to the finger 12 by an adhesive layer 16.';
+    const text: BasisSourceText = { kind: 'docx', paragraphs: ['The gripper is new.', line, line] };
+    const { read: again } = readKept(GLUED, text);
+    const [suggestion] = again?.ok ? again.suggestions : [];
+    if (suggestion?.kind !== 'options') throw new Error('no option');
+    const { documentParagraph, parts } = suggestion.options[0].place;
+    const choice = { key: keys[0], sha256: 'a', documentParagraph, quote: parts[0].quote };
+    const chosen = checkBasis(buildRedlineModel(docx(GLUED)), { markedSha256: 'a', sha256: 'a', text }, [choice]);
+    expect(documentParagraph).toBe(2);
+    expect(chosen).toMatchObject({ items: [{ result: 'chosen', places: [{ documentParagraph: 2 }] }] });
   });
 });
