@@ -804,6 +804,18 @@
       "required": false
     }
   ]
-}
+},
+  {
+    "id": "hallesx",
+    "name": "HallesX",
+    "description": "French wholesale prices for fresh produce (official RNM / FranceAgriMer market reports), organic producers and EGalim guides. Read-only",
+    "url": "https://hallesx.com/api/mcp",
+    "link": "https://github.com/Bros-AI/hallesx-api",
+    "installation_notes": "Remote server, no account and no API key. Limited to 120 calls a minute.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [],
+    "type": "streamable-http"
+  }
 
 ]
