@@ -23,6 +23,18 @@ One run of Claude on five public cases, outside the app: 36 additions, 50 sugges
 
 These are not the judgments of an attorney. The run was a full agent run. The app will use one plain question, so the quality must be measured again.
 
+**Measured again on 2026-12-25** with one plain question per case (`packages/patbeam-mcp/scripts/measure-suggestions.mjs`, ChatGPT `gpt-6.2-sol`, one run, 10 to 35 seconds per case):
+
+| | First test | Plain question |
+| --- | --- | --- |
+| Open rows with a suggestion | 14 of 18 | 14 of 18 |
+| False quotes | 0 of 50 | 0 of 24 |
+| Second AI: good / partly / wrong | 27 / 2 / 0 | 19 / 2 / 0 |
+| Second AI: weak point correct | 28 of 29 | 19 of 21 |
+| Second AI: rows with a better passage missed | 5 of 18 | 6 of 18 |
+
+The 3 notes on "Same words" rows were all true. One repeats another. One names the condition "between 2 and 5 seconds" that claim 1 of EP3606289 leaves out. An attorney has not judged this run yet.
+
 ## The moves
 
 | Move | How |
