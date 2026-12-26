@@ -655,6 +655,26 @@ pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::
     )
     .await;
 
+    if session_config.resume {
+        handle_resumed_session_workdir(&services, &session_id, session_config.interactive).await;
+    }
+
+    // `goose run` checked before creating or resuming its session; this covers `goose term run`.
+    if !session_config.interactive {
+        let working_dir = session_manager
+            .get_session(&session_id, false)
+            .await
+            .unwrap_or_else(|e| {
+                output::render_error(&format!("Failed to read session metadata: {}", e));
+                process::exit(1);
+            })
+            .working_dir;
+        super::exit_if_refused(
+            &super::shell_confinement(Some(&working_dir)).await,
+            &session_config.output_format,
+        );
+    }
+
     if session_config.container.is_some() {
         session_manager
             .update(&session_id)
@@ -665,10 +685,6 @@ pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::
                 output::render_error(&format!("Failed to set session container: {}", e));
                 process::exit(1);
             });
-    }
-
-    if session_config.resume {
-        handle_resumed_session_workdir(&services, &session_id, session_config.interactive).await;
     }
 
     let selected_extensions =
@@ -859,6 +875,7 @@ pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::
             &effective_provider_name,
             &effective_model_name,
             &Some(session_id),
+            &session.confinement().await,
         );
     }
     Ok(session)

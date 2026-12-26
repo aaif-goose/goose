@@ -1527,6 +1527,7 @@ pub fn display_session_info(
     provider: &str,
     model: &str,
     session_id: &Option<String>,
+    confinement: &goose::sandbox::Confinement,
 ) {
     set_terminal_title();
 
@@ -1574,10 +1575,20 @@ pub fn display_session_info(
         );
     }
     println!(
-        "  {}  {}",
+        "  {}  {}{}",
         style("   L L").white(),
-        style("   goose is ready").white()
+        style("   goose is ready").white(),
+        style(banner_sandbox(confinement)).dim()
     );
+}
+
+/// Nothing when no sandbox is configured and nothing is wrong, so the usual banner is unchanged.
+fn banner_sandbox(confinement: &goose::sandbox::Confinement) -> String {
+    if *confinement == goose::sandbox::Confinement::off() {
+        String::new()
+    } else {
+        format!(" · sandbox: {}", confinement.summary())
+    }
 }
 
 fn set_terminal_title() {
@@ -1779,6 +1790,34 @@ mod tests {
     use serde_json::json;
     use std::env;
     use tempfile::NamedTempFile;
+
+    #[test]
+    fn banner_names_the_sandbox_only_when_one_is_set_or_unverified() {
+        use goose::sandbox::{Confinement, SandboxMode};
+
+        assert_eq!(banner_sandbox(&Confinement::off()), "");
+        let active = Confinement {
+            mode: SandboxMode::External,
+            active: true,
+            engine: Some("srt".into()),
+            covers: vec!["shell"],
+            reason: None,
+            notes: vec![],
+        };
+        assert_eq!(banner_sandbox(&active), " · sandbox: shell (srt)");
+        assert_eq!(
+            banner_sandbox(&Confinement::refused("launcher not found")),
+            " · sandbox: refused: launcher not found"
+        );
+        let unverified = Confinement {
+            reason: Some("could not read config.yaml".into()),
+            ..Confinement::off()
+        };
+        assert_eq!(
+            banner_sandbox(&unverified),
+            " · sandbox: off (could not read config.yaml)"
+        );
+    }
 
     #[test]
     fn recognizes_current_and_legacy_final_output_calls() {
