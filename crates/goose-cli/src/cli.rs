@@ -1,11 +1,11 @@
 use anyhow::Result;
-use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use clap_complete::{generate, Shell as ClapShell};
 use clap_complete_nushell::Nushell as ClapNushell;
 use goose::agents::{GoosePlatform, StateMachineServices, StateMachineServicesConfig};
 #[cfg(feature = "bundled-mcp")]
 use goose::builtin_extension::register_builtin_extensions;
-use goose::config::{Config, GooseMode};
+use goose::config::{load_configured_commands, Config, ConfiguredCommand, GooseMode};
 #[cfg(feature = "telemetry")]
 use goose::posthog::get_telemetry_choice;
 use goose::recipe::Recipe;
@@ -19,6 +19,9 @@ use goose_mcp::{AutoVisualiserRouter, ComputerControllerServer, MemoryServer, Tu
 #[cfg(feature = "telemetry")]
 use crate::commands::configure::configure_telemetry_consent_dialog;
 use crate::commands::configure::{configure_provider_dialog, handle_configure};
+use crate::commands::configured::{
+    exit_code_from_status, format_configured_commands_help, run_configured_command,
+};
 use crate::commands::info::handle_info;
 use crate::commands::plugin::{handle_plugin_install, handle_plugin_update};
 use crate::commands::recipe::{handle_deeplink, handle_list, handle_open, handle_validate};
@@ -44,6 +47,8 @@ use crate::session::{
 use goose::agents::Container;
 use goose::session::session_manager::SessionType;
 use goose::session::SessionManager;
+use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsString;
 use std::io::Read;
 use std::path::PathBuf;
 #[cfg(feature = "acp-http")]
@@ -2830,11 +2835,70 @@ async fn handle_default_session() -> Result<()> {
     session.interactive(None).await
 }
 
+fn builtin_subcommand_names() -> HashSet<String> {
+    let mut names = HashSet::from(["help".to_string()]);
+    for sub in Cli::command().get_subcommands() {
+        names.insert(sub.get_name().to_string());
+        names.extend(sub.get_all_aliases().map(str::to_owned));
+    }
+    names
+}
+
+fn build_cli_command(configured_commands: &BTreeMap<String, ConfiguredCommand>) -> clap::Command {
+    let command = Cli::command();
+    match format_configured_commands_help(configured_commands) {
+        Some(help) => command.after_help(help),
+        None => command,
+    }
+}
+
+enum CliDispatch<'a> {
+    Configured {
+        name: &'a str,
+        command: &'a ConfiguredCommand,
+        trailing_args: &'a [OsString],
+    },
+    Builtin,
+}
+
+fn resolve_cli_dispatch<'a>(
+    raw_args: &'a [OsString],
+    configured_commands: &'a BTreeMap<String, ConfiguredCommand>,
+) -> CliDispatch<'a> {
+    if let Some(name) = raw_args.get(1).and_then(|arg| arg.to_str()) {
+        if let Some(command) = configured_commands.get(name) {
+            return CliDispatch::Configured {
+                name,
+                command,
+                trailing_args: &raw_args[2..],
+            };
+        }
+    }
+    CliDispatch::Builtin
+}
+
 pub async fn cli() -> anyhow::Result<()> {
+    let raw_args: Vec<OsString> = std::env::args_os().collect();
+    let configured_commands =
+        load_configured_commands(Config::global(), &builtin_subcommand_names())?;
+    if let CliDispatch::Configured {
+        name,
+        command,
+        trailing_args,
+    } = resolve_cli_dispatch(&raw_args, &configured_commands)
+    {
+        let status = run_configured_command(name, command, trailing_args)?;
+        if !status.success() {
+            std::process::exit(exit_code_from_status(status));
+        }
+        return Ok(());
+    }
+
     #[cfg(feature = "bundled-mcp")]
     register_builtin_extensions(goose_mcp::BUILTIN_EXTENSIONS.clone());
 
-    let cli = Cli::parse();
+    let matches = build_cli_command(&configured_commands).get_matches_from(raw_args);
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
 
     let command_name = get_command_name(&cli.command);
     tracing::info!(
@@ -2977,6 +3041,104 @@ pub async fn cli() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builtin_names_include_subcommands_and_aliases() {
+        let names = builtin_subcommand_names();
+        for name in ["run", "acp", "session", "help", "s", "gw"] {
+            assert!(names.contains(name), "missing built-in command {name}");
+        }
+    }
+
+    #[test]
+    fn configured_names_cannot_collide_with_builtins_or_aliases() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        let config = Config::new_with_file_secrets(&path, dir.path().join("secrets.yaml")).unwrap();
+        let names = builtin_subcommand_names();
+
+        for name in ["run", "acp", "session", "help", "s", "gw"] {
+            std::fs::write(&path, format!("commands: {{ {name}: {{}} }}")).unwrap();
+            let error = load_configured_commands(&config, &names).unwrap_err();
+            assert!(error.to_string().contains(&format!("{name:?}")));
+        }
+    }
+
+    #[test]
+    fn configured_commands_appear_in_top_level_help() {
+        let commands = BTreeMap::from([(
+            "web".into(),
+            ConfiguredCommand {
+                description: Some("Browser UI".into()),
+                ..Default::default()
+            },
+        )]);
+        let error = build_cli_command(&commands)
+            .try_get_matches_from(["goose", "--help"])
+            .unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp);
+        let help = error.to_string();
+        assert!(help.contains("Configured commands:"));
+        assert!(help.contains("web  Browser UI"));
+
+        let error = build_cli_command(&BTreeMap::new())
+            .try_get_matches_from(["goose", "--help"])
+            .unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp);
+        assert!(!error.to_string().contains("Configured commands:"));
+    }
+
+    #[test]
+    fn dispatches_configured_commands_with_verbatim_trailing_args() {
+        let commands = BTreeMap::from([(
+            "web".into(),
+            ConfiguredCommand {
+                cmd: Some("acp2web".into()),
+                ..Default::default()
+            },
+        )]);
+
+        for args in [
+            vec!["goose", "web", "--port", "8000"],
+            vec!["goose", "web", "--help"],
+            vec!["goose", "web"],
+        ] {
+            let raw_args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
+            match resolve_cli_dispatch(&raw_args, &commands) {
+                CliDispatch::Configured {
+                    name,
+                    command,
+                    trailing_args,
+                } => {
+                    assert_eq!(name, "web");
+                    assert_eq!(command, &commands["web"]);
+                    assert_eq!(trailing_args, &raw_args[2..]);
+                }
+                CliDispatch::Builtin => panic!("expected configured command"),
+            }
+        }
+    }
+
+    #[test]
+    fn dispatch_leaves_builtin_commands_and_unknown_commands_to_clap() {
+        let commands = BTreeMap::from([("web".into(), ConfiguredCommand::default())]);
+        for args in [
+            vec!["goose"],
+            vec!["goose", "--help"],
+            vec!["goose", "run"],
+            vec!["goose", "unknown-command"],
+        ] {
+            let raw_args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
+            assert!(matches!(
+                resolve_cli_dispatch(&raw_args, &commands),
+                CliDispatch::Builtin
+            ));
+        }
+        let error = build_cli_command(&commands)
+            .try_get_matches_from(["goose", "unknown-command"])
+            .unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
+    }
 
     #[test]
     fn run_reads_system_prompt_from_a_file() {
