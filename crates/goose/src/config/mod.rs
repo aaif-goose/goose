@@ -1,4 +1,5 @@
 pub mod base;
+pub mod commands;
 pub mod declarative_providers;
 mod experiments;
 pub mod extension_install;
@@ -14,6 +15,7 @@ pub mod tls;
 
 pub use crate::agents::ExtensionConfig;
 pub use base::{merge_config_values, Config, ConfigError};
+pub use commands::{load_configured_commands, ConfiguredCommand, COMMANDS_CONFIG_KEY};
 pub use declarative_providers::DeclarativeProviderConfig;
 pub use experiments::ExperimentManager;
 pub use extensions::{
