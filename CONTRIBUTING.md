@@ -331,12 +331,7 @@ This creates isolated `config/`, `data/`, and `state/` directories under the spe
 ## Enable traces in goose with [locally hosted Langfuse](https://langfuse.com/docs/deployment/self-host)
 
 - [Start a local Langfuse using the docs](https://langfuse.com/self-hosting/docker-compose). Create an organization and project and create API credentials.
-- Set the environment variables so that goose can connect to the langfuse server:
-
-```
-export LANGFUSE_INIT_PROJECT_PUBLIC_KEY=publickey-local
-export LANGFUSE_INIT_PROJECT_SECRET_KEY=secretkey-local
-```
+- Set the environment variables as described in the [Langfuse tutorial](./documentation/docs/tutorials/langfuse.md#configure-goose-to-connect-to-langfuse), using `http://localhost:3000/api/public/otel` as the endpoint.
 
 Then you can view your traces at http://localhost:3000
 
