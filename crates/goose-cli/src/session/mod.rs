@@ -2967,6 +2967,7 @@ mod tests {
         let request = find_tool_confirmation(&message).unwrap();
 
         assert_eq!(request.id, "provider-request");
+        assert!(request.approval_id.is_some());
         assert_eq!(request.tool_name, "Bash");
         assert_eq!(request.arguments, arguments);
         assert_eq!(request.prompt.as_deref(), Some("Review this request"));

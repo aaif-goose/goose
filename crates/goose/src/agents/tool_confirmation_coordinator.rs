@@ -367,7 +367,7 @@ mod tests {
     #[tokio::test]
     async fn requests_that_share_a_tool_call_id_are_answered_separately() {
         let state = SessionToolConfirmationState::new();
-        let answer = ConfirmationAnswer::StateMachine(Permission::AllowOnce);
+        let answer = ConfirmationAnswer::LiveHandled;
         state.register_request("call".to_string(), Some("first".to_string()));
         state.register_request("call".to_string(), Some("second".to_string()));
 
