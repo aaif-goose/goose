@@ -2,14 +2,14 @@ use std::io;
 use std::process::ExitStatus;
 use tokio::process::{Child, Command};
 
-pub(super) struct ShellProcess {
-    pub(super) child: Child,
+pub(crate) struct ShellProcess {
+    pub(crate) child: Child,
     tree: platform::ProcessTree,
     armed: bool,
 }
 
 impl ShellProcess {
-    pub(super) fn spawn(command: &mut Command) -> io::Result<Self> {
+    pub(crate) fn spawn(command: &mut Command) -> io::Result<Self> {
         let tree = platform::ProcessTree::new()?;
         tree.configure(command);
         command.kill_on_drop(true);
@@ -22,7 +22,7 @@ impl ShellProcess {
         Ok(process)
     }
 
-    pub(super) async fn wait(&mut self) -> io::Result<ExitStatus> {
+    pub(crate) async fn wait(&mut self) -> io::Result<ExitStatus> {
         let status = self.child.wait().await?;
         // Successful shell exit may leave deliberately backgrounded work alive.
         // On Unix, also stop retaining a PGID as soon as its leader is reaped.
@@ -31,7 +31,7 @@ impl ShellProcess {
         Ok(status)
     }
 
-    pub(super) async fn kill(&mut self) -> io::Result<()> {
+    pub(crate) async fn kill(&mut self) -> io::Result<()> {
         self.tree.terminate()?;
         self.armed = false;
         self.tree.disarm()?;
