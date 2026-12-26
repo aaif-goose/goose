@@ -720,10 +720,8 @@ async fn a_restored_confirmation_can_still_be_answered(saved: Option<&str>) -> R
     services
         .submit_tool_confirmation(&session_id, "call_add", saved, Permission::AllowOnce)
         .await?;
-    let messages = tokio::time::timeout(Duration::from_secs(5), stream_messages(stream)).await??;
-    assert!(messages
-        .iter()
-        .any(|message| message.as_concat_text().contains("request it again")));
+    tokio::time::timeout(Duration::from_secs(5), stream_messages(stream)).await??;
+    assert_eq!(api.call_count(), 1);
     assert_eq!(calculator.total(), 0);
     Ok(())
 }
