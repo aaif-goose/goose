@@ -5,6 +5,8 @@ use rmcp::model::{Annotations, CallToolResult, ContentBlock, TextContent};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use super::approved_write::{ApprovedWrite, SandboxRefusal};
+
 const NO_MATCH_PREVIEW_LINES: usize = 20;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -44,9 +46,13 @@ impl EditTools {
         working_dir: Option<&Path>,
     ) -> CallToolResult {
         let path = resolve_path(&params.path, working_dir);
+        let pinned = match pin_destination(&params.path, working_dir) {
+            Ok(pinned) => pinned,
+            Err(message) => return CallToolResult::error(vec![visible_text(message)]),
+        };
 
         if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() && !parent.exists() {
+            if pinned.is_none() && !parent.as_os_str().is_empty() && !parent.exists() {
                 if let Err(error) = fs::create_dir_all(parent) {
                     return CallToolResult::error(vec![visible_text(format!(
                         "Failed to create directory {}: {}",
@@ -59,7 +65,11 @@ impl EditTools {
 
         let is_new = !path.exists();
 
-        match fs::write(path, &params.content) {
+        let written = match &pinned {
+            Some(pinned) => pinned.write_now(&params.path, working_dir, params.content.as_bytes()),
+            None => fs::write(path, &params.content),
+        };
+        match written {
             Ok(()) => {
                 let line_count = params.content.lines().count();
                 let action = if is_new { "Created" } else { "Wrote" };
@@ -86,6 +96,10 @@ impl EditTools {
         working_dir: Option<&Path>,
     ) -> CallToolResult {
         let path = resolve_path(&params.path, working_dir);
+        let pinned = match pin_destination(&params.path, working_dir) {
+            Ok(pinned) => pinned,
+            Err(message) => return CallToolResult::error(vec![visible_text(message)]),
+        };
 
         let content = match fs::read_to_string(&path) {
             Ok(c) => c,
@@ -103,7 +117,11 @@ impl EditTools {
                 return CallToolResult::error(vec![visible_text(msg)]);
             }
         };
-        match fs::write(&path, &new_content) {
+        let written = match &pinned {
+            Some(pinned) => pinned.write_now(&params.path, working_dir, new_content.as_bytes()),
+            None => fs::write(&path, &new_content),
+        };
+        match written {
             Ok(()) => {
                 let old_lines = params.before.lines().count();
                 let new_lines = params.after.lines().count();
@@ -173,6 +191,22 @@ fn string_replace(content: &str, before: &str, after: &str) -> Result<String, St
             Err(msg)
         }
     }
+}
+
+/// `None` without a sandbox: there are no protected paths to redirect a write onto.
+fn pin_destination(
+    path: &str,
+    working_dir: Option<&Path>,
+) -> Result<Option<ApprovedWrite>, String> {
+    if !crate::sandbox::requested() {
+        return Ok(None);
+    }
+    ApprovedWrite::capture(path, working_dir).map(Some).map_err(
+        |error| match SandboxRefusal::in_io(&error) {
+            Some(refusal) => refusal.to_string(),
+            None => format!("Failed to write {path}: {error}"),
+        },
+    )
 }
 
 pub(super) fn resolve_path(path: &str, working_dir: Option<&Path>) -> PathBuf {

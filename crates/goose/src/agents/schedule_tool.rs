@@ -85,6 +85,12 @@ impl ScheduleTool {
                 )
             })?;
 
+        if matches!(action, "create" | "run_now" | "unpause") {
+            if let Some(refusal) = crate::sandbox::start_refusal(&format!("'{action}'")) {
+                return Err(ErrorData::new(ErrorCode::INVALID_REQUEST, refusal, None));
+            }
+        }
+
         match action {
             "list" => self.handle_list_jobs(self.scheduler.clone()).await,
             "create" => {

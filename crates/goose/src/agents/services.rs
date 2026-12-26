@@ -18,6 +18,7 @@ use crate::agents::extension::{ExtensionConfig, ExtensionError, ExtensionResult}
 use crate::agents::extension_manager::{
     client_context, ExtensionManager, ExtensionMutation, ExtensionSet,
 };
+use crate::agents::platform_extensions::developer::shell::shell_confinement;
 use crate::agents::platform_extensions::{PlatformExtensionContext, PlatformExtensions};
 use crate::agents::provider_manager::{provider_name_for, Backend, ProviderManager};
 use crate::agents::session_runtime::{Attachment, SessionRuntime};
@@ -43,6 +44,8 @@ use crate::conversation::message::{ActionRequiredData, Message, MessageContent};
 use crate::permission::permission_inspector::PermissionInspector;
 use crate::permission::{Permission, PermissionConfirmation};
 use crate::providers::base::{PermissionRouting, Provider};
+use crate::providers::codex::CODEX_PROVIDER_NAME;
+use crate::sandbox::Confinement;
 use crate::scheduler_trait::SchedulerTrait;
 use crate::security::adversary_inspector::AdversaryInspector;
 use crate::security::egress_inspector::EgressInspector;
@@ -464,10 +467,10 @@ impl StateMachineServices {
         )
     }
 
-    async fn session_tools(&self, session: &Session) -> Result<ToolSnapshot> {
+    async fn provider_runs_tool_loop(&self, session: &Session) -> bool {
         // A pinned backend may not be in the registry at all, so it answers
         // for itself when there is one.
-        let provider_runs_tool_loop = match self.providers.pinned(session).await {
+        match self.providers.pinned(session).await {
             Some(backend) => backend.manages_own_context(),
             None => match provider_name_for(session) {
                 Ok(name) => crate::providers::get_from_registry(&name)
@@ -475,7 +478,24 @@ impl StateMachineServices {
                     .is_ok_and(|entry| entry.runs_own_tool_loop()),
                 Err(_) => false,
             },
-        };
+        }
+    }
+
+    /// What the sandbox launcher confines in this session, for status output (CLI, ACP).
+    pub async fn confinement(&self, session_id: &str) -> Result<Confinement> {
+        let session = self.session_manager.get_session(session_id, false).await?;
+        let confinement = shell_confinement(Some(&session.working_dir)).await;
+        // The deprecated Codex CLI provider runs its own tools too, but doesn't declare it.
+        let codex = provider_name_for(&session).is_ok_and(|name| name == CODEX_PROVIDER_NAME);
+        Ok(if codex || self.provider_runs_tool_loop(&session).await {
+            confinement.unused()
+        } else {
+            confinement
+        })
+    }
+
+    async fn session_tools(&self, session: &Session) -> Result<ToolSnapshot> {
+        let provider_runs_tool_loop = self.provider_runs_tool_loop(session).await;
         let extensions = selection(session)
             .into_iter()
             .filter(|config| !self.is_extension_disabled(config))
