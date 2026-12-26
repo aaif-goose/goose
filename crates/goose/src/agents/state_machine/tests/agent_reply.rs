@@ -25,12 +25,15 @@ use crate::agents::{
 };
 use crate::config::permission::PermissionManager;
 use crate::config::GooseMode;
-use crate::conversation::message::{ActionRequiredData, Message, MessageContent};
+use crate::conversation::message::{ActionRequired, ActionRequiredData, Message, MessageContent};
 use crate::permission::Permission;
-use crate::providers::base::Provider;
+use crate::permission::PermissionConfirmation;
+use crate::providers::base::{MessageStream, PermissionRouting, Provider, ProviderUsage, Usage};
 use crate::session::{SessionManager, SessionType};
 use oi_kit_agent::mcp::client::McpClientTrait;
+use oi_kit_providers::errors::ProviderError;
 use oi_kit_providers::model::ModelConfig;
+use test_case::test_case;
 
 async fn agent_with_dummy_api() -> Result<(
     Arc<StateMachineServices>,
@@ -150,13 +153,16 @@ async fn enable_developer(services: &Arc<StateMachineServices>, session_id: &str
     Ok(())
 }
 
-fn confirmation_ids(messages: &[Message]) -> Vec<String> {
+/// The tool call ID and approval ID of each confirmation request.
+fn confirmation_ids(messages: &[Message]) -> Vec<(String, Option<String>)> {
     messages
         .iter()
         .flat_map(|message| &message.content)
         .filter_map(|content| match content {
             MessageContent::ActionRequired(action) => match &action.data {
-                ActionRequiredData::ToolConfirmation { id, .. } => Some(id.clone()),
+                ActionRequiredData::ToolConfirmation {
+                    id, approval_id, ..
+                } => Some((id.clone(), approval_id.clone())),
                 _ => None,
             },
             _ => None,
@@ -197,7 +203,7 @@ async fn state_machine_confirmation_through_agent_resumes_tool_call() -> Result<
         )
         .await?;
     let mut messages = Vec::new();
-    let confirmation_id = loop {
+    let (confirmation_id, approval_id) = loop {
         let event = stream
             .next()
             .await
@@ -237,7 +243,7 @@ async fn state_machine_confirmation_through_agent_resumes_tool_call() -> Result<
                 .expect("session conversation")
                 .messages()
         )
-        .contains(&confirmation_id));
+        .contains(&(confirmation_id.clone(), approval_id.clone())));
     }
 
     let replacement = Arc::new(CalculatorExtension::new(
@@ -254,7 +260,12 @@ async fn state_machine_confirmation_through_agent_resumes_tool_call() -> Result<
         .await;
 
     services
-        .submit_tool_confirmation(&session_config.id, &confirmation_id, Permission::AllowOnce)
+        .submit_tool_confirmation(
+            &session_config.id,
+            &confirmation_id,
+            approval_id.as_deref(),
+            Permission::AllowOnce,
+        )
         .await?;
     {
         let session = services
@@ -282,10 +293,20 @@ async fn state_machine_confirmation_through_agent_resumes_tool_call() -> Result<
             }));
     }
     services
-        .submit_tool_confirmation(&session_config.id, &confirmation_id, Permission::AllowOnce)
+        .submit_tool_confirmation(
+            &session_config.id,
+            &confirmation_id,
+            approval_id.as_deref(),
+            Permission::AllowOnce,
+        )
         .await?;
     assert!(services
-        .submit_tool_confirmation(&session_config.id, &confirmation_id, Permission::DenyOnce)
+        .submit_tool_confirmation(
+            &session_config.id,
+            &confirmation_id,
+            approval_id.as_deref(),
+            Permission::DenyOnce
+        )
         .await
         .is_err());
 
@@ -346,13 +367,23 @@ async fn state_machine_confirmation_through_agent_resumes_tool_call() -> Result<
     );
 
     assert!(services
-        .submit_tool_confirmation(&session_config.id, &confirmation_id, Permission::AllowOnce)
+        .submit_tool_confirmation(
+            &session_config.id,
+            &confirmation_id,
+            approval_id.as_deref(),
+            Permission::AllowOnce
+        )
         .await
         .is_err());
     assert_eq!(calculator.total(), 1);
 
     assert!(services
-        .submit_tool_confirmation(&session_config.id, "stale-request", Permission::AllowOnce)
+        .submit_tool_confirmation(
+            &session_config.id,
+            "stale-request",
+            None,
+            Permission::AllowOnce
+        )
         .await
         .is_err());
 
@@ -456,6 +487,245 @@ async fn stop_at_a_confirmation_interrupts_the_waiting_call() -> Result<()> {
     Ok(())
 }
 
+async fn next_confirmation(
+    stream: &mut futures::stream::BoxStream<'_, Result<AgentEvent>>,
+) -> Result<(String, Option<String>)> {
+    loop {
+        let event = stream
+            .next()
+            .await
+            .expect("state machine should request confirmation")?;
+        if let AgentEvent::Message(message) = event {
+            if let Some(request) = confirmation_ids(std::slice::from_ref(&message)).pop() {
+                return Ok(request);
+            }
+        }
+    }
+}
+
+#[test_case(Permission::AllowOnce; "allow")]
+#[test_case(Permission::DenyOnce; "deny")]
+#[tokio::test]
+async fn a_late_answer_does_not_reach_a_call_that_reuses_the_id(late: Permission) -> Result<()> {
+    let (services, api, session_id, calculator, _temp_dir) =
+        agent_with_calculator(crate::hooks::HookManager::default()).await?;
+    api.on("add one").calls([("call_add", ADD, value(1))]);
+    api.on("add ten").calls([("call_add", ADD, value(10))]);
+    api.on("result: 10").reply("the result is ten");
+    let session_config = SessionConfig {
+        id: session_id.clone(),
+        schedule_id: None,
+        max_turns: Some(2),
+    };
+
+    let cancel = CancellationToken::new();
+    let mut stream = services
+        .reply(
+            Message::user().with_text("add one"),
+            session_config.clone(),
+            Some(cancel.clone()),
+        )
+        .await?;
+    let (first_id, first_approval) = next_confirmation(&mut stream).await?;
+    cancel.cancel();
+    tokio::time::timeout(Duration::from_secs(5), stream_messages(stream)).await??;
+
+    let mut stream = services
+        .reply(
+            Message::user().with_text("add ten"),
+            session_config,
+            Some(CancellationToken::new()),
+        )
+        .await?;
+    let (second_id, second_approval) = next_confirmation(&mut stream).await?;
+    assert_eq!(first_id, second_id);
+    assert_ne!(first_approval, second_approval);
+
+    assert!(services
+        .submit_tool_confirmation(&session_id, &first_id, first_approval.as_deref(), late)
+        .await
+        .is_err());
+    assert_eq!(calculator.total(), 0);
+
+    services
+        .submit_tool_confirmation(
+            &session_id,
+            &second_id,
+            second_approval.as_deref(),
+            Permission::AllowOnce,
+        )
+        .await?;
+    tokio::time::timeout(Duration::from_secs(5), stream_messages(stream)).await??;
+    assert_eq!(calculator.total(), 10);
+    Ok(())
+}
+
+/// Asks for two approvals under one tool call ID in a single response, one after the other.
+#[derive(Debug, Default)]
+struct RepeatedIdProvider {
+    pending: Arc<tokio::sync::Mutex<Option<tokio::sync::oneshot::Sender<Permission>>>>,
+    answers: Arc<tokio::sync::Mutex<Vec<Permission>>>,
+}
+
+#[async_trait::async_trait]
+impl Provider for RepeatedIdProvider {
+    fn get_name(&self) -> &str {
+        "repeated-id"
+    }
+
+    fn permission_routing(&self) -> PermissionRouting {
+        PermissionRouting::ActionRequired
+    }
+
+    async fn handle_permission_confirmation(
+        &self,
+        _request_id: &str,
+        confirmation: &PermissionConfirmation,
+    ) -> bool {
+        match self.pending.lock().await.take() {
+            Some(pending) => pending.send(confirmation.permission.clone()).is_ok(),
+            None => false,
+        }
+    }
+
+    async fn stream(
+        &self,
+        _model_config: &ModelConfig,
+        _system: &str,
+        _messages: &[Message],
+        _tools: &[rmcp::model::Tool],
+    ) -> Result<MessageStream, ProviderError> {
+        let pending = Arc::clone(&self.pending);
+        let answers = Arc::clone(&self.answers);
+        Ok(Box::pin(async_stream::try_stream! {
+            for _ in 0..2 {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                *pending.lock().await = Some(tx);
+                let request = Message::assistant().with_action_required(
+                    "call",
+                    "tool".to_string(),
+                    Default::default(),
+                    None,
+                );
+                yield (Some(request), None);
+                let answer = rx.await.unwrap_or(Permission::Cancel);
+                answers.lock().await.push(answer);
+            }
+            yield (Some(Message::assistant().with_text("done")), None);
+            yield (None, Some(ProviderUsage::new("model".to_string(), Usage::default())));
+        }))
+    }
+}
+
+#[tokio::test]
+async fn a_turn_ends_after_two_answers_under_one_tool_call_id() -> Result<()> {
+    let (services, _api, session_id, _temp_dir) = agent_with_dummy_api().await?;
+    let provider = Arc::new(RepeatedIdProvider::default());
+    services
+        .update_provider(provider.clone(), ModelConfig::new("model"), &session_id)
+        .await?;
+    let session_config = SessionConfig {
+        id: session_id.clone(),
+        schedule_id: None,
+        max_turns: Some(2),
+    };
+    let mut stream = services
+        .reply(Message::user().with_text("go"), session_config, None)
+        .await?;
+
+    let mut permissions = vec![Permission::DenyOnce, Permission::AllowOnce];
+    let mut answered = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(event) = stream.next().await {
+            let AgentEvent::Message(message) = event? else {
+                continue;
+            };
+            for request in confirmation_ids(std::slice::from_ref(&message)) {
+                // Saving the response announces its requests again.
+                if answered.contains(&request) {
+                    continue;
+                }
+                let (id, approval_id) = &request;
+                let permission = permissions.pop().expect("only two requests");
+                services
+                    .submit_tool_confirmation(&session_id, id, approval_id.as_deref(), permission)
+                    .await?;
+                answered.push(request);
+            }
+        }
+        anyhow::Ok(())
+    })
+    .await??;
+
+    assert_eq!(answered.len(), 2);
+    assert_eq!(
+        *provider.answers.lock().await,
+        [Permission::AllowOnce, Permission::DenyOnce]
+    );
+    Ok(())
+}
+
+#[test_case(Some("approval"); "with an approval id")]
+#[test_case(None; "saved before approval ids")]
+#[tokio::test]
+async fn a_restored_confirmation_can_still_be_answered(saved: Option<&str>) -> Result<()> {
+    let (services, api, session_id, calculator, _temp_dir) =
+        agent_with_calculator(crate::hooks::HookManager::default()).await?;
+    // The tools it was asked with are gone after a restart, so the call is not run.
+    api.on(EXPIRED_APPROVAL_RESPONSE).reply("request it again");
+    for message in [
+        Message::user().with_text("add one"),
+        Message::assistant().with_tool_request(
+            "call_add",
+            Ok(serde_json::from_value(
+                json!({ "name": ADD, "arguments": value(1) }),
+            )?),
+        ),
+        Message::assistant()
+            .with_content(MessageContent::ActionRequired(ActionRequired {
+                data: ActionRequiredData::ToolConfirmation {
+                    id: "call_add".to_string(),
+                    approval_id: saved.map(str::to_string),
+                    tool_name: ADD.to_string(),
+                    arguments: Default::default(),
+                    prompt: None,
+                },
+            }))
+            .user_only(),
+    ] {
+        services
+            .session_manager
+            .add_message(&session_id, &message)
+            .await?;
+    }
+    let session_config = SessionConfig {
+        id: session_id.clone(),
+        schedule_id: None,
+        max_turns: Some(2),
+    };
+    let stream = services
+        .resume_turn(session_config, CancellationToken::new())
+        .await?
+        .expect("the saved request is still open");
+
+    assert!(services
+        .submit_tool_confirmation(
+            &session_id,
+            "call_add",
+            Some("another"),
+            Permission::AllowOnce
+        )
+        .await
+        .is_err());
+    services
+        .submit_tool_confirmation(&session_id, "call_add", saved, Permission::AllowOnce)
+        .await?;
+    tokio::time::timeout(Duration::from_secs(5), stream_messages(stream)).await??;
+    assert_eq!(api.call_count(), 1);
+    assert_eq!(calculator.total(), 0);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pre_tool_use_reports_the_advertised_working_dir_after_a_mid_run_change() -> Result<()> {
     let (hooks, _hook_dir, hook_log_path) = hook_log(&["PreToolUse"], 0)?;
@@ -532,7 +802,7 @@ async fn state_machine_rejects_resumed_approval_without_its_lease() -> Result<()
             Some(CancellationToken::new()),
         )
         .await?;
-    let confirmation_id = loop {
+    let (confirmation_id, approval_id) = loop {
         let event = stream
             .next()
             .await
@@ -551,7 +821,12 @@ async fn state_machine_rejects_resumed_approval_without_its_lease() -> Result<()
         .session(&session_config.id)
         .clear_tool_snapshot();
     services
-        .submit_tool_confirmation(&session_config.id, &confirmation_id, Permission::AllowOnce)
+        .submit_tool_confirmation(
+            &session_config.id,
+            &confirmation_id,
+            approval_id.as_deref(),
+            Permission::AllowOnce,
+        )
         .await?;
     stream_messages(stream).await?;
 
@@ -597,7 +872,7 @@ async fn state_machine_rejects_resumed_bang_shell_without_its_lease() -> Result<
             Some(CancellationToken::new()),
         )
         .await?;
-    let confirmation_id = loop {
+    let (confirmation_id, approval_id) = loop {
         let event = stream
             .next()
             .await
@@ -615,7 +890,12 @@ async fn state_machine_rejects_resumed_bang_shell_without_its_lease() -> Result<
         .session(&session_config.id)
         .clear_tool_snapshot();
     services
-        .submit_tool_confirmation(&session_config.id, &confirmation_id, Permission::AllowOnce)
+        .submit_tool_confirmation(
+            &session_config.id,
+            &confirmation_id,
+            approval_id.as_deref(),
+            Permission::AllowOnce,
+        )
         .await?;
     stream_messages(stream).await?;
 
@@ -1084,12 +1364,23 @@ async fn a_subagent_asks_the_parents_client_for_approval_in_the_parents_mode() -
             let MessageContent::ActionRequired(action) = content else {
                 continue;
             };
-            let ActionRequiredData::ToolConfirmation { id, tool_name, .. } = &action.data else {
+            let ActionRequiredData::ToolConfirmation {
+                id,
+                approval_id,
+                tool_name,
+                ..
+            } = &action.data
+            else {
                 continue;
             };
             approved_tools.push(tool_name.clone());
             services
-                .submit_tool_confirmation(&session_id, id, Permission::AllowOnce)
+                .submit_tool_confirmation(
+                    &session_id,
+                    id,
+                    approval_id.as_deref(),
+                    Permission::AllowOnce,
+                )
                 .await?;
         }
     }
@@ -1261,6 +1552,7 @@ async fn concurrent_subagents_get_their_own_answers_for_the_same_tool_call_id() 
             };
             let ActionRequiredData::ToolConfirmation {
                 id,
+                approval_id,
                 tool_name,
                 arguments,
                 ..
@@ -1280,7 +1572,7 @@ async fn concurrent_subagents_get_their_own_answers_for_the_same_tool_call_id() 
                 shell_request_ids.push(id.clone());
             }
             services
-                .submit_tool_confirmation(&session_id, id, permission)
+                .submit_tool_confirmation(&session_id, id, approval_id.as_deref(), permission)
                 .await?;
         }
     }
@@ -1494,14 +1786,25 @@ async fn reply_approving(
             let MessageContent::ActionRequired(action) = content else {
                 continue;
             };
-            let ActionRequiredData::ToolConfirmation { id, tool_name, .. } = &action.data else {
+            let ActionRequiredData::ToolConfirmation {
+                id,
+                approval_id,
+                tool_name,
+                ..
+            } = &action.data
+            else {
                 continue;
             };
             if Some(tool_name.as_str()) == stop_at_tool {
                 cancel.cancel();
             } else {
                 services
-                    .submit_tool_confirmation(session_id, id, Permission::AllowOnce)
+                    .submit_tool_confirmation(
+                        session_id,
+                        id,
+                        approval_id.as_deref(),
+                        Permission::AllowOnce,
+                    )
                     .await?;
             }
         }
@@ -1647,9 +1950,14 @@ async fn a_parent_tool_call_id_that_looks_forwarded_is_still_the_parents() -> Re
             continue;
         };
         texts.push(message.as_concat_text());
-        for id in confirmation_ids(std::slice::from_ref(&message)) {
+        for (id, approval_id) in confirmation_ids(std::slice::from_ref(&message)) {
             services
-                .submit_tool_confirmation(&session_id, &id, Permission::AllowOnce)
+                .submit_tool_confirmation(
+                    &session_id,
+                    &id,
+                    approval_id.as_deref(),
+                    Permission::AllowOnce,
+                )
                 .await?;
         }
     }

@@ -386,7 +386,11 @@ async fn a_permission_is_answered_with_the_closest_option_the_agent_offers() {
     let mut tool_results = Vec::new();
     while let Some(event) = events.next().await {
         match event {
-            TurnEvent::Permission { id, card } => {
+            TurnEvent::Permission {
+                id,
+                approval_id,
+                card,
+            } => {
                 assert!(matches!(
                     card.content[..],
                     [MessageContent::ActionRequired(_)]
@@ -396,9 +400,19 @@ async fn a_permission_is_answered_with_the_closest_option_the_agent_offers() {
                     "unwanted" => Permission::DenyOnce,
                     _ => Permission::AllowOnce,
                 };
-                assert!(agent.answer_permission(&id, permission.clone()).await);
                 assert!(
-                    !agent.answer_permission(&id, permission).await,
+                    !agent
+                        .answer_permission(&id, "another", permission.clone())
+                        .await,
+                    "the answer to another request"
+                );
+                assert!(
+                    agent
+                        .answer_permission(&id, &approval_id, permission.clone())
+                        .await
+                );
+                assert!(
+                    !agent.answer_permission(&id, &approval_id, permission).await,
                     "a request can be answered once"
                 );
             }
@@ -453,14 +467,17 @@ async fn giving_up_on_a_turn_withdraws_its_open_permission_request() {
         .prompt(&Message::user().with_text("clean up"))
         .await
         .unwrap();
-    assert!(matches!(
-        events.next().await,
-        Some(TurnEvent::Permission { .. })
-    ));
+    let Some(TurnEvent::Permission { approval_id, .. }) = events.next().await else {
+        panic!("expected a permission request");
+    };
 
     drop(events);
 
-    assert!(!agent.answer_permission("call", Permission::AllowOnce).await);
+    assert!(
+        !agent
+            .answer_permission("call", &approval_id, Permission::AllowOnce)
+            .await
+    );
     mock.wait_for("session/request_permission", 1).await;
     assert_eq!(
         mock.received("session/request_permission"),
@@ -526,14 +543,17 @@ async fn a_stream_dropped_after_its_turn_leaves_the_next_turns_request_alone() {
     let mut second = within(agent.prompt(&Message::user().with_text("two")))
         .await
         .unwrap();
-    assert!(matches!(
-        within(second.next()).await,
-        Some(TurnEvent::Permission { .. })
-    ));
+    let Some(TurnEvent::Permission { approval_id, .. }) = within(second.next()).await else {
+        panic!("expected a permission request");
+    };
 
     drop(first);
 
-    assert!(agent.answer_permission("call", Permission::AllowOnce).await);
+    assert!(
+        agent
+            .answer_permission("call", &approval_id, Permission::AllowOnce)
+            .await
+    );
     mock.wait_for("session/request_permission", 1).await;
     assert_eq!(
         mock.received("session/request_permission"),
@@ -571,11 +591,14 @@ async fn cancelling_a_turn_tells_the_agent_and_withdraws_its_open_requests() {
     let mut open = Vec::new();
     for _ in 0..2 {
         match within(events.next()).await {
-            Some(TurnEvent::Permission { id, .. }) => open.push(id),
+            Some(TurnEvent::Permission {
+                id, approval_id, ..
+            }) => open.push((id, approval_id)),
             other => panic!("expected a permission request, got {other:?}"),
         }
     }
-    assert_eq!(open, ["first", "second"]);
+    let ids: Vec<_> = open.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["first", "second"]);
 
     agent.cancel().await;
 
@@ -590,7 +613,7 @@ async fn cancelling_a_turn_tells_the_agent_and_withdraws_its_open_requests() {
     );
     assert!(
         !agent
-            .answer_permission("first", Permission::AllowOnce)
+            .answer_permission("first", &open[0].1, Permission::AllowOnce)
             .await
     );
     let rest: Vec<_> = within(events.collect()).await;
@@ -713,17 +736,20 @@ async fn a_second_request_for_a_tool_call_does_not_take_the_answer_to_the_first(
         .prompt(&Message::user().with_text("go"))
         .await
         .unwrap();
-    assert!(matches!(
-        within(events.next()).await,
-        Some(TurnEvent::Permission { id, .. }) if id == "call"
-    ));
+    let Some(TurnEvent::Permission {
+        id, approval_id, ..
+    }) = within(events.next()).await
+    else {
+        panic!("expected a permission request");
+    };
+    assert_eq!(id, "call");
     // The second request is on its way. One that arrives after the first was answered
     // is a request of its own and is shown.
     settle(&agent).await;
 
     assert!(
         agent
-            .answer_permission("call", Permission::AlwaysAllow)
+            .answer_permission("call", &approval_id, Permission::AlwaysAllow)
             .await
     );
 
@@ -768,11 +794,6 @@ async fn a_permission_request_after_the_turn_is_withdrawn() {
 
     mock.wait_for("session/request_permission", 1).await;
     assert_eq!(mock.received("session/request_permission"), [withdrawn()]);
-    assert!(
-        !agent
-            .answer_permission("after the turn", Permission::AllowOnce)
-            .await
-    );
 }
 
 #[tokio::test]

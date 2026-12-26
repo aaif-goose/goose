@@ -234,6 +234,7 @@ impl AcpConnection {
                 &acp_session_id,
                 PendingToolPermission {
                     request_id: request.id.clone(),
+                    approval_id: request.approval_id.clone(),
                     tool_name: request.tool_name.clone(),
                     arguments: request.arguments.clone(),
                     prompt: request.prompt.clone(),
