@@ -10,6 +10,7 @@ use chrono::{DateTime, Local, Utc};
 use tokio::sync::Mutex;
 use tokio_cron_scheduler::{job::JobId, Job, JobScheduler as TokioJobScheduler};
 use tokio_util::sync::CancellationToken;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::agents::{AgentEvent, SessionConfig, StateMachineServices};
 use crate::config::{resolve_extensions_for_new_session, Config, GooseMode};
@@ -31,6 +32,13 @@ type RunningTasksMap = HashMap<String, CancellationToken>;
 type JobsMap = HashMap<String, (JobId, ScheduledJob)>;
 
 use super::*;
+
+fn has_equivalent_job_id(jobs: &JobsMap, id: &str) -> bool {
+    jobs.contains_key(id)
+        || jobs
+            .keys()
+            .any(|existing_id| existing_id.nfc().eq(id.nfc()))
+}
 
 fn read_validated_schedule_recipe(source_path: &Path) -> Result<Vec<u8>, SchedulerError> {
     let mut source = open_regular_schedule_recipe(source_path).map_err(|error| {
@@ -280,7 +288,7 @@ impl Scheduler {
     ) -> Result<(), SchedulerError> {
         {
             let jobs_guard = self.jobs.lock().await;
-            if jobs_guard.contains_key(&original_job_spec.id) {
+            if has_equivalent_job_id(&jobs_guard, &original_job_spec.id) {
                 return Err(SchedulerError::JobIdExists(original_job_spec.id.clone()));
             }
         }
@@ -321,6 +329,18 @@ impl Scheduler {
 
             let destination_filename = format!("{}.{}", stored_job.id, original_extension);
             let destination_recipe_path = scheduled_recipes_dir.join(destination_filename);
+
+            if let Ok(canonical_dest) = destination_recipe_path.canonicalize() {
+                let jobs_guard = self.jobs.lock().await;
+                let collides_with_existing = jobs_guard.values().any(|(_, job)| {
+                    Path::new(&job.source)
+                        .canonicalize()
+                        .is_ok_and(|canonical_source| canonical_source == canonical_dest)
+                });
+                if collides_with_existing {
+                    return Err(SchedulerError::JobIdExists(stored_job.id.clone()));
+                }
+            }
 
             write_schedule_recipe_bytes(&destination_recipe_path, &recipe_bytes)?;
             stored_job.recipe_base_dir = original_recipe_path
@@ -406,7 +426,7 @@ impl Scheduler {
         let mut id = base_id.clone();
         let mut counter = 1;
 
-        while jobs_guard.contains_key(&id) {
+        while has_equivalent_job_id(&jobs_guard, &id) {
             id = format!("{}_{}", base_id, counter);
             counter += 1;
         }
@@ -1831,5 +1851,65 @@ mod tests {
         );
         assert!(scheduler.list_scheduled_jobs().await.is_empty());
         assert!(!temp_dir.path().join("scheduled_recipes").exists());
+    }
+
+    #[tokio::test]
+    async fn add_scheduled_job_rejects_unicode_equivalent_id_without_overwriting_recipe() {
+        let temp_dir = tempdir().unwrap();
+        let original_source = temp_dir.path().join("original.yaml");
+        let replacement_source = temp_dir.path().join("replacement.yaml");
+        let original_bytes = b"title: Original\ndescription: Original\nprompt: Run original\n";
+        let replacement_bytes =
+            b"title: Replacement\ndescription: Replacement\nprompt: Run replacement\n";
+        fs::write(&original_source, original_bytes).unwrap();
+        fs::write(&replacement_source, replacement_bytes).unwrap();
+
+        let storage_path = temp_dir.path().join("schedule.json");
+        let session_manager = Arc::new(SessionManager::new(temp_dir.path().to_path_buf()));
+        let scheduler = Scheduler::new(storage_path, session_manager).await.unwrap();
+
+        let make_job = |id: &str, source: &Path| ScheduledJob {
+            id: id.to_string(),
+            source: source.to_string_lossy().into_owned(),
+            cron: "0 0 0 1 1 *".to_string(),
+            last_run: None,
+            currently_running: false,
+            paused: false,
+            current_session_id: None,
+            process_start_time: None,
+            parameters: vec![],
+            recipe_base_dir: None,
+        };
+
+        scheduler
+            .add_scheduled_job(make_job("caf\u{00e9}", &original_source), true)
+            .await
+            .unwrap();
+
+        let error = scheduler
+            .add_scheduled_job(make_job("cafe\u{0301}", &replacement_source), true)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, SchedulerError::JobIdExists(id) if id == "cafe\u{0301}"));
+
+        let jobs = scheduler.list_scheduled_jobs().await;
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].id, "caf\u{00e9}");
+        assert_eq!(fs::read(&jobs[0].source).unwrap(), original_bytes);
+
+        scheduler
+            .add_scheduled_job(make_job("resume\u{0301}", &original_source), true)
+            .await
+            .unwrap();
+        let reverse_error = scheduler
+            .add_scheduled_job(make_job("resum\u{00e9}", &replacement_source), true)
+            .await
+            .unwrap_err();
+        assert!(matches!(reverse_error, SchedulerError::JobIdExists(id) if id == "resum\u{00e9}"));
+
+        let jobs = scheduler.list_scheduled_jobs().await;
+        assert_eq!(jobs.len(), 2);
+        let resume_job = jobs.iter().find(|job| job.id == "resume\u{0301}").unwrap();
+        assert_eq!(fs::read(&resume_job.source).unwrap(), original_bytes);
     }
 }

@@ -21,20 +21,27 @@ fn is_invalid_filename_char(c: char) -> bool {
 fn is_windows_reserved_name(id: &str) -> bool {
     // Windows reserves these device names even when followed by an extension (e.g. `{id}.yaml` or `CON.txt`).
     let stem = id.split('.').next().unwrap_or(id).trim_end_matches(' ');
-    let bytes = stem.as_bytes();
-    match bytes.len() {
-        3 => {
-            stem.eq_ignore_ascii_case("CON")
-                || stem.eq_ignore_ascii_case("PRN")
-                || stem.eq_ignore_ascii_case("AUX")
-                || stem.eq_ignore_ascii_case("NUL")
-        }
-        4 => {
-            (bytes[..3].eq_ignore_ascii_case(b"COM") || bytes[..3].eq_ignore_ascii_case(b"LPT"))
-                && matches!(bytes[3], b'1'..=b'9')
-        }
-        _ => false,
+    if stem.eq_ignore_ascii_case("CON")
+        || stem.eq_ignore_ascii_case("PRN")
+        || stem.eq_ignore_ascii_case("AUX")
+        || stem.eq_ignore_ascii_case("NUL")
+    {
+        return true;
     }
+
+    let Some(suffix) = stem
+        .get(..3)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT"))
+        .and_then(|_| stem.get(3..))
+    else {
+        return false;
+    };
+
+    let mut chars = suffix.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some('1'..='9' | '¹' | '²' | '³'), None)
+    )
 }
 
 fn validate_schedule_id(id: &str) -> Result<(), agent_client_protocol::Error> {
@@ -57,7 +64,7 @@ fn validate_schedule_id(id: &str) -> Result<(), agent_client_protocol::Error> {
 
     if is_windows_reserved_name(id) {
         return Err(agent_client_protocol::Error::invalid_params().data(
-            "Schedule name cannot be a reserved device name (CON, PRN, AUX, NUL, COM1-COM9, LPT1-LPT9)",
+            "Schedule name cannot be a reserved device name (CON, PRN, AUX, NUL, COM1-COM9, COM¹-COM³, LPT1-LPT9, LPT¹-LPT³)",
         ));
     }
 
@@ -449,6 +456,47 @@ mod tests {
         assert_eq!(std::fs::read(recipe_path).unwrap(), original_recipe);
     }
 
+    #[cfg(feature = "scheduler")]
+    #[tokio::test]
+    #[serial]
+    async fn unicode_equivalent_schedule_does_not_overwrite_existing_recipe() {
+        let root = tempfile::tempdir().unwrap();
+        let _guard = env_lock::lock_env([
+            ("GOOSE_DISABLE_KEYRING", Some("true")),
+            ("GOOSE_PATH_ROOT", root.path().to_str()),
+        ]);
+        let server = AcpServer::new(AcpServerFactoryConfig {
+            builtins: AcpBuiltinSelection::default(),
+            config_dir: root.path().join("config"),
+            goose_platform: GoosePlatform::GooseCli,
+            additional_source_roots: Vec::new(),
+            session_cwd: None,
+            enable_scheduler: true,
+        });
+        let connection = server.create_connection().await.unwrap();
+
+        let created = connection
+            .on_create_schedule(create_schedule_request("caf\u{00e9}", "original prompt"))
+            .await
+            .unwrap();
+        let recipe_path = created.job.source;
+        let original_recipe = std::fs::read(&recipe_path).unwrap();
+
+        let error = connection
+            .on_create_schedule(create_schedule_request(
+                "cafe\u{0301}",
+                "replacement prompt",
+            ))
+            .await
+            .expect_err("Unicode-equivalent schedule must be rejected");
+
+        assert_eq!(
+            error.code,
+            agent_client_protocol::Error::invalid_params().code
+        );
+        assert_eq!(std::fs::read(&recipe_path).unwrap(), original_recipe);
+    }
+
     #[tokio::test]
     #[serial]
     async fn disabled_scheduler_rejects_schedule_operations_without_recipe_writes() {
@@ -533,13 +581,16 @@ mod tests {
             "日本語スケジュール",
             "한국어-작업_1",
             "résumé 2026",
+            "caf\u{00e9}",
             "nightly",
             "daily-backup_1",
             "My Schedule 2",
             "backup.v2",
             "my.con",
+            "my.COM¹",
             "COM0",
             "COM10",
+            "COM¹0",
             "LPT0",
             "LPT10",
             "CONSOLE",
@@ -614,14 +665,32 @@ mod tests {
             "com1",
             "COM5",
             "COM9",
+            "COM¹",
+            "com¹",
+            "COM²",
+            "com²",
+            "COM³",
+            "com³",
             "LPT1",
             "lpt1",
             "LPT5",
             "lpt9",
+            "LPT¹",
+            "lpt¹",
+            "LPT²",
+            "lpt²",
+            "LPT³",
+            "lpt³",
             "CON.txt",
             "con.yaml",
             "COM1.backup",
+            "COM¹.yaml",
+            "com².backup",
+            "COM³ .txt",
             "lpt9.log",
+            "LPT¹.log",
+            "lpt².yaml",
+            "LPT³ .txt",
             "CON .txt",
         ] {
             assert_invalid_schedule_id(reserved, "reserved device name");
