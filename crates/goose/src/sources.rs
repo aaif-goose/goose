@@ -428,6 +428,40 @@ fn is_under_root(path: &Path, root: &Path) -> bool {
     canonicalize_or_original(path).starts_with(canonicalize_or_original(root))
 }
 
+fn canonicalize_nearest_existing_ancestor(path: &Path) -> std::io::Result<PathBuf> {
+    for ancestor in path.ancestors() {
+        if fs::symlink_metadata(ancestor).is_ok() {
+            return ancestor.canonicalize();
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        format!("No existing ancestor for \"{}\"", path.display()),
+    ))
+}
+
+fn ensure_within_project_dir(path: &Path, project_dir: &Path) -> Result<PathBuf, Error> {
+    let canonical_project_dir = project_dir.canonicalize().map_err(|_| {
+        Error::invalid_params().data(format!(
+            "Project directory \"{}\" does not exist",
+            project_dir.display()
+        ))
+    })?;
+    let outside_err = || {
+        Error::invalid_params().data(format!(
+            "Target path \"{}\" resolves outside project directory \"{}\"",
+            path.display(),
+            project_dir.display()
+        ))
+    };
+    let canonical_ancestor =
+        canonicalize_nearest_existing_ancestor(path).map_err(|_| outside_err())?;
+    if !canonical_ancestor.starts_with(&canonical_project_dir) {
+        return Err(outside_err());
+    }
+    Ok(canonical_ancestor)
+}
+
 fn is_read_only_agent_file(path: &Path, additional_roots: &[SourceRoot]) -> bool {
     additional_roots
         .iter()
@@ -680,6 +714,10 @@ pub fn create_source(
         SourceType::Skill => {
             validate_skill_name(name)?;
             let dir = skill_base_dir(global, project_dir)?.join(name);
+            let project_root = (!global).then_some(project_dir).flatten().map(Path::new);
+            if let Some(project_root) = project_root {
+                ensure_within_project_dir(&dir, project_root)?;
+            }
 
             if dir.exists() {
                 return Err(Error::invalid_params()
@@ -689,7 +727,12 @@ pub fn create_source(
             fs::create_dir_all(&dir).map_err(|e| {
                 Error::internal_error().data(format!("Failed to create source directory: {e}"))
             })?;
-            let file_path = dir.join("SKILL.md");
+            let file_path = match project_root {
+                Some(project_root) => {
+                    ensure_within_project_dir(&dir, project_root)?.join("SKILL.md")
+                }
+                None => dir.join("SKILL.md"),
+            };
             let md = build_skill_md(name, description, content, &properties);
             fs::write(&file_path, md).map_err(|e| {
                 Error::internal_error().data(format!("Failed to write SKILL.md: {e}"))
@@ -2140,5 +2183,101 @@ mod tests {
         )
         .unwrap_err();
         assert!(format!("{:?}", err).contains("not found"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_project_skill_rejects_symlinked_skills_dir_outside_project() {
+        use std::os::unix::fs::symlink;
+
+        let project = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let agents_dir = project.path().join(".agents");
+        std::fs::create_dir_all(&agents_dir).unwrap();
+        symlink(outside.path(), agents_dir.join("skills")).unwrap();
+
+        let err = create_source(
+            SourceType::Skill,
+            "demo",
+            "description",
+            "body",
+            false,
+            Some(project.path().to_str().unwrap()),
+            HashMap::new(),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, agent_client_protocol::ErrorCode::InvalidParams);
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+
+        let payload = serde_json::json!({
+            "version": 1,
+            "type": "skill",
+            "name": "demo",
+            "description": "description",
+            "content": "body",
+        })
+        .to_string();
+        let import_err =
+            import_sources(&payload, false, Some(project.path().to_str().unwrap())).unwrap_err();
+        assert_eq!(
+            import_err.code,
+            agent_client_protocol::ErrorCode::InvalidParams
+        );
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_project_skill_rejects_symlinked_agents_dir_outside_project() {
+        use std::os::unix::fs::symlink;
+
+        let project = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        symlink(outside.path(), project.path().join(".agents")).unwrap();
+
+        let err = create_source(
+            SourceType::Skill,
+            "demo",
+            "description",
+            "body",
+            false,
+            Some(project.path().to_str().unwrap()),
+            HashMap::new(),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, agent_client_protocol::ErrorCode::InvalidParams);
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_project_skill_allows_symlinked_project_dir() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = TempDir::new().unwrap();
+        let real_project = tmp.path().join("real-project");
+        let project_link = tmp.path().join("project-link");
+        std::fs::create_dir_all(&real_project).unwrap();
+        symlink(&real_project, &project_link).unwrap();
+
+        let created = create_source(
+            SourceType::Skill,
+            "demo",
+            "description",
+            "body",
+            false,
+            Some(project_link.to_str().unwrap()),
+            HashMap::new(),
+        )
+        .unwrap();
+
+        assert_eq!(created.name, "demo");
+        assert!(!created.global);
+        assert!(real_project
+            .join(".agents")
+            .join("skills")
+            .join("demo")
+            .join("SKILL.md")
+            .is_file());
     }
 }
