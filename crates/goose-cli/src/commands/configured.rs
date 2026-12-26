@@ -5,7 +5,7 @@ use goose::config::ConfiguredCommand;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
 pub struct ResolvedCommand {
@@ -76,6 +76,16 @@ pub fn exit_code_from_status(status: ExitStatus) -> i32 {
     1
 }
 
+#[cfg(unix)]
+pub fn run_configured_command(
+    name: &str,
+    command: &ConfiguredCommand,
+    trailing_args: &[OsString],
+) -> Result<ExitStatus> {
+    exec_configured_command_with_exe(name, command, &std::env::current_exe()?, trailing_args)
+}
+
+#[cfg(not(unix))]
 pub fn run_configured_command(
     name: &str,
     command: &ConfiguredCommand,
@@ -84,18 +94,34 @@ pub fn run_configured_command(
     run_configured_command_with_exe(name, command, &std::env::current_exe()?, trailing_args)
 }
 
-fn spawn_status(
+fn has_path_override(env: &BTreeMap<String, String>) -> bool {
+    env.keys().any(|key| {
+        if cfg!(windows) {
+            key.eq_ignore_ascii_case("PATH")
+        } else {
+            key == "PATH"
+        }
+    })
+}
+
+fn build_command(
     program: &OsStr,
     args: &[OsString],
     env: &BTreeMap<String, String>,
-) -> io::Result<ExitStatus> {
-    Command::new(program)
-        .args(args)
-        .envs(env)
+    fallback_path: Option<&OsStr>,
+) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    if let Some(path) = fallback_path {
+        if !has_path_override(env) {
+            cmd.env("PATH", path);
+        }
+    }
+    cmd.envs(env)
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
+        .stderr(Stdio::inherit());
+    cmd
 }
 
 fn is_bare_command_name(program: &OsStr) -> bool {
@@ -109,6 +135,81 @@ fn is_bare_command_name(program: &OsStr) -> bool {
             .any(std::path::is_separator)
 }
 
+fn resolve_search_path_fallback(
+    command: &ConfiguredCommand,
+    resolved: &ResolvedCommand,
+) -> Option<(PathBuf, Option<OsString>)> {
+    if command.cmd.is_none() || !is_bare_command_name(&resolved.program) {
+        return None;
+    }
+    let found = SearchPaths::builder()
+        .with_npm()
+        .resolve(&resolved.program)
+        .ok()?;
+    if found.as_os_str() == resolved.program {
+        return None;
+    }
+    let fallback_path = if has_path_override(&resolved.env) {
+        None
+    } else {
+        SearchPaths::builder().with_npm().path().ok()
+    };
+    Some((found, fallback_path))
+}
+
+fn format_launch_error(
+    name: &str,
+    command: &ConfiguredCommand,
+    program: &OsStr,
+    error: io::Error,
+) -> anyhow::Error {
+    let program = program.to_string_lossy();
+    if error.kind() == io::ErrorKind::NotFound {
+        if let Some(install) = command
+            .install
+            .as_deref()
+            .map(str::trim)
+            .filter(|install| !install.is_empty())
+        {
+            anyhow!("`{program}` not found.\nInstall with: {install}")
+        } else {
+            anyhow!("`{program}` not found.")
+        }
+    } else {
+        anyhow!("Failed to run configured command {name:?} (`{program}`): {error}")
+    }
+}
+
+#[cfg(unix)]
+fn exec_configured_command_with_exe(
+    name: &str,
+    command: &ConfiguredCommand,
+    goose_exe: &Path,
+    trailing_args: &[OsString],
+) -> Result<ExitStatus> {
+    use std::os::unix::process::CommandExt;
+
+    let resolved = resolve_configured_command(command, goose_exe, trailing_args);
+    let error = build_command(&resolved.program, &resolved.args, &resolved.env, None).exec();
+    let error = if error.kind() == io::ErrorKind::NotFound {
+        // Fall back to SearchPaths so npm-global bins and their runtimes resolve.
+        match resolve_search_path_fallback(command, &resolved) {
+            Some((found, fallback_path)) => build_command(
+                found.as_os_str(),
+                &resolved.args,
+                &resolved.env,
+                fallback_path.as_deref(),
+            )
+            .exec(),
+            None => error,
+        }
+    } else {
+        error
+    };
+    Err(format_launch_error(name, command, &resolved.program, error))
+}
+
+#[cfg(any(not(unix), test))]
 fn run_configured_command_with_exe(
     name: &str,
     command: &ConfiguredCommand,
@@ -117,41 +218,26 @@ fn run_configured_command_with_exe(
 ) -> Result<ExitStatus> {
     let resolved = resolve_configured_command(command, goose_exe, trailing_args);
 
-    let status = match spawn_status(&resolved.program, &resolved.args, &resolved.env) {
-        Ok(status) => Ok(status),
-        Err(error)
-            if error.kind() == io::ErrorKind::NotFound
-                && command.cmd.is_some()
-                && is_bare_command_name(&resolved.program) =>
-        {
-            // Fall back to SearchPaths so npm-global bins and Windows `.cmd` wrappers resolve.
-            match SearchPaths::builder().with_npm().resolve(&resolved.program) {
-                Ok(found) if found.as_os_str() != resolved.program => {
-                    spawn_status(found.as_os_str(), &resolved.args, &resolved.env)
+    let status =
+        match build_command(&resolved.program, &resolved.args, &resolved.env, None).status() {
+            Ok(status) => Ok(status),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // Fall back to SearchPaths so npm-global bins and Windows `.cmd` wrappers resolve.
+                match resolve_search_path_fallback(command, &resolved) {
+                    Some((found, fallback_path)) => build_command(
+                        found.as_os_str(),
+                        &resolved.args,
+                        &resolved.env,
+                        fallback_path.as_deref(),
+                    )
+                    .status(),
+                    None => Err(error),
                 }
-                _ => Err(error),
             }
-        }
-        Err(error) => Err(error),
-    };
+            Err(error) => Err(error),
+        };
 
-    status.map_err(|error| {
-        let program = resolved.program.to_string_lossy();
-        if error.kind() == io::ErrorKind::NotFound {
-            if let Some(install) = command
-                .install
-                .as_deref()
-                .map(str::trim)
-                .filter(|install| !install.is_empty())
-            {
-                anyhow!("`{program}` not found.\nInstall with: {install}")
-            } else {
-                anyhow!("`{program}` not found.")
-            }
-        } else {
-            anyhow!("Failed to run configured command {name:?} (`{program}`): {error}")
-        }
-    })
+    status.map_err(|error| format_launch_error(name, command, &resolved.program, error))
 }
 
 #[cfg(test)]
@@ -338,13 +424,25 @@ exit "$5""#
         use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir().unwrap();
+        let runtime_name = "goose-configured-search-path-test-runtime";
+        let runtime_path = dir.path().join(runtime_name);
+        std::fs::write(&runtime_path, "#!/bin/sh\nexit \"$1\"\n").unwrap();
+        std::fs::set_permissions(&runtime_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+
         let script_name = "goose-configured-search-path-test-client";
         let script_path = dir.path().join(script_name);
-        std::fs::write(&script_path, "#!/bin/sh\nexit \"$1\"\n").unwrap();
+        std::fs::write(
+            &script_path,
+            format!("#!/bin/sh\nexec {runtime_name} \"$1\"\n"),
+        )
+        .unwrap();
         std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let search_paths = serde_json::to_string(&[dir.path()]).unwrap();
-        let _guard = env_lock::lock_env([("GOOSE_SEARCH_PATHS", Some(search_paths.as_str()))]);
+        let _guard = env_lock::lock_env([
+            ("PATH", Some("/usr/bin:/bin")),
+            ("GOOSE_SEARCH_PATHS", Some(search_paths.as_str())),
+        ]);
 
         let command = ConfiguredCommand {
             cmd: Some(script_name.into()),
@@ -358,6 +456,27 @@ exit "$5""#
         )
         .unwrap();
         assert_eq!(exit_code_from_status(status), 42);
+
+        let override_dir = tempfile::tempdir().unwrap();
+        let override_runtime = override_dir.path().join(runtime_name);
+        std::fs::write(&override_runtime, "#!/bin/sh\nexit 23\n").unwrap();
+        std::fs::set_permissions(&override_runtime, std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        let override_path = format!("{}:/usr/bin:/bin", override_dir.path().display());
+
+        let with_path_override = ConfiguredCommand {
+            cmd: Some(script_name.into()),
+            env: BTreeMap::from([("PATH".into(), override_path)]),
+            ..Default::default()
+        };
+        let status = run_configured_command_with_exe(
+            "web",
+            &with_path_override,
+            Path::new("goose"),
+            &[OsString::from("42")],
+        )
+        .unwrap();
+        assert_eq!(exit_code_from_status(status), 23);
 
         let relative_cmd = format!("./{script_name}");
         let explicit = ConfiguredCommand {
