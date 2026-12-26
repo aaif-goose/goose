@@ -78,6 +78,8 @@ pub enum TurnEvent {
     Message(Message),
     Permission {
         id: String,
+        /// Tells this request from another with the same `id`.
+        approval_id: String,
         card: Message,
     },
     /// `stop_reason` is the protocol's name for it, such as `end_turn` or `cancelled`.
@@ -390,7 +392,8 @@ impl AcpAgent {
                         thought_run = None;
                         yield TurnEvent::Permission {
                             id: request.tool_call.tool_call_id.0.to_string(),
-                            card: convert::permission_card(&request, approval_id),
+                            card: convert::permission_card(&request, approval_id.clone()),
+                            approval_id,
                         };
                     }
                     PromptUpdate::Complete(stop_reason, usage) => {
@@ -415,30 +418,19 @@ impl AcpAgent {
         }))
     }
 
-    /// False when no request with this id is waiting for an answer.
-    pub async fn answer_permission(&self, id: &str, permission: Permission) -> bool {
-        self.answer_if(id, permission, |_| true)
-    }
-
-    /// Like `answer_permission`, for the request whose card has this approval ID and no other.
-    pub async fn answer_permission_request(
+    /// False when the request with this id and approval ID is not waiting for an answer.
+    pub async fn answer_permission(
         &self,
         id: &str,
         approval_id: &str,
         permission: Permission,
     ) -> bool {
-        self.answer_if(id, permission, |request| request.approval_id == approval_id)
-    }
-
-    fn answer_if(
-        &self,
-        id: &str,
-        permission: Permission,
-        matches: impl FnOnce(&connection::PendingPermission) -> bool,
-    ) -> bool {
         let request = {
             let mut open = self.shared.permissions.lock().unwrap();
-            if !open.get(id).is_some_and(matches) {
+            if !open
+                .get(id)
+                .is_some_and(|request| request.approval_id == approval_id)
+            {
                 return false;
             }
             open.remove(id)

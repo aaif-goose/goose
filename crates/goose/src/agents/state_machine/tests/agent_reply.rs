@@ -560,7 +560,7 @@ async fn a_late_answer_does_not_reach_a_call_that_reuses_the_id(late: Permission
     Ok(())
 }
 
-/// Asks for two approvals under one tool call ID in a single response, as an ACP agent can.
+/// Asks for two approvals under one tool call ID in a single response, one after the other.
 #[derive(Debug, Default)]
 struct RepeatedIdProvider {
     pending: Arc<tokio::sync::Mutex<Option<tokio::sync::oneshot::Sender<Permission>>>>,
@@ -669,8 +669,9 @@ async fn a_turn_ends_after_two_answers_under_one_tool_call_id() -> Result<()> {
 #[test_case(None; "saved before approval ids")]
 #[tokio::test]
 async fn a_restored_confirmation_can_still_be_answered(saved: Option<&str>) -> Result<()> {
-    let (services, _api, session_id, _calculator, _temp_dir) =
+    let (services, api, session_id, calculator, _temp_dir) =
         agent_with_calculator(crate::hooks::HookManager::default()).await?;
+    api.on("result: 1").reply("the result is one");
     for message in [
         Message::user().with_text("add one"),
         Message::assistant().with_tool_request(
@@ -701,7 +702,7 @@ async fn a_restored_confirmation_can_still_be_answered(saved: Option<&str>) -> R
         schedule_id: None,
         max_turns: Some(2),
     };
-    let _stream = services
+    let stream = services
         .resume_turn(session_config, CancellationToken::new())
         .await?
         .expect("the saved request is still open");
@@ -717,7 +718,10 @@ async fn a_restored_confirmation_can_still_be_answered(saved: Option<&str>) -> R
         .is_err());
     services
         .submit_tool_confirmation(&session_id, "call_add", saved, Permission::AllowOnce)
-        .await
+        .await?;
+    tokio::time::timeout(Duration::from_secs(5), stream_messages(stream)).await??;
+    assert_eq!(calculator.total(), 1);
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

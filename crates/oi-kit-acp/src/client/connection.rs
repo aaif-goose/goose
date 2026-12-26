@@ -340,8 +340,8 @@ pub(crate) async fn run(
                         return responder.respond(cancelled());
                     };
                     let approval_id = uuid::Uuid::new_v4().to_string();
-                    // `answer_permission` names the tool call and nothing else, so a request
-                    // that took the place of an open one would get the answer to the first.
+                    // One request per tool call: another would take the place of the open one,
+                    // which could then not be answered.
                     match shared
                         .permissions
                         .lock()

@@ -876,7 +876,7 @@ impl StateMachineServices {
                 Some(approval_id) => {
                     agent
                         .agent
-                        .answer_permission_request(request_id, approval_id, permission)
+                        .answer_permission(request_id, approval_id, permission)
                         .await
                 }
                 None => false,

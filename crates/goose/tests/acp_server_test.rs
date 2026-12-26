@@ -995,6 +995,124 @@ fn test_write_approval_destination(case: WriteApprovalCase) {
     });
 }
 
+/// A client can answer a request of a cancelled prompt after the next prompt asked about a
+/// call with the same ID.
+#[test]
+fn test_late_permission_answer_does_not_reach_the_next_request() {
+    use agent_client_protocol::schema::v1::{CancelNotification, RequestPermissionRequest};
+    use common_tests::fixtures::map_permission_response;
+
+    run_test(async {
+        let data_root = tempfile::tempdir().unwrap();
+        let work_dir = tempfile::tempdir().unwrap();
+        let work_path = work_dir.path().canonicalize().unwrap();
+        const FIRST: &str = "Write the first file";
+        const SECOND: &str = "Write the second file";
+        let openai = OpenAiFixture::new(
+            vec![
+                (
+                    FIRST.to_string(),
+                    concat!(
+                        r#"data: {"id":"write","model":"gpt-4.1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-write","type":"function","function":{"name":"write","arguments":"{\"path\":\"first.txt\",\"content\":\"first\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+                        "\n\ndata: [DONE]\n\n"
+                    ),
+                ),
+                (
+                    SECOND.to_string(),
+                    concat!(
+                        r#"data: {"id":"write","model":"gpt-4.1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-write","type":"function","function":{"name":"write","arguments":"{\"path\":\"second.txt\",\"content\":\"second\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+                        "\n\ndata: [DONE]\n\n"
+                    ),
+                ),
+                (
+                    SECOND.to_string(),
+                    include_str!("acp_test_data/openai_tool_result.txt"),
+                ),
+            ],
+            AcpServerConnection::expected_session_id(),
+        )
+        .await;
+        let (transport, _server, _permissions) = spawn_acp_server_in_process(
+            openai.uri(),
+            &["developer".to_string()],
+            data_root.path(),
+            GooseMode::Approve,
+            None,
+            TEST_MODEL,
+            true,
+        )
+        .await;
+        let (outgoing, incoming) = transport.into_parts();
+        let (requests_tx, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let cwd = work_path.clone();
+        tokio::time::timeout(
+            Duration::from_secs(15),
+            Client
+                .builder()
+                .on_receive_notification(
+                    |_: SessionNotification, _| async { Ok(()) },
+                    agent_client_protocol::on_receive_notification!(),
+                )
+                .on_receive_request(
+                    async move |request: RequestPermissionRequest, responder, _| {
+                        let _ = requests_tx.send((request, responder));
+                        Ok(())
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .connect_with(
+                    ByteStreams::new(outgoing, incoming),
+                    async move |cx: ConnectionTo<Agent>| {
+                        cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                            .block_task()
+                            .await?;
+                        let session = cx
+                            .send_request(NewSessionRequest::new(cwd))
+                            .block_task()
+                            .await?
+                            .session_id;
+                        let prompt = |text: &str| {
+                            cx.send_request(PromptRequest::new(
+                                session.clone(),
+                                vec![ContentBlock::Text(TextContent::new(text))],
+                            ))
+                            .block_task()
+                        };
+
+                        let cancelled = prompt(FIRST);
+                        let (first, late) = requests.recv().await.unwrap();
+                        cx.send_notification(CancelNotification::new(session.clone()))?;
+                        assert_eq!(cancelled.await?.stop_reason, StopReason::Cancelled);
+
+                        let turn = prompt(SECOND);
+                        let (second, current) = requests.recv().await.unwrap();
+                        assert_eq!(first.tool_call.tool_call_id, second.tool_call.tool_call_id);
+
+                        late.respond(map_permission_response(
+                            &first,
+                            PermissionDecision::AllowOnce,
+                        ))?;
+                        current.respond(map_permission_response(
+                            &second,
+                            PermissionDecision::RejectOnce,
+                        ))?;
+                        assert_eq!(turn.await?.stop_reason, StopReason::EndTurn);
+                        Ok(())
+                    },
+                ),
+        )
+        .await
+        .expect("the prompts timed out")
+        .unwrap();
+
+        assert!(!work_path.join("first.txt").exists());
+        assert!(
+            !work_path.join("second.txt").exists(),
+            "the answer to the first request approved the second"
+        );
+    });
+}
+
 #[test]
 fn test_initialize_doesnt_hit_provider() {
     run_test(async { run_initialize_doesnt_hit_provider::<AcpServerConnection>().await });
