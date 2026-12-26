@@ -828,10 +828,8 @@ impl StateMachineServices {
         let model_config = self.model_config_for_session(session_id).await?;
         let backend = self.backend(session_id).await?;
         match crate::providers::get_from_registry(backend.name()).await {
-            Ok(entry) => Ok(entry
-                .normalize_model_config(model_config.clone())
-                .unwrap_or(model_config)),
-            Err(_) => Ok(model_config),
+            Ok(entry) => entry.normalize_model_config(model_config),
+            Err(_) => crate::model_config::materialize_model_config(backend.name(), model_config),
         }
     }
 
@@ -1354,11 +1352,9 @@ impl StateMachineServices {
                     );
                 }
 
-                let context_limit = crate::context_limit::get_context_limit(
-                    provider.as_ref(),
-                    &model_config.model_name,
-                )
-                .await?;
+                let context_limit =
+                    crate::context_limit::get_context_limit(provider.as_ref(), &model_config)
+                        .await?;
                 self.create_state_machine(
                     provider,
                     model_config,
@@ -1377,7 +1373,7 @@ impl StateMachineServices {
                 if wants_structured_output {
                     bail!(recipe_unsupported_message(&agent.name));
                 }
-                let context_limit = agent.context_limit(&model_config.model_name).await?;
+                let context_limit = agent.context_limit(&model_config).await?;
                 // The agent knows what it answered in its own session; everything else
                 // in the conversation is news to it.
                 let remote_session_id = agent.agent.snapshot().session_id;
@@ -1484,8 +1480,7 @@ impl StateMachineServices {
             .await
             .ok();
         let model_config = if registry_entry.is_some() {
-            crate::model_config::materialize_model_config(provider_name, model_config.clone())
-                .unwrap_or(model_config)
+            crate::model_config::materialize_session_model_config(provider_name, model_config)?
         } else {
             model_config
         };
@@ -1503,10 +1498,10 @@ impl StateMachineServices {
             &backend.thinking_effort_support(),
         );
         let effective_model_config = match registry_entry {
-            Some(entry) => entry
-                .normalize_model_config(model_config.clone())
-                .unwrap_or_else(|_| model_config.clone()),
-            None => model_config.clone(),
+            Some(entry) => entry.normalize_model_config(model_config.clone())?,
+            None => {
+                crate::model_config::materialize_model_config(provider_name, model_config.clone())?
+            }
         };
 
         // A provider that manages its own model has to be told about the
@@ -1610,7 +1605,7 @@ impl StateMachineServices {
         let configured_model = |provider: &str| -> Result<_> {
             let model = crate::config::configured_model_for_provider(config, provider)
                 .ok_or_else(|| anyhow!("No model configured for provider '{provider}'"))?;
-            crate::model_config::model_config_from_user_config(provider, &model)
+            crate::model_config::session_model_config_from_user_config(provider, &model)
                 .with_context(|| format!("Could not configure model for provider '{provider}'"))
         };
 

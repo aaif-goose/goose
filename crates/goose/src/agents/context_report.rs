@@ -83,7 +83,7 @@ impl StateMachineServices {
         let backend = self.backend(session_id).await?;
         let model_config = self.effective_model_config_for_session(session_id).await?;
         let context_limit = backend
-            .context_limit(&model_config.model_name)
+            .context_limit(&model_config)
             .await
             .unwrap_or_else(|_| model_config.context_limit());
         let model = ContextReportModel {

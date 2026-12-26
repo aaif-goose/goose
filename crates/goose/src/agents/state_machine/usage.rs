@@ -36,7 +36,12 @@ pub(super) fn enrich(session: &Session, effects: &mut [GooseEffect], compaction:
         let GooseEffect::RecordUsage(usage) = &effects[index] else {
             continue;
         };
-        let (cost, cost_source) = resolve_usage_cost(session.provider_name.as_deref(), usage);
+        let selected_model = session
+            .model_config
+            .as_ref()
+            .map(|model| model.model_name.as_str());
+        let (cost, cost_source) =
+            resolve_usage_cost(session.provider_name.as_deref(), selected_model, usage);
 
         let mut enriched = usage.clone();
         enriched.cost = cost;

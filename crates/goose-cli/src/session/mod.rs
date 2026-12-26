@@ -1046,9 +1046,7 @@ impl CliSession {
             return Ok(());
         }
 
-        let current_context_limit = backend
-            .context_limit(&current_model_config.model_name)
-            .await?;
+        let current_context_limit = backend.context_limit(&current_model_config).await?;
 
         let new_backend = match session_backend(
             &self.services,
@@ -1077,9 +1075,7 @@ impl CliSession {
             return Ok(());
         }
 
-        let new_context_limit = new_backend
-            .context_limit(&new_model_config.model_name)
-            .await?;
+        let new_context_limit = new_backend.context_limit(&new_model_config).await?;
         if new_context_limit < current_context_limit {
             eprintln!(
                 "{}",
@@ -1970,7 +1966,7 @@ impl CliSession {
             .services
             .backend(&self.session_id)
             .await?
-            .context_limit(&model_config.model_name)
+            .context_limit(&model_config)
             .await?;
 
         let config = Config::global();
@@ -2861,7 +2857,7 @@ fn build_switched_model_config(
     model_name: &str,
     current_model_config: &oi_kit_providers::model::ModelConfig,
 ) -> Result<oi_kit_providers::model::ModelConfig> {
-    goose::model_config::model_config_from_user_config(provider_name, model_name)
+    goose::model_config::session_model_config_from_user_config(provider_name, model_name)
         .map(|config| {
             config
                 .with_temperature(current_model_config.temperature)

@@ -1233,57 +1233,57 @@ impl AcpConnection {
     ) -> Result<CanonicalModelInfoResponse, agent_client_protocol::Error> {
         use oi_kit_providers::model::ModelConfig;
 
+        let overrides =
+            crate::config::model_overrides::for_model(self.config()?, &req.provider, &req.model)
+                .invalid_params_err()?;
         let config_info =
             crate::providers::canonical_cost::configured_model_info(&req.provider, &req.model);
-        // Config-declared prices carry the config's currency; without them the
-        // response reports registry rates, which are USD.
-        let currency = crate::providers::canonical_cost::display_currency(config_info.as_ref());
-        let model_info = crate::providers::canonical::maybe_get_canonical_model(
+        let currency_info = if overrides.pricing.is_some() {
+            None
+        } else {
+            config_info.as_ref()
+        };
+        let currency = crate::providers::canonical_cost::display_currency(currency_info);
+        let canonical = crate::providers::canonical::maybe_get_canonical_model(
             &crate::providers::catalog_provider_id(&req.provider),
             &req.model,
-        )
-        .map(|canonical_model| {
+        );
+        let model_info = (canonical.is_some()
+            || config_info.is_some()
+            || overrides.context_limit.is_some()
+            || overrides.max_output_tokens.is_some()
+            || overrides.pricing.is_some())
+        .then(|| {
             let pricing =
                 crate::providers::canonical_cost::resolve_pricing(&req.provider, &req.model)
-                    .unwrap_or_else(|| canonical_model.cost.clone());
+                    .unwrap_or_default();
+            let model = ModelConfig::new(&req.model);
             CanonicalModelInfoDto {
-                provider: req.provider.clone(),
-                model: req.model.clone(),
-                context_limit: canonical_model.limit.context,
-                max_output_tokens: canonical_model.limit.output,
-                reasoning: canonical_model
-                    .reasoning
-                    .unwrap_or_else(|| ModelConfig::new(&req.model).is_reasoning_model()),
+                context_limit: overrides
+                    .context_limit
+                    .map(|limit| limit.get())
+                    .or_else(|| canonical.as_ref().map(|entry| entry.limit.context))
+                    .or_else(|| config_info.as_ref().and_then(|info| info.context_limit))
+                    .unwrap_or_else(|| model.context_limit()),
+                max_output_tokens: overrides
+                    .max_output_tokens
+                    .map(|limit| limit as usize)
+                    .or_else(|| canonical.as_ref().and_then(|entry| entry.limit.output)),
+                reasoning: canonical
+                    .as_ref()
+                    .and_then(|entry| entry.reasoning)
+                    .unwrap_or_else(|| {
+                        config_info.as_ref().is_some_and(|info| info.reasoning)
+                            || model.is_reasoning_model()
+                    }),
+                provider: req.provider,
+                model: req.model,
                 input_token_cost: pricing.input,
                 output_token_cost: pricing.output,
                 cache_read_token_cost: pricing.cache_read,
                 cache_write_token_cost: pricing.cache_write,
-                currency: currency.clone(),
+                currency,
             }
-        })
-        .or_else(|| {
-            crate::providers::canonical_cost::resolve_pricing(&req.provider, &req.model).and_then(
-                |pricing| {
-                    config_info.map(|info| CanonicalModelInfoDto {
-                        provider: req.provider.clone(),
-                        model: req.model.clone(),
-                        context_limit: info
-                            .context_limit
-                            .unwrap_or_else(|| ModelConfig::new(&req.model).context_limit()),
-                        // ModelInfo carries no max-output limit.
-                        max_output_tokens: None,
-                        // Configs deserialize a missing `reasoning` as false; keep
-                        // name-based detection for accustomed reasoning models.
-                        reasoning: info.reasoning
-                            || ModelConfig::new(&req.model).is_reasoning_model(),
-                        input_token_cost: pricing.input,
-                        output_token_cost: pricing.output,
-                        cache_read_token_cost: pricing.cache_read,
-                        cache_write_token_cost: pricing.cache_write,
-                        currency: currency.clone(),
-                    })
-                },
-            )
         });
 
         Ok(CanonicalModelInfoResponse { model_info })

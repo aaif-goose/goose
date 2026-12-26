@@ -698,12 +698,14 @@ fn resolve_default_provider_model_config(
             "No model configured for provider '{resolved_provider}'; select a model in settings"
         ))
     })?;
-    let resolved_model_config =
-        crate::model_config::model_config_from_user_config(&resolved_provider, &resolved_model)
-            .map_err(|error| {
-                agent_client_protocol::Error::internal_error()
-                    .data(format!("Failed to resolve model: {}", error))
-            })?;
+    let resolved_model_config = crate::model_config::session_model_config_from_user_config(
+        &resolved_provider,
+        &resolved_model,
+    )
+    .map_err(|error| {
+        agent_client_protocol::Error::internal_error()
+            .data(format!("Failed to resolve model: {}", error))
+    })?;
     Ok((resolved_provider, resolved_model_config))
 }
 
@@ -944,13 +946,10 @@ impl AcpConnection {
                 .get_session(session_id, false)
                 .await
                 .internal_err_ctx("Failed to load session for setup notifications")?;
-            let model_name = session
-                .model_config
-                .as_ref()
-                .map(|model| model.model_name.clone())
-                .ok_or_else(|| {
-                    agent_client_protocol::Error::internal_error().data("Session has no model")
-                })?;
+            let model = session.model_config.as_ref().ok_or_else(|| {
+                agent_client_protocol::Error::internal_error().data("Session has no model")
+            })?;
+            let model_name = model.model_name.clone();
             let provider_name = session.provider_name.clone();
             self.open_session(session_id).await?;
             let backend = self
@@ -959,7 +958,7 @@ impl AcpConnection {
                 .await
                 .internal_err_ctx("Failed to resolve session provider")?;
             let context_limit = backend
-                .context_limit(&model_name)
+                .context_limit(model)
                 .await
                 .internal_err_ctx("Failed to resolve context limit")?;
             let session = self
@@ -2070,7 +2069,7 @@ impl AcpConnection {
             agent_client_protocol::Error::internal_error().data("Session has no model")
         })?;
         backend
-            .context_limit(&model.model_name)
+            .context_limit(model)
             .await
             .internal_err_ctx("Failed to resolve context limit")
     }
@@ -2636,15 +2635,13 @@ impl AcpConnection {
                 .insert(session_id.to_owned(), target);
             return Ok(());
         };
-        let model_config =
-            crate::model_config::model_config_from_user_config_with_session_settings(
-                &target,
-                selection,
-                Some(&previous),
-                None,
-                None,
-            )
-            .invalid_params_err_ctx("Invalid model config")?;
+        let model_config = crate::model_config::session_model_config_with_inherited_settings(
+            &target,
+            selection,
+            Some(&previous),
+            None,
+        )
+        .invalid_params_err_ctx("Invalid model config")?;
         let switching = provider.is_some() || pending.is_some();
         if switching {
             self.services.providers.release(session_id);

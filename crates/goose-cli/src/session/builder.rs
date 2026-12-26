@@ -9,7 +9,7 @@ use goose::agents::{Container, ExtensionError, StateMachineServices, StateMachin
 use goose::config::extensions::name_to_key;
 use goose::config::resolve_extensions_for_new_session;
 use goose::config::{Config, ExtensionConfig, GooseMode};
-use goose::model_config::model_config_from_user_config;
+use goose::model_config::session_model_config_from_user_config;
 use goose::recipe::{Recipe, Response};
 use goose::session::session_manager::SessionType;
 use goose::session::{EnabledExtensionsState, SessionManager};
@@ -367,7 +367,7 @@ fn resolve_provider_and_model(
         config
     } else {
         let mut config =
-            goose::model_config::model_config_from_user_config(&provider_name, &model_name)
+            goose::model_config::session_model_config_from_user_config(&provider_name, &model_name)
                 .unwrap_or_else(|e| {
                     output::render_error(&format!("Failed to create model configuration: {}", e));
                     process::exit(1);
@@ -731,15 +731,14 @@ pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::
                     ))
                     .yellow()
                 );
-                let mut fallback_model_config =
-                    model_config_from_user_config(fallback_provider.as_str(), &fallback_model)
-                        .unwrap_or_else(|e| {
-                            output::render_error(&format!(
-                                "Failed to create model configuration: {}",
-                                e
-                            ));
-                            process::exit(1);
-                        });
+                let mut fallback_model_config = session_model_config_from_user_config(
+                    fallback_provider.as_str(),
+                    &fallback_model,
+                )
+                .unwrap_or_else(|e| {
+                    output::render_error(&format!("Failed to create model configuration: {}", e));
+                    process::exit(1);
+                });
                 if !session_config.interactive {
                     fallback_model_config = fallback_model_config.with_cache_ttl_clamped();
                 }
