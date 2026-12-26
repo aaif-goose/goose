@@ -299,9 +299,7 @@ Context limits are automatically detected based on your model name, but goose pr
 |-------|-------------|----------|---------|
 | **Main** | Set context limit for the main model (also serves as fallback for other models) | LiteLLM proxies, custom models with non-standard names | `GOOSE_CONTEXT_LIMIT` |
 
-:::info
-This setting only affects the displayed token usage and progress indicators. Actual context management is handled by your LLM, so you may experience more or less usage than the limit you set, regardless of what the display shows.
-:::
+goose uses the resolved context limit for usage indicators and its own compaction budget. Providers that manage their own context apply their own limits.
 
 This feature is particularly useful with:
 
@@ -312,18 +310,19 @@ This feature is particularly useful with:
 
 goose resolves context limits with the following precedence (highest to lowest):
 
-1. Global environment variable (`GOOSE_CONTEXT_LIMIT`)
-2. Explicit declarative or custom provider model configuration
-3. Provider runtime discovery
-4. Canonical model metadata
-5. Global default (128,000 tokens)
+1. An explicit session limit, where supported
+2. An [exact provider and model override](/docs/guides/config-files#model-overrides) or a limit declared in a custom provider's model configuration
+3. The global `GOOSE_CONTEXT_LIMIT` setting
+4. Provider model metadata and runtime discovery
+5. Canonical model metadata
+6. The fallback of 128,000 tokens
 
 **Configuration**
 
 <Tabs groupId="interface">
   <TabItem value="ui" label="goose Desktop" default>
 
-     Model context limit overrides are not yet available in the goose Desktop app.
+     Add your [model override](/docs/guides/config-files#model-overrides) to `config.yaml`.
 
   </TabItem>
   <TabItem value="cli" label="goose CLI">

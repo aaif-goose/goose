@@ -251,11 +251,14 @@ impl AgentSession {
             .ok_or_else(|| anyhow!("{}: agent returned no model config_options", self.name))
     }
 
-    pub async fn context_limit(&self, model: &str) -> Result<usize> {
-        let override_limit = Config::global().get_goose_context_limit()?;
+    pub async fn context_limit(&self, model: &ModelConfig) -> Result<usize> {
+        let override_limit = match model.context_limit {
+            Some(limit) => Some(limit),
+            None => crate::context_limit::configured_context_limit(&self.name, &model.model_name)?,
+        };
         Ok(
             ContextLimitResolver::new(crate::providers::catalog_provider_id(&self.name))
-                .resolve(model, override_limit, || async {
+                .resolve(&model.model_name, override_limit, || async {
                     let size = self.agent.snapshot().context_size;
                     Ok((size > 0).then_some(size as usize))
                 })
@@ -740,15 +743,30 @@ mod tests {
         {
             let _unset = env_lock::lock_env([("GOOSE_CONTEXT_LIMIT", None::<&str>)]);
             assert_eq!(
-                session.context_limit("test-model").await.unwrap(),
+                session
+                    .context_limit(&ModelConfig::new("test-model"))
+                    .await
+                    .unwrap(),
                 oi_kit_providers::model::DEFAULT_CONTEXT_LIMIT
             );
             run_prompt(&session, "current request").await;
-            assert_eq!(session.context_limit("test-model").await.unwrap(), 200_000);
+            assert_eq!(
+                session
+                    .context_limit(&ModelConfig::new("test-model"))
+                    .await
+                    .unwrap(),
+                200_000
+            );
         }
 
         let _override = env_lock::lock_env([("GOOSE_CONTEXT_LIMIT", Some("64"))]);
-        assert_eq!(session.context_limit("test-model").await.unwrap(), 64);
+        assert_eq!(
+            session
+                .context_limit(&ModelConfig::new("test-model"))
+                .await
+                .unwrap(),
+            64
+        );
     }
 
     #[tokio::test]

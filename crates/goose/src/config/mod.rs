@@ -4,6 +4,7 @@ mod experiments;
 pub mod extension_install;
 pub mod extensions;
 mod migrations;
+pub(crate) mod model_overrides;
 pub mod paths;
 pub mod permission;
 pub mod providers;

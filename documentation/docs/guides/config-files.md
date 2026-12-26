@@ -40,6 +40,26 @@ providers:
 
 `GOOSE_PROVIDER` and `GOOSE_MODEL` are still supported as environment variables and override the config file for that process. Older config files that use flat `GOOSE_PROVIDER` and `GOOSE_MODEL` keys are read for compatibility and migrated when goose updates the provider settings.
 
+## Model Overrides
+
+Use `GOOSE_MODEL_OVERRIDES` to configure a built-in or custom provider's model by its exact provider and model IDs. Each field is optional. Delete a field to restore its normal fallback, or remove the model entry to clear all its overrides.
+
+```yaml
+GOOSE_MODEL_OVERRIDES:
+  openai:
+    gpt-4o:
+      context_limit: 64000
+      max_output_tokens: 4096
+      pricing:
+        input_token_cost: 0.0000025
+        output_token_cost: 0.00001
+        cache_read_token_cost: 0.00000125
+```
+
+Explicit session limits take precedence where supported. The model override then takes precedence over the corresponding global setting (`GOOSE_CONTEXT_LIMIT` or `GOOSE_MAX_TOKENS`). Provider discovery and catalog defaults supply the remaining values. Goose resolves inherited limits again when you switch models or resume. Older sessions retain any output cap already saved with the session. Selecting the model again lets it inherit the current defaults.
+
+Pricing uses USD per token. Supply both `input_token_cost` and `output_token_cost`. `cache_read_token_cost` and `cache_write_token_cost` are optional. Zero is a valid rate. These rates affect estimates, and costs reported by the provider still take precedence.
+
 ## Global Settings
 
 The following settings can be configured at the root level of your config.yaml file:

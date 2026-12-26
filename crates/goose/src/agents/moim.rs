@@ -57,12 +57,11 @@ pub async fn turn_context_message(
     let context_limit = match (session.as_ref(), session_model_config.as_ref()) {
         (Some(session), Some(model_config)) => {
             match services.providers.provider_for(session).await {
-                Ok(provider) => crate::context_limit::get_context_limit(
-                    provider.as_ref(),
-                    &model_config.model_name,
-                )
-                .await
-                .ok(),
+                Ok(provider) => {
+                    crate::context_limit::get_context_limit(provider.as_ref(), model_config)
+                        .await
+                        .ok()
+                }
                 Err(_) => None,
             }
         }

@@ -2,10 +2,11 @@
 //!
 //! Price resolution precedence (highest first):
 //! 1. provider-reported costs (handled by callers before this module)
-//! 2. prices the user declared in a custom provider config file — users of
+//! 2. prices the user declared for this exact provider/model pair
+//! 3. prices the user declared in a custom provider config file — users of
 //!    custom endpoints (negotiated rates, gateways, self-hosting) know their
 //!    real prices better than a name-matched catalog entry
-//! 3. the active models.dev catalog (bundled or refreshed)
+//! 4. the active models.dev catalog (bundled or refreshed)
 //!
 //! Catalog cache rates are kept whenever the winning source does not declare
 //! cache pricing, so cached tokens are not overestimated at the full input
@@ -14,6 +15,7 @@
 use crate::config::declarative_providers::{
     custom_provider_file_path, deserialize_provider_config, DeclarativeProviderConfig,
 };
+use crate::config::{model_overrides, Config};
 use crate::providers::base::ModelInfo;
 use oi_kit_providers::canonical::{maybe_get_canonical_model, Pricing};
 use oi_kit_providers::conversation::token_usage::{CostSource, ProviderUsage, Usage};
@@ -32,12 +34,21 @@ pub fn estimate_model_cost(provider: &str, model: &str, usage: &Usage) -> Option
 /// estimated and provider-reported costs behave identically on either path.
 pub(crate) fn resolve_usage_cost(
     provider: Option<&str>,
+    selected_model: Option<&str>,
     usage: &ProviderUsage,
 ) -> (Option<f64>, Option<CostSource>) {
     if let Some(cost) = usage.cost {
         return (Some(cost), Some(CostSource::ProviderReported));
     }
-    match provider.and_then(|provider| estimate_model_cost(provider, &usage.model, &usage.usage)) {
+    let estimated = provider.and_then(|provider| {
+        resolve_pricing_for_request(
+            provider,
+            selected_model.unwrap_or(&usage.model),
+            &usage.model,
+        )
+        .and_then(|pricing| pricing.estimate_cost(&usage.usage))
+    });
+    match estimated {
         Some(cost) => (Some(cost), Some(CostSource::Estimated)),
         None => (None, None),
     }
@@ -46,10 +57,29 @@ pub(crate) fn resolve_usage_cost(
 /// Resolve the pricing for a provider/model honoring the precedence described
 /// in this module's documentation.
 pub(crate) fn resolve_pricing(provider: &str, model: &str) -> Option<Pricing> {
+    resolve_pricing_for_request(provider, model, model)
+}
+
+fn resolve_pricing_for_request(
+    provider: &str,
+    selected_model: &str,
+    model: &str,
+) -> Option<Pricing> {
     let canonical =
         maybe_get_canonical_model(&super::catalog_provider_id(provider), model).map(|c| c.cost);
-    let declared =
-        configured_model_info(provider, model).and_then(|info| pricing_from_model_info(&info));
+    let pricing_override =
+        match model_overrides::for_model(Config::global(), provider, selected_model) {
+            Ok(overrides) => overrides.pricing,
+            Err(error) => {
+                warn!(provider, selected_model, %error, "Could not read model pricing override");
+                return None;
+            }
+        };
+    let declared = pricing_override
+        .map(|pricing| pricing.into_pricing())
+        .or_else(|| {
+            configured_model_info(provider, model).and_then(|info| pricing_from_model_info(&info))
+        });
     match (declared, canonical) {
         (Some(declared), Some(base)) => Some(merge_pricing(declared, &base)),
         (Some(declared), None) => Some(declared),
@@ -172,7 +202,7 @@ mod tests {
         .with_cost(7.0, CostSource::ProviderReported);
 
         assert_eq!(
-            resolve_usage_cost(Some("chatgpt_codex"), &usage),
+            resolve_usage_cost(Some("chatgpt_codex"), None, &usage),
             (Some(7.0), Some(CostSource::ProviderReported))
         );
     }
