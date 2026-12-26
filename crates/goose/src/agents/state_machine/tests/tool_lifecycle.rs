@@ -365,6 +365,36 @@ async fn wrapper_recovers_leaked_tool_call_text_split_across_streamed_chunks() -
         .messages()
         .iter()
         .all(|message| !message.as_concat_text().contains("[TOOL_CALLS]")));
+    assert!(result.events.iter().any(|event| match event {
+        AgentEvent::Message(message) => message.content.iter().any(|content| {
+            content
+                .as_tool_request()
+                .and_then(|request| request.tool_call.as_ref().ok())
+                .is_some_and(|call| call.name.as_ref() == ADD)
+        }),
+        _ => false,
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn wrapper_quoted_tool_call_examples_stay_text() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_wrapper_deferral();
+    let quoted = format!(
+        "Example:\n```\n[TOOL_CALLS]{ADD}[ARGS]{{\"value\":1}}\n```\ninline `[TOOL_CALLS]{ADD}[ARGS]{{\"value\":1}}` and\n> [TOOL_CALLS]{ADD}[ARGS]{{\"value\":1}}"
+    );
+    api.on("show an example").reply(quoted.clone());
+    api.on("result: 1").reply("unexpected");
+
+    let result = pipeline.run(["show an example"]).await?;
+
+    assert_eq!(pipeline.calculator_total(), 0);
+    assert_eq!(api.call_count(), 1);
+    assert!(result.conversation().messages().iter().any(|message| {
+        message.as_concat_text().contains("[TOOL_CALLS]")
+            && message.as_concat_text().contains("```")
+    }));
     Ok(())
 }
 

@@ -7,7 +7,9 @@ use anyhow::Result;
 use async_trait::async_trait;
 use futures::StreamExt;
 use oi_kit_provider_types::base::Provider;
-use oi_kit_provider_types::conversation::message::{InferenceMetadata, Message, MessageContent};
+use oi_kit_provider_types::conversation::message::{
+    InferenceMetadata, Message, MessageContent, MessageContentBlock,
+};
 use oi_kit_provider_types::conversation::token_usage::ProviderUsage;
 use oi_kit_provider_types::conversation::{
     effective_role, fix_conversation, merge_consecutive_messages_for_request, Conversation,
@@ -698,20 +700,51 @@ impl<S: MachineSession, E: InferenceEffect> InferenceRunner<'_, S, E> {
             let empty_output = self.output().accumulator.iter().all(is_empty_response);
             if !operations.is_empty() {
                 let mut accumulated = std::mem::take(&mut self.output().accumulator);
-                let mut amended: Result<()> = Ok(());
-                'amend: for message in accumulated.messages_mut() {
+                let mut amended: Result<Vec<Message>> = Ok(Vec::new());
+                for message in accumulated.messages_mut() {
+                    let before: HashSet<String> = message
+                        .content
+                        .iter()
+                        .filter_map(MessageContent::as_tool_request)
+                        .map(|request| request.id.clone())
+                        .collect();
                     for operation in operations {
                         if let Err(error) = operation
                             .amend_incoming_message(session, conversation, &tools, message)
                             .await
                         {
                             amended = Err(error);
-                            break 'amend;
+                            break;
+                        }
+                    }
+                    if amended.is_err() {
+                        break;
+                    }
+                    let added: Vec<MessageContentBlock> = message
+                        .content
+                        .iter()
+                        .filter(|content| {
+                            content
+                                .as_tool_request()
+                                .is_some_and(|request| !before.contains(&request.id))
+                        })
+                        .cloned()
+                        .collect();
+                    if !added.is_empty() {
+                        let mut event = message.clone().with_generated_id_if_missing();
+                        message.id = event.id.clone();
+                        event.content = added;
+                        if let Ok(added) = &mut amended {
+                            added.push(event);
                         }
                     }
                 }
                 self.output().accumulator = accumulated;
-                amended?;
+                for event in amended? {
+                    if !hide_response {
+                        emit.emit(crate::events::AgentEvent::Message(event));
+                    }
+                }
             }
             if empty_output && !emit.cancel_token().is_cancelled() {
                 let mut message = Message::assistant();

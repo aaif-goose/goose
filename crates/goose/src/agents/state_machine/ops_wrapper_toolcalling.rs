@@ -1,6 +1,7 @@
 //! Engine-agnostic deferred tool calling through a fixed `call_tool` envelope.
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::{Arc, Mutex as StdMutex};
 
 use anyhow::Result;
@@ -531,39 +532,140 @@ fn rewrite_history_for_wrapper(
     rewritten
 }
 
+/// Markdown code spans hold quoted examples rather than live tool calls.
+fn code_spans(text: &str) -> Vec<Range<usize>> {
+    let mut spans: Vec<Range<usize>> = Vec::new();
+    let mut fence: Option<(usize, u8, usize)> = None;
+    let mut offset = 0usize;
+    for line in text.split_inclusive('\n') {
+        let line_start = offset;
+        offset += line.len();
+        let trimmed = line.trim_start_matches(' ');
+        let indent = line.len() - trimmed.len();
+        let bytes = trimmed.as_bytes();
+        let marker = bytes
+            .first()
+            .copied()
+            .filter(|byte| matches!(byte, b'`' | b'~'));
+        let run = marker.map_or(0, |byte| bytes.iter().take_while(|b| **b == byte).count());
+        let rest = trimmed.get(run..).unwrap_or_default();
+        if let Some((start, ch, len)) = fence {
+            if indent <= 3 && marker == Some(ch) && run >= len && rest.trim().is_empty() {
+                spans.push(start..offset);
+                fence = None;
+            }
+        } else if let Some(ch) = marker {
+            if indent <= 3 && run >= 3 && !rest.contains(char::from(ch)) {
+                fence = Some((line_start, ch, run));
+            }
+        }
+    }
+    if let Some((start, _, _)) = fence {
+        spans.push(start..text.len());
+    }
+    let mut inline = Vec::new();
+    let mut cursor = 0usize;
+    for span in &spans {
+        inline_code_spans(text, cursor, span.start, &mut inline);
+        cursor = span.end;
+    }
+    inline_code_spans(text, cursor, text.len(), &mut inline);
+    spans.extend(inline);
+    spans.sort_by_key(|span| span.start);
+    spans
+}
+
+fn inline_code_spans(text: &str, start: usize, end: usize, spans: &mut Vec<Range<usize>>) {
+    let bytes = text.as_bytes();
+    let mut index = start;
+    while index < end {
+        if bytes[index] != b'`' {
+            index += 1;
+            continue;
+        }
+        let open = index;
+        while index < end && bytes[index] == b'`' {
+            index += 1;
+        }
+        let ticks = index - open;
+        let mut probe = index;
+        let mut close = None;
+        while probe < end {
+            if bytes[probe] == b'`' {
+                let close_open = probe;
+                while probe < end && bytes[probe] == b'`' {
+                    probe += 1;
+                }
+                if probe - close_open == ticks {
+                    close = Some(probe);
+                    break;
+                }
+            } else if bytes[probe] == b'\n' {
+                let next = probe + 1;
+                let line = text.get(next..end).unwrap_or_default();
+                let line_end = line.find('\n').map_or(end, |position| next + position);
+                let segment = text.get(next..line_end).unwrap_or_default();
+                if segment.trim().is_empty() {
+                    break;
+                }
+                probe += 1;
+            } else {
+                probe += 1;
+            }
+        }
+        if let Some(close_end) = close {
+            spans.push(open..close_end);
+            index = close_end;
+        }
+    }
+}
+
 /// Turns leaked `[TOOL_CALLS]name[ARGS]{json}` text into tool requests.
 fn parse_leaked_tool_calls(
     text: &str,
     advertised_tools: &[Tool],
     available_tools: &[Tool],
 ) -> (String, Vec<MessageContentBlock>) {
+    const MARKER: &str = "[TOOL_CALLS]";
+    let code = code_spans(text);
     let mut remainder = String::new();
     let mut calls = Vec::new();
-    let mut rest = text;
+    let mut cursor = 0usize;
     loop {
-        let Some((before, after_marker)) = rest.split_once("[TOOL_CALLS]") else {
-            remainder.push_str(rest);
+        let Some(found) = text.get(cursor..).and_then(|rest| rest.find(MARKER)) else {
+            remainder.push_str(text.get(cursor..).unwrap_or_default());
             break;
         };
-        remainder.push_str(before);
+        let position = cursor + found;
+        let line_start = text
+            .get(..position)
+            .and_then(|before| before.rfind('\n'))
+            .map_or(0, |index| index + 1);
+        let line_prefix = text.get(line_start..position).unwrap_or_default();
+        let quoted = code.iter().any(|span| span.contains(&position))
+            || line_prefix.trim_start().starts_with('>');
+        if quoted {
+            remainder.push_str(
+                text.get(cursor..position + MARKER.len())
+                    .unwrap_or_default(),
+            );
+            cursor = position + MARKER.len();
+            continue;
+        }
+        remainder.push_str(text.get(cursor..position).unwrap_or_default());
+        let after_marker = text.get(position + MARKER.len()..).unwrap_or_default();
         let Some((name, json_slice)) = after_marker.split_once("[ARGS]") else {
-            remainder.push_str("[TOOL_CALLS]");
-            remainder.push_str(after_marker);
+            remainder.push_str(text.get(position..).unwrap_or_default());
             break;
         };
         let name = name.trim();
         let mut stream =
             serde_json::Deserializer::from_str(json_slice).into_iter::<serde_json::Value>();
         let Some(Ok(serde_json::Value::Object(arguments))) = stream.next() else {
-            remainder.push_str("[TOOL_CALLS]");
-            remainder.push_str(after_marker);
+            remainder.push_str(text.get(position..).unwrap_or_default());
             break;
         };
-        let Some(mut tail) = json_slice.get(stream.byte_offset()..) else {
-            remainder.push_str("[TOOL_CALLS]");
-            remainder.push_str(after_marker);
-            break;
-        };
+        let json_start = position + MARKER.len() + (after_marker.len() - json_slice.len());
         let hidden_mcp_tool = available_tools
             .iter()
             .any(|tool| tool.name.as_ref() == name)
@@ -576,8 +678,7 @@ fn parse_leaked_tool_calls(
                 .iter()
                 .any(|tool| tool.name.as_ref() == name);
         if !known {
-            remainder.push_str("[TOOL_CALLS]");
-            remainder.push_str(after_marker);
+            remainder.push_str(text.get(position..).unwrap_or_default());
             break;
         }
         let request = if hidden_mcp_tool {
@@ -598,10 +699,14 @@ fn parse_leaked_tool_calls(
         };
         let id = format!("call_leaked_{}", Uuid::new_v4());
         calls.push(MessageContentBlock::tool_request(id, Ok(request)));
-        if let Some(after_close) = tail.strip_prefix("[/TOOL_CALLS]") {
-            tail = after_close;
+        let mut next = json_start + stream.byte_offset();
+        if text
+            .get(next..)
+            .is_some_and(|rest| rest.starts_with("[/TOOL_CALLS]"))
+        {
+            next += "[/TOOL_CALLS]".len();
         }
-        rest = tail;
+        cursor = next;
     }
     (remainder, calls)
 }
@@ -994,6 +1099,16 @@ mod tests {
             call.arguments.as_ref().unwrap()["calendar_name"],
             "watch-list"
         );
+    }
+
+    #[test]
+    fn code_spans_cover_fences_and_inline_runs() {
+        let text = "a\n```rust\ncode\n```\nb `inline` c\n~~~\nunclosed tilde";
+        let spans = code_spans(text);
+        assert_eq!(spans.len(), 3);
+        assert_eq!(&text[spans[0].clone()], "```rust\ncode\n```\n");
+        assert_eq!(&text[spans[1].clone()], "`inline`");
+        assert_eq!(&text[spans[2].clone()], "~~~\nunclosed tilde");
     }
 
     #[test]
