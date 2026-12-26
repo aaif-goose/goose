@@ -671,7 +671,8 @@ async fn a_turn_ends_after_two_answers_under_one_tool_call_id() -> Result<()> {
 async fn a_restored_confirmation_can_still_be_answered(saved: Option<&str>) -> Result<()> {
     let (services, api, session_id, calculator, _temp_dir) =
         agent_with_calculator(crate::hooks::HookManager::default()).await?;
-    api.on("result: 1").reply("the result is one");
+    // The tools it was asked with are gone after a restart, so the call is not run.
+    api.on(EXPIRED_APPROVAL_RESPONSE).reply("request it again");
     for message in [
         Message::user().with_text("add one"),
         Message::assistant().with_tool_request(
@@ -719,8 +720,11 @@ async fn a_restored_confirmation_can_still_be_answered(saved: Option<&str>) -> R
     services
         .submit_tool_confirmation(&session_id, "call_add", saved, Permission::AllowOnce)
         .await?;
-    tokio::time::timeout(Duration::from_secs(5), stream_messages(stream)).await??;
-    assert_eq!(calculator.total(), 1);
+    let messages = tokio::time::timeout(Duration::from_secs(5), stream_messages(stream)).await??;
+    assert!(messages
+        .iter()
+        .any(|message| message.as_concat_text().contains("request it again")));
+    assert_eq!(calculator.total(), 0);
     Ok(())
 }
 

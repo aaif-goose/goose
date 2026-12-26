@@ -1096,7 +1096,11 @@ fn test_late_permission_answer_does_not_reach_the_next_request() {
                             &second,
                             PermissionDecision::RejectOnce,
                         ))?;
-                        assert_eq!(turn.await?.stop_reason, StopReason::EndTurn);
+                        assert_eq!(
+                            turn.await?.stop_reason,
+                            StopReason::EndTurn,
+                            "the second request took the answer to the first"
+                        );
                         Ok(())
                     },
                 ),
