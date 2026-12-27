@@ -378,6 +378,23 @@ async fn wrapper_recovers_leaked_tool_call_text_split_across_streamed_chunks() -
 }
 
 #[tokio::test]
+async fn wrapper_coalesces_split_text_before_recovering_multiple_calls() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_wrapper_deferral();
+    api.on("add both").reply(format!(
+        "[TOOL_CALLS]{ADD}[ARGS]{{  \"value\":1}}[TOOL_CALLS]{ADD}[ARGS]{{\"value\":2}}"
+    ));
+    api.on("result: 3").reply("three");
+
+    let result = pipeline.run(["add both"]).await?;
+
+    assert_eq!(pipeline.calculator_total(), 3);
+    result.assert_message(-2, ToolResponse, "result: 3");
+    result.assert_message(-1, Agent, "three");
+    Ok(())
+}
+
+#[tokio::test]
 async fn wrapper_quoted_tool_call_examples_stay_text() -> Result<()> {
     let (pipeline, api) = test_pipeline().await?;
     let pipeline = pipeline.with_wrapper_deferral();

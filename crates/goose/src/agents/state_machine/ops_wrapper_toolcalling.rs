@@ -711,6 +711,21 @@ fn parse_leaked_tool_calls(
     (remainder, calls)
 }
 
+fn coalesce_adjacent_text(content: Vec<MessageContentBlock>) -> Vec<MessageContentBlock> {
+    let mut merged: Vec<MessageContentBlock> = Vec::with_capacity(content.len());
+    for block in content {
+        match (merged.last_mut(), block) {
+            (Some(MessageContentBlock::Text(last)), MessageContentBlock::Text(new))
+                if last.meta == new.meta && last.annotations == new.annotations =>
+            {
+                last.text.push_str(&new.text);
+            }
+            (_, block) => merged.push(block),
+        }
+    }
+    merged
+}
+
 fn recover_leaked_tool_calls(
     message: &mut Message,
     advertised_tools: &[Tool],
@@ -725,7 +740,7 @@ fn recover_leaked_tool_calls(
     {
         return;
     }
-    let content = std::mem::take(&mut message.content);
+    let content = coalesce_adjacent_text(std::mem::take(&mut message.content));
     let mut rebuilt = Vec::with_capacity(content.len());
     for content in content {
         match content {
@@ -1106,9 +1121,9 @@ mod tests {
         let text = "a\n```rust\ncode\n```\nb `inline` c\n~~~\nunclosed tilde";
         let spans = code_spans(text);
         assert_eq!(spans.len(), 3);
-        assert_eq!(&text[spans[0].clone()], "```rust\ncode\n```\n");
-        assert_eq!(&text[spans[1].clone()], "`inline`");
-        assert_eq!(&text[spans[2].clone()], "~~~\nunclosed tilde");
+        assert_eq!(text.get(spans[0].clone()), Some("```rust\ncode\n```\n"));
+        assert_eq!(text.get(spans[1].clone()), Some("`inline`"));
+        assert_eq!(text.get(spans[2].clone()), Some("~~~\nunclosed tilde"));
     }
 
     #[test]
