@@ -265,7 +265,7 @@ impl AcpConnection {
         };
 
         let mut tool_requests = HashMap::new();
-        let mut completed_tool_calls = HashSet::new();
+        let mut completed_tool_calls = self.load_completed_tool_calls(&session_id).await;
         let mut outcome_message_id: Option<String> = None;
         let mut outcome = String::new();
         let target = SessionTarget {
