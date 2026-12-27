@@ -620,8 +620,8 @@ impl<C: ExtensionSpec> ExtensionManager<C> {
         })
     }
 
-    /// Resolve a freshly loaded selection. If it changes during the load, retry
-    /// so the old selection cannot put a removed slot back into the cache.
+    /// Resolve a freshly loaded selection. Retry if the selection changes or
+    /// the scope is released during the load.
     pub async fn resolve_selected<T, E, F>(
         self: &Arc<Self>,
         scope_id: &str,
@@ -923,7 +923,7 @@ impl<C: ExtensionSpec> ExtensionManager<C> {
     /// Processes stop once no lease holds them.
     pub async fn release(&self, session_id: &str) {
         let revision = self.selection_revision(session_id);
-        let _selection = revision.lock().await;
+        let mut selection = revision.lock().await;
         let mut scopes = self.scopes.lock().await;
         let mut enabling = self.enabling.lock().await;
         scopes.remove(session_id);
@@ -932,6 +932,7 @@ impl<C: ExtensionSpec> ExtensionManager<C> {
             .lock()
             .expect("clients mutex poisoned")
             .remove(session_id);
+        *selection += 1;
     }
 }
 

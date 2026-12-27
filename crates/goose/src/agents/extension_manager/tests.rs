@@ -1181,6 +1181,46 @@ async fn resolving_an_old_selection_does_not_restore_a_disabled_slot() -> Result
 }
 
 #[tokio::test]
+async fn releasing_a_deleted_session_invalidates_an_in_flight_selection() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let manager = StateMachineServices::for_tool_tests(dir.path().to_path_buf());
+    let session = session_selecting(
+        &manager,
+        dir.path(),
+        vec![fixture_config("fixture", serve_fixture)],
+    )
+    .await;
+    let extensions = &manager.extension_manager;
+    let loaded = tokio::sync::Notify::new();
+    let released = tokio::sync::Notify::new();
+
+    let resolve = extensions.resolve_selected(&session.id, || async {
+        let configs = extensions.get_extension_configs(&session.id).await?;
+        loaded.notify_one();
+        released.notified().await;
+        let set = ExtensionSet::new(&session.id, Some(dir.path().to_path_buf()), configs)?;
+        Ok((set, ()))
+    });
+    let delete = async {
+        loaded.notified().await;
+        manager
+            .session_manager
+            .delete_session(&session.id)
+            .await
+            .unwrap();
+        manager.release_session(&session.id).await;
+        released.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(resolve, delete)
+    })
+    .await?;
+    assert!(extensions.runtime().slots(&session.id).await.is_empty());
+    assert!(result.is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn reenabling_waits_for_disable_to_release_the_slot() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let manager = StateMachineServices::for_tool_tests(dir.path().to_path_buf());
