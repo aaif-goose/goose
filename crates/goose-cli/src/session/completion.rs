@@ -1,8 +1,6 @@
-use goose::agents::execute_commands::{list_commands, slash_commands_enabled};
+use crate::session::input::{is_cli_reserved, CLI_RESERVED_COMMANDS};
+use goose::agents::execute_commands::list_commands;
 use goose::config::{Config, GooseMode};
-use goose::slash_commands::{
-    recipe_slash_command::runnable_recipes, skill_slash_command::runnable_skills,
-};
 use rustyline::completion::{Completer, FilenameCompleter, Pair};
 use rustyline::highlight::{CmdKind, Highlighter};
 use rustyline::hint::Hinter;
@@ -236,39 +234,33 @@ impl GooseCompleter {
 
     /// Complete slash commands
     fn complete_slash_commands(&self, line: &str) -> Result<(usize, Vec<Pair>)> {
-        let mut commands = vec![
-            "/exit".to_string(),
-            "/quit".to_string(),
-            "/help".to_string(),
-            "/?".to_string(),
-            "/t".to_string(),
-            "/extension".to_string(),
-            "/builtin".to_string(),
-            "/mode".to_string(),
-            "/model".to_string(),
-            "/new".to_string(),
-            "/rename".to_string(),
-        ];
-        commands.extend(
-            list_commands()
-                .iter()
-                .map(|command| format!("/{}", command.name)),
-        );
-        // Complete the same commands the runtime dispatches: config-defined
-        // recipe commands and installed skills.
-        if slash_commands_enabled() {
-            let working_dir = std::env::current_dir().ok();
-            commands.extend(
-                runnable_recipes()
-                    .into_iter()
-                    .map(|(name, _)| format!("/{}", name)),
-            );
-            commands.extend(
-                runnable_skills(working_dir.as_deref())
-                    .into_iter()
-                    .map(|(name, _)| format!("/{}", name)),
-            );
+        // Table-driven: the CLI-reserved names, the runtime builtins, and the
+        // cached custom-command listing (the same resolved listing /help
+        // renders). Custom commands are refreshed by the session, never
+        // enumerated here, so keystrokes stay off the config and disk.
+        let cache = self.completion_cache.read().unwrap();
+        let mut commands: Vec<String> = CLI_RESERVED_COMMANDS
+            .iter()
+            .map(|name| format!("/{}", name))
+            .chain(
+                list_commands()
+                    .iter()
+                    .map(|command| format!("/{}", command.name)),
+            )
+            .collect();
+        for command in &cache.custom_commands {
+            if is_cli_reserved(&command.name) {
+                continue;
+            }
+            commands.push(format!("/{}", command.name));
+            // Dispatch matches aliases too, so they complete as well.
+            for alias in &command.aliases {
+                if !is_cli_reserved(alias) {
+                    commands.push(format!("/{}", alias));
+                }
+            }
         }
+        drop(cache);
         commands.sort();
         commands.dedup();
 
@@ -600,7 +592,6 @@ mod tests {
     use super::*;
     use crate::session::output;
     use std::sync::{Arc, RwLock};
-    use tempfile::TempDir;
 
     // Helper function to create a test completion cache
     fn create_test_cache() -> Arc<RwLock<CompletionCache>> {
@@ -738,50 +729,50 @@ mod tests {
         assert_eq!(candidates[0].replacement, "/rename ");
     }
 
-    #[test]
-    fn test_complete_slash_commands_includes_configured_recipe() {
-        let tmp = TempDir::new().unwrap();
-        let recipe_path = tmp.path().join("zzz-custom-command.yaml");
-        std::fs::write(
-            &recipe_path,
-            "version: 1.0.0\ntitle: Zzz Custom\ndescription: A custom recipe command\nprompt: Do the thing\n",
-        )
-        .unwrap();
-        let mappings = serde_json::to_string(&[serde_json::json!({
-            "command": "zzz-custom-command",
-            "recipe_path": recipe_path.to_string_lossy(),
-        })])
-        .unwrap();
-        let _guard = env_lock::lock_env([
-            ("SLASH_COMMANDS", Some(mappings.as_str())),
-            ("GOOSE_SLASH_COMMANDS_ENABLED", Some("true")),
-        ]);
+    fn cache_with_custom_commands(
+        commands: Vec<goose::agents::CustomSlashCommand>,
+    ) -> Arc<RwLock<CompletionCache>> {
+        let mut cache = CompletionCache::new();
+        cache.custom_commands = commands;
+        Arc::new(RwLock::new(cache))
+    }
 
-        let completer = GooseCompleter::new(create_test_cache());
+    #[test]
+    fn test_complete_slash_commands_includes_cached_custom_commands() {
+        let completer = GooseCompleter::new(cache_with_custom_commands(vec![
+            goose::agents::CustomSlashCommand {
+                name: "zzz-custom-command".to_string(),
+                aliases: vec!["zzc".to_string()],
+                description: "A custom recipe command".to_string(),
+                input_hint: None,
+            },
+        ]));
 
         let (pos, candidates) = completer.complete_slash_commands("/zzz-custom").unwrap();
         assert_eq!(pos, 0);
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].display, "/zzz-custom-command");
         assert_eq!(candidates[0].replacement, "/zzz-custom-command ");
+
+        // Aliases dispatch, so they complete too.
+        let (_pos, candidates) = completer.complete_slash_commands("/zzc").unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].display, "/zzc");
     }
 
     #[test]
-    fn test_complete_slash_commands_omits_missing_recipe_file() {
-        let mappings = serde_json::to_string(&[serde_json::json!({
-            "command": "zzz-missing-command",
-            "recipe_path": "/nonexistent/zzz-missing-command.yaml",
-        })])
-        .unwrap();
-        let _guard = env_lock::lock_env([
-            ("SLASH_COMMANDS", Some(mappings.as_str())),
-            ("GOOSE_SLASH_COMMANDS_ENABLED", Some("true")),
-        ]);
-
+    fn test_complete_slash_commands_lists_reserved_cli_names() {
+        // The table-driven candidate list replaces the old hardcoded one and
+        // must not regress the names it used to omit.
         let completer = GooseCompleter::new(create_test_cache());
 
-        let (_pos, candidates) = completer.complete_slash_commands("/zzz-missing").unwrap();
-        assert!(candidates.is_empty());
+        for name in ["/r", "/edit", "/t", "/?"] {
+            let (_pos, candidates) = completer.complete_slash_commands(name).unwrap();
+            assert!(
+                candidates.iter().any(|c| c.display == name),
+                "slash completion should list {name}"
+            );
+        }
     }
 
     #[test]

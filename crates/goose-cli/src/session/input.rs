@@ -4,12 +4,45 @@ use super::paste::{
 };
 use super::{CompletionCache, HintStatus};
 use anyhow::Result;
+use goose::agents::CustomSlashCommand;
 use goose::config::{Config, GooseMode};
 use rustyline::Editor;
 use shlex;
 use std::collections::HashMap;
 use std::sync::Arc;
 use strum::VariantNames;
+
+/// Slash-command names the CLI itself intercepts in `handle_slash_command`,
+/// or the runtime treats as builtin. Custom commands carrying these names
+/// are never suggested or listed — CLI interception wins over dispatch.
+///
+/// Half-shadowed families (`/extension`, `/builtin`, `/mode` intercept only
+/// with a trailing argument) are reserved wholesale: offering a custom
+/// command that only works argument-less would be misleading, and the
+/// with-argument interception cannot be un-done.
+pub(crate) const CLI_RESERVED_COMMANDS: &[&str] = &[
+    "exit",
+    "quit",
+    "?",
+    "help",
+    "t",
+    "r",
+    "extension",
+    "builtin",
+    "mode",
+    "model",
+    "new",
+    "rename",
+    "edit",
+];
+
+/// Single authority for "is this name off-limits to custom commands", shared
+/// by tab completion and the help listing.
+pub(crate) fn is_cli_reserved(name: &str) -> bool {
+    let normalized = goose::slash_commands::util::normalize_command_name(name);
+    CLI_RESERVED_COMMANDS.contains(&normalized.as_str())
+        || goose::slash_commands::slash_command::is_builtin_command(&normalized)
+}
 
 #[derive(Debug)]
 pub enum InputResult {
@@ -117,6 +150,7 @@ fn should_use_editor_always(
 pub fn get_input(
     editor: &mut Editor<GooseCompleter, rustyline::history::DefaultHistory>,
     conversation_messages: Option<&Vec<String>>,
+    custom_commands: &[CustomSlashCommand],
 ) -> Result<InputResult> {
     let config = Config::global();
     let prompt_editor = config.get_goose_prompt_editor().ok().flatten();
@@ -212,13 +246,16 @@ pub fn get_input(
     }
 
     // Handle slash commands
-    match handle_slash_command(&input) {
+    match handle_slash_command(&input, custom_commands) {
         Some(result) => Ok(result),
         None => Ok(InputResult::Message(input.trim().to_string())),
     }
 }
 
-fn handle_slash_command(input: &str) -> Option<InputResult> {
+fn handle_slash_command(
+    input: &str,
+    custom_commands: &[CustomSlashCommand],
+) -> Option<InputResult> {
     let input = input.trim();
 
     // Command prefix constants
@@ -242,7 +279,7 @@ fn handle_slash_command(input: &str) -> Option<InputResult> {
     match input {
         "/exit" | "/quit" => Some(InputResult::Exit),
         "/?" | "/help" => {
-            print_help();
+            print_help(custom_commands);
             print_editor_help();
             Some(InputResult::Retry)
         }
@@ -419,7 +456,7 @@ fn parse_prompt_command(args: &str) -> Option<InputResult> {
     Some(InputResult::PromptCommand(options))
 }
 
-fn help_text() -> String {
+fn help_text(custom_commands: &[CustomSlashCommand]) -> String {
     let modes = GooseMode::VARIANTS.join(", ");
     let newline_key = get_newline_key().to_ascii_uppercase();
     let additional_builtin_help = additional_builtin_help();
@@ -428,7 +465,7 @@ fn help_text() -> String {
     } else {
         format!("{additional_builtin_help}\n")
     };
-    let custom_commands_help = custom_commands_help();
+    let custom_commands_help = custom_commands_help(custom_commands);
     let custom_commands_help = if custom_commands_help.is_empty() {
         String::new()
     } else {
@@ -479,26 +516,16 @@ fn additional_builtin_help() -> String {
         .join("\n")
 }
 
-/// Lists the config-defined recipe commands and installed skills that run as
-/// slash commands, matching what tab completion suggests.
-fn custom_commands_help() -> String {
-    if !goose::agents::execute_commands::slash_commands_enabled() {
-        return String::new();
-    }
-
-    let mut lines = Vec::new();
-    for (name, recipe_path) in goose::slash_commands::recipe_slash_command::runnable_recipes() {
-        let description = goose::slash_commands::recipe_slash_command::recipe_entry(&recipe_path)
-            .map(|metadata| metadata.description)
-            .unwrap_or_default();
-        lines.push(format_custom_command(&name, &description));
-    }
-    let working_dir = std::env::current_dir().ok();
-    for (name, skill) in
-        goose::slash_commands::skill_slash_command::runnable_skills(working_dir.as_deref())
-    {
-        lines.push(format_custom_command(&name, &skill.description));
-    }
+/// Lists the custom slash commands the session dispatches but the static
+/// help above does not document. The listing arrives already resolved and
+/// gated (see `goose::agents::list_custom_slash_commands`); this only filters
+/// CLI-reserved names and renders.
+fn custom_commands_help(custom_commands: &[CustomSlashCommand]) -> String {
+    let lines: Vec<String> = custom_commands
+        .iter()
+        .filter(|command| !is_cli_reserved(&command.name))
+        .map(format_custom_command)
+        .collect();
 
     if lines.is_empty() {
         return String::new();
@@ -506,25 +533,30 @@ fn custom_commands_help() -> String {
     format!("Custom commands:\n{}\n", lines.join("\n"))
 }
 
-fn format_custom_command(name: &str, description: &str) -> String {
+fn format_custom_command(command: &CustomSlashCommand) -> String {
     const MAX_DESCRIPTION_LEN: usize = 100;
-    let first_line = description.lines().next().unwrap_or("").trim();
+    let first_line = command.description.lines().next().unwrap_or("").trim();
     let description = if first_line.chars().count() > MAX_DESCRIPTION_LEN {
         let truncated: String = first_line.chars().take(MAX_DESCRIPTION_LEN - 3).collect();
         format!("{truncated}...")
     } else {
         first_line.to_string()
     };
+    let hint = command
+        .input_hint
+        .as_deref()
+        .map(|hint| format!(" {hint}"))
+        .unwrap_or_default();
 
     if description.is_empty() {
-        format!("/{}", name)
+        format!("/{}{}", command.name, hint)
     } else {
-        format!("/{} - {}", name, description)
+        format!("/{}{} - {}", command.name, hint, description)
     }
 }
 
-fn print_help() {
-    println!("{}", help_text());
+fn print_help(custom_commands: &[CustomSlashCommand]) {
+    println!("{}", help_text(custom_commands));
 }
 
 /// Extract recent messages for editor context
@@ -556,49 +588,39 @@ fn print_editor_help() {
 mod tests {
     use super::*;
 
+    /// Test-local shim: slash-command interception with no custom commands.
+    fn slash(input: &str) -> Option<InputResult> {
+        handle_slash_command(input, &[])
+    }
+
     #[test]
-    fn test_handle_slash_command() {
+    fn test_slash() {
         // Test exit commands
-        assert!(matches!(
-            handle_slash_command("/exit"),
-            Some(InputResult::Exit)
-        ));
-        assert!(matches!(
-            handle_slash_command("/quit"),
-            Some(InputResult::Exit)
-        ));
+        assert!(matches!(slash("/exit"), Some(InputResult::Exit)));
+        assert!(matches!(slash("/quit"), Some(InputResult::Exit)));
 
         // Test help commands
-        assert!(matches!(
-            handle_slash_command("/help"),
-            Some(InputResult::Retry)
-        ));
-        assert!(matches!(
-            handle_slash_command("/?"),
-            Some(InputResult::Retry)
-        ));
+        assert!(matches!(slash("/help"), Some(InputResult::Retry)));
+        assert!(matches!(slash("/?"), Some(InputResult::Retry)));
 
         // Test theme toggle
-        assert!(matches!(
-            handle_slash_command("/t"),
-            Some(InputResult::ToggleTheme)
-        ));
+        assert!(matches!(slash("/t"), Some(InputResult::ToggleTheme)));
 
         // Test full tool output toggle
         assert!(matches!(
-            handle_slash_command("/r"),
+            slash("/r"),
             Some(InputResult::ToggleFullToolOutput)
         ));
 
         // Test extension command
-        if let Some(InputResult::AddExtension(cmd)) = handle_slash_command("/extension foo bar") {
+        if let Some(InputResult::AddExtension(cmd)) = slash("/extension foo bar") {
             assert_eq!(cmd, "foo bar");
         } else {
             panic!("Expected AddExtension");
         }
 
         // Test builtin command
-        if let Some(InputResult::AddBuiltin(names)) = handle_slash_command("/builtin dev,git") {
+        if let Some(InputResult::AddBuiltin(names)) = slash("/builtin dev,git") {
             assert_eq!(names, "dev,git");
         } else {
             panic!("Expected AddBuiltin");
@@ -606,21 +628,21 @@ mod tests {
 
         // Test model command
         assert!(matches!(
-            handle_slash_command("/model"),
+            slash("/model"),
             Some(InputResult::Model(ModelCommandOptions {
                 provider: None,
                 model: None
             }))
         ));
         assert!(matches!(
-            handle_slash_command("/model   "),
+            slash("/model   "),
             Some(InputResult::Model(ModelCommandOptions {
                 provider: None,
                 model: None
             }))
         ));
         if let Some(InputResult::Model(ModelCommandOptions { provider, model })) =
-            handle_slash_command("/model gpt-4.1")
+            slash("/model gpt-4.1")
         {
             assert_eq!(model.as_deref(), Some("gpt-4.1"));
             assert!(provider.is_none());
@@ -629,7 +651,7 @@ mod tests {
         }
 
         if let Some(InputResult::Model(ModelCommandOptions { provider, model })) =
-            handle_slash_command("/model --provider anthropic")
+            slash("/model --provider anthropic")
         {
             assert_eq!(provider.as_deref(), Some("anthropic"));
             assert!(model.is_none());
@@ -638,7 +660,7 @@ mod tests {
         }
 
         if let Some(InputResult::Model(ModelCommandOptions { provider, model })) =
-            handle_slash_command("/model --provider anthropic claude-sonnet-4")
+            slash("/model --provider anthropic claude-sonnet-4")
         {
             assert_eq!(provider.as_deref(), Some("anthropic"));
             assert_eq!(model.as_deref(), Some("claude-sonnet-4"));
@@ -647,7 +669,7 @@ mod tests {
         }
 
         if let Some(InputResult::Model(ModelCommandOptions { provider, model })) =
-            handle_slash_command("/model --provider")
+            slash("/model --provider")
         {
             assert_eq!(provider.as_deref(), Some(""));
             assert!(model.is_none());
@@ -656,7 +678,7 @@ mod tests {
         }
 
         if let Some(InputResult::Model(ModelCommandOptions { provider, model })) =
-            handle_slash_command("/model --provider ")
+            slash("/model --provider ")
         {
             assert_eq!(provider.as_deref(), Some(""));
             assert!(model.is_none());
@@ -665,7 +687,7 @@ mod tests {
         }
 
         if let Some(InputResult::Model(ModelCommandOptions { provider, model })) =
-            handle_slash_command("/model --provider   anthropic    claude-sonnet-4")
+            slash("/model --provider   anthropic    claude-sonnet-4")
         {
             assert_eq!(provider.as_deref(), Some("anthropic"));
             assert_eq!(model.as_deref(), Some("claude-sonnet-4"));
@@ -674,37 +696,28 @@ mod tests {
         }
 
         // Test unknown commands
-        assert!(handle_slash_command("/unknown").is_none());
+        assert!(slash("/unknown").is_none());
     }
 
     #[test]
     fn test_handle_slash_command_new() {
-        assert!(matches!(
-            handle_slash_command("/new"),
-            Some(InputResult::New)
-        ));
+        assert!(matches!(slash("/new"), Some(InputResult::New)));
     }
 
     #[test]
     fn test_handle_slash_command_rename() {
         assert!(matches!(
-            handle_slash_command("/rename  My work "),
+            slash("/rename  My work "),
             Some(InputResult::Rename(name)) if name == "My work"
         ));
-        assert!(matches!(
-            handle_slash_command("/rename"),
-            Some(InputResult::Retry)
-        ));
-        assert!(matches!(
-            handle_slash_command("/rename   "),
-            Some(InputResult::Retry)
-        ));
-        assert!(handle_slash_command("/renamex").is_none());
+        assert!(matches!(slash("/rename"), Some(InputResult::Retry)));
+        assert!(matches!(slash("/rename   "), Some(InputResult::Retry)));
+        assert!(slash("/renamex").is_none());
     }
 
     #[test]
     fn help_lists_builtin_agent_commands() {
-        let help = help_text();
+        let help = help_text(&[]);
 
         for command in goose::agents::execute_commands::list_commands() {
             assert!(
@@ -716,41 +729,74 @@ mod tests {
     }
 
     #[test]
-    fn help_lists_custom_recipe_commands() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let recipe_path = tmp.path().join("zzz-help-command.yaml");
-        std::fs::write(
-            &recipe_path,
-            "version: 1.0.0\ntitle: Zzz Help\ndescription: A custom recipe command\nprompt: Do the thing\n",
-        )
-        .unwrap();
-        let mappings = serde_json::to_string(&[serde_json::json!({
-            "command": "zzz-help-command",
-            "recipe_path": recipe_path.to_string_lossy(),
-        })])
-        .unwrap();
-        let _guard = env_lock::lock_env([
-            ("SLASH_COMMANDS", Some(mappings.as_str())),
-            ("GOOSE_SLASH_COMMANDS_ENABLED", Some("true")),
-        ]);
+    fn help_lists_custom_commands_with_hints_and_skips_reserved() {
+        let commands = vec![
+            CustomSlashCommand {
+                name: "zzz-help-command".to_string(),
+                aliases: vec![],
+                description: "A custom recipe command".to_string(),
+                input_hint: Some("<target>".to_string()),
+            },
+            CustomSlashCommand {
+                name: "help".to_string(),
+                aliases: vec![],
+                description: "Shadow attempt".to_string(),
+                input_hint: None,
+            },
+            CustomSlashCommand {
+                name: "plain".to_string(),
+                aliases: vec![],
+                description: String::new(),
+                input_hint: None,
+            },
+        ];
 
-        let help = help_text();
-        assert!(help.contains("/zzz-help-command - A custom recipe command"));
+        let help = help_text(&commands);
+        assert!(help.contains("/zzz-help-command <target> - A custom recipe command"));
+        assert!(help.contains("/plain\n"));
+        assert!(!help.contains("Shadow attempt"));
+    }
+
+    #[test]
+    fn intercepted_names_are_all_reserved() {
+        // Guard: every name handle_slash_command intercepts must also be
+        // reserved, so a custom command can never be silently shadowed by
+        // CLI interception while still being advertised by completion/help.
+        let mut names: Vec<String> = CLI_RESERVED_COMMANDS
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        names.extend(
+            goose::agents::execute_commands::list_commands()
+                .iter()
+                .map(|command| command.name.to_string()),
+        );
+        names.push("summarize".to_string());
+        names.push("zzz-unreserved-sentinel".to_string());
+
+        for name in &names {
+            for input in [format!("/{}", name), format!("/{} some-arg", name)] {
+                if slash(&input).is_some() {
+                    assert!(
+                        is_cli_reserved(name),
+                        "/{name} is intercepted by the CLI but not reserved"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
     fn test_prompts_command() {
         // Test basic prompts command
-        if let Some(InputResult::ListPrompts(extension)) = handle_slash_command("/prompts") {
+        if let Some(InputResult::ListPrompts(extension)) = slash("/prompts") {
             assert!(extension.is_none());
         } else {
             panic!("Expected ListPrompts");
         }
 
         // Test prompts with extension filter
-        if let Some(InputResult::ListPrompts(extension)) =
-            handle_slash_command("/prompts --extension test")
-        {
+        if let Some(InputResult::ListPrompts(extension)) = slash("/prompts --extension test") {
             assert_eq!(extension, Some("test".to_string()));
         } else {
             panic!("Expected ListPrompts with extension");
@@ -760,9 +806,7 @@ mod tests {
     #[test]
     fn test_prompt_command() {
         // Test basic prompt info command
-        if let Some(InputResult::PromptCommand(opts)) =
-            handle_slash_command("/prompt test-prompt --info")
-        {
+        if let Some(InputResult::PromptCommand(opts)) = slash("/prompt test-prompt --info") {
             assert_eq!(opts.name, "test-prompt");
             assert!(opts.info);
             assert!(opts.arguments.is_empty());
@@ -772,7 +816,7 @@ mod tests {
 
         // Test prompt with arguments
         if let Some(InputResult::PromptCommand(opts)) =
-            handle_slash_command("/prompt test-prompt arg1=val1 arg2=val2")
+            slash("/prompt test-prompt arg1=val1 arg2=val2")
         {
             assert_eq!(opts.name, "test-prompt");
             assert!(!opts.info);
@@ -788,15 +832,14 @@ mod tests {
     #[test]
     fn test_whitespace_handling() {
         // Leading/trailing whitespace in extension command
-        if let Some(InputResult::AddExtension(cmd)) = handle_slash_command("  /extension foo bar  ")
-        {
+        if let Some(InputResult::AddExtension(cmd)) = slash("  /extension foo bar  ") {
             assert_eq!(cmd, "foo bar");
         } else {
             panic!("Expected AddExtension");
         }
 
         // Leading/trailing whitespace in builtin command
-        if let Some(InputResult::AddBuiltin(names)) = handle_slash_command("  /builtin dev,git  ") {
+        if let Some(InputResult::AddBuiltin(names)) = slash("  /builtin dev,git  ") {
             assert_eq!(names, "dev,git");
         } else {
             panic!("Expected AddBuiltin");
@@ -807,7 +850,7 @@ mod tests {
     #[test]
     fn test_prompt_no_args() {
         // Test just "/prompt" with no arguments
-        if let Some(InputResult::PromptCommand(opts)) = handle_slash_command("/prompt") {
+        if let Some(InputResult::PromptCommand(opts)) = slash("/prompt") {
             assert_eq!(opts.name, "");
             assert!(!opts.info);
             assert!(opts.arguments.is_empty());
@@ -816,16 +859,16 @@ mod tests {
         }
 
         // Test invalid prompt command
-        assert!(handle_slash_command("/promptxyz").is_none());
+        assert!(slash("/promptxyz").is_none());
     }
 
     // Test quoted arguments
     #[test]
     fn test_quoted_arguments() {
         // Test prompt with quoted arguments
-        if let Some(InputResult::PromptCommand(opts)) = handle_slash_command(
-            r#"/prompt test-prompt arg1="value with spaces" arg2="another value""#,
-        ) {
+        if let Some(InputResult::PromptCommand(opts)) =
+            slash(r#"/prompt test-prompt arg1="value with spaces" arg2="another value""#)
+        {
             assert_eq!(opts.name, "test-prompt");
             assert_eq!(opts.arguments.len(), 2);
             assert_eq!(
@@ -841,9 +884,9 @@ mod tests {
         }
 
         // Test prompt with mixed quoted and unquoted arguments
-        if let Some(InputResult::PromptCommand(opts)) = handle_slash_command(
-            r#"/prompt test-prompt simple=value quoted="value with \"nested\" quotes""#,
-        ) {
+        if let Some(InputResult::PromptCommand(opts)) =
+            slash(r#"/prompt test-prompt simple=value quoted="value with \"nested\" quotes""#)
+        {
             assert_eq!(opts.name, "test-prompt");
             assert_eq!(opts.arguments.len(), 2);
             assert_eq!(opts.arguments.get("simple"), Some(&"value".to_string()));
@@ -861,7 +904,7 @@ mod tests {
     fn test_invalid_arguments() {
         // Test prompt with invalid arguments
         if let Some(InputResult::PromptCommand(opts)) =
-            handle_slash_command(r#"/prompt test-prompt valid=value invalid_arg another_invalid"#)
+            slash(r#"/prompt test-prompt valid=value invalid_arg another_invalid"#)
         {
             assert_eq!(opts.name, "test-prompt");
             assert_eq!(opts.arguments.len(), 1);
@@ -874,8 +917,8 @@ mod tests {
 
     #[test]
     fn recipe_command_is_not_builtin() {
-        assert!(handle_slash_command("/recipe").is_none());
-        assert!(handle_slash_command("/recipe recipe.yaml").is_none());
+        assert!(slash("/recipe").is_none());
+        assert!(slash("/recipe recipe.yaml").is_none());
     }
 
     // --- should_use_editor_always tests ---
@@ -920,70 +963,52 @@ mod tests {
     #[test]
     fn test_edit_command() {
         // Test /edit with no arguments
-        assert!(matches!(
-            handle_slash_command("/edit"),
-            Some(InputResult::Edit(None))
-        ));
+        assert!(matches!(slash("/edit"), Some(InputResult::Edit(None))));
 
         // Test /edit with prefill text
-        if let Some(InputResult::Edit(Some(text))) = handle_slash_command("/edit fix the login bug")
-        {
+        if let Some(InputResult::Edit(Some(text))) = slash("/edit fix the login bug") {
             assert_eq!(text, "fix the login bug");
         } else {
             panic!("Expected Edit with prefill text");
         }
 
         // Test /edit with only whitespace after command
-        assert!(matches!(
-            handle_slash_command("/edit   "),
-            Some(InputResult::Edit(None))
-        ));
+        assert!(matches!(slash("/edit   "), Some(InputResult::Edit(None))));
 
         // Test /editfoo is not a valid command
-        assert!(handle_slash_command("/editfoo").is_none());
+        assert!(slash("/editfoo").is_none());
     }
 
     #[test]
     fn test_skill_command() {
         // Test with a single skill name
-        let Some(InputResult::LoadSkills(names)) = handle_slash_command("/skills coding") else {
-            panic!(
-                "Expected LoadSkills, got {:?}",
-                handle_slash_command("/skills coding")
-            );
+        let Some(InputResult::LoadSkills(names)) = slash("/skills coding") else {
+            panic!("Expected LoadSkills, got {:?}", slash("/skills coding"));
         };
         assert_eq!(names, vec!["coding"]);
 
         // Test with multiple skill names
-        let Some(InputResult::LoadSkills(names)) = handle_slash_command("/skills coding insight")
-        else {
+        let Some(InputResult::LoadSkills(names)) = slash("/skills coding insight") else {
             panic!(
                 "Expected LoadSkills, got {:?}",
-                handle_slash_command("/skills coding insight")
+                slash("/skills coding insight")
             );
         };
         assert_eq!(names, vec!["coding", "insight"]);
 
         // Test with extra whitespace
-        let Some(InputResult::LoadSkills(names)) = handle_slash_command("/skills  my-skill  ")
-        else {
+        let Some(InputResult::LoadSkills(names)) = slash("/skills  my-skill  ") else {
             panic!(
                 "Expected LoadSkills, got {:?}",
-                handle_slash_command("/skills  my-skill  ")
+                slash("/skills  my-skill  ")
             );
         };
         assert_eq!(names, vec!["my-skill"]);
 
         // Test with no name: ListSkills
-        assert!(matches!(
-            handle_slash_command("/skills"),
-            Some(InputResult::ListSkills)
-        ));
+        assert!(matches!(slash("/skills"), Some(InputResult::ListSkills)));
 
         // Test with only whitespace after /skills: ListSkills
-        assert!(matches!(
-            handle_slash_command("/skills   "),
-            Some(InputResult::ListSkills)
-        ));
+        assert!(matches!(slash("/skills   "), Some(InputResult::ListSkills)));
     }
 }
