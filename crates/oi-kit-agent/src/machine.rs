@@ -13,7 +13,7 @@ use crate::operation::{
     Operation, OperationResult, RunStatus, StepResult,
 };
 use crate::tool_call_state::pending_tool_requests;
-use oi_kit_provider_types::conversation::message::Message;
+use oi_kit_provider_types::conversation::message::{Message, ToolRequest};
 use oi_kit_provider_types::conversation::Conversation;
 use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
 use oi_kit_provider_types::thinking::ThinkingEffort;
@@ -80,9 +80,11 @@ fn empty_result<E>(status: RunStatus) -> StepResult<E> {
     }
 }
 
-fn interrupted_tool_responses(messages: &[Message]) -> Option<Message> {
+pub fn interrupted_tool_responses<'a>(
+    requests: impl IntoIterator<Item = &'a ToolRequest>,
+) -> Option<Message> {
     let mut tool_responses = Message::user();
-    for request in pending_tool_requests(messages) {
+    for request in requests {
         tool_responses.add_tool_response_with_metadata(
             request.id.clone(),
             Ok(rmcp::model::CallToolResult::error(vec![
@@ -290,7 +292,7 @@ where
         let interrupted = session
             .conversation()
             .and_then(|conversation| messages_since_kickoff(conversation).ok())
-            .and_then(interrupted_tool_responses);
+            .and_then(|messages| interrupted_tool_responses(pending_tool_requests(messages)));
         if let Some(tool_responses) = interrupted {
             let effects = vec![E::from(emit.message(tool_responses))];
             session = self

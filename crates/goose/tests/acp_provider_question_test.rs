@@ -87,7 +87,9 @@ fn ask(params: Value, answer: &'static str, is_agent: bool) -> Outcome {
                 is_agent,
                 asked: asked.clone(),
             });
-            Box::pin(async move { Ok(provider) })
+            Box::pin(
+                async move { Ok(goose::agents::provider_manager::Backend::Provider(provider)) },
+            )
         })
     };
     let slot = result.clone();

@@ -7,18 +7,15 @@ use super::local_inference::LocalInferenceProvider;
 #[cfg(feature = "aws-providers")]
 use super::sagemaker_tgi::SageMakerTgiProvider;
 use super::{
-    amp_acp::AmpAcpProvider,
-    antigravity_acp::AntigravityAcpProvider,
+    amp_acp, antigravity_acp,
     avian::AvianProvider,
     azure::AzureProvider,
     base::{Provider, ProviderMetadata},
     chatgpt_codex::ChatGptCodexProvider,
-    claude_acp::ClaudeAcpProvider,
+    claude_acp,
     claude_code::ClaudeCodeProvider,
     codex::CodexProvider,
-    codex_acp::CodexAcpProvider,
-    copilot_acp::CopilotAcpProvider,
-    cursor_agent::CursorAgentProvider,
+    codex_acp, copilot_acp, cursor_agent,
     gcpvertexai::GcpVertexAIProvider,
     gemini_cli::GeminiCliProvider,
     gemini_oauth::GeminiOAuthProvider,
@@ -28,11 +25,11 @@ use super::{
     kimicode::KimiCodeProvider,
     litellm::LiteLLMProvider,
     nanogpt::NanoGptProvider,
-    pi_acp::PiAcpProvider,
+    pi_acp,
     provider_registry::ProviderRegistry,
     snowflake_def::SnowflakeProviderDef,
     tetrate::TetrateProvider,
-    vibe_acp::VibeAcpProvider,
+    vibe_acp,
     xai::XaiProvider,
     xai_oauth::XaiOAuthProvider,
 };
@@ -66,13 +63,15 @@ fn init_registry() -> RwLock<ProviderRegistry> {
     let mut registry = ProviderRegistry::new(tls_config).with_providers(|registry| {
         use super::inventory::registrations;
 
-        registry.register_with_inventory::<AmpAcpProvider>(
-            false,
-            Some(registrations::amp_acp_inventory()),
+        registry.register_agent(
+            amp_acp::metadata(),
+            registrations::amp_acp_inventory(),
+            amp_acp::agent_config,
         );
-        registry.register_with_inventory::<AntigravityAcpProvider>(
-            false,
-            Some(registrations::antigravity_acp_inventory()),
+        registry.register_agent(
+            antigravity_acp::metadata(),
+            registrations::antigravity_acp_inventory(),
+            antigravity_acp::agent_config,
         );
         registry.register_with_inventory::<AnthropicProviderDef>(
             true,
@@ -94,26 +93,30 @@ fn init_registry() -> RwLock<ProviderRegistry> {
             true,
             Some(registrations::chatgpt_codex_inventory()),
         );
-        registry.register_with_inventory::<ClaudeAcpProvider>(
-            false,
-            Some(registrations::claude_acp_inventory()),
+        registry.register_agent(
+            claude_acp::metadata(),
+            registrations::claude_acp_inventory(),
+            claude_acp::agent_config,
         );
         registry.register_with_inventory::<ClaudeCodeProvider>(
             false,
             Some(registrations::refresh_only()),
         );
-        registry.register_with_inventory::<CodexAcpProvider>(
-            false,
-            Some(registrations::codex_acp_inventory()),
+        registry.register_agent(
+            codex_acp::metadata(),
+            registrations::codex_acp_inventory(),
+            codex_acp::agent_config,
         );
-        registry.register_with_inventory::<CopilotAcpProvider>(
-            false,
-            Some(registrations::copilot_acp_inventory()),
+        registry.register_agent(
+            copilot_acp::metadata(),
+            registrations::copilot_acp_inventory(),
+            copilot_acp::agent_config,
         );
         registry.register::<CodexProvider>(false);
-        registry.register_with_inventory::<CursorAgentProvider>(
-            false,
-            Some(registrations::cursor_agent_inventory()),
+        registry.register_agent(
+            cursor_agent::metadata(),
+            registrations::cursor_agent_inventory(),
+            cursor_agent::agent_config,
         );
         registry.register_with_inventory::<DatabricksProviderDef>(
             true,
@@ -185,13 +188,15 @@ fn init_registry() -> RwLock<ProviderRegistry> {
                     .is_ok()
             })),
         );
-        registry.register_with_inventory::<PiAcpProvider>(
-            false,
-            Some(registrations::pi_acp_inventory()),
+        registry.register_agent(
+            pi_acp::metadata(),
+            registrations::pi_acp_inventory(),
+            pi_acp::agent_config,
         );
-        registry.register_with_inventory::<VibeAcpProvider>(
-            false,
-            Some(registrations::vibe_acp_inventory()),
+        registry.register_agent(
+            vibe_acp::metadata(),
+            registrations::vibe_acp_inventory(),
+            vibe_acp::agent_config,
         );
         #[cfg(feature = "aws-providers")]
         registry.register_with_inventory::<SageMakerTgiProvider>(

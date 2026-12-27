@@ -2,7 +2,7 @@ use crate::cli::StreamableHttpOptions;
 
 use super::output;
 use super::{
-    derive_extension_name_from_command, session_provider, split_extension_name_prefix, CliSession,
+    derive_extension_name_from_command, session_backend, split_extension_name_prefix, CliSession,
 };
 use console::style;
 use goose::agents::{Container, ExtensionError, StateMachineServices, StateMachineServicesConfig};
@@ -701,10 +701,10 @@ pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::
         process::exit(1);
     }
 
-    let (new_provider, effective_provider_name, effective_model_name, effective_model_config) =
-        match session_provider(&services, &session_id, &resolved.provider_name).await {
-            Ok(provider) => (
-                provider,
+    let (new_backend, effective_provider_name, effective_model_name, effective_model_config) =
+        match session_backend(&services, &session_id, &resolved.provider_name).await {
+            Ok(backend) => (
+                backend,
                 resolved.provider_name.clone(),
                 resolved.model_name.clone(),
                 resolved.model_config.clone(),
@@ -743,9 +743,9 @@ pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::
                 if !session_config.interactive {
                     fallback_model_config = fallback_model_config.with_cache_ttl_clamped();
                 }
-                match session_provider(&services, &session_id, &fallback_provider).await {
-                    Ok(provider) => (
-                        provider,
+                match session_backend(&services, &session_id, &fallback_provider).await {
+                    Ok(backend) => (
+                        backend,
                         fallback_provider,
                         fallback_model,
                         fallback_model_config,
@@ -767,7 +767,7 @@ pub async fn try_build_session(session_config: SessionBuilderConfig) -> anyhow::
         saved_model_for_validation.as_deref(),
         &effective_provider_name,
         &effective_model_name,
-        new_provider.manages_own_context(),
+        new_backend.manages_own_context(),
     )
     .unwrap_or_else(|e| {
         output::render_error(&e.to_string());

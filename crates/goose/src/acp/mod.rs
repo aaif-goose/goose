@@ -1,8 +1,8 @@
+mod agent_session;
 mod common;
-mod handoff;
+pub(crate) mod handoff;
 #[cfg(feature = "acp-http")]
 mod mcp_app_proxy;
-mod provider;
 mod response_builder;
 pub mod server;
 pub mod server_factory;
@@ -10,15 +10,12 @@ pub(crate) mod tool_call_notifier;
 #[cfg(feature = "acp-http")]
 pub mod transport;
 
+pub use agent_session::{
+    extension_configs_to_mcp_servers, AgentConfig, AgentSession, ACP_CURRENT_MODEL,
+};
 pub use common::PermissionDecision;
 pub use goose_acp_types::{custom_notifications, custom_requests};
-pub use provider::{
-    extension_configs_to_mcp_servers, AcpProvider, AcpProviderConfig, ACP_CURRENT_MODEL,
-};
 
-/// `data.reason` on a prompt error raised because the agent's account is out of credits.
-/// Set by the ACP server, read by the provider to tell a spent account apart from a
-/// prompt the agent could not accept.
 pub(crate) const CREDITS_EXHAUSTED_REASON: &str = "credits_exhausted";
 pub(crate) const TURN_FAILED_REASON: &str = "turn_failed";
 
@@ -33,6 +30,13 @@ pub(crate) fn configured_model_for_provider(
     } else {
         ACP_CURRENT_MODEL.to_string()
     }
+}
+
+// The text repeats `error` for callers that print only the top of the chain. The chain
+// keeps it, because that is where `is_auth_required` looks for the agent's own error.
+pub(crate) fn explained(what: impl std::fmt::Display, error: anyhow::Error) -> anyhow::Error {
+    let message = format!("{what}: {error}");
+    error.context(message)
 }
 
 pub(crate) fn is_auth_required(error: &anyhow::Error) -> bool {

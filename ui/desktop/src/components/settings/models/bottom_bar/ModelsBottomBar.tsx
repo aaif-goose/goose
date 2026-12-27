@@ -93,7 +93,14 @@ export default function ModelsBottomBar({
   const currentProvider = sessionProvider ?? configProvider;
 
   const intl = useIntl();
-  const [displayProvider, setDisplayProvider] = useState<string | null>(null);
+  const [providerDisplayName, setProviderDisplayName] = useState<{
+    provider: string;
+    name: string;
+  } | null>(null);
+  const displayProvider =
+    currentProvider && providerDisplayName?.provider === currentProvider
+      ? providerDisplayName.name
+      : currentProvider;
   const displayModelName = currentModel
     ? getModelDisplayName(currentModel)
     : intl.formatMessage(i18n.selectModel);
@@ -131,7 +138,7 @@ export default function ModelsBottomBar({
   const loadingModelLabel = intl.formatMessage(i18n.loadingModel);
   const triggerLabel = isModelLoading ? loadingModelLabel : displayModel;
   const triggerProvider =
-    currentProvider && (pending || currentModel || configuredModel) ? currentProvider : null;
+    displayProvider && (pending || currentModel || configuredModel) ? displayProvider : null;
   const triggerTitle = triggerProvider ? `${triggerProvider}/${triggerLabel}` : triggerLabel;
   const menuModelLabel = isModelLoading ? loadingModelLabel : displayModelName;
 
@@ -142,12 +149,13 @@ export default function ModelsBottomBar({
     getProviderMetadata(currentProvider)
       .then((metadata) => {
         if (cancelled) return;
-        setDisplayProvider(metadata.display_name || currentProvider);
+        setProviderDisplayName({
+          provider: currentProvider,
+          name: metadata.display_name || currentProvider,
+        });
         setConfiguredModel(metadata.configured_model ?? null);
       })
-      .catch(() => {
-        if (!cancelled) setDisplayProvider(currentProvider);
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };

@@ -26,10 +26,16 @@ impl AcpConnection {
         )
         .await
         .invalid_params_err()?;
-        let provider = self
-            .create_provider(&provider_id)
+        let provider = match self
+            .create_backend(&provider_id)
             .await
-            .internal_err_ctx("Failed to initialize provider")?;
+            .internal_err_ctx("Failed to initialize provider")?
+        {
+            crate::agents::provider_manager::Backend::Provider(provider) => provider,
+            crate::agents::provider_manager::Backend::Agent(_) => {
+                return Err(agent_provider_error(&provider_id))
+            }
+        };
         if provider.manages_own_context() {
             return Err(agent_provider_error(&provider_id));
         }
