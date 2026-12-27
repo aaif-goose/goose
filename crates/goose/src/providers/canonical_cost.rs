@@ -13,7 +13,7 @@
 //! rate. Config files are read live (price edits take effect immediately).
 
 use crate::config::declarative_providers::{
-    custom_provider_file_path, deserialize_provider_config, DeclarativeProviderConfig,
+    custom_provider_file_path, deserialize_provider_config,
 };
 use crate::config::{model_overrides, Config};
 use crate::providers::base::ModelInfo;
@@ -136,8 +136,7 @@ fn pricing_from_model_info(info: &ModelInfo) -> Option<Pricing> {
     })
 }
 
-/// Read the model’s pricing from the custom provider config. Both input and
-/// output prices are required so we never silently price one direction at zero.
+/// Read the model's metadata from the custom provider config.
 pub(crate) fn configured_model_info(provider: &str, model: &str) -> Option<ModelInfo> {
     let path = custom_provider_file_path(provider).ok()?;
     if !path.exists() {
@@ -146,27 +145,18 @@ pub(crate) fn configured_model_info(provider: &str, model: &str) -> Option<Model
     let content = match std::fs::read_to_string(&path) {
         Ok(content) => content,
         Err(e) => {
-            warn!(path = %path.display(), error = %e, "custom provider config unreadable; cost fallback disabled");
+            warn!(path = %path.display(), error = %e, "custom provider config unreadable");
             return None;
         }
     };
     let config = match deserialize_provider_config(&content) {
         Ok(config) => config,
         Err(e) => {
-            warn!(provider = %provider, error = %e, "custom provider config failed to parse; cost fallback disabled");
+            warn!(provider = %provider, error = %e, "custom provider config failed to parse");
             return None;
         }
     };
-    full_pricing_model(&config, model)
-}
-
-fn full_pricing_model(config: &DeclarativeProviderConfig, model: &str) -> Option<ModelInfo> {
-    config
-        .models
-        .iter()
-        .find(|m| m.name == model)
-        .filter(|info| info.input_token_cost.is_some() && info.output_token_cost.is_some())
-        .cloned()
+    config.models.into_iter().find(|entry| entry.name == model)
 }
 
 #[cfg(test)]

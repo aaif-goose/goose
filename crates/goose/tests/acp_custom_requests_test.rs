@@ -2655,6 +2655,55 @@ fn test_app_tool_call_dispatched_in_auto_mode() {
 
 #[test]
 #[serial]
+fn canonical_model_info_uses_unpriced_custom_context_with_an_output_override() {
+    use goose::config::declarative_providers::custom_providers_dir;
+    use serde_json::json;
+
+    let root = tempfile::tempdir().unwrap();
+    let _env = env_lock::lock_env([
+        ("GOOSE_PATH_ROOT", root.path().to_str()),
+        ("GOOSE_DISABLE_KEYRING", Some("1")),
+        (
+            "GOOSE_MODEL_OVERRIDES",
+            Some(r#"{"custom_unpriced_gateway":{"private-model":{"max_output_tokens":512}}}"#),
+        ),
+    ]);
+    run_test(async move {
+        let openai = OpenAiFixture::new(vec![], Arc::new(IgnoreSessionId)).await;
+        let conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
+        let dir = custom_providers_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("custom_unpriced_gateway.json"),
+            json!({
+                "name": "custom_unpriced_gateway",
+                "engine": "openai",
+                "display_name": "Unpriced Gateway",
+                "api_key_env": "",
+                "base_url": "https://example.invalid/v1",
+                "models": [{ "name": "private-model", "context_limit": 8192 }],
+                "requires_auth": false
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let response = send_custom(
+            conn.cx(),
+            "_goose/unstable/providers/canonical-model-info",
+            json!({ "provider": "custom_unpriced_gateway", "model": "private-model" }),
+        )
+        .await
+        .unwrap();
+        let info = &response["modelInfo"];
+        assert_eq!(info["contextLimit"], 8192, "{response}");
+        assert_eq!(info["maxOutputTokens"], 512);
+        assert!(info.get("inputTokenCost").is_none());
+        assert!(info.get("outputTokenCost").is_none());
+    });
+}
+
+#[test]
+#[serial]
 fn model_overrides_follow_the_selection_and_are_reloaded_on_resume() {
     use goose::config::Config;
     use goose::session::SessionManager;

@@ -56,7 +56,7 @@ GOOSE_MODEL_OVERRIDES:
         cache_read_token_cost: 0.00000125
 ```
 
-Explicit session limits take precedence where supported. The model override then takes precedence over the corresponding global setting (`GOOSE_CONTEXT_LIMIT` or `GOOSE_MAX_TOKENS`). Provider discovery and catalog defaults supply the remaining values. Goose resolves inherited limits again when you switch models or resume. Older sessions retain any output cap already saved with the session. Selecting the model again lets it inherit the current defaults.
+Explicit session limits take precedence where supported. The model override then takes precedence over the corresponding global setting (`GOOSE_CONTEXT_LIMIT` or `GOOSE_MAX_TOKENS`). Provider discovery and catalog defaults supply the remaining values. When you switch models or resume, goose resolves inherited limits again. Older sessions retain any output cap already saved with the session. Selecting the model again lets it inherit the current defaults.
 
 Pricing uses USD per token. Supply both `input_token_cost` and `output_token_cost`. `cache_read_token_cost` and `cache_write_token_cost` are optional. Zero is a valid rate. These rates affect estimates, and costs reported by the provider still take precedence.
 

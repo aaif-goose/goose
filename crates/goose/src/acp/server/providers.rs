@@ -1238,10 +1238,17 @@ impl AcpConnection {
                 .invalid_params_err()?;
         let config_info =
             crate::providers::canonical_cost::configured_model_info(&req.provider, &req.model);
+        let configured_context = config_info
+            .as_ref()
+            .and_then(|info| info.context_limit)
+            .filter(|limit| *limit > 0);
+        let config_with_prices = config_info
+            .as_ref()
+            .filter(|info| info.input_token_cost.is_some() && info.output_token_cost.is_some());
         let currency_info = if overrides.pricing.is_some() {
             None
         } else {
-            config_info.as_ref()
+            config_with_prices
         };
         let currency = crate::providers::canonical_cost::display_currency(currency_info);
         let canonical = crate::providers::canonical::maybe_get_canonical_model(
@@ -1249,7 +1256,8 @@ impl AcpConnection {
             &req.model,
         );
         let model_info = (canonical.is_some()
-            || config_info.is_some()
+            || config_with_prices.is_some()
+            || configured_context.is_some()
             || overrides.context_limit.is_some()
             || overrides.max_output_tokens.is_some()
             || overrides.pricing.is_some())
@@ -1262,8 +1270,8 @@ impl AcpConnection {
                 context_limit: overrides
                     .context_limit
                     .map(|limit| limit.get())
+                    .or(configured_context)
                     .or_else(|| canonical.as_ref().map(|entry| entry.limit.context))
-                    .or_else(|| config_info.as_ref().and_then(|info| info.context_limit))
                     .unwrap_or_else(|| model.context_limit()),
                 max_output_tokens: overrides
                     .max_output_tokens
