@@ -313,6 +313,18 @@
     "environmentVariables": []
   },
   {
+    "id": "genmagic",
+    "name": "GenMagic",
+    "description": "Generate video, images, voiceovers, music, SVGs, and background cutouts across 480+ AI models pay as you go",
+    "url": "https://genmagic.co/api/mcp/connect",
+    "link": "https://genmagic.co/mcp",
+    "installation_notes": "Hosted remote Streamable HTTP MCP server. Sign in with your GenMagic account via OAuth on first connect.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [],
+    "type": "streamable-http"
+  },
+  {
     "id": "glif",
     "name": "Glif",
     "description": "Generate images, video, and audio with Glif's media-generation agent",
