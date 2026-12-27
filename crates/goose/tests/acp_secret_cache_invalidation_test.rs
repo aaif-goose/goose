@@ -5,6 +5,7 @@ mod common_tests;
 
 use common_tests::fixtures::server::AcpServerConnection;
 use common_tests::fixtures::{run_test, send_custom, Connection, TestConnectionConfig};
+use goose::agents::provider_manager::Backend;
 use goose::config::paths::Paths;
 use goose::config::{Config, ConfigError};
 use goose::providers::base::{MessageStream, Provider};
@@ -47,9 +48,9 @@ impl Provider for MockProvider {
 fn mock_provider_factory() -> goose::acp::server::AcpProviderFactory {
     Arc::new(|provider_name| {
         Box::pin(async move {
-            Ok(Arc::new(MockProvider {
+            Ok(Backend::Provider(Arc::new(MockProvider {
                 name: provider_name,
-            }) as Arc<dyn Provider>)
+            })))
         })
     })
 }

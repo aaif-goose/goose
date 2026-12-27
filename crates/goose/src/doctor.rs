@@ -24,7 +24,15 @@ pub async fn run(session_manager: &SessionManager, session: &Session) -> anyhow:
         return Ok(message);
     }
 
-    if let Some(msg) = ensure_working_provider(session_manager, &session.id).await? {
+    let config = Config::global();
+    if let Some(msg) = ensure_working_provider(
+        session_manager,
+        &session.id,
+        config.get_goose_provider().ok(),
+        config.get_goose_model().ok(),
+    )
+    .await?
+    {
         return Ok(msg);
     }
 
@@ -91,14 +99,19 @@ fn is_developer_platform_config(config: &ExtensionConfig) -> bool {
 async fn ensure_working_provider(
     session_manager: &SessionManager,
     session_id: &str,
+    provider_name: Option<String>,
+    model_name: Option<String>,
 ) -> anyhow::Result<Option<Message>> {
-    let config = Config::global();
     let mut log: Vec<String> = Vec::new();
 
-    let provider_name = config.get_goose_provider().ok();
-    let model_name = config.get_goose_model().ok();
-
     if let (Some(ref pname), Some(ref mname)) = (&provider_name, &model_name) {
+        // An agent has no model provider to test, so it would be replaced as broken.
+        if providers::get_from_registry(pname)
+            .await
+            .is_ok_and(|entry| entry.agent().is_some())
+        {
+            return Ok(None);
+        }
         log.push(format!("Checking {} / {} ...", pname, mname));
         match try_create_and_test(pname, mname).await {
             Ok(_) => {
@@ -325,6 +338,26 @@ mod tests {
         .to_extension_data(&mut session.extension_data)
         .unwrap();
         assert!(require_developer_extension(&session).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_configured_agent_is_not_replaced_by_a_provider() {
+        // Without the check, what follows probes the providers of this machine and saves
+        // the first one that answers. That must not land in the developer's own config.
+        let _config = crate::config::paths::IsolatedPathRoot::new();
+        let data_dir = tempfile::tempdir().unwrap();
+        let session_manager = SessionManager::new(data_dir.path().to_path_buf());
+
+        let replacement = ensure_working_provider(
+            &session_manager,
+            "unused",
+            Some("claude-acp".to_string()),
+            Some("current".to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert!(replacement.is_none());
     }
 
     #[test]

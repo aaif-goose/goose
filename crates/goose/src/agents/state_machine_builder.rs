@@ -2,6 +2,8 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
+use futures::FutureExt;
+use oi_kit_acp::client::AcpTurn;
 use oi_kit_agent::mcp::ExtensionOperation;
 use oi_kit_agent::{
     bang_command::BangCommandOperation,
@@ -16,6 +18,7 @@ use oi_kit_providers::model::ModelConfig;
 use oi_kit_providers::typesafe::{TypeSafeProvider, TYPESAFE_DEFAULT_HOST};
 use tokio_util::sync::CancellationToken;
 
+use crate::acp::AgentSession;
 use crate::agents::state_machine::{
     recipe_unsupported_message, CompactionMode, CompactionOperation, ContextRelevanceOperation,
     DoctorOperation, ExpiredToolsOperation, FinalOutputOperation, GooseEffect, GooseExtensions,
@@ -31,7 +34,7 @@ use crate::agents::subagent_handler::ForegroundSubagentRunner;
 use crate::agents::tool_execution::DECLINED_RESPONSE;
 use crate::agents::tool_snapshot::ToolSnapshot;
 use crate::agents::StateMachineServices;
-use crate::config::Config;
+use crate::config::{Config, GooseMode};
 use crate::context_mgmt::{compaction_templates, GooseCompactionModel, GooseTokenEstimator};
 use crate::hooks::HookManager;
 use crate::providers::base::Provider;
@@ -185,7 +188,7 @@ pub(crate) fn build_state_machine(
             .with_declined_message(DECLINED_RESPONSE),
         ),
         Arc::clone(&skills),
-        Arc::new(RecipeOperation::new(Arc::clone(&services))),
+        Arc::new(RecipeOperation::new(Arc::clone(&services), true)),
         Arc::new(PlatformExtensionOperation::new(
             Arc::clone(&services),
             Arc::clone(&tool_snapshot),
@@ -221,7 +224,7 @@ pub(crate) fn build_state_machine(
             tool_call_cutoff,
             tool_pair_summarization && !manages_own_context,
         )),
-        Arc::new(DoctorOperation::new(session_manager)),
+        Arc::new(DoctorOperation::new(session_manager, None)),
         Arc::new(ProjectOperation),
         Arc::new(RetryOperation::new(retry_timeout, on_failure_timeout)),
         Arc::new(EmptyResponseOperation),
@@ -229,7 +232,12 @@ pub(crate) fn build_state_machine(
         Arc::new(StopHookOperation::new(hook_manager, stop_hook_block_cap)),
         Arc::new(ExitOnErrorOperation),
         Arc::new(MaxTurnsOperation::new(max_turns)),
-        Arc::new(StatusOperation::new(provider.clone(), model_config.clone())),
+        Arc::new(StatusOperation::new(
+            provider.get_name().to_string(),
+            model_config.clone(),
+            context_limit,
+            !manages_own_context,
+        )),
     ]);
     operations.extend(extra_operations);
     let request_preparer = GooseInferenceRequestPreparer {
@@ -259,4 +267,71 @@ pub(crate) fn build_state_machine(
     steps.push(Step::Inference(inference));
 
     Ok(StateMachine::new(steps, cancel))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_agent_state_machine<'a>(
+    agent: Arc<AgentSession>,
+    model_config: ModelConfig,
+    context_limit: usize,
+    handoff_memo: Option<String>,
+    services: Arc<StateMachineServices>,
+    steer_queue: SteerQueue,
+    stop_hook_block_cap: u32,
+    cancel: CancellationToken,
+) -> StateMachine<'a, Session, GooseEffect> {
+    let mut steps: Vec<Arc<dyn Operation<Session, GooseEffect>>> = Vec::new();
+    if crate::agents::execute_commands::slash_commands_enabled() {
+        steps.push(Arc::new(SlashCommandOperation::new(vec![
+            Arc::new(RecipeOperation::new(Arc::clone(&services), false)),
+            Arc::new(DoctorOperation::new(
+                services.session_manager.clone(),
+                Some(agent.clone()),
+            )),
+            Arc::new(StatusOperation::new(
+                agent.name.clone(),
+                model_config.clone(),
+                context_limit,
+                false,
+            )),
+        ])));
+    }
+    let turn = AcpTurn::new(
+        agent.agent.clone(),
+        agent.name.clone(),
+        model_config.model_name.clone(),
+        handoff_memo,
+        {
+            let agent = agent.clone();
+            move || agent.goose_mode() == GooseMode::Auto
+        },
+        move || {
+            let agent = agent.clone();
+            let model_config = model_config.clone();
+            async move {
+                agent
+                    .apply_model(&model_config.model_name)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("Failed to set ACP model option: {e}"))?;
+                agent
+                    .apply_effort(&model_config)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("Failed to set ACP effort option: {e}"))
+            }
+            .boxed()
+        },
+    );
+    // A failed turn counts as completed, so its error has to end the run before steering
+    // or the stop hook start another prompt. The stop hook ends the run when it allows
+    // the stop, so queued messages are sent before it is asked.
+    steps.extend([
+        Arc::new(turn) as Arc<dyn Operation<_, _>>,
+        Arc::new(ExitOnErrorOperation),
+        Arc::new(SteerOperation::new(steer_queue)),
+        Arc::new(StopHookOperation::new(
+            services.hook_manager.clone(),
+            stop_hook_block_cap,
+        )),
+    ]);
+    StateMachine::new(steps.into_iter().map(Step::Operation).collect(), cancel)
 }

@@ -16,7 +16,7 @@ use oi_kit_providers::thinking::{ThinkingEffort, ThinkingEffortCapability, Think
 use serde::Serialize;
 use strum::{EnumMessage, VariantNames};
 
-use super::provider::resolve_effort_value;
+use super::agent_session::resolve_effort_value;
 use super::server::{
     build_usage_updates, DEFAULT_PROVIDER_ID, DEFAULT_PROVIDER_LABEL, UNSET_MODEL_ID,
 };
@@ -275,14 +275,14 @@ pub(super) fn build_mode_state(
     ))
 }
 
-/// The provider decides whether goose owns the effort menu; a session without a
-/// live provider keeps the model-name based path.
+/// The backend decides whether goose owns the effort menu; a session without a
+/// live backend keeps the model-name based path.
 pub(super) async fn agent_thinking_effort_support(
     services: &StateMachineServices,
     session_id: &str,
 ) -> ThinkingEffortSupport {
-    match services.provider(session_id).await {
-        Ok(provider) => provider.thinking_effort_support(),
+    match services.backend(session_id).await {
+        Ok(backend) => backend.thinking_effort_support(),
         Err(_) => ThinkingEffortSupport::Unspecified,
     }
 }
@@ -561,7 +561,7 @@ pub(super) fn send_session_setup_notifications(
 
 #[cfg(test)]
 mod tests {
-    use super::super::provider::THINKING_EFFORT_PARAM;
+    use super::super::agent_session::THINKING_EFFORT_PARAM;
     use super::*;
     use agent_client_protocol::schema::v1::SessionConfigKind;
     use oi_kit_providers::thinking::ThinkingEffortOption;

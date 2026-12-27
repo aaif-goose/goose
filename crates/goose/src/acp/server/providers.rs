@@ -469,7 +469,7 @@ async fn fetch_refreshed_models(
     identity: &InventoryIdentity,
     toolshim: bool,
 ) -> Result<Vec<String>> {
-    let provider = match AssertUnwindSafe(provider_factory(provider_id.to_string()))
+    let backend = match AssertUnwindSafe(provider_factory(provider_id.to_string()))
         .catch_unwind()
         .await
     {
@@ -477,11 +477,11 @@ async fn fetch_refreshed_models(
         Err(_) => return Err(anyhow::anyhow!("provider inventory refresh task panicked")),
     };
     ensure_refresh_identity_current(provider_id, identity).await?;
-    match AssertUnwindSafe(provider.fetch_recommended_models(toolshim))
+    match AssertUnwindSafe(backend.recommended_models(toolshim))
         .catch_unwind()
         .await
     {
-        Ok(result) => result.map_err(|error| anyhow::anyhow!(error.to_string())),
+        Ok(result) => result,
         Err(_) => Err(anyhow::anyhow!("provider inventory refresh task panicked")),
     }
 }
@@ -534,28 +534,38 @@ impl AcpConnection {
         &self,
         req: ProviderSupportedModelsListRequest,
     ) -> Result<ProviderSupportedModelsListResponse, agent_client_protocol::Error> {
-        let provider = self
-            .create_provider(&req.provider_id)
-            .await
-            .internal_err_ctx("Failed to initialize provider")?;
-        let discovered = oi_kit_providers::base::with_catalog_fallback(
-            provider.fetch_supported_models().await,
-            || provider.fallback_model_names(),
-        );
-        let models = match discovered {
-            Ok(models) => models,
-            Err(oi_kit_providers::errors::ProviderError::Authentication(error)) => {
-                return Err(agent_client_protocol::Error::auth_required().data(error));
-            }
-            Err(oi_kit_providers::errors::ProviderError::NotConfigured) => {
-                return Err(agent_client_protocol::Error::invalid_params()
-                    .data(format!("Provider is not configured: {}", req.provider_id)));
+        let backend = match self.create_backend(&req.provider_id).await {
+            Ok(backend) => backend,
+            Err(error) if crate::acp::is_auth_required(&error) => {
+                return Err(agent_client_protocol::Error::auth_required().data(error.to_string()));
             }
             Err(error) => {
-                return Err(agent_client_protocol::Error::internal_error().data(format!(
-                    "Failed to fetch provider supported models: {error}"
-                )));
+                return Err(agent_client_protocol::Error::internal_error()
+                    .data(format!("Failed to initialize provider: {error}")));
             }
+        };
+        let models = match &backend {
+            Backend::Agent(agent) => agent
+                .models()
+                .internal_err_ctx("Failed to fetch provider supported models")?,
+            Backend::Provider(provider) => match oi_kit_providers::base::with_catalog_fallback(
+                provider.fetch_supported_models().await,
+                || provider.fallback_model_names(),
+            ) {
+                Ok(models) => models,
+                Err(oi_kit_providers::errors::ProviderError::Authentication(error)) => {
+                    return Err(agent_client_protocol::Error::auth_required().data(error));
+                }
+                Err(oi_kit_providers::errors::ProviderError::NotConfigured) => {
+                    return Err(agent_client_protocol::Error::invalid_params()
+                        .data(format!("Provider is not configured: {}", req.provider_id)));
+                }
+                Err(error) => {
+                    return Err(agent_client_protocol::Error::internal_error().data(format!(
+                        "Failed to fetch provider supported models: {error}"
+                    )));
+                }
+            },
         };
 
         Ok(ProviderSupportedModelsListResponse {
@@ -579,14 +589,12 @@ impl AcpConnection {
             )));
         }
 
-        let result = tokio::time::timeout(
-            ACP_READINESS_TIMEOUT,
-            self.create_provider(&req.provider_id),
-        )
-        .await;
+        let result =
+            tokio::time::timeout(ACP_READINESS_TIMEOUT, self.create_backend(&req.provider_id))
+                .await;
         let (ready, error) = match result {
-            Ok(Ok(provider)) => {
-                tokio::task::spawn_blocking(move || drop(provider))
+            Ok(Ok(backend)) => {
+                tokio::task::spawn_blocking(move || drop(backend))
                     .await
                     .internal_err_ctx("Failed to stop provider readiness check")?;
                 (true, None)

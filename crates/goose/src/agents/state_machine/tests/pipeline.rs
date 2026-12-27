@@ -10,6 +10,7 @@ use super::calculator_extension::CalculatorExtension;
 use super::dummy_api::{DummyApi, ProviderFeatures};
 use crate::action_required_manager::ElicitationOutcome;
 use crate::agents::extension::ExtensionConfig;
+use crate::agents::provider_manager::Backend;
 use crate::agents::state_machine::tool_hooks::{fire_post_tool_hooks, fire_pre_tool_hooks};
 use crate::agents::state_machine::{
     messages_since_kickoff, Emitter, GooseEffect, Operation, RunStatus, StateMachine,
@@ -168,7 +169,7 @@ impl TestPipeline {
                 let services = StateMachineServices::with_config(config);
                 services
                     .providers
-                    .set_provider(&self.session_id, self.provider.clone())
+                    .set_backend(&self.session_id, Backend::Provider(self.provider.clone()))
                     .await;
                 enable_session_extensions(&services, &self.session, &self.calculator)
                     .await

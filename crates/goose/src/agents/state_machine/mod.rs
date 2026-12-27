@@ -43,8 +43,9 @@ pub use oi_kit_agent::machine::{
 };
 pub use oi_kit_agent::operation::{
     applied, assistant_turn_count, ends_turn, last_effective_role, messages_since_kickoff,
-    not_applicable, trailing_error, yielded, yielded_with, ConversationEffect, Emitter, Inference,
-    InferenceInput, MachineEffect, Operation, OperationResult, RunStatus, StepResult, CLIENT_LOG,
+    not_applicable, trailing_error, turn_completed, yielded, yielded_with, ConversationEffect,
+    Emitter, Inference, InferenceInput, MachineEffect, Operation, OperationResult, RunStatus,
+    StepResult, CLIENT_LOG,
 };
 pub(super) use oi_kit_agent::slash_command::SlashCommandOperation;
 pub(super) use oi_kit_agent::subagent::SubagentOperation;

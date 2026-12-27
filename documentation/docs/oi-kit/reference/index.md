@@ -116,7 +116,9 @@ choose a model or load it for inference.
 
 ACP support, client side. `client::AcpAgent` starts an external agent such as Claude Code or Codex,
 opens or loads a session on it, and passes on the agent's replies, tool activity
-and permission requests as oi-kit messages. It runs on native targets only.
+and permission requests as oi-kit messages. `AcpTurn` runs one prompt on that
+agent as an operation of the `oi-kit-agent` state machine. It runs on native
+targets only.
 
 ### [goose-acp-types](https://docs.rs/goose-acp-types/latest/goose_acp_types/)
 

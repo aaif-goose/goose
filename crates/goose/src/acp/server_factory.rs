@@ -2,6 +2,8 @@ use crate::acp::server::{
     acp_services_config, AcpBuiltinSelection, AcpConnection, AcpConnectionOptions,
     AcpProviderFactory, LiveVoiceService,
 };
+use crate::acp::AgentSession;
+use crate::agents::provider_manager::Backend;
 use crate::agents::GoosePlatform;
 use crate::agents::StateMachineServices;
 use crate::config::paths::Paths;
@@ -106,7 +108,13 @@ impl AcpServer {
 
         let provider_factory: AcpProviderFactory = Arc::new(|provider_name| {
             Box::pin(async move {
-                crate::providers::create_with_default_model(&provider_name, Vec::new()).await
+                let entry = crate::providers::get_from_registry(&provider_name).await?;
+                Ok(match entry.agent() {
+                    Some(agent_config) => Backend::Agent(Arc::new(
+                        AgentSession::standalone(&provider_name, agent_config).await?,
+                    )),
+                    None => Backend::Provider(entry.create_with_default_model(Vec::new()).await?),
+                })
             })
         });
 
