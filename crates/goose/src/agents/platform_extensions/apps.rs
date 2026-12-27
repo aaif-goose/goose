@@ -1174,7 +1174,10 @@ mod tests {
         client
             .context
             .providers
-            .set_provider(session_id, provider)
+            .set_backend(
+                session_id,
+                crate::agents::provider_manager::Backend::Provider(provider),
+            )
             .await;
     }
 

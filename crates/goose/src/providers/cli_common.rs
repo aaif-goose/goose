@@ -1,8 +1,8 @@
 use serde_json::Value;
 
-use crate::conversation::message::{Message, MessageContent};
+use crate::conversation::message::Message;
 use crate::utils::safe_truncate;
-use oi_kit_providers::conversation::token_usage::{ProviderUsage, Usage};
+use oi_kit_providers::conversation::token_usage::Usage;
 use oi_kit_providers::errors::ProviderError;
 use rmcp::model::Role;
 
@@ -34,10 +34,7 @@ pub(crate) const SESSION_NAME_BEGIN_MARKER: &str = "---BEGIN USER MESSAGES---";
 pub(crate) const SESSION_NAME_END_MARKER: &str = "---END USER MESSAGES---";
 pub(crate) const SESSION_NAME_SUFFIX: &str = "Generate a short title for the above messages.";
 
-pub(crate) fn generate_simple_session_description(
-    model_name: &str,
-    messages: &[Message],
-) -> Result<(Message, ProviderUsage), ProviderError> {
+pub(crate) fn generate_simple_session_description(messages: &[Message]) -> String {
     let description = messages
         .iter()
         .filter(|m| m.role == Role::User && m.is_user_visible())
@@ -82,21 +79,13 @@ pub(crate) fn generate_simple_session_description(
         "Generated simple session description, skipped subprocess"
     );
 
-    let message = Message::new(
-        Role::Assistant,
-        chrono::Utc::now().timestamp(),
-        vec![MessageContent::text(description)],
-    );
-
-    Ok((
-        message,
-        ProviderUsage::new(model_name.to_string(), Usage::default()),
-    ))
+    description
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conversation::message::MessageContent;
     use rmcp::model::{Annotations, TextContent};
 
     #[test]
@@ -109,27 +98,19 @@ mod tests {
             Message::user().with_text("visible session request has details"),
         ];
 
-        let (message, _) = generate_simple_session_description("test-model", &messages).unwrap();
-        let description = message
-            .content
-            .iter()
-            .filter_map(|content| content.as_text())
-            .collect::<String>();
-
-        assert_eq!(description, "visible session request has");
+        assert_eq!(
+            generate_simple_session_description(&messages),
+            "visible session request has"
+        );
     }
 
     #[test]
     fn session_description_defaults_when_no_user_visible_text_exists() {
         let messages = vec![Message::user().with_text("hidden message").agent_only()];
 
-        let (message, _) = generate_simple_session_description("test-model", &messages).unwrap();
-        let description = message
-            .content
-            .iter()
-            .filter_map(|content| content.as_text())
-            .collect::<String>();
-
-        assert_eq!(description, "Simple task");
+        assert_eq!(
+            generate_simple_session_description(&messages),
+            "Simple task"
+        );
     }
 }

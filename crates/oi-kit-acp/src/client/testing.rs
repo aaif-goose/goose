@@ -37,6 +37,8 @@ pub enum Step {
     UpdateFor(&'static str, SessionUpdate),
     /// The answer is logged under `session/request_permission`.
     Permission(RequestPermissionRequest),
+    /// All of them are sent before the first answer is waited for.
+    Permissions(Vec<RequestPermissionRequest>),
     /// Opens when the sender fires or is dropped.
     Gate(oneshot::Receiver<()>),
     End(StopReason, Option<Usage>),
@@ -58,8 +60,9 @@ pub struct MockAgent {
     pub ignores: Option<&'static str>,
     /// The agent dies when it receives this method, which breaks the client's connection.
     pub crashes_on: Option<&'static str>,
-    /// One script per prompt, in order. A script that runs out ends the turn with
-    /// `end_turn`; a prompt without a script fails.
+    /// One script per prompt, in order. A script that runs out without `End` or `Fail`
+    /// ends the turn with `end_turn`; the steps after one of them run with the turn over.
+    /// A prompt without a script fails.
     pub prompts: Vec<Vec<Step>>,
 }
 
@@ -75,6 +78,12 @@ impl MockHandle {
             .filter(|(logged, _)| logged == method)
             .map(|(_, params)| params.clone())
             .collect()
+    }
+
+    /// Every method the agent received, in order.
+    pub fn methods(&self) -> Vec<String> {
+        let log = self.log.borrow();
+        log.iter().map(|(method, _)| method.clone()).collect()
     }
 
     pub async fn wait_for(&self, method: &str, count: usize) {
@@ -287,6 +296,8 @@ async fn run_script(
     cx: ConnectionTo<Client>,
     log: watch::Sender<Log>,
 ) -> Result<(), Error> {
+    let mut responder = Some(responder);
+    let mut turn = || responder.take().expect("the script ended its turn twice");
     for step in script {
         match step {
             Step::Update(update) => {
@@ -295,23 +306,40 @@ async fn run_script(
             Step::UpdateFor(session_id, update) => {
                 cx.send_notification(SessionNotification::new(session_id, update))?
             }
-            Step::Permission(permission) => {
-                let answer = cx.send_request(permission).block_task().await?;
-                log.send_modify(|log| {
-                    log.push((
-                        "session/request_permission".to_string(),
-                        serde_json::to_value(answer).expect("a permission answer is JSON"),
-                    ))
-                });
-            }
+            Step::Permission(permission) => ask(&cx, &log, vec![permission]).await?,
+            Step::Permissions(permissions) => ask(&cx, &log, permissions).await?,
             Step::Gate(gate) => {
                 let _ = gate.await;
             }
             Step::End(stop_reason, usage) => {
-                return responder.respond(PromptResponse::new(stop_reason).usage(usage))
+                turn().respond(PromptResponse::new(stop_reason).usage(usage))?
             }
-            Step::Fail(error) => return responder.respond_with_error(error),
+            Step::Fail(error) => turn().respond_with_error(error)?,
         }
     }
-    responder.respond(PromptResponse::new(StopReason::EndTurn))
+    match responder {
+        Some(responder) => responder.respond(PromptResponse::new(StopReason::EndTurn)),
+        None => Ok(()),
+    }
+}
+
+async fn ask(
+    cx: &ConnectionTo<Client>,
+    log: &watch::Sender<Log>,
+    permissions: Vec<RequestPermissionRequest>,
+) -> Result<(), Error> {
+    let sent: Vec<_> = permissions
+        .into_iter()
+        .map(|permission| cx.send_request(permission))
+        .collect();
+    for request in sent {
+        let answer = request.block_task().await?;
+        log.send_modify(|log| {
+            log.push((
+                "session/request_permission".to_string(),
+                serde_json::to_value(answer).expect("a permission answer is JSON"),
+            ))
+        });
+    }
+    Ok(())
 }
