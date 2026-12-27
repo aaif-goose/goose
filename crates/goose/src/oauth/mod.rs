@@ -32,7 +32,7 @@ const PRIVATE_OAUTH_REJECTION_MARKERS: [&str; 2] = [
     "is allowed for OAuth requests from this resource",
     "address not allowed for this resource",
 ];
-const PRIVATE_OAUTH_HINT: &str = "private-network OAuth metadata/endpoints are disabled; set GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES=true in config.yaml or the environment if this MCP server is on a private network";
+const PRIVATE_OAUTH_HINT: &str = "private-network OAuth metadata/endpoints are disabled; set GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES: true in config.yaml or GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES=true in the environment if this MCP server is on a private network";
 
 /// Pre-registered OAuth client supplied by a probe script, for servers whose
 /// authorization server supports neither Dynamic Client Registration nor
@@ -1108,12 +1108,15 @@ mod tests {
         let rendered = format!("{annotated:#}");
 
         assert!(rendered.ends_with(ENDPOINT_POLICY_ERROR));
-        assert!(rendered.contains("GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES=true"));
+        assert!(rendered.contains("GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES: true in config.yaml"));
+        assert!(
+            rendered.contains("GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES=true in the environment")
+        );
         assert_eq!(
             rendered
                 .matches(GOOSE_MCP_OAUTH_ALLOW_PRIVATE_ADDRESSES)
                 .count(),
-            1
+            2
         );
         assert!(rendered.contains("config.yaml"));
         assert!(rendered.contains("environment"));
