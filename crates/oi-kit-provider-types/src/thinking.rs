@@ -271,6 +271,11 @@ fn is_possible_partial_think_tag(suffix: &str) -> bool {
     if contains_unquoted_gt(suffix) {
         return false;
     }
+    // A chunk can end right after `<` or `</`; hold it until the next chunk
+    // shows whether a think tag is starting (or closing).
+    if suffix == "<" || suffix == "</" {
+        return true;
+    }
 
     // Allow a trailing `/` so a chunk boundary that lands between `<think` and
     // `>` in a self-closing `<think/>` (or `<thinking/>`) is still recognised
@@ -457,6 +462,51 @@ mod tests {
 
         assert_eq!(out.content, "y");
         assert_eq!(out.thinking, "x");
+    }
+
+    #[test]
+    fn test_think_filter_streaming_across_single_char_tag_boundaries() {
+        let mut filter = ThinkFilter::new();
+        let mut out = FilterOut::default();
+
+        for chunk in ["<", "think", ">", "plan"] {
+            let partial = filter.push(chunk);
+            out.content.push_str(&partial.content);
+            out.thinking.push_str(&partial.thinking);
+            assert!(
+                out.content.is_empty(),
+                "tag pieces leaked into content: {chunk:?}"
+            );
+        }
+
+        let final_out = filter.finish();
+        out.content.push_str(&final_out.content);
+        out.thinking.push_str(&final_out.thinking);
+
+        assert_eq!(out.content, "");
+        assert_eq!(out.thinking, "plan");
+    }
+
+    #[test]
+    fn test_think_filter_streaming_close_tag_split_after_lt() {
+        for chunks in [
+            vec!["<think>", "hidden", "<", "/think>", "visible"],
+            vec!["<think>", "hidden", "</", "think>", "visible"],
+        ] {
+            let mut filter = ThinkFilter::new();
+            let mut out = FilterOut::default();
+            for chunk in chunks {
+                let partial = filter.push(chunk);
+                out.content.push_str(&partial.content);
+                out.thinking.push_str(&partial.thinking);
+            }
+            let final_out = filter.finish();
+            out.content.push_str(&final_out.content);
+            out.thinking.push_str(&final_out.thinking);
+
+            assert_eq!(out.content, "visible");
+            assert_eq!(out.thinking, "hidden");
+        }
     }
 
     #[test]
