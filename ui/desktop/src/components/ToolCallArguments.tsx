@@ -1,6 +1,3 @@
-import { useState } from 'react';
-import Expand from './ui/Expand';
-
 export type ToolCallArgumentValue =
   | string
   | number
@@ -20,59 +17,30 @@ function formatValue(value: ToolCallArgumentValue): string {
 }
 
 export function ToolCallArguments({ args }: ToolCallArgumentsProps) {
-  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
-
-  const toggleKey = (key: string) => {
-    setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
-
-  const renderValue = (key: string, value: ToolCallArgumentValue) => {
-    const text = formatValue(value).trim();
-    const needsExpansion = text.length > 60 || text.includes('\n');
-    const isExpanded = expandedKeys[key];
-
-    return (
-      <div className="font-sans text-sm mb-2">
-        <div className={`flex flex-row items-stretch ${!isExpanded && needsExpansion ? 'truncate min-w-0' : ''}`}>
-          <button
-            onClick={() => needsExpansion && toggleKey(key)}
-            className={`flex text-left text-text-secondary min-w-[140px] ${needsExpansion ? 'cursor-pointer' : 'cursor-default'}`}
-          >
-            <span>{key}</span>
-          </button>
-          <div className={`w-full flex items-stretch ${!isExpanded && needsExpansion ? 'truncate min-w-0' : ''}`}>
-            {isExpanded ? (
-              <pre className="font-mono text-xs text-text-secondary whitespace-pre-wrap max-w-full overflow-x-auto">
-                {text}
-              </pre>
-            ) : (
-              <button
-                onClick={() => needsExpansion && toggleKey(key)}
-                className={`text-left text-text-secondary font-mono text-xs ${needsExpansion ? 'truncate min-w-0 cursor-pointer' : 'cursor-default'}`}
-              >
-                {text.split('\n')[0]}
-              </button>
-            )}
-            {needsExpansion && (
-              <button
-                onClick={() => toggleKey(key)}
-                className="flex flex-row items-stretch grow text-text-secondary pr-2"
-              >
-                <div className="min-w-2 grow" />
-                <Expand size={5} isExpanded={isExpanded} />
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  };
+  const entries = Object.entries(args).filter(([, value]) => value !== undefined);
+  if (entries.length === 0) return null;
 
   return (
-    <div className="my-2">
-      {Object.entries(args).map(([key, value]) => (
-        <div key={key}>{renderValue(key, value)}</div>
-      ))}
+    <div className="flex flex-col gap-1 font-mono text-xs leading-relaxed">
+      {entries.map(([key, value]) => {
+        const text = formatValue(value).trim();
+        const isMultiline = text.includes('\n');
+        return (
+          <div
+            key={key}
+            className={
+              isMultiline ? 'flex flex-col gap-0.5' : 'flex min-w-0 items-baseline gap-2'
+            }
+          >
+            <span className="shrink-0 text-text-tertiary">{key}</span>
+            {isMultiline ? (
+              <pre className="whitespace-pre-wrap break-words text-text-secondary">{text}</pre>
+            ) : (
+              <span className="min-w-0 break-all text-text-primary/85">{text}</span>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

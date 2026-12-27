@@ -1,30 +1,32 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { Brain } from 'lucide-react';
 import MarkdownContent from './MarkdownContent';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible';
-import Expand from './ui/Expand';
-import { AppEvents } from '../constants/events';
-import type { ShowThinking } from '../utils/settings';
+import {
+  WorkLogChevron,
+  WorkLogDetails,
+  WorkLogRow,
+  WorkLogTimestamp,
+} from './toolcalls/WorkLog';
+import { formatThoughtPreview } from './toolcalls/toolCallPresentation';
+import { useWorkLogSettings } from './toolcalls/useWorkLogSettings';
 
 interface ThinkingContentProps {
   content: string;
+  timestamp?: string;
+  isStreaming?: boolean;
+  showPreview?: boolean;
+  onExpandChange?: (expanded: boolean) => void;
 }
 
-export default function ThinkingContent({ content }: ThinkingContentProps) {
-  const [showThinking, setShowThinking] = useState<ShowThinking | null>(null);
+export default function ThinkingContent({
+  content,
+  timestamp,
+  isStreaming = false,
+  showPreview = false,
+  onExpandChange,
+}: ThinkingContentProps) {
+  const { showThinking } = useWorkLogSettings();
   const [manualToggle, setManualToggle] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    const loadShowThinking = () => {
-      window.electron.getSetting('showThinking').then(setShowThinking);
-    };
-
-    loadShowThinking();
-    window.addEventListener(AppEvents.SHOW_THINKING_CHANGED, loadShowThinking);
-
-    return () => {
-      window.removeEventListener(AppEvents.SHOW_THINKING_CHANGED, loadShowThinking);
-    };
-  }, []);
 
   // Wait for the setting so 'never' and 'always' do not flash a collapsed block.
   if (showThinking === null || showThinking === 'never') {
@@ -32,18 +34,41 @@ export default function ThinkingContent({ content }: ThinkingContentProps) {
   }
 
   const expanded = manualToggle !== null ? manualToggle : showThinking === 'always';
+  const preview = showPreview && !expanded ? formatThoughtPreview(content) : null;
+
+  const toggle = () => {
+    const next = !expanded;
+    setManualToggle(next);
+    onExpandChange?.(next);
+  };
 
   return (
-    <Collapsible open={expanded} onOpenChange={(open) => setManualToggle(open)} className="mb-2">
-      <CollapsibleTrigger className="flex items-center gap-1.5 text-xs text-text-secondary hover:text-text-primary transition-colors cursor-pointer">
-        <Expand size={3} isExpanded={expanded} />
-        <span className="italic">Thinking</span>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <div className="mt-1 ml-[18px] text-xs text-text-secondary italic">
+    <WorkLogRow
+      icon={<Brain className="size-3.5 shrink-0 text-text-tertiary" aria-hidden="true" />}
+      label={
+        preview && preview !== 'Thinking' ? (
+          <span className="truncate text-text-secondary">{preview}</span>
+        ) : (
+          <span className="italic text-text-secondary">Thinking</span>
+        )
+      }
+      shimmer={isStreaming && !expanded}
+      interactive
+      expanded={expanded}
+      ariaLabel="Thinking"
+      onToggle={toggle}
+      trailing={
+        <>
+          <WorkLogTimestamp timestamp={timestamp} />
+          <WorkLogChevron expanded={expanded} />
+        </>
+      }
+    >
+      {expanded && (
+        <WorkLogDetails followLive={isStreaming} className="text-xs italic text-text-secondary">
           <MarkdownContent content={content} />
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
+        </WorkLogDetails>
+      )}
+    </WorkLogRow>
   );
 }

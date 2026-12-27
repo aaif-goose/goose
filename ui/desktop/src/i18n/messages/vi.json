@@ -4763,17 +4763,8 @@
   "toolCallWithResponse.code": {
     "defaultMessage": "Mã"
   },
-  "toolCallWithResponse.loadingSpinner": {
-    "defaultMessage": "Biểu tượng tải"
-  },
   "toolCallWithResponse.logs": {
     "defaultMessage": "Nhật ký"
-  },
-  "toolCallWithResponse.output": {
-    "defaultMessage": "Đầu ra"
-  },
-  "toolCallWithResponse.toolDetails": {
-    "defaultMessage": "Chi tiết công cụ"
   },
   "toolCallWithResponse.toolResultAlt": {
     "defaultMessage": "Kết quả công cụ"

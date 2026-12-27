@@ -12,6 +12,8 @@ import { formatMessageTimestamp } from '../utils/timeUtils';
 import MarkdownContent from './MarkdownContent';
 import ThinkingContent from './ThinkingContent';
 import ToolCallWithResponse from './ToolCallWithResponse';
+import WorkGroup, { type WorkGroupItem } from './toolcalls/WorkGroup';
+import { useWorkLogSettings } from './toolcalls/useWorkLogSettings';
 import FinalOutputLine, { isFinalOutputToolRequest } from './FinalOutputLine';
 import {
   getTextAndImageContent,
@@ -94,6 +96,7 @@ function GooseMessage({
   onOpenView,
 }: GooseMessageProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const { showThinking } = useWorkLogSettings();
 
   const outputTokenLimitReached = message.metadata.outputTokenLimitReached === true;
   const isOutputTokenLimitFallback =
@@ -105,6 +108,7 @@ function GooseMessage({
 
   const timestamp = useMemo(() => formatMessageTimestamp(message.created), [message.created]);
   const toolRequests = getToolRequests(message);
+  const hasProseOrImages = displayText.trim().length > 0 || imagePaths.length > 0;
   const shouldThrottleStreamingText =
     isStreaming && displayText.length > 0 && toolRequests.length === 0 && imagePaths.length === 0;
   const streamingRenderCooldownMs =
@@ -134,6 +138,62 @@ function GooseMessage({
           isCancelled?: boolean;
         })
       : undefined;
+
+  const { regularToolItems, finalOutputEntries } = useMemo(() => {
+    const regular: Extract<WorkGroupItem, { kind: 'tool' }>[] = [];
+    const finalOutputs: Array<{
+      id: string;
+      response: ToolRenderState['response'];
+    }> = [];
+
+    toolRequests.forEach((toolRequest, toolIndex) => {
+      const toolState = toolStates[toolIndex];
+      if (!toolState) return;
+      if (isFinalOutputToolRequest(toolRequest)) {
+        finalOutputs.push({ id: toolRequest.id, response: toolState.response });
+        return;
+      }
+      const hasResponse = toolState.response !== undefined;
+      const isApprovalClicked = Boolean(
+        toolState.confirmation && !toolState.isPending && hasResponse
+      );
+      regular.push({
+        kind: 'tool',
+        id: toolRequest.id,
+        toolRequest,
+        toolResponse: toolState.response,
+        notifications: toolNotifications[toolIndex],
+        confirmationContent: toolState.confirmation,
+        isPendingApproval: toolState.isPending,
+        isApprovalClicked,
+        isStreaming,
+        timestamp: hideTimestamp ? undefined : timestamp,
+      });
+    });
+
+    return { regularToolItems: regular, finalOutputEntries: finalOutputs };
+  }, [hideTimestamp, isStreaming, timestamp, toolNotifications, toolRequests, toolStates]);
+
+  const mergeThinkingWithTools =
+    Boolean(thinkingContent) &&
+    showThinking !== 'never' &&
+    !hasProseOrImages &&
+    regularToolItems.length > 0;
+
+  const combinedWorkItems = useMemo<WorkGroupItem[]>(() => {
+    const items: WorkGroupItem[] = [];
+    if (mergeThinkingWithTools && thinkingContent) {
+      items.push({
+        kind: 'thinking',
+        id: `${message.id ?? message.created}-thinking`,
+        content: thinkingContent,
+        timestamp: hideTimestamp ? undefined : timestamp,
+        isStreaming: false,
+      });
+    }
+    items.push(...regularToolItems);
+    return items;
+  }, [hideTimestamp, mergeThinkingWithTools, message.created, message.id, regularToolItems, thinkingContent, timestamp]);
 
   const mentionedFiles = useMemo(() => {
     if (isStreaming || !workspaceFiles || workspaceFiles.length === 0 || !onOpenDocument) {
@@ -180,34 +240,29 @@ function GooseMessage({
   return (
     <div className="goose-message flex w-[90%] justify-start min-w-0">
       <div className="flex flex-col w-full min-w-0">
-        {thinkingContent && (
-          <div className="group">
-            <ThinkingContent content={thinkingContent} />
-            {!displayText.trim() && imagePaths.length === 0 && toolRequests.length === 0 && (
-              <div className="relative flex items-center justify-between">
-                <div
-                  className={cn(
-                    'text-xs text-text-secondary pt-1',
-                    hasMessageDetails &&
-                      'transition-all duration-200 group-hover:-translate-y-4 group-hover:opacity-0'
-                  )}
-                >
-                  {!isStreaming && !hideTimestamp && timestamp}
-                </div>
-                {!isStreaming && hasMessageDetails && (
-                  <div className="pt-1 transition-opacity duration-200 opacity-0 group-hover:opacity-100">
-                    <MessageUsageStats
-                      usage={message.metadata.usage}
-                      operationLogs={message.metadata.operationLogs}
-                    />
-                  </div>
-                )}
+        {thinkingContent && !mergeThinkingWithTools && (
+          <div className="group mb-1">
+            <ThinkingContent
+              content={thinkingContent}
+              timestamp={
+                !hasProseOrImages && toolRequests.length === 0 && !isStreaming && !hideTimestamp
+                  ? timestamp
+                  : undefined
+              }
+              isStreaming={isStreaming && !hasProseOrImages && toolRequests.length === 0}
+            />
+            {!hasProseOrImages && toolRequests.length === 0 && !isStreaming && hasMessageDetails && (
+              <div className="flex items-center justify-end pt-0.5 transition-opacity duration-200 opacity-0 group-hover:opacity-100">
+                <MessageUsageStats
+                  usage={message.metadata.usage}
+                  operationLogs={message.metadata.operationLogs}
+                />
               </div>
             )}
           </div>
         )}
 
-        {(displayText.trim() || imagePaths.length > 0) && (
+        {hasProseOrImages && (
           <div className="flex flex-col group">
             {displayText.trim() && (
               <div
@@ -253,61 +308,63 @@ function GooseMessage({
           </div>
         )}
 
-        {toolRequests.length > 0 && (
-          <div className={cn(displayText && 'mt-2')}>
+        {(combinedWorkItems.length > 0 || finalOutputEntries.length > 0) && (
+          <div className={cn(displayText && 'mt-1.5')}>
             <div className="relative flex flex-col w-full group">
-              <div className="flex flex-col gap-3">
-                {toolRequests.map((toolRequest, toolIndex) => {
-                  const toolState = toolStates[toolIndex];
-                  const hasResponse = toolState.response !== undefined;
-                  const isApprovalClicked = Boolean(
-                    toolState.confirmation && !toolState.isPending && hasResponse
-                  );
-                  return (
-                    <div className="goose-message-tool" key={toolRequest.id}>
-                      {isFinalOutputToolRequest(toolRequest) ? (
-                        <FinalOutputLine
-                          toolResponse={toolState.response}
-                          isStreaming={isStreaming}
-                        />
-                      ) : (
-                        <ToolCallWithResponse
-                          sessionId={sessionId}
-                          isCancelledMessage={false}
-                          toolRequest={toolRequest}
-                          toolResponse={toolState.response}
-                          notifications={toolNotifications[toolIndex]}
-                          isStreamingMessage={isStreaming}
-                          isPendingApproval={toolState.isPending}
-                          append={append}
-                          confirmationContent={toolState.confirmation}
-                          isApprovalClicked={isApprovalClicked}
-                          onOpenView={onOpenView}
-                        />
-                      )}
+              {combinedWorkItems.length >= 2 ? (
+                <WorkGroup
+                  sessionId={sessionId}
+                  items={combinedWorkItems}
+                  isStreaming={isStreaming}
+                  append={append}
+                  workingDir={workingDir}
+                  onOpenView={onOpenView}
+                />
+              ) : (
+                combinedWorkItems.map((item) =>
+                  item.kind === 'tool' ? (
+                    <div className="goose-message-tool" key={item.id}>
+                      <ToolCallWithResponse
+                        sessionId={sessionId}
+                        isCancelledMessage={false}
+                        toolRequest={item.toolRequest}
+                        toolResponse={item.toolResponse}
+                        notifications={item.notifications}
+                        isStreamingMessage={isStreaming}
+                        isPendingApproval={item.isPendingApproval}
+                        append={append}
+                        confirmationContent={item.confirmationContent}
+                        isApprovalClicked={item.isApprovalClicked}
+                        onOpenView={onOpenView}
+                        workingDir={workingDir}
+                        timestamp={!isStreaming && !hideTimestamp ? timestamp : undefined}
+                      />
                     </div>
-                  );
-                })}
-              </div>
-              <div className="flex items-center justify-between">
-                <div
-                  className={cn(
-                    'text-xs text-text-secondary pt-1',
-                    hasMessageDetails &&
-                      'transition-all duration-200 group-hover:-translate-y-4 group-hover:opacity-0'
-                  )}
-                >
-                  {!isStreaming && !hideTimestamp && timestamp}
+                  ) : null
+                )
+              )}
+
+              {finalOutputEntries.length > 0 && (
+                <div className="flex flex-col gap-1">
+                  {finalOutputEntries.map((entry) => (
+                    <div className="goose-message-tool" key={entry.id}>
+                      <FinalOutputLine
+                        toolResponse={entry.response}
+                        isStreaming={isStreaming}
+                      />
+                    </div>
+                  ))}
                 </div>
-                {!isStreaming && hasMessageDetails && (
-                  <div className="pt-1 transition-opacity duration-200 opacity-0 group-hover:opacity-100">
-                    <MessageUsageStats
-                      usage={message.metadata.usage}
-                      operationLogs={message.metadata.operationLogs}
-                    />
-                  </div>
-                )}
-              </div>
+              )}
+
+              {!isStreaming && hasMessageDetails && (
+                <div className="flex items-center justify-end pt-0.5 transition-opacity duration-200 opacity-0 group-hover:opacity-100">
+                  <MessageUsageStats
+                    usage={message.metadata.usage}
+                    operationLogs={message.metadata.operationLogs}
+                  />
+                </div>
+              )}
             </div>
           </div>
         )}

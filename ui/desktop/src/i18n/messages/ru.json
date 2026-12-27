@@ -4763,17 +4763,8 @@
   "toolCallWithResponse.code": {
     "defaultMessage": "Код"
   },
-  "toolCallWithResponse.loadingSpinner": {
-    "defaultMessage": "Индикатор загрузки"
-  },
   "toolCallWithResponse.logs": {
     "defaultMessage": "Журналы"
-  },
-  "toolCallWithResponse.output": {
-    "defaultMessage": "Вывод"
-  },
-  "toolCallWithResponse.toolDetails": {
-    "defaultMessage": "Сведения об инструменте"
   },
   "toolCallWithResponse.toolResultAlt": {
     "defaultMessage": "Результат инструмента"

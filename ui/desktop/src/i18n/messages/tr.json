@@ -4763,17 +4763,8 @@
   "toolCallWithResponse.code": {
     "defaultMessage": "Kod"
   },
-  "toolCallWithResponse.loadingSpinner": {
-    "defaultMessage": "Döndürücü yükleniyor"
-  },
   "toolCallWithResponse.logs": {
     "defaultMessage": "Günlükler"
-  },
-  "toolCallWithResponse.output": {
-    "defaultMessage": "Çıkış"
-  },
-  "toolCallWithResponse.toolDetails": {
-    "defaultMessage": "Araç Ayrıntıları"
   },
   "toolCallWithResponse.toolResultAlt": {
     "defaultMessage": "Araç sonucu"

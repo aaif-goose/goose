@@ -4763,17 +4763,8 @@
   "toolCallWithResponse.code": {
     "defaultMessage": "코드"
   },
-  "toolCallWithResponse.loadingSpinner": {
-    "defaultMessage": "로딩 스피너"
-  },
   "toolCallWithResponse.logs": {
     "defaultMessage": "로그"
-  },
-  "toolCallWithResponse.output": {
-    "defaultMessage": "출력"
-  },
-  "toolCallWithResponse.toolDetails": {
-    "defaultMessage": "도구 세부정보"
   },
   "toolCallWithResponse.toolResultAlt": {
     "defaultMessage": "도구 결과"
