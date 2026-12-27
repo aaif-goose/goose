@@ -274,6 +274,34 @@ struct InferenceOutput {
     usage: Vec<ProviderUsage>,
 }
 
+/// Holds the accumulator while hooks are awaited, so a cancelled future
+/// (which drops the guard during the await) still leaves it in `InferenceOutput`.
+struct AccumulatorGuard<'a> {
+    output: &'a Mutex<InferenceOutput>,
+    accumulated: Option<Conversation>,
+}
+
+impl<'a> AccumulatorGuard<'a> {
+    fn new(output: &'a Mutex<InferenceOutput>) -> Self {
+        Self {
+            output,
+            accumulated: Some(std::mem::take(&mut output.lock().unwrap().accumulator)),
+        }
+    }
+
+    fn conversation(&mut self) -> &mut Conversation {
+        self.accumulated.as_mut().expect("accumulator is held")
+    }
+}
+
+impl Drop for AccumulatorGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(accumulated) = self.accumulated.take() {
+            self.output.lock().unwrap().accumulator = accumulated;
+        }
+    }
+}
+
 pub struct InferenceRunner<'a, S, E> {
     provider: Arc<dyn Provider>,
     model_config: ModelConfig,
@@ -699,47 +727,48 @@ impl<S: MachineSession, E: InferenceEffect> InferenceRunner<'_, S, E> {
 
             let empty_output = self.output().accumulator.iter().all(is_empty_response);
             if !operations.is_empty() {
-                let mut accumulated = std::mem::take(&mut self.output().accumulator);
                 let mut amended: Result<Vec<Message>> = Ok(Vec::new());
-                for message in accumulated.messages_mut() {
-                    let before: HashSet<String> = message
-                        .content
-                        .iter()
-                        .filter_map(MessageContent::as_tool_request)
-                        .map(|request| request.id.clone())
-                        .collect();
-                    for operation in operations {
-                        if let Err(error) = operation
-                            .amend_incoming_message(session, conversation, &tools, message)
-                            .await
-                        {
-                            amended = Err(error);
+                {
+                    let mut accumulated = AccumulatorGuard::new(&self.output);
+                    for message in accumulated.conversation().messages_mut() {
+                        let before: HashSet<String> = message
+                            .content
+                            .iter()
+                            .filter_map(MessageContent::as_tool_request)
+                            .map(|request| request.id.clone())
+                            .collect();
+                        for operation in operations {
+                            if let Err(error) = operation
+                                .amend_incoming_message(session, conversation, &tools, message)
+                                .await
+                            {
+                                amended = Err(error);
+                                break;
+                            }
+                        }
+                        if amended.is_err() {
                             break;
                         }
-                    }
-                    if amended.is_err() {
-                        break;
-                    }
-                    let added: Vec<MessageContentBlock> = message
-                        .content
-                        .iter()
-                        .filter(|content| {
-                            content
-                                .as_tool_request()
-                                .is_some_and(|request| !before.contains(&request.id))
-                        })
-                        .cloned()
-                        .collect();
-                    if !added.is_empty() {
-                        let mut event = message.clone().with_generated_id_if_missing();
-                        message.id = event.id.clone();
-                        event.content = added;
-                        if let Ok(added) = &mut amended {
-                            added.push(event);
+                        let added: Vec<MessageContentBlock> = message
+                            .content
+                            .iter()
+                            .filter(|content| {
+                                content
+                                    .as_tool_request()
+                                    .is_some_and(|request| !before.contains(&request.id))
+                            })
+                            .cloned()
+                            .collect();
+                        if !added.is_empty() {
+                            let mut event = message.clone().with_generated_id_if_missing();
+                            message.id = event.id.clone();
+                            event.content = added;
+                            if let Ok(added) = &mut amended {
+                                added.push(event);
+                            }
                         }
                     }
                 }
-                self.output().accumulator = accumulated;
                 for event in amended? {
                     if !hide_response {
                         emit.emit(crate::events::AgentEvent::Message(event));

@@ -1,11 +1,12 @@
 #![cfg(not(target_arch = "wasm32"))]
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use async_trait::async_trait;
 use oi_kit_agent::inference::{InferenceEffect, InferenceRunner};
-use oi_kit_agent::machine::{MachineSession, StateMachine, Step};
+use oi_kit_agent::machine::{EffectHandler, MachineSession, SessionLoader, StateMachine, Step};
 use oi_kit_agent::operation::{Emitter, MachineEffect, Operation};
 use oi_kit_provider_types::base::{MessageStream, Provider};
 use oi_kit_provider_types::conversation::message::{Message, MessageContent};
@@ -190,4 +191,98 @@ async fn operations_amend_provider_messages_and_permit_execution_tools() {
             .filter_map(MessageContent::as_tool_response)
             .any(|response| response.id == "call")
     }));
+}
+
+struct BlockingHook {
+    calls: AtomicUsize,
+    entered: Arc<AtomicBool>,
+}
+
+#[async_trait]
+impl Operation<Session, Effect> for BlockingHook {
+    fn name(&self) -> &'static str {
+        "blocking_hook"
+    }
+
+    async fn amend_incoming_message(
+        &self,
+        _session: &Session,
+        _conversation: &Conversation,
+        _tools: &[Tool],
+        _message: &mut Message,
+    ) -> Result<()> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 1 {
+            self.entered.store(true, Ordering::SeqCst);
+            std::future::pending::<()>().await;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct EffectLog(Mutex<Vec<Message>>);
+
+#[async_trait]
+impl SessionLoader<Session> for EffectLog {
+    async fn load(&self, _session_id: &str) -> Result<Session> {
+        Ok(Session(Conversation::new_unvalidated(vec![Message::user(
+        )
+        .with_text("go")])))
+    }
+}
+
+#[async_trait]
+impl EffectHandler<Session, Effect> for EffectLog {
+    async fn apply_effects(
+        &self,
+        _session: &Session,
+        effects: &mut [Effect],
+        _emit: &Emitter,
+    ) -> Result<()> {
+        for effect in effects {
+            if let Effect::Message(message) = effect {
+                self.0.lock().unwrap().push((**message).clone());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn cancelling_during_assembled_pass_keeps_streamed_reply() {
+    let provider = Arc::new(RecordingProvider {
+        received: Arc::new(Mutex::new(Vec::new())),
+    });
+    let runner = InferenceRunner::<Session, Effect>::new(provider, ModelConfig::new("test"));
+    let entered = Arc::new(AtomicBool::new(false));
+    let cancel = CancellationToken::new();
+    let machine = StateMachine::new(
+        vec![
+            Step::Operation(Arc::new(BlockingHook {
+                calls: AtomicUsize::new(0),
+                entered: entered.clone(),
+            })),
+            Step::Inference(Arc::new(runner)),
+        ],
+        cancel.clone(),
+    );
+    let runtime = EffectLog::default();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let emit = Emitter::new(tx, cancel.clone());
+    let run = machine.run(&runtime, "session", &emit);
+    tokio::pin!(run);
+
+    while !entered.load(Ordering::SeqCst) {
+        assert!(futures::poll!(run.as_mut()).is_pending());
+        tokio::task::yield_now().await;
+    }
+    cancel.cancel();
+    let _ = futures::FutureExt::now_or_never(run);
+
+    let saved = runtime.0.lock().unwrap();
+    assert!(saved.iter().any(|message| message.role == Role::Assistant
+        && message
+            .content
+            .iter()
+            .any(|content| content.as_tool_request().is_some())));
 }
