@@ -1,89 +1,108 @@
 import React from 'react';
 import {
+  Bot,
   Brain,
   Camera,
   Code2,
-  Delegate,
   Eye,
   FileEdit,
   FilePlus,
+  FileSpreadsheet,
   FileText,
+  Globe,
+  Hammer,
   Monitor,
-  Numbers,
   Save,
   Search,
+  SquarePen,
   Terminal,
-  Tool,
-} from '../components/icons/toolcalls';
+  Wrench,
+} from 'lucide-react';
+import type { ToolActionKind } from '../components/toolcalls/toolCallPresentation';
 
 export type ToolIconProps = {
   className?: string;
 };
 
-/**
- * Maps tool names to their corresponding icon components
- * @param toolName - The name of the tool (extracted from toolCall.name)
- * @returns React component for the tool icon
- */
-export const getToolIcon = (toolName: string): React.ComponentType<ToolIconProps> => {
-  switch (toolName) {
-    // Developer Extension Tools
-    case 'text_editor':
-      return FileEdit;
-    case 'shell':
-      return Terminal;
+export const getToolActionIcon = (
+  action: ToolActionKind,
+  toolName?: string
+): React.ComponentType<ToolIconProps> => {
+  if (toolName) {
+    const specific = getSpecificToolIcon(extractToolName(toolName));
+    if (specific) return specific;
+  }
 
-    // Memory Extension Tools
+  switch (action) {
+    case 'read':
+      return Eye;
+    case 'edit':
+      return SquarePen;
+    case 'command':
+      return Terminal;
+    case 'search':
+      return Search;
+    case 'web':
+      return Globe;
+    case 'code':
+      return Code2;
+    case 'subagent':
+      return Bot;
+    case 'thinking':
+      return Brain;
+    case 'mcp':
+      return Hammer;
+    default:
+      return Wrench;
+  }
+};
+
+function getSpecificToolIcon(toolName: string): React.ComponentType<ToolIconProps> | null {
+  switch (toolName) {
     case 'remember_memory':
       return Save;
     case 'retrieve_memories':
       return Brain;
-
-    // Computer Controller Extension Tools
     case 'computer_control':
       return Monitor;
     case 'screen_capture':
       return Camera;
     case 'pdf_tool':
-      return FileText;
     case 'docx_tool':
+    case 'docs_tool':
       return FileText;
     case 'xlsx_tool':
-      return Numbers;
+    case 'sheets_tool':
+      return FileSpreadsheet;
+    case 'create_file':
+      return FilePlus;
+    default:
+      return null;
+  }
+}
 
-    // File Operations
+export const getToolIcon = (toolName: string): React.ComponentType<ToolIconProps> => {
+  const specific = getSpecificToolIcon(toolName);
+  if (specific) return specific;
+
+  switch (toolName) {
+    case 'text_editor':
+    case 'update_file':
+      return FileEdit;
+    case 'shell':
+      return Terminal;
     case 'search':
       return Search;
     case 'read':
-      return Eye;
-    case 'create_file':
-      return FilePlus;
-    case 'update_file':
-      return FileEdit;
-
-    // Google Workspace Tools (if still supported)
-    case 'sheets_tool':
-      return Numbers;
-    case 'docs_tool':
-      return FileText;
-
-    // Delegation Tools
-    case 'delegate':
-      return Delegate;
     case 'load':
       return Eye;
-
-    // Default fallback for unknown tools
+    case 'delegate':
+      return Bot;
     default:
-      return Tool;
+      return Wrench;
   }
 };
 
-/**
- * Maps extension names to their corresponding icon components
- * @param extensionName - The name of the extension
- * @returns React component for the extension icon
- */
 export const getExtensionIcon = (extensionName: string): React.ComponentType<ToolIconProps> => {
   switch (extensionName) {
     case 'developer':
@@ -93,36 +112,20 @@ export const getExtensionIcon = (extensionName: string): React.ComponentType<Too
     case 'computercontroller':
       return Monitor;
     default:
-      return Tool;
+      return Hammer;
   }
 };
 
-/**
- * Helper function to extract tool name from full tool call name
- * @param toolCallName - Full tool call name (e.g., "developer__text_editor")
- * @returns Extracted tool name (e.g., "text_editor")
- */
 export const extractToolName = (toolCallName: string): string => {
   const lastIndex = toolCallName.lastIndexOf('__');
   return lastIndex === -1 ? toolCallName : toolCallName.substring(lastIndex + 2);
 };
 
-/**
- * Helper function to extract extension name from full tool call name
- * @param toolCallName - Full tool call name (e.g., "developer__text_editor")
- * @returns Extracted extension name (e.g., "developer")
- */
 export const extractExtensionName = (toolCallName: string): string => {
   const lastIndex = toolCallName.lastIndexOf('__');
   return lastIndex === -1 ? '' : toolCallName.substring(0, lastIndex);
 };
 
-/**
- * Main function to get the appropriate icon for a tool call
- * @param toolCallName - Full tool call name (e.g., "developer__text_editor")
- * @param useExtensionIcon - Whether to use extension icon instead of tool icon
- * @returns React component for the icon
- */
 export const getToolCallIcon = (
   toolCallName: string,
   useExtensionIcon: boolean = false

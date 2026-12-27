@@ -858,6 +858,57 @@ pre:has(> code.bg-inline-code) {
   animation: shimmer 6s ease-in-out infinite;
 }
 
+@keyframes work-log-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.work-log-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    var(--color-text-secondary) 0%,
+    var(--color-text-secondary) 35%,
+    var(--color-text-primary) 50%,
+    var(--color-text-secondary) 65%,
+    var(--color-text-secondary) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: work-log-shimmer 2.4s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .work-log-shimmer {
+    animation: none;
+    background-image: none;
+    color: var(--color-text-secondary);
+  }
+}
+
+.work-group-fade-top {
+  mask-image: linear-gradient(to bottom, transparent 0, black 20px, black 100%);
+}
+
+.work-group-fade-bottom {
+  mask-image: linear-gradient(to bottom, black 0, black calc(100% - 20px), transparent 100%);
+}
+
+.work-group-fade-both {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    black 20px,
+    black calc(100% - 20px),
+    transparent 100%
+  );
+}
+
 /* KaTeX Math Rendering */
 
 .prose .katex {

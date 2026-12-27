@@ -1,8 +1,11 @@
-import { Fragment, memo, useEffect, useMemo, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { isEqual } from 'lodash';
 import { defineMessages, useIntl } from '../i18n';
 import GooseMessage from './GooseMessage';
 import UserMessage from './UserMessage';
+import WorkGroup from './toolcalls/WorkGroup';
+import { buildMessageListSegments } from './toolcalls/workGroupSegments';
+import { useWorkLogSettings } from './toolcalls/useWorkLogSettings';
 import {
   SystemNotificationInline,
   getInlineSystemNotification,
@@ -127,7 +130,12 @@ function MessageRowComponent({
     );
   }
 
-  const hasOnlyToolResponses = message.content.every((content) => content.type === 'toolResponse');
+  const hasOnlyToolResponses =
+    message.content.length > 0 && message.content.every((content) => content.type === 'toolResponse');
+
+  if (isUser && hasOnlyToolResponses) {
+    return null;
+  }
 
   return (
     <Fragment>
@@ -144,9 +152,7 @@ function MessageRowComponent({
         data-testid="message-container"
       >
         {isUser ? (
-          !hasOnlyToolResponses && (
-            <UserMessage message={message} onMessageUpdate={onMessageUpdate} />
-          )
+          <UserMessage message={message} onMessageUpdate={onMessageUpdate} />
         ) : (
           <GooseMessage
             sessionId={sessionId}
@@ -214,6 +220,7 @@ export default function MessageList({
   onOpenView,
 }: MessageListProps) {
   const intl = useIntl();
+  const { showThinking } = useWorkLogSettings();
   const [showAllMessages, setShowAllMessages] = useState(false);
   const visibleMessages = useMemo(
     () =>
@@ -262,14 +269,62 @@ export default function MessageList({
   }, [hasHiddenMessages]);
 
   const rowContexts = useMemo(() => deriveMessageRowContexts(messages), [messages]);
+  const hasSystemNotification = useCallback(
+    (message: Message) => getSystemNotification(message) !== undefined,
+    []
+  );
+  const hasModelChange = useCallback((message: Message, rowContext: MessageRowContext) => {
+    const currentModel = inferenceModel(message);
+    const previousModel = rowContext.previousModel;
+    return Boolean(currentModel && previousModel && isModelChange(previousModel, currentModel));
+  }, []);
+
+  const segments = useMemo(
+    () =>
+      buildMessageListSegments({
+        displayedMessages,
+        rowContexts,
+        toolCallNotifications,
+        isUserMessage,
+        hasSystemNotification,
+        hasModelChange,
+        isStreamingMessage,
+        totalMessageCount: messages.length,
+        showThinking,
+        hiddenBoundaryIndex: hiddenMessageCount > 0 ? HEAD_MESSAGE_COUNT : undefined,
+      }),
+    [
+      displayedMessages,
+      hasModelChange,
+      hasSystemNotification,
+      hiddenMessageCount,
+      isStreamingMessage,
+      isUserMessage,
+      messages.length,
+      rowContexts,
+      showThinking,
+      toolCallNotifications,
+    ]
+  );
+
   const modelLabel = (model: InferenceModel) =>
     model.confirmed
       ? getModelDisplayName(model.id)
       : intl.formatMessage(i18n.requestedModel, { model: getModelDisplayName(model.id) });
-  const messageRows: React.ReactNode[] = [];
 
-  displayedMessages.forEach(({ message, index }, displayedIndex) => {
-    if (hiddenMessageCount > 0 && displayedIndex === HEAD_MESSAGE_COUNT) {
+  const messageRows: React.ReactNode[] = [];
+  let insertedHiddenDivider = false;
+
+  segments.forEach((segment, segmentIndex) => {
+    const segmentDisplayedIndex =
+      segment.kind === 'message' ? segment.displayedIndex : segment.firstDisplayedIndex;
+
+    if (
+      hiddenMessageCount > 0 &&
+      !insertedHiddenDivider &&
+      segmentDisplayedIndex >= HEAD_MESSAGE_COUNT
+    ) {
+      insertedHiddenDivider = true;
       messageRows.push(
         <div
           key="hidden-messages"
@@ -287,6 +342,29 @@ export default function MessageList({
       );
     }
 
+    if (segment.kind === 'work-group') {
+      messageRows.push(
+        <div
+          key={segment.key}
+          className={`relative ${segmentIndex === 0 ? 'mt-0' : 'mt-2'} assistant in-chain`}
+          data-testid="message-container"
+        >
+          <div className="goose-message flex w-[90%] justify-start min-w-0">
+            <WorkGroup
+              sessionId={sessionId}
+              items={segment.items}
+              isStreaming={segment.isStreaming}
+              append={append}
+              workingDir={workingDir}
+              onOpenView={onOpenView}
+            />
+          </div>
+        </div>
+      );
+      return;
+    }
+
+    const { message, index } = segment.entry;
     const isUser = isUserMessage(message);
     const messageIdentifier = message.id ?? `msg-${index}-${message.created}`;
     const messageKey = getSystemNotification(message)

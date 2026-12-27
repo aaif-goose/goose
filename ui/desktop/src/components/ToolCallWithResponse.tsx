@@ -1,24 +1,20 @@
-import { AppEvents } from '../constants/events';
-import { ToolIconWithStatus, ToolCallStatus } from './ToolCallStatusIndicator';
-import { getToolCallIcon } from '../utils/toolIconMapping';
-import React, { useEffect, useRef, useState } from 'react';
-import { Button } from './ui/button';
-import { ToolCallArguments, ToolCallArgumentValue } from './ToolCallArguments';
+import React, { useMemo, useState } from 'react';
+import { AppWindow, CircleAlert, ExternalLink } from 'lucide-react';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { getToolActionIcon } from '../utils/toolIconMapping';
+import { ToolCallArguments, type ToolCallArgumentValue } from './ToolCallArguments';
 import MarkdownContent from './MarkdownContent';
-import {
+import type {
+  ContentBlock,
+  LiveOutputNotificationParams,
+  NotificationEvent,
+  ToolConfirmationData,
   ToolRequestMessageContent,
   ToolResponseMessageContent,
-  NotificationEvent,
-  LiveOutputNotificationParams,
-  ToolConfirmationData,
 } from '../types/message';
-import { cn, snakeToTitleCase } from '../utils';
+import { cn } from '../utils';
 import { escapeBidiControls } from '../utils/textDirection';
-import { AppWindow, ChevronRight, ExternalLink } from 'lucide-react';
 import { TooltipWrapper } from './settings/providers/subcomponents/buttons/TooltipWrapper';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import type { ContentBlock } from '../types/message';
-
 import McpAppRenderer from './McpApps/McpAppRenderer';
 import ToolApprovalButtons from './ToolApprovalButtons';
 import { defineMessages, useIntl } from '../i18n';
@@ -27,25 +23,32 @@ import {
   type AgentViewDescriptor,
 } from '../workbench/views/agentViewExtractor';
 import { ToolCallResponsePackages } from '../workbench/response';
-
-type LoadingStatus = 'loading' | 'success' | 'error';
+import { offerFromToolCall } from '../workbench/response/offerFromToolCall';
+import {
+  WorkLogChevron,
+  WorkLogDetails,
+  WorkLogFilePath,
+  WorkLogRow,
+  WorkLogTimestamp,
+} from './toolcalls/WorkLog';
+import {
+  extractToolCallInfo,
+  formatToolCallLabel,
+  prettyPrintToolText,
+  resolveToolStatus,
+  type ToolCallInfo,
+  type ToolExecutionStatus,
+} from './toolcalls/toolCallPresentation';
+import { useWorkLogSettings } from './toolcalls/useWorkLogSettings';
 
 const i18n = defineMessages({
   viewSubagentSession: {
     id: 'toolCallWithResponse.viewSubagentSession',
     defaultMessage: 'View subagent session',
   },
-  toolDetails: {
-    id: 'toolCallWithResponse.toolDetails',
-    defaultMessage: 'Tool Details',
-  },
   code: {
     id: 'toolCallWithResponse.code',
     defaultMessage: 'Code',
-  },
-  output: {
-    id: 'toolCallWithResponse.output',
-    defaultMessage: 'Output',
   },
   toolResultAlt: {
     id: 'toolCallWithResponse.toolResultAlt',
@@ -58,10 +61,6 @@ const i18n = defineMessages({
   logs: {
     id: 'toolCallWithResponse.logs',
     defaultMessage: 'Logs',
-  },
-  loadingSpinner: {
-    id: 'toolCallWithResponse.loadingSpinner',
-    defaultMessage: 'Loading spinner',
   },
 });
 
@@ -106,7 +105,7 @@ type ToolRequestWithMeta = ToolRequestMessageContent & {
   };
 };
 
-interface ToolCallWithResponseProps {
+export interface ToolCallWithResponseProps {
   sessionId?: string;
   isCancelledMessage: boolean;
   toolRequest: ToolRequestMessageContent;
@@ -118,6 +117,10 @@ interface ToolCallWithResponseProps {
   confirmationContent?: ToolConfirmationData;
   isApprovalClicked?: boolean;
   onOpenView?: (view: AgentViewDescriptor) => void;
+  workingDir?: string;
+  timestamp?: string;
+  suppressAttachments?: boolean;
+  onExpandChange?: (expanded: boolean) => void;
 }
 
 function getSubagentSessionId(
@@ -129,7 +132,6 @@ function getSubagentSessionId(
     result?.status === 'success' ? result?.value?._meta?.subagent_session_id : undefined;
   if (typeof sessionId === 'string') return sessionId;
 
-  // Fallback: extract from subagent notifications (e.g. when delegate was cancelled mid-stream)
   if (notifications) {
     for (const n of notifications) {
       const message = n.message as { method?: string; params?: Record<string, unknown> };
@@ -226,7 +228,7 @@ function McpAppWrapper({
     : null;
 
   return (
-    <div className="mt-3">
+    <div className="mt-2">
       {onOpenView && viewDescriptor && (
         <div className="mb-1.5 flex items-center justify-end">
           <button
@@ -253,103 +255,134 @@ function McpAppWrapper({
   );
 }
 
-export default function ToolCallWithResponse({
+export interface ToolCallAttachmentsProps {
+  sessionId?: string;
+  toolRequest: ToolRequestMessageContent;
+  toolResponse?: ToolResponseMessageContent;
+  isPendingApproval: boolean;
+  confirmationContent?: ToolConfirmationData;
+  isApprovalClicked?: boolean;
+  append?: (value: string) => void;
+  onOpenView?: (view: AgentViewDescriptor) => void;
+  includeApprovalCard?: boolean;
+}
+
+export function hasToolCallAttachments(props: ToolCallAttachmentsProps): boolean {
+  const info = extractToolCallInfo(props.toolRequest);
+  if (!info) return false;
+  if (props.includeApprovalCard && props.isPendingApproval && props.confirmationContent && props.sessionId) {
+    return true;
+  }
+  if (offerFromToolCall(info.rawName, info.arguments, props.toolResponse?.toolResult)) {
+    return true;
+  }
+  const resultWithMeta = props.toolResponse?.toolResult as ToolResultWithMeta | undefined;
+  if (!props.isPendingApproval && Boolean(resultWithMeta?.value?._meta?.ui?.resourceUri) && props.sessionId) {
+    return true;
+  }
+  if (
+    !props.isPendingApproval &&
+    props.onOpenView &&
+    extractAgentViewFromToolCall(props.toolRequest, props.toolResponse, props.sessionId)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function InlineApprovalSection({
   sessionId,
-  isCancelledMessage,
-  toolRequest,
-  toolResponse,
-  notifications,
-  isStreamingMessage,
-  isPendingApproval,
-  append,
+  toolName,
   confirmationContent,
   isApprovalClicked,
+}: {
+  sessionId: string;
+  toolName: string;
+  confirmationContent: ToolConfirmationData;
+  isApprovalClicked?: boolean;
+}) {
+  const approvedPath = toolName === 'write' ? confirmationContent.arguments.path : undefined;
+  const displayedPath =
+    typeof approvedPath === 'string' ? escapeBidiControls(JSON.stringify(approvedPath)) : undefined;
+
+  return (
+    <div className="border-t border-amber-500/30">
+      {displayedPath !== undefined && (
+        <code dir="ltr" className="block px-3 pt-2 whitespace-pre-wrap break-all text-xs">
+          {displayedPath}
+        </code>
+      )}
+      {confirmationContent.prompt && (
+        <div className="bg-amber-50/10 px-3 py-2 text-sm text-amber-600 dark:text-amber-400">
+          {confirmationContent.prompt}
+        </div>
+      )}
+      <div className="px-3 pb-2">
+        <ToolApprovalButtons
+          data={{
+            generation: confirmationContent.generation,
+            id: confirmationContent.id,
+            toolName: confirmationContent.toolName,
+            prompt: confirmationContent.prompt ?? undefined,
+            sessionId,
+            isClicked: isApprovalClicked,
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Surfaces interactive tool outputs (inline approvals, Response Packages, MCP Apps,
+ * and "Open in tab" chips) outside collapsed work groups so actionable UI is never hidden.
+ */
+export function ToolCallAttachments({
+  sessionId,
+  toolRequest,
+  toolResponse,
+  isPendingApproval,
+  confirmationContent,
+  isApprovalClicked,
+  append,
   onOpenView,
-}: ToolCallWithResponseProps) {
-  // Handle both the wrapped ToolResult format and the unwrapped format
-  // The server serializes ToolResult<T> as { status: "success", value: T } or { status: "error", error: string }
-  const toolCallData = toolRequest.toolCall as Record<string, unknown>;
-  const toolCall =
-    toolCallData?.status === 'success'
-      ? (toolCallData.value as { name: string; arguments: Record<string, unknown> })
-      : (toolCallData as { name: string; arguments: Record<string, unknown> });
+  includeApprovalCard = false,
+}: ToolCallAttachmentsProps) {
+  const info = extractToolCallInfo(toolRequest);
+  if (!info) return null;
 
-  if (!toolCall || !toolCall.name) {
-    return null;
-  }
-
-  const resultWithMeta = toolResponse?.toolResult as ToolResultWithMeta;
+  const resultWithMeta = toolResponse?.toolResult as ToolResultWithMeta | undefined;
   const hasMcpAppResourceURI = Boolean(resultWithMeta?.value?._meta?.ui?.resourceUri);
   const gooseAppView =
     !hasMcpAppResourceURI && onOpenView
       ? extractAgentViewFromToolCall(toolRequest, toolResponse, sessionId)
       : null;
-
   const shouldShowMcpContent = !isPendingApproval;
-
-  const showInlineApproval = isPendingApproval && confirmationContent && sessionId;
-  const approvedPath = toolCall.name === 'write' ? confirmationContent?.arguments.path : undefined;
-  const displayedPath =
-    typeof approvedPath === 'string' ? escapeBidiControls(JSON.stringify(approvedPath)) : undefined;
-  const displayedToolCall =
-    showInlineApproval && displayedPath !== undefined
-      ? { ...toolCall, arguments: { ...confirmationContent.arguments, path: displayedPath } }
-      : toolCall;
+  const showStandaloneApprovalCard =
+    includeApprovalCard && isPendingApproval && confirmationContent && sessionId;
+  const label = formatToolCallLabel(info, 'loading');
 
   return (
     <>
-      <div
-        className={cn(
-          'w-full text-sm font-sans rounded-lg overflow-hidden border',
-          showInlineApproval ? 'border-amber-500/50 bg-amber-50/5' : 'border-border-primary'
-        )}
-      >
-        <ToolCallView
-          {...{
-            isCancelledMessage,
-            toolCall: displayedToolCall,
-            toolResponse,
-            notifications,
-            isStreamingMessage,
-          }}
-        />
-        {/* Inline approval UI */}
-        {showInlineApproval && (
-          <div className="border-t border-amber-500/30">
-            {displayedPath !== undefined && (
-              <code dir="ltr" className="block px-4 pt-2 whitespace-pre-wrap break-all text-xs">
-                {displayedPath}
-              </code>
-            )}
-            {confirmationContent.prompt && (
-              <div className="px-4 py-2 text-sm text-amber-600 dark:text-amber-400 bg-amber-50/10">
-                {confirmationContent.prompt}
-              </div>
-            )}
-            <div className="px-4 pb-2">
-              <ToolApprovalButtons
-                data={{
-                  generation: confirmationContent.generation,
-                  id: confirmationContent.id,
-                  toolName: confirmationContent.toolName,
-                  prompt: confirmationContent.prompt ?? undefined,
-                  sessionId,
-                  isClicked: isApprovalClicked,
-                }}
-              />
-            </div>
-          </div>
-        )}
-      </div>
+      {showStandaloneApprovalCard && (
+        <div className="mt-1.5 w-full overflow-hidden rounded-lg border border-amber-500/50 bg-amber-50/5 font-sans text-sm">
+          <div className="px-3 py-2 text-xs font-medium text-text-primary">{label.fullText}</div>
+          <InlineApprovalSection
+            sessionId={sessionId}
+            toolName={info.rawName}
+            confirmationContent={confirmationContent}
+            isApprovalClicked={isApprovalClicked}
+          />
+        </div>
+      )}
 
       <ToolCallResponsePackages
-        toolName={toolCall.name}
-        toolArguments={toolCall.arguments}
+        toolName={info.rawName}
+        toolArguments={info.arguments}
         toolResult={toolResponse?.toolResult}
         onChoose={append}
       />
 
-      {/* MCP App */}
       {shouldShowMcpContent && hasMcpAppResourceURI && sessionId && (
         <McpAppWrapper
           toolRequest={toolRequest}
@@ -360,9 +393,8 @@ export default function ToolCallWithResponse({
         />
       )}
 
-      {/* Goose App created/updated via apps extension (no inline McpAppRenderer card) */}
       {shouldShowMcpContent && !hasMcpAppResourceURI && gooseAppView && onOpenView && (
-        <div className="mt-2 flex items-center">
+        <div className="mt-1.5 flex items-center">
           <button
             type="button"
             onClick={() => onOpenView(gooseAppView)}
@@ -376,57 +408,6 @@ export default function ToolCallWithResponse({
       )}
     </>
   );
-}
-
-interface ToolCallExpandableProps {
-  label: string | React.ReactNode;
-  isStartExpanded: boolean;
-  isForceExpand?: boolean;
-  children: React.ReactNode;
-}
-
-function ToolCallExpandable({
-  label,
-  isStartExpanded,
-  isForceExpand,
-  children,
-}: ToolCallExpandableProps) {
-  const [isExpandedState, setIsExpanded] = React.useState<boolean | null>(null);
-  const isExpanded = isExpandedState === null ? isStartExpanded : isExpandedState;
-  const toggleExpand = () => setIsExpanded(!isExpanded);
-  React.useEffect(() => {
-    if (isForceExpand) setIsExpanded(true);
-  }, [isForceExpand]);
-
-  return (
-    <div>
-      <Button
-        onClick={toggleExpand}
-        className="group w-full flex justify-between items-center pr-2 transition-colors rounded-none"
-        variant="ghost"
-      >
-        <span className="flex items-center font-sans text-sm truncate flex-1 min-w-0">{label}</span>
-        <ChevronRight
-          className={cn(
-            'group-hover:opacity-100 transition-transform opacity-70',
-            isExpanded && 'rotate-90'
-          )}
-        />
-      </Button>
-      {isExpanded && <div>{children}</div>}
-    </div>
-  );
-}
-
-interface ToolCallViewProps {
-  isCancelledMessage: boolean;
-  toolCall: {
-    name: string;
-    arguments: Record<string, unknown>;
-  };
-  toolResponse?: ToolResponseMessageContent;
-  notifications?: NotificationEvent[];
-  isStreamingMessage?: boolean;
 }
 
 interface Progress {
@@ -446,34 +427,21 @@ interface SubagentToolRequestData {
 }
 
 const isSubagentToolRequestData = (data: unknown): data is SubagentToolRequestData => {
-  if (!data || typeof data !== 'object') {
-    return false;
-  }
+  if (!data || typeof data !== 'object') return false;
   const record = data as Record<string, unknown>;
-  if (record.type !== 'subagent_tool_request') {
+  if (record.type !== 'subagent_tool_request' || typeof record.subagent_id !== 'string') {
     return false;
   }
-  if (typeof record.subagent_id !== 'string') {
-    return false;
-  }
-  if (!record.tool_call || typeof record.tool_call !== 'object') {
-    return false;
-  }
-  const toolCall = record.tool_call as Record<string, unknown>;
-  return typeof toolCall.name === 'string';
+  if (!record.tool_call || typeof record.tool_call !== 'object') return false;
+  return typeof (record.tool_call as Record<string, unknown>).name === 'string';
 };
 
 const formatSubagentToolCall = (data: SubagentToolRequestData): string => {
-  const subagentId = data.subagent_id;
-  const toolCall = data.tool_call;
-  const toolCallName = toolCall.name;
-
-  const shortId = subagentId?.split('_').pop() || subagentId;
-
-  const parts = toolCallName.split('__').reverse();
+  const shortId = data.subagent_id?.split('_').pop() || data.subagent_id;
+  const parts = data.tool_call.name.split('__').reverse();
   const toolName = parts[0] || 'unknown';
   const extensionName = parts.slice(1).reverse().join('__') || '';
-  const toolGraph = toolCall.arguments?.tool_graph;
+  const toolGraph = data.tool_call.arguments?.tool_graph;
 
   if (
     ['execute_javascript', 'execute_typescript'].includes(toolName) &&
@@ -502,21 +470,17 @@ const logToString = (logMessage: NotificationEvent) => {
   const params = message.params as Record<string, unknown>;
 
   if (
-    params &&
-    params.data &&
+    params?.data &&
     typeof params.data === 'object' &&
     'type' in params.data &&
-    params.data.type === 'subagent_tool_request'
+    params.data.type === 'subagent_tool_request' &&
+    isSubagentToolRequestData(params.data)
   ) {
-    if (isSubagentToolRequestData(params.data)) {
-      return formatSubagentToolCall(params.data);
-    }
+    return formatSubagentToolCall(params.data);
   }
 
-  // Special case for the developer system shell logs
   if (
-    params &&
-    params.data &&
+    params?.data &&
     typeof params.data === 'object' &&
     'output' in params.data &&
     'stream' in params.data
@@ -524,7 +488,7 @@ const logToString = (logMessage: NotificationEvent) => {
     return `[${params.data.stream}] ${params.data.output}`;
   }
 
-  return typeof params.data === 'string' ? params.data : JSON.stringify(params.data);
+  return typeof params?.data === 'string' ? params.data : JSON.stringify(params?.data);
 };
 
 const notificationToProgress = (notification: NotificationEvent): Progress => {
@@ -544,382 +508,346 @@ const liveOutputToString = (notifications: NotificationEvent[] | undefined): str
     })
     .join('') ?? '';
 
-const MAX_TITLE_VALUE_LENGTH = 80;
+const CODE_MODE_TOOL_NAMES = new Set([
+  'execute_javascript',
+  'code_execution__execute_javascript',
+  'execute_typescript',
+  'code_execution__execute_typescript',
+]);
 
-// Helper function to extract toolcall name
-const getToolName = (toolCallName: string): string => {
-  const lastIndex = toolCallName.lastIndexOf('__');
-  if (lastIndex === -1) return toolCallName;
-
-  return toolCallName.substring(lastIndex + 2);
-};
-
-// Helper function to extract extension name for tooltip
-const getExtensionTooltip = (toolCallName: string): string | null => {
-  const lastIndex = toolCallName.lastIndexOf('__');
-  if (lastIndex === -1) return null;
-
-  const extensionName = toolCallName.substring(0, lastIndex);
-  if (!extensionName) return null;
-
-  return `${extensionName} extension`;
-};
-
-function ToolCallView({
+export default function ToolCallWithResponse({
+  sessionId,
   isCancelledMessage,
-  toolCall,
+  toolRequest,
   toolResponse,
   notifications,
   isStreamingMessage = false,
-}: ToolCallViewProps) {
+  isPendingApproval,
+  append,
+  confirmationContent,
+  isApprovalClicked,
+  onOpenView,
+  workingDir,
+  timestamp,
+  suppressAttachments = false,
+  onExpandChange,
+}: ToolCallWithResponseProps) {
   const intl = useIntl();
-  const [responseStyle, setResponseStyle] = useState<string>('concise');
+  const { responseStyle } = useWorkLogSettings();
+  const [manualExpanded, setManualExpanded] = useState<boolean | null>(null);
 
-  useEffect(() => {
-    // Load initial value from settings
-    window.electron.getSetting('responseStyle').then(setResponseStyle);
+  const info = useMemo(() => extractToolCallInfo(toolRequest), [toolRequest]);
+  const progressEntries = useMemo(() => {
+    const progress = notifications
+      ?.filter((notification) => {
+        const message = notification.message as { method?: string };
+        return message.method === 'notifications/progress';
+      })
+      .map(notificationToProgress)
+      .reduce((map, item) => {
+        const key = item.progressToken;
+        if (!map.has(key)) map.set(key, []);
+        map.get(key)!.push(item);
+        return map;
+      }, new Map<string, Progress[]>());
 
-    const handleStyleChange = () => {
-      window.electron.getSetting('responseStyle').then(setResponseStyle);
-    };
+    return [...(progress?.values() || [])].map(
+      (entries) => entries.sort((a, b) => b.progress - a.progress)[0]
+    );
+  }, [notifications]);
 
-    window.addEventListener(AppEvents.RESPONSE_STYLE_CHANGED, handleStyleChange);
+  if (!info) {
+    return null;
+  }
 
-    return () => {
-      window.removeEventListener(AppEvents.RESPONSE_STYLE_CHANGED, handleStyleChange);
-    };
-  }, []);
+  const showInlineApproval = Boolean(
+    !suppressAttachments && isPendingApproval && confirmationContent && sessionId
+  );
 
-  const isExpandToolDetails = (() => {
-    switch (responseStyle) {
-      case 'concise':
-        return false;
-      case 'detailed':
-      default:
-        return true;
-    }
-  })();
+  const approvedPath =
+    info.rawName === 'write' ? confirmationContent?.arguments.path : undefined;
+  const displayedPath =
+    typeof approvedPath === 'string' ? escapeBidiControls(JSON.stringify(approvedPath)) : undefined;
+  const effectiveInfo: ToolCallInfo =
+    showInlineApproval && displayedPath !== undefined
+      ? {
+          ...info,
+          arguments: { ...confirmationContent!.arguments, path: displayedPath },
+        }
+      : info;
 
-  const isToolDetails = toolCall?.arguments && Object.entries(toolCall.arguments).length > 0;
+  const status: ToolExecutionStatus = resolveToolStatus(toolResponse, isStreamingMessage);
+  const label = formatToolCallLabel(effectiveInfo, status, workingDir);
 
-  // Check if streaming has finished but no tool response was received
-  // This is a workaround for cases where the backend doesn't send tool responses
-  const isStreamingComplete = !isStreamingMessage;
-  const shouldShowAsComplete = isStreamingComplete && !toolResponse;
   const toolResult = toolResponse?.toolResult as Record<string, unknown> | undefined;
-  const toolResultValue = toolResult?.value as ToolResultValue | undefined;
-
-  const loadingStatus: LoadingStatus = !toolResponse
-    ? shouldShowAsComplete
-      ? 'success'
-      : 'loading'
-    : toolResult?.status === 'error' || toolResultValue?.isError
-      ? 'error'
-      : 'success';
-
-  // Tool call timing tracking
-  const [startTime, setStartTime] = useState<number | null>(null);
-
-  // Track when tool call starts (when there's no response yet)
-  useEffect(() => {
-    if (!toolResponse && startTime === null) {
-      setStartTime(Date.now());
-    }
-  }, [toolResponse, startTime]);
-
   const toolResults = toolResult ? getToolResultContent(toolResult) : [];
   const liveOutput = toolResponse ? '' : liveOutputToString(notifications);
 
-  const logs = notifications
-    ?.filter((notification) => {
-      const message = notification.message as { method?: string };
-      return message.method === 'notifications/message';
-    })
-    .map(logToString);
+  const logs =
+    notifications
+      ?.filter((notification) => {
+        const message = notification.message as { method?: string };
+        return message.method === 'notifications/message';
+      })
+      .map(logToString) ?? [];
 
-  const progress = notifications
-    ?.filter((notification) => {
-      const message = notification.message as { method?: string };
-      return message.method === 'notifications/progress';
-    })
-    .map(notificationToProgress)
-    .reduce((map, item) => {
-      const key = item.progressToken;
-      if (!map.has(key)) {
-        map.set(key, []);
-      }
-      map.get(key)!.push(item);
-      return map;
-    }, new Map<string, Progress[]>());
+  const code = effectiveInfo.arguments.code as string | undefined;
+  const toolGraph = effectiveInfo.arguments.tool_graph as ToolGraphNode[] | undefined;
+  const isCodeMode =
+    CODE_MODE_TOOL_NAMES.has(effectiveInfo.rawName) &&
+    (typeof code === 'string' || Array.isArray(toolGraph));
+  const hasArguments = Object.keys(effectiveInfo.arguments).length > 0;
+  const subagentSessionId =
+    status !== 'loading' ? getSubagentSessionId(toolResponse, notifications) : null;
 
-  const progressEntries = [...(progress?.values() || [])].map(
-    (entries) => entries.sort((a, b) => b.progress - a.progress)[0]
+  const hasLiveActivity =
+    status === 'loading' &&
+    (progressEntries.length > 0 || logs.length > 0 || liveOutput.length > 0);
+  const hasVisibleResults = !isCancelledMessage && toolResults.length > 0;
+  const hasDetails =
+    isCodeMode ||
+    hasArguments ||
+    logs.length > 0 ||
+    liveOutput.length > 0 ||
+    (toolResults.length === 0 && progressEntries.length > 0) ||
+    hasVisibleResults ||
+    subagentSessionId !== null;
+
+  const defaultExpanded = responseStyle === 'detailed' || hasLiveActivity;
+  const isExpanded = manualExpanded === null ? defaultExpanded : manualExpanded;
+
+  const toggleExpand = () => {
+    if (!hasDetails) return;
+    const next = !isExpanded;
+    setManualExpanded(next);
+    onExpandChange?.(next);
+  };
+
+  const ActionIcon = getToolActionIcon(label.action, effectiveInfo.rawName);
+  const isError = status === 'error';
+  const isLoading = status === 'loading';
+
+  const iconElement = isError ? (
+    <CircleAlert className="size-3.5 shrink-0 text-text-danger" aria-hidden="true" />
+  ) : (
+    <ActionIcon
+      className={cn(
+        'size-3.5 shrink-0 transition-colors',
+        isLoading ? 'text-text-secondary' : 'text-text-tertiary'
+      )}
+      aria-hidden="true"
+    />
   );
 
-  const isRenderingActivity =
-    loadingStatus === 'loading' &&
-    (progressEntries.length > 0 || (logs || []).length > 0 || liveOutput.length > 0);
-
-  // Get extension tooltip for the current tool
-  const extensionTooltip = getExtensionTooltip(toolCall.name);
-
-  const getToolLabelContent = (): string => {
-    const args = (toolCall.arguments ?? {}) as Record<string, ToolCallArgumentValue>;
-    const toolDisplayName = snakeToTitleCase(getToolName(toolCall.name));
-    const firstEntry = Object.entries(args)[0];
-
-    if (!firstEntry) {
-      return toolDisplayName;
-    }
-
-    const [key, value] = firstEntry;
-    const stringValue = typeof value === 'string' ? value : JSON.stringify(value);
-    const shortValue =
-      stringValue.length > MAX_TITLE_VALUE_LENGTH
-        ? `${stringValue.substring(0, MAX_TITLE_VALUE_LENGTH)}…`
-        : stringValue;
-    return `${toolDisplayName} ${key}: ${shortValue}`;
-  };
-  // Map LoadingStatus to ToolCallStatus
-  const getToolCallStatus = (loadingStatus: LoadingStatus): ToolCallStatus => {
-    switch (loadingStatus) {
-      case 'success':
-        return 'success';
-      case 'error':
-        return 'error';
-      case 'loading':
-        return 'loading';
-      default:
-        return 'pending';
-    }
-  };
-
-  const toolCallStatus = getToolCallStatus(loadingStatus);
-
-  const toolLabel = (
-    <span
-      className={cn(
-        'flex items-center gap-2 min-w-0',
-        extensionTooltip && 'cursor-pointer hover:opacity-80'
+  const labelContent = (
+    <span className="flex min-w-0 items-baseline gap-1.5">
+      {label.filePath ? (
+        <>
+          {label.verb && (
+            <span className={cn('shrink-0', isError && 'text-text-danger')}>{label.verb}</span>
+          )}
+          <WorkLogFilePath
+            path={label.filePath}
+            className={cn(isError && 'text-text-danger')}
+          />
+        </>
+      ) : (
+        <span className={cn('min-w-0 truncate', isError && 'text-text-danger')}>
+          {label.verb ? (
+            <>
+              <span className="shrink-0">{label.verb} </span>
+              <span className={cn(!isError && 'text-text-primary/85')}>{label.subject}</span>
+            </>
+          ) : (
+            label.subject
+          )}
+          {label.secondary && (
+            <span className="text-text-tertiary"> · {label.secondary}</span>
+          )}
+        </span>
       )}
-    >
-      <ToolIconWithStatus ToolIcon={getToolCallIcon(toolCall.name)} status={toolCallStatus} />
-      <span className="truncate flex-1 min-w-0">{getToolLabelContent()}</span>
     </span>
   );
-  return (
-    <ToolCallExpandable
-      isStartExpanded={isRenderingActivity || isExpandToolDetails}
-      isForceExpand={false}
-      label={
-        extensionTooltip ? (
-          <TooltipWrapper tooltipContent={extensionTooltip} side="top" align="start">
-            {toolLabel}
-          </TooltipWrapper>
-        ) : (
-          toolLabel
-        )
+
+  const wrappedLabel = label.tooltip ? (
+    <TooltipWrapper tooltipContent={label.tooltip} side="top" align="start">
+      {labelContent}
+    </TooltipWrapper>
+  ) : (
+    labelContent
+  );
+
+  const row = (
+    <WorkLogRow
+      icon={iconElement}
+      label={wrappedLabel}
+      shimmer={isLoading}
+      interactive={hasDetails}
+      expanded={isExpanded}
+      ariaLabel={isError ? `${label.fullText}, tool call failed` : label.fullText}
+      onToggle={hasDetails ? toggleExpand : undefined}
+      trailing={
+        <>
+          <WorkLogTimestamp timestamp={timestamp} />
+          {hasDetails && <WorkLogChevron expanded={isExpanded} />}
+        </>
       }
     >
-      {(() => {
-        const code = toolCall.arguments?.code as unknown as string | undefined;
-        const toolGraph = toolCall.arguments?.tool_graph as unknown as ToolGraphNode[] | undefined;
-
-        if (
-          [
-            'execute_javascript',
-            'code_execution__execute_javascript',
-            'execute_typescript',
-            'code_execution__execute_typescript',
-          ].includes(toolCall.name) &&
-          (typeof code === 'string' || Array.isArray(toolGraph))
-        ) {
-          return (
-            <div className="border-t border-border-primary">
-              <CodeModeView toolGraph={toolGraph} code={code} />
-            </div>
-          );
-        }
-
-        if (isToolDetails) {
-          return (
-            <div className="border-t border-border-primary">
-              <ToolDetailsView toolCall={toolCall} isStartExpanded={isExpandToolDetails} />
-            </div>
-          );
-        }
-
-        return null;
-      })()}
-
-      {logs && logs.length > 0 && (
-        <div className="border-t border-border-primary">
-          <ToolLogsView
-            logs={logs}
-            working={loadingStatus === 'loading'}
-            isStartExpanded={
-              loadingStatus === 'loading' || responseStyle === 'detailed' || responseStyle === null
-            }
-          />
-        </div>
-      )}
-
-      {liveOutput && (
-        <div className="border-t border-border-primary">
-          <LiveOutputView output={liveOutput} />
-        </div>
-      )}
-
-      {toolResults.length === 0 &&
-        progressEntries.length > 0 &&
-        progressEntries.map((entry, index) => (
-          <div className="p-3 border-t border-border-primary" key={index}>
-            <ProgressBar progress={entry.progress} total={entry.total} message={entry.message} />
-          </div>
-        ))}
-
-      {/* Tool Output */}
-      {!isCancelledMessage && (
-        <>
-          {toolResults.map((result, index) => (
-            <div key={index} className={cn('border-t border-border-primary')}>
-              <ToolResultView
-                toolCall={toolCall}
-                result={result}
-                isStartExpanded={isExpandToolDetails}
+      {isExpanded && hasDetails && (
+        <WorkLogDetails followLive={isLoading && (liveOutput.length > 0 || logs.length > 0)}>
+          {isCodeMode ? (
+            <CodeModeInspector toolGraph={toolGraph} code={code} />
+          ) : (
+            hasArguments && (
+              <ToolCallArguments
+                args={effectiveInfo.arguments as Record<string, ToolCallArgumentValue>}
               />
-            </div>
-          ))}
-        </>
-      )}
+            )
+          )}
 
-      {(() => {
-        if (loadingStatus === 'loading') return null;
-        const subagentSessionId = getSubagentSessionId(toolResponse, notifications);
-        if (!subagentSessionId) return null;
-        return (
-          <div className="border-t border-border-primary">
+          {logs.length > 0 && (
+            <div className="flex flex-col gap-1 border-t border-border-secondary/50 pt-1.5">
+              <div className="text-[11px] font-medium text-text-tertiary">
+                {(() => {
+                  const subagentLogCount = logs.filter((l) => l.startsWith('[subagent:')).length;
+                  return subagentLogCount > 0
+                    ? intl.formatMessage(i18n.activityCount, { count: subagentLogCount })
+                    : intl.formatMessage(i18n.logs);
+                })()}
+              </div>
+              <div className="flex flex-col gap-1">
+                {logs.map((log, i) => (
+                  <SubagentLogEntry key={i} log={log} />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {liveOutput && (
+            <pre
+              className={cn(
+                'font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-text-secondary',
+                hasArguments && 'border-t border-border-secondary/50 pt-1.5'
+              )}
+            >
+              {liveOutput}
+            </pre>
+          )}
+
+          {toolResults.length === 0 &&
+            progressEntries.length > 0 &&
+            progressEntries.map((entry, index) => (
+              <ProgressBar
+                key={index}
+                progress={entry.progress}
+                total={entry.total}
+                message={entry.message}
+              />
+            ))}
+
+          {hasVisibleResults && (
+            <div
+              className={cn(
+                'flex flex-col gap-2',
+                (hasArguments || isCodeMode || logs.length > 0) &&
+                  'border-t border-border-secondary/50 pt-1.5'
+              )}
+            >
+              {toolResults.map((result, index) => (
+                <ToolResultBlock key={index} result={result} isError={isError} />
+              ))}
+            </div>
+          )}
+
+          {subagentSessionId && (
             <button
+              type="button"
               onClick={() => {
                 window.electron.createChatWindow({
                   resumeSessionId: subagentSessionId,
                   viewType: 'pair',
                 });
               }}
-              className="w-full flex items-center gap-2 px-4 py-2 text-xs text-text-secondary hover:text-text-primary hover:bg-background-secondary transition-colors cursor-pointer"
+              className="inline-flex w-fit items-center gap-1.5 text-xs text-text-secondary transition-colors hover:text-text-primary cursor-pointer"
             >
-              <ExternalLink className="w-3 h-3 flex-shrink-0" />
+              <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
               <span>{intl.formatMessage(i18n.viewSubagentSession)}</span>
             </button>
-          </div>
-        );
-      })()}
-    </ToolCallExpandable>
+          )}
+        </WorkLogDetails>
+      )}
+    </WorkLogRow>
   );
-}
 
-interface ToolDetailsViewProps {
-  toolCall: {
-    name: string;
-    arguments: Record<string, unknown>;
-  };
-  isStartExpanded: boolean;
-}
-
-function ToolDetailsView({ toolCall, isStartExpanded }: ToolDetailsViewProps) {
-  const intl = useIntl();
   return (
-    <ToolCallExpandable
-      label={<span className="pl-4 font-sans text-sm">{intl.formatMessage(i18n.toolDetails)}</span>}
-      isStartExpanded={isStartExpanded}
-    >
-      <div className="pr-4 pl-8">
-        {toolCall.arguments && (
-          <ToolCallArguments args={toolCall.arguments as Record<string, ToolCallArgumentValue>} />
-        )}
-      </div>
-    </ToolCallExpandable>
+    <>
+      {showInlineApproval ? (
+        <div className="w-full overflow-hidden rounded-lg border border-amber-500/50 bg-amber-50/5 font-sans text-sm">
+          <div className="px-2 py-1">{row}</div>
+          <InlineApprovalSection
+            sessionId={sessionId!}
+            toolName={effectiveInfo.rawName}
+            confirmationContent={confirmationContent!}
+            isApprovalClicked={isApprovalClicked}
+          />
+        </div>
+      ) : (
+        row
+      )}
+
+      {!suppressAttachments && (
+        <ToolCallAttachments
+          sessionId={sessionId}
+          toolRequest={toolRequest}
+          toolResponse={toolResponse}
+          isPendingApproval={isPendingApproval}
+          confirmationContent={confirmationContent}
+          isApprovalClicked={isApprovalClicked}
+          append={append}
+          onOpenView={onOpenView}
+        />
+      )}
+    </>
   );
 }
 
-interface CodeModeViewProps {
+function CodeModeInspector({
+  toolGraph,
+  code,
+}: {
   toolGraph?: ToolGraphNode[];
   code?: string;
-}
-
-function CodeModeView({ toolGraph, code }: CodeModeViewProps) {
+}) {
   const intl = useIntl();
-  const renderGraph = () => {
-    const graph = toolGraph ?? [];
-    if (graph.length === 0) return null;
-
-    const lines: string[] = [];
-
-    graph.forEach((node, index) => {
-      const deps =
-        node.depends_on.length > 0 ? ` (uses ${node.depends_on.map((d) => d + 1).join(', ')})` : '';
-      lines.push(`${index + 1}. ${node.tool}: ${node.description}${deps}`);
-    });
-
-    return lines.join('\n');
-  };
+  const graphLines = (toolGraph ?? []).map((node, index) => {
+    const deps =
+      node.depends_on.length > 0 ? ` (uses ${node.depends_on.map((d) => d + 1).join(', ')})` : '';
+    return `${index + 1}. ${node.tool}: ${node.description}${deps}`;
+  });
 
   return (
-    <div className="px-4 py-2">
-      {toolGraph && (
-        <pre className="font-mono text-xs text-textSubtle whitespace-pre-wrap">{renderGraph()}</pre>
+    <div className="flex flex-col gap-2">
+      {graphLines.length > 0 && (
+        <pre className="font-mono text-xs leading-relaxed whitespace-pre-wrap text-text-secondary">
+          {graphLines.join('\n')}
+        </pre>
       )}
       {code && (
-        <div className="border-t border-border-primary -mx-4 mt-2">
-          <ToolCallExpandable
-            label={<span className="pl-4 font-sans text-sm">{intl.formatMessage(i18n.code)}</span>}
-            isStartExpanded={false}
-          >
-            <MarkdownContent
-              content={'```javascript\n' + code + '\n```'}
-              className="whitespace-pre-wrap max-w-full overflow-x-auto"
-            />
-          </ToolCallExpandable>
+        <div className="flex flex-col gap-1">
+          <span className="text-[11px] font-medium text-text-tertiary">
+            {intl.formatMessage(i18n.code)}
+          </span>
+          <MarkdownContent
+            content={'```javascript\n' + code + '\n```'}
+            className="max-w-full overflow-x-auto whitespace-pre-wrap text-xs"
+          />
         </div>
       )}
     </div>
   );
 }
 
-interface ToolResultViewProps {
-  toolCall: {
-    name: string;
-    arguments: Record<string, unknown>;
-  };
-  result: ContentBlock;
-  isStartExpanded: boolean;
-}
-
-function LiveOutputView({ output }: { output: string }) {
-  const intl = useIntl();
-  const outputRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (outputRef.current) {
-      outputRef.current.scrollTop = outputRef.current.scrollHeight;
-    }
-  }, [output]);
-
-  return (
-    <ToolCallExpandable
-      label={<span className="pl-4 py-1 font-sans text-sm">{intl.formatMessage(i18n.output)}</span>}
-      isStartExpanded={true}
-    >
-      <div ref={outputRef} className="max-h-[20rem] overflow-y-auto px-4 py-3">
-        <pre className="font-mono text-xs text-textSubtle whitespace-pre-wrap break-words">
-          {output}
-        </pre>
-      </div>
-    </ToolCallExpandable>
-  );
-}
-
-function ToolResultView({ result, isStartExpanded }: ToolResultViewProps) {
+function ToolResultBlock({ result, isError }: { result: ContentBlock; isError: boolean }) {
   const intl = useIntl();
   const hasText = (c: ContentBlock): c is ContentBlock & { text: string } =>
     'text' in c && typeof (c as Record<string, unknown>).text === 'string';
@@ -933,40 +861,50 @@ function ToolResultView({ result, isStartExpanded }: ToolResultViewProps) {
   const hasResource = (c: ContentBlock): c is ContentBlock & { resource: unknown } =>
     'resource' in c;
 
-  return (
-    <ToolCallExpandable
-      label={<span className="pl-4 py-1 font-sans text-sm">{intl.formatMessage(i18n.output)}</span>}
-      isStartExpanded={isStartExpanded}
-    >
-      <div className="pl-4 pr-4 py-4">
-        {hasText(result) && (
-          <pre className="font-mono text-xs whitespace-pre-wrap max-w-full overflow-x-auto">
-            {result.text.trim()}
-          </pre>
+  if (hasText(result)) {
+    const formatted = prettyPrintToolText(result.text);
+    if (!formatted) return null;
+    return (
+      <pre
+        className={cn(
+          'max-w-full overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre-wrap break-words',
+          isError ? 'text-text-danger' : 'text-text-secondary'
         )}
-        {hasImage(result) && (
-          <img
-            src={`data:${result.mimeType};base64,${result.data}`}
-            alt={intl.formatMessage(i18n.toolResultAlt)}
-            className="max-w-full h-auto rounded-md my-2"
-            onError={(e) => {
-              console.error('Failed to load image');
-              e.currentTarget.style.display = 'none';
-            }}
-          />
-        )}
-        {hasResource(result) && (
-          <pre className="font-sans text-sm">{JSON.stringify(result, null, 2)}</pre>
-        )}
-      </div>
-    </ToolCallExpandable>
-  );
+      >
+        {formatted}
+      </pre>
+    );
+  }
+
+  if (hasImage(result)) {
+    return (
+      <img
+        src={`data:${result.mimeType};base64,${result.data}`}
+        alt={intl.formatMessage(i18n.toolResultAlt)}
+        className="my-1 max-h-64 max-w-full rounded-md object-contain"
+        onError={(e) => {
+          console.error('Failed to load image');
+          e.currentTarget.style.display = 'none';
+        }}
+      />
+    );
+  }
+
+  if (hasResource(result)) {
+    return (
+      <pre className="max-w-full overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-text-secondary">
+        {JSON.stringify(result, null, 2)}
+      </pre>
+    );
+  }
+
+  return null;
 }
 
 function SubagentLogEntry({ log }: { log: string }) {
   const subagentMatch = log.match(/^\[subagent:(\w+)\]\s*([\s\S]*)/);
   if (!subagentMatch) {
-    return <span className="font-sans text-sm text-textSubtle">{log}</span>;
+    return <span className="font-mono text-xs text-text-secondary">{log}</span>;
   }
 
   const [, , rest] = subagentMatch;
@@ -976,80 +914,18 @@ function SubagentLogEntry({ log }: { log: string }) {
   const extensionName = parts[1]?.trim();
 
   return (
-    <div className="font-sans text-sm text-textSubtle">
+    <div className="font-sans text-xs text-text-secondary">
       <span className="flex items-center gap-1.5">
-        <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 flex-shrink-0" />
-        <span className="font-medium text-text-secondary">{toolName}</span>
-        {extensionName && <span className="text-textSubtle opacity-60">· {extensionName}</span>}
+        <span className="inline-block size-1.5 shrink-0 rounded-full bg-blue-400" />
+        <span className="font-medium text-text-primary/85">{toolName}</span>
+        {extensionName && <span className="text-text-tertiary">· {extensionName}</span>}
       </span>
       {detailLines.length > 0 && (
-        <pre className="ml-3 mt-0.5 text-xs text-textSubtle whitespace-pre-wrap">
+        <pre className="ml-3 mt-0.5 font-mono text-xs whitespace-pre-wrap text-text-tertiary">
           {detailLines.join('\n')}
         </pre>
       )}
     </div>
-  );
-}
-
-function ToolLogsView({
-  logs,
-  working,
-  isStartExpanded,
-}: {
-  logs: string[];
-  working: boolean;
-  isStartExpanded: boolean;
-}) {
-  const intl = useIntl();
-  const boxRef = useRef<HTMLDivElement>(null);
-
-  // Whenever logs update, jump to the newest entry
-  useEffect(() => {
-    if (boxRef.current) {
-      boxRef.current.scrollTop = boxRef.current.scrollHeight;
-    }
-  }, [logs.length]);
-  // normally we do not want to put .length on an array in react deps:
-  //
-  // if the objects inside the array change but length doesn't change you want updates
-  //
-  // in this case, this is array of strings which once added do not change so this cuts
-  // down on the possibility of unwanted runs
-
-  const subagentLogCount = logs.filter((l) => l.startsWith('[subagent:')).length;
-  const labelText =
-    subagentLogCount > 0
-      ? intl.formatMessage(i18n.activityCount, { count: subagentLogCount })
-      : intl.formatMessage(i18n.logs);
-
-  return (
-    <ToolCallExpandable
-      label={
-        <span className="pl-4 py-1 font-sans text-sm flex items-center">
-          <span>{labelText}</span>
-          {working && (
-            <div className="mx-2 inline-block">
-              <span
-                className="inline-block animate-spin rounded-full border-2 border-t-transparent border-current"
-                style={{ width: 8, height: 8 }}
-                role="status"
-                aria-label={intl.formatMessage(i18n.loadingSpinner)}
-              />
-            </div>
-          )}
-        </span>
-      }
-      isStartExpanded={isStartExpanded}
-    >
-      <div
-        ref={boxRef}
-        className={`flex flex-col items-start space-y-2 overflow-y-auto p-4 ${working ? 'max-h-[4rem]' : 'max-h-[20rem]'}`}
-      >
-        {logs.map((log, i) => (
-          <SubagentLogEntry key={i} log={log} />
-        ))}
-      </div>
-    </ToolCallExpandable>
   );
 }
 
@@ -1058,17 +934,16 @@ const ProgressBar = ({ progress, total, message }: Omit<Progress, 'progressToken
   const percent = isDeterminate ? Math.min((progress / total!) * 100, 100) : 0;
 
   return (
-    <div className="w-full space-y-2">
-      {message && <div className="font-sans text-sm text-textSubtle">{message}</div>}
-
-      <div className="w-full bg-background-subtle rounded-full h-4 overflow-hidden relative">
+    <div className="w-full space-y-1.5">
+      {message && <div className="font-sans text-xs text-text-secondary">{message}</div>}
+      <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-background-secondary">
         {isDeterminate ? (
           <div
-            className="bg-primary h-full transition-all duration-300"
+            className="h-full bg-text-secondary transition-all duration-300"
             style={{ width: `${percent}%` }}
           />
         ) : (
-          <div className="absolute inset-0 animate-indeterminate bg-primary" />
+          <div className="absolute inset-0 animate-indeterminate bg-text-secondary" />
         )}
       </div>
     </div>

@@ -4763,17 +4763,8 @@
   "toolCallWithResponse.code": {
     "defaultMessage": "Kode"
   },
-  "toolCallWithResponse.loadingSpinner": {
-    "defaultMessage": "Pemutar pemuatan"
-  },
   "toolCallWithResponse.logs": {
     "defaultMessage": "Log"
-  },
-  "toolCallWithResponse.output": {
-    "defaultMessage": "Keluaran"
-  },
-  "toolCallWithResponse.toolDetails": {
-    "defaultMessage": "Detail Alat"
   },
   "toolCallWithResponse.toolResultAlt": {
     "defaultMessage": "Hasil alat"

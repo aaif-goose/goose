@@ -4763,17 +4763,8 @@
   "toolCallWithResponse.code": {
     "defaultMessage": "कोड"
   },
-  "toolCallWithResponse.loadingSpinner": {
-    "defaultMessage": "स्पिनर लोड हो रहा है"
-  },
   "toolCallWithResponse.logs": {
     "defaultMessage": "लॉग"
-  },
-  "toolCallWithResponse.output": {
-    "defaultMessage": "आउटपुट"
-  },
-  "toolCallWithResponse.toolDetails": {
-    "defaultMessage": "उपकरण विवरण"
   },
   "toolCallWithResponse.toolResultAlt": {
     "defaultMessage": "उपकरण परिणाम"

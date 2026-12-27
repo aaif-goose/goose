@@ -253,9 +253,9 @@ describe('Code Mode execution history', () => {
       />,
       { wrapper: IntlTestWrapper }
     );
-    await user.click(screen.getByText(/ code: async function run/));
+    await user.click(screen.getByRole('button', { name: /Ran script \(1 tool\)/ }));
     expect(screen.getByText('1. example__inspect: Inspect example')).toBeInTheDocument();
-    await user.click(screen.getByText('Code'));
+    expect(screen.getByText('Code')).toBeInTheDocument();
     expect(
       screen.getByText(
         (_, element) =>

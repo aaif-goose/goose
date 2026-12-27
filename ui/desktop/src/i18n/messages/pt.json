@@ -4763,17 +4763,8 @@
   "toolCallWithResponse.code": {
     "defaultMessage": "Código"
   },
-  "toolCallWithResponse.loadingSpinner": {
-    "defaultMessage": "Indicador de carregamento"
-  },
   "toolCallWithResponse.logs": {
     "defaultMessage": "Registos"
-  },
-  "toolCallWithResponse.output": {
-    "defaultMessage": "Saída"
-  },
-  "toolCallWithResponse.toolDetails": {
-    "defaultMessage": "Detalhes da Ferramenta"
   },
   "toolCallWithResponse.toolResultAlt": {
     "defaultMessage": "Resultado da ferramenta"

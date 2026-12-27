@@ -4763,17 +4763,8 @@
   "toolCallWithResponse.code": {
     "defaultMessage": "程式碼"
   },
-  "toolCallWithResponse.loadingSpinner": {
-    "defaultMessage": "載入指示器"
-  },
   "toolCallWithResponse.logs": {
     "defaultMessage": "記錄"
-  },
-  "toolCallWithResponse.output": {
-    "defaultMessage": "輸出"
-  },
-  "toolCallWithResponse.toolDetails": {
-    "defaultMessage": "工具詳細資料"
   },
   "toolCallWithResponse.toolResultAlt": {
     "defaultMessage": "工具結果"
