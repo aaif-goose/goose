@@ -30,6 +30,7 @@ import { ChatType } from './types/chat';
 import { UserInput } from './types/message';
 import { WorkbenchShell } from './workbench/WorkbenchShell';
 import { workbenchControlSectionForPath } from './workbench/rail/WorkbenchRail';
+import UsageView from './workbench/usage/UsageView';
 
 interface PairRouteState {
   resumeSessionId?: string;
@@ -319,6 +320,11 @@ const PermissionRoute = () => {
       }}
     />
   );
+};
+
+const UsageRoute = () => {
+  const navigate = useNavigate();
+  return <UsageView onClose={() => navigate('/')} />;
 };
 
 const ConfigureProvidersRoute = () => {
@@ -717,6 +723,7 @@ export function AppInner() {
               <Route path="apps" element={<AppsView />} />
               <Route path="sessions" element={<SessionsRoute />} />
               <Route path="schedules" element={<SchedulesRoute />} />
+              <Route path="usage" element={<UsageRoute />} />
               <Route path="recipes" element={<RecipesRoute />} />
               <Route path="skills" element={<SkillsRoute />} />
               <Route path="permission" element={<PermissionRoute />} />

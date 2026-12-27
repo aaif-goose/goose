@@ -14,6 +14,7 @@ export type View =
   | 'settingsV2'
   | 'sessions'
   | 'schedules'
+  | 'usage'
   | 'loading'
   | 'recipes'
   | 'skills'
@@ -61,6 +62,9 @@ export const createNavigationHandler = (navigate: NavigateFunction) => {
         break;
       case 'schedules':
         navigate('/schedules', { state: options });
+        break;
+      case 'usage':
+        navigate('/usage', { state: options });
         break;
       case 'recipes':
         navigate('/recipes', { state: options });

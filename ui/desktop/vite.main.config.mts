@@ -3,6 +3,11 @@ import { defineConfig } from 'vite';
 
 // https://vitejs.dev/config
 export default defineConfig({
+  build: {
+    rollupOptions: {
+      external: ['node:sqlite'],
+    },
+  },
   resolve: {
     alias: {
       '@patbeam/craft': resolve(__dirname, '../../packages/patbeam-craft/src/index.ts'),

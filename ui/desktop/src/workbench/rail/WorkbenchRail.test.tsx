@@ -34,4 +34,28 @@ describe('the Scheduler in the workbench rail', () => {
     fireEvent.click(button);
     expect(onOpenControl).toHaveBeenCalledWith('schedules');
   });
+
+  it('opens Usage inside the workbench from its rail button', () => {
+    expect(workbenchControlSectionForPath('/usage')).toBe('usage');
+    const onOpenControl = vi.fn();
+    render(
+      <WorkbenchRail
+        isAgentVisible
+        activeFolderPath={null}
+        recentMatters={[]}
+        discoveredFolders={[]}
+        onFocusAgent={vi.fn()}
+        onOpenWebTab={vi.fn()}
+        onChooseFolder={vi.fn()}
+        onOpenFolderPath={vi.fn()}
+        onOpenSettings={vi.fn()}
+        activeControl="usage"
+        onOpenControl={onOpenControl}
+      />
+    );
+    const button = screen.getByRole('button', { name: 'Usage' });
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(button);
+    expect(onOpenControl).toHaveBeenCalledWith('usage');
+  });
 });

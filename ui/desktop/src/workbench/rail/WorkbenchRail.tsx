@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart2,
   Blocks,
   BookOpen,
   Clock,
@@ -29,6 +30,7 @@ export type WorkbenchControlSection =
   | 'skills'
   | 'recipes'
   | 'schedules'
+  | 'usage'
   | 'settings';
 
 export const WORKBENCH_CONTROL_TITLES: Record<WorkbenchControlSection, string> = {
@@ -36,6 +38,7 @@ export const WORKBENCH_CONTROL_TITLES: Record<WorkbenchControlSection, string> =
   skills: 'Skills',
   recipes: 'Playbooks',
   schedules: 'Scheduler',
+  usage: 'Usage',
   settings: 'Settings',
 };
 
@@ -45,6 +48,7 @@ export const WORKBENCH_CONTROL_PATHS: Record<WorkbenchControlSection, string> = 
   skills: '/skills',
   recipes: '/recipes',
   schedules: '/schedules',
+  usage: '/usage',
   settings: '/settings',
 };
 
@@ -62,6 +66,7 @@ const CONTROL_ITEMS: Array<{ section: Exclude<WorkbenchControlSection, 'settings
     { section: 'skills', icon: BookOpen },
     { section: 'recipes', icon: ScrollText },
     { section: 'schedules', icon: Clock },
+    { section: 'usage', icon: BarChart2 },
   ];
 
 const railButtonClass = 'relative flex h-7 w-7 items-center justify-center rounded-full transition-colors';

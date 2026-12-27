@@ -89,5 +89,9 @@ Object.defineProperty(window, 'electron', {
     logInfo: vi.fn(),
     logError: vi.fn(),
     on: vi.fn(() => () => {}),
+    usage: {
+      getSummary: vi.fn(),
+      getLimits: vi.fn(),
+    },
   },
 });

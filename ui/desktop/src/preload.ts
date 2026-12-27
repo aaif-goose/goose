@@ -18,6 +18,7 @@ import type {
   MatterFilesChangedEvent,
 } from './matter/types';
 import type { CliProviderSnapshot, CliProvidersElectronAPI } from './cliProviders/types';
+import type { UsageElectronAPI } from './usage/types';
 
 // Mapping from settings keys to their old localStorage keys for lazy migration
 const localStorageKeyMap: Partial<Record<SettingKey, string>> = {
@@ -205,6 +206,7 @@ type ElectronAPI = {
   switchGitBranch: (dir: string, branch: string) => Promise<{ success: boolean; error?: string }>;
   matter: MatterElectronAPI;
   cliProviders: CliProvidersElectronAPI;
+  usage: UsageElectronAPI;
 };
 
 type AppConfigAPI = {
@@ -535,6 +537,10 @@ const electronAPI: ElectronAPI = {
         ipcRenderer.removeListener('cli-providers:state', listener);
       };
     },
+  },
+  usage: {
+    getSummary: (input) => ipcRenderer.invoke('usage:get-summary', input),
+    getLimits: (options) => ipcRenderer.invoke('usage:get-limits', options),
   },
 };
 
