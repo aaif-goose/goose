@@ -510,6 +510,59 @@ mod tests {
     }
 
     #[test]
+    fn test_think_filter_finish_flushes_trailing_literal_lt_and_lt_slash() {
+        // A normal message that ends with a literal `<` or `</` at EOF (no
+        // think tag follows) must flush the buffered suffix into content
+        // rather than drop it or route it into thinking.
+        for suffix in ["<", "</"] {
+            let message = format!("visible {suffix}");
+            let mut filter = ThinkFilter::new();
+            let mut out = FilterOut::default();
+
+            for chunk in ["visible ", suffix] {
+                let partial = filter.push(chunk);
+                out.content.push_str(&partial.content);
+                out.thinking.push_str(&partial.thinking);
+            }
+            let final_out = filter.finish();
+            out.content.push_str(&final_out.content);
+            out.thinking.push_str(&final_out.thinking);
+
+            assert_eq!(
+                out.content, message,
+                "content mismatch for suffix {suffix:?}"
+            );
+            assert!(
+                out.thinking.is_empty(),
+                "unexpected thinking for suffix {suffix:?}: {:?}",
+                out.thinking
+            );
+        }
+    }
+
+    #[test]
+    fn test_think_filter_finish_flushes_trailing_lt_inside_think_block() {
+        for suffix in ["<", "</"] {
+            let mut filter = ThinkFilter::new();
+            let out = filter.push("<think>hidden ");
+            let tail = filter.push(suffix);
+            let final_out = filter.finish();
+            let content = format!("{}{}{}", out.content, tail.content, final_out.content);
+            let thinking = format!("{}{}{}", out.thinking, tail.thinking, final_out.thinking);
+
+            assert_eq!(
+                content, "",
+                "content mismatch for suffix {suffix:?}: {content:?}"
+            );
+            assert_eq!(
+                thinking,
+                format!("hidden {suffix}"),
+                "thinking mismatch for suffix {suffix:?}"
+            );
+        }
+    }
+
+    #[test]
     fn test_think_filter_preserves_non_think_tags() {
         let mut filter = ThinkFilter::new();
         let mut out = filter.push("<table>");
