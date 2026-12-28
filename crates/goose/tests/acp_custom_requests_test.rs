@@ -2659,22 +2659,20 @@ fn canonical_model_info_uses_unpriced_custom_context_with_an_output_override() {
     use goose::config::declarative_providers::custom_providers_dir;
     use serde_json::json;
 
-    let root = tempfile::tempdir().unwrap();
-    let _env = env_lock::lock_env([
-        ("GOOSE_PATH_ROOT", root.path().to_str()),
-        ("GOOSE_DISABLE_KEYRING", Some("1")),
-        (
-            "GOOSE_MODEL_OVERRIDES",
-            Some(r#"{"custom_unpriced_gateway":{"private-model":{"max_output_tokens":512}}}"#),
-        ),
-    ]);
+    let _env = env_lock::lock_env([(
+        "GOOSE_MODEL_OVERRIDES",
+        Some(r#"{"custom_unpriced_gateway":{"private-model":{"max_output_tokens":512}}}"#),
+    )]);
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
     run_test(async move {
         let openai = OpenAiFixture::new(vec![], Arc::new(IgnoreSessionId)).await;
         let conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
         let dir = custom_providers_dir();
         std::fs::create_dir_all(&dir).unwrap();
+        let provider_file =
+            tempfile::TempPath::try_from_path(dir.join("custom_unpriced_gateway.json")).unwrap();
         std::fs::write(
-            dir.join("custom_unpriced_gateway.json"),
+            &provider_file,
             json!({
                 "name": "custom_unpriced_gateway",
                 "engine": "openai",
